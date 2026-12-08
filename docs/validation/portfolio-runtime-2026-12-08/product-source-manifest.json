@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "root": "/Users/Dabi/Documents/ChatGPT/Harness",
+  "frozenAtUTC": "2026-12-08T18:16:13.236485+00:00",
+  "policy": "same source for enabled and disabled; runtime SessionOptions.subagents is the only ablation switch",
+  "files": [
+    {
+      "path": "docs/research/2026-12-08-subagents-policy.md",
+      "sha256": "8e760dbc705e48bc2603fd84543dc19b447f4e02886cf612ffdd63276dca8485",
+      "bytes": 4827
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "78ee82ca5bd914cf7fabebf0c12244adcc992202f561c3cb63734d391b609076",
+      "bytes": 57823
+    },
+    {
+      "path": "package.json",
+      "sha256": "b49ec1c4efed99e30601023539e0ba8f4271936395bb1df491e47d49b73199b7",
+      "bytes": 1051
+    },
+    {
+      "path": "python/harness_compaction.py",
+      "sha256": "6287dfeece11a2774850eac4719bca1a7f6679550c227ed122d63bd3c7250f59",
+      "bytes": 3565
+    },
+    {
+      "path": "python/harness_python_state.py",
+      "sha256": "9fa4c8d103ac50a84b0759aae9269038985db565841d584afa802dff349721a8",
+      "bytes": 960
+    },
+    {
+      "path": "python/harness_repl.py",
+      "sha256": "16d5d1c046d991e33032ba226b86b7dbf177bdfa680c26aec8e74c252a3189f1",
+      "bytes": 818
+    },
+    {
+      "path": "python/harness_shell.py",
+      "sha256": "b8e0e39f86dd1060a234b27f6a1db3fa8aefc737b7f0bf1e86b42e20d045ce5c",
+      "bytes": 3387
+    },
+    {
+      "path": "python/harness_task.py",
+      "sha256": "9a5f4876c18fe964dff7dcab19b8e2eb03270580a5726df3fdf3e57d22c75bc1",
+      "bytes": 4267
+    },
+    {
+      "path": "python/harness_tui.py",
+      "sha256": "5bc7b9e48608034dad0abff045579d3a28f893a267f70fba1d20c5fdc8c283b8",
+      "bytes": 5968
+    },
+    {
+      "path": "scripts/verify-runtime-source.ts",
+      "sha256": "1908a6b21f00d7be46a86ef64396f23a61369e5044dec5b807c1adea01f176b2",
+      "bytes": 654
+    },
+    {
+      "path": "src/agent-instructions.ts",
+      "sha256": "fe630abaedd79099cc42dea1776d19c06fec305b51fb2a7d30774c20145f02c0",
+      "bytes": 5406
+    },
+    {
+      "path": "src/agent-run.ts",
+      "sha256": "2643ff2cc6e28d5a68150908e023d3c84e10a038836c2b496118f0437e6e61b9",
+      "bytes": 2235
+    },
+    {
+      "path": "src/chat-cells.ts",
+      "sha256": "efce142c02f580b123d143d3b17c93c637ae450c7160a65891d923f8921dbfb8",
+      "bytes": 5916
+    },
+    {
+      "path": "src/chat-commands.ts",
+      "sha256": "f3ddc3c4fc7b042501fcb27c04c691aa0c13c0e3f4e9f59280febcd6e6223076",
+      "bytes": 2071
+    },
+    {
+      "path": "src/chat-layout.ts",
+      "sha256": "2938d7dd9e49b14b135ec48bdae22361ebd7fa08991b404804b834cb84aff01b",
+      "bytes": 25817
+    },
+    {
+      "path": "src/chat-panel.ts",
+      "sha256": "2a23dbf0878b2d5482923f56eda11dcd317ada4e595280ad308861391d5102cf",
+      "bytes": 3539
+    },
+    {
+      "path": "src/chat-python.ts",
+      "sha256": "ac92eb1803cc5e3d0ad9fbc93148ee2de0dca4e3e6a06f040e81191fae6d6036",
+      "bytes": 4415
+    },
+    {
+      "path": "src/chat-skills.ts",
+      "sha256": "4754da6e4a6783d8574fc4f202687deec343878fed2bbdafa65a46329bdf670c",
+      "bytes": 2430
+    },
+    {
+      "path": "src/chat-ui.ts",
+      "sha256": "50eb3b81f5273b775d9a5945ad1f3f99fe8fdc1bc1f389f2d6851e98f52925e7",
+      "bytes": 20877
+    },
+    {
+      "path": "src/chat.ts",
+      "sha256": "042d7d2d52f08cfe8a11dffdf9b513d9b442da5169f646215d1202f1567bc9ea",
+      "bytes": 11114
+    },
+    {
+      "path": "src/cli-options.ts",
+      "sha256": "f931a075fe0cdba706fa854899e2575ff7926ab013cd636178fad6abf6ac48ee",
+      "bytes": 860
+    },
+    {
+      "path": "src/cli.ts",
+      "sha256": "fe76835bff8e10cc854f9d7e8608d3025246f912030c829baad6451384e0725f",
+      "bytes": 8893
+    },
+    {
+      "path": "src/compaction/archive.ts",
+      "sha256": "c2e8c531a15d89a5e65994dc6e9e808011482192a4cfeb36f09af9c6117a6a4a",
+      "bytes": 5037
+    },
+    {
+      "path": "src/compaction/context.ts",
+      "sha256": "6047f5c6c014ba1f1f4266509776f9e1c76f4567b6ac8b561e1ef9673aa9b9d0",
+      "bytes": 1963
+    },
+    {
+      "path": "src/compaction/service.ts",
+      "sha256": "7b540962b3898e9e3767d28b413057050a13242c37ce4d1f2fafc9cb082c5e1a",
+      "bytes": 19895
+    },
+    {
+      "path": "src/compaction/summary-input.ts",
+      "sha256": "2edd3de3de70f22c0af722636bacec4a7888672f5f439bde82258b611a217b73",
+      "bytes": 1916
+    },
+    {
+      "path": "src/kernel-environment.ts",
+      "sha256": "2e2a98a8d0b254a9216c4e234213bf45b1cffe3be4e73adf7535cbfc680e0f35",
+      "bytes": 3609
+    },
+    {
+      "path": "src/models.ts",
+      "sha256": "3f83ab7a4fce5737e556f892931148875d979461dc722a56ce60f0a91d212c02",
+      "bytes": 3466
+    },
+    {
+      "path": "src/python-runtime.ts",
+      "sha256": "2143be9e8efe5d0adac38a750a75cec01a4848a383b3346877ad89c0074dadd9",
+      "bytes": 15194
+    },
+    {
+      "path": "src/python-state.ts",
+      "sha256": "88bc8a41dec8eed764a8f24742bae7eb56023706e4a7ec6b1536600093e16fc3",
+      "bytes": 1693
+    },
+    {
+      "path": "src/repl-tool.ts",
+      "sha256": "24329ba507fdaf401a78ba40948001c1f7480f7ac6d098bea45429f441cfcc5b",
+      "bytes": 11671
+    },
+    {
+      "path": "src/session-log.ts",
+      "sha256": "c449d814e708c9346e3b7b6d2c0581dd8d9d422aabaa3c614111275a489792e7",
+      "bytes": 21380
+    },
+    {
+      "path": "src/session.ts",
+      "sha256": "77725eda90ece24948a4c01c12e6297c3b150afd05bc9160a5f87b4cf9499c18",
+      "bytes": 22092
+    },
+    {
+      "path": "src/subagents.ts",
+      "sha256": "240085efe4878da2fb8ba372687fd0090520e1b0cdeb7bd236a034887867bd0b",
+      "bytes": 926
+    },
+    {
+      "path": "src/task-result.ts",
+      "sha256": "f5b62367ae0f5849f504544b73d266048bca986db029aaeaced7aa45667ae177",
+      "bytes": 3398
+    },
+    {
+      "path": "tests/compaction-session.test.ts",
+      "sha256": "1b9ffda3b4083cba21fd1bd54b6a744a523c11d55f3dccd117d222adc71dc9a7",
+      "bytes": 8260
+    },
+    {
+      "path": "tests/subagents.test.ts",
+      "sha256": "3ead1eb81f05f65acc8147cda95bc87d4114fd73cbb70b3db6f3430efe387dce",
+      "bytes": 13571
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "0dc5d995c5260aaa94e6f34e1e1a856278e79c2df4e62fb8767593aa14c2d450",
+      "bytes": 414
+    },
+    {
+      "path": "vendor/prime-agent-runtime/LICENSE",
+      "sha256": "e0d1bf8d137e6d56e98ee968402b0b7f324c5c85ea505e4fd7b6b78615bc4e7a",
+      "bytes": 1234
+    },
+    {
+      "path": "vendor/prime-agent-runtime/UPSTREAM-SHA256.json",
+      "sha256": "59d418ae4775114ea745e6787ace5d1e615e896fb8ec06aa04be2210cfbb3d12",
+      "bytes": 915
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/__init__.py",
+      "sha256": "16795e8b10b0007fac9817560963fcec35f21bc1108712ee0ec166aee90adade",
+      "bytes": 44788
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/_winjob.py",
+      "sha256": "6709c169256e44b1c485e3285c4a4c1ae9ec779e899275ab192d191b82f5ede9",
+      "bytes": 17244
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/bash.py",
+      "sha256": "cc2f9a79a0c68699b5a0461fd7f2026bc73273991de13c1d335050d3a10443b0",
+      "bytes": 89460
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/factory.py",
+      "sha256": "01ae9ac07de0293357d3b266b048cb53ec7988f89d89ef8f84e06fe0aa95ef5c",
+      "bytes": 353680
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/file_guard.py",
+      "sha256": "cf7544405f8e3314cfd92301138fbd200ef7f4ba525a52dd7d5b81a01c907e02",
+      "bytes": 6687
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/harness.py",
+      "sha256": "684e24e1f871e38ddbc814c85d3a711907c493cc5f7083ab498fffb447f7f6fd",
+      "bytes": 57276
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py",
+      "sha256": "9c6c6c0b318431798c80bc83055c6cca4f83e325ff7ee56dc256ee731c3d59d6",
+      "bytes": 567
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/repl.md",
+      "sha256": "524f8bf2d52f4d3682707eabc3dac61ea9122162ede9981504abac08c4cc0187",
+      "bytes": 11522
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/repl.py",
+      "sha256": "440c601f06e52b5bc7446adbb68328a4abbd1e9cbc6bdcf238e33f16daecf2eb",
+      "bytes": 88139
+    }
+  ]
+}

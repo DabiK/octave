@@ -69,6 +69,11 @@ test('contrat naturel au spawn, collecte structurée et attente sans tour modèl
     assert.equal(calls.get(id), 1);
     const instructions = JSON.stringify(context.messages.filter(m => m.role === 'system'));
     assert.match(instructions, /await task.finish/);
+    assert.match(instructions, /Utilise le REPL comme un environnement de travail persistant/);
+    assert.match(instructions, /variables nommées/);
+    assert.match(instructions, /Regroupe dans une même cellule.*nouvelle décision du modèle/);
+    assert.match(instructions, /Relis ou recalcule lorsqu’une source a changé/);
+    assert.match(instructions, /Un résultat de test concerne la version du code/);
     if (parent) {
       assert.match(instructions, /Pour une tâche sur le dépôt, délègue dès le départ/);
       assert.match(instructions, /un seul worker/);

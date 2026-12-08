@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "replReference": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout",
+  "finalProductSourceArchive": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/subagents-mode-2026-12-08/product-sources.tar.gz",
+  "finalProductArchiveSha256": "78b1d7db53a1c8e7953ae25904ade7ef3079762af02ee1dc22769510c38a66dd",
+  "finalProductManifestSha256": "f01626e75fefb4083fa52fdeed6bf04bfb9f64aa1c990b873d0aa66ccd597fb7",
+  "productSourceFilesUnchangedByBenchmark": 49,
+  "productDeltaFromHistoricalRepl": [
+    {
+      "path": "docs/research/2026-12-08-subagents-policy.md",
+      "replSha256": null,
+      "finalProductSha256": "8e760dbc705e48bc2603fd84543dc19b447f4e02886cf612ffdd63276dca8485"
+    },
+    {
+      "path": "python/harness_task.py",
+      "replSha256": "0989bfab97ffc928a8160ee2d40ced550adec02fb9b7f49dc5665edc3c14cee7",
+      "finalProductSha256": "9a5f4876c18fe964dff7dcab19b8e2eb03270580a5726df3fdf3e57d22c75bc1"
+    },
+    {
+      "path": "python/harness_tui.py",
+      "replSha256": "3007bfff262767b04ba26cd9ffda25e3c4df43ec7e4264c1e810ae09c70f1dbb",
+      "finalProductSha256": "5bc7b9e48608034dad0abff045579d3a28f893a267f70fba1d20c5fdc8c283b8"
+    },
+    {
+      "path": "src/agent-instructions.ts",
+      "replSha256": "30827c0680fc307b94d68af45c1534c1fbfe7f3a4dbd493f9b471c39869eeff6",
+      "finalProductSha256": "fe630abaedd79099cc42dea1776d19c06fec305b51fb2a7d30774c20145f02c0"
+    },
+    {
+      "path": "src/chat-cells.ts",
+      "replSha256": "9c9b5204dfb3c2008da8b73c6acfc63d6eae4f3c7cf2a65acc64f80cebfcddb2",
+      "finalProductSha256": "efce142c02f580b123d143d3b17c93c637ae450c7160a65891d923f8921dbfb8"
+    },
+    {
+      "path": "src/chat-commands.ts",
+      "replSha256": "76ae7b0c8404071be4f882452e5f52ba345b6ce5785c6900969a4adcb19d393d",
+      "finalProductSha256": "f3ddc3c4fc7b042501fcb27c04c691aa0c13c0e3f4e9f59280febcd6e6223076"
+    },
+    {
+      "path": "src/chat-layout.ts",
+      "replSha256": null,
+      "finalProductSha256": "2938d7dd9e49b14b135ec48bdae22361ebd7fa08991b404804b834cb84aff01b"
+    },
+    {
+      "path": "src/chat-python.ts",
+      "replSha256": "8675ea7403fdc71343508a3792a137813b51d3f0c21db037835342209ad103db",
+      "finalProductSha256": "ac92eb1803cc5e3d0ad9fbc93148ee2de0dca4e3e6a06f040e81191fae6d6036"
+    },
+    {
+      "path": "src/chat-ui.ts",
+      "replSha256": "dbc27533f00b1420968a15c440df90e58e73047e9b21f5939cd184c497679b14",
+      "finalProductSha256": "50eb3b81f5273b775d9a5945ad1f3f99fe8fdc1bc1f389f2d6851e98f52925e7"
+    },
+    {
+      "path": "src/chat.ts",
+      "replSha256": "34e1e3931befd9eacdfc97ab1ea3b5e0a5a1b9bcd8bd678042a788f9aa59fd30",
+      "finalProductSha256": "042d7d2d52f08cfe8a11dffdf9b513d9b442da5169f646215d1202f1567bc9ea"
+    },
+    {
+      "path": "src/cli-options.ts",
+      "replSha256": null,
+      "finalProductSha256": "f931a075fe0cdba706fa854899e2575ff7926ab013cd636178fad6abf6ac48ee"
+    },
+    {
+      "path": "src/cli.ts",
+      "replSha256": "f2d3466ddf7b00db459c115694d4dfde3bbd3d4e34c5f024544594376ae9d47c",
+      "finalProductSha256": "fe76835bff8e10cc854f9d7e8608d3025246f912030c829baad6451384e0725f"
+    },
+    {
+      "path": "src/repl-tool.ts",
+      "replSha256": "0deb6ee75cecd8536b117f214540e459d323fc2e0e4065cf7061c8625b66ebb2",
+      "finalProductSha256": "24329ba507fdaf401a78ba40948001c1f7480f7ac6d098bea45429f441cfcc5b"
+    },
+    {
+      "path": "src/session-log.ts",
+      "replSha256": "dd895accca688e25481a631badb1172c4103534b95868190032b1fbba02188ac",
+      "finalProductSha256": "c449d814e708c9346e3b7b6d2c0581dd8d9d422aabaa3c614111275a489792e7"
+    },
+    {
+      "path": "src/session.ts",
+      "replSha256": "474448f0cc2cfa4e5084b58d9b7dbd19b2acac583f5e20e9af83a9c1bdd7f3ff",
+      "finalProductSha256": "77725eda90ece24948a4c01c12e6297c3b150afd05bc9160a5f87b4cf9499c18"
+    },
+    {
+      "path": "src/subagents.ts",
+      "replSha256": null,
+      "finalProductSha256": "240085efe4878da2fb8ba372687fd0090520e1b0cdeb7bd236a034887867bd0b"
+    },
+    {
+      "path": "tests/compaction-session.test.ts",
+      "replSha256": "395f4b8eae41a11db59fb53879a6567d34223565827f90c06b646c8f0aebf98f",
+      "finalProductSha256": "1b9ffda3b4083cba21fd1bd54b6a744a523c11d55f3dccd117d222adc71dc9a7"
+    },
+    {
+      "path": "tests/subagents.test.ts",
+      "replSha256": null,
+      "finalProductSha256": "3ead1eb81f05f65acc8147cda95bc87d4114fd73cbb70b3db6f3430efe387dce"
+    }
+  ],
+  "benchmarkChanges": [
+    {
+      "path": "docs/research/2026-12-08-codebench-portfolio-preregistration.md",
+      "beforeSha256": null,
+      "afterSha256": "c4d284c27392c35bdb1d3755c9633503d36a1e5ebefb74ddecc933167b77bf89"
+    },
+    {
+      "path": "tests/bench-code-portfolio.test.ts",
+      "beforeSha256": null,
+      "afterSha256": "4e8e27c054b8bf0925fb77f029c9289b868cb32df770ece069be033095c0faa0"
+    },
+    {
+      "path": "tools/bench-code/build-environment.ts",
+      "beforeSha256": "a673695a08e4c6b78799fdbff6a6d1fa20d76a550deee69757e57007957237c5",
+      "afterSha256": "af6ef8d35a5ee23dcb1bcc2fc4818fa4469867ccd859c145b0a25f313265765e"
+    },
+    {
+      "path": "tools/bench-code/campaign.ts",
+      "beforeSha256": "c83c988efe0633c3d1de822b0607f43084295d6436e3f28a52057cf986521c85",
+      "afterSha256": "a95881dc5467282594064a7f08f094078264b59a04e032a652d09e1bdb39fcb6"
+    },
+    {
+      "path": "tools/bench-code/custom-grader.ts",
+      "beforeSha256": null,
+      "afterSha256": "e345c92ff52595482be8a3b98fd9aae68bf89a852e479921726561e4d8a01cac"
+    },
+    {
+      "path": "tools/bench-code/local-worker.ts",
+      "beforeSha256": "8701f23d5e739e7e49aa6b2b2fa3c97eee8069396321336975ac72cc1898bedd",
+      "afterSha256": "1f2953abeeb18bf8f42b55e742deed800e37d8b93b643b78ae68ba322ba88324"
+    },
+    {
+      "path": "tools/bench-code/mode.ts",
+      "beforeSha256": null,
+      "afterSha256": "812a4704d1b3cf4ac29777645b9fff338286e9c3290e9c20bc7f8a71619d88c2"
+    },
+    {
+      "path": "tools/bench-code/patch-grader.ts",
+      "beforeSha256": "bf6aa8785d516b36bf6c877f04d488649d497007f814121ab9226106afb4ce82",
+      "afterSha256": "b1eb7043cdf2353519c4d2c87ba0366c59663231ab535f344bff90ccb85c6d53"
+    },
+    {
+      "path": "tools/bench-code/portfolio-cli.ts",
+      "beforeSha256": null,
+      "afterSha256": "364d414f9fbdaea661c328a00827f603e90c6fe3e42a17311f53a35cc837dcef"
+    },
+    {
+      "path": "tools/bench-code/portfolio-environment.ts",
+      "beforeSha256": null,
+      "afterSha256": "751691e81065f7fd721a1a09f03cbc6928a9d14b2f518f2d27d9382ce61b447f"
+    },
+    {
+      "path": "tools/bench-code/portfolio-reserve-proofs.ts",
+      "beforeSha256": null,
+      "afterSha256": "5d2e6b6cecaf350856dcb6172c4d866f225943047f3878fa8494aacc8d1fc815"
+    },
+    {
+      "path": "tools/bench-code/portfolio.ts",
+      "beforeSha256": null,
+      "afterSha256": "a5a91f1c07408d075e987fc16258843b23414667f4b7f21a7adbfb5fbaff2fd3"
+    },
+    {
+      "path": "tools/bench-code/preflight.ts",
+      "beforeSha256": "04e77df301135e439c23bea87f6fd5d32975350d3db12c13df456278867cbc4d",
+      "afterSha256": "cfe58c627cc5a93f23f954570ddb0404926db033c501305d1c15ae396d43e8ba"
+    },
+    {
+      "path": "tools/bench-code/provenance.ts",
+      "beforeSha256": "880152cb40d159b9e61e6fe0d37acab6f32b39b850b5c73d03c263e4d885b0a9",
+      "afterSha256": "30213388e38e868f4aecd7741d119a247b54b419a2403ebcf1c861fb047d5aae"
+    },
+    {
+      "path": "tools/bench-code/registry.ts",
+      "beforeSha256": null,
+      "afterSha256": "f57f96cd50cacf135f350950cf2669229cae0c0b9f35987def78a2d6d3a5c7c4"
+    },
+    {
+      "path": "tools/bench-code/score.ts",
+      "beforeSha256": "0dac10d4c40860365b64c245304719d052fdfe7d63b3ba2a9ddf3fe930b22058",
+      "afterSha256": "8224d7dc863808f700618b5758c0c554eda43c4302ac062dd8e0a55978b9c8ad"
+    },
+    {
+      "path": "tools/bench-code/solo-proof.ts",
+      "beforeSha256": null,
+      "afterSha256": "e4cf3290f8f9c5679221da8bec09da1704f5104cc9e45c9e65cdc3655c9b1001"
+    },
+    {
+      "path": "tools/bench-code/specs.ts",
+      "beforeSha256": "37a8cf7f70f3c48cf5ff60d36cd647d3be7d52db73f264f4fd44ca8a4ee1889e",
+      "afterSha256": "685f939f372b24da576f5227f6376b64d2b4965c7f5663a9b36fde99fd16d623"
+    },
+    {
+      "path": "tools/bench-code/transcript-privacy.ts",
+      "beforeSha256": null,
+      "afterSha256": "58c7ff6b3f9e6f0baaa907238a961140b639920b0f189edb3cbddd29686c620a"
+    }
+  ],
+  "caseRegistrySha256": "a6aa7ca5a57ce1829302247b2890f4e11a937ec8d470530e2f6ac708acc60899",
+  "sourcePolicy": "Use the released integrated solo product archive as the common normal/solo reference; do not read mutable workspace product files for measurement. Historical REPL arm remains separate."
+}

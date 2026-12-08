@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import type { Agent } from "@earendil-works/pi-agent-core";
+import { subagentPolicy } from "./subagents.ts";
+import type { SubagentPolicy } from "./subagents.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import { redactor } from "../tools/bench/process.ts";
 
@@ -14,7 +16,7 @@ export class SessionLogError extends Error {}
 type FinalStatus = "finished" | "error" | "cancelled";
 export interface SessionIdentity {
   schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null;
-  cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string;
+  cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy;
 }
 export interface SessionEvent {
   schemaVersion: 1; sessionId: string; seq: number; at: string; turnId: string | null;
@@ -74,7 +76,7 @@ export class SessionLog {
   private finalStatus?: FinalStatus;
   private readonly onFailure?: () => void;
 
-  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; environment?: NodeJS.ProcessEnv; onFailure?: () => void }) {
+  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; onFailure?: () => void }) {
     const cwd = resolve(options.cwd ?? process.cwd());
     const environment = options.environment ?? process.env;
     const secrets = Object.entries(environment).filter(([key, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && value && value.trim().length >= 4);
@@ -89,7 +91,7 @@ export class SessionLog {
     mkdirSync(this.directory, { mode: 0o700 });
     this.path = join(this.directory, "events.jsonl");
     this.identity = { schemaVersion: 1, sessionId, pid: process.pid, processStarted: processStarted(process.pid), cwd: this.clean(cwd),
-      startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model) };
+      startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents) };
     writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     this.fd = openSync(this.path, "wx", 0o600);
     this.record("session_started", { ...this.identity, excerptChars: SESSION_EXCERPT_CHARS });
@@ -187,7 +189,7 @@ export class SessionLog {
         : typeof event.callId === "string" ? this.origins.get(`call:${event.callId}`) ?? null
         : this.origins.get(`agent:${agentId}`) ?? null;
       switch (event.type) {
-        case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model }, agentId); break;
+        case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
           objective: this.excerpt(String(event.objective ?? "")) }, agentId); break;
         case "model_input": this.record("model_started", { callId: event.callId }, agentId); break;

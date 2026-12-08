@@ -1,3 +1,4 @@
+import { parseSubagentsArgs } from "./cli-options.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
@@ -8,6 +9,7 @@ import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRo
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
   --chat     /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
@@ -21,7 +23,7 @@ Raisonnement : max demandé pour le principal et chaque enfant ; maximum pris en
 Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+  const { args, subagents } = parseSubagentsArgs(process.argv.slice(2));
   if (args[0] === "--sessions" || args[0] === "--session") {
     try {
       const root = sessionLogRoot();
@@ -74,15 +76,17 @@ async function main(): Promise<void> {
     unsubscribe = undefined;
     log?.finish(signal.aborted ? "cancelled" : "finished");
     try {
-      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector,
+      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector, subagents,
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(),
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), subagents,
+      ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
+        AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },
-      onAgent(agent, agentId) {
+      onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
-        ui?.attach(agent, agentId);
+        ui?.attach(agent, agentId, runtime);
         const policy = thinkingPolicy(agent.state.model);
         if (!chat || debug) diagnostic(`[raisonnement] agent=${agentId} model=${agent.state.model.provider}/${agent.state.model.id} requested=${policy.requestedThinkingLevel} effective=${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? ` limite=${policy.thinkingLimitation}` : ""}`);
       } });

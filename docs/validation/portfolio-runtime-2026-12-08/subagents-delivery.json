@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "status": "delivered; source writes released",
+  "isolatedCopy": "/Users/Dabi/Documents/ChatGPT/Harness-solo-2026-12-08",
+  "configuration": {
+    "api": {
+      "subagents": "disabled"
+    },
+    "cli": "--subagents off",
+    "default": "enabled"
+  },
+  "offlineValidation": {
+    "baseline": {
+      "tests": 40,
+      "passed": 40,
+      "failed": 0,
+      "log": "solo-provenance/baseline-tests.log"
+    },
+    "targeted": {
+      "tests": 10,
+      "passed": 10,
+      "failed": 0,
+      "logs": [
+        "solo-tests.log",
+        "solo-tests-final.log"
+      ],
+      "note": "first targeted set 9 passed including compaction twice; final subagents set 6 passed after adding cancellation"
+    },
+    "full": {
+      "command": "node --test --test-concurrency=1 tests/*.test.ts",
+      "tests": 202,
+      "passed": 199,
+      "skipped": 3,
+      "failed": 0,
+      "log": "full-tests-serial.log"
+    },
+    "typecheck": "passed",
+    "upstreamSourceCheck": "10 files identical",
+    "initialFullSuiteFailure": "omitted copied upstream fixtures plus concurrent test timeouts; fixtures copied and entire suite rerun serially successfully",
+    "review": {
+      "standards": "no findings",
+      "spec": "no findings"
+    }
+  },
+  "noProviderCalls": true,
+  "noCommitOrPush": true,
+  "noWorktreeCreated": true,
+  "sharedSourcesModified": true,
+  "benchmarkToolsModified": false,
+  "frozenMeasurementCopyModified": false,
+  "recoveryAudit": {
+    "at": "2026-12-08T18:01:57.851564+00:00",
+    "priorValidationComplete": true,
+    "activeScopeProcesses": [],
+    "workToRestart": null,
+    "preservedConcurrentChange": "Latest src/chat-layout.ts copied readonly into isolated checkout; not part of solo patch",
+    "currentWorkspaceGitCheckpoint": "21c17ee09b909565ca75408a8315280756aee145",
+    "note": "No evidence of interrupted solo test/build; no tests/provider/build restarted due connection."
+  },
+  "integratedAtUTC": "2026-12-08T18:16:13.240497+00:00",
+  "referenceRoot": "/Users/Dabi/Documents/ChatGPT/Harness",
+  "build": "passed",
+  "compiledCliHelp": "passed offline",
+  "integrationTests": {
+    "passed": 18,
+    "failed": 0,
+    "log": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/subagents-mode-2026-12-08/integration-tests.log"
+  },
+  "latestTuiPreservationTests": {
+    "passed": 8,
+    "failed": 0
+  },
+  "sourceManifestSha256": "f01626e75fefb4083fa52fdeed6bf04bfb9f64aa1c990b873d0aa66ccd597fb7",
+  "patchSha256": "c0c6cc23cfacb7a1589cdd2a9752fee881b500419e5f76b1eadc6cde63ab7c44",
+  "sourceWritesReleased": true,
+  "pendingWorkInThisScope": false,
+  "replFrozenFilesUnchanged": 175,
+  "replSourceRelease": {
+    "threadId": "01a2563f-39a2-7c90-b9b5-2ef6ab07388c",
+    "release": "final answer delivered, idle; sourceWritesReleased=true reported by parent",
+    "frozenCopy": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout",
+    "technicalPreflightPassed": false,
+    "note": "No successful Ansible campaign imposed. Interrupted execution retained; offline patch quality does not requalify the execution."
+  },
+  "benchmarkOwnership": "Portfolio wires modes, builds common images, gates/hashes and performs first live solo zero-child evidence; no benchmark tools modified here."
+}

@@ -1,58 +1,48 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
-import { Container, Editor, Markdown, ProcessTerminal, Text, TuiMainScreen, CombinedAutocompleteProvider, matchesKey } from "@earendil-works/pi-tui";
+import { Editor, Markdown, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey } from "@earendil-works/pi-tui";
 import type { MarkdownTheme, Terminal } from "@earendil-works/pi-tui";
 import type { Writable } from "node:stream";
+import { spawnSync } from "node:child_process";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { TaskResult } from "./task-result.ts";
+import type { AgentSession } from "./session.ts";
+import type { PythonRuntime } from "./python-runtime.ts";
+import type { PythonVariables, PythonValue, PythonValueRequest } from "./chat-python.ts";
+import { inspectPython } from "./chat-python.ts";
 import { ChatCells, terminalText } from "./chat-cells.ts";
-import { ChatPanel } from "./chat-panel.ts";
-import type { PanelContent } from "./chat-panel.ts";
-import { CHAT_COMMANDS } from "./chat-commands.ts";
+import { ChatLayout } from "./chat-layout.ts";
+import type { WorkspaceAgent } from "./chat-layout.ts";
+import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
 
 const clean = terminalText;
-const short = (text: string, limit = 160) => {
-  const line = clean(text).replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${line.slice(0, limit)}…` : line;
-};
-const style = (code: number) => (text: string) => `\x1b[${code}m${text}\x1b[0m`;
-const accent = style(36), muted = style(90), bold = style(1);
-const theme: MarkdownTheme = {
-  heading: bold, link: accent, linkUrl: muted, code: accent, codeBlock: text => text, codeBlockBorder: muted,
-  quote: muted, quoteBorder: muted, hr: muted, listBullet: accent, bold, italic: style(3), strikethrough: style(9), underline: style(4),
-};
-
-interface AgentView {
-  name: string;
-  model: string;
-  unsubscribe?: () => void;
-  bubble?: Markdown;
-  lastText?: string;
-  result?: TaskResult;
+const short = (s: string, n = 160) => { const t = clean(s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
+const style = (n: number) => (s: string) => `\x1b[${n}m${s}\x1b[0m`;
+const muted = style(90), bold = style(1);
+const theme: MarkdownTheme = { heading: bold, link: bold, linkUrl: muted, code: s => s, codeBlock: s => s, codeBlockBorder: muted,
+  quote: muted, quoteBorder: muted, hr: muted, listBullet: muted, bold, italic: style(3), strikethrough: style(9), underline: style(4) };
+interface AgentView extends WorkspaceAgent {
+  unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
-export interface ChatUIOptions {
-  output: Writable;
-  terminal: boolean;
-  onInterrupt: () => void;
-  /** Test seam uses the public Pi terminal interface, without a model transport. */
-  terminalAdapter?: Terminal;
-}
+export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: () => void; terminalAdapter?: Terminal }
+export interface VariableTarget { key: string; agent: Agent; runtime: PythonRuntime }
+export type ChatInput = string | { type: "inspect_variable"; target: VariableTarget; request: PythonValueRequest };
 
-/** Projects public agent events and bounded host cell copies, never private reasoning/protocol. */
+/** Host projection only. Neither provider payloads nor private thinking enter the workspace. */
 export class ChatUI {
   readonly cells = new ChatCells();
-  private cellDisplay: "compact" | "expanded" = "compact";
-  private toolStatus = true;
-  private panel?: ChatPanel;
   private readonly options: ChatUIOptions;
-  private readonly tui?: TuiMainScreen;
-  private readonly transcript = new Container();
-  private readonly footer = new Text("Prêt · Entrée envoyer · Alt+Entrée nouvelle ligne · ↑ historique · Ctrl-O cellules · /help · Ctrl-C quitter", 1, 0);
-  private readonly editor?: Editor;
+  private readonly tui?: TuiAltScreen;
+  private readonly workspace?: ChatLayout;
   private readonly agents = new Map<string, AgentView>();
-  private readonly queue: string[] = [];
-  private pendingInput?: (value: string | undefined) => void;
+  private generation = 1;
+  private toolStatus = true;
+  private queue: ChatInput[] = [];
+  private pendingInput?: (value: ChatInput | undefined) => void;
   private inputEnded = false;
   private started = false;
+  private running = false;
+  private inspecting = false;
+  private timer?: ReturnType<typeof setInterval>;
   private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   private startedAt = 0;
   private mainFinalText?: string;
@@ -60,217 +50,264 @@ export class ChatUI {
   constructor(options: ChatUIOptions) {
     this.options = options;
     if (options.terminal) {
-      this.tui = new TuiMainScreen(options.terminalAdapter ?? new ProcessTerminal());
-      this.editor = new Editor(this.tui, { borderColor: accent, selectList: {
-        selectedPrefix: accent, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted,
-      } }, { paddingX: 1 });
-      this.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(CHAT_COMMANDS, process.cwd(), null));
-      this.editor.onSubmit = text => {
-        this.editor!.addToHistory(text);
-        if (this.pendingInput) { const resolve = this.pendingInput; this.pendingInput = undefined; resolve(text); }
-        else this.queue.push(text);
-      };
-      this.tui.addChild(this.transcript);
-      this.tui.addChild(this.editor);
-      this.tui.addChild(this.footer);
-      this.tui.setFocus(this.editor);
+      const terminal = options.terminalAdapter ?? new ProcessTerminal();
+      this.tui = new TuiAltScreen(terminal, true, undefined, { mouse: true });
+      this.view("main");
+      this.workspace = new ChatLayout({ agents: () => [...this.agents.values()], rows: () => terminal.rows,
+        redraw: () => this.render(), busy: () => this.running || this.inspecting, cells: this.cells, inspect: (key, request) => this.requestVariable(key, request) });
+      this.tui.setLayoutRoot(this.workspace); this.tui.setFocus(this.workspace);
       this.tui.addInputListener(data => {
         if (matchesKey(data, "ctrl+o")) { this.showCells(); return { consume: true }; }
         if (matchesKey(data, "ctrl+c")) { options.onInterrupt(); return { consume: true }; }
-        if (matchesKey(data, "ctrl+d") && !this.editor!.getText()) { this.endInput(); return { consume: true }; }
+        if (matchesKey(data, "ctrl+d") && !this.workspace!.current.editor?.getText()) { this.endInput(); return { consume: true }; }
         return undefined;
       });
     }
   }
-
+  private view(id: string): AgentView {
+    const key = `${this.generation}/${id}`;
+    let view = this.agents.get(key);
+    if (!view) {
+      view = { key, id, session: this.generation, name: id === "main" ? "Principal" : id, model: "", status: "Initialisation", active: false,
+        since: Date.now(), archived: false, entries: [], channel: 0, inspectorScroll: 0, chatScroll: 0, variableFilter: "" };
+      this.agents.set(key, view);
+      if (this.tui) {
+        const editor = view.editor = new Editor(this.tui, { borderColor: muted, selectList: {
+          selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } }, { paddingX: 1, autocompleteMaxVisible: 4 });
+        editor.setAutocompleteProvider(new CombinedAutocompleteProvider(CHAT_COMMANDS, process.cwd(), null));
+        editor.onChange = () => this.lockEditors();
+        editor.onSubmit = text => this.submit(text, view!);
+      }
+      // Retain settled workers for navigation, but don't accumulate unbounded process references.
+      if (this.agents.size > 128) {
+        const oldest = [...this.agents.values()].find(a => (a.id !== "main" || a.archived) && !a.active && a.key !== this.workspace?.current.key);
+        if (oldest) { oldest.unsubscribe?.(); this.agents.delete(oldest.key); }
+      }
+    }
+    return view;
+  }
+  private status(view: AgentView, status: string, active: boolean): void {
+    if (view.status !== status || view.active !== active) view.since = Date.now();
+    view.status = status; view.active = active;
+  }
+  private lockEditors(): void {
+    for (const a of this.agents.values()) if (a.editor) a.editor.disableSubmit = (this.running || this.inspecting) && !a.editor.getText().trimStart().startsWith("/");
+  }
+  private submit(text: string, view: AgentView): void {
+    view.editor?.addToHistory(text);
+    const command = text.trim();
+    if (this.local(command)) return;
+    if (this.running || this.inspecting) {
+      if (["/exit", "/quit"].includes(command)) this.options.onInterrupt();
+      else { view.editor?.setText(text); this.note("Attendre la réponse avant cet envoi. /cells et /vars restent consultables."); }
+      return;
+    }
+    if (command && !command.startsWith("/")) this.workspace?.select(this.view("main").key);
+    if (this.pendingInput) { const resolve = this.pendingInput; this.pendingInput = undefined; resolve(text); }
+    else this.queue.push(text);
+  }
+  private local(command: string): boolean {
+    if (!this.workspace) return false;
+    if (/^\/cells(?:\s|$)/.test(command)) {
+      const arg = command.slice(6).trim();
+      if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) this.showView("Cellules", "Usage : /cells ou /cells N.");
+      else this.showCells(arg ? Number(arg) : undefined);
+    } else if (command === "/chat") this.workspace.closePanel();
+    else if (command === "/agents") this.workspace.showAgents();
+    else if (/^\/agent(?:\s|$)/.test(command)) {
+      const name = command.slice(6).trim();
+      const view = [...this.agents.values()].findLast(a => a.session === this.generation && [a.id, a.name, a.key].some(n => n.toLowerCase() === name.toLowerCase()));
+      if (view) this.workspace.select(view.key); else this.showView("Agents", "Agent introuvable. /agents ouvre l’arbre.");
+    } else if (command === "/help") this.showView("Aide Harness", CHAT_HELP);
+    else if (/^\/settings(?:\s|$)/.test(command)) this.settings(command.split(/\s+/).slice(1));
+    else if (command === "/copy") {
+      try {
+        const text = this.workspace.copyText();
+        if (process.platform !== "darwin") throw new Error("Utiliser la sélection du terminal pour copier sur ce système.");
+        const result = spawnSync("pbcopy", [], { input: text, timeout: 1000 });
+        if (result.status !== 0) throw new Error("Presse-papiers indisponible.");
+        this.note("Canal sélectionné copié.");
+      } catch (error) { this.showView("Copie", error instanceof Error ? error.message : "Copie impossible."); }
+    } else if (/^\/vars(?:\s|$)/.test(command) && (this.agents.get(this.workspace.current.key)?.runtime?.usable === false || this.workspace.current.archived)) {
+      const a = this.workspace.current;
+      a.panel = { kind: "vars" }; a.variableFilter = command.slice(5).trim(); a.selectedVariable = a.variableFilter || undefined;
+      a.variableDetail = undefined; a.inspectorScroll = 0;
+      a.variableNote = a.variables ? "Instantané enregistré · kernel fermé." : "Kernel fermé ; aucun instantané disponible.";
+      this.render();
+    } else if (/^\/vars(?:\s|$)/.test(command) && (this.running || this.inspecting)) {
+      const a = this.workspace.current;
+      a.panel = { kind: "vars" }; a.variableNote = "Agent occupé : /vars pourra actualiser après la réponse.";
+      this.render();
+    } else return false;
+    return true;
+  }
   start(model: string): void {
-    this.note(`HARNESS  ·  ${model}\nMessages et actions observés · Ctrl-O cellules · /vars · /skills · /new · /help`);
-    this.started = true;
-    this.tui?.start();
+    this.view("main").model = model; this.status(this.view("main"), "Prêt", false);
+    if (!this.tui) this.note(`HARNESS · ${model}\nMessages et actions observés · /cells · /vars · /help`);
+    this.started = true; this.tui?.start();
+    this.timer = setInterval(() => { if ([...this.agents.values()].some(a => a.active)) this.render(); }, 120);
+    this.timer.unref();
   }
-
-  async *messages(): AsyncGenerator<string> {
+  async *messages(): AsyncGenerator<ChatInput> {
     while (true) {
-      const line = this.queue.length ? this.queue.shift()! : this.inputEnded ? undefined
-        : await new Promise<string | undefined>(resolve => { this.pendingInput = resolve; });
-      if (line === undefined) return;
-      yield line;
+      const text = this.queue.length ? this.queue.shift()! : this.inputEnded ? undefined : await new Promise<ChatInput | undefined>(resolve => { this.pendingInput = resolve; });
+      if (text === undefined) return; yield text;
     }
   }
-
-  endInput(): void {
-    this.inputEnded = true;
-    this.pendingInput?.(undefined);
-    this.pendingInput = undefined;
-  }
-
+  endInput(): void { this.inputEnded = true; this.pendingInput?.(undefined); this.pendingInput = undefined; }
   private render(): void { if (this.started) this.tui?.requestRender(); }
-  note(text: string): void {
-    const value = clean(text);
-    if (this.tui) this.transcript.addChild(new Text(muted(value), 1, 1));
-    else this.options.output.write(`${value}\n`);
+  /** Last public screen, for local diagnostics/PTY verification; never a model context. */
+  screenLines(): readonly string[] { return this.tui?.getScreenLines() ?? []; }
+  private noteFor(view: AgentView, text: string): void {
+    if (this.tui) view.entries.push({ component: new Text(muted(clean(text)), 0, 1) });
+    else this.options.output.write(`${clean(text)}\n`);
     this.render();
   }
-
-  private answer(label: string, text: string): Markdown | undefined {
-    const value = clean(text);
-    if (!this.tui) { this.options.output.write(`\n${label}\n${value}\n`); return; }
-    this.transcript.addChild(new Text(bold(clean(label)), 1, 1));
-    const body = new Markdown(value, 1, 0, theme);
-    this.transcript.addChild(body);
-    this.render();
-    return body;
+  note(text: string): void { this.noteFor(this.view("main"), text); }
+  private answer(label: string, text: string, view = this.view("main")): Markdown | undefined {
+    if (!this.tui) { this.options.output.write(`\n${clean(label)}\n${clean(text)}\n`); return; }
+    const body = new Markdown(clean(text), 0, 0, theme);
+    view.entries.push({ component: new Text(bold(clean(label)), 0, 1) }, { component: body });
+    this.render(); return body;
   }
-
-  resetSession(): void {
-    this.dismissPanel();
-    for (const view of this.agents.values()) view.unsubscribe?.();
-    this.agents.clear();
-    this.cells.resetSession();
-    this.mainFinalText = undefined;
+  showView(title: string, text: string): void {
+    if (this.workspace) { this.workspace.current.panel = { kind: "text", title: clean(title), text: clean(text) }; this.workspace.current.inspectorScroll = 0; this.render(); }
+    else this.note(`${title}\n${text}`);
   }
-
-  private dismissPanel(): void {
-    if (!this.panel) return;
-    this.tui?.hideOverlay();
-    this.panel = undefined;
-    this.render();
-  }
-
-  private showPanel(content: () => PanelContent): void {
-    this.dismissPanel();
-    if (!this.tui) { const view = content(); this.note(`${view.title}\n${view.text ?? view.entries?.map(e => e.label).join("\n") ?? ""}`); return; }
-    this.panel = new ChatPanel(content, () => this.tui!.terminal.rows, () => this.render(), () => this.dismissPanel());
-    this.tui.showOverlay(this.panel, { width: "96%", maxHeight: "85%", anchor: "center" });
-    this.render();
-  }
-
-  showView(title: string, text: string): void { this.showPanel(() => ({ title, text })); }
-
   showCells(number?: number): void {
-    if (number !== undefined) {
-      const cell = this.cells.get(number);
-      if (!cell) { this.note("Cellule inconnue ou expirée ; /cells donne les numéros retenus."); return; }
-      this.showPanel(() => ({ title: `Cellule #${number} · copie hôte`, text: this.cells.detail(cell) }));
-    } else if (!this.tui) this.note(this.cells.index());
-    else this.showPanel(() => ({ title: `Cellules · ${this.cells.list().length}/128 · ${this.cells.omitted} expirées · copie hôte`,
-      entries: this.cells.list().map(row => ({ key: row.key, label: this.cells.summary(row), detail: this.cells.detail(row) })) }));
+    if (this.workspace) this.workspace.showCells(number);
+    else { const cell = number === undefined ? undefined : this.cells.get(number); this.note(cell ? this.cells.detail(cell) : this.cells.index()); }
   }
-
   settings(args: readonly string[]): void {
-    if (args.length) {
-      if (args.length === 2 && args[0] === "cells" && ["compact", "expanded"].includes(args[1]!)) this.cellDisplay = args[1] as "compact" | "expanded";
-      else if (args.length === 2 && args[0] === "tools" && ["on", "off"].includes(args[1]!)) this.toolStatus = args[1] === "on";
-      else { this.note("Réglage inconnu : /settings cells compact|expanded ou /settings tools on|off"); return; }
-    }
-    this.note(`Affichage du lancement · cells ${this.cellDisplay} · tools ${this.toolStatus ? "on" : "off"}\nPi TUI 1.8.0 · palette terminal cyan/gris · aucun changement de modèle, d'effort ou de budget.`);
+    if (args[0] === "tools" && ["on", "off"].includes(args[1] ?? "") && args.length === 2) this.toolStatus = args[1] === "on";
+    else if (args[0] === "cells" && ["expanded", "compact"].includes(args[1] ?? "") && args.length === 2) {
+      if (args[1] === "expanded") this.showCells();
+      else this.workspace?.closePanel();
+    } else if (args.length) { this.note("Usage : /settings cells compact|expanded ; /settings tools on|off"); return; }
+    this.note(`Affichage local · statuts outils ${this.toolStatus ? "on" : "off"}. Aucun modèle, effort ou budget modifié.`);
   }
-
-  beginTurn(prompt: string): void {
-    this.cells.beginTurn();
-    this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    this.startedAt = Date.now();
-    this.mainFinalText = undefined;
-    this.answer("Vous", prompt);
-    this.note("Principal · requête en cours");
-    if (this.editor) this.editor.disableSubmit = true;
-    this.footer.setText("En cours · brouillon modifiable · envoi après la réponse · Ctrl-C annuler et quitter");
+  setSession(session: AgentSession): void { const main = this.view("main"); main.agent = session.agent; main.runtime = session.runtime; }
+  variableTarget(): VariableTarget | undefined {
+    const view = this.workspace ? this.agents.get(this.workspace.current.key) : this.view("main");
+    return view?.agent && view.runtime ? { key: view.key, agent: view.agent, runtime: view.runtime } : undefined;
+  }
+  private requestVariable(key: string, request: PythonValueRequest): void {
+    const view = this.agents.get(key);
+    if (!view) return;
+    if (this.running || this.inspecting) { view.variableNote = "Inspection indisponible pendant le travail ; réessayer après la réponse."; this.render(); return; }
+    if (!view.agent || !view.runtime?.usable) { view.variableNote = "Kernel fermé ; seuls les aperçus déjà enregistrés restent disponibles."; this.render(); return; }
+    const action: ChatInput = { type: "inspect_variable", target: { key, agent: view.agent, runtime: view.runtime }, request };
+    if (this.pendingInput) { const resolve = this.pendingInput; this.pendingInput = undefined; resolve(action); }
+    else this.queue.push(action);
+  }
+  beginInspection(key: string): void { this.inspecting = true; const a = this.agents.get(key); if (a) this.status(a, "Inspection Python locale", true); this.lockEditors(); this.render(); }
+  endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? "Prêt" : "Kernel fermé", false); this.lockEditors(); this.render(); }
+  showVariables(snapshot: PythonVariables | undefined, key: string, note?: string, filter = ""): void {
+    const a = this.agents.get(key);
+    if (!a) return;
+    if (snapshot) { a.variables = { data: snapshot, at: Date.now() }; a.variableDetail = undefined; a.selectedVariable = filter || undefined; }
+    a.variableNote = note; a.variableFilter = filter; a.panel = { kind: "vars" }; a.inspectorScroll = 0;
+    if (!this.tui && snapshot) this.showView("Variables Python · instantané local", snapshot.variables.map(v => `${v.name} · ${v.type} · ${v.preview}`).join("\n"));
     this.render();
   }
-
+  showVariableValue(value: PythonValue, key: string): void {
+    const a = this.agents.get(key); if (!a) return;
+    a.variableDetail = { data: value, at: Date.now() }; a.selectedChild = 0; a.variableNote = undefined; a.panel = { kind: "vars" }; a.inspectorScroll = 0;
+    if (!this.tui) this.note(`${value.name} · ${value.type}\n${value.text ?? value.preview}\n${value.children.map(c => `${c.label} · ${c.preview}`).join("\n")}`);
+    this.render();
+  }
+  async captureWorkerVariables(agent: Agent, id: string, runtime: PythonRuntime, signal: AbortSignal): Promise<void> {
+    const view = this.view(id);
+    this.status(view, "Enregistre les variables", true); this.render();
+    try { view.variables = { data: await inspectPython({ agent, runtime }, signal), at: Date.now() }; }
+    catch { view.variableNote = "Instantané avant fermeture indisponible."; }
+    this.render();
+  }
+  resetSession(): void {
+    for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined;
+    this.workspace?.select(this.view("main").key);
+  }
+  beginTurn(prompt: string): void {
+    this.running = true; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    this.startedAt = Date.now(); this.mainFinalText = undefined; this.answer("Vous", prompt);
+    this.note("Principal · requête en cours"); this.status(this.view("main"), "Préparation de la requête", true); this.lockEditors(); this.render();
+  }
   finishTurn(answer: string, result?: TaskResult): void {
-    // Classic final text has already been streamed; structured handoffs have not.
-    if (result && artifactText(result) === this.mainFinalText) {
-      this.note([`Principal · ${result.status}`,
-        ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []),
-        ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
-    } else if (result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
+    if (result && artifactText(result) === this.mainFinalText) this.note([`Principal · ${result.status}`,
+      ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []), ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
+    else if (result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
     const u = this.usage;
     this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - this.startedAt) / 1000).toFixed(1)} s`);
-    if (this.editor) this.editor.disableSubmit = false;
-    this.footer.setText("Prêt · Entrée envoyer · Alt+Entrée nouvelle ligne · ↑ historique · Ctrl-O cellules · /help · Ctrl-C quitter");
-    this.render();
+    this.running = false; this.status(this.view("main"), "Prêt", false); this.lockEditors(); this.render();
   }
-
-  attach(agent: Agent, id: string): void {
-    this.agents.get(id)?.unsubscribe?.();
-    const view = this.agents.get(id) ?? { name: id === "main" ? "Principal" : id, model: `${agent.state.model.provider}/${agent.state.model.id}` };
-    this.agents.set(id, view);
+  attach(agent: Agent, id: string, runtime?: PythonRuntime): void {
+    const view = this.view(id); view.unsubscribe?.(); view.agent = agent; view.runtime = runtime;
+    view.model = `${agent.state.model.provider}/${agent.state.model.id}`;
     view.unsubscribe = agent.subscribe(event => this.event(id, view, event));
   }
-
   private event(id: string, view: AgentView, event: AgentEvent): void {
     const label = id === "main" ? "Principal" : `Worker ${view.name}`;
-    if (event.type === "agent_start" && id !== "main") this.note(`${label} · actif · ${view.model}`);
+    if (event.type === "agent_start" && id !== "main") this.noteFor(view, `${label} · actif · ${view.model}`);
     if (event.type === "message_start" && event.message.role === "assistant") view.bubble = undefined;
     if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
-      // Only public assistant text blocks. Thinking, signatures and tool arguments are excluded.
       const text = event.message.content.filter(block => block.type === "text").map(block => block.text).join("");
       if (text && (this.tui || event.type === "message_end")) {
-        if (view.bubble) view.bubble.setText(clean(text));
-        else view.bubble = this.answer(label, text);
-        this.render();
+        if (view.bubble) view.bubble.setText(clean(text)); else view.bubble = this.answer(label, text, view);
+        this.status(view, "Réponse en cours", true);
       }
       if (event.type === "message_end") {
-        const usage = event.message.usage;
-        this.usage.input += usage.input;
-        this.usage.output += usage.output;
-        this.usage.cacheRead += usage.cacheRead;
-        this.usage.cacheWrite += usage.cacheWrite;
-        if (text) {
-          view.lastText = text;
-          if (id === "main") this.mainFinalText = text;
-        }
+        const u = event.message.usage;
+        this.usage.input += u.input; this.usage.output += u.output; this.usage.cacheRead += u.cacheRead; this.usage.cacheWrite += u.cacheWrite;
+        if (text) { view.lastText = text; if (id === "main") this.mainFinalText = text; }
       }
     }
-    if (this.toolStatus && event.type === "tool_execution_start") this.note(`${label} · Python : cellule en cours`);
-    if (this.toolStatus && event.type === "tool_execution_end") this.note(`${label} · Python : ${event.isError ? "erreur de cellule (transmise à l’agent)" : "cellule terminée"}`);
+    if (event.type === "tool_execution_start") { this.status(view, "Exécution Python", true); if (this.toolStatus) this.noteFor(view, `${label} · Python : cellule en cours`); }
+    if (event.type === "tool_execution_end" && this.toolStatus) this.noteFor(view, `${label} · Python : ${event.isError ? "erreur de cellule (transmise à l’agent)" : "cellule terminée"}`);
+    this.render();
   }
-
   readonly trace: ReplObserver = event => {
     this.cells.observe(event);
-    if (event.type === "cell_end" || event.type === "cell_failure") {
-      const row = this.cells.list().findLast(row => row.cellId === event.cellId && row.runtime.endsWith(`/${event.agentId}`));
-      if (row && this.tui) {
-        this.note(`${this.cells.summary(row)}\n${short(row.code, 100)}${this.cellDisplay === "expanded" ? `\n${short(row.channels, 400)}` : ""}`);
-      }
+    const id = String(event.agentId ?? "main"), view = this.view(id);
+    if (event.type === "model_input") this.status(view, "Réflexion en cours", true);
+    if (event.type === "cell_start") {
+      const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);
+      if (c && this.tui) view.entries.push({ cell: c.number });
+      this.status(view, "Exécution Python", true);
     }
-    this.render();
-    const id = String(event.agentId);
+    if (event.type === "runtime_event") {
+      const e = event.event as { event?: string; data?: { type?: string } } | undefined;
+      if (e?.event === "host_request" && /^(task\.(run|wait|collect)|rlm\.(collect|wait))$/.test(e.data?.type ?? "")) this.status(view, "Attend les workers", true);
+    }
     if (event.type === "child_admitted") {
-      this.agents.set(id, { name: String(event.name), model: String(event.model) });
+      view.name = String(event.name); view.model = String(event.model); this.status(view, "Démarrage", true);
       this.note(`Délégation → ${event.name} · ${event.model}\n${short(String(event.objective))}`);
+      this.noteFor(view, `Mission reçue\n${String(event.objective)}`);
     }
-    const view = this.agents.get(id);
-    if (!view) return;
     if (event.type === "task_finished") view.result = event.result as TaskResult | undefined;
+    if (event.type === "worker_inspection_error") view.variableNote = "Instantané avant fermeture indisponible.";
     if (event.type === "agent_settled" && id !== "main") {
-      const result = view.result;
-      this.note(`Worker ${view.name} · ${event.status === "done" ? `résultat reçu${result ? ` · ${result.status}` : ""}` : event.status === "cancelled" ? "annulé" : "échec"}`);
+      const result = view.result, status = event.status === "done" ? `résultat reçu${result ? ` · ${result.status}` : ""}` : event.status === "cancelled" ? "annulé" : "échec";
+      this.noteFor(view, `Worker ${view.name} · ${status}`);
       if (result) {
         const body = artifactText(result);
-        if (body !== view.lastText) this.answer(`Remise de ${view.name}`, short(body, 600));
-        if (result.remaining.length) this.note(`À suivre (${view.name}) : ${short(result.remaining.join(" ; "), 300)}`);
+        if (body !== view.lastText) this.answer(`Remise de ${view.name}`, body, view);
+        if (result.remaining.length) this.noteFor(view, `À suivre (${view.name}) : ${result.remaining.join(" ; ")}`);
       }
-      view.unsubscribe?.();
-      this.agents.delete(id);
+      this.status(view, event.status === "done" ? "Terminé" : event.status === "cancelled" ? "Annulé" : "Erreur", false);
+      view.unsubscribe?.(); view.unsubscribe = undefined;
     }
+    if (event.type === "turn_settled" || (event.type === "agent_settled" && id === "main")) this.status(view, "Prêt", false);
+    this.render();
   };
-
   close(): void {
-    this.endInput();
-    this.dismissPanel();
-    this.cells.close();
-    for (const view of this.agents.values()) view.unsubscribe?.();
-    this.agents.clear();
-    if (this.started) this.tui?.stop();
-    this.started = false;
+    this.endInput(); clearInterval(this.timer); this.cells.close();
+    for (const view of this.agents.values()) { view.unsubscribe?.(); view.unsubscribe = undefined; view.active = false; }
+    if (this.started) this.tui?.stop(); this.started = false;
   }
 }
-
 function artifactText(result: TaskResult): string {
-  const artifact = result.artifact;
-  const body = artifact && typeof artifact === "object" && !Array.isArray(artifact)
-    ? (artifact as Record<string, unknown>).answer ?? (artifact as Record<string, unknown>).source ?? artifact : artifact;
+  const a = result.artifact;
+  const body = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>).answer ?? (a as Record<string, unknown>).source ?? a : a;
   return typeof body === "string" ? body : JSON.stringify(body, null, 2);
 }

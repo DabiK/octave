@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { inspectPython } from "../src/chat-python.ts";
+import { inspectPython, inspectPythonValue } from "../src/chat-python.ts";
 import { AgentSession } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 
@@ -17,6 +17,8 @@ class Meta(type):
         raise RuntimeError('metaclass must not be accessed')
     def __hash__(self):
         raise RuntimeError('metaclass hash must not be accessed')
+    def __eq__(self, other):
+        raise RuntimeError('metaclass comparison must not run')
 class Trap(metaclass=Meta):
     def __repr__(self):
         raise RuntimeError('repr must not run')
@@ -38,10 +40,14 @@ answer = 42
     assert.equal(row("answer").preview, "42");
     assert.equal(row("trap").preview, "<non inspecté>");
     assert.equal(row("items").type, "list");
+    assert.match(row("items").preview, /non inspecté/);
     assert.match(row("big").preview, /bits/);
     assert.ok(row("text").preview.length < 110);
     assert.ok(!row("_hidden"));
     assert.ok(!row("OPENAI_API_KEY"));
+    const detail = await inspectPythonValue(session, { name: "items", path: [], offset: 0 }, new AbortController().signal);
+    assert.equal(detail.children[0]?.preview, "<non inspecté>");
+    assert.equal(detail.children[0]?.expandable, false);
     const verify = await session.runtime.execute("print(answer, len(text), len(items))");
     assert.equal(verify.stdout, "42 5000 1\n");
     await session.runtime.execute("globals = 'shadowed-variable'\nprint = 'shadowed-variable'\ndef __import__(*args):\n    raise RuntimeError('global import function must not run')");
@@ -51,6 +57,43 @@ answer = 42
     const bounded = await inspectPython(session, new AbortController().signal);
     assert.ok(bounded.variables.length <= 64);
     assert.ok(bounded.omitted > 0);
+  } finally { await session.close(); }
+});
+
+test("variables : navigation builtin paginée, clés actives et chemins bornés", async () => {
+  const session = await AgentSession.start({ ...access, stream: () => { throw new Error("aucun modèle"); } }, selector);
+  const signal = new AbortController().signal;
+  try {
+    const setup = await session.runtime.execute(`
+class Key:
+    def __hash__(self):
+        return hash('missing')
+    def __eq__(self, other):
+        raise RuntimeError('KEY-EQUALITY-MUST-NOT-RUN')
+    def __repr__(self):
+        raise RuntimeError('KEY-REPR-MUST-NOT-RUN')
+data = {'nested': list(range(60)), 'text': 'a' * 2500}
+mapping = {Key(): [42]}
+globals()[Key()] = 'unlisted'
+`);
+    assert.equal(setup.status, "ok");
+    const root = await inspectPythonValue(session, { name: "data", path: [], offset: 0 }, signal);
+    assert.equal(root.children.length, 2);
+    assert.equal(root.children[0]?.label, '"nested"');
+    const page = await inspectPythonValue(session, { name: "data", path: [0], offset: 25 }, signal);
+    assert.equal(page.children.length, 25);
+    assert.equal(page.children[0]?.preview, "25");
+    assert.equal(page.next, 50);
+    const text = await inspectPythonValue(session, { name: "data", path: [1], offset: 1000 }, signal);
+    assert.equal(text.text, "a".repeat(1000));
+    assert.equal(text.next, 2000);
+    const keys = await inspectPythonValue(session, { name: "mapping", path: [], offset: 0 }, signal);
+    assert.equal(keys.children[0]?.label, "<non inspecté>");
+    const child = await inspectPythonValue(session, { name: "mapping", path: [0], offset: 0 }, signal);
+    assert.equal(child.children[0]?.preview, "42");
+    await assert.rejects(inspectPythonValue(session, { name: "missing", path: [], offset: 0 }, signal), /échouée/);
+    await assert.rejects(inspectPythonValue(session, { name: "_private", path: [], offset: 0 }, signal), /invalide/);
+    await assert.rejects(inspectPythonValue(session, { name: "data", path: Array(9).fill(0), offset: 0 }, signal), /invalide/);
   } finally { await session.close(); }
 });
 

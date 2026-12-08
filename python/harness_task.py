@@ -21,7 +21,7 @@ class TaskRunError(RuntimeError):
         self.kind, self.handle, self.answer_text = kind, handle, answer_text
 
 
-class Task:
+class TaskLifecycle:
     async def finish(self, result):
         # Strict JSON snapshot now, not a later lookup in the mutable namespace.
         copied = json.loads(json.dumps(result, allow_nan=False))
@@ -31,6 +31,8 @@ class Task:
         """Exact user prompt of this run, before task's optional contract labels."""
         return await host_request('task.request')
 
+
+class Task(TaskLifecycle):
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
                     constraints=None, name=None, model=None, thinking=None):
         if objective is None:
@@ -81,4 +83,5 @@ class Task:
         return [SimpleNamespace(**row) for row in payload['results']]
 
 
+solo_task = TaskLifecycle()
 task = Task()

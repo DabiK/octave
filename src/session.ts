@@ -15,9 +15,12 @@ import type { RuntimeEvent } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
 import type { TaskResult } from "./task-result.ts";
 
+import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
+import type { SubagentPolicy } from "./subagents.ts";
+
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = `from rlm import rlm\nimport sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import task\nfrom harness_repl import repl\nfrom harness_shell import bash, environment`;
+const bootstrap = (subagents: SubagentPolicy) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment`;
 
 export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000 } as const;
 interface Child {
@@ -47,6 +50,8 @@ async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<
 }
 
 export interface SessionOptions {
+  /** Internal subagent capabilities; independent of concurrency limits. Enabled by default. */
+  subagents?: SubagentPolicy;
   cwd?: string;
   /** Standard automatic/manual compaction. Main agent only. */
   compaction?: CompactionOptions;
@@ -55,7 +60,9 @@ export interface SessionOptions {
   /** Visible REPL text per cell, in UTF-16 units; does not change capture or model budgets. */
   replDisplayChars?: number;
   /** Observateur optionnel installé avant le premier prompt de chaque agent. */
-  onAgent?: (agent: Agent, id: string) => void;
+  onAgent?: (agent: Agent, id: string, runtime: PythonRuntime) => void;
+  /** Optional UI-only idle-boundary inspection. Never configured by the one-shot or benchmarks. */
+  onWorkerClosing?: (agent: Agent, id: string, runtime: PythonRuntime) => Promise<void>;
   /** Passive host-only observations. Callbacks must not throw or mutate values. */
   onTrace?: ReplObserver;
 }
@@ -91,8 +98,9 @@ function traceHooks(options: SessionOptions, agentId: string) {
     ...(event.event === "done" && event.id === "shutdown" ? { phase: "lifecycle" } : {}) }) : undefined };
 }
 
-/** Un orchestrateur persistant ; enfants et limites propres à chaque demande. */
+/** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
+  readonly subagents: SubagentPolicy;
   readonly runtime: PythonRuntime;
   readonly agent: Agent;
   readonly compaction?: CompactionService;
@@ -113,15 +121,17 @@ export class AgentSession {
 
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
+    this.subagents = subagentPolicy(options.subagents);
     this.compaction = compaction;
     this.runtime = runtime;
     this.access = access;
     this.model = model;
-    this.agent = createPythonAgent(runtime, model, access.stream, { maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion });
-    options.onAgent?.(this.agent, "main");
+    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion });
+    options.onAgent?.(this.agent, "main", runtime);
   }
 
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
+    options = { ...options, subagents: subagentPolicy(options.subagents) };
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector);
     signal?.throwIfAborted();
@@ -138,7 +148,7 @@ export class AgentSession {
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
     try {
       session = new AgentSession(runtime, access, model, effectiveOptions, hooks.observe, compaction);
-      const boot = await runtime.execute(bootstrap, signal);
+      const boot = await runtime.execute(bootstrap(session.subagents), signal);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
         const modulePath = fileURLToPath(new URL(existsSync(new URL("../python/harness_compaction.py", import.meta.url))
@@ -257,6 +267,7 @@ export class AgentSession {
   private async handle(data: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session fermée.");
+    assertSubagentOperation(this.subagents, data.type);
     if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
       if (!this.compaction) throw new AgentRunError("Compaction désactivée.");
       return this.compaction.handle(data, signal);
@@ -315,6 +326,7 @@ export class AgentSession {
   }
 
   private spawn(data: Record<string, unknown>) {
+    assertSubagentOperation(this.subagents, "rlm.run");
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");
@@ -352,15 +364,19 @@ export class AgentSession {
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
-      const boot = await child.runtime.execute(bootstrap);
+      const boot = await child.runtime.execute(bootstrap(this.subagents));
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: true, maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion });
-      this.options.onAgent?.(child.agent, child.id);
+      this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
       child.answer = answer;
       child.result = completion.result;
+      if (this.options.onWorkerClosing && child.status === "running") {
+        try { await this.options.onWorkerClosing(child.agent, child.id, child.runtime); }
+        catch { this.options.onTrace?.({ type: "worker_inspection_error", agentId: child.id }); }
+      }
       if (child.status === "running") child.status = "done";
     } catch (error) {
       if (child.status !== "cancelled") {

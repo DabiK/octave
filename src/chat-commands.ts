@@ -1,7 +1,11 @@
 export const CHAT_COMMANDS = [
   { name: "help", description: "Commandes et raccourcis" },
   { name: "cells", description: "Cellules Python observées ; /cells N pour le détail" },
-  { name: "vars", description: "Variables Python principales, inspection locale au repos" },
+  { name: "vars", description: "Variables de l'agent sélectionné au repos ; /vars nom filtre" },
+  { name: "chat", description: "Fermer l'inspecteur et retrouver la saisie" },
+  { name: "agents", description: "Naviguer dans l'arbre d'agents" },
+  { name: "agent", description: "Ouvrir un agent par son nom ou son ID" },
+  { name: "copy", description: "Copier le canal de la cellule sélectionnée (macOS)" },
   { name: "new", description: "Fermer l'ancien contexte et démarrer un Python neuf" },
   { name: "compact", description: "Demander la compaction standard ; /compact status" },
   { name: "skills", description: "Ressources SKILL.md disponibles, sans chargement automatique" },
@@ -9,4 +13,4 @@ export const CHAT_COMMANDS = [
   { name: "exit", description: "Fermer les agents et quitter" },
   { name: "quit", description: "Quitter (alias)" },
 ];
-export const CHAT_HELP = `Entrée : envoyer ; Alt+Entrée : nouvelle ligne (terminal interactif) ; ↑/↓ : historique. Ctrl-O : cellules, même pendant une réponse. Dans les vues : ↑↓ / PgUp / PgDn, Entrée détail, ← liste, Échap fermer. Ctrl-C quitte et annule le travail. Messages traités successivement. En entrée pipée : une ligne = un message.\n${CHAT_COMMANDS.map(c => `/${c.name} — ${c.description}`).join("\n")}\n/settings cells expanded : extraits des cellules dans le fil ; compact : résumés seulement. /settings tools off|on : statuts des outils. Réglages d'affichage en mémoire pour ce lancement.`;
+export const CHAT_HELP = `Entrée : envoyer au Principal ; Alt+Entrée : nouvelle ligne. ↓ depuis la dernière ligne rejoint les onglets d’agents ; ←→ change d’agent ; ↑ revient à la saisie. Le clic sélectionne un agent ou déplie une cellule ; Ctrl+T déplie aussi. Tab rejoint l’inspecteur, ↑↓ choisit la cellule, ←→ son canal, PgUp/PgDn défile. Échap ou /chat ferme l’inspecteur sans perdre le brouillon. Ctrl-O ouvre /cells pendant une réponse. /vars inspecte localement un kernel au repos, sans appel modèle. Les workers fermés restent consultables comme copies ; leur kernel n’est plus inspectable. Ctrl-C quitte et annule le travail. Messages traités successivement. En entrée pipée : une ligne = un message.\n${CHAT_COMMANDS.map(c => `/${c.name} — ${c.description}`).join("\n")}\n/settings cells expanded ouvre les cellules ; compact revient au fil. /settings tools off|on règle les statuts des outils. Réglages en mémoire pour ce lancement.`;

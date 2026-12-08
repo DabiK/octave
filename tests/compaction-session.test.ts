@@ -19,7 +19,7 @@ function response(model: Parameters<StreamFn>[0], content: AssistantMessage["con
   return stream;
 }
 
-test("hook réellement activé : trois synthèses dans un run Pi, Python/PID/sentinelle conservés et récupération via archive", { timeout: 15000 }, async t => {
+for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement activé (${subagents}) : trois synthèses dans un run Pi, Python/PID/sentinelle conservés et récupération via archive`, { timeout: 15000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "compaction-session-")); t.after(() => rmSync(directory, { recursive: true, force: true }));
   let main = 0, summaries = 0, sessionId: string | undefined;
   const inputs: string[] = [], purposes: unknown[] = [], inspections: unknown[] = [];
@@ -61,7 +61,7 @@ test("hook réellement activé : trois synthèses dans un run Pi, Python/PID/sen
   };
   // This fixture deliberately feeds 22K visible tool text to trigger compaction;
   // the production default now previews only 4K while retaining the capture.
-  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { replDisplayChars: 32768, compaction: {
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { subagents, replDisplayChars: 32768, compaction: {
     directory, objective: "Continuer après compaction", thresholdTokens: 5000, keepRecentTokens: 150, summaryTokens: 1000, maxSummaryChars: 1000,
   }, maxModelCalls: 11, onTrace(event) {
     if (event.type === "model_input") purposes.push(event.purpose);

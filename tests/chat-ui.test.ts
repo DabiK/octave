@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Agent, StreamFn } from "@earendil-works/pi-agent-core";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
 import { ChatUI } from "../src/chat-ui.ts";
 import { runChat } from "../src/chat.ts";
@@ -152,4 +152,159 @@ test("panneau cellules busy : navigation et sortie Échap préservent le brouill
   terminal.input!("\r");
   assert.equal((await messages.next()).value, "brouillon-protégé");
   ui.close();
+});
+
+const screen = (ui: ChatUI) => ui.screenLines().map(stripTerminalSequences).join("\n");
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 500; i++) { if (check()) return; await delay(10); }
+  assert.fail("État attendu absent après 5 secondes");
+}
+function click(ui: ChatUI, terminal: TestTerminal, text: string): void {
+  const rows = ui.screenLines().map(stripTerminalSequences), y = rows.findIndex(row => row.includes(text));
+  assert.ok(y >= 0, `Cible visible : ${text}`);
+  const x = visibleWidth(rows[y]!.slice(0, rows[y]!.indexOf(text)));
+  terminal.input!(`\x1b[<0;${x + 1};${y + 1}M`); terminal.input!(`\x1b[<0;${x + 1};${y + 1}m`);
+}
+
+test("commandes locales busy : saisie caractère par caractère avec complétion native", async () => {
+  const terminal = new TestTerminal(); terminal.columns = 80; terminal.rows = 24;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  try {
+    ui.start(selector); ui.beginTurn("recherche longue");
+    ui.trace({ type: "cell_start", agentId: "main", cellId: "cell-busy", code: "print('busy')" });
+    for (const command of ["/cells", "/vars"]) {
+      terminal.input!("\x1b");
+      for (const char of command) { terminal.input!(char); await delay(15); }
+      terminal.input!("\r");
+      await until(() => screen(ui).includes(command === "/cells" ? "CELLULES" : "VARIABLES"));
+    }
+  } finally { ui.close(); }
+});
+
+test("molette : fil et zone de saisie pendant le travail", async () => {
+  const terminal = new TestTerminal(); terminal.columns = 80; terminal.rows = 24;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  try {
+    ui.start(selector); ui.beginTurn("travail");
+    ui.note(Array.from({ length: 100 }, (_, i) => `wheel-row-${i}`).join("\n"));
+    await until(() => screen(ui).includes("wheel-row-99"));
+    const first = () => ui.screenLines().map(stripTerminalSequences).find(s => s.includes("wheel-row-"))!;
+    const before = first();
+    terminal.input!("\x1b[<64;30;7M");
+    await until(() => first() !== before);
+    const afterText = first();
+    const rows = ui.screenLines().map(stripTerminalSequences), border = rows.findIndex(s => s.includes("Message au Principal"));
+    terminal.input!(`\x1b[<64;30;${border + 3}M`);
+    await until(() => first() !== afterText);
+    terminal.input!("\x1b[B");
+    await until(() => screen(ui).includes("←→ changer d’agent"));
+    const beforePage = first(); terminal.input!("\x1b[5~");
+    await until(() => first() !== beforePage);
+    terminal.input!("\x1b[A");
+    ui.trace({ type: "cell_start", agentId: "main", cellId: "cell-scroll", code: Array.from({ length: 60 }, (_, i) => `inspect-row-${i}`).join("\n") });
+    ui.showCells(); await until(() => screen(ui).includes("inspect-row-0"));
+    const pane = ui.screenLines().map(stripTerminalSequences), y = pane.findIndex(s => s.includes("inspect-row-0"));
+    terminal.input!(`\x1b[<65;30;${y + 1}M`);
+    await until(() => !screen(ui).includes("inspect-row-0"));
+  } finally { ui.close(); }
+});
+
+test("workspace : chargement animé sans contenu privé, onglets bas et brouillons par agent", async () => {
+  const terminal = new TestTerminal(); terminal.columns = 116; terminal.rows = 34;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  try {
+    ui.start(selector);
+    ui.trace({ type: "model_input", agentId: "main", context: "PRIVATE-CONTEXT" });
+    await until(() => screen(ui).includes("Réflexion en cours"));
+    const before = screen(ui).split("\n")[1]; await delay(150);
+    assert.notEqual(screen(ui).split("\n")[1], before, "spinner moves without new model events");
+    assert.doesNotMatch(terminal.output, /PRIVATE-CONTEXT/);
+    ui.trace({ type: "child_admitted", agentId: "child:1", name: "calcul", model: selector, objective: "MISSION-CALCUL" });
+    ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
+    terminal.input!("brouillon principal"); terminal.input!("\x1b[B"); terminal.input!("\x1b[C"); terminal.input!("\x1b[A");
+    await until(() => screen(ui).includes("MISSION-CALCUL"));
+    terminal.input!("brouillon worker"); terminal.input!("\x1b[B"); terminal.input!("\x1b[D"); terminal.input!("\x1b[A");
+    await until(() => screen(ui).includes("brouillon principal"));
+    terminal.input!("\x15"); terminal.input!("ligne1"); terminal.input!("\x1b\r"); terminal.input!("ligne2"); terminal.input!("\x01"); terminal.input!("\x1b[A"); terminal.input!("\x1b[B");
+    await delay(20); assert.doesNotMatch(screen(ui), /←→ changer d’agent/);
+    terminal.input!("\x1b[B"); await until(() => screen(ui).includes("←→ changer d’agent"));
+    terminal.input!("\x1b[A"); terminal.input!("\r"); terminal.input!("x".repeat(89)); terminal.input!("\x1b[B");
+    await until(() => screen(ui).includes("←→ changer d’agent"));
+    terminal.input!("\x1b[A");
+    ui.note(Array.from({ length: 80 }, (_, i) => `history-row-${i}`).join("\n"));
+    await until(() => screen(ui).includes("history-row-79"));
+    terminal.input!("\x1b[5~"); await delay(30);
+    const reading = () => ui.screenLines().slice(2, 8).map(stripTerminalSequences).map(s => s.slice(25));
+    const position = reading();
+    ui.note(Array.from({ length: 20 }, (_, i) => `new-event-${i}`).join("\n")); await delay(30);
+    assert.deepEqual(reading(), position, "new agent output must not move a scrolled reading position");
+    terminal.input!("\x1b[6~"); await delay(30);
+    const first = Number(position[0]!.match(/history-row-(\d+)/)![1]);
+    assert.match(reading()[0]!, new RegExp(`history-row-${first + 10}\\b`), "PageDown advances one page after incoming output");
+    assert.ok(ui.screenLines().every(row => visibleWidth(row) <= terminal.columns));
+  } finally { ui.close(); }
+});
+
+test("workspace réel : principal/worker, clic cellules, /vars navigable, erreurs récupérables", { timeout: 20000 }, async () => {
+  const terminal = new TestTerminal(); terminal.columns = 116; terminal.rows = 36;
+  const controller = new AbortController(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
+  let mainId: string | undefined, calls = 0, total = 0;
+  const transport: StreamFn = (model, _context, options) => {
+    total++;
+    const main = options?.sessionId === mainId, turn = main ? ++calls : 0;
+    const content: AssistantMessage["content"] = main && turn > 1 ? [{ type: "text", text: "RÉPONSE-PRINCIPALE-RÉELLE" }]
+      : [cell(main ? "data = {'numbers': list(range(60)), 'text': 'a' * 2500}\nr = await task.run('MISSION-WORKER', name='lecture')"
+        : "worker_value = 7\nprint('SORTIE-WORKER')\nawait task.finish(dict(status='done', artifact={'answer':'REMISE-WORKER'}, checks=[], remaining=[]))")];
+    const events = createAssistantMessageEventStream();
+    const message: AssistantMessage = { role: "assistant", content, api: model.api, provider: model.provider, model: model.id, stopReason: main && turn > 1 ? "stop" : "toolUse", timestamp: Date.now(),
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    setTimeout(() => { events.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message }); events.end(); }, 120);
+    return events;
+  };
+  const session = await AgentSession.start({ ...access, stream: transport }, selector, undefined, { onTrace: ui.trace,
+    onWorkerClosing: (agent, id, runtime) => ui.captureWorkerVariables(agent, id, runtime, AbortSignal.timeout(5000)),
+    onAgent(agent, id, runtime) { if (id === "main") mainId = agent.sessionId; ui.attach(agent, id, runtime); } });
+  let releaseDetail: () => void = () => {};
+  const detailGate = new Promise<void>(resolve => { releaseDetail = resolve; });
+  const execute = session.runtime.execute.bind(session.runtime);
+  let firstDetail = true;
+  session.runtime.execute = async (code, signal) => {
+    if (firstDetail && code.includes(".emit_detail(")) { firstDetail = false; await detailGate; }
+    return execute(code, signal);
+  };
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui });
+  try {
+    terminal.input!("demande réelle"); terminal.input!("\r");
+    await until(() => screen(ui).includes("Réflexion en cours"));
+    terminal.input!("/cells"); terminal.input!("\r");
+    await until(() => screen(ui).includes("CELLULES"));
+    await until(() => screen(ui).includes("RÉPONSE-PRINCIPALE-RÉELLE"));
+    const beforeInspection = total;
+    terminal.input!("/chat"); terminal.input!("\r"); terminal.input!("/vars data"); terminal.input!("\r");
+    await until(() => screen(ui).includes('"numbers"'));
+    assert.doesNotMatch(screen(ui), /▸ "numbers"/, "the list preview may precede the detail response");
+    releaseDetail();
+    await until(() => screen(ui).includes('▸ "numbers"'));
+    click(ui, terminal, '▸ "numbers"');
+    await until(() => screen(ui).includes("Page suivante"));
+    click(ui, terminal, "Page suivante");
+    await until(() => screen(ui).includes("[25]"));
+    assert.equal(total, beforeInspection, "variable pages don't call a model");
+    terminal.input!("/chat"); terminal.input!("\r"); terminal.input!("/agent lecture"); terminal.input!("\r");
+    await until(() => screen(ui).includes("REMISE-WORKER"));
+    const worker = ui.cells.list().find(c => c.agent.includes("lecture") && c.outputs.stdout?.includes("SORTIE-WORKER"))!;
+    assert.equal(worker.closed, true);
+    ui.showCells(worker.number); await until(() => screen(ui).includes("worker_value"));
+    click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("Cellule repliée"));
+    click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("worker_value"));
+    terminal.input!("/vars worker_value"); terminal.input!("\r"); await until(() => screen(ui).includes("kernel fermé"));
+    assert.match(screen(ui), /worker_value/);
+    assert.equal(session.runtime.usable, true, "closed worker inspection doesn't terminate principal");
+    terminal.columns = 55; terminal.rows = 20; terminal.resize!(); await delay(30);
+    assert.ok(ui.screenLines().every(row => visibleWidth(row) <= terminal.columns));
+    assert.equal(total, beforeInspection);
+  } catch (error) { throw new Error(`${error instanceof Error ? error.message : String(error)}\nDernier écran :\n${screen(ui)}`); }
+  finally { releaseDetail(); controller.abort(); input.end(); await chat.catch(() => {}); ui.close(); }
 });

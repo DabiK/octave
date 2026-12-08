@@ -1,8 +1,8 @@
 import type { ReplObserver } from "./repl-tool.ts";
 
 export const CELL_HISTORY_LIMIT = 128;
-export const CELL_CODE_LIMIT = 8192;
-export const CELL_CHANNEL_LIMIT = 2048;
+export const CELL_CODE_LIMIT = 262144;
+export const CELL_CHANNEL_LIMIT = 32768;
 export const terminalText = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 export const excerpt = (text: string, limit: number) => text.length > limit
   ? `${text.slice(0, limit)}\n[… ${text.length - limit} unités UTF-16 omises dans cette copie TUI]` : text;
@@ -20,7 +20,10 @@ export interface ObservedCell {
   status: "running" | "ok" | "error" | "interrupted";
   closed: boolean;
   code: string;
+  codeTruncated: boolean;
   channels: string;
+  outputs: Record<string, string>;
+  modelPreview?: string;
   captureTruncated: boolean;
 }
 
@@ -63,7 +66,7 @@ export class ChatCells {
       this.rows.set(key, { number: ++this.sequence, key, runtime,
         agent: id === "main" ? "Principal" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
         turn: this.turn, phase: String(event.code).startsWith("# Inspection locale TUI /vars") ? "inspection locale TUI /vars" : String(event.phase ?? "observée"), started: Date.now(), status: "running", closed: false,
-        code: excerpt(String(event.code ?? ""), CELL_CODE_LIMIT), channels: "", captureTruncated: false });
+        code: excerpt(String(event.code ?? ""), CELL_CODE_LIMIT), codeTruncated: String(event.code ?? "").length > CELL_CODE_LIMIT, channels: "", outputs: {}, captureTruncated: false });
       if (this.rows.size > CELL_HISTORY_LIMIT) { this.rows.delete(this.rows.keys().next().value!); ++this.omitted; }
     }
     const row = this.rows.get(key);
@@ -77,14 +80,20 @@ export class ChatCells {
       const sections = { stdout: result.stdout, stderr: result.stderr, result: result.result,
         erreur: result.errorType, message: error.evalue,
         traceback: Array.isArray(error.traceback) ? error.traceback.join("") : undefined };
-      row.channels = Object.entries(sections).filter(([, text]) => typeof text === "string" && text.length)
-        .map(([name, text]) => `[${name}]\n${excerpt(String(text), CELL_CHANNEL_LIMIT)}`).join("\n\n");
+      row.outputs = Object.fromEntries(Object.entries(sections).filter(([, text]) => typeof text === "string" && text.length)
+        .map(([name, text]) => [name, excerpt(String(text), CELL_CHANNEL_LIMIT)]));
+      row.channels = Object.entries(row.outputs).map(([name, text]) => `[${name}]\n${text}`).join("\n\n");
     }
     if (event.type === "cell_failure") {
       row.status = "error";
       row.durationMs = Date.now() - row.started;
       const error = event.error as { message?: unknown } | undefined;
       row.channels = excerpt(String(error?.message ?? "Échec du runtime"), CELL_CHANNEL_LIMIT);
+      row.outputs = { erreur: row.channels };
+    }
+    if (event.type === "repl_end") {
+      const output = event.output as { content?: { type: string; text?: string }[] } | undefined;
+      row.modelPreview = excerpt(output?.content?.filter(x => x.type === "text").map(x => x.text ?? "").join("\n") ?? "", CELL_CHANNEL_LIMIT);
     }
   };
 

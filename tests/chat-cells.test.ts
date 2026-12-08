@@ -50,7 +50,17 @@ test("cellules : copie bornée, erreurs conservées, aucune cellule inventée av
   assert.doesNotMatch(cells.detail(cell), /mutated/);
   assert.match(cells.detail(cell), /Capture hôte tronquée/);
   assert.match(cells.detail(cell), /unités UTF-16 omises/);
-  assert.ok(cells.detail(cell).length < 24000);
+  assert.ok(cells.detail(cell).length < CELL_CODE_LIMIT + 24000);
+});
+
+test("cellules : code long et sortie retenue complets, aperçu outil distinct", () => {
+  const cells = new ChatCells(), code = "# code conservé\n" + "x = 1\n".repeat(2000), stdout = "sortie\n".repeat(2000);
+  cells.observe({ type: "cell_start", agentId: "main", cellId: "cell-1", code });
+  cells.observe({ type: "cell_end", agentId: "main", cellId: "cell-1", result: result(stdout) });
+  cells.observe({ type: "repl_end", agentId: "main", cellId: "cell-1", output: { content: [{ type: "text", text: "APERÇU-OUTIL" }] } });
+  assert.equal(cells.get(1)!.code, code);
+  assert.equal(cells.get(1)!.outputs.stdout, stdout);
+  assert.equal(cells.get(1)!.modelPreview, "APERÇU-OUTIL");
 });
 
 test("panneau : navigation, largeur/hauteur, détail reste lié à son ID après expiration", () => {

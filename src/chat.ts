@@ -6,7 +6,7 @@ import { AgentRunError } from "./agent-run.ts";
 import type { ChatUI } from "./chat-ui.ts";
 import { join } from "node:path";
 import { CHAT_HELP } from "./chat-commands.ts";
-import { inspectPython } from "./chat-python.ts";
+import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { discoverSkills } from "./chat-skills.ts";
 import { terminalText } from "./chat-cells.ts";
 
@@ -68,11 +68,24 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       throw new AgentRunError("requestMs : entier de 1 à 2147483647 millisecondes requis.");
     }
     options.signal.throwIfAborted();
-    if (options.ui) options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+    if (options.ui) { options.ui.setSession(session); options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
     else options.diagnostics.write(`[chat] ${help}\n`);
     if (terminal) lines?.prompt();
     for await (const line of iterator) {
       if (options.signal.aborted) break;
+      if (typeof line !== "string") {
+        const { target, request } = line;
+        options.ui?.beginInspection(target.key);
+        try {
+          const value = await inspectPythonValue(target, request, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+          options.ui?.showVariableValue(value, target.key);
+        } catch (error) {
+          options.signal.throwIfAborted();
+          options.ui?.showVariables(undefined, target.key, error instanceof Error ? error.message : "Inspection échouée.");
+          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+        } finally { options.ui?.endInspection(target.key); }
+        continue;
+      }
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
       if (command === "/help") view("Aide Harness", help);
@@ -84,6 +97,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           await previous.close();
           options.ui?.resetSession();
           session = await options.createSession(options.signal);
+          options.ui?.setSession(session);
           options.signal.throwIfAborted();
           if (session === previous || session.runtime === previous.runtime || session.agent === previous.agent
             || session.agent.sessionId === previous.agent.sessionId || !session.runtime.usable) {
@@ -98,18 +112,29 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         else if (options.ui) options.ui.showCells(arg ? Number(arg) : undefined);
         else note("Cellules indisponibles : aucune TUI observatrice configurée.");
       }
-      else if (command === "/vars") {
-        note("/vars · inspection locale du namespace Python principal au repos ; une cellule d'inspection, aucun appel modèle.");
+      else if (/^\/vars(?:\s|$)/.test(command)) {
+        const target = options.ui ? options.ui.variableTarget() : { key: "main", agent: session.agent, runtime: session.runtime };
+        if (!target) { view("Variables Python", "Kernel de cet agent indisponible ; aucun instantané récupérable."); continue; }
+        note("/vars · inspection locale du namespace Python au repos ; une cellule d'inspection, aucun appel modèle.");
+        options.ui?.beginInspection(target.key);
         try {
-          const snapshot = await inspectPython(session, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
-          view("Variables Python · instantané local", ["Noms publics uniquement ; objets personnalisés non inspectés ; aucune variable d'environnement shell.",
+          const snapshot = await inspectPython(target, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+          if (options.ui) options.ui.showVariables(snapshot, target.key, undefined, command.slice(5).trim());
+          else view("Variables Python · instantané local", ["Noms publics uniquement ; objets personnalisés non inspectés ; aucune variable d'environnement shell.",
             ...snapshot.variables.map(row => `${row.name} · ${row.type} · ${row.preview}`),
             `${snapshot.omitted} noms omis (64 lignes / 20000 caractères JSON maximum).`].join("\n"));
+          const name = command.slice(5).trim();
+          if (options.ui && name && snapshot.variables.some(v => v.name === name)) {
+            const value = await inspectPythonValue(target, { name, path: [], offset: 0 }, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+            options.ui.showVariableValue(value, target.key);
+          }
         } catch (error) {
           options.signal.throwIfAborted();
-          note(error instanceof Error ? error.message : "Inspection Python échouée.");
-          if (!session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
-        }
+          const message = error instanceof Error ? error.message : "Inspection Python échouée.";
+          if (options.ui) options.ui.showVariables(undefined, target.key, message);
+          else note(message);
+          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+        } finally { options.ui?.endInspection(target.key); }
       }
       else if (command === "/compact" || command === "/compact status") {
         if (!session.compaction) note("Compaction non configurée pour cette session ; aucune synthèse demandée.");

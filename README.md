@@ -1,43 +1,36 @@
-# Harness — livraison Ansible du 8 décembre 2026
+# Harness
 
-Point de sauvegarde initial de la livraison « Validation déléguée ».
-Les trois répétitions Ansible et le préflight séparé sont résolus, 16/16 chacun.
+Agent de code avec un environnement Python persistant et un outil python_repl.
+Cette version fixe le runtime utilisé par la campagne de code du 8 décembre 2026.
+Elle inclut les consignes de composition REPL et un mode sans sous-agents.
 
-Les 74 fichiers du gel livré sont repris octet pour octet. Les fichiers de
-support nécessaires au build et aux tests proviennent de la copie de mesure
-isolée ; les trois tests TUI historiques sont restaurés depuis leurs sauvegardes
-concordantes. Le manifeste détaille cette reconstruction. Les modifications
-REPL et TUI postérieures ne font pas partie de cette version.
-
-## Utilisation
+## Démarrer
 
 Node.js 24 ou supérieur et Python sont nécessaires.
 
 ```sh
 npm ci
 npm run setup:python
-npm run typecheck
-npm run build
-npm run check:runtime-source
 npm run chat
 ```
 
-Configurer localement OPENCODE_GO_API_KEY dans .env.local pour les appels réels.
-Les journaux et environnements locaux sont ignorés par Git.
+Configurer OPENCODE_GO_API_KEY dans .env.local pour les appels réels.
 
-## Preuves
+```sh
+npm --silent start -- --subagents off "demande"
+npm run chat -- --subagents off
+```
 
-- [Récap](benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/recap.md)
-- [Rapport](benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/report.md)
-- [Provenance du point de sauvegarde](docs/validation/ansible-2026-12-08/snapshot.json)
-- [Gel livré](docs/validation/ansible-2026-12-08/freeze.json)
+Le mode normal reste le défaut. Le mode solo retire les consignes et façades
+de délégation et refuse les appels internes de sous-agents côté hôte. Python,
+bash, la remise et la compaction restent disponibles.
 
-Les rapports et manifestes sélectionnés sont versionnés explicitement. Les
-traces volumineuses restent dans l'archive locale evidence.tar.gz à l'emplacement
-indiqué par archive.json ; son SHA-256 est conservé. Cette archive n'est pas
-embarquée dans le commit. Les liens vers des artefacts non versionnés nécessitent
-les archives locales, et les images Docker ne sont pas incluses.
+## Versions et preuves
 
-Les corpus et références du comparateur sont conservés avec leurs licences pour
-l’évaluation hors candidat. Les règles de construction excluant corrigés et
-verifiers des images agents restent celles du gel livré.
+- [Contrat du mode solo](docs/research/2026-12-08-subagents-policy.md)
+- [Provenance du runtime utilisé par le benchmark](docs/validation/portfolio-runtime-2026-12-08/README.md)
+- [Livraison historique Ansible](benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/recap.md)
+
+Les sources du nouveau comparateur multi-cas, les résultats live et les archives
+volumineuses restent dans les dossiers locaux de campagne ; cette sauvegarde
+versionne le runtime produit sans intervenir sur les mesures en cours.

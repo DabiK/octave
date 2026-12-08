@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "workspace": "/Users/Dabi/Documents/ChatGPT/Harness",
+  "preparedSourceCopy": "/Users/Dabi/Documents/ChatGPT/Harness-solo-2026-12-08",
+  "configuration": {
+    "api": "AgentSession.start(access, selector, signal, { ...options, subagents: \"disabled\" })",
+    "type": "SubagentPolicy = \"enabled\" | \"disabled\"",
+    "default": "enabled",
+    "cliSolo": "npm --silent start -- --subagents off \"demande\"",
+    "cliChatSolo": "npm run chat -- --subagents off",
+    "cliNormal": "--subagents on (or omitted)"
+  },
+  "observability": {
+    "sessionJson": "subagents: enabled|disabled (new CLI sessions)",
+    "hostTrace": "agent_created.subagents",
+    "sessionLog": "agent_created.data.subagents",
+    "noPerTurnPromptReminder": true
+  },
+  "capabilities": {
+    "soloTaskFacade": [
+      "request",
+      "finish"
+    ],
+    "soloRlmNamespace": false,
+    "deniedDispatchNamespaces": [
+      "rlm.*",
+      "task.* except task.request/task.finish"
+    ],
+    "refusalBefore": [
+      "child model resolution",
+      "admission",
+      "child runtime",
+      "child agent",
+      "provider request"
+    ],
+    "recoverableError": "Sous-agents désactivés (subagents=disabled) : <operation> indisponible."
+  },
+  "benchmarkContract": {
+    "armsUseSameFinalSourceAndImage": true,
+    "onlyDifference": "SessionOptions.subagents enabled versus disabled",
+    "parentOwnsBenchmarkWiring": true,
+    "noProviderInvokedHere": true,
+    "noNewProductLimits": true,
+    "portfolioOwnsImagesGatesHashesAndLiveZeroChildEvidence": true
+  },
+  "boundary": "Internal harness subagent capabilities only; not an OS process sandbox.",
+  "files": [
+    "src/subagents.ts",
+    "src/cli-options.ts",
+    "src/agent-instructions.ts",
+    "src/repl-tool.ts",
+    "src/session.ts",
+    "src/cli.ts",
+    "src/session-log.ts",
+    "python/harness_task.py",
+    "tests/subagents.test.ts",
+    "tests/compaction-session.test.ts"
+  ],
+  "sha256": {
+    "src/subagents.ts": "240085efe4878da2fb8ba372687fd0090520e1b0cdeb7bd236a034887867bd0b",
+    "src/cli-options.ts": "f931a075fe0cdba706fa854899e2575ff7926ab013cd636178fad6abf6ac48ee",
+    "src/agent-instructions.ts": "fe630abaedd79099cc42dea1776d19c06fec305b51fb2a7d30774c20145f02c0",
+    "src/repl-tool.ts": "24329ba507fdaf401a78ba40948001c1f7480f7ac6d098bea45429f441cfcc5b",
+    "src/session.ts": "77725eda90ece24948a4c01c12e6297c3b150afd05bc9160a5f87b4cf9499c18",
+    "src/cli.ts": "fe76835bff8e10cc854f9d7e8608d3025246f912030c829baad6451384e0725f",
+    "src/session-log.ts": "c449d814e708c9346e3b7b6d2c0581dd8d9d422aabaa3c614111275a489792e7",
+    "python/harness_task.py": "9a5f4876c18fe964dff7dcab19b8e2eb03270580a5726df3fdf3e57d22c75bc1",
+    "tests/subagents.test.ts": "3ead1eb81f05f65acc8147cda95bc87d4114fd73cbb70b3db6f3430efe387dce",
+    "tests/compaction-session.test.ts": "1b9ffda3b4083cba21fd1bd54b6a744a523c11d55f3dccd117d222adc71dc9a7"
+  },
+  "status": "delivered; integrated and released for portfolio",
+  "referenceRoot": "/Users/Dabi/Documents/ChatGPT/Harness",
+  "sourceManifest": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/subagents-mode-2026-12-08/source-manifest.json",
+  "patch": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/subagents-mode-2026-12-08/solo.patch",
+  "productReport": "/Users/Dabi/Documents/ChatGPT/Harness/docs/research/2026-12-08-subagents-policy.md",
+  "patchSha256": "c0c6cc23cfacb7a1589cdd2a9752fee881b500419e5f76b1eadc6cde63ab7c44",
+  "sourceManifestSha256": "f01626e75fefb4083fa52fdeed6bf04bfb9f64aa1c990b873d0aa66ccd597fb7"
+}

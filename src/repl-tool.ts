@@ -11,7 +11,10 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
-import { DELEGATION_API, ENVIRONMENT_API, PRINCIPAL_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
+import { DELEGATION_API, ENVIRONMENT_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
+
+import { subagentPolicy } from "./subagents.ts";
+import type { SubagentPolicy } from "./subagents.ts";
 
 const parameters = obj({ code: str({ description: "Cellule Python à exécuter dans la session persistante" }) });
 
@@ -80,10 +83,11 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
   };
 }
 
-export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion } = {}): Agent {
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
     throw new Error("maxModelCalls : entier strictement positif requis.");
   }
+  const subagents = subagentPolicy(options.subagents);
   let calls = 0;
   const budget = options.modelCallBudget ?? { used: 0 };
   const observe = options.observe;
@@ -118,12 +122,19 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
       systemPrompt: [
-        "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Affiche seulement les extraits utiles. Appuie tes conclusions sur les résultats.",
-        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont. Garde la page en variable et imprime seulement l'extrait utile.`,
+        "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Appuie tes conclusions sur les résultats.",
+        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
+        `Utilise le REPL comme un environnement de travail persistant.
+
+Conserve les lectures, recherches et résultats coûteux dans des variables nommées. Réutilise ces objets pour filtrer, comparer, extraire ou calculer ; affiche seulement les éléments nécessaires à la prochaine décision.
+
+Regroupe dans une même cellule les opérations dont la suite est déjà déterminée ou exprimable en Python. Rends la main lorsqu’une observation nécessite une nouvelle décision du modèle.
+
+Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu’une vérification nouvelle l’exige. Un résultat de test concerne la version du code sur laquelle il a été exécuté.`,
         ENVIRONMENT_API,
-        ...(options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]),
+        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
-        "Les enfants sont leaf, isolés par processus et état Pi, avec le même accès au disque local. Pas de récursion ni de changement cwd/kind. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès. Garde des noms et résultats Python pour composer librement le travail.",
+        ...(subagents === "enabled" ? ["Les enfants sont leaf, isolés par processus et état Pi, avec le même accès au disque local. Pas de récursion ni de changement cwd/kind. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
         `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
       ].join("\n"),
@@ -144,7 +155,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     streamFn: (...args) => callStream("agent", ...args),
   });
   if (observe) {
-    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, ...policy });
+    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents, ...policy });
     agent.subscribe(event => {
       if (event.type === "message_end") observe({ type: "message", message: event.message });
       if (event.type === "tool_execution_end") observe({ type: "tool_execution_end", toolCallId: event.toolCallId,

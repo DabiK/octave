@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "frozenAt": "2026-12-08T20:08:47.808026+00:00",
+  "kind": "pre-candidate-portfolio-freeze",
+  "candidateTrialsAlreadyStarted": 0,
+  "modelCallsByOfflineGates": 0,
+  "plan": {
+    "path": "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-plan-2026-12-08.json",
+    "sha256": "3ad4a60bfb61b39b08a83ba780009dcd36153dd5a44a545ccd822b92b9e1ee9d",
+    "entries": 30
+  },
+  "registry": {
+    "path": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/codebench-portfolio-work-2026-12-08/tools/bench-code/cases/portfolio-2026-12-08/registry.json",
+    "sha256": "a6aa7ca5a57ce1829302247b2890f4e11a937ec8d470530e2f6ac708acc60899",
+    "cases": 10,
+    "active": [
+      "navigation-ciphey",
+      "regression-qutebrowser",
+      "contract-nodebb",
+      "integration-parcelquote",
+      "transverse-nodebb",
+      "integration-fieldlog"
+    ],
+    "reserve": [
+      "regression-proton",
+      "transverse-tuta",
+      "contract-openlibrary",
+      "navigation-web3"
+    ],
+    "assets": 350
+  },
+  "benchmarkSourcesSha256": "c035b67e39821aeb1d54281a949ef18076227954c2ad0418003eac79aafbf7dd",
+  "productSourceManifestSha256": "f01626e75fefb4083fa52fdeed6bf04bfb9f64aa1c990b873d0aa66ccd597fb7",
+  "productFilesUnchanged": 49,
+  "gates": {
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/navigation-ciphey-enabled/gate.json": "5982999bac7b3385db6a444c5ca57b6fe88136b6bad74e1fa6b15807d7b3ad38",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/navigation-ciphey-disabled/gate.json": "591610a57c7ff3d432bc9f9ea2c08c5d809b47a4ffede064e3e9b85dd181d041",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/regression-qutebrowser-disabled/gate.json": "4bd94d0785236d267adec447a727b289c583580ec728f7328845dfedbba2b70d",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/regression-qutebrowser-enabled/gate.json": "9531253b201eb9f40082f69258cf4f3ba2b1ec4eae6c25779c49567f64517b99",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/contract-nodebb-enabled/gate.json": "78def6164beb50fe8734efc4de6243c98feb53f9d770563624ea11adbaec00d9",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/contract-nodebb-disabled/gate.json": "a8ae87be28e971399e174da4f2349061ace38ecb1fedf2837924fe215921d141",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/integration-parcelquote-enabled/gate.json": "d3ee88c683554e95f81607c0bd6843511acf28100361a310f6689d5c63cbb80f",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/integration-parcelquote-disabled/gate.json": "5ef64a6761626cb73e4ee6bdd789854dabd35f0b42693ff9f66da6764b087b0b",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/transverse-nodebb-enabled/gate.json": "bf5b2b6f5b6764f1678b9ad4491785fd22807cfba160cd8365ffcb3c42bfad5c",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/transverse-nodebb-disabled/gate.json": "e8873cc393cbb46f2820fe4d5a607f7a6852420ec4f606a5f15849be532862bb",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/integration-fieldlog-disabled/gate.json": "6c8960f82c2d013b0aa5a6179d00c615a0185a3b07439953a96eda2d37e18cab",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-gates-release-2026-12-08/integration-fieldlog-enabled/gate.json": "b6011e9698a75bd5eb728b4b1903dd118c7d655548698a481370d682db1e16e2"
+  },
+  "environments": {
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/navigation-ciphey/environment.json": "e51276c12a171ad9303b188440c8070cf63a74a8bce0508d7a2ea160ff0561c4",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/integration-fieldlog/environment.json": "2b2eb2ed3a154b060fb0ff9ebb9b6606668bbb5bfafb6255cca91a282542f574",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/regression-qutebrowser/environment.json": "5daab0a99260d4818e5590a50ea7389bbe9642853c81fb00b8973c82c7a9f4a2",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/transverse-nodebb/environment.json": "efeb2b0d5292f48f83306ae68268d25d1f0bf6f6225a8cee9f724b7ff71aecb1",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/integration-parcelquote/environment.json": "4bf3512cd136972189c94174de3696e766ee8db108d0aa718c1cdc252bf4baa3",
+    "/Users/Dabi/Documents/ChatGPT/Harness/benchmark-results/codebench-portfolio-environments-2026-12-08/contract-nodebb/environment.json": "6e93c60c876682ba9a7d83a8c6d7daaf692d9e400aae56a93de9262d1a01c1f2"
+  },
+  "checks": {
+    "tests-aligned.log": "be5d6a63ee8052a47cf0d4ab8c0006c586cbae6e3bb034ed426768d17c420fb4",
+    "docker-tests.log": "4fb7bc2d88f01f1297614b38c6ac9b795403d69165bbda9f445e7621383ac005",
+    "portfolio-tests-final.log": "558b6283064992db88c18505d3258dea69edc21a9fd404bd0283a4e904d5a59c",
+    "typecheck-release.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build-release.log": "7cdc2dd62874d6810ac7f1e1a16997176305e600538d12e8dcc88aa8b5d5d2b5",
+    "plan-verification.log": "46ecf0e7d28d67a52a4275dd55c8d7adf8463810f354a1a4f3098b6983bd2e1c",
+    "vendor-check.log": "fd2507a52fdcb4bda22afcaf42765d116fee92e2f7fd20dbc1c75d946c8ac23f",
+    "typecheck-python-isolation.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "prices": {
+    "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+    "verifiedAt": "2026-12-08",
+    "currency": "USD",
+    "unitTokens": 1000000,
+    "offPeak": {
+      "fresh": 0.15,
+      "cache": 0.003,
+      "output": 0.6
+    },
+    "peak": {
+      "fresh": 0.3,
+      "cache": 0.006,
+      "output": 1.2
+    }
+  },
+  "launchWrapperSha256": "b54b769f0fa553a5ac462af3785248b1bf7257ed38496bdb6bfd55d303f86cf2",
+  "reserveCandidateCalls": 0,
+  "reserveOfflineControls": "partial, suspended to prioritize active cases",
+  "sequential": true,
+  "capacityDifferenceOnlyForLocalPair": true
+}
