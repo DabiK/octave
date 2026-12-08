@@ -126,7 +126,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
         `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
         `Utilise le REPL comme un environnement de travail persistant.
 
-Conserve les lectures, recherches et résultats coûteux dans des variables nommées. Réutilise ces objets pour filtrer, comparer, extraire ou calculer ; affiche seulement les éléments nécessaires à la prochaine décision.
+Conserve les lectures, recherches et résultats coûteux dans des variables nommées. Réutilise ces objets pour filtrer, comparer, extraire ou calculer. Si un résultat peut servir à plusieurs questions, conserve dans une variable Python les données utiles à leur examen. Pour donner au modèle une vue courte, filtre ou résume cette variable au moment de l’afficher. Si tu filtres dès la source, garde assez de détails pour expliquer le résultat et décider de la suite.
 
 Regroupe dans une même cellule les opérations dont la suite est déjà déterminée ou exprimable en Python. Rends la main lorsqu’une observation nécessite une nouvelle décision du modèle.
 
