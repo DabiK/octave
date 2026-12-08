@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "passed": true,
+  "checks": [
+    {
+      "trial": "new-preflight/1",
+      "referencesValid": true
+    },
+    {
+      "trial": "new-repeats/1",
+      "referencesValid": true
+    },
+    {
+      "trial": "new-repeats/2",
+      "referencesValid": true
+    },
+    {
+      "trial": "new-repeats/3",
+      "referencesValid": true
+    }
+  ],
+  "scope": "references, command identity and actor counts; semantic classification assessed by parent"
+}

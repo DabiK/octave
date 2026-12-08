@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:harness:delegation-prompt-comparison:v1",
+  "title": "Comparaison Ansible consignes de délégation — données et provenance",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "paidTrialsObserved",
+    "paidTrialsMaximum",
+    "generatedAt",
+    "campaigns",
+    "statistics",
+    "comparison",
+    "trials",
+    "batchTotals",
+    "transcriptIndex",
+    "limitations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "paidTrialsObserved": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    },
+    "paidTrialsMaximum": {
+      "const": 4
+    },
+    "generatedAt": {
+      "type": "string"
+    },
+    "campaigns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "cohort",
+          "path",
+          "resultsSha256",
+          "promptHashes",
+          "manifestHashes",
+          "profile",
+          "timeouts"
+        ]
+      }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "n",
+          "executionOk",
+          "resolved",
+          "metrics"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "executionOk": {
+            "type": "integer"
+          },
+          "resolved": {
+            "type": "integer"
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/distribution"
+            }
+          }
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "baseline",
+          "new",
+          "absoluteDelta",
+          "percentDelta"
+        ],
+        "properties": {
+          "baseline": {
+            "$ref": "#/$defs/distribution"
+          },
+          "new": {
+            "$ref": "#/$defs/distribution"
+          },
+          "absoluteDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "percentDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "trials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "cohort",
+          "run",
+          "trialId",
+          "sourceCampaign",
+          "trial",
+          "transcriptIndex",
+          "derived"
+        ],
+        "properties": {
+          "cohort": {
+            "enum": [
+              "baseline-preflight",
+              "baseline-repeats",
+              "new-preflight",
+              "new-repeats"
+            ]
+          },
+          "run": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "trialId": {
+            "type": "string"
+          },
+          "trial": {
+            "type": "object",
+            "description": "Original native campaign trial copied without counter-unit conversion. Official grader remains authoritative.",
+            "required": [
+              "execution",
+              "grade",
+              "patch",
+              "gatewayObservations",
+              "compactionUsage"
+            ]
+          },
+          "transcriptIndex": {
+            "type": "string"
+          },
+          "derived": {
+            "type": "object",
+            "description": "Passive transcript-derived observations; units explicitly named, heuristics and capture boundaries in report."
+          }
+        }
+      }
+    },
+    "batchTotals": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "baselineN",
+          "newN",
+          "baselineTotal",
+          "newTotal",
+          "absoluteDelta",
+          "percentDelta"
+        ],
+        "properties": {
+          "baselineN": {
+            "type": "integer"
+          },
+          "newN": {
+            "type": "integer"
+          },
+          "baselineTotal": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "newTotal": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "absoluteDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "percentDelta": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "transcriptIndex": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "cohort",
+          "run",
+          "trialId",
+          "path"
+        ]
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "distribution": {
+      "type": "object",
+      "required": [
+        "n",
+        "median",
+        "min",
+        "max"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "median": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

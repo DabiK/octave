@@ -1,0 +1,77 @@
+import { createModelAccess, thinkingPolicy } from "../../src/models.ts";
+import { benchmarkAccess, benchmarkAnswer } from "./model-access.ts";
+import { AgentSession } from "../../src/session.ts";
+import { LocalTrace, TracePersistenceError, TRACE_FAILURE_MESSAGE } from "../bench/local-trace.ts";
+import { AgentRunError } from "../../src/agent-run.ts";
+import { parseCodeProfile, profileSessionOptions, profilePolicy } from "./profile.ts";
+
+const emit = (event: object) => process.stdout.write(JSON.stringify(event) + "\n");
+const controller = new AbortController();
+process.on("SIGINT", () => controller.abort());
+process.on("SIGTERM", () => controller.abort());
+const base = createModelAccess({ OPENCODE_GO_API_KEY: "codebench-gateway-not-real" });
+const profile = parseCodeProfile(process.env.CODEBENCH_PROFILE ?? "legacy");
+const access = benchmarkAccess(base, process.argv[2]!, profile);
+let session: AgentSession | undefined;
+let trace: LocalTrace | undefined;
+const subscriptions: (() => void)[] = [];
+try {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) prompt += chunk;
+  trace = new LocalTrace("/state/local-trace.jsonl", process.env.CODEBENCH_TRIAL_ID!, {});
+  emit({ type: "benchmark_profile", policy: profilePolicy(profile), modelMaxTokens: access.resolve(process.argv[2]!).maxTokens });
+  session = await AgentSession.start(access, process.argv[2]!, controller.signal, {
+    ...profileSessionOptions(profile),
+    cwd: process.cwd(), onTrace: event => {
+      trace!.observe(event);
+      if (event.type === "model_input" && event.purpose === "agent") emit({ type: "call_start", id: event.callId, agentId: event.agentId });
+      if (event.type === "message") {
+        const message = event.message as import("@earendil-works/pi-ai").AssistantMessage;
+        if (message.role === "assistant") emit({ type: "call", id: event.callId, agentId: event.agentId,
+          model: `${message.provider}/${message.model}`, usage: ["aborted", "error"].includes(message.stopReason) && !message.usage.totalTokens ? null : message.usage,
+          stopReason: message.stopReason });
+      }
+      if (event.type === "agent_settled") emit(event);
+    },
+    ...(process.env.CODEBENCH_COMPACTION === "on" ? { compaction: { directory: "/state/compaction", objective: prompt } } : {}),
+    onAgent(agent, agentId) {
+      emit({ type: "agent", agentId, sessionId: agent.sessionId, model: `${agent.state.model.provider}/${agent.state.model.id}`, ...thinkingPolicy(agent.state.model) });
+      subscriptions.push(agent.subscribe(event => {
+        if (event.type === "tool_execution_start") emit({ type: "tool", agentId, id: event.toolCallId, tool: event.toolName });
+      }));
+    },
+  });
+  const rawAnswer = await session.run(prompt, controller.signal);
+  const answer = benchmarkAnswer(session.result, rawAnswer);
+  trace.finish();
+  emit({ type: "result", answer, taskResult: session.result ?? null });
+} catch (error) {
+  emit({ type: "error", message: error instanceof TracePersistenceError ? TRACE_FAILURE_MESSAGE
+    : error instanceof AgentRunError ? error.message : "Code benchmark local worker failed" }); process.exitCode = 1;
+} finally {
+  for (const unsubscribe of subscriptions) unsubscribe();
+  try { await session?.close(); } finally {
+    try { trace?.finish(); }
+    catch { emit({ type: "error", message: TRACE_FAILURE_MESSAGE }); process.exitCode = 1; }
+    const records = session?.compaction?.archive.list() ?? [];
+    const payload = (row: typeof records[number]): Record<string, unknown> => row.payload && typeof row.payload === "object" ? row.payload as Record<string, unknown> : {};
+    const summaries = records.filter(r => r.kind === "compaction_usage");
+    for (const [index, row] of summaries.entries()) {
+      const data = payload(row);
+      emit({ type: "call", id: `compaction:${index + 1}`, agentId: "main", purpose: "compaction", model: process.argv[2], usage: data.usage, stopReason: data.stopReason });
+    }
+    const requests = records.filter(r => r.kind === "runtime_event").map(r => payload(r).event)
+      .filter((e): e is { event: string; data?: { type?: string } } => !!e && typeof e === "object" && "event" in e);
+    emit({ type: "compaction_usage_summary", enabled: process.env.CODEBENCH_COMPACTION === "on",
+      summaryCalls: summaries.length, summaryUsageMissing: summaries.filter(r => !payload(r).usage).length,
+      prepared: records.filter(r => r.kind === "compaction_prepared").length,
+      refused: records.filter(r => r.kind === "compaction_refused").length,
+      readAttempts: requests.filter(e => e.event === "host_request" && e.data?.type === "compaction.read").length,
+      sourceListAttempts: requests.filter(e => e.event === "host_request" && e.data?.type === "compaction.sources").length,
+      providerInputContextsWithSummary: records.filter(r => r.kind === "model_input" && payload(r).purpose === "agent"
+        && JSON.stringify(payload(r).context).includes("[Synthèse courante de passation ")).length,
+      finalStatus: session?.compaction?.status() ?? null,
+    });
+  }
+}

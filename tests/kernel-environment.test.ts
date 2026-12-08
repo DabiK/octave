@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
+import { PythonRuntime } from "../src/python-runtime.ts";
+import type { RuntimeEvent } from "../src/python-runtime.ts";
+import { AgentSession } from "../src/session.ts";
+import { createModelAccess } from "../src/models.ts";
+
+const boot = `import sys\nsys.path.insert(0, ${JSON.stringify(resolve("python"))})\nfrom harness_shell import bash, environment`;
+const posix = { skip: process.platform === "win32", timeout: 15_000 };
+
+async function until(check: () => Promise<boolean> | boolean) {
+  const end = Date.now() + 5000;
+  while (!await check()) {
+    assert.ok(Date.now() < end, "condition attendue avant 5 s");
+    await delay(20);
+  }
+}
+function gone(pid: number) {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return true; throw error; }
+}
+
+test("environnement réel : HOME privé, cwd, tmp/cache et secrets absents jusque dans le sous-processus", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-env-test-"));
+  const home = join(directory, "private home"), cwd = join(directory, "target project");
+  await mkdir(cwd);
+  const changes = { HOME: home, HARNESS_TEST_SECRET: "not-a-real-credential", HARNESS_TEST_ARBITRARY: "must-not-inherit",
+    PYTHONPATH: "/must-not-inherit", XDG_CONFIG_HOME: "/must-not-inherit", HARNESS_NETWORK_MODE: "disabled" };
+  const original = Object.fromEntries(Object.keys(changes).map(key => [key, process.env[key]]));
+  let runtime: PythonRuntime | undefined, scratch = "";
+  try {
+    Object.assign(process.env, changes);
+    runtime = await PythonRuntime.start(undefined, undefined, cwd);
+    const result = await runtime.execute(`${boot}
+import os, json, pathlib, subprocess, tempfile
+assert os.environ['HOME'] == ${JSON.stringify(home)}
+assert os.getcwd() == os.path.realpath(${JSON.stringify(cwd)})
+assert os.path.expanduser('~') == os.environ['HOME']
+for key in ('HARNESS_TEST_SECRET', 'HARNESS_TEST_ARBITRARY', 'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'NODE_OPTIONS'):
+    assert key not in os.environ
+assert os.environ['PYTHONPATH'] != '/must-not-inherit'
+info = environment()
+assert info['network'] == dict(configured='disabled', verified=False)
+assert info['kernel']['python'] == sys.executable
+assert 'python' in info['commands']
+for path in info['paths'].values():
+    assert pathlib.Path(path).is_dir() and pathlib.Path(path).is_relative_to(os.environ['HOME'])
+    (pathlib.Path(path) / 'write-check').write_text('ok')
+(pathlib.Path(os.environ['HOME']) / 'home-write-check').write_text('ok')
+child = json.loads(subprocess.check_output([sys.executable, '-c', 'import os,json; print(json.dumps(dict(home=os.environ["HOME"], cwd=os.getcwd(), tmp=os.environ["TMPDIR"], secret=os.environ.get("HARNESS_TEST_SECRET"))))'], text=True))
+assert child == dict(home=os.environ['HOME'], cwd=os.getcwd(), tmp=os.environ['TMPDIR'], secret=None)
+if os.name == 'posix':
+    shell_home = await bash('printf "%s" "$HOME"')
+    assert shell_home.exit_code == 0 and shell_home.output == os.environ['HOME']
+print(os.environ['TMPDIR'])`);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    scratch = dirname(result.stdout.trim());
+    assert.ok(existsSync(scratch));
+  } finally {
+    for (const [key, value] of Object.entries(original)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await runtime?.close();
+    assert.ok(!scratch || !existsSync(scratch));
+    assert.ok(existsSync(home), "ne pas effacer le HOME fourni");
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("HOME invalide échoue avant le lancement ; un cwd absent ne laisse pas de scratch", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-env-invalid-"));
+  const original = process.env.HOME;
+  try {
+    process.env.HOME = "relative-home";
+    await assert.rejects(PythonRuntime.start(), /HOME.*absolu/);
+    const file = join(directory, "file");
+    await writeFile(file, "not a directory");
+    process.env.HOME = file;
+    await assert.rejects(PythonRuntime.start(), /EEXIST|ENOTDIR/);
+    process.env.HOME = directory;
+    await assert.rejects(PythonRuntime.start(undefined, undefined, join(directory, "missing-cwd")), /ENOENT/);
+    assert.deepEqual(await readdir(directory), ["file"]);
+  } finally {
+    if (original === undefined) delete process.env.HOME; else process.env.HOME = original;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("bash réel : résultat non nul récupérable, canaux fusionnés, durée et métadonnées passives", posix, async () => {
+  const events: RuntimeEvent[] = [];
+  const runtime = await PythonRuntime.start(e => events.push(e));
+  try {
+    const result = await runtime.execute(`${boot}
+r = await bash('printf out; printf err >&2; exit 7')
+assert r.exit_code == 7 and r.output == 'outerr' and r.duration >= 0
+assert environment()['network'] == dict(configured='unknown', verified=False)
+assert not environment()['shell']['completion_notifications']
+print(r.exit_code)`);
+    assert.equal(result.status, "ok", result.error?.evalue);
+    assert.equal(result.stdout, "7\n");
+    assert.equal((await runtime.execute("r.exit_code + 35")).result, "42");
+    const metadata = events.filter(e => e.event === "display").flatMap(e => Object.values(e.data))
+      .filter((v): v is Record<string, unknown> => !!v && typeof v === "object" && "exit_code" in v);
+    assert.equal(metadata.length, 1);
+    assert.equal(metadata[0]?.exit_code, 7);
+    assert.equal(metadata[0]?.channels, "merged");
+    assert.equal(typeof metadata[0]?.duration, "number");
+    assert.equal(events.some(e => e.event === "host_request" && e.data.type === "bash.completed"), false);
+    assert.ok(events.some(e => e.event === "display" && JSON.stringify(e.data).includes('printf out')));
+  } finally { await runtime.close(); }
+});
+
+test("bash : capture amont bornée avec tête/queue, durée longue sans yield et cwd de commande local", posix, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const result = await runtime.execute(`${boot}
+import shlex, os
+before = os.getcwd()
+r = await bash('cd /; pwd')
+assert r.output == '/\\n' and os.getcwd() == before
+script = 'import sys,time; time.sleep(1.1); sys.stdout.write("HEAD" + "x"*2300000 + "TAIL")'
+r = await bash(shlex.quote(sys.executable) + ' -c ' + shlex.quote(script))
+assert r.exit_code == 0 and r.duration >= 1.1
+assert r.output.startswith('HEAD') and r.output.endswith('TAIL')
+assert 'bytes dropped' in r.output and len(r.output) < 2100000
+print('bounded')`);
+    assert.equal(result.status, "ok", result.error?.evalue);
+    assert.equal(result.stdout, "bounded\n");
+  } finally { await runtime.close(); }
+});
+
+test("bash : interruption tue le groupe et ses descendants puis la cellule suivante fonctionne", posix, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-cancel-test-"));
+  const pidfile = join(directory, "pids");
+  const runtime = await PythonRuntime.start();
+  const controller = new AbortController();
+  try {
+    const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
+    const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`, controller.signal);
+    await until(() => existsSync(pidfile));
+    const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+    controller.abort();
+    const result = await execution;
+    assert.equal(result.status, "error");
+    assert.equal(result.error?.ename, "KeyboardInterrupt");
+    await until(() => pids.every(gone));
+    assert.equal((await runtime.execute("40+2")).result, "42");
+  } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("bash : fermeture et crash brutal du kernel nettoient groupes, descendants et scratch", posix, async () => {
+  for (const mode of ["close", "crash"] as const) {
+    const directory = await mkdtemp(join(tmpdir(), "harness-reap-test-"));
+    const pidfile = join(directory, "pids");
+    const runtime = await PythonRuntime.start();
+    try {
+      const tmp = await runtime.execute("import os\nprint(os.environ['TMPDIR'])");
+      const scratch = dirname(tmp.stdout.trim());
+      const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
+      const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`);
+      // Attach rejection handler before intentionally killing the transport.
+      const settled = execution.then(value => value.status, () => "transport-error");
+      await until(() => existsSync(pidfile));
+      const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+      if (mode === "crash") runtime.process.kill("SIGKILL");
+      await runtime.close();
+      assert.equal(await settled, mode === "crash" ? "transport-error" : "error");
+      await until(() => pids.every(gone));
+      assert.equal(existsSync(scratch), false);
+    } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+  }
+});
+
+function cell(model: Model<Api>, code: string) {
+  const message: AssistantMessage = {
+    role: "assistant", content: [{ type: "toolCall", id: "command-test", name: "python_repl", arguments: { code } }],
+    stopReason: "toolUse", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  };
+  const stream = createAssistantMessageEventStream();
+  queueMicrotask(() => { stream.push({ type: "done", reason: "toolUse", message }); stream.end(); });
+  return stream;
+}
+
+test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", posix, async () => {
+  const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
+  let mainId = "";
+  const traces: Record<string, unknown>[] = [];
+  const session = await AgentSession.start({ ...catalog, stream: (model, _context, opts) => {
+    return cell(model, `${opts?.sessionId === mainId ? `child = await task.run('command test')
+assert child['status'] == 'done'
+assert child['artifact']['home'] == environment()['home']
+` : ""}r = await bash('printf ready; exit 7')
+assert r.exit_code == 7 and r.output == 'ready'
+await task.finish(dict(status='done', artifact={'home': environment()['home'], 'exit': r.exit_code}, checks=[], remaining=[]))`);
+  } }, "openai/gpt-4.1-mini", undefined, {
+    onAgent: (agent, id) => {
+      assert.deepEqual(agent.state.tools.map(t => t.name), ["python_repl"]);
+      if (id === "main") mainId = agent.sessionId ?? "";
+    },
+    onTrace: event => traces.push(event), maxModelCalls: 1,
+  });
+  try {
+    const result = JSON.parse(await session.run("test techniques sans fournisseur"));
+    assert.equal(result.status, "done");
+    const commandResults = traces.filter(t => t.type === "runtime_event" && JSON.stringify(t.event).includes('application/vnd.harness.command-result+json'));
+    assert.equal(commandResults.length, 2);
+    assert.equal(new Set(commandResults.map(t => t.agentId)).size, 2);
+    assert.equal(traces.filter(t => t.type === "model_input").length, 2);
+  } finally { await session.close(); }
+});

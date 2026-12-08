@@ -1,0 +1,2404 @@
+{
+  "schemaVersion": 1,
+  "scope": "Archived Codex/OpenCode only, no new candidate; immediate HOME/bash remains the primary before/after comparison",
+  "sources": {
+    "benchmark-results/codebench-home-bash-repeats-2026-12-08/results.json": "232716d0afecfd3c4e23f7fbb4f6480450f5bc4ba74456134c65cbc1702fb4db",
+    "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/results.json": "ea1da56328ff10d1c14d86bd48091e1616df0c13b14205a4806604f0520f7529",
+    "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/results.json": "9c4e7d5b4a549effac45f04d43417e0ddf7b80ecbf7a329b1c21837377cbcc7d",
+    "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/results.json": "4bdae8604dfec1ffde514d82f44faf4dbdcd7437b794f87233322b5e50ba6291"
+  },
+  "records": [
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "baseline-repeats",
+      "adapter": "local",
+      "run": 1,
+      "sourceCampaign": "benchmark-results/codebench-home-bash-repeats-2026-12-08",
+      "trialId": "85cf542d-ed97-4b57-a199-ccfcae7a3511",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 825.410586459,
+        "setupSeconds": 0.1832381250000003,
+        "graderSeconds": 217.39389870799997,
+        "freshInput": 83064,
+        "cacheRead": 1565184,
+        "inputIncludingCache": 1648248,
+        "outputIncludingReasoning": 44684,
+        "reasoning": 32374,
+        "modelCalls": 53,
+        "toolCalls": 70,
+        "agentsObserved": 2
+      },
+      "nativeTokensOriginal": {
+        "input": 83064,
+        "output": 44684,
+        "cacheRead": 1565184,
+        "cacheWrite": 0,
+        "reasoning": 32374,
+        "inputIncludingCache": 1648248,
+        "outputIncludingReasoning": 44684,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.043965552,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "fd721d3c-7e78-47fa-a600-fc3f127659c6",
+        "a14486ab-2236-44f1-85dd-e1d1ee1ba685"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.012459600",
+            "cacheRead": "0.004695552",
+            "outputIncludingReasoning": "0.026810400"
+          },
+          "totalUSD": "0.043965552"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.024919200",
+            "cacheRead": "0.009391104",
+            "outputIncludingReasoning": "0.053620800"
+          },
+          "totalUSD": "0.087931104"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "cae87567cf27a0e19dcab595ca3d62dd4ec8ea1e9e881340c52b3b96362cc301",
+        "configurationSha256": "4d05c27a8751bb5a785106e0584d37a7c0d91013ac7c8f9e7024ef0253b6e248",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-home-bash-repeats-2026-12-08/01-correction-local-1/answer.txt",
+        "events": "benchmark-results/codebench-home-bash-repeats-2026-12-08/01-correction-local-1/events.jsonl",
+        "stderr": "benchmark-results/codebench-home-bash-repeats-2026-12-08/01-correction-local-1/stderr.txt",
+        "localTrace": "benchmark-results/codebench-home-bash-repeats-2026-12-08/01-correction-local-1/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "baseline-repeats",
+      "adapter": "local",
+      "run": 2,
+      "sourceCampaign": "benchmark-results/codebench-home-bash-repeats-2026-12-08",
+      "trialId": "712ed283-2155-4811-9463-514e61e2310a",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 511.1120584580002,
+        "setupSeconds": 0.2960899579999968,
+        "graderSeconds": 291.18386275000006,
+        "freshInput": 58185,
+        "cacheRead": 545792,
+        "inputIncludingCache": 603977,
+        "outputIncludingReasoning": 28858,
+        "reasoning": 21356,
+        "modelCalls": 38,
+        "toolCalls": 46,
+        "agentsObserved": 2
+      },
+      "nativeTokensOriginal": {
+        "input": 58185,
+        "output": 28858,
+        "cacheRead": 545792,
+        "cacheWrite": 0,
+        "reasoning": 21356,
+        "inputIncludingCache": 603977,
+        "outputIncludingReasoning": 28858,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.027679926,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "369d9d3c-2472-4f44-adc3-e00c78a3c04a",
+        "c8530677-dc3c-40be-a0ce-36ac87caa4e5"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.008727750",
+            "cacheRead": "0.001637376",
+            "outputIncludingReasoning": "0.017314800"
+          },
+          "totalUSD": "0.027679926"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.017455500",
+            "cacheRead": "0.003274752",
+            "outputIncludingReasoning": "0.034629600"
+          },
+          "totalUSD": "0.055359852"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "cae87567cf27a0e19dcab595ca3d62dd4ec8ea1e9e881340c52b3b96362cc301",
+        "configurationSha256": "4d05c27a8751bb5a785106e0584d37a7c0d91013ac7c8f9e7024ef0253b6e248",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-home-bash-repeats-2026-12-08/02-correction-local-2/answer.txt",
+        "events": "benchmark-results/codebench-home-bash-repeats-2026-12-08/02-correction-local-2/events.jsonl",
+        "stderr": "benchmark-results/codebench-home-bash-repeats-2026-12-08/02-correction-local-2/stderr.txt",
+        "localTrace": "benchmark-results/codebench-home-bash-repeats-2026-12-08/02-correction-local-2/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "baseline-repeats",
+      "adapter": "local",
+      "run": 3,
+      "sourceCampaign": "benchmark-results/codebench-home-bash-repeats-2026-12-08",
+      "trialId": "0a95cfcd-3dab-4480-9f2e-66fd595e5978",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 424.15858383300014,
+        "setupSeconds": 0.2887732079999987,
+        "graderSeconds": 242.1563253329997,
+        "freshInput": 49371,
+        "cacheRead": 575872,
+        "inputIncludingCache": 625243,
+        "outputIncludingReasoning": 22178,
+        "reasoning": 12964,
+        "modelCalls": 36,
+        "toolCalls": 49,
+        "agentsObserved": 2
+      },
+      "nativeTokensOriginal": {
+        "input": 49371,
+        "output": 22178,
+        "cacheRead": 575872,
+        "cacheWrite": 0,
+        "reasoning": 12964,
+        "inputIncludingCache": 625243,
+        "outputIncludingReasoning": 22178,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.022440065999999995,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "968b0c81-7d0f-4b8e-8117-6f36616bb7c4",
+        "20090bfb-6c47-4e34-866a-5d62df94d6ce"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.007405650",
+            "cacheRead": "0.001727616",
+            "outputIncludingReasoning": "0.013306800"
+          },
+          "totalUSD": "0.022440066"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.014811300",
+            "cacheRead": "0.003455232",
+            "outputIncludingReasoning": "0.026613600"
+          },
+          "totalUSD": "0.044880132"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "cae87567cf27a0e19dcab595ca3d62dd4ec8ea1e9e881340c52b3b96362cc301",
+        "configurationSha256": "4d05c27a8751bb5a785106e0584d37a7c0d91013ac7c8f9e7024ef0253b6e248",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-home-bash-repeats-2026-12-08/03-correction-local-3/answer.txt",
+        "events": "benchmark-results/codebench-home-bash-repeats-2026-12-08/03-correction-local-3/events.jsonl",
+        "stderr": "benchmark-results/codebench-home-bash-repeats-2026-12-08/03-correction-local-3/stderr.txt",
+        "localTrace": "benchmark-results/codebench-home-bash-repeats-2026-12-08/03-correction-local-3/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "new-repeats",
+      "adapter": "local",
+      "run": 1,
+      "sourceCampaign": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08",
+      "trialId": "6c00bb91-63be-430c-b01b-2b31d049ab54",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 648.5602279169999,
+        "setupSeconds": 1.413920791999999,
+        "graderSeconds": 305.711171125,
+        "freshInput": 46675,
+        "cacheRead": 706432,
+        "inputIncludingCache": 753107,
+        "outputIncludingReasoning": 24911,
+        "reasoning": 18359,
+        "modelCalls": 29,
+        "toolCalls": 28,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 46675,
+        "output": 24911,
+        "cacheRead": 706432,
+        "cacheWrite": 0,
+        "reasoning": 18359,
+        "inputIncludingCache": 753107,
+        "outputIncludingReasoning": 24911,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.024067146,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "539a3d24-7863-4033-b042-b88f1f05b356"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 0,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": null,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": null,
+        "mainCompletion": "classical assistant text, no task API call or task.finish",
+        "ownership": "principal performs repository exploration, implementation and validation directly"
+      },
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.007001250",
+            "cacheRead": "0.002119296",
+            "outputIncludingReasoning": "0.014946600"
+          },
+          "totalUSD": "0.024067146"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.014002500",
+            "cacheRead": "0.004238592",
+            "outputIncludingReasoning": "0.029893200"
+          },
+          "totalUSD": "0.048134292"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "3b0ed28d168457563502af3415df40d2a64f86a7768bc0d0f3cdd154aac10031",
+        "configurationSha256": "d9702a2b35125c999b33114d17a175f84b8494cd1554828249a1ff3bb628da8e",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/01-correction-local-1/answer.txt",
+        "events": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/01-correction-local-1/events.jsonl",
+        "stderr": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/01-correction-local-1/stderr.txt",
+        "localTrace": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/01-correction-local-1/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "new-repeats",
+      "adapter": "local",
+      "run": 2,
+      "sourceCampaign": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08",
+      "trialId": "a18d82f3-1576-4e35-bdcf-b514954eb155",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 570.9505082080001,
+        "setupSeconds": 2.63683279200003,
+        "graderSeconds": 239.7121421670001,
+        "freshInput": 51337,
+        "cacheRead": 679680,
+        "inputIncludingCache": 731017,
+        "outputIncludingReasoning": 28433,
+        "reasoning": 20403,
+        "modelCalls": 25,
+        "toolCalls": 38,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 51337,
+        "output": 28433,
+        "cacheRead": 679680,
+        "cacheWrite": 0,
+        "reasoning": 20403,
+        "inputIncludingCache": 731017,
+        "outputIncludingReasoning": 28433,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.02679939,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "be89c0b2-68f8-43b4-a3d7-2bb6fb6cf750"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 0,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": null,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": null,
+        "mainCompletion": "classical assistant text, no task API call or task.finish",
+        "ownership": "principal performs repository exploration, implementation and validation directly"
+      },
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.007700550",
+            "cacheRead": "0.002039040",
+            "outputIncludingReasoning": "0.017059800"
+          },
+          "totalUSD": "0.026799390"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.015401100",
+            "cacheRead": "0.004078080",
+            "outputIncludingReasoning": "0.034119600"
+          },
+          "totalUSD": "0.053598780"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "3b0ed28d168457563502af3415df40d2a64f86a7768bc0d0f3cdd154aac10031",
+        "configurationSha256": "d9702a2b35125c999b33114d17a175f84b8494cd1554828249a1ff3bb628da8e",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/02-correction-local-2/answer.txt",
+        "events": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/02-correction-local-2/events.jsonl",
+        "stderr": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/02-correction-local-2/stderr.txt",
+        "localTrace": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/02-correction-local-2/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "new-repeats",
+      "adapter": "local",
+      "run": 3,
+      "sourceCampaign": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08",
+      "trialId": "3e88f7a4-720f-47f2-904a-e0ef6533c726",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 857.3037279999999,
+        "setupSeconds": 0.35408649999997577,
+        "graderSeconds": 338.9488116669999,
+        "freshInput": 66164,
+        "cacheRead": 1074048,
+        "inputIncludingCache": 1140212,
+        "outputIncludingReasoning": 31527,
+        "reasoning": 19222,
+        "modelCalls": 61,
+        "toolCalls": 61,
+        "agentsObserved": 2
+      },
+      "nativeTokensOriginal": {
+        "input": 66164,
+        "output": 31527,
+        "cacheRead": 1074048,
+        "cacheWrite": 0,
+        "reasoning": 19222,
+        "inputIncludingCache": 1140212,
+        "outputIncludingReasoning": 31527,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.032062943999999996,
+        "kind": "catalog-estimate",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "e9ebd997-5f0c-4895-a198-faf379602276",
+        "e744eeb7-0ab4-4fb6-96b8-fe2440ca8256"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": null,
+      "coverage": "all-session-agents",
+      "usageCompleteWithinReportedScope": true,
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 1,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": true,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": true,
+        "parentProductionCodeModificationAfterHandoff": false,
+        "parentTestModificationAfterHandoff": true,
+        "mainCompletion": "structured task.finish after review, test reorganization and final-version checks"
+      },
+      "externalObservations": null,
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.009924600",
+            "cacheRead": "0.003222144",
+            "outputIncludingReasoning": "0.018916200"
+          },
+          "totalUSD": "0.032062944"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.019849200",
+            "cacheRead": "0.006444288",
+            "outputIncludingReasoning": "0.037832400"
+          },
+          "totalUSD": "0.064125888"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "3b0ed28d168457563502af3415df40d2a64f86a7768bc0d0f3cdd154aac10031",
+        "configurationSha256": "d9702a2b35125c999b33114d17a175f84b8494cd1554828249a1ff3bb628da8e",
+        "sourceSha256": "18f2c9744e9c5480414194ca43939ea4a29b59c3bd02de201b4be84f823c0294",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/03-correction-local-3/answer.txt",
+        "events": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/03-correction-local-3/events.jsonl",
+        "stderr": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/03-correction-local-3/stderr.txt",
+        "localTrace": "benchmark-results/codebench-delegation-prompt-repeats-2026-12-08/03-correction-local-3/local-trace.jsonl"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "codex-archived-repeats",
+      "adapter": "codex",
+      "run": 1,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07",
+      "trialId": "c689aa9b-0ff3-4880-b11f-1d39a85d9232",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 136.820618166,
+        "setupSeconds": 0.21536054200000035,
+        "graderSeconds": 208.60974783300003,
+        "freshInput": 37384,
+        "cacheRead": 405248,
+        "inputIncludingCache": 442632,
+        "outputIncludingReasoning": 9959,
+        "reasoning": 5160,
+        "modelCalls": null,
+        "toolCalls": 13,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 442632,
+        "output": 9959,
+        "cacheRead": 405248,
+        "cacheWrite": 0,
+        "reasoning": 5160,
+        "inputIncludingCache": 442632,
+        "outputIncludingReasoning": 9959,
+        "inputSemantics": "includes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": null,
+        "kind": "unknown",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "01a251c6-4558-7430-af90-83af593530db"
+      ],
+      "effectiveModelsReported": [],
+      "collectionOriginal": null,
+      "coverage": "main-session; child usage unknown",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "codex",
+        "run": 1,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/01-correction-codex-1/events.jsonl",
+        "validationEventLines": [
+          34,
+          48
+        ],
+        "reportedPassCounts": [
+          18,
+          13
+        ],
+        "descriptionFR": "test_vars.py18 puis variable_manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.005607600",
+            "cacheRead": "0.001215744",
+            "outputIncludingReasoning": "0.005975400"
+          },
+          "totalUSD": "0.012798744"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.011215200",
+            "cacheRead": "0.002431488",
+            "outputIncludingReasoning": "0.011950800"
+          },
+          "totalUSD": "0.025597488"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "f940add411fe7d518edb4539fd7e077a390cf468e92a25340ec148580c8cb5df",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/01-correction-codex-1/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/01-correction-codex-1/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/01-correction-codex-1/stderr.txt"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "codex-archived-repeats",
+      "adapter": "codex",
+      "run": 2,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07",
+      "trialId": "7a9b64bc-1a86-4d93-bf4b-c7754c4fcc26",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 130.72660629200004,
+        "setupSeconds": 0.24839783299999543,
+        "graderSeconds": 218.12711904199998,
+        "freshInput": 30732,
+        "cacheRead": 182656,
+        "inputIncludingCache": 213388,
+        "outputIncludingReasoning": 9633,
+        "reasoning": 4494,
+        "modelCalls": null,
+        "toolCalls": 20,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 213388,
+        "output": 9633,
+        "cacheRead": 182656,
+        "cacheWrite": 0,
+        "reasoning": 4494,
+        "inputIncludingCache": 213388,
+        "outputIncludingReasoning": 9633,
+        "inputSemantics": "includes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": null,
+        "kind": "unknown",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "01a251cb-aae0-79a0-914d-0fb7499d376d"
+      ],
+      "effectiveModelsReported": [],
+      "collectionOriginal": null,
+      "coverage": "main-session; child usage unknown",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "codex",
+        "run": 2,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/02-correction-codex-2/events.jsonl",
+        "validationEventLines": [
+          43
+        ],
+        "reportedPassCounts": [
+          18
+        ],
+        "descriptionFR": "test_vars.py18 ; une commande partiellement illisible à la ligne27",
+        "malformedEventLines": [
+          27
+        ],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.004609800",
+            "cacheRead": "0.000547968",
+            "outputIncludingReasoning": "0.005779800"
+          },
+          "totalUSD": "0.010937568"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.009219600",
+            "cacheRead": "0.001095936",
+            "outputIncludingReasoning": "0.011559600"
+          },
+          "totalUSD": "0.021875136"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "f940add411fe7d518edb4539fd7e077a390cf468e92a25340ec148580c8cb5df",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/02-correction-codex-2/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/02-correction-codex-2/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/02-correction-codex-2/stderr.txt"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "codex-archived-repeats",
+      "adapter": "codex",
+      "run": 3,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07",
+      "trialId": "882546ed-1d64-43ac-8cda-d73dd74f6bc6",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 142.38199,
+        "setupSeconds": 0.26330220899998674,
+        "graderSeconds": 190.86678379199992,
+        "freshInput": 27682,
+        "cacheRead": 198016,
+        "inputIncludingCache": 225698,
+        "outputIncludingReasoning": 10022,
+        "reasoning": 4357,
+        "modelCalls": null,
+        "toolCalls": 21,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 225698,
+        "output": 10022,
+        "cacheRead": 198016,
+        "cacheWrite": 0,
+        "reasoning": 4357,
+        "inputIncludingCache": 225698,
+        "outputIncludingReasoning": 10022,
+        "inputSemantics": "includes-cache",
+        "reasoningSemantics": "subset-of-output"
+      },
+      "nativeCostOriginal": {
+        "usd": null,
+        "kind": "unknown",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "01a251d1-1930-77d0-898f-dd72d0c7aa9a"
+      ],
+      "effectiveModelsReported": [],
+      "collectionOriginal": null,
+      "coverage": "main-session; child usage unknown",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "codex",
+        "run": 3,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/03-correction-codex-3/events.jsonl",
+        "validationEventLines": [
+          47,
+          59
+        ],
+        "reportedPassCounts": [
+          18,
+          8
+        ],
+        "descriptionFR": "test_vars.py18 puis variable_manager8",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.004152300",
+            "cacheRead": "0.000594048",
+            "outputIncludingReasoning": "0.006013200"
+          },
+          "totalUSD": "0.010759548"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.008304600",
+            "cacheRead": "0.001188096",
+            "outputIncludingReasoning": "0.012026400"
+          },
+          "totalUSD": "0.021519096"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "f940add411fe7d518edb4539fd7e077a390cf468e92a25340ec148580c8cb5df",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/03-correction-codex-3/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/03-correction-codex-3/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/03-correction-codex-3/stderr.txt"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "opencode-archived-repeats",
+      "adapter": "opencode",
+      "run": 1,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07",
+      "trialId": "ae175da4-08a5-4c00-af20-957e487918d4",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 115.158230291,
+        "setupSeconds": 0.16726054199999998,
+        "graderSeconds": 185.67866674999996,
+        "freshInput": 26881,
+        "cacheRead": 289408,
+        "inputIncludingCache": 316289,
+        "outputIncludingReasoning": 6499,
+        "reasoning": 4427,
+        "modelCalls": 17,
+        "toolCalls": 19,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 26881,
+        "output": 2072,
+        "cacheRead": 289408,
+        "cacheWrite": 0,
+        "reasoning": 4427,
+        "inputIncludingCache": 316289,
+        "outputIncludingReasoning": 6499,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "separate-from-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.008799774000000002,
+        "kind": "cli-reported",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "ses_dae2457b0ffeu3TvFc0cV5Fvbs"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": {
+        "durationMs": 2006.03504100001,
+        "exitCode": 0,
+        "accepted": true,
+        "error": null
+      },
+      "coverage": "exported main-session aggregate; child usage excluded/unverified",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "opencode",
+        "run": 1,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/events.jsonl",
+        "validationEventLines": [
+          35,
+          38,
+          47
+        ],
+        "reportedPassCounts": [
+          16,
+          13
+        ],
+        "descriptionFR": "sélecteur . invalide puis test_vars.py16 ; manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796669685456,
+          "last": 1796669791284,
+          "allValidEventTimestamps": [
+            1796669685456,
+            1796669685584,
+            1796669685597,
+            1796669685704,
+            1796669687712,
+            1796669688302,
+            1796669688373,
+            1796669688473,
+            1796669690091,
+            1796669690569,
+            1796669690693,
+            1796669692037,
+            1796669699569,
+            1796669699704,
+            1796669699869,
+            1796669701270,
+            1796669702082,
+            1796669702217,
+            1796669703537,
+            1796669711535,
+            1796669711636,
+            1796669712875,
+            1796669714640,
+            1796669714768,
+            1796669716277,
+            1796669717057,
+            1796669717160,
+            1796669719046,
+            1796669726782,
+            1796669727222,
+            1796669728417,
+            1796669730947,
+            1796669731049,
+            1796669732361,
+            1796669733895,
+            1796669733985,
+            1796669735966,
+            1796669747797,
+            1796669747997,
+            1796669750614,
+            1796669768218,
+            1796669768409,
+            1796669769919,
+            1796669771087,
+            1796669771192,
+            1796669772400,
+            1796669785564,
+            1796669785747,
+            1796669787964,
+            1796669788535,
+            1796669788634,
+            1796669789796,
+            1796669791284
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.004032150",
+            "cacheRead": "0.000868224",
+            "outputIncludingReasoning": "0.003899400"
+          },
+          "totalUSD": "0.008799774"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.008064300",
+            "cacheRead": "0.001736448",
+            "outputIncludingReasoning": "0.007798800"
+          },
+          "totalUSD": "0.017599548"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "4ae61dee807d41cdc5a1344adca9eb52d0ad41fc3247e0345058c8f7a50428d9",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/stderr.txt",
+        "sessionExport": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/session-export.json",
+        "collectionStderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/session-export.stderr.txt"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "opencode-archived-repeats",
+      "adapter": "opencode",
+      "run": 2,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07",
+      "trialId": "e7fdfaa7-fb01-40f8-9d19-4856f2d5d15f",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 422.570969375,
+        "setupSeconds": 0.18843720799998845,
+        "graderSeconds": 183.84963691700005,
+        "freshInput": 64285,
+        "cacheRead": 630400,
+        "inputIncludingCache": 694685,
+        "outputIncludingReasoning": 34024,
+        "reasoning": 30546,
+        "modelCalls": 21,
+        "toolCalls": 34,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 64285,
+        "output": 3478,
+        "cacheRead": 630400,
+        "cacheWrite": 0,
+        "reasoning": 30546,
+        "inputIncludingCache": 694685,
+        "outputIncludingReasoning": 34024,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "separate-from-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.03194835,
+        "kind": "cli-reported",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "ses_dae1fa4e6ffeiR4j2nUTFXugNi"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": {
+        "durationMs": 1911.298415999976,
+        "exitCode": 0,
+        "accepted": true,
+        "error": null
+      },
+      "coverage": "exported main-session aggregate; child usage excluded/unverified",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "opencode",
+        "run": 2,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/events.jsonl",
+        "validationEventLines": [
+          63,
+          73
+        ],
+        "reportedPassCounts": [
+          16,
+          29
+        ],
+        "descriptionFR": "test_vars.py16 puis3fichiers29, recouvrement des16tests",
+        "malformedEventLines": [
+          13
+        ],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796669994459,
+          "last": 1796670407243,
+          "allValidEventTimestamps": [
+            1796669994459,
+            1796669995012,
+            1796669995028,
+            1796669995129,
+            1796669995241,
+            1796669996651,
+            1796669997794,
+            1796669997802,
+            1796669997853,
+            1796669997944,
+            1796669999550,
+            1796670007620,
+            1796670007724,
+            1796670007888,
+            1796670009673,
+            1796670025151,
+            1796670025210,
+            1796670025216,
+            1796670025352,
+            1796670026749,
+            1796670029400,
+            1796670029407,
+            1796670029431,
+            1796670029540,
+            1796670032088,
+            1796670043372,
+            1796670043466,
+            1796670045190,
+            1796670066613,
+            1796670066702,
+            1796670066830,
+            1796670066945,
+            1796670069610,
+            1796670081658,
+            1796670081834,
+            1796670083643,
+            1796670121000,
+            1796670121173,
+            1796670123111,
+            1796670143303,
+            1796670143533,
+            1796670145439,
+            1796670170572,
+            1796670170709,
+            1796670172453,
+            1796670181092,
+            1796670181239,
+            1796670183240,
+            1796670232687,
+            1796670232885,
+            1796670234978,
+            1796670242724,
+            1796670242825,
+            1796670245288,
+            1796670305911,
+            1796670306067,
+            1796670308261,
+            1796670321613,
+            1796670321961,
+            1796670323327,
+            1796670326634,
+            1796670336174,
+            1796670336310,
+            1796670337972,
+            1796670348464,
+            1796670348913,
+            1796670350355,
+            1796670357629,
+            1796670357728,
+            1796670357825,
+            1796670359719,
+            1796670373254,
+            1796670373447,
+            1796670375075,
+            1796670407243
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.009642750",
+            "cacheRead": "0.001891200",
+            "outputIncludingReasoning": "0.020414400"
+          },
+          "totalUSD": "0.031948350"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.019285500",
+            "cacheRead": "0.003782400",
+            "outputIncludingReasoning": "0.040828800"
+          },
+          "totalUSD": "0.063896700"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "4ae61dee807d41cdc5a1344adca9eb52d0ad41fc3247e0345058c8f7a50428d9",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/stderr.txt",
+        "sessionExport": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/session-export.json",
+        "collectionStderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/session-export.stderr.txt"
+      }
+    },
+    {
+      "knownUsageLowerBound": null,
+      "cohort": "opencode-archived-repeats",
+      "adapter": "opencode",
+      "run": 3,
+      "sourceCampaign": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07",
+      "trialId": "0208d661-d8f9-4288-a211-c63d646af3c6",
+      "execution": "ok",
+      "quality": "resolved",
+      "requiredPassed": 16,
+      "metrics": {
+        "agentSeconds": 162.814387417,
+        "setupSeconds": 0.6284064999999246,
+        "graderSeconds": 187.59683529199987,
+        "freshInput": 37229,
+        "cacheRead": 323456,
+        "inputIncludingCache": 360685,
+        "outputIncludingReasoning": 11019,
+        "reasoning": 8197,
+        "modelCalls": 18,
+        "toolCalls": 26,
+        "agentsObserved": 1
+      },
+      "nativeTokensOriginal": {
+        "input": 37229,
+        "output": 2822,
+        "cacheRead": 323456,
+        "cacheWrite": 0,
+        "reasoning": 8197,
+        "inputIncludingCache": 360685,
+        "outputIncludingReasoning": 11019,
+        "inputSemantics": "excludes-cache",
+        "reasoningSemantics": "separate-from-output"
+      },
+      "nativeCostOriginal": {
+        "usd": 0.013166118,
+        "kind": "cli-reported",
+        "billed": false
+      },
+      "sessionIdsObserved": [
+        "ses_dae163b0effeCFlIR7yHxwaS7j"
+      ],
+      "effectiveModelsReported": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "collectionOriginal": {
+        "durationMs": 2074.7781670000404,
+        "exitCode": 0,
+        "accepted": true,
+        "error": null
+      },
+      "coverage": "exported main-session aggregate; child usage excluded/unverified",
+      "usageCompleteWithinReportedScope": true,
+      "flow": null,
+      "externalObservations": {
+        "adapter": "opencode",
+        "run": 3,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/events.jsonl",
+        "validationEventLines": [
+          34,
+          53,
+          56
+        ],
+        "reportedPassCounts": [
+          16,
+          13
+        ],
+        "descriptionFR": "test_vars.py16 ; sélecteur répertoirevars invalide ; manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796670609524,
+          "last": 1796670762926,
+          "allValidEventTimestamps": [
+            1796670609524,
+            1796670609750,
+            1796670609765,
+            1796670610035,
+            1796670610168,
+            1796670611756,
+            1796670612941,
+            1796670613077,
+            1796670613192,
+            1796670614216,
+            1796670614999,
+            1796670615003,
+            1796670615145,
+            1796670616591,
+            1796670619843,
+            1796670619951,
+            1796670620052,
+            1796670621294,
+            1796670630747,
+            1796670630825,
+            1796670631024,
+            1796670632261,
+            1796670648473,
+            1796670648597,
+            1796670649694,
+            1796670666592,
+            1796670666961,
+            1796670667076,
+            1796670668200,
+            1796670670358,
+            1796670670822,
+            1796670671890,
+            1796670675339,
+            1796670685282,
+            1796670685537,
+            1796670686837,
+            1796670697333,
+            1796670697442,
+            1796670698613,
+            1796670700216,
+            1796670700392,
+            1796670701687,
+            1796670704503,
+            1796670704594,
+            1796670705883,
+            1796670712094,
+            1796670712421,
+            1796670713566,
+            1796670720189,
+            1796670720325,
+            1796670720548,
+            1796670721964,
+            1796670736427,
+            1796670736536,
+            1796670737835,
+            1796670749593,
+            1796670749753,
+            1796670751022,
+            1796670760070,
+            1796670760179,
+            1796670761337,
+            1796670762926
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      "costScenarios": {
+        "offPeak": {
+          "componentsUSD": {
+            "freshInput": "0.005584350",
+            "cacheRead": "0.000970368",
+            "outputIncludingReasoning": "0.006611400"
+          },
+          "totalUSD": "0.013166118"
+        },
+        "peak": {
+          "componentsUSD": {
+            "freshInput": "0.011168700",
+            "cacheRead": "0.001940736",
+            "outputIncludingReasoning": "0.013222800"
+          },
+          "totalUSD": "0.026332236"
+        }
+      },
+      "publicPriceActualInvoiceUSD": null,
+      "campaignIdentity": {
+        "environmentSha256": "6068a36207b2710aa653986bfcd4ea88c704c0c504e2b25e0f0571f781ff1a88",
+        "configurationSha256": "4ae61dee807d41cdc5a1344adca9eb52d0ad41fc3247e0345058c8f7a50428d9",
+        "sourceSha256": "0afc7ab89351f741dc3066f9890795eb0f6fca7fd798f0efab6617773c7d5d31",
+        "promptHashes": {
+          "navigation": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+          "correction": "dce696c617c8f232f63fc4b3233b788737180e2aaf0d0c17a9a25cf5936da089"
+        },
+        "profile": "native",
+        "compactionOption": "on",
+        "timeouts": {
+          "navigation": 900000,
+          "correction": 900000
+        }
+      },
+      "gatewayModelsEfforts": [
+        [
+          "deepseek-v4.1-flash",
+          "max"
+        ]
+      ],
+      "traceArtifacts": {
+        "answer": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/answer.txt",
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/events.jsonl",
+        "stderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/stderr.txt",
+        "sessionExport": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/session-export.json",
+        "collectionStderr": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/session-export.stderr.txt"
+      }
+    }
+  ],
+  "statistics": {
+    "codex-archived-repeats": {
+      "n": 3,
+      "resolved": 3,
+      "metrics": {
+        "agentSeconds": {
+          "n": 3,
+          "median": 136.820618166,
+          "min": 130.72660629200004,
+          "max": 142.38199,
+          "sum": 409.92921445800005,
+          "sumKnownLowerBound": 409.92921445800005
+        },
+        "setupSeconds": {
+          "n": 3,
+          "median": 0.24839783299999543,
+          "min": 0.21536054200000035,
+          "max": 0.26330220899998674,
+          "sum": 0.7270605839999825,
+          "sumKnownLowerBound": 0.7270605839999825
+        },
+        "graderSeconds": {
+          "n": 3,
+          "median": 208.60974783300003,
+          "min": 190.86678379199992,
+          "max": 218.12711904199998,
+          "sum": 617.6036506669999,
+          "sumKnownLowerBound": 617.6036506669999
+        },
+        "freshInput": {
+          "n": 3,
+          "median": 30732,
+          "min": 27682,
+          "max": 37384,
+          "sum": 95798,
+          "sumKnownLowerBound": 95798
+        },
+        "cacheRead": {
+          "n": 3,
+          "median": 198016,
+          "min": 182656,
+          "max": 405248,
+          "sum": 785920,
+          "sumKnownLowerBound": 785920
+        },
+        "inputIncludingCache": {
+          "n": 3,
+          "median": 225698,
+          "min": 213388,
+          "max": 442632,
+          "sum": 881718,
+          "sumKnownLowerBound": 881718
+        },
+        "outputIncludingReasoning": {
+          "n": 3,
+          "median": 9959,
+          "min": 9633,
+          "max": 10022,
+          "sum": 29614,
+          "sumKnownLowerBound": 29614
+        },
+        "reasoning": {
+          "n": 3,
+          "median": 4494,
+          "min": 4357,
+          "max": 5160,
+          "sum": 14011,
+          "sumKnownLowerBound": 14011
+        },
+        "modelCalls": {
+          "n": 0,
+          "median": null,
+          "min": null,
+          "max": null,
+          "sum": null,
+          "sumKnownLowerBound": null
+        },
+        "toolCalls": {
+          "n": 3,
+          "median": 20,
+          "min": 13,
+          "max": 21,
+          "sum": 54,
+          "sumKnownLowerBound": 54
+        },
+        "agentsObserved": {
+          "n": 3,
+          "median": 1,
+          "min": 1,
+          "max": 1,
+          "sum": 3,
+          "sumKnownLowerBound": 3
+        }
+      },
+      "cost": {
+        "attempts": 3,
+        "resolved": 3,
+        "scenarios": {
+          "offPeak": {
+            "n": 3,
+            "medianUSD": "0.010937568",
+            "minUSD": "0.010759548",
+            "maxUSD": "0.012798744",
+            "sumUSD": "0.034495860",
+            "costPerResolvedTaskUSD": "0.011498620",
+            "sumKnownLowerBoundUSD": "0.034495860",
+            "coverage": "observed reported scope; not invoice"
+          },
+          "peak": {
+            "n": 3,
+            "medianUSD": "0.021875136",
+            "minUSD": "0.021519096",
+            "maxUSD": "0.025597488",
+            "sumUSD": "0.068991720",
+            "costPerResolvedTaskUSD": "0.022997240",
+            "sumKnownLowerBoundUSD": "0.068991720",
+            "coverage": "observed reported scope; not invoice"
+          }
+        }
+      }
+    },
+    "opencode-archived-repeats": {
+      "n": 3,
+      "resolved": 3,
+      "metrics": {
+        "agentSeconds": {
+          "n": 3,
+          "median": 162.814387417,
+          "min": 115.158230291,
+          "max": 422.570969375,
+          "sum": 700.543587083,
+          "sumKnownLowerBound": 700.543587083
+        },
+        "setupSeconds": {
+          "n": 3,
+          "median": 0.18843720799998845,
+          "min": 0.16726054199999998,
+          "max": 0.6284064999999246,
+          "sum": 0.9841042499999131,
+          "sumKnownLowerBound": 0.9841042499999131
+        },
+        "graderSeconds": {
+          "n": 3,
+          "median": 185.67866674999996,
+          "min": 183.84963691700005,
+          "max": 187.59683529199987,
+          "sum": 557.1251389589999,
+          "sumKnownLowerBound": 557.1251389589999
+        },
+        "freshInput": {
+          "n": 3,
+          "median": 37229,
+          "min": 26881,
+          "max": 64285,
+          "sum": 128395,
+          "sumKnownLowerBound": 128395
+        },
+        "cacheRead": {
+          "n": 3,
+          "median": 323456,
+          "min": 289408,
+          "max": 630400,
+          "sum": 1243264,
+          "sumKnownLowerBound": 1243264
+        },
+        "inputIncludingCache": {
+          "n": 3,
+          "median": 360685,
+          "min": 316289,
+          "max": 694685,
+          "sum": 1371659,
+          "sumKnownLowerBound": 1371659
+        },
+        "outputIncludingReasoning": {
+          "n": 3,
+          "median": 11019,
+          "min": 6499,
+          "max": 34024,
+          "sum": 51542,
+          "sumKnownLowerBound": 51542
+        },
+        "reasoning": {
+          "n": 3,
+          "median": 8197,
+          "min": 4427,
+          "max": 30546,
+          "sum": 43170,
+          "sumKnownLowerBound": 43170
+        },
+        "modelCalls": {
+          "n": 3,
+          "median": 18,
+          "min": 17,
+          "max": 21,
+          "sum": 56,
+          "sumKnownLowerBound": 56
+        },
+        "toolCalls": {
+          "n": 3,
+          "median": 26,
+          "min": 19,
+          "max": 34,
+          "sum": 79,
+          "sumKnownLowerBound": 79
+        },
+        "agentsObserved": {
+          "n": 3,
+          "median": 1,
+          "min": 1,
+          "max": 1,
+          "sum": 3,
+          "sumKnownLowerBound": 3
+        }
+      },
+      "cost": {
+        "attempts": 3,
+        "resolved": 3,
+        "scenarios": {
+          "offPeak": {
+            "n": 3,
+            "medianUSD": "0.013166118",
+            "minUSD": "0.008799774",
+            "maxUSD": "0.031948350",
+            "sumUSD": "0.053914242",
+            "costPerResolvedTaskUSD": "0.017971414",
+            "sumKnownLowerBoundUSD": "0.053914242",
+            "coverage": "observed reported scope; not invoice"
+          },
+          "peak": {
+            "n": 3,
+            "medianUSD": "0.026332236",
+            "minUSD": "0.017599548",
+            "maxUSD": "0.063896700",
+            "sumUSD": "0.107828484",
+            "costPerResolvedTaskUSD": "0.035942828",
+            "sumKnownLowerBoundUSD": "0.107828484",
+            "coverage": "observed reported scope; not invoice"
+          }
+        }
+      }
+    },
+    "baseline-repeats": {
+      "n": 3,
+      "resolved": 3,
+      "metrics": {
+        "agentSeconds": {
+          "n": 3,
+          "median": 511.1120584580002,
+          "min": 424.15858383300014,
+          "max": 825.410586459,
+          "sum": 1760.6812287500004,
+          "sumKnownLowerBound": 1760.6812287500004
+        },
+        "setupSeconds": {
+          "n": 3,
+          "median": 0.2887732079999987,
+          "min": 0.1832381250000003,
+          "max": 0.2960899579999968,
+          "sum": 0.7681012909999958,
+          "sumKnownLowerBound": 0.7681012909999958
+        },
+        "graderSeconds": {
+          "n": 3,
+          "median": 242.1563253329997,
+          "min": 217.39389870799997,
+          "max": 291.18386275000006,
+          "sum": 750.7340867909998,
+          "sumKnownLowerBound": 750.7340867909998
+        },
+        "freshInput": {
+          "n": 3,
+          "median": 58185,
+          "min": 49371,
+          "max": 83064,
+          "sum": 190620,
+          "sumKnownLowerBound": 190620
+        },
+        "cacheRead": {
+          "n": 3,
+          "median": 575872,
+          "min": 545792,
+          "max": 1565184,
+          "sum": 2686848,
+          "sumKnownLowerBound": 2686848
+        },
+        "inputIncludingCache": {
+          "n": 3,
+          "median": 625243,
+          "min": 603977,
+          "max": 1648248,
+          "sum": 2877468,
+          "sumKnownLowerBound": 2877468
+        },
+        "outputIncludingReasoning": {
+          "n": 3,
+          "median": 28858,
+          "min": 22178,
+          "max": 44684,
+          "sum": 95720,
+          "sumKnownLowerBound": 95720
+        },
+        "reasoning": {
+          "n": 3,
+          "median": 21356,
+          "min": 12964,
+          "max": 32374,
+          "sum": 66694,
+          "sumKnownLowerBound": 66694
+        },
+        "modelCalls": {
+          "n": 3,
+          "median": 38,
+          "min": 36,
+          "max": 53,
+          "sum": 127,
+          "sumKnownLowerBound": 127
+        },
+        "toolCalls": {
+          "n": 3,
+          "median": 49,
+          "min": 46,
+          "max": 70,
+          "sum": 165,
+          "sumKnownLowerBound": 165
+        },
+        "agentsObserved": {
+          "n": 3,
+          "median": 2,
+          "min": 2,
+          "max": 2,
+          "sum": 6,
+          "sumKnownLowerBound": 6
+        }
+      },
+      "cost": {
+        "attempts": 3,
+        "resolved": 3,
+        "scenarios": {
+          "offPeak": {
+            "n": 3,
+            "medianUSD": "0.027679926",
+            "minUSD": "0.022440066",
+            "maxUSD": "0.043965552",
+            "sumUSD": "0.094085544",
+            "costPerResolvedTaskUSD": "0.031361848",
+            "sumKnownLowerBoundUSD": "0.094085544",
+            "coverage": "observed reported scope; not invoice"
+          },
+          "peak": {
+            "n": 3,
+            "medianUSD": "0.055359852",
+            "minUSD": "0.044880132",
+            "maxUSD": "0.087931104",
+            "sumUSD": "0.188171088",
+            "costPerResolvedTaskUSD": "0.062723696",
+            "sumKnownLowerBoundUSD": "0.188171088",
+            "coverage": "observed reported scope; not invoice"
+          }
+        }
+      }
+    },
+    "new-repeats": {
+      "n": 3,
+      "resolved": 3,
+      "metrics": {
+        "agentSeconds": {
+          "n": 3,
+          "median": 648.5602279169999,
+          "min": 570.9505082080001,
+          "max": 857.3037279999999,
+          "sum": 2076.814464125,
+          "sumKnownLowerBound": 2076.814464125
+        },
+        "setupSeconds": {
+          "n": 3,
+          "median": 1.413920791999999,
+          "min": 0.35408649999997577,
+          "max": 2.63683279200003,
+          "sum": 4.404840084000005,
+          "sumKnownLowerBound": 4.404840084000005
+        },
+        "graderSeconds": {
+          "n": 3,
+          "median": 305.711171125,
+          "min": 239.7121421670001,
+          "max": 338.9488116669999,
+          "sum": 884.3721249590001,
+          "sumKnownLowerBound": 884.3721249590001
+        },
+        "freshInput": {
+          "n": 3,
+          "median": 51337,
+          "min": 46675,
+          "max": 66164,
+          "sum": 164176,
+          "sumKnownLowerBound": 164176
+        },
+        "cacheRead": {
+          "n": 3,
+          "median": 706432,
+          "min": 679680,
+          "max": 1074048,
+          "sum": 2460160,
+          "sumKnownLowerBound": 2460160
+        },
+        "inputIncludingCache": {
+          "n": 3,
+          "median": 753107,
+          "min": 731017,
+          "max": 1140212,
+          "sum": 2624336,
+          "sumKnownLowerBound": 2624336
+        },
+        "outputIncludingReasoning": {
+          "n": 3,
+          "median": 28433,
+          "min": 24911,
+          "max": 31527,
+          "sum": 84871,
+          "sumKnownLowerBound": 84871
+        },
+        "reasoning": {
+          "n": 3,
+          "median": 19222,
+          "min": 18359,
+          "max": 20403,
+          "sum": 57984,
+          "sumKnownLowerBound": 57984
+        },
+        "modelCalls": {
+          "n": 3,
+          "median": 29,
+          "min": 25,
+          "max": 61,
+          "sum": 115,
+          "sumKnownLowerBound": 115
+        },
+        "toolCalls": {
+          "n": 3,
+          "median": 38,
+          "min": 28,
+          "max": 61,
+          "sum": 127,
+          "sumKnownLowerBound": 127
+        },
+        "agentsObserved": {
+          "n": 3,
+          "median": 1,
+          "min": 1,
+          "max": 2,
+          "sum": 4,
+          "sumKnownLowerBound": 4
+        }
+      },
+      "cost": {
+        "attempts": 3,
+        "resolved": 3,
+        "scenarios": {
+          "offPeak": {
+            "n": 3,
+            "medianUSD": "0.026799390",
+            "minUSD": "0.024067146",
+            "maxUSD": "0.032062944",
+            "sumUSD": "0.082929480",
+            "costPerResolvedTaskUSD": "0.027643160",
+            "sumKnownLowerBoundUSD": "0.082929480",
+            "coverage": "observed reported scope; not invoice"
+          },
+          "peak": {
+            "n": 3,
+            "medianUSD": "0.053598780",
+            "minUSD": "0.048134292",
+            "maxUSD": "0.064125888",
+            "sumUSD": "0.165858960",
+            "costPerResolvedTaskUSD": "0.055286320",
+            "sumKnownLowerBoundUSD": "0.165858960",
+            "coverage": "observed reported scope; not invoice"
+          }
+        }
+      }
+    }
+  },
+  "externalEventEvidence": {
+    "schemaVersion": 1,
+    "trials": [
+      {
+        "adapter": "codex",
+        "run": 1,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/01-correction-codex-1/events.jsonl",
+        "validationEventLines": [
+          34,
+          48
+        ],
+        "reportedPassCounts": [
+          18,
+          13
+        ],
+        "descriptionFR": "test_vars.py18 puis variable_manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      {
+        "adapter": "codex",
+        "run": 2,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/02-correction-codex-2/events.jsonl",
+        "validationEventLines": [
+          43
+        ],
+        "reportedPassCounts": [
+          18
+        ],
+        "descriptionFR": "test_vars.py18 ; une commande partiellement illisible à la ligne27",
+        "malformedEventLines": [
+          27
+        ],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      {
+        "adapter": "codex",
+        "run": 3,
+        "events": "benchmark-results/codebench-native-correction-codex-repeats-2026-12-07/03-correction-codex-3/events.jsonl",
+        "validationEventLines": [
+          47,
+          59
+        ],
+        "reportedPassCounts": [
+          18,
+          8
+        ],
+        "descriptionFR": "test_vars.py18 puis variable_manager8",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": null,
+          "first": null,
+          "last": null,
+          "allValidEventTimestamps": []
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      {
+        "adapter": "opencode",
+        "run": 1,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/01-correction-opencode-1/events.jsonl",
+        "validationEventLines": [
+          35,
+          38,
+          47
+        ],
+        "reportedPassCounts": [
+          16,
+          13
+        ],
+        "descriptionFR": "sélecteur . invalide puis test_vars.py16 ; manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796669685456,
+          "last": 1796669791284,
+          "allValidEventTimestamps": [
+            1796669685456,
+            1796669685584,
+            1796669685597,
+            1796669685704,
+            1796669687712,
+            1796669688302,
+            1796669688373,
+            1796669688473,
+            1796669690091,
+            1796669690569,
+            1796669690693,
+            1796669692037,
+            1796669699569,
+            1796669699704,
+            1796669699869,
+            1796669701270,
+            1796669702082,
+            1796669702217,
+            1796669703537,
+            1796669711535,
+            1796669711636,
+            1796669712875,
+            1796669714640,
+            1796669714768,
+            1796669716277,
+            1796669717057,
+            1796669717160,
+            1796669719046,
+            1796669726782,
+            1796669727222,
+            1796669728417,
+            1796669730947,
+            1796669731049,
+            1796669732361,
+            1796669733895,
+            1796669733985,
+            1796669735966,
+            1796669747797,
+            1796669747997,
+            1796669750614,
+            1796669768218,
+            1796669768409,
+            1796669769919,
+            1796669771087,
+            1796669771192,
+            1796669772400,
+            1796669785564,
+            1796669785747,
+            1796669787964,
+            1796669788535,
+            1796669788634,
+            1796669789796,
+            1796669791284
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      {
+        "adapter": "opencode",
+        "run": 2,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/02-correction-opencode-2/events.jsonl",
+        "validationEventLines": [
+          63,
+          73
+        ],
+        "reportedPassCounts": [
+          16,
+          29
+        ],
+        "descriptionFR": "test_vars.py16 puis3fichiers29, recouvrement des16tests",
+        "malformedEventLines": [
+          13
+        ],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796669994459,
+          "last": 1796670407243,
+          "allValidEventTimestamps": [
+            1796669994459,
+            1796669995012,
+            1796669995028,
+            1796669995129,
+            1796669995241,
+            1796669996651,
+            1796669997794,
+            1796669997802,
+            1796669997853,
+            1796669997944,
+            1796669999550,
+            1796670007620,
+            1796670007724,
+            1796670007888,
+            1796670009673,
+            1796670025151,
+            1796670025210,
+            1796670025216,
+            1796670025352,
+            1796670026749,
+            1796670029400,
+            1796670029407,
+            1796670029431,
+            1796670029540,
+            1796670032088,
+            1796670043372,
+            1796670043466,
+            1796670045190,
+            1796670066613,
+            1796670066702,
+            1796670066830,
+            1796670066945,
+            1796670069610,
+            1796670081658,
+            1796670081834,
+            1796670083643,
+            1796670121000,
+            1796670121173,
+            1796670123111,
+            1796670143303,
+            1796670143533,
+            1796670145439,
+            1796670170572,
+            1796670170709,
+            1796670172453,
+            1796670181092,
+            1796670181239,
+            1796670183240,
+            1796670232687,
+            1796670232885,
+            1796670234978,
+            1796670242724,
+            1796670242825,
+            1796670245288,
+            1796670305911,
+            1796670306067,
+            1796670308261,
+            1796670321613,
+            1796670321961,
+            1796670323327,
+            1796670326634,
+            1796670336174,
+            1796670336310,
+            1796670337972,
+            1796670348464,
+            1796670348913,
+            1796670350355,
+            1796670357629,
+            1796670357728,
+            1796670357825,
+            1796670359719,
+            1796670373254,
+            1796670373447,
+            1796670375075,
+            1796670407243
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      },
+      {
+        "adapter": "opencode",
+        "run": 3,
+        "events": "benchmark-results/codebench-native-correction-opencode-repeats-2026-12-07/03-correction-opencode-3/events.jsonl",
+        "validationEventLines": [
+          34,
+          53,
+          56
+        ],
+        "reportedPassCounts": [
+          16,
+          13
+        ],
+        "descriptionFR": "test_vars.py16 ; sélecteur répertoirevars invalide ; manager+YAML13",
+        "malformedEventLines": [],
+        "delegationObserved": false,
+        "observedAgents": 1,
+        "fullSuiteObserved": false,
+        "timestamps": {
+          "field": "top-level timestamp Unix milliseconds",
+          "first": 1796670609524,
+          "last": 1796670762926,
+          "allValidEventTimestamps": [
+            1796670609524,
+            1796670609750,
+            1796670609765,
+            1796670610035,
+            1796670610168,
+            1796670611756,
+            1796670612941,
+            1796670613077,
+            1796670613192,
+            1796670614216,
+            1796670614999,
+            1796670615003,
+            1796670615145,
+            1796670616591,
+            1796670619843,
+            1796670619951,
+            1796670620052,
+            1796670621294,
+            1796670630747,
+            1796670630825,
+            1796670631024,
+            1796670632261,
+            1796670648473,
+            1796670648597,
+            1796670649694,
+            1796670666592,
+            1796670666961,
+            1796670667076,
+            1796670668200,
+            1796670670358,
+            1796670670822,
+            1796670671890,
+            1796670675339,
+            1796670685282,
+            1796670685537,
+            1796670686837,
+            1796670697333,
+            1796670697442,
+            1796670698613,
+            1796670700216,
+            1796670700392,
+            1796670701687,
+            1796670704503,
+            1796670704594,
+            1796670705883,
+            1796670712094,
+            1796670712421,
+            1796670713566,
+            1796670720189,
+            1796670720325,
+            1796670720548,
+            1796670721964,
+            1796670736427,
+            1796670736536,
+            1796670737835,
+            1796670749593,
+            1796670749753,
+            1796670751022,
+            1796670760070,
+            1796670760179,
+            1796670761337,
+            1796670762926
+          ]
+        },
+        "coverage": "observed native main-session trace; not LocalTrace completeness or absence-of-hidden-work proof"
+      }
+    ],
+    "classificationSource": "Parent established audit plus bounded readonly Luna confirmation; no new candidate executions"
+  },
+  "limitations": [
+    "Same correction task and upstream grader; native CLI system prompts/tools, environments and capture scopes differ. Exploratory comparison, no isolated causal ranking.",
+    "Codex model-call counts unknown; never imputed from tool counts.",
+    "External agents=1 and no subagent observed do not prove LocalTrace-level exhaustive hidden-agent accounting.",
+    "Malformed native JSONL lines preserved: CodexR2 line27 and OpenCodeR2 line13. Final reported usage and patch grading remain separate facts.",
+    "OpenCode final exported tokens replace partial stream totals, not added to them. Codex input includes cache; OpenCode reasoning is separate from output.",
+    "Incomplete new batch sums carry n and are not compared as3vs3."
+  ]
+}

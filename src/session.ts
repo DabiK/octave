@@ -1,0 +1,382 @@
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CompactionService } from "./compaction/service.ts";
+import type { CompactionOptions } from "./compaction/service.ts";
+import type { Agent } from "@earendil-works/pi-agent-core";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { AgentRunError, runPrompt } from "./agent-run.ts";
+import type { ModelAccess } from "./models.ts";
+import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
+import { inspectPythonNames } from "./python-state.ts";
+import { createPythonAgent } from "./repl-tool.ts";
+import type { ReplObserver } from "./repl-tool.ts";
+import type { RuntimeEvent } from "./python-runtime.ts";
+import { TaskCompletion } from "./task-result.ts";
+import type { TaskResult } from "./task-result.ts";
+
+const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
+  ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
+const bootstrap = `from rlm import rlm\nimport sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import task\nfrom harness_repl import repl\nfrom harness_shell import bash, environment`;
+
+export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000 } as const;
+interface Child {
+  id: string;
+  name: string;
+  model: Model<Api>;
+  status: "running" | "done" | "error" | "cancelled";
+  started: number;
+  duration?: number;
+  answer?: string;
+  result?: TaskResult;
+  error?: string;
+  runtime?: PythonRuntime;
+  agent?: Agent;
+  done: Promise<void>;
+}
+
+/** Foreground wait on existing completion promises; no polling and no extra model turn. */
+async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener("abort", abort);
+    const abort = () => { cleanup(); reject(new AgentRunError("Attente enfants interrompue.")); };
+    signal.addEventListener("abort", abort, { once: true });
+    void Promise.all(selected.map(child => child.done)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+  });
+}
+
+export interface SessionOptions {
+  cwd?: string;
+  /** Standard automatic/manual compaction. Main agent only. */
+  compaction?: CompactionOptions;
+  /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
+  maxModelCalls?: number;
+  /** Visible REPL text per cell, in UTF-16 units; does not change capture or model budgets. */
+  replDisplayChars?: number;
+  /** Observateur optionnel installé avant le premier prompt de chaque agent. */
+  onAgent?: (agent: Agent, id: string) => void;
+  /** Passive host-only observations. Callbacks must not throw or mutate values. */
+  onTrace?: ReplObserver;
+}
+
+function traceHooks(options: SessionOptions, agentId: string) {
+  let sessionId: unknown = null, callId: unknown = null, toolCallId: unknown = null;
+  const toolCalls = new Map<string, unknown>();
+  const cells = new Map<string, { callId: unknown; toolCallId: unknown; phase: string }>();
+  const observe: ReplObserver | undefined = options.onTrace ? event => {
+    if (event.type === "agent_created") sessionId = event.sessionId;
+    if (event.type === "model_input") callId = event.callId;
+    if (event.type === "repl_start") {
+      toolCallId = event.toolCallId;
+      toolCalls.set(String(toolCallId), callId);
+    }
+    const origin = { callId, toolCallId, phase: callId ? "candidate" : "bootstrap" };
+    if (event.type === "cell_start") cells.set(String(event.cellId), { ...origin });
+    const cellOrigin = typeof event.cellId === "string" ? cells.get(event.cellId) : undefined;
+    // Runtime ownership comes only from the upstream cell ID, never the active tool.
+    // Detached asyncio tasks retain their original cell ID; fd writes may have none.
+    const linked = event.type === "runtime_event"
+      ? { ...(cellOrigin ?? { callId: null, toolCallId: null, phase: callId ? "lifecycle" : "bootstrap" }) }
+      : { ...(cellOrigin ?? origin) };
+    if (typeof event.toolCallId === "string") {
+      linked.callId = toolCalls.get(event.toolCallId) ?? null;
+      linked.toolCallId = event.toolCallId;
+    }
+    options.onTrace!({ agentId, sessionId, ...linked, ...event });
+    if (event.type === "repl_end" || event.type === "repl_failure") toolCallId = null;
+  } : undefined;
+  return { observe, onEvent: observe ? (event: RuntimeEvent) => observe({ type: "runtime_event", event,
+    cellId: "id" in event && event.event !== "host_request" ? event.id : null,
+    ...(event.event === "done" && event.id === "shutdown" ? { phase: "lifecycle" } : {}) }) : undefined };
+}
+
+/** Un orchestrateur persistant ; enfants et limites propres à chaque demande. */
+export class AgentSession {
+  readonly runtime: PythonRuntime;
+  readonly agent: Agent;
+  readonly compaction?: CompactionService;
+  private readonly access: ModelAccess;
+  private readonly model: Model<Api>;
+  private readonly children = new Map<string, Child>();
+  private sequence = 0;
+  private admissions = 0;
+  private active = false;
+  private acceptingChildren = true;
+  private readonly modelCallBudget = { used: 0 };
+  private stopped = false;
+  private closing?: Promise<void>;
+  private readonly options: SessionOptions;
+  private readonly completion = new TaskCompletion();
+  private request?: string;
+  get result(): TaskResult | undefined { return this.completion.result; }
+
+  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, observe?: ReplObserver, compaction?: CompactionService) {
+    this.options = options;
+    this.compaction = compaction;
+    this.runtime = runtime;
+    this.access = access;
+    this.model = model;
+    this.agent = createPythonAgent(runtime, model, access.stream, { maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion });
+    options.onAgent?.(this.agent, "main");
+  }
+
+  static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
+    // Résolution et accès configuré contrôlés avant tout kernel.
+    const model = access.resolve(selector);
+    signal?.throwIfAborted();
+    let session: AgentSession | undefined;
+    const secrets = Object.entries(process.env).filter(([name]) => /(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)/i.test(name)).map(([, value]) => value ?? "");
+    if (options.compaction?.contextWindow !== undefined && options.compaction.contextWindow > model.contextWindow) throw new AgentRunError("Fenêtre compaction supérieure au modèle.");
+    const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow }, secrets,
+      checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal)) : undefined;
+    const effectiveOptions = compaction ? { ...options, onTrace: ((event) => {
+      if (event.agentId === "main") compaction.observe(event);
+      options.onTrace?.(event);
+    }) as ReplObserver } : options;
+    const hooks = traceHooks(effectiveOptions, "main");
+    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
+    try {
+      session = new AgentSession(runtime, access, model, effectiveOptions, hooks.observe, compaction);
+      const boot = await runtime.execute(bootstrap, signal);
+      if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
+      if (compaction) {
+        const modulePath = fileURLToPath(new URL(existsSync(new URL("../python/harness_compaction.py", import.meta.url))
+          ? "../python/harness_compaction.py" : "../../python/harness_compaction.py", import.meta.url));
+        const loaded = await runtime.execute(`import sys\nsys.path.insert(0, ${JSON.stringify(dirname(modulePath))})\nfrom harness_compaction import compaction`, signal);
+        if (loaded.status !== "ok") throw new AgentRunError("Échec du bootstrap compaction.");
+      }
+      return session;
+    } catch (error) { if (session) await session.close(); else await runtime.close(); throw error; }
+  }
+
+  async run(prompt: string, signal?: AbortSignal): Promise<string> {
+    if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
+    const started = Date.now();
+    try { return await this.runTurn(prompt, signal); }
+    finally {
+      await this.close();
+      this.options.onTrace?.({ type: "agent_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null });
+    }
+  }
+
+  /** Native Pi history and the main Python namespace survive successful turns. */
+  async runTurn(prompt: string, signal?: AbortSignal): Promise<string> {
+    if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
+    if (this.stopped) throw new AgentRunError("Session fermée.");
+    if (!this.runtime.usable) {
+      await this.close();
+      throw new AgentRunError("Python indisponible ; conversation terminée.");
+    }
+    signal?.throwIfAborted();
+    this.active = true;
+    this.acceptingChildren = true;
+    this.completion.reset();
+    this.modelCallBudget.used = 0;
+    this.admissions = 0;
+    this.request = prompt;
+    const started = Date.now();
+    const abort = () => this.abort();
+    try {
+      signal?.addEventListener("abort", abort, { once: true });
+      let answer: string;
+      try { answer = await runPrompt(this.agent, prompt, this.completion); }
+      finally {
+        this.request = undefined;
+        this.acceptingChildren = false;
+        for (const child of this.children.values()) this.cancel(child);
+        await Promise.all([...this.children.values()].map(child => child.done));
+        this.children.clear();
+      }
+      signal?.throwIfAborted();
+      // Do not announce a reusable session after a dead/poisoned kernel.
+      if (this.stopped || !this.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+      return answer;
+    } catch (error) {
+      await this.close();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      try {
+        this.options.onTrace?.({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null,
+          reusable: !this.stopped && this.runtime.usable });
+      } finally {
+        this.request = undefined;
+        this.active = false;
+      }
+    }
+  }
+
+  abort(): void {
+    this.stopped = true;
+    this.agent.abort();
+    for (const child of this.children.values()) this.cancel(child);
+  }
+
+  close(): Promise<void> {
+    this.closing ??= this.shutdown();
+    return this.closing;
+  }
+
+  private async shutdown(): Promise<void> {
+    this.abort();
+    const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
+    await this.agent.waitForIdle();
+    if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage de session.");
+  }
+
+  private cancel(child: Child): void {
+    if (child.status !== "running") return;
+    child.status = "cancelled";
+    child.agent?.abort();
+    // Le finally de l'enfant attend aussi cette fermeture idempotente.
+    void child.runtime?.close().catch(() => {});
+  }
+
+  private snapshot(child: Child) {
+    return {
+      rlm_child_id: child.id, session_name: child.name, session_dir: this.runtime.cwd,
+      status: child.status, settled: child.status !== "running",
+      answer_text: child.answer ?? null, answer_preview: child.answer?.slice(0, 256) ?? null,
+      result: child.result ?? null,
+      error: child.error ?? null, duration_ms: child.duration ?? Date.now() - child.started,
+    };
+  }
+
+  private roster(child: Child) {
+    return { ...this.snapshot(child), status: child.status === "done" ? "completed" : child.status };
+  }
+
+  private target(selector: unknown): Child {
+    if (typeof selector !== "string") throw new AgentRunError("Identifiant enfant invalide.");
+    const child = this.children.get(selector) ?? Array.from(this.children.values()).find(row => row.name === selector);
+    if (!child) throw new AgentRunError(`Enfant inconnu : ${selector}.`);
+    return child;
+  }
+
+  private async handle(data: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+    signal.throwIfAborted();
+    if (this.stopped) throw new AgentRunError("Session fermée.");
+    if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
+      if (!this.compaction) throw new AgentRunError("Compaction désactivée.");
+      return this.compaction.handle(data, signal);
+    }
+    switch (data.type) {
+      case "task.request": {
+        if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
+        return this.request;
+      }
+      case "task.finish": {
+        if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
+        return this.completion.submit(data, this.runtime.activeCellId);
+      }
+      case "task.collect":
+      case "task.wait": {
+        if (!Array.isArray(data.targets)) throw new AgentRunError("task.wait/collect : targets liste requise.");
+        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value)))] : [...this.children.values()];
+        if (data.type === "task.wait") await waitForChildren(selected, signal);
+        return { results: selected.map(child => this.snapshot(child)) };
+      }
+      case "rlm.find_models": {
+        if (typeof data.query !== "string" || !Number.isInteger(data.limit) || Number(data.limit) < 1 || Number(data.limit) > 100) {
+          throw new AgentRunError("find_models : query texte, limit entre 1 et 100 requis.");
+        }
+        const query = data.query.toLowerCase();
+        return { models: this.access.list({ configuredOnly: true }).filter(model => `${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(query))
+          .slice(0, Number(data.limit)).map(model => ({ provider: model.provider, id: model.id, name: model.name, selector: `${model.provider}/${model.id}` })) };
+      }
+      case "rlm.run": return this.spawn(data);
+      case "rlm.list_subagents": return { subagents: Array.from(this.children.values(), child => this.roster(child)) };
+      case "rlm.collect": {
+        if (!Array.isArray(data.targets) || !Number.isInteger(data.timeout_ms) || Number(data.timeout_ms) < 0 || Number(data.timeout_ms) > LIMITS.collectMs) {
+          throw new AgentRunError(`collect : targets liste, timeout_ms entre 0 et ${LIMITS.collectMs} requis.`);
+        }
+        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value)))] : [...this.children.values()];
+        if (Number(data.timeout_ms) > 0) {
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => { cleanup(); reject(new AgentRunError("Collecte interrompue.")); };
+            const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
+            const timer = setTimeout(() => { cleanup(); resolve(); }, Number(data.timeout_ms));
+            signal.addEventListener("abort", abort, { once: true });
+            void Promise.all(selected.map(child => child.done)).then(() => { cleanup(); resolve(); });
+          });
+        }
+        return { results: selected.map(child => this.snapshot(child)) };
+      }
+      case "rlm.delete_subagent": {
+        const child = this.target(data.target);
+        this.cancel(child);
+        await child.done;
+        this.children.delete(child.id);
+        return { subagent: this.roster(child) };
+      }
+      default: throw new AgentRunError(`Unsupported host_request: ${String(data.type)}.`);
+    }
+  }
+
+  private spawn(data: Record<string, unknown>) {
+    if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
+    const kwargs = data.kwargs;
+    if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");
+    const args = kwargs as Record<string, unknown>;
+    for (const key of Object.keys(args)) {
+      if (!["name", "model", "thinking"].includes(key)) throw new AgentRunError(`Option spawn non prise en charge : ${key}.`);
+    }
+    if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Politique commune : thinking='max' requis, ou omettre thinking ; tout autre niveau est refusé.");
+    if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Prompt enfant vide ou trop long.");
+    if (typeof args.name !== "string" || !/^[\w-]{1,64}$/.test(args.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
+    if (Array.from(this.children.values()).some(child => child.name === args.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
+    if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Sélecteur modèle vide/invalide ; omettre model pour hériter.");
+    const selector = typeof args.model === "string" ? args.model : `${this.model.provider}/${this.model.id}`;
+    const model = this.access.resolve(selector);
+    // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
+    const child: Child = { id: `child:${++this.sequence}`, name: args.name, model, status: "running", started: Date.now(), done: Promise.resolve() };
+    ++this.admissions;
+    this.children.set(child.id, child);
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: "main", name: child.name,
+      model: `${model.provider}/${model.id}`, objective: data.prompt });
+    // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
+    child.done = this.runChild(child, data.prompt);
+    return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${model.provider}/${model.id}` };
+  }
+
+  private async runChild(child: Child, prompt: string): Promise<void> {
+    try {
+      const hooks = traceHooks(this.options, child.id);
+      const completion = new TaskCompletion();
+      child.runtime = await PythonRuntime.start(hooks.onEvent, async data => {
+        if (data.type === "task.request") return prompt;
+        if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId);
+        throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
+      }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
+      if (child.status === "cancelled") return;
+      const boot = await child.runtime.execute(bootstrap);
+      if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
+      if (child.status !== "running") return;
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: true, maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion });
+      this.options.onAgent?.(child.agent, child.id);
+      const answer = await runPrompt(child.agent, prompt, completion);
+      if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
+      child.answer = answer;
+      child.result = completion.result;
+      if (child.status === "running") child.status = "done";
+    } catch (error) {
+      if (child.status !== "cancelled") {
+        child.status = "error";
+        child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
+      }
+    } finally {
+      try { await child.runtime?.close(); }
+      catch {
+        if (child.status !== "cancelled") {
+          child.status = "error";
+          child.error = "Échec de fermeture du Python enfant.";
+        }
+      }
+      child.duration = Date.now() - child.started;
+      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null });
+    }
+  }
+}

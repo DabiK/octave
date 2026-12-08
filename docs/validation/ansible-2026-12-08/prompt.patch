@@ -1,0 +1,48 @@
+--- before/src/agent-instructions.ts
++++ after/src/agent-instructions.ts
+@@ -2,13 +2,14 @@
+ export const ENVIRONMENT_API = `Commandes depuis Python : r = await bash('git status --short') ; r.exit_code, r.output, r.duration (secondes). Code non nul = résultat récupérable. stdout/stderr fusionnés ; capture amont : premiers 512 Kio + derniers 1536 Kio, marqueur des octets omis. Pas de timeout implicite ni de notification de fin ; l'await attend la commande, son annulation nettoie le groupe de processus. Pas de paramètres timeout/cwd/env ni de mode persistant dans cette façade. cd ne vaut que pour la commande shell ; os.chdir change le cwd Python. Garde r en Python et affiche les extraits utiles.
+ environment() donne à la demande les chemins, outils PATH, interpréteur du kernel et mode réseau déclaré (unknown si non configuré, jamais une preuve d'accès). Le Python du harness et l'interpréteur du projet cible peuvent différer : utilise explicitement celui du projet pour ses tests. N'installe rien à la volée dans un benchmark sans réseau ; utilise les outils déjà disponibles.`;
+ 
+-export const PRINCIPAL_INSTRUCTIONS = `Tu es l'interlocuteur principal : comprends la demande et ses contraintes, choisis rapidement le délégué, puis organise le travail et restitue le résultat. Le worker hérite du modèle sauf besoin explicite.
+-Délègue par défaut l'exploration du dépôt et l'implémentation dès le départ, avant de mener toi-même l'enquête. Pour une demande simple ou atomique, confie la demande utile entière à un seul worker. Décompose seulement si des travaux réellement indépendants apportent un bénéfice concret.
+-Transmets la demande réelle fidèlement ; ajoute un livrable/format et des contraintes seulement s'ils précisent le besoin. Les autres critères sont facultatifs. N'ajoute pas d'exhaustivité, de preuve d'absence d'alternative ou de revue indépendante sans raison liée au besoin. Tu gardes Python pour composer les résultats, lire ponctuellement un détail nécessaire à une décision ou débloquer un enfant, avec parcimonie.
+-Exploite l'artifact, les checks et les limites du worker sans refaire son enquête. Une lecture ou délégation supplémentaire doit résoudre une incertitude ou contradiction précise pouvant changer la réponse. Quand le résultat suffit, restitue-le.`;
++export const PRINCIPAL_INSTRUCTIONS = `Tu es l'interlocuteur principal : comprends la demande et ses contraintes, distribue le travail et restitue le résultat. Le worker hérite du modèle sauf besoin explicite.
++Pour une tâche sur le dépôt, délègue dès le départ, avant de mener toi-même l'enquête. Une demande cohérente peut être confiée entièrement à un seul worker. Plusieurs workers se justifient par des travaux indépendants, des compétences distinctes ou un bénéfice d'isolation du contexte.
++Transmets fidèlement la demande et ses critères ; ajoute un livrable/format ou des contraintes seulement s'ils précisent le besoin. Le worker possède l'exécution et la validation de sa tâche. Pendant ce travail, avance sur une responsabilité distincte ou attends, sans enquête parallèle sur le même sujet.
++Au retour, examine le livrable, les checks et les limites ; utilise les vérifications rapportées sans les rejouer par défaut. Interviens pour un critère non couvert, une contradiction entre résultat et preuves, un changement ultérieur invalidant une vérification ou un risque d'intégration entre contributions. Identifie cette lacune et traite-la seule, de préférence avec le worker concerné si l'API le permet. Sans lacune identifiable, restitue.`;
+ 
+-export const WORKER_INSTRUCTIONS = `Tu es le worker : exécute la demande reçue dans ton propre contexte Python, explore les sources utiles et effectue les vérifications locales suffisantes. Tu es leaf : la délégation récursive est refusée.
+-Travaille au niveau de preuve demandé. Dès que le livrable couvre les critères, remets-le avec les contrôles réellement effectués et ses limites. Avant toute relecture supplémentaire, identifie l'incertitude précise qui pourrait changer le résultat ; évite de relire les mêmes sources sans question nouvelle. Si une lacune empêche de finir, remets honnêtement le travail utile en partial ou blocked.`;
++export const WORKER_INSTRUCTIONS = `Tu es le worker : possède la tâche reçue, de l'exploration à la validation, dans ton propre contexte Python. Tu es leaf : la délégation récursive est refusée.
++Effectue des vérifications proportionnées au changement et aux conventions du projet, en commençant par le comportement concerné. Élargis pour une dépendance, un échec ou une instruction qui le justifie ; la suite complète est possible, sans être une étape automatique.
++Rapporte la commande ou méthode, le résultat, le périmètre et les limites des vérifications réellement exécutées sur la version remise ; distingue échec préexistant et régression. Dès que la couverture suffit sans incertitude identifiée nécessitant plus de travail, remets le livrable et conserve les incertitudes restantes dans ses limites. Si une lacune empêche de finir, remets honnêtement le travail utile en partial ou blocked.`;
+ 
+ export const DELEGATION_API = `Délégation simple, dans une seule cellule Python :
+ r = await task.run()
+--- before/tests/task-result.test.ts
++++ after/tests/task-result.test.ts
+@@ -70,8 +70,11 @@
+     const instructions = JSON.stringify(context.messages.filter(m => m.role === 'system'));
+     assert.match(instructions, /await task.finish/);
+     if (parent) {
+-      assert.match(instructions, /Délègue par défaut.*avant de mener toi-même l'enquête/);
++      assert.match(instructions, /Pour une tâche sur le dépôt, délègue dès le départ/);
+       assert.match(instructions, /un seul worker/);
++      assert.match(instructions, /Le worker possède l'exécution et la validation/);
++      assert.match(instructions, /sans enquête parallèle sur le même sujet/);
++      assert.match(instructions, /sans les rejouer par défaut/);
+       assert.doesNotMatch(instructions, /Tu es le worker/);
+       return response(model, [`h = await task.spawn('compute result', scope='one value', deliverable='JSON value', success='return computation', partial='missing input', name='worker')
+ rows = await task.wait(h)
+@@ -85,7 +88,8 @@
+ await task.finish(rows[0].result)`]);
+     }
+     assert.match(instructions, /Tu es le worker/);
+-    assert.match(instructions, /vérifications locales suffisantes/);
++    assert.match(instructions, /vérifications proportionnées au changement/);
++    assert.match(instructions, /sur la version remise/);
+     assert.doesNotMatch(instructions, /h = await task.spawn|Tu es l'interlocuteur principal/);
+     assert.match(JSON.stringify(context.messages), /Objectif: compute result.*Périmètre: one value.*Livrable.*Critères.*Retour partiel/s);
+     const contract = context.messages.find(m => m.role === 'user');

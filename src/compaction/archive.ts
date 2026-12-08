@@ -1,0 +1,94 @@
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface SourceRef { id: string; digest: string }
+export interface ArchiveRecord extends SourceRef {
+  schemaVersion: 1; kind: string; bytes: number; losses: string[]; payload: unknown;
+}
+export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const privateKey = /^(headers?|authorization|auth|credentials?|api[_-]?key|password|token|env|environment|signature|access[_-]?token|refresh[_-]?token|private[_-]?key|secret|thinking|thinkingSignature|textSignature)$/i;
+
+/** Deliberately expurgated boundary. No environment object or auth header is captured. */
+export function expurgate(value: unknown, secrets: readonly string[], losses: string[]): unknown {
+  if (typeof value === "string") {
+    let clean = value;
+    for (const secret of secrets) if (secret.length >= 4) clean = clean.split(secret).join("[credential removed]");
+    clean = clean.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+\/-]+=*)/gi, "[credential removed]")
+      .replace(/((?:api[_-]?key|password|authorization|access[_-]?token)["']?\s*[=:]\s*["']?)[^\s"',;}]+/gi, "$1[credential removed]");
+    if (clean !== value) losses.push("credential text expurgated");
+    return clean;
+  }
+  if (Array.isArray(value)) return value.filter(item => {
+    if (item && typeof item === "object" && ["thinking", "redacted_thinking"].includes(item.type)) {
+      losses.push("private thinking omitted"); return false;
+    }
+    return true;
+  }).map(item => expurgate(item, secrets, losses));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+    if (privateKey.test(key)) { losses.push(`field ${key} omitted`); return []; }
+    return [[key, expurgate(item, secrets, losses)]];
+  }));
+  return value;
+}
+
+/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. */
+export class Archive {
+  readonly directory: string;
+  readonly sessionId: string;
+  private sequence = 0;
+  private readonly records: ArchiveRecord[] = [];
+  private readonly secrets: readonly string[];
+  constructor(directory: string, secrets: readonly string[] = []) {
+    this.directory = directory;
+    this.sessionId = randomUUID();
+    this.secrets = secrets;
+    // Never silently attach a second writer to an existing session directory.
+    mkdirSync(directory, { recursive: true });
+    const lock = openSync(join(directory, "owner.json"), "wx", 0o600);
+    try { writeFileSync(lock, JSON.stringify({ schemaVersion: 1, sessionId: this.sessionId })); fsyncSync(lock); }
+    finally { closeSync(lock); }
+    mkdirSync(join(directory, "records"));
+  }
+  clean(value: unknown): { payload: unknown; losses: string[] } {
+    const losses: string[] = [];
+    const payload = expurgate(value, this.secrets, losses);
+    return { payload: JSON.parse(JSON.stringify(payload)), losses: [...new Set(losses)] };
+  }
+  immutable(path: string, value: unknown): void {
+    const destination = join(this.directory, path);
+    const temporary = `${destination}.${randomUUID()}.tmp`;
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      try { writeFileSync(fd, JSON.stringify(value)); fsyncSync(fd); }
+      finally { closeSync(fd); }
+      // Exclusive link publishes only a complete file and cannot replace an immutable object.
+      linkSync(temporary, destination);
+    } finally { unlinkSync(temporary); }
+  }
+
+  publish(value: unknown): void {
+    const temp = `active-${randomUUID()}.tmp`;
+    this.immutable(temp, value);
+    renameSync(join(this.directory, temp), join(this.directory, "active.json"));
+  }
+  append(kind: string, value: unknown): SourceRef {
+    const { payload, losses } = this.clean(value);
+    const id = `${this.sessionId}:${++this.sequence}`;
+    const record: ArchiveRecord = { schemaVersion: 1, id, kind, digest: digest(payload), bytes: Buffer.byteLength(JSON.stringify(payload)), losses, payload };
+    this.immutable(`records/${this.sequence}.json`, record);
+    this.records.push(record);
+    return { id, digest: record.digest };
+  }
+  read(ref: SourceRef): ArchiveRecord {
+    if (!ref || typeof ref.id !== "string" || !ref.id.startsWith(`${this.sessionId}:`)) throw new Error("Source inconnue.");
+    const sequence = ref.id.slice(this.sessionId.length + 1);
+    if (!/^[1-9]\d*$/.test(sequence)) throw new Error("Source inconnue.");
+    const path = join(this.directory, "records", `${sequence}.json`);
+    if (!existsSync(path)) throw new Error("Source absente.");
+    const record = JSON.parse(readFileSync(path, "utf8")) as ArchiveRecord;
+    if (record.id !== ref.id || record.digest !== ref.digest || digest(record.payload) !== ref.digest) throw new Error("Digest source divergent.");
+    return record;
+  }
+  list(): readonly ArchiveRecord[] { return this.records; }
+}

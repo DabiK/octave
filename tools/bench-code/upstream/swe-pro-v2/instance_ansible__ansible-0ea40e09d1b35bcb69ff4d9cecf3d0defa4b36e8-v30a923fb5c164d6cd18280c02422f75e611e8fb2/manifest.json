@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "kind": "swe-pro-v2",
+  "id": "instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "selection": "First lexicographic Ansible instance in V2; Python setup, before model outputs.",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:7cae127d37e28600d08026f70cbc2aef029ab2c9daf0bba67c912cec5fb4d0d0",
+  "platform": "linux/amd64",
+  "compressedBytes": 745700455,
+  "baseCommit": "f7234968d241d7171aadb1e873a67510753f3163",
+  "workdir": "/app",
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/instruction.md",
+      "sha256": "0574bd29eb64d79bb66a69a45cb7067e9a3e57b39400f9e7e02623913a1502b8",
+      "bytes": 2540
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/task.toml",
+      "sha256": "982947294b1d723dcad38400336709106e6d6738ad50f3d2c3770c054bd8f3f5",
+      "bytes": 865
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/environment/Dockerfile",
+      "sha256": "f183e215094b9c7f55a72c61f7bc2bc4b212c88ff4e5e8843df962f598db5a5b",
+      "bytes": 148
+    },
+    {
+      "path": "solution/gold_patch.diff",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/solution/gold_patch.diff",
+      "sha256": "59a87bfccdfec081873ba2381668e1af6f336a19d3dc64ae10b9ef976c9856a0",
+      "bytes": 1906
+    },
+    {
+      "path": "solution/solve.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/solution/solve.sh",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97",
+      "bytes": 306
+    },
+    {
+      "path": "tests/test.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/test.sh",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0",
+      "bytes": 7864
+    },
+    {
+      "path": "tests/run_script.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/run_script.sh",
+      "sha256": "285a6163b889a7867388525f28f4a8c445f2a9a8adaf7cb7addb8cb7909d3453",
+      "bytes": 1926
+    },
+    {
+      "path": "tests/parser.py",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/parser.py",
+      "sha256": "0f4ab63305c466c87689bd5d1581f6601666a4175269db58830014464111f761",
+      "bytes": 6089
+    },
+    {
+      "path": "tests/config.json",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/config.json",
+      "sha256": "59679673433866339642d4e001d21363c24c1c26a49b4e55b35b857e30a82083",
+      "bytes": 1642
+    },
+    {
+      "path": "tests/test_patch.patch",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/test_patch.patch",
+      "sha256": "7de812e77770f2cf22ffe8441294ec99330dc36a20ac01517d606b5c1caaa99f",
+      "bytes": 1230
+    }
+  ]
+}

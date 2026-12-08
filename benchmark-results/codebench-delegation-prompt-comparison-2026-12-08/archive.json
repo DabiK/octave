@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-08T15:54:07.765049+00:00",
+  "archive": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/evidence.tar.gz",
+  "sha256": "1271f4e922f994cf2ec4b9f44f72322ed4ca681ace6802eb2caa97b5e9f3d6de",
+  "bytes": 24034371,
+  "fileCount": 1290,
+  "verifiedEntries": 1289,
+  "manifest": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/manifest-sha256.json",
+  "privacy": "Credential files excluded; LocalTrace allowlist/redaction inherited and tested; credential-shaped-token structural scan passed. Actual credentials were not read or compared. Private reasoning not retained.",
+  "contents": "New preflight and repeats, complete immediate HOME/bash baseline, archived Codex/OpenCode repeats, public-price factual captures and normalized calculations, source snapshots, patch, Linux/gate proofs, upstream grader artifacts/licenses and reports. External comparisons remain exploratory.",
+  "images": "Immutable IDs recorded, layers not exported; external image corpus not bundled.",
+  "replay": "Extract into an empty folder; inspect transcript-index.json. Artifact-only Python analysis is manual. Never automatically execute archived candidate, provider or grader commands."
+}

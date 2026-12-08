@@ -1,0 +1,13 @@
+{
+  "typecheck": "pass",
+  "build": "pass",
+  "provenance": "pass",
+  "tests": "pass",
+  "candidateFiles": 199,
+  "testSummary": {
+    "passed": 188,
+    "skipped": 3,
+    "failed": 0
+  },
+  "frozenSourcesVerified": 74
+}

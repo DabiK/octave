@@ -1,0 +1,1 @@
+Lis uniquement le fichier README.md de ton répertoire de travail. Réponds en français avec exactement trois puces : 1) le modèle par défaut, 2) le mécanisme de délégation et la manière de récupérer un résultat, 3) deux limites actuelles. Appuie chaque puce sur une courte citation exacte du README. Ne modifie aucun fichier. Ne délègue pas cette lecture.

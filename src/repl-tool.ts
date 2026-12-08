@@ -1,0 +1,155 @@
+import { COMPACTION_INSTRUCTIONS } from "./compaction/service.ts";
+import type { CompactionService } from "./compaction/service.ts";
+import { randomUUID } from "node:crypto";
+import { Agent } from "@earendil-works/pi-agent-core";
+import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { obj, str } from "@earendil-works/pi-schema";
+import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
+import { thinkingPolicy } from "./models.ts";
+import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
+import type { CellResult, PythonRuntime } from "./python-runtime.ts";
+import { TASK_INSTRUCTIONS } from "./task-result.ts";
+import type { TaskCompletion } from "./task-result.ts";
+import { DELEGATION_API, ENVIRONMENT_API, PRINCIPAL_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
+
+const parameters = obj({ code: str({ description: "Cellule Python à exécuter dans la session persistante" }) });
+
+/** Host-only observation; never added to tools, messages or the Python namespace. */
+export type ReplObserver = (event: { type: string; [key: string]: unknown }) => void;
+
+function payloadFields(payload: unknown): object {
+  if (!payload || typeof payload !== "object") return { unsupportedPayload: true };
+  const allowed = ["messages", "input", "instructions", "model", "max_tokens", "max_completion_tokens", "max_output_tokens",
+    "temperature", "top_p", "stream", "stream_options", "reasoning_effort", "reasoning", "text", "tool_choice", "tools",
+    "parallel_tool_calls", "store", "service_tier"];
+  return Object.fromEntries(allowed.filter(key => key in payload).map(key => [key, (payload as Record<string, unknown>)[key]]));
+}
+
+function cellPreview(result: CellResult, displayChars: number) {
+  const channels = { stdout: result.stdout, stderr: result.stderr, result: result.result,
+    "error.ename": result.error?.ename ?? "", "error.evalue": result.error?.evalue ?? "",
+    "error.traceback": result.error?.traceback.join("") ?? "" };
+  const lengths = Object.fromEntries(Object.entries(channels).map(([key, text]) => [key, text.length]));
+  const sections = Object.entries(channels).filter(([, text]) => text.length);
+  const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
+    `capture_truncated=${result.truncated} preview_truncated=${previewTruncated} upstream_omitted=unknown unit=UTF-16\n` +
+    `retained=${JSON.stringify(lengths)}\n`;
+  const footer = `\n${result.truncated ? TRUNCATION_NOTICE + "\n" : ""}Relecture : await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
+  let body = sections.map(([channel, text]) => `[${channel}]\n${text}`).join("\n");
+  const previewTruncated = header(false).length + body.length + footer.length > displayChars;
+  if (previewTruncated) {
+    // Share space across channels, so stdout cannot hide stderr or a retained error.
+    const share = Math.max(0, Math.floor((displayChars - header(true).length - footer.length - sections.length) / sections.length));
+    body = sections.map(([channel, text]) => {
+      const label = `[${channel}]\n`;
+      const room = Math.max(0, share - label.length);
+      return label + (text.length > room ? text.slice(0, Math.max(0, room - 1)) + '…' : text);
+    }).join("\n");
+  }
+  return { text: header(previewTruncated) + body + footer,
+    metadata: { id: result.id, status: result.status, captureTruncated: result.truncated, previewTruncated,
+      upstreamOmitted: "unknown" as const, lengthUnit: "UTF-16 code units", lengths, errorType: result.errorType } };
+}
+
+export function formatCell(result: CellResult, displayChars = DEFAULT_DISPLAY_CHARS): string {
+  return cellPreview(result, displayChars).text;
+}
+
+export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): AgentTool<typeof parameters, ReturnType<typeof cellPreview>["metadata"]> {
+  return {
+    name: "python_repl",
+    label: "Python persistant",
+    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read. Les façades Python sont décrites dans le prompt système.",
+    parameters,
+    executionMode: "sequential",
+    async execute(toolCallId, { code }, signal) {
+      observe?.({ type: "repl_start", toolCallId, code });
+      try {
+        const result = await runtime.execute(code, signal);
+        const preview = cellPreview(result, runtime.displayChars);
+        const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
+        observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
+        return output;
+      } catch (error) {
+        observe?.({ type: "repl_failure", toolCallId,
+          error: error instanceof Error ? { name: error.name, message: error.message } : { message: String(error) } });
+        throw error;
+      }
+    },
+  };
+}
+
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion } = {}): Agent {
+  if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
+    throw new Error("maxModelCalls : entier strictement positif requis.");
+  }
+  let calls = 0;
+  const budget = options.modelCallBudget ?? { used: 0 };
+  const observe = options.observe;
+  const policy = thinkingPolicy(model);
+  const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
+    const [currentModel, context, streamOptions] = args;
+    streamOptions?.signal?.throwIfAborted();
+    if (options.maxModelCalls !== undefined && budget.used >= options.maxModelCalls) throw new Error(MODEL_CALL_LIMIT_MESSAGE);
+    ++budget.used;
+    ++calls; // Trace identities span the conversation, independently of request limits.
+    const currentPolicy = thinkingPolicy(currentModel);
+    const effectiveOptions = { ...streamOptions,
+      reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
+    if (!observe) return streamFn(currentModel, context, effectiveOptions);
+    const callId = `${agent.sessionId}:${calls}`;
+    observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
+      model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
+    return streamFn(currentModel, context, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
+      const replacement = await streamOptions?.onPayload?.(payload, payloadModel);
+      const sentPayload = replacement ?? payload;
+      const providerThinkingType = sentPayload && typeof sentPayload === "object" && "thinking" in sentPayload
+        ? (sentPayload as { thinking?: { type?: unknown } }).thinking?.type : undefined;
+      observe({ type: "model_payload", callId, purpose, boundary: "provider-onPayload/post-conversion/pre-send",
+        ...currentPolicy, providerThinkingType: typeof providerThinkingType === "string" ? providerThinkingType : null,
+        payload: payloadFields(sentPayload) });
+      return replacement;
+    } });
+  };
+  const agent = new Agent({
+    sessionId: randomUUID(),
+    initialState: {
+      model,
+      thinkingLevel: policy.effectiveThinkingLevel,
+      systemPrompt: [
+        "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Affiche seulement les extraits utiles. Appuie tes conclusions sur les résultats.",
+        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont. Garde la page en variable et imprime seulement l'extrait utile.`,
+        ENVIRONMENT_API,
+        ...(options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]),
+        ...(options.completion ? [TASK_INSTRUCTIONS] : []),
+        "Les enfants sont leaf, isolés par processus et état Pi, avec le même accès au disque local. Pas de récursion ni de changement cwd/kind. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès. Garde des noms et résultats Python pour composer librement le travail.",
+        `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
+        ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
+      ].join("\n"),
+      tools: [pythonReplTool(runtime, observe)],
+    },
+    ...(options.compaction ? {
+      transformContext: (messages, signal) => options.compaction!.transform(messages, signal,
+        async request => (await callStream("compaction", model, request.context, {
+          signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`,
+        })).result()),
+    } : {}),
+    toolExecution: "sequential",
+    ...(options.completion ? { finishTurn: (turn, signal) => {
+      const decision = options.completion!.finishTurn(turn, signal);
+      if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
+      return decision;
+    } } : {}),
+    streamFn: (...args) => callStream("agent", ...args),
+  });
+  if (observe) {
+    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, ...policy });
+    agent.subscribe(event => {
+      if (event.type === "message_end") observe({ type: "message", message: event.message });
+      if (event.type === "tool_execution_end") observe({ type: "tool_execution_end", toolCallId: event.toolCallId,
+        result: event.result, isError: event.isError });
+    });
+  }
+  return agent;
+}

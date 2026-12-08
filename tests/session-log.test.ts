@@ -1,0 +1,313 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { createModelAccess } from "../src/models.ts";
+import { AgentSession } from "../src/session.ts";
+import { SESSION_EXCERPT_CHARS, SESSION_STALE_MS, SessionLog, inspectSession, listSessions } from "../src/session-log.ts";
+
+const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
+const modelName = "openai/gpt-4.1-mini";
+function reply(model: Model<Api>, content: AssistantMessage["content"], stopReason: "toolUse" | "stop" | "error" = "stop") {
+  const message: AssistantMessage = { role: "assistant", content, stopReason, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    ...(stopReason === "error" ? { errorMessage: "provider-private-raw" } : {}) };
+  const stream = createAssistantMessageEventStream();
+  queueMicrotask(() => {
+    if (stopReason === "error") stream.push({ type: "error", reason: "error", error: message });
+    else stream.push({ type: "done", reason: stopReason, message });
+    stream.end();
+  });
+  return stream;
+}
+function cell(model: Model<Api>, code: string, id: string) {
+  return reply(model, [{ type: "toolCall", id, name: "python_repl", arguments: { code } }], "toolUse");
+}
+function directory() { return mkdtempSync(join(tmpdir(), "harness-session-log-")); }
+function cli(args: string[], root: string) {
+  return spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", timeout: 5000,
+    env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });
+}
+
+test("journal Pi/Python réel : lecture concurrente depuis un autre processus, workers et deux tours reliés", { timeout: 15000 }, async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  let mainId: string | undefined, turn = 0;
+  const subscriptions = new Map<string, number>();
+  let release!: () => void, ready!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { ready = resolve; });
+  const stream: StreamFn = (model, context, options) => {
+    if (options?.sessionId !== mainId) {
+      const answer = createAssistantMessageEventStream();
+      void gate.then(async () => {
+        for await (const event of cell(model, "await task.finish(dict(status='done', artifact='livré', checks=['relu'], remaining=[]))", "child-result")) answer.push(event);
+        answer.end();
+      });
+      ready();
+      return answer;
+    }
+    if (context.messages.filter(m => m.role === "user").length === 2) {
+      return reply(model, [{ type: "thinking", thinking: "private-thought", thinkingSignature: "private-signature" }, { type: "text", text: "réponse publique suivante" }]);
+    }
+    if (++turn === 1) return cell(model, "a = await rlm.spawn('objectif alpha exact', name='alpha')\nb = await rlm.spawn('objectif beta exact', name='beta')\nrows = await rlm.collect([a,b], timeout_ms=10000)\nprint('collecte visible')", "main-children");
+    return reply(model, [{ type: "text", text: "première réponse publique" }]);
+  };
+  const session = await AgentSession.start({ ...catalog, stream }, modelName, undefined, { onTrace: log.onTrace,
+    onAgent(agent, id) {
+      const subscribe = agent.subscribe.bind(agent);
+      agent.subscribe = listener => {
+        subscriptions.set(id, (subscriptions.get(id) ?? 0) + 1);
+        const unsubscribe = subscribe(listener);
+        return () => { subscriptions.set(id, subscriptions.get(id)! - 1); unsubscribe(); };
+      };
+      log.onAgent(agent, id);
+      if (id === "main") mainId = agent.sessionId;
+    } });
+  try {
+    const running = session.runTurn("premier message exact");
+    await started;
+    const inspected = cli(["--session", log.identity.sessionId, "--worker", "alpha", "--tail", "100"], root);
+    assert.ifError(inspected.error);
+    assert.equal(inspected.status, 0, inspected.stderr);
+    const snapshot = JSON.parse(inspected.stdout);
+    assert.equal(snapshot.status, "active");
+    assert.equal(snapshot.workers["child:1"].name, "alpha");
+    assert.equal(snapshot.workers["child:1"].objective.text, "objectif alpha exact");
+    assert.equal(snapshot.workers["child:1"].model, modelName);
+    assert.match(snapshot.workers["child:1"].status, /calling_model|starting|ready/);
+    assert.ok(!snapshot.events.some((event: { type: string }) => event.type === "agent_settled"));
+    release();
+    assert.equal(await running, "première réponse publique");
+    assert.equal(subscriptions.get("child:1"), 0);
+    assert.equal(subscriptions.get("child:2"), 0);
+    assert.equal(subscriptions.get("main"), 1);
+    assert.equal(await session.runTurn("second message exact"), "réponse publique suivante");
+    const idle = await inspectSession(root, log.identity.sessionId, { tail: 1000 });
+    assert.equal(idle.status, "active");
+    assert.equal(idle.activity, "idle");
+    const users = idle.events.filter(e => e.type === "user_message" && e.agentId === "main");
+    assert.deepEqual(users.map(e => (e.data.excerpt as { text: string }).text), ["premier message exact", "second message exact"]);
+    assert.equal(new Set(users.map(e => e.turnId)).size, 2);
+    for (const id of ["child:1", "child:2"]) { assert.equal(idle.workers[id]!.status, "done"); assert.equal(idle.workers[id]!.resultStatus, "done"); }
+    const childEvents = idle.events.filter(e => e.agentId === "child:1");
+    assert.ok(childEvents.length > 3 && childEvents.every(e => e.turnId === users[0]!.turnId));
+    assert.ok(idle.events.some(e => e.type === "task_finished"));
+    assert.ok(idle.events.some(e => e.type === "python_activity" && e.data.channel === "stdout" && Number(e.data.receivedChars) > 0));
+    assert.deepEqual(idle.events.map(e => e.seq), idle.events.map((_, i) => i + 1));
+    await session.close();
+    log.finish("finished");
+    assert.equal(subscriptions.get("main"), 0);
+    const done = await inspectSession(root, log.identity.sessionId, { tail: 1 });
+    assert.equal(done.status, "finished");
+    assert.equal(done.events[0]!.type, "session_finished");
+    const raw = readFileSync(log.path, "utf8");
+    assert.doesNotMatch(raw, /private-thought|private-signature|model_payload|systemPrompt|host_request/);
+    assert.equal(statSync(log.path).mode & 0o777, 0o600);
+    assert.equal(statSync(log.directory).mode & 0o777, 0o700);
+  } finally { release(); await session.close(); log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("extraits bornés, redaction avant découpe et sérialisation, protocole et signatures omis", () => {
+  const root = directory();
+  const secret = 'secret-avec-"quote\\et\nnewline';
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: { CUSTOM_KEY: secret } });
+  try {
+    log.onTrace({ type: "child_admitted", agentId: "child:1", parentAgentId: "main", name: "safe", model: modelName,
+      objective: "x".repeat(SESSION_EXCERPT_CHARS - 3) + secret + "tail" });
+    log.onTrace({ type: "task_finished", agentId: "child:1", result: { status: "done", artifact: { text: secret,
+      thinking: "hidden-thought", signature: "hidden-signature", api_key: "unknown-key-value" }, checks: [], remaining: [] } });
+    for (const fragment of [secret.slice(0, 7), secret.slice(7)]) {
+      log.onTrace({ type: "runtime_event", agentId: "child:1", event: { event: "stdout", id: "cell-1", text: fragment } });
+    }
+    log.onTrace({ type: "model_payload", payload: { secret: "RAW-PROTOCOL-MUST-NOT-BE-PRESENT" } });
+    log.onTrace({ type: "runtime_event", agentId: "child:1", event: { event: "host_request", data: { private: "RAW-HOST-REQUEST" } } });
+    log.finish("finished");
+    const raw = readFileSync(log.path, "utf8");
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const objective = events.find(e => e.type === "worker_created").data.objective;
+    assert.equal(objective.text.length, SESSION_EXCERPT_CHARS);
+    assert.equal(objective.truncated, true);
+    assert.doesNotMatch(raw, /secret-avec|quote|hidden-thought|hidden-signature|unknown-key-value|RAW-PROTOCOL|RAW-HOST/);
+    assert.match(raw, /REDACTED/);
+    assert.ok(!raw.includes(secret.slice(0, 7)) && !raw.includes(secret.slice(7)));
+    assert.equal(events.filter(e => e.type === "python_activity").length, 2);
+    assert.ok(events.every(e => e.sessionId === log.identity.sessionId));
+  } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("présence honnête : heartbeat périmé, PID réutilisé/disparu, footer absent et ligne partielle", async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  try {
+    assert.equal((await inspectSession(root, log.identity.sessionId, { now: Date.now() + SESSION_STALE_MS + 1000 })).status, "stale");
+    const metadata = join(log.directory, "session.json");
+    writeFileSync(metadata, JSON.stringify({ ...log.identity, processStarted: "another-process-start" }));
+    assert.equal((await inspectSession(root, log.identity.sessionId)).status, "crashed");
+    writeFileSync(metadata, JSON.stringify({ ...log.identity, pid: 2147483647 }));
+    assert.equal((await inspectSession(root, log.identity.sessionId)).status, "crashed");
+    writeFileSync(metadata, JSON.stringify(log.identity));
+    appendFileSync(log.path, '{"partial":');
+    const partial = await inspectSession(root, log.identity.sessionId);
+    assert.equal(partial.incompleteTail, true);
+    assert.equal(partial.status, "stale");
+  } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("erreur fournisseur réelle Pi : pas de diagnostic brut, fin erreur après nettoyage", async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "one-shot", model: modelName });
+  const session = await AgentSession.start({ ...catalog, stream: model => reply(model, [], "error") }, modelName, undefined,
+    { onTrace: log.onTrace, onAgent: log.onAgent });
+  try {
+    await assert.rejects(session.run("échec contrôlé"), /Échec du fournisseur/);
+    log.error("Échec du fournisseur.");
+    log.finish("error");
+    const snapshot = await inspectSession(root, log.identity.sessionId, { tail: 100 });
+    assert.equal(snapshot.status, "error");
+    assert.equal(snapshot.workers.main!.status, "error");
+    assert.ok(snapshot.events.some(e => e.type === "session_error"));
+    assert.doesNotMatch(readFileSync(log.path, "utf8"), /provider-private-raw/);
+    assert.throws(() => process.kill(session.runtime.process.pid!, 0), { code: "ESRCH" });
+  } finally { await session.close(); log.finish("error"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("inspection CLI sans clé : découverte, tail, worker inconnu, identifiant invalide, racine privée", async () => {
+  const root = directory();
+  try {
+    assert.match(cli(["--sessions"], root).stdout, /Aucune session/);
+    const log = new SessionLog({ root, mode: "chat", model: modelName });
+    log.finish("finished");
+    const listing = cli(["--sessions"], root);
+    assert.equal(listing.status, 0, listing.stderr);
+    assert.match(listing.stdout, new RegExp(log.identity.sessionId));
+    assert.match(listing.stdout, /finished/);
+    for (const args of [["--session", "../escape"], ["--session", log.identity.sessionId, "--worker", "unknown"], ["--session", log.identity.sessionId, "--tail", "1001"]]) {
+      const result = cli(args, root);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+    }
+    assert.equal((await listSessions(root)).length, 1);
+    assert.equal(cli(["--session", log.identity.sessionId, "--tail", "0"], root).status, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("CLI --chat ferme les journaux au repos et /new crée deux identités sans fournisseur", () => {
+  const root = directory();
+  try {
+    const result = spawnSync(process.execPath, ["src/cli.ts", "--chat"], { encoding: "utf8", input: "/new\n/exit\n", timeout: 8000,
+      env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, PI_MODEL: modelName, OPENAI_API_KEY: "test-no-network" } });
+    assert.equal(result.status, 0, result.stderr);
+    const ids = readdirSync(root);
+    assert.equal(ids.length, 2, result.stdout);
+    for (const id of ids) {
+      const events = readFileSync(join(root, id, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      assert.equal(events.at(-1).type, "session_finished");
+      assert.equal(events.at(-1).data.status, "finished");
+      assert.ok(!events.some(e => e.type === "model_started"));
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// Native transport is intercepted before SDK initialization; provider cannot be reached.
+test("one-shot CLI garde stdout exact et persiste le message et sa réponse", () => {
+  const root = directory();
+  const fixture = join(root, "fetch.mjs");
+  writeFileSync(fixture, `globalThis.fetch = async () => new Response('data: '+JSON.stringify({id:'offline',object:'chat.completion.chunk',choices:[{index:0,delta:{role:'assistant',content:'réponse exacte'},finish_reason:null}]})+'\\n\\ndata: '+JSON.stringify({id:'offline',object:'chat.completion.chunk',choices:[{index:0,delta:{},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n', {headers:{'content-type':'text/event-stream'}});`);
+  const logs = join(root, "logs");
+  try {
+    const result = spawnSync(process.execPath, ["--import", fixture, resolve("src/cli.ts"), "message exact"], { encoding: "utf8", timeout: 5000,
+      env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "réponse exacte\n");
+    const [id] = readdirSync(logs);
+    const events = readFileSync(join(logs, id!, "events.jsonl"), "utf8");
+    assert.match(events, /message exact/);
+    assert.match(events, /réponse exacte/);
+    assert.match(events, /session_finished/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("annulation CLI pendant un appel intercepté : footer cancelled après fermeture Python", { timeout: 10000 }, async () => {
+  const root = directory();
+  const fixture = join(root, "fetch.mjs"), logs = join(root, "logs");
+  writeFileSync(fixture, `globalThis.fetch = async (_url, options) => {
+    process.stderr.write('OFFLINE-READY\\n');
+    return new Promise((_resolve,reject) => options.signal.addEventListener('abort', () => reject(new Error('offline abort')), {once:true}));
+  };`);
+  const child = spawn(process.execPath, ["--import", fixture, "src/cli.ts", "--chat"], { stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
+  const exit = once(child, "close");
+  const watchdog = setTimeout(() => child.kill("SIGKILL"), 6000);
+  try {
+    let stderr = "";
+    const ready = new Promise<void>(resolve => child.stderr.on("data", chunk => { stderr += String(chunk); if (stderr.includes("OFFLINE-READY")) resolve(); }));
+    child.stdout.resume();
+    child.stdin.write("travail annulable\n");
+    await Promise.race([ready, exit.then(() => { throw new Error(`premature exit: ${stderr}`); })]);
+    const [id] = readdirSync(logs);
+    assert.equal((await inspectSession(logs, id!)).status, "active");
+    child.kill("SIGTERM");
+    assert.deepEqual(await exit, [143, null]);
+    const snapshot = await inspectSession(logs, id!, { tail: 100 });
+    assert.equal(snapshot.status, "cancelled");
+    assert.ok(snapshot.events.some(e => e.type === "session_cancelled"));
+    assert.equal(snapshot.events.at(-1)!.type, "session_finished");
+    assert.equal(snapshot.workers.main!.status, "cancelled");
+  } finally { clearTimeout(watchdog); child.kill("SIGKILL"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("panne d'écriture : observateur ne lance pas, fermeture échoue et inspecteur signale log_error", async () => {
+  const root = directory();
+  const moduleUrl = new URL("../src/session-log.ts", import.meta.url).href;
+  const script = `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';
+    const {SessionLog} = await import(${JSON.stringify(moduleUrl)});
+    const log = new SessionLog({root:process.argv[1],mode:'chat',model:'test/model'});
+    const original = fs.writeSync; fs.writeSync = () => { throw new Error('injected disk failure'); }; syncBuiltinESMExports();
+    log.onTrace({type:'child_admitted',agentId:'child:1',name:'test',model:'test/model',objective:'exact'});
+    fs.writeSync = original; syncBuiltinESMExports();
+    let failed = false; try {log.finish('finished');} catch { failed = true; }
+    if (!failed) process.exitCode = 7;`;
+  try {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, root], { encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 0, result.stderr);
+    const [id] = readdirSync(root);
+    const snapshot = await inspectSession(root, id!);
+    assert.equal(snapshot.status, "log_error");
+    assert.equal(snapshot.loggingError, true);
+    assert.ok(!snapshot.events.some(e => e.type === "session_finished"));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("sortie Python détachée : le tour d'origine reste exact après le message suivant", { timeout: 10000 }, async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  let calls = 0;
+  const session = await AgentSession.start({ ...catalog, stream: model => {
+    calls++;
+    if (calls === 1) return cell(model, "import asyncio\nrelease = asyncio.Event()\nasync def later():\n    await release.wait()\n    print('from-old-cell')\nbackground = asyncio.create_task(later())", "old-tool");
+    if (calls === 3) return cell(model, "release.set()\nawait background", "new-tool");
+    return reply(model, [{ type: "text", text: "terminé" }]);
+  } }, modelName, undefined, { onTrace: log.onTrace, onAgent: log.onAgent });
+  try {
+    await session.runTurn("tour un");
+    await session.runTurn("tour deux");
+    await session.close();
+    log.finish("finished");
+    const snapshot = await inspectSession(root, log.identity.sessionId, { tail: 1000 });
+    const users = snapshot.events.filter(e => e.type === "user_message");
+    const oldCell = snapshot.events.find(e => e.type === "cell_started" && e.data.toolCallId === "old-tool")!;
+    const delayed = snapshot.events.find(e => e.type === "python_activity" && e.seq > users[1]!.seq && e.data.cellId === oldCell.data.cellId)!;
+    assert.ok(delayed);
+    assert.equal(delayed.turnId, users[0]!.turnId);
+    assert.notEqual(delayed.turnId, users[1]!.turnId);
+    assert.equal(delayed.data.toolCallId, "old-tool");
+    assert.ok(!readFileSync(log.path, "utf8").includes('"channel":"stdout","excerpt"'));
+  } finally { await session.close(); log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});

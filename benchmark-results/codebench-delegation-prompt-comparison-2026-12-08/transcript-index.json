@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "trials": [
+    {
+      "cohort": "baseline-preflight",
+      "run": 1,
+      "trialId": "b48b993c-abac-422a-8c0f-d809ca44fc1d",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/baseline-preflight-1/index.json"
+    },
+    {
+      "cohort": "baseline-repeats",
+      "run": 1,
+      "trialId": "85cf542d-ed97-4b57-a199-ccfcae7a3511",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/baseline-repeats-1/index.json"
+    },
+    {
+      "cohort": "baseline-repeats",
+      "run": 2,
+      "trialId": "712ed283-2155-4811-9463-514e61e2310a",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/baseline-repeats-2/index.json"
+    },
+    {
+      "cohort": "baseline-repeats",
+      "run": 3,
+      "trialId": "0a95cfcd-3dab-4480-9f2e-66fd595e5978",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/baseline-repeats-3/index.json"
+    },
+    {
+      "cohort": "new-preflight",
+      "run": 1,
+      "trialId": "1bb49308-5e23-4351-b4d7-13bcc955d6fd",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/index.json"
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 1,
+      "trialId": "6c00bb91-63be-430c-b01b-2b31d049ab54",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/index.json"
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 2,
+      "trialId": "a18d82f3-1576-4e35-bdcf-b514954eb155",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/index.json"
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 3,
+      "trialId": "3e88f7a4-720f-47f2-904a-e0ef6533c726",
+      "path": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/index.json"
+    }
+  ],
+  "externalNativeIndex": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/external-transcript-index.json"
+}

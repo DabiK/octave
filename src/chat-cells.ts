@@ -1,0 +1,106 @@
+import type { ReplObserver } from "./repl-tool.ts";
+
+export const CELL_HISTORY_LIMIT = 128;
+export const CELL_CODE_LIMIT = 8192;
+export const CELL_CHANNEL_LIMIT = 2048;
+export const terminalText = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+export const excerpt = (text: string, limit: number) => text.length > limit
+  ? `${text.slice(0, limit)}\n[… ${text.length - limit} unités UTF-16 omises dans cette copie TUI]` : text;
+
+export interface ObservedCell {
+  number: number;
+  key: string;
+  runtime: string;
+  agent: string;
+  cellId: string;
+  turn: number;
+  phase: string;
+  started: number;
+  durationMs?: number;
+  status: "running" | "ok" | "error" | "interrupted";
+  closed: boolean;
+  code: string;
+  channels: string;
+  captureTruncated: boolean;
+}
+
+/** Host copies only. Never reads a runtime or assumes cell-N is globally unique. */
+export class ChatCells {
+  private generation = 1;
+  private turn = 0;
+  private sequence = 0;
+  private readonly rows = new Map<string, ObservedCell>();
+  private readonly labels = new Map<string, string>();
+  omitted = 0;
+
+  beginTurn(): void { ++this.turn; }
+  resetSession(): void {
+    this.close();
+    ++this.generation;
+    this.turn = 0;
+    this.labels.clear();
+  }
+  close(agentId?: string): void {
+    for (const cell of this.rows.values()) {
+      if (agentId && cell.runtime !== `${this.generation}/${agentId}`) continue;
+      cell.closed = true;
+      if (cell.status === "running") {
+        cell.status = "interrupted";
+        cell.durationMs = Date.now() - cell.started;
+      }
+    }
+  }
+  list(): readonly ObservedCell[] { return [...this.rows.values()]; }
+  get(number: number): ObservedCell | undefined { return this.list().find(row => row.number === number); }
+
+  readonly observe: ReplObserver = event => {
+    const id = String(event.agentId ?? "main");
+    if (event.type === "child_admitted") this.labels.set(id, String(event.name));
+    if (event.type === "agent_settled") this.close(id);
+    if (typeof event.cellId !== "string") return;
+    const runtime = `${this.generation}/${id}`, key = `${runtime}/${event.cellId}`;
+    if (event.type === "cell_start") {
+      this.rows.set(key, { number: ++this.sequence, key, runtime,
+        agent: id === "main" ? "Principal" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
+        turn: this.turn, phase: String(event.code).startsWith("# Inspection locale TUI /vars") ? "inspection locale TUI /vars" : String(event.phase ?? "observée"), started: Date.now(), status: "running", closed: false,
+        code: excerpt(String(event.code ?? ""), CELL_CODE_LIMIT), channels: "", captureTruncated: false });
+      if (this.rows.size > CELL_HISTORY_LIMIT) { this.rows.delete(this.rows.keys().next().value!); ++this.omitted; }
+    }
+    const row = this.rows.get(key);
+    if (!row) return; // No fabricated cells when observation started late.
+    if (event.type === "cell_end" && event.result && typeof event.result === "object") {
+      const result = event.result as Record<string, unknown>;
+      row.status = result.status === "error" ? "error" : "ok";
+      row.durationMs = Date.now() - row.started;
+      row.captureTruncated = result.truncated === true;
+      const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
+      const sections = { stdout: result.stdout, stderr: result.stderr, result: result.result,
+        erreur: result.errorType, message: error.evalue,
+        traceback: Array.isArray(error.traceback) ? error.traceback.join("") : undefined };
+      row.channels = Object.entries(sections).filter(([, text]) => typeof text === "string" && text.length)
+        .map(([name, text]) => `[${name}]\n${excerpt(String(text), CELL_CHANNEL_LIMIT)}`).join("\n\n");
+    }
+    if (event.type === "cell_failure") {
+      row.status = "error";
+      row.durationMs = Date.now() - row.started;
+      const error = event.error as { message?: unknown } | undefined;
+      row.channels = excerpt(String(error?.message ?? "Échec du runtime"), CELL_CHANNEL_LIMIT);
+    }
+  };
+
+  summary(row: ObservedCell): string {
+    return `#${row.number} · ${row.agent} · ${row.cellId} · tour ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "en cours" : `${row.durationMs} ms`}${row.closed ? " · copie, runtime fermé" : ""}`;
+  }
+  index(): string {
+    return [`Cellules observées · ${this.rows.size}/${CELL_HISTORY_LIMIT} retenues${this.omitted ? ` · ${this.omitted} anciennes expirées` : ""}`,
+      "Copie hôte de ce lancement ; IDs locaux au runtime. /cells N pour le détail.",
+      ...this.list().map(row => this.summary(row)),
+      ...(!this.rows.size ? ["Aucune cellule observée. Le lancement doit raccorder onTrace à la TUI."] : [])].join("\n");
+  }
+  detail(row: ObservedCell): string {
+    return [this.summary(row), `Runtime ${row.runtime} · phase ${row.phase}`,
+      "Copie TUI bornée. Captures amont omises : inconnues. Relire ici n'exécute rien.",
+      row.captureTruncated ? "Capture hôte tronquée (32768 unités UTF-16 partagées)." : "Capture hôte non signalée tronquée.",
+      "\n[code]\n" + row.code, "\n" + (row.channels || (row.status === "running" ? "Sortie disponible en fin de cellule." : "Aucune sortie capturée."))].join("\n");
+  }
+}

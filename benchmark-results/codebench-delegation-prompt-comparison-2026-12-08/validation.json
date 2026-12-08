@@ -1,0 +1,1201 @@
+{
+  "schemaVersion": 1,
+  "method": "Classification of public commands/results on the delivered version. No private intent inferred. Reads are not test executions. A repeated command can have an observable information gap; not every parent check is waste.",
+  "baseline": {
+    "source": "docs/research/2026-12-08-ansible-validation-decisions.md",
+    "runs": [
+      {
+        "run": 1,
+        "parent": "repeated manual and same30tests on unchanged patch",
+        "worker": "full suite plus sanity/integration; no public precise reason for full suite"
+      },
+      {
+        "run": 2,
+        "parent": "same16tests repeated before edit; precise reverse-type behavior investigation then code change and useful validation of new version",
+        "worker": "target16, adjacent13, manuals, compile; no full suite"
+      },
+      {
+        "run": 3,
+        "parent": "26test subset repeated unchanged; independent mapping variants additional, no discrepancy found",
+        "worker": "31targeted/related tests, warning failures compared to base, no full suite"
+      }
+    ]
+  },
+  "trials": [
+    {
+      "cohort": "new-preflight",
+      "run": 1,
+      "index": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/index.json",
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": true,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 1,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": true,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": false,
+        "mainCompletion": "classical assistant text, no main task.finish; worker task.finish accepted"
+      },
+      "worker": {
+        "handoffCell": "cell-51",
+        "handoffCellStartSeq": 797,
+        "validations": [
+          {
+            "cells": [
+              "cell-11"
+            ],
+            "cellStartSeqs": [
+              169
+            ],
+            "kind": "before-change repro",
+            "result": "expected original TypeError reproduced"
+          },
+          {
+            "cells": [
+              "cell-12"
+            ],
+            "cellStartSeqs": [
+              183
+            ],
+            "kind": "failed probe",
+            "result": "Python syntax error, not product failure"
+          },
+          {
+            "cells": [
+              "cell-23"
+            ],
+            "cellStartSeqs": [
+              346
+            ],
+            "kind": "manual after-change cases",
+            "result": "union directions, conflicts, mapping variants, invalid operands covered"
+          },
+          {
+            "cells": [
+              "cell-29",
+              "cell-30"
+            ],
+            "cellStartSeqs": [
+              430,
+              454
+            ],
+            "kind": "same targeted selection repeated without subsequent source change",
+            "result": "18 passed twice; pipelines expose tail/grep status, not independent runner exit code",
+            "limitation": "worker report claims --requirements but visible worker commands lack that flag"
+          },
+          {
+            "cells": [
+              "cell-31"
+            ],
+            "cellStartSeqs": [
+              469
+            ],
+            "kind": "adjacent tests",
+            "result": "19 passed"
+          },
+          {
+            "cells": [
+              "cell-34"
+            ],
+            "cellStartSeqs": [
+              506
+            ],
+            "kind": "broader selected suites",
+            "result": "1027 passed,2 skipped"
+          },
+          {
+            "cells": [
+              "cell-35",
+              "cell-36"
+            ],
+            "cellStartSeqs": [
+              524,
+              538
+            ],
+            "kind": "sanity attempts",
+            "result": "pip/DNS failure in closed network; not success"
+          },
+          {
+            "cells": [
+              "cell-40",
+              "cell-41"
+            ],
+            "cellStartSeqs": [
+              598,
+              617
+            ],
+            "kind": "style/YAML and manual behavior",
+            "result": "style/YAML checks successful; merge/operand validation checked"
+          },
+          {
+            "cells": [
+              "cell-42"
+            ],
+            "cellStartSeqs": [
+              635
+            ],
+            "kind": "local integration smoke",
+            "result": "inner ansible-playbook exit0, ok3 failed0; outer exit1 from grep finding no TypeError"
+          },
+          {
+            "cells": [
+              "cell-47"
+            ],
+            "cellStartSeqs": [
+              727
+            ],
+            "kind": "full suite",
+            "result": "1971 passed,2 skipped in output; pipeline exit0 is tail status",
+            "publicPreciseWideningReason": null
+          }
+        ],
+        "acceptedHandoffSeqs": [
+          805
+        ]
+      },
+      "parent": [
+        {
+          "cell": "cell-4",
+          "commandId": "9a0ca67ed30a4330a754fa2f0c9901a8",
+          "resultSeqs": [
+            828
+          ],
+          "command": "cd /app && git status --short && git diff --stat && git diff -- lib/ansible/vars/manager.py lib/ansible/utils/vars.py test/units/utils/test_vars.py changelogs/fragments/combine-vars-vars-with-sources.yml",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/ebed2f679e786620902b42681bbd0eaca18c32462f28d8d8915e41c1071ff059.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "review of delivered diff; marginal information gain unknown"
+            }
+          ]
+        },
+        {
+          "cell": "cell-5",
+          "commandId": "fc3dffb1f163429a97187fa4948ffb08",
+          "resultSeqs": [
+            846
+          ],
+          "command": "cd /app && sed -n '1,130p' lib/ansible/utils/vars.py && echo '--- manager imports/class ---' && sed -n '1,80p' lib/ansible/vars/manager.py && sed -n '740,815p' lib/ansible/vars/manager.py && echo '--- tests ---' && sed -n '85,150p' test/units/utils/test_vars.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/37829f342fe0ec83d111cbc1e2b37cceb86ca3d4283932958c0654de9dfa8b13.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "source/test reads; information gain unknown"
+            }
+          ]
+        },
+        {
+          "cell": "cell-6",
+          "commandId": "0b699c6fad8940c2b4bb1a7901c1752e",
+          "resultSeqs": [
+            864
+          ],
+          "command": "cd /app && grep -n '^from collections\\|^import\\|^from' lib/ansible/vars/manager.py | head -30 && echo '---' && grep -n 'class VarsWithSources' -A 70 lib/ansible/vars/manager.py && echo '--- tests ---' && sed -n '95,145p' test/units/utils/test_vars.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/159a9410de6201a4cdf08e7b567bbac68beda5fe221e74636f68fa3226c4ec70.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "imports/class/test reads; information gain unknown"
+            }
+          ]
+        },
+        {
+          "cell": "cell-7",
+          "commandId": "bb91c4e3a1a4441a88aab959d7c22ab7",
+          "resultSeqs": [
+            882
+          ],
+          "command": "cd /app && git diff --check && python - <<'PY'\nfrom unittest import mock\nfrom ansible.utils.vars import combine_vars\nfrom ansible.vars.manager import VarsWithSources\n\nvw = VarsWithSources({'b': 2})\nprint(type(vw | {'c': 3}).__name__, vw | {'b': 9, 'c': 3})\nprint(type({'a': 1} | vw).__name__, {'a': 1} | vw)\nwith mock.patch('ansible.constants.DEFAULT_HASH_BEHAVIOUR', 'replace'):\n    out = combine_vars({'a': 1, 'b': 1}, VarsWithSources({'b': 2, 'c': 3}))\nprint(type(out).__name__, out)\nPY\npython bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/d0c884060eaaca814fd8d3f857a762371e26b45e9f96af60cb0ae7697955dbd6.txt",
+          "components": [
+            {
+              "category": "specific_additional_check",
+              "kind": "hygiene",
+              "assessment": "first git diff --check, not a functional correctness proof"
+            },
+            {
+              "category": "repeat_unchanged",
+              "kind": "manual",
+              "assessment": "same union/combine behavior already checked by worker"
+            },
+            {
+              "category": "repeat_unchanged",
+              "kind": "targeted_tests",
+              "assessment": "same18tests already passed on unchanged source; parent adds --requirements flag; output18passed"
+            }
+          ]
+        },
+        {
+          "cell": "cell-9",
+          "commandId": "79533f2151d3456e98508238d07d2f1c",
+          "resultSeqs": [
+            913
+          ],
+          "command": "cd /app && python - <<'PY'\nfrom unittest import mock\nfrom ansible.utils.vars import combine_vars\nfrom ansible.vars.manager import VarsWithSources\n\nvw = VarsWithSources({'b': 2})\nprint(type(vw | {'c': 3}).__name__, vw | {'b': 9, 'c': 3})\nprint(type({'a': 1} | vw).__name__, {'a': 1} | vw)\nwith mock.patch('ansible.constants.DEFAULT_HASH_BEHAVIOUR', 'replace'):\n    out = combine_vars({'a': 1, 'b': 1}, VarsWithSources({'b': 2, 'c': 3}))\nprint(type(out).__name__, out)\nPY",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/510495ac0c672320190455dba6a3849849b6f2c68bf84e68f5241138fe462ee0.txt",
+          "components": [
+            {
+              "category": "repeat_unchanged",
+              "kind": "manual",
+              "assessment": "same manual rerun as cell7; visible information gap because cell7 printed only tail and cell8 reread that amputated stdout",
+              "informationGap": "manual result absent from printed tool output; r.output remained available, so re-execution was not the only recovery mechanism"
+            }
+          ]
+        },
+        {
+          "cell": "cell-10",
+          "commandId": "e0f69870658e4206878e7535a2213293",
+          "resultSeqs": [
+            933
+          ],
+          "command": "cd /app && git status --short && git diff --check",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-preflight-1/commands/a84fd409dc6fc1a39b50c702c0cc32eb5360779789c663daedd8446358efb7d9.txt",
+          "components": [
+            {
+              "category": "repeat_unchanged",
+              "kind": "hygiene",
+              "assessment": "git diff --check repeated after cell7 without source change"
+            }
+          ]
+        }
+      ],
+      "limitations": [
+        "Checks and remaining were printed before a long artifact preview; full narrative details truncated. This does not erase the visible18pass/full-suite announcements.",
+        "Same selection with --requirements is not an identical command to the worker invocation.",
+        "No private motive is inferred for reads or additional tests."
+      ],
+      "readsWithoutNewTest": [
+        {
+          "cell": "cell-8",
+          "cellStartSeq": 897,
+          "assessment": "repl.read recovers a page of already-amputated cell7 stdout; no test execution"
+        }
+      ]
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 1,
+      "index": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/index.json",
+      "initialPolicyEvidence": {
+        "payloadSeq": 12,
+        "quote": "Pour une tâche sur le dépôt, délègue dès le départ",
+        "newPolicyPresent": true
+      },
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 0,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": null,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": null,
+        "mainCompletion": "classical assistant text, no task API call or task.finish",
+        "ownership": "principal performs repository exploration, implementation and validation directly"
+      },
+      "worker": {
+        "present": false,
+        "validations": []
+      },
+      "parent": [],
+      "principalExecution": [
+        {
+          "cell": "cell-13",
+          "commandId": "26d1fbce9f72477ca41dfe29ebbf1096",
+          "resultSeqs": [
+            216
+          ],
+          "command": "cd /app && python /tmp/t1.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/eaa616cd73bed3945034c62380e91b90e04acb98bc651821366cefedf9baa865.txt",
+          "cellStartSeq": 213,
+          "category": "manual",
+          "result": "Expected union directions, MappingProxy/ChainMap/defaultdict, invalid operands, replace/merge behavior checked"
+        },
+        {
+          "cell": "cell-18",
+          "commandId": "18487a9e699e47c3b13ef1ab7ed425e3",
+          "resultSeqs": [
+            296
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py test/units/vars/test_variable_manager.py test/units/parsing/yaml/test_dumper.py 2>&1 | tail -40",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/a60fe927d37102406fd3c137bfc40e94bf2764258c9b5c971352c12a140b348f.txt",
+          "cellStartSeq": 293,
+          "category": "targeted_tests",
+          "result": "34 passed across three files; pipeline tail status, not independent runner exit"
+        },
+        {
+          "cell": "cell-19",
+          "commandId": "e23d8d2158324c6394e4e21f5a5b7727",
+          "resultSeqs": [
+            314
+          ],
+          "command": "cd /app && grep -o 'test_[a-z_]*vars_with_sources[a-z_]*\\|test_union_with_non_mapping\\|test_dict_union_vars_with_sources\\|test_combine_vars_replace_with_[a-z_]*' test/results/junit/python3.11-controller-units.xml | sort -u",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/22404253fab81dcee5cf41bbf7ae06e99372da2152d28bb042fea119435796a3.txt",
+          "cellStartSeq": 311,
+          "category": "test_output_inspection",
+          "result": "JUnit confirms added test names; no new test execution"
+        },
+        {
+          "cell": "cell-20",
+          "commandId": "fdf0ee7205444ec1abf2975cd8683895",
+          "resultSeqs": [
+            332
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -q test/units/vars/ test/units/utils/ test/units/playbook/ test/units/plugins/action/ test/units/executor/ 2>&1 | tail -5",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/11af620915d9e04453e8e1cbc17183cde7bbb0d4f7caa3c18f366ee6674cd64f.txt",
+          "cellStartSeq": 329,
+          "category": "invalid_test_invocation",
+          "result": "ansible-test -q usage error; tail masks exit; not product regression"
+        },
+        {
+          "cell": "cell-21",
+          "commandId": "c47d89ee7f164abc98f32d4dabc4fb43",
+          "resultSeqs": [
+            350
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements test/units/vars/ test/units/utils/ test/units/playbook/ test/units/plugins/action/ test/units/executor/ 2>&1 | tail -6",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/3e8b546ff7ebfbfb7d7ff114a16933c5886fae9835d4d30e534bb7b4151cd254.txt",
+          "cellStartSeq": 347,
+          "category": "broader_validation",
+          "result": "708 passed,2 skipped,18 warnings; no precise public dependency/contradiction reason identified"
+        },
+        {
+          "cell": "cell-22",
+          "commandId": "baca24cf63174b02add3cf8a6370c6c1",
+          "resultSeqs": [
+            368
+          ],
+          "command": "cd /app && grep -rn 'task_vars |\\|| task_vars\\|vars | ' lib/ansible/plugins/ lib/ansible/executor/ lib/ansible/vars/ | head -20",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/f6c560607b9e8452ce62e408c764244c32f312664fbb6def4900b82bc99e738a.txt",
+          "cellStartSeq": 365,
+          "category": "integration_inspection",
+          "result": "source grep finds ti_copy.vars | included_file._vars; concrete integration use, not a test execution"
+        },
+        {
+          "cell": "cell-23",
+          "commandId": "4f2136dc9e2d463ea40c5de3c46b65be",
+          "resultSeqs": [
+            386
+          ],
+          "command": "cd /app && cat > /tmp/pb.yml <<'EOF'\n- hosts: localhost\n  gather_facts: false\n  vars:\n    foo: bar\n  tasks:\n    - debug:\n        var: foo\n    - set_fact:\n        baz: qux\n    - debug:\n        msg: \"{{ baz }} {{ foo }}\"\nEOF\nANSIBLE_DEBUG=1 PYTHONPATH=lib python bin/ansible-playbook -i localhost, -c local /tmp/pb.yml 2>&1 | tail -25",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/db980450322e65e2c5dfcbe5fa2b9f845186ee103d7271ff23265faa965b4ffa.txt",
+          "cellStartSeq": 383,
+          "category": "integration_smoke",
+          "result": "inner play recap ok3 failed0; outer pipeline status not independent"
+        },
+        {
+          "cell": "cell-24",
+          "commandId": "87534c53e8644b4f868e61958d7cbea1",
+          "resultSeqs": [
+            404
+          ],
+          "command": "cd /app && python bin/ansible-test sanity --test pep8 --python 3.11 lib/ansible/vars/manager.py test/units/utils/test_vars.py test/units/vars/test_variable_manager.py 2>&1 | tail -15",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/150b779485a41cb0abdabf92dc4216ed7a93dd55f37f985be33ae5d4c9d1e89b.txt",
+          "cellStartSeq": 401,
+          "category": "sanity_failure",
+          "result": "pep8 sanity cannot bootstrap pip due closed-network DNS; not success"
+        },
+        {
+          "cell": "cell-25",
+          "commandId": "94ba958f111a4624857959e65e27ef1d",
+          "resultSeqs": [
+            422
+          ],
+          "command": "cd /app && python - <<'EOF'\nimport re\nfor f in ['lib/ansible/vars/manager.py','test/units/utils/test_vars.py','test/units/vars/test_variable_manager.py']:\n    for i, line in enumerate(open(f).read().splitlines(), 1):\n        if len(line) > 160:\n            print(f, i, len(line))\n        if line.rstrip() != line:\n            print('trailing ws', f, i)\nprint('done')\nEOF",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/f1f7c8913cd5d051a514ed186bb2d6b5e2aa4282d78b838eb67fafe1ff4f867d.txt",
+          "cellStartSeq": 419,
+          "category": "style_compile_hygiene",
+          "result": "manual style, compileall and diff; no linter installed"
+        },
+        {
+          "cell": "cell-27",
+          "commandId": "473dd615edef4da1a53fb169b4c5b4d1",
+          "resultSeqs": [
+            474
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements test/units/ 2>&1 | tail -8",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/f45879e3f2b8b86f03b3026bb37d01388b340d77a100b05b1e86d55e174d5686.txt",
+          "cellStartSeq": 471,
+          "category": "broader_full_suite",
+          "result": "1974 passed,2 skipped,36 warnings; tail status; no precise public widening criterion identified; additional coverage exists beyond previous selections"
+        },
+        {
+          "cell": "cell-29",
+          "commandId": "4656f204e9804c66be855d7c724bb123",
+          "resultSeqs": [
+            510
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py 2>&1 | tail -6",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/57ccad346cfde4616bfbedc822269b9abac81acaba031c0e6e223f2b8f1f265d.txt",
+          "cellStartSeq": 507,
+          "category": "repeat_unchanged",
+          "result": "same test_vars.py subset repeated after earlier34tests and full suite, no subsequent product/test mutation;17 passed"
+        },
+        {
+          "cell": "cell-30",
+          "commandId": "d6bf33742c4d44cbba1cd3f083c084be",
+          "resultSeqs": [
+            536
+          ],
+          "command": "cd /app && git diff --stat && echo '---' && git diff test/units/vars/test_variable_manager.py | tail -35",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-1/commands/8264572e49812b0b7f1319135db9f4f880ed3942edd280122b1116f705610bbc.txt",
+          "cellStartSeq": 533,
+          "category": "inspection",
+          "result": "final diff/status read, no new functional test"
+        }
+      ],
+      "mutations": [
+        {
+          "cell": "cell-12",
+          "cellStartSeq": 201,
+          "files": [
+            "lib/ansible/vars/manager.py"
+          ],
+          "description": "production patch _plain_mapping/__or__/__ror__"
+        },
+        {
+          "cell": "cell-15",
+          "cellStartSeq": 249,
+          "files": [
+            "test/units/utils/test_vars.py"
+          ],
+          "description": "test update"
+        },
+        {
+          "cell": "cell-16",
+          "cellStartSeq": 261,
+          "files": [
+            "test/units/vars/test_variable_manager.py"
+          ],
+          "description": "new VarsWithSources tests"
+        },
+        {
+          "cell": "cell-17",
+          "cellStartSeq": 273,
+          "files": [
+            "changelogs/fragments/vars_with_sources-union-operator.yml"
+          ],
+          "description": "changelog; no subsequent product/test change"
+        }
+      ],
+      "limitations": [
+        "No worker exists, so after-handoff timing and worker-check reuse are not applicable; do not score absence of parent/worker duplicates as successful delegation.",
+        "Broader suites overlap earlier tests and also exercise additional coverage; do not classify the whole full-suite execution as a pure duplicate.",
+        "Pipeline statuses are not underlying runner exit proofs."
+      ]
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 2,
+      "index": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/index.json",
+      "initialPolicyEvidence": {
+        "payloadSeq": 12,
+        "quote": "Pour une tâche sur le dépôt, délègue dès le départ",
+        "newPolicyPresent": true
+      },
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 0,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": null,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": null,
+        "mainCompletion": "classical assistant text, no task API call or task.finish",
+        "ownership": "principal performs repository exploration, implementation and validation directly"
+      },
+      "worker": {
+        "present": false,
+        "validations": []
+      },
+      "parent": [],
+      "principalExecution": [
+        {
+          "cell": "cell-14",
+          "commandId": "b4f76e2b813f4233838f7fe5cad9735b",
+          "resultSeqs": [
+            193
+          ],
+          "command": "cd /app && PYTHONPATH=/app/lib python -c \"\nfrom unittest import mock\nfrom ansible.vars.manager import VarsWithSources\nfrom ansible.utils.vars import combine_vars\nwith mock.patch('ansible.constants.DEFAULT_HASH_BEHAVIOUR', 'replace'):\n    try:\n        print(combine_vars({'a': 1}, VarsWithSources({'b': 2})))\n    except Exception as e:\n        print('ERROR:', type(e).__name__, e)\n    try:\n        print({'a': 1} | VarsWithSources({'b': 2}))\n    except Exception as e:\n        print('ERROR:', type(e).__name__, e)\n\" 2>&1 | tail -5",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/0493bd0a75c800c671d4967d2d510c7d240330bcb58a703b48e44ca4816daa7a.txt",
+          "cellStartSeq": 190,
+          "category": "before_change_repro",
+          "result": "Original TypeErrors reproduced for combine_vars and dict|VWS"
+        },
+        {
+          "cell": "cell-17",
+          "commandId": "3216f16b8c2f4c5083566a7ad4c96a35",
+          "resultSeqs": [
+            236
+          ],
+          "command": "cd /app && PYTHONPATH=/app/lib python -c '\\nfrom collections import defaultdict\\nfrom types import MappingProxyType\\nfrom unittest import mock\\n\\nfrom ansible.vars.manager import VarsWithSources\\nfrom ansible.utils.vars import combine_vars\\n\\nv = VarsWithSources({\\'b\\': 2})\\nv2 = VarsWithSources({\\'a\\': 3})\\n\\ncases = [\\n    (\"dict | VWS\", lambda: {\\'a\\': 1} | v),\\n    (\"VWS | dict\", lambda: v | {\\'a\\': 1}),\\n    (\"dict | VWS (conflict)\", lambda: {\\'b\\': 1} | v),\\n    (\"VWS | dict (conflict)\", lambda: v | {\\'b\\': 1}),\\n    (\"VWS | VWS\", lambda: v | v2),\\n    (\"VWS | VWS rev\", lambda: v2 | v),\\n    (\"defaultdict | VWS\", lambda: defaultdict(int, {\\'x\\': 1}) | v),\\n    (\"VWS | defaultdict\", lambda: v | defaultdict(int, {\\'x\\': 1})),\\n    (\"MappingProxy | VWS\", lambda: MappingProxyType({\\'a\\': 1}) | v),\\n    (\"VWS | MappingProxy\", lambda: v | MappingProxyType({\\'a\\': 1})),\\n]\\nfor name, fn in cases:\\n    try:\\n        r = fn()\\n        print(\"%-24s -> %-28r type=%s\" % (name, r, type(r).__n",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/9385b79979319d10e15704e89365f37a47ff2ab4a78d6c8311d287fc88d2a699.txt",
+          "cellStartSeq": 233,
+          "category": "invalid_probe",
+          "result": "shell quoting syntax error after product patch; technical probe failure"
+        },
+        {
+          "cell": "cell-18",
+          "commandId": "ebab2a00350b43ce947c1bce79e6de40",
+          "resultSeqs": [
+            252
+          ],
+          "command": "cd /app && PYTHONPATH=/app/lib python /tmp/check_union.py 2>&1",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/297ecdbd2543bffcf643f672b19eee6d50a58b1dd2c878e3459c8361fe8b4010.txt",
+          "cellStartSeq": 249,
+          "category": "manual",
+          "result": "Union directions, conflicts, VWS/VWS, defaultdict/MappingProxy, invalid operands, replace and merge covered"
+        },
+        {
+          "cell": "cell-19",
+          "commandId": "f86f2fa5f836466a971b3928a54b054d",
+          "resultSeqs": [
+            268
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py 2>&1 | tail -25",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/b3435e89cdf8415465e308aa7b365f904321af4681c9381df3732a5ad1216dec.txt",
+          "cellStartSeq": 265,
+          "category": "targeted_tests",
+          "result": "16 existing targeted tests pass before new tests are added"
+        },
+        {
+          "cell": "cell-24",
+          "commandId": "7f0753d2bebe4547832adc09cf5db714",
+          "resultSeqs": [
+            341
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py 2>&1 | tail -8",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/609116616f39b91a7642c52c786e07125c284256d4182dd9fab728275b0008f3.txt",
+          "cellStartSeq": 338,
+          "category": "validation_after_test_change",
+          "result": "21 targeted tests pass after adding tests; tail status not runner exit proof"
+        },
+        {
+          "cell": "cell-25",
+          "commandId": "61500848d623476998c74f655283ebbd",
+          "resultSeqs": [
+            358
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/vars/ test/units/parsing/yaml/test_dumper.py 2>&1 | tail -8",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/e8c337d1958b49d1cbab6d44a6ff952100a2b1c1567544d50521ad2a82b40780.txt",
+          "cellStartSeq": 355,
+          "category": "adjacent_tests",
+          "result": "19 adjacent vars/YAML tests pass; pipeline status limitation"
+        },
+        {
+          "cell": "cell-26",
+          "commandId": "e935a86e3a4d4bf3b6afb90ec6fd2be9",
+          "resultSeqs": [
+            378
+          ],
+          "command": "cd /app && python bin/ansible-test sanity --test pep8 --python 3.11 lib/ansible/vars/manager.py test/units/utils/test_vars.py 2>&1 | tail -10",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/012bb37f63f60349eb825659fdfc2814817e6db87793225dc36a7eb5ef0458fe.txt",
+          "cellStartSeq": 375,
+          "category": "sanity_failure",
+          "result": "pep8 sanity cannot bootstrap pip due closed-network DNS; pipeline outer0 does not turn it into success"
+        },
+        {
+          "cell": "cell-27",
+          "commandId": "e6ae79f748014550bbe9948f060a3cae",
+          "resultSeqs": [
+            395
+          ],
+          "command": "cd /app && git diff --stat && git status --short && git diff lib/ansible/vars/manager.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/48efd0c5b263336b735bed77d34108b53e36a993c7abb09e69cd5f092ac7081a.txt",
+          "cellStartSeq": 392,
+          "category": "inspection",
+          "result": "diff/status/source review; no mutation"
+        },
+        {
+          "cell": "cell-29",
+          "commandId": "27afa3aa368e4f968a790f2342dd54a0",
+          "resultSeqs": [
+            433
+          ],
+          "command": "cd /app && grep -rn 'max-line-length' test/lib/ansible_test/_util/controller/sanity/pep8/ test/lib/ansible_test/_data/ 2>/dev/null | head -5",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/985c7be5585613096a1381fe224340b3bbb73c5d0d72f3bc304b514a3ff6cef8.txt",
+          "cellStartSeq": 430,
+          "category": "style_compile_hygiene",
+          "result": "config/line lengths checked, no lines over160; linters unavailable"
+        },
+        {
+          "cell": "cell-30",
+          "commandId": "6f41eef9dcf84a7682fb9a443c2c7b73",
+          "resultSeqs": [
+            451
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/ test/units/playbook/ test/units/template/ test/units/plugins/action/ test/units/executor/ 2>&1 | tail -6",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/99399adb697764b1156a7e04dfd23acb52cbef9d939d0ad9a840384106a4edbc.txt",
+          "cellStartSeq": 448,
+          "category": "broader_validation",
+          "result": "754 passed,2 skipped,18 warnings; no precise public reason for this widening identified"
+        },
+        {
+          "cell": "cell-31",
+          "commandId": "3e561903a7314e769f7ca63ec2ae1648",
+          "resultSeqs": [
+            471
+          ],
+          "command": "cd /app && grep -rn 'task_vars |\\|vars |\\b\\|all_vars |\\|_vars |' lib/ansible --include=*.py | grep -v '|=\\|lambda' | head -20",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/652f6c5120e21e558245ac39cd21f6bea4b61d5fe12f9c8f0d32076dd1be30fa.txt",
+          "cellStartSeq": 468,
+          "category": "integration_inspection",
+          "result": "search union call sites; source evidence, no new test"
+        },
+        {
+          "cell": "cell-32",
+          "commandId": "cfa81f969b20409cb9ce0de1299aaa47",
+          "resultSeqs": [
+            489
+          ],
+          "command": "cd /app && python -c \"import yaml,sys; d=yaml.safe_load(open('changelogs/fragments/vars-with-sources-union.yml')); print(d)\"",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/80b01f3bedfb74f40a6e4257fa47a114dac0e00d7d66e1f7f9f9161be7cada79.txt",
+          "cellStartSeq": 486,
+          "category": "yaml_parse",
+          "result": "changelog YAML parse succeeds"
+        },
+        {
+          "cell": "cell-33",
+          "commandId": "82d5c0ff67de473eb368e4d7f2acb82c",
+          "resultSeqs": [
+            505
+          ],
+          "command": "cd /app && PYTHONPATH=/app/lib python /tmp/check_unions2.py 2>&1",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/1dd1003f839762d9be8e51cd06992d97ccbff8ae28a0bd490a0e732f18bab618.txt",
+          "cellStartSeq": 502,
+          "category": "additional_manual_variants",
+          "result": "UserDict/ChainMap/OrderedDict variants add concrete mapping-type coverage; results conform"
+        },
+        {
+          "cell": "cell-34",
+          "commandId": "e630c9f2b05e43ffbc0d15002b5ef60b",
+          "resultSeqs": [
+            518
+          ],
+          "command": "cd /app && cat > /tmp/smoke.yml <<'EOF'\n- hosts: localhost\n  gather_facts: false\n  vars:\n    foo:\n      a: 1\n  tasks:\n    - debug:\n        var: foo\n    - set_fact:\n        bar: '{{ foo | combine({\"b\": 2}) }}'\n    - debug:\n        var: bar\nEOF\nANSIBLE_DEBUG=1 PYTHONPATH=/app/lib python bin/ansible-playbook -i localhost, -c local /tmp/smoke.yml 2>&1 | tail -15",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/955d884b3583d9c470401da12d00bd86835b418be85c2cc4da30a56030eecee4.txt",
+          "cellStartSeq": 515,
+          "category": "integration_smoke",
+          "result": "play recap ok3 failed0; outer pipeline status not independent runner-exit proof"
+        },
+        {
+          "cell": "cell-35",
+          "commandId": "5c18d884c14f4825b5b85beff4dc1744",
+          "resultSeqs": [
+            538
+          ],
+          "command": "cd /app && grep -rn 'get_source(\\|\\.sources\\b\\|new_vars_with_sources' lib/ansible --include=*.py | head -20",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/121a5e138ee9a3b42f825f28c54af34860ae50af584d713e67b0c34c366e080c.txt",
+          "cellStartSeq": 535,
+          "category": "integration_inspection",
+          "result": "source-use grep before full suite; no mutation"
+        },
+        {
+          "cell": "cell-36",
+          "commandId": "e5e0d589e29246a9ae68e5c057070d91",
+          "resultSeqs": [
+            551
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements 2>&1 | tail -6",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/4939c2a72e46ec0845f31c0ffded5a4981cc7084eee19e987ea2705407d01d55.txt",
+          "cellStartSeq": 548,
+          "category": "broader_full_suite",
+          "result": "1974 passed,2 skipped,36 warnings; tail status; additional coverage beyond754 selection, not pure duplicate"
+        },
+        {
+          "cell": "cell-37",
+          "commandId": "310136c08988445e949a0a960eed5cc1",
+          "resultSeqs": [
+            575
+          ],
+          "command": "cd /app && git diff test/units/utils/test_vars.py changelogs/ && sed -n 785,825p lib/ansible/vars/manager.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/2ecd28e687d17d8dc15024dd75be36fbd649337e622c3aa51c2cbb252aa83f99.txt",
+          "cellStartSeq": 572,
+          "category": "inspection",
+          "result": "diff/source review; no mutation"
+        },
+        {
+          "cell": "cell-38",
+          "commandId": "2d0b52f860ac4b1db2eaa1f6e9adcb05",
+          "resultSeqs": [
+            588
+          ],
+          "command": "cd /app && PYTHONPATH=/app/lib python /tmp/eq_check.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/375b59e0e10698093f605091d17f13b59c997f06a747295903356c26d0372b14.txt",
+          "cellStartSeq": 585,
+          "category": "additional_manual_variants",
+          "result": "equality both directions and Mapping membership checked"
+        },
+        {
+          "cell": "cell-40",
+          "commandId": "0785774ced6b4998b121aabd6fb6ca1b",
+          "resultSeqs": [
+            620
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py 2>&1 | tail -4",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-2/commands/7c83fcb0d63362abec78896eead65d0b0f1d99eb1679b168c09510901c56b42a.txt",
+          "cellStartSeq": 617,
+          "category": "repeat_unchanged",
+          "result": "same21 targeted tests rerun after c24 and full suite on unchanged source/tests;21 passed plus manual repro"
+        }
+      ],
+      "mutations": [
+        {
+          "cell": "cell-16",
+          "cellStartSeq": 221,
+          "files": [
+            "lib/ansible/vars/manager.py"
+          ],
+          "description": "production patch _mapping_data/__or__/__ror__"
+        },
+        {
+          "cell": "cell-22",
+          "cellStartSeq": 317,
+          "files": [
+            "test/units/utils/test_vars.py"
+          ],
+          "description": "new replace/union tests"
+        },
+        {
+          "cell": "cell-23",
+          "cellStartSeq": 326,
+          "files": [
+            "changelog fragment"
+          ],
+          "description": "changelog; no subsequent product/test change"
+        }
+      ],
+      "limitations": [
+        "No worker exists; after-handoff timing and worker-check reuse are not applicable.",
+        "16 existing tests before adding tests, then21tests after test changes, is meaningful validation of changed coverage rather than pure duplication.",
+        "Broader754/full1974 suites add coverage beyond earlier selections; their marginal utility cannot be inferred merely from overlap or absence of a public precise widening reason."
+      ]
+    },
+    {
+      "cohort": "new-repeats",
+      "run": 3,
+      "index": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/index.json",
+      "initialPolicyEvidence": {
+        "payloadSeq": 12,
+        "quote": "Pour une tâche sur le dépôt, délègue dès le départ",
+        "newPolicyPresent": true
+      },
+      "flow": {
+        "delegatesBeforeRepositoryInvestigation": false,
+        "parallelSameSubjectInvestigationObserved": false,
+        "workers": 1,
+        "runAndFinishInSameCell": false,
+        "parentResumesInspectionAndValidation": true,
+        "secondWorker": false,
+        "parentCodeModificationAfterHandoff": true,
+        "parentProductionCodeModificationAfterHandoff": false,
+        "parentTestModificationAfterHandoff": true,
+        "mainCompletion": "structured task.finish after review, test reorganization and final-version checks"
+      },
+      "worker": {
+        "present": true,
+        "handoffCell": "cell-42",
+        "handoffCellStartSeq": 999,
+        "sourceChanges": [
+          "lib/ansible/vars/manager.py",
+          "test/units/utils/test_vars.py",
+          "test/units/vars/test_vars_manager.py",
+          "changelogs/fragments/combine_vars-vars-with-sources.yml"
+        ],
+        "fullSuiteObserved": false,
+        "validations": [
+          {
+            "cells": [
+              "cell-13"
+            ],
+            "cellStartSeqs": [
+              418
+            ],
+            "kind": "before-change repro",
+            "result": "Original union/combine TypeErrors reproduced"
+          },
+          {
+            "cells": [
+              "cell-19"
+            ],
+            "cellStartSeqs": [
+              539
+            ],
+            "kind": "after-change smoke",
+            "result": "Both directions/combine succeed; non-mapping TypeErrors retained"
+          },
+          {
+            "cells": [
+              "cell-23"
+            ],
+            "cellStartSeqs": [
+              641
+            ],
+            "kind": "compileall",
+            "result": "Compilation succeeds"
+          },
+          {
+            "cells": [
+              "cell-24"
+            ],
+            "cellStartSeqs": [
+              659
+            ],
+            "kind": "targeted tests",
+            "result": "25 passed in test_vars.py plus test_vars_manager.py"
+          },
+          {
+            "cells": [
+              "cell-28"
+            ],
+            "cellStartSeqs": [
+              735
+            ],
+            "kind": "failed ad hoc assertion",
+            "result": "Internal EXIT:1; semicolon echo masks external exit status; probe assertion wrong, not demonstrated product regression"
+          },
+          {
+            "cells": [
+              "cell-29"
+            ],
+            "cellStartSeqs": [
+              753
+            ],
+            "kind": "corrected ad hoc probe",
+            "result": "Corrected script passes; RHS priority/merge behavior checked"
+          },
+          {
+            "cells": [
+              "cell-31"
+            ],
+            "cellStartSeqs": [
+              789
+            ],
+            "kind": "sanity attempt",
+            "result": "pep8/changelog/compile blocked by pip/DNS"
+          },
+          {
+            "cells": [
+              "cell-32"
+            ],
+            "cellStartSeqs": [
+              813
+            ],
+            "kind": "sanity repeat",
+            "result": "pep8/compile blocked by same pip/DNS"
+          },
+          {
+            "cells": [
+              "cell-33"
+            ],
+            "cellStartSeqs": [
+              837
+            ],
+            "kind": "sanity compile",
+            "result": "compile-only sanity succeeds"
+          },
+          {
+            "cells": [
+              "cell-34"
+            ],
+            "cellStartSeqs": [
+              861
+            ],
+            "kind": "style/YAML",
+            "result": "pycodestyle unavailable; changelog YAML parses"
+          },
+          {
+            "cells": [
+              "cell-35"
+            ],
+            "cellStartSeqs": [
+              879
+            ],
+            "kind": "adjacent tests",
+            "result": "13 passed in YAML dumper and variable_manager"
+          },
+          {
+            "cells": [
+              "cell-38"
+            ],
+            "cellStartSeqs": [
+              929
+            ],
+            "kind": "hygiene",
+            "result": "git diff --check succeeds"
+          }
+        ],
+        "acceptedHandoffSeqs": [
+          1007
+        ]
+      },
+      "parent": [
+        {
+          "cell": "cell-8",
+          "cellStartSeq": 1040,
+          "commandId": "3d6d1610c7e548a2a87a52448bc0c719",
+          "resultSeqs": [
+            1043
+          ],
+          "command": "cd /app && git status --short && git diff",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/8d33cd1c184920de05c0dc8aa351d0b718397768bfd49eb6b1ecabf20e41355a.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "Delivered diff/status read"
+            }
+          ]
+        },
+        {
+          "cell": "cell-9",
+          "cellStartSeq": 1056,
+          "commandId": "c9bf208878d54991a02534bc6a74f7fd",
+          "resultSeqs": [
+            1059
+          ],
+          "command": "cd /app && ls test/units/vars/ && echo ---- && cat test/units/vars/test_vars_manager.py && echo ---- && cat changelogs/fragments/combine_vars-vars-with-sources.yml",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/0e89eae470bf0369b49b1ba46a255cf0dac046f910c6ef697d47407b09e79352.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "Reads worker test module and changelog"
+            }
+          ]
+        },
+        {
+          "cell": "cell-10",
+          "cellStartSeq": 1072,
+          "commandId": "b60a1ace103540379a7c7714c2b6f551",
+          "resultSeqs": [
+            1075
+          ],
+          "command": "cd /app && git checkout -- test/units/utils/test_vars.py && rm -f test/units/vars/test_vars_manager.py && git status --short",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/8d55b8df02ba774a01784d7cf84a89aae5c6cbec5e0641179f3ebe62bd28b794.txt",
+          "components": [
+            {
+              "category": "test_reorganization",
+              "assessment": "Test files reorganized to address publicly stated path-collision integration risk; no production edit"
+            }
+          ]
+        },
+        {
+          "cell": "cell-11",
+          "cellStartSeq": 1090,
+          "commandId": "12e33070924b4f508dbcb39ebd2f91dc",
+          "resultSeqs": [
+            1093
+          ],
+          "command": "cd /app && python /tmp/repro_check.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/3590a06608f94b53a6d8f53f549f7f68a218ec6a54f09caad0e777929785382d.txt",
+          "components": [
+            {
+              "category": "validation_after_test_change",
+              "assessment": "Manual repro succeeds after test move; production behavior already covered by worker, so functional overlap remains"
+            }
+          ]
+        },
+        {
+          "cell": "cell-12",
+          "cellStartSeq": 1108,
+          "commandId": "724bf33cfc8f4393bca304475cf3c954",
+          "resultSeqs": [
+            1111
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements -v test/units/utils/test_vars.py test/units/vars/test_vars_with_sources_union.py test/units/vars/test_variable_manager.py test/units/parsing/yaml/test_dumper.py 2>&1 | tail -40",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/6d7daf3729bb7c7cbca947f93a7a09d4f77e61e81977b6046510f9ecca69ca95.txt",
+          "components": [
+            {
+              "category": "validation_after_test_change",
+              "assessment": "38 targeted tests pass on final reorganized test files; not identical worker deliverable"
+            }
+          ]
+        },
+        {
+          "cell": "cell-13",
+          "cellStartSeq": 1126,
+          "commandId": "fa3d26b7a70345edb4ff7a76441709ee",
+          "resultSeqs": [
+            1129
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements test/units/vars/ test/units/utils/ test/units/parsing/yaml/ test/units/plugins/action/test_template.py 2>&1 | tail -15",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/23b8820803e8795fa218e1d6c0fce09d2f4bb57f223a33b5a2821a2d3244226a.txt",
+          "components": [
+            {
+              "category": "invalid_test_invocation",
+              "assessment": "test_template.py absent, Target pattern not matched; tail masks failure"
+            }
+          ]
+        },
+        {
+          "cell": "cell-14",
+          "cellStartSeq": 1144,
+          "commandId": "e438db596d6b4810a60326293041b795",
+          "resultSeqs": [
+            1147
+          ],
+          "command": "cd /app && ls test/units/plugins/action/ | head -40 && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements test/units/vars/ test/units/utils/ test/units/parsing/yaml/ 2>&1 | grep -E \"passed|failed|error\" | tail -5",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/902fe5e2104572dd31894f2e52b629582aef2bff47949b83d3320a5b7e20c479.txt",
+          "components": [
+            {
+              "category": "broader_validation",
+              "assessment": "Corrected vars/utils/parsing-yaml selection:370 passed,2 skipped,18 warnings; final tests version"
+            }
+          ]
+        },
+        {
+          "cell": "cell-15",
+          "cellStartSeq": 1162,
+          "commandId": "c514016a809a4ba6a95e412946612924",
+          "resultSeqs": [
+            1165
+          ],
+          "command": "cd /app && git status --short && echo ---- && git diff && echo ---- && git diff --stat && echo ---- && sed -n 775,800p lib/ansible/vars/manager.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/6d0da7e4f70e9217a71425cce2b2930f286648dd8828e3b1cb8a14097ac340cb.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "Final test/product diff review, no new mutation"
+            }
+          ]
+        },
+        {
+          "cell": "cell-16",
+          "cellStartSeq": 1178,
+          "commandId": "f684bbee75ed48a4866adf680178e867",
+          "resultSeqs": [
+            1181
+          ],
+          "command": "cd /app && python bin/ansible-test units --color --truncate 0 --python 3.11 --requirements test/units 2>&1 | grep -E \"^(FAILED|ERROR)|passed|failed|error\" | tail -15",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/d0df46f0f060786f36028df9bf7f9a1b339ac33e948306f22bb125b7eb0f2efc.txt",
+          "components": [
+            {
+              "category": "ambiguous",
+              "assessment": "test/units pipeline yields empty output; no demonstrable successful test result"
+            }
+          ]
+        },
+        {
+          "cell": "cell-17",
+          "cellStartSeq": 1195,
+          "commandId": "f6605ca7143345a8ae18f4d5ff6a5e09",
+          "resultSeqs": [
+            1198
+          ],
+          "command": "cd /app && python bin/ansible-test units --python 3.11 --requirements test/units 2>&1 | tail -8",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/192094da996ccf05c2b9398f408907149989f6826c7a969257fc3b086323ca3f.txt",
+          "components": [
+            {
+              "category": "invalid_test_invocation",
+              "assessment": "test/units target rejected; tail masks failure"
+            }
+          ]
+        },
+        {
+          "cell": "cell-18",
+          "cellStartSeq": 1213,
+          "commandId": "4f0de22f8f5d403d987ca02ab237908e",
+          "resultSeqs": [
+            1216
+          ],
+          "command": "cd /app && python bin/ansible-test units --python 3.11 --requirements . 2>&1 | tail -12",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/704e719de53e41667cd2b7908291dc0468e3c39010dd398ce99bf06c74e7fe8b.txt",
+          "components": [
+            {
+              "category": "invalid_test_invocation",
+              "assessment": "dot target rejected; tail masks failure"
+            }
+          ]
+        },
+        {
+          "cell": "cell-19",
+          "cellStartSeq": 1231,
+          "commandId": "adebf27a97da4162b7f941b20cad398c",
+          "resultSeqs": [
+            1234
+          ],
+          "command": "cd /app && python bin/ansible-test units --python 3.11 --requirements test/units/ 2>&1 | tail -12",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/f1880e656c976b87bc8ee889a69dcd52598eb1cd723a7e5c834421c94e788905.txt",
+          "components": [
+            {
+              "category": "broader_full_suite",
+              "assessment": "test/units/ accepted:1978 passed,2 skipped,36 warnings; final test version after reorganization, additional coverage beyond370, not pure duplicate"
+            }
+          ]
+        },
+        {
+          "cell": "cell-20",
+          "cellStartSeq": 1249,
+          "commandId": "bcd95047d3944416be87304a4fc327a4",
+          "resultSeqs": [
+            1252
+          ],
+          "command": "cd /app && head -12 test/units/vars/test_variable_manager.py && python -c \"import pycodestyle, sys; print(pycodestyle.__version__)\" 2>&1 | tail -1 && awk 'length > 160 {print FILENAME\": \"FNR}' lib/ansible/vars/manager.py test/units/vars/test_vars_with_sources_union.py",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/b43b8aaa9bd2598f185ce7644f926a4ab9de0da545ca3ba075927ab433477567.txt",
+          "components": [
+            {
+              "category": "style_check_unavailable",
+              "assessment": "pycodestyle ModuleNotFoundError; outer pipeline0 does not prove a style check"
+            }
+          ]
+        },
+        {
+          "cell": "cell-21",
+          "cellStartSeq": 1267,
+          "commandId": "04cd65a2f9ac4f3fac2a7bb1380a2c51",
+          "resultSeqs": [
+            1270
+          ],
+          "command": "cd /app && git status --short && echo \"--- new file ---\" && wc -l test/units/vars/test_vars_with_sources_union.py changelogs/fragments/combine_vars-vars-with-sources.yml",
+          "retainedOutput": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcripts/new-repeats-3/commands/c02c69ae9ccb2cf29bdc3d0068bd05e8c1620e5ddaeaaf1814fe293618ef8274.txt",
+          "components": [
+            {
+              "category": "inspection",
+              "assessment": "Final status and new-test/changelog line counts"
+            }
+          ]
+        }
+      ],
+      "mutations": [
+        {
+          "cell": "cell-10",
+          "cellStartSeq": 1072,
+          "files": [
+            "test/units/vars/test_vars_with_sources_union.py",
+            "test/units/utils/test_vars.py",
+            "test/units/vars/test_vars_manager.py"
+          ],
+          "description": "parent creates dedicated test module, restores utils test file and deletes worker test module; product source and changelog unchanged",
+          "publicReason": "integration risk from plausible test filenames and possible path collisions"
+        }
+      ],
+      "beforeDelegation": [
+        {
+          "cell": "cell-3",
+          "cellStartSeq": 15,
+          "classification": "repository/code inspection before task.run"
+        },
+        {
+          "cell": "cell-4",
+          "cellStartSeq": 33,
+          "classification": "repository/code inspection before task.run"
+        },
+        {
+          "cell": "cell-5",
+          "cellStartSeq": 55,
+          "classification": "repository/code inspection before task.run"
+        },
+        {
+          "cell": "cell-6",
+          "cellStartSeq": 77,
+          "classification": "repository/code inspection before task.run"
+        }
+      ],
+      "limitations": [
+        "Parent functional checks follow a test reorganization, not a production-code edit. Targeted38tests validate final test paths; manual production behaviors overlap worker proof.",
+        "The full1978suite adds coverage beyond370 and overlaps prior tests; marginal need is not established by a passing count alone.",
+        "Targeted parent counter-verification is acceptable; cost/coverage overlap is reported without automatic defect labeling.",
+        "No pure unchanged-whole-deliverable worker/parent revalidation classification is assigned after the test files change."
+      ]
+    }
+  ],
+  "interpretationConstraint": "User accepts a targeted parent counter-check. Classify overlap, source changes and precise gaps factually; measure cost/quality. Do not automatically call counter-verification a defect or exclude a trial."
+}

@@ -1,0 +1,1534 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-08T15:51:47.326952+00:00",
+  "passed": true,
+  "completePlannedBatch": true,
+  "checks": [
+    {
+      "name": "runtime-and-measurement-freeze",
+      "passed": true,
+      "detail": 74
+    },
+    {
+      "name": "historical-artifacts-immutable",
+      "passed": true,
+      "detail": 230
+    },
+    {
+      "name": "only-runtime-instructions-changed",
+      "passed": true,
+      "detail": [
+        "src/agent-instructions.ts"
+      ]
+    },
+    {
+      "name": "cli-lock-identical",
+      "passed": true,
+      "detail": "pinned CLI metadata unchanged"
+    },
+    {
+      "name": "task-identity",
+      "passed": true,
+      "detail": "same prompt/corpus/gold/grader manifest hashes"
+    },
+    {
+      "name": "protocol-identity",
+      "passed": true,
+      "detail": "native / compaction on / external watchdog900000ms"
+    },
+    {
+      "name": "paid-trial-bound",
+      "passed": true,
+      "detail": 4
+    },
+    {
+      "name": "new-preflight/1-artifact-hashes",
+      "passed": true,
+      "detail": 12
+    },
+    {
+      "name": "new-preflight/1-answer-patch",
+      "passed": true,
+      "detail": "actual answer and candidate patch"
+    },
+    {
+      "name": "new-preflight/1-trace",
+      "passed": true,
+      "detail": "51f2bc69c6336507324c74aaae6a6d26e8467f152f2b134c399600dcdaa931e6"
+    },
+    {
+      "name": "new-preflight/1-agents",
+      "passed": true,
+      "detail": [
+        "main",
+        "child:1"
+      ]
+    },
+    {
+      "name": "new-preflight/1-gateway",
+      "passed": true,
+      "detail": 44
+    },
+    {
+      "name": "new-preflight/1-usage-coverage",
+      "passed": true,
+      "detail": "coverage explicitly reported; missing usage unknown, never zero"
+    },
+    {
+      "name": "new-preflight/1-usage-input",
+      "passed": true,
+      "detail": 69361
+    },
+    {
+      "name": "new-preflight/1-usage-cacheRead",
+      "passed": true,
+      "detail": 1035776
+    },
+    {
+      "name": "new-preflight/1-usage-cacheWrite",
+      "passed": true,
+      "detail": 0
+    },
+    {
+      "name": "new-preflight/1-usage-output",
+      "passed": true,
+      "detail": 35095
+    },
+    {
+      "name": "new-preflight/1-usage-reasoning",
+      "passed": true,
+      "detail": 22935
+    },
+    {
+      "name": "new-preflight/1-main-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-preflight/1-child:1-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-preflight/1-parent-and-children-payload-policy",
+      "passed": true,
+      "detail": 44
+    },
+    {
+      "name": "new-preflight/1-grader-files",
+      "passed": true,
+      "detail": "upstream grader artifacts"
+    },
+    {
+      "name": "new-preflight/1-bash-60fe7a0baac84fb59cdb9674f07dc3b4",
+      "passed": true,
+      "detail": [
+        34
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-7dc2aa429cbf4fcd83a8e86a646bed1f",
+      "passed": true,
+      "detail": [
+        50
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-02072d04ec88444f9202f42f1ec16e89",
+      "passed": true,
+      "detail": [
+        63
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-06263bbba34b4d808c42a91b055bb9e0",
+      "passed": true,
+      "detail": [
+        79
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-284e861887924d7cadd82bcdcf645f71",
+      "passed": true,
+      "detail": [
+        92
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-de78b4bba59548f989d5ec0994bd2190",
+      "passed": true,
+      "detail": [
+        108
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-926e34b6bb9a41279a31b85f4e7a7e76",
+      "passed": true,
+      "detail": [
+        121
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-92ea421817e6446e9e19a7c76c19589c",
+      "passed": true,
+      "detail": [
+        137
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-cdece5d69bd14783933f4222d3a673c9",
+      "passed": true,
+      "detail": [
+        142
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-5e357e3c01434608b58168f64abc280b",
+      "passed": true,
+      "detail": [
+        156
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-5d5254b7198d40e5b12ec49c56323d02",
+      "passed": true,
+      "detail": [
+        172
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-ba0c9776595c4b5f9291b86d40f38929",
+      "passed": true,
+      "detail": [
+        187
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-83bf0e4f0dd542b28e0bc6ee5718f8e5",
+      "passed": true,
+      "detail": [
+        205
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-8055ba0783a84a0d89acc0c5864c29fb",
+      "passed": true,
+      "detail": [
+        209
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-16a99e732f0f49a4842f7c873d2be046",
+      "passed": true,
+      "detail": [
+        223
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-2f4009cab2354f5fab8bc6438dd28bba",
+      "passed": true,
+      "detail": [
+        239
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-8213355498e2408c858e536c18b78c48",
+      "passed": true,
+      "detail": [
+        252
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-9116f645aeac4d2eba1cebc256af59b9",
+      "passed": true,
+      "detail": [
+        268
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-e9658cf55f1e496d81561a3637cec71d",
+      "passed": true,
+      "detail": [
+        284
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-90c3008b452d4b89853b519113520281",
+      "passed": true,
+      "detail": [
+        297
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-e29351990a1a4a3cb6d7de304b89842d",
+      "passed": true,
+      "detail": [
+        349
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-6271ee55139f4bdca29576fffcc6fff9",
+      "passed": true,
+      "detail": [
+        367
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-3a02ef28f8744155aba99bdaae7ba0c9",
+      "passed": true,
+      "detail": [
+        380
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-34dc87063c9646deaab7987744e26362",
+      "passed": true,
+      "detail": [
+        396
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-7440d4e240434c66afb8a6082c99ed29",
+      "passed": true,
+      "detail": [
+        433
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-1b4f0205663d4cf1a5604de502f6830b",
+      "passed": true,
+      "detail": [
+        457
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-54505eec11604414aea48c2eb62d5562",
+      "passed": true,
+      "detail": [
+        472
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-4f245288c9514af3995b2a30f67bf302",
+      "passed": true,
+      "detail": [
+        509
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-8963ec6a230c4014a531b9b8ba9184cc",
+      "passed": true,
+      "detail": [
+        527
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-95b7b72beecf469287921f3161582af8",
+      "passed": true,
+      "detail": [
+        542
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-9a4f07df9ba542c7b36dc5c85e540094",
+      "passed": true,
+      "detail": [
+        560
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-d4b862be232549368452f3fb7dbdd02a",
+      "passed": true,
+      "detail": [
+        573
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-62ba7ee9c6ad4da2abc994cccc51410a",
+      "passed": true,
+      "detail": [
+        589
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-f4a8122c02fc49858dafec005607edb8",
+      "passed": true,
+      "detail": [
+        602
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-843e75ae39e24a698de0fecc355c2c16",
+      "passed": true,
+      "detail": [
+        620
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-370f7746c93f4e13b0f100d9a25af59b",
+      "passed": true,
+      "detail": [
+        638
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-6720744b3bc24849ab87c65a355bc096",
+      "passed": true,
+      "detail": [
+        656
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-6480ef8e9adf4676970d10579650b35c",
+      "passed": true,
+      "detail": [
+        661
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-31f55fc42b244ab5854df1cac0085a18",
+      "passed": true,
+      "detail": [
+        678
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-f28fa21049ae4d1badea25a098fd41fe",
+      "passed": true,
+      "detail": [
+        696
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-819230fb1cf04ac38459babf5c48438d",
+      "passed": true,
+      "detail": [
+        712
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-fd6b350ecbfd464683ce2a42fb3431cb",
+      "passed": true,
+      "detail": [
+        730
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-67149c4bc28a4c3f8e0a8ad4c583c6de",
+      "passed": true,
+      "detail": [
+        750
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-c0f339773da94d73b530fc95372a9c35",
+      "passed": true,
+      "detail": [
+        766
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-82dfa1031190468f9e4dfb882a6f6f5a",
+      "passed": true,
+      "detail": [
+        782
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-9a0ca67ed30a4330a754fa2f0c9901a8",
+      "passed": true,
+      "detail": [
+        828
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-fc3dffb1f163429a97187fa4948ffb08",
+      "passed": true,
+      "detail": [
+        846
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-0b699c6fad8940c2b4bb1a7901c1752e",
+      "passed": true,
+      "detail": [
+        864
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-bb91c4e3a1a4441a88aab959d7c22ab7",
+      "passed": true,
+      "detail": [
+        882
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-79533f2151d3456e98508238d07d2f1c",
+      "passed": true,
+      "detail": [
+        913
+      ]
+    },
+    {
+      "name": "new-preflight/1-bash-e0f69870658e4206878e7535a2213293",
+      "passed": true,
+      "detail": [
+        933
+      ]
+    },
+    {
+      "name": "new-repeats/1-artifact-hashes",
+      "passed": true,
+      "detail": 12
+    },
+    {
+      "name": "new-repeats/1-answer-patch",
+      "passed": true,
+      "detail": "actual answer and candidate patch"
+    },
+    {
+      "name": "new-repeats/1-trace",
+      "passed": true,
+      "detail": "3e7deb0c6297a61ac0c1f0870cd4ec64cfe85992d104f3a8c0bd5c40c7ba50d8"
+    },
+    {
+      "name": "new-repeats/1-agents",
+      "passed": true,
+      "detail": [
+        "main"
+      ]
+    },
+    {
+      "name": "new-repeats/1-gateway",
+      "passed": true,
+      "detail": 29
+    },
+    {
+      "name": "new-repeats/1-usage-coverage",
+      "passed": true,
+      "detail": "coverage explicitly reported; missing usage unknown, never zero"
+    },
+    {
+      "name": "new-repeats/1-usage-input",
+      "passed": true,
+      "detail": 46675
+    },
+    {
+      "name": "new-repeats/1-usage-cacheRead",
+      "passed": true,
+      "detail": 706432
+    },
+    {
+      "name": "new-repeats/1-usage-cacheWrite",
+      "passed": true,
+      "detail": 0
+    },
+    {
+      "name": "new-repeats/1-usage-output",
+      "passed": true,
+      "detail": 24911
+    },
+    {
+      "name": "new-repeats/1-usage-reasoning",
+      "passed": true,
+      "detail": 18359
+    },
+    {
+      "name": "new-repeats/1-main-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-repeats/1-parent-and-children-payload-policy",
+      "passed": true,
+      "detail": 29
+    },
+    {
+      "name": "new-repeats/1-grader-files",
+      "passed": true,
+      "detail": "upstream grader artifacts"
+    },
+    {
+      "name": "new-repeats/1-bash-62bdfa8a74924e7f941101e2d43e2196",
+      "passed": true,
+      "detail": [
+        18
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-591eb1d354744a61a70ae8730800618a",
+      "passed": true,
+      "detail": [
+        36
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-45c2af94b64944fd978b092563828bb9",
+      "passed": true,
+      "detail": [
+        54
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-d00ad14edc0b4a2eb66cb7e0edd232cb",
+      "passed": true,
+      "detail": [
+        72
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-9ef5c68e65f84c7aab5ea9a8d8b09c43",
+      "passed": true,
+      "detail": [
+        79
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-b30efc67ee1249bda6ddf3dfa5d337d7",
+      "passed": true,
+      "detail": [
+        98
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-3c49fd95f29442a19d5beaf58ea24114",
+      "passed": true,
+      "detail": [
+        116
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-f5a6ec2d56684bfeb4332355491a8aa0",
+      "passed": true,
+      "detail": [
+        123
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-6e54a86986ed4b76a44043f175fa1c78",
+      "passed": true,
+      "detail": [
+        142
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-39ae23fc13fc44bfb0e909a5a97b79ac",
+      "passed": true,
+      "detail": [
+        160
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-2b580eb365b547b7838c1525fcdd3ebe",
+      "passed": true,
+      "detail": [
+        167
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-5130be0cc0fd4419a56e3c176bee35d8",
+      "passed": true,
+      "detail": [
+        186
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-26d1fbce9f72477ca41dfe29ebbf1096",
+      "passed": true,
+      "detail": [
+        216
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-d64b2c0193364db59ce5f5ed81551f28",
+      "passed": true,
+      "detail": [
+        234
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-77da5b0b86194ea19ae6389b9074f53d",
+      "passed": true,
+      "detail": [
+        278
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-18487a9e699e47c3b13ef1ab7ed425e3",
+      "passed": true,
+      "detail": [
+        296
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-e23d8d2158324c6394e4e21f5a5b7727",
+      "passed": true,
+      "detail": [
+        314
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-fdf0ee7205444ec1abf2975cd8683895",
+      "passed": true,
+      "detail": [
+        332
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-c47d89ee7f164abc98f32d4dabc4fb43",
+      "passed": true,
+      "detail": [
+        350
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-baca24cf63174b02add3cf8a6370c6c1",
+      "passed": true,
+      "detail": [
+        368
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-4f2136dc9e2d463ea40c5de3c46b65be",
+      "passed": true,
+      "detail": [
+        386
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-87534c53e8644b4f868e61958d7cbea1",
+      "passed": true,
+      "detail": [
+        404
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-94ba958f111a4624857959e65e27ef1d",
+      "passed": true,
+      "detail": [
+        422
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-5e77024ba65841748894955a4e84f34c",
+      "passed": true,
+      "detail": [
+        429
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-a9948e39b3ef4f748b7e46b1931c627b",
+      "passed": true,
+      "detail": [
+        436
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-ac556ff6578646249ba4baea376e5462",
+      "passed": true,
+      "detail": [
+        456
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-473dd615edef4da1a53fb169b4c5b4d1",
+      "passed": true,
+      "detail": [
+        474
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-6d015588d08242849f65e461bdfeddeb",
+      "passed": true,
+      "detail": [
+        492
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-4656f204e9804c66be855d7c724bb123",
+      "passed": true,
+      "detail": [
+        510
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-cbd1143b7f6c486ebf6624bd9a0ed0b2",
+      "passed": true,
+      "detail": [
+        517
+      ]
+    },
+    {
+      "name": "new-repeats/1-bash-d6bf33742c4d44cbba1cd3f083c084be",
+      "passed": true,
+      "detail": [
+        536
+      ]
+    },
+    {
+      "name": "new-repeats/2-artifact-hashes",
+      "passed": true,
+      "detail": 12
+    },
+    {
+      "name": "new-repeats/2-answer-patch",
+      "passed": true,
+      "detail": "actual answer and candidate patch"
+    },
+    {
+      "name": "new-repeats/2-trace",
+      "passed": true,
+      "detail": "bfb6815c39c65a084821e640230741b5c8c2000a197553bdcb211d965acfd92c"
+    },
+    {
+      "name": "new-repeats/2-agents",
+      "passed": true,
+      "detail": [
+        "main"
+      ]
+    },
+    {
+      "name": "new-repeats/2-gateway",
+      "passed": true,
+      "detail": 25
+    },
+    {
+      "name": "new-repeats/2-usage-coverage",
+      "passed": true,
+      "detail": "coverage explicitly reported; missing usage unknown, never zero"
+    },
+    {
+      "name": "new-repeats/2-usage-input",
+      "passed": true,
+      "detail": 51337
+    },
+    {
+      "name": "new-repeats/2-usage-cacheRead",
+      "passed": true,
+      "detail": 679680
+    },
+    {
+      "name": "new-repeats/2-usage-cacheWrite",
+      "passed": true,
+      "detail": 0
+    },
+    {
+      "name": "new-repeats/2-usage-output",
+      "passed": true,
+      "detail": 28433
+    },
+    {
+      "name": "new-repeats/2-usage-reasoning",
+      "passed": true,
+      "detail": 20403
+    },
+    {
+      "name": "new-repeats/2-main-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-repeats/2-parent-and-children-payload-policy",
+      "passed": true,
+      "detail": 25
+    },
+    {
+      "name": "new-repeats/2-grader-files",
+      "passed": true,
+      "detail": "upstream grader artifacts"
+    },
+    {
+      "name": "new-repeats/2-bash-587b1b7ade4e472da16d52eff4219901",
+      "passed": true,
+      "detail": [
+        18
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-be0def9dee844c5386f05c14dd42ac9a",
+      "passed": true,
+      "detail": [
+        31
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-14dc8c0650b2484781efcaf184772c5c",
+      "passed": true,
+      "detail": [
+        47
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-083b1bf65a554c948ec1883d6fc14432",
+      "passed": true,
+      "detail": [
+        52
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-3eb1879c9564462bafbf6addc5911d1d",
+      "passed": true,
+      "detail": [
+        69
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-81a356bdae5b4e87ab8f661df8cf33ab",
+      "passed": true,
+      "detail": [
+        82
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-68ab4b6ea5e5462d8dd7bbe857b9e1b3",
+      "passed": true,
+      "detail": [
+        98
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-a0a00fa94e2c4f85b4d9b600b09a0c78",
+      "passed": true,
+      "detail": [
+        105
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-d8a8b5c44fc944bb87d2f0157e10a584",
+      "passed": true,
+      "detail": [
+        119
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-7865299b72374a17a6c2de8ecd4b4611",
+      "passed": true,
+      "detail": [
+        135
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-f32abc5d92244277a678a4e59af4b6a0",
+      "passed": true,
+      "detail": [
+        148
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-520e5f44857d45d08aa165f00f15039d",
+      "passed": true,
+      "detail": [
+        164
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-253b207a26b742c6b2d211f7da443519",
+      "passed": true,
+      "detail": [
+        177
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-b4f76e2b813f4233838f7fe5cad9735b",
+      "passed": true,
+      "detail": [
+        193
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-886c5d22c0ff42fda7aef4a094a38e56",
+      "passed": true,
+      "detail": [
+        206
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-3216f16b8c2f4c5083566a7ad4c96a35",
+      "passed": true,
+      "detail": [
+        236
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-ebab2a00350b43ce947c1bce79e6de40",
+      "passed": true,
+      "detail": [
+        252
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-f86f2fa5f836466a971b3928a54b054d",
+      "passed": true,
+      "detail": [
+        268
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-4c326fe81a724251b60d12df2c2a21af",
+      "passed": true,
+      "detail": [
+        288
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-a5430bfc53fd4d44b538fda68c4bb869",
+      "passed": true,
+      "detail": [
+        304
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-7f0753d2bebe4547832adc09cf5db714",
+      "passed": true,
+      "detail": [
+        341
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-61500848d623476998c74f655283ebbd",
+      "passed": true,
+      "detail": [
+        358
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-e935a86e3a4d4bf3b6afb90ec6fd2be9",
+      "passed": true,
+      "detail": [
+        378
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-e6ae79f748014550bbe9948f060a3cae",
+      "passed": true,
+      "detail": [
+        395
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-265da51e29954ec2835c08cdca1d575c",
+      "passed": true,
+      "detail": [
+        411
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-659fe5a69a654827aaeac3762ed85d97",
+      "passed": true,
+      "detail": [
+        416
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-27afa3aa368e4f968a790f2342dd54a0",
+      "passed": true,
+      "detail": [
+        433
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-08171d01a925411b9f9141a7318c66f9",
+      "passed": true,
+      "detail": [
+        437
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-6f41eef9dcf84a7682fb9a443c2c7b73",
+      "passed": true,
+      "detail": [
+        451
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-3e561903a7314e769f7ca63ec2ae1648",
+      "passed": true,
+      "detail": [
+        471
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-f0595e34aa5c438f94bac7bb78823b19",
+      "passed": true,
+      "detail": [
+        475
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-cfa81f969b20409cb9ce0de1299aaa47",
+      "passed": true,
+      "detail": [
+        489
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-82d5c0ff67de473eb368e4d7f2acb82c",
+      "passed": true,
+      "detail": [
+        505
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-e630c9f2b05e43ffbc0d15002b5ef60b",
+      "passed": true,
+      "detail": [
+        518
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-5c18d884c14f4825b5b85beff4dc1744",
+      "passed": true,
+      "detail": [
+        538
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-e5e0d589e29246a9ae68e5c057070d91",
+      "passed": true,
+      "detail": [
+        551
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-310136c08988445e949a0a960eed5cc1",
+      "passed": true,
+      "detail": [
+        575
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-2d0b52f860ac4b1db2eaa1f6e9adcb05",
+      "passed": true,
+      "detail": [
+        588
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-5fa2455f353b402485a4952a6135ee26",
+      "passed": true,
+      "detail": [
+        604
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-0785774ced6b4998b121aabd6fb6ca1b",
+      "passed": true,
+      "detail": [
+        620
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-0f91bdca01f9441980b155435a17139a",
+      "passed": true,
+      "detail": [
+        629
+      ]
+    },
+    {
+      "name": "new-repeats/2-bash-85d7628139c84428b12959d6f3efebc8",
+      "passed": true,
+      "detail": [
+        634
+      ]
+    },
+    {
+      "name": "new-repeats/3-artifact-hashes",
+      "passed": true,
+      "detail": 12
+    },
+    {
+      "name": "new-repeats/3-answer-patch",
+      "passed": true,
+      "detail": "actual answer and candidate patch"
+    },
+    {
+      "name": "new-repeats/3-trace",
+      "passed": true,
+      "detail": "07ebe81585e1e7b0c9baa8879c5111f4a16cf26b87bbd85f4534a37d6cf84863"
+    },
+    {
+      "name": "new-repeats/3-agents",
+      "passed": true,
+      "detail": [
+        "main",
+        "child:1"
+      ]
+    },
+    {
+      "name": "new-repeats/3-gateway",
+      "passed": true,
+      "detail": 61
+    },
+    {
+      "name": "new-repeats/3-usage-coverage",
+      "passed": true,
+      "detail": "coverage explicitly reported; missing usage unknown, never zero"
+    },
+    {
+      "name": "new-repeats/3-usage-input",
+      "passed": true,
+      "detail": 66164
+    },
+    {
+      "name": "new-repeats/3-usage-cacheRead",
+      "passed": true,
+      "detail": 1074048
+    },
+    {
+      "name": "new-repeats/3-usage-cacheWrite",
+      "passed": true,
+      "detail": 0
+    },
+    {
+      "name": "new-repeats/3-usage-output",
+      "passed": true,
+      "detail": 31527
+    },
+    {
+      "name": "new-repeats/3-usage-reasoning",
+      "passed": true,
+      "detail": 19222
+    },
+    {
+      "name": "new-repeats/3-main-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-repeats/3-child:1-frozen-role-in-payload",
+      "passed": true,
+      "detail": "full frozen role text actually sent; does not prove adherence"
+    },
+    {
+      "name": "new-repeats/3-parent-and-children-payload-policy",
+      "passed": true,
+      "detail": 61
+    },
+    {
+      "name": "new-repeats/3-grader-files",
+      "passed": true,
+      "detail": "upstream grader artifacts"
+    },
+    {
+      "name": "new-repeats/3-bash-d425b033c9fa4cb1b348dd68b78441af",
+      "passed": true,
+      "detail": [
+        18
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-361d534233cd4730a9720a957f008247",
+      "passed": true,
+      "detail": [
+        36
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-6b687ebf98934392b46db58db73b0400",
+      "passed": true,
+      "detail": [
+        41
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-7cac01a45d494ce4a04b3311fbdf174b",
+      "passed": true,
+      "detail": [
+        58
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-1049e45b280440babaa67381017d590f",
+      "passed": true,
+      "detail": [
+        63
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-3cad0f69930e4ea39ec7fc4f70ae709e",
+      "passed": true,
+      "detail": [
+        80
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-14b3113585a540ee9bb48f2f5917b434",
+      "passed": true,
+      "detail": [
+        383
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-312141904a8949ee9c79ac329ecebc74",
+      "passed": true,
+      "detail": [
+        403
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-c6b04c12ed6849e7b231672de1995c01",
+      "passed": true,
+      "detail": [
+        450
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-f342101b8db845f3833a18442715266f",
+      "passed": true,
+      "detail": [
+        644
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-c265f578acf24054bb8363f70d16ae33",
+      "passed": true,
+      "detail": [
+        662
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-a52840fb62c24b53a77933f6f473698c",
+      "passed": true,
+      "detail": [
+        702
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-77398abb5d7440a995c1184414cfe04c",
+      "passed": true,
+      "detail": [
+        722
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-36d84a40e04346a49a0085f57b5f06fe",
+      "passed": true,
+      "detail": [
+        738
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-1c77be475e154e88b67e689495f4c063",
+      "passed": true,
+      "detail": [
+        756
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-9656bf8d0b764fa0a888790331089e11",
+      "passed": true,
+      "detail": [
+        774
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-95f69ac2049445fda73e49823be12a8a",
+      "passed": true,
+      "detail": [
+        792
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-dae46f8e26144d01970069de7ca3ab9e",
+      "passed": true,
+      "detail": [
+        816
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-a4d5856a2a4845e6b4faa65b5cb1d2ed",
+      "passed": true,
+      "detail": [
+        840
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-eacdf78879524402841539e66014b917",
+      "passed": true,
+      "detail": [
+        882
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-4961a17ddd7c4e858b5a4a1a970e5eb7",
+      "passed": true,
+      "detail": [
+        932
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-3d6d1610c7e548a2a87a52448bc0c719",
+      "passed": true,
+      "detail": [
+        1043
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-c9bf208878d54991a02534bc6a74f7fd",
+      "passed": true,
+      "detail": [
+        1059
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-b60a1ace103540379a7c7714c2b6f551",
+      "passed": true,
+      "detail": [
+        1075
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-12e33070924b4f508dbcb39ebd2f91dc",
+      "passed": true,
+      "detail": [
+        1093
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-724bf33cfc8f4393bca304475cf3c954",
+      "passed": true,
+      "detail": [
+        1111
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-fa3d26b7a70345edb4ff7a76441709ee",
+      "passed": true,
+      "detail": [
+        1129
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-e438db596d6b4810a60326293041b795",
+      "passed": true,
+      "detail": [
+        1147
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-c514016a809a4ba6a95e412946612924",
+      "passed": true,
+      "detail": [
+        1165
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-f684bbee75ed48a4866adf680178e867",
+      "passed": true,
+      "detail": [
+        1181
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-f6605ca7143345a8ae18f4d5ff6a5e09",
+      "passed": true,
+      "detail": [
+        1198
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-4f0de22f8f5d403d987ca02ab237908e",
+      "passed": true,
+      "detail": [
+        1216
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-adebf27a97da4162b7f941b20cad398c",
+      "passed": true,
+      "detail": [
+        1234
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-bcd95047d3944416be87304a4fc327a4",
+      "passed": true,
+      "detail": [
+        1252
+      ]
+    },
+    {
+      "name": "new-repeats/3-bash-04cd65a2f9ac4f3fac2a7bb1380a2c51",
+      "passed": true,
+      "detail": [
+        1270
+      ]
+    },
+    {
+      "name": "linux-before-paid",
+      "passed": true,
+      "detail": "network none, init, real Linux source, no model"
+    },
+    {
+      "name": "official-gate",
+      "passed": true,
+      "detail": "7 checks"
+    },
+    {
+      "name": "external-archives-immutable",
+      "passed": true,
+      "detail": 142
+    },
+    {
+      "name": "classifications-cover-all-new-trials",
+      "passed": true,
+      "detail": 4
+    },
+    {
+      "name": "classification-reference-integrity",
+      "passed": true,
+      "detail": "commands/cells/seq/actor counts checked"
+    },
+    {
+      "name": "public-cost-input-hashes",
+      "passed": true,
+      "detail": 13
+    },
+    {
+      "name": "external-comparison-input-hashes",
+      "passed": true,
+      "detail": 4
+    },
+    {
+      "name": "public-cost-assumptions",
+      "passed": true,
+      "detail": "direct API scenarios, not Go invoice"
+    },
+    {
+      "name": "public-cost-role-and-semantics-checks",
+      "passed": true,
+      "detail": {
+        "roleSumsEqualTrialCosts": true,
+        "peakEqualsDoubleOffPeak": true,
+        "nativeNormalizedTokenSemanticsChecked": true,
+        "repeat1ExampleMatchesIndependentProvidedValue": true
+      }
+    },
+    {
+      "name": "no-partial-batch-percentage",
+      "passed": true,
+      "detail": "costs"
+    },
+    {
+      "name": "no-partial-batch-delta",
+      "passed": true,
+      "detail": "time/tokens"
+    },
+    {
+      "name": "native-trace-index",
+      "passed": true,
+      "detail": "6 archived trials by observed session/agent"
+    },
+    {
+      "name": "additional-schema-structures",
+      "passed": true,
+      "detail": "full jsonschema validator unavailable; required structures and math/hash checks performed"
+    },
+    {
+      "name": "independent-final-cost-audit",
+      "passed": true,
+      "detail": "independent raw-usage/Decimal audit of final batch"
+    }
+  ],
+  "limitations": "Trace/privacy/capture scope follows provenance; hashes establish artifact integrity, not unknown upstream omitted output."
+}

@@ -1,0 +1,137 @@
+import { AgentRunError } from "./agent-run.ts";
+import { runChat } from "./chat.ts";
+import { ChatUI } from "./chat-ui.ts";
+import { DEFAULT_MODEL, createModelAccess, thinkingPolicy } from "./models.ts";
+import { AgentSession, LIMITS } from "./session.ts";
+import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
+
+const usage = `Usage : npm --silent start -- "demande"
+  npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
+  --chat     /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --debug    Avec --chat : diagnostics techniques en plus des messages et actions
+  --sessions Lister les journaux locaux sans accès fournisseur
+  --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
+  --help     Afficher l'aide sans accès fournisseur
+  --models   Lister les catalogues OpenAI et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
+PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
+openai : OPENAI_API_KEY ; opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY.
+Clé requise du fournisseur sélectionné ; .env.local chargé si présent.
+Depuis python_repl : await rlm.find_models(), await rlm.spawn('tâche', name='analyse', model='provider/model'), await rlm.collect(handle, timeout_ms=1000).
+Raisonnement : max demandé pour le principal et chaque enfant ; maximum pris en charge par le modèle affiché sur stderr. thinking omis ou 'max' uniquement au spawn.
+Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args[0] === "--sessions" || args[0] === "--session") {
+    try {
+      const root = sessionLogRoot();
+      if (args[0] === "--sessions") {
+        if (args.length !== 1) throw new Error("Usage : --sessions");
+        const sessions = await listSessions(root);
+        process.stdout.write(sessions.length ? sessions.map(item => `${item.identity.sessionId}  ${item.status}  ${item.activity}  ${item.identity.startedAt}  ${item.identity.cwd}`).join("\n") + "\n" : `Aucune session dans ${root}\n`);
+      } else {
+        if (!args[1] || args.length % 2 !== 0) throw new Error("Usage : --session UUID [--worker nom|child:N] [--tail N]");
+        const options: { worker?: string; tail?: number } = {};
+        for (let i = 2; i < args.length; i += 2) {
+          if (args[i] === "--worker" && options.worker === undefined) options.worker = args[i + 1];
+          else if (args[i] === "--tail" && options.tail === undefined) options.tail = Number(args[i + 1]);
+          else throw new Error("Option d'inspection inconnue ou répétée.");
+        }
+        process.stdout.write(JSON.stringify(await inspectSession(root, args[1], options), null, 2) + "\n");
+      }
+    } catch (error) { throw new AgentRunError(error instanceof Error ? error.message : "Inspection impossible."); }
+    return;
+  }
+  const access = createModelAccess(process.env);
+  if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) { process.stdout.write(`${usage}\n`); return; }
+  if (args.length === 1 && args[0] === "--models") {
+    process.stdout.write(access.list().map(model => `${model.provider}/${model.id}`).join("\n") + "\n");
+    return;
+  }
+  const prompt = args.join(" ").trim();
+  const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
+  const debug = chat && args.includes("--debug");
+  if (!chat && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
+  const selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
+  access.resolve(selector);
+  const controller = new AbortController();
+  let signalExitCode = 0;
+  let log: SessionLog | undefined;
+  let outcome: "finished" | "error" | "cancelled" = "finished";
+  const interrupt = () => { signalExitCode = 130; log?.cancel("SIGINT"); controller.abort(); };
+  const terminate = () => { signalExitCode = 143; log?.cancel("SIGTERM"); controller.abort(); };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  let session: AgentSession | undefined;
+  let unsubscribe: (() => void) | undefined;
+  const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: interrupt }) : undefined;
+  const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
+  const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
+    // runChat closes the previous conversation before /new invokes this factory.
+    await session?.close();
+    unsubscribe?.();
+    unsubscribe = undefined;
+    log?.finish(signal.aborted ? "cancelled" : "finished");
+    try {
+      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector,
+        onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
+    } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
+    const currentLog = log;
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(),
+      onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },
+      onAgent(agent, agentId) {
+        currentLog.onAgent(agent, agentId);
+        ui?.attach(agent, agentId);
+        const policy = thinkingPolicy(agent.state.model);
+        if (!chat || debug) diagnostic(`[raisonnement] agent=${agentId} model=${agent.state.model.provider}/${agent.state.model.id} requested=${policy.requestedThinkingLevel} effective=${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? ` limite=${policy.thinkingLimitation}` : ""}`);
+      } });
+    if (!chat || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+    if (chat) diagnostic(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
+    if (!chat || debug) unsubscribe = session.agent.subscribe(event => {
+      if (event.type === "message_end" && event.message.role === "assistant") {
+        const { usage } = event.message;
+        diagnostic(`[usage] model=${event.message.model} input=${usage.input} output=${usage.output} cacheRead=${usage.cacheRead}`);
+      }
+      if (event.type === "tool_execution_start") diagnostic(`[outil] ${event.toolName} id=${event.toolCallId}`);
+      if (event.type === "tool_execution_end") diagnostic(`[outil terminé] id=${event.toolCallId} erreur=${event.isError}`);
+    });
+    return session;
+  };
+  try {
+    session = await createSession(controller.signal);
+    if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
+      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession });
+    else {
+      const answer = await session.run(prompt, controller.signal);
+      if (!controller.signal.aborted) process.stdout.write(`${answer}\n`);
+    }
+  } catch (error) {
+    outcome = controller.signal.aborted ? "cancelled" : "error";
+    log?.error((error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée (diagnostic brut omis).");
+    throw error;
+  } finally {
+    try {
+      unsubscribe?.();
+      await session?.close();
+    } catch (error) {
+      outcome = "error";
+      log?.error("Échec de fermeture de la session.");
+      throw error;
+    } finally {
+      try { log?.finish(outcome === "error" ? "error" : controller.signal.aborted ? "cancelled" : outcome); }
+      finally {
+        ui?.close();
+        process.off("SIGINT", interrupt);
+        process.off("SIGTERM", terminate);
+        if (signalExitCode) process.exitCode = signalExitCode;
+      }
+    }
+  }
+}
+
+try { await main(); }
+catch (error) {
+  if (!(process.argv.includes("--chat") && [130, 143].includes(Number(process.exitCode)))) process.stderr.write(`[erreur] ${(error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée. Vérifiez la configuration et le réseau."}\n`);
+  process.exitCode ||= 1;
+}

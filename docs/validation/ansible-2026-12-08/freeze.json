@@ -1,0 +1,382 @@
+{
+  "frozenAt": "2026-12-08T14:29:05.416586+00:00",
+  "status": "frozen",
+  "files": [
+    {
+      "path": "docs/code-benchmark.md",
+      "sha256": "6545b80c3489c3306a7c4136a6297fc5d22db11183b5d2e518f0b56d402d45e8",
+      "bytes": 15373
+    },
+    {
+      "path": "docs/research/2026-12-08-kernel-environment-bash.md",
+      "sha256": "e644487ba95695fa5917b5e73e059f4b69f10a7128a084c422b4bb732478a391",
+      "bytes": 16825
+    },
+    {
+      "path": "docs/research/2026-12-08-linux-bash-cancellation.md",
+      "sha256": "00c5b9003eac5de388edf342916b135a65e064c3572b8b86b7f23f00c70b2d38",
+      "bytes": 10052
+    },
+    {
+      "path": "docs/research/2026-12-08-post-compaction-python-state.md",
+      "sha256": "c8bf8be58b82b1c955d461cbae46aeed88c7b12ee9ad212109a5bec05c3e94b3",
+      "bytes": 8232
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "78ee82ca5bd914cf7fabebf0c12244adcc992202f561c3cb63734d391b609076",
+      "bytes": 57823
+    },
+    {
+      "path": "package.json",
+      "sha256": "b49ec1c4efed99e30601023539e0ba8f4271936395bb1df491e47d49b73199b7",
+      "bytes": 1051
+    },
+    {
+      "path": "python/harness_compaction.py",
+      "sha256": "6287dfeece11a2774850eac4719bca1a7f6679550c227ed122d63bd3c7250f59",
+      "bytes": 3565
+    },
+    {
+      "path": "python/harness_python_state.py",
+      "sha256": "9fa4c8d103ac50a84b0759aae9269038985db565841d584afa802dff349721a8",
+      "bytes": 960
+    },
+    {
+      "path": "python/harness_repl.py",
+      "sha256": "16d5d1c046d991e33032ba226b86b7dbf177bdfa680c26aec8e74c252a3189f1",
+      "bytes": 818
+    },
+    {
+      "path": "python/harness_shell.py",
+      "sha256": "b8e0e39f86dd1060a234b27f6a1db3fa8aefc737b7f0bf1e86b42e20d045ce5c",
+      "bytes": 3387
+    },
+    {
+      "path": "python/harness_task.py",
+      "sha256": "0989bfab97ffc928a8160ee2d40ced550adec02fb9b7f49dc5665edc3c14cee7",
+      "bytes": 4202
+    },
+    {
+      "path": "python/harness_tui.py",
+      "sha256": "3007bfff262767b04ba26cd9ffda25e3c4df43ec7e4264c1e810ae09c70f1dbb",
+      "bytes": 2190
+    },
+    {
+      "path": "src/agent-instructions.ts",
+      "sha256": "30827c0680fc307b94d68af45c1534c1fbfe7f3a4dbd493f9b471c39869eeff6",
+      "bytes": 5132
+    },
+    {
+      "path": "src/agent-run.ts",
+      "sha256": "2643ff2cc6e28d5a68150908e023d3c84e10a038836c2b496118f0437e6e61b9",
+      "bytes": 2235
+    },
+    {
+      "path": "src/chat-cells.ts",
+      "sha256": "9c9b5204dfb3c2008da8b73c6acfc63d6eae4f3c7cf2a65acc64f80cebfcddb2",
+      "bytes": 5313
+    },
+    {
+      "path": "src/chat-commands.ts",
+      "sha256": "76ae7b0c8404071be4f882452e5f52ba345b6ce5785c6900969a4adcb19d393d",
+      "bytes": 1391
+    },
+    {
+      "path": "src/chat-panel.ts",
+      "sha256": "2a23dbf0878b2d5482923f56eda11dcd317ada4e595280ad308861391d5102cf",
+      "bytes": 3539
+    },
+    {
+      "path": "src/chat-python.ts",
+      "sha256": "8675ea7403fdc71343508a3792a137813b51d3f0c21db037835342209ad103db",
+      "bytes": 1683
+    },
+    {
+      "path": "src/chat-skills.ts",
+      "sha256": "4754da6e4a6783d8574fc4f202687deec343878fed2bbdafa65a46329bdf670c",
+      "bytes": 2430
+    },
+    {
+      "path": "src/chat-ui.ts",
+      "sha256": "dbc27533f00b1420968a15c440df90e58e73047e9b21f5939cd184c497679b14",
+      "bytes": 13084
+    },
+    {
+      "path": "src/chat.ts",
+      "sha256": "34e1e3931befd9eacdfc97ab1ea3b5e0a5a1b9bcd8bd678042a788f9aa59fd30",
+      "bytes": 9250
+    },
+    {
+      "path": "src/cli.ts",
+      "sha256": "f2d3466ddf7b00db459c115694d4dfde3bbd3d4e34c5f024544594376ae9d47c",
+      "bytes": 8479
+    },
+    {
+      "path": "src/compaction/archive.ts",
+      "sha256": "c2e8c531a15d89a5e65994dc6e9e808011482192a4cfeb36f09af9c6117a6a4a",
+      "bytes": 5037
+    },
+    {
+      "path": "src/compaction/context.ts",
+      "sha256": "6047f5c6c014ba1f1f4266509776f9e1c76f4567b6ac8b561e1ef9673aa9b9d0",
+      "bytes": 1963
+    },
+    {
+      "path": "src/compaction/service.ts",
+      "sha256": "7b540962b3898e9e3767d28b413057050a13242c37ce4d1f2fafc9cb082c5e1a",
+      "bytes": 19895
+    },
+    {
+      "path": "src/compaction/summary-input.ts",
+      "sha256": "2edd3de3de70f22c0af722636bacec4a7888672f5f439bde82258b611a217b73",
+      "bytes": 1916
+    },
+    {
+      "path": "src/kernel-environment.ts",
+      "sha256": "2e2a98a8d0b254a9216c4e234213bf45b1cffe3be4e73adf7535cbfc680e0f35",
+      "bytes": 3609
+    },
+    {
+      "path": "src/models.ts",
+      "sha256": "3f83ab7a4fce5737e556f892931148875d979461dc722a56ce60f0a91d212c02",
+      "bytes": 3466
+    },
+    {
+      "path": "src/python-runtime.ts",
+      "sha256": "2143be9e8efe5d0adac38a750a75cec01a4848a383b3346877ad89c0074dadd9",
+      "bytes": 15194
+    },
+    {
+      "path": "src/python-state.ts",
+      "sha256": "88bc8a41dec8eed764a8f24742bae7eb56023706e4a7ec6b1536600093e16fc3",
+      "bytes": 1693
+    },
+    {
+      "path": "src/repl-tool.ts",
+      "sha256": "26338d67d689560d689da168fbbc405fbb03ff1817a091f6bb9da553f787f938",
+      "bytes": 10837
+    },
+    {
+      "path": "src/session-log.ts",
+      "sha256": "dd895accca688e25481a631badb1172c4103534b95868190032b1fbba02188ac",
+      "bytes": 21147
+    },
+    {
+      "path": "src/session.ts",
+      "sha256": "474448f0cc2cfa4e5084b58d9b7dbd19b2acac583f5e20e9af83a9c1bdd7f3ff",
+      "bytes": 20875
+    },
+    {
+      "path": "src/task-result.ts",
+      "sha256": "f5b62367ae0f5849f504544b73d266048bca986db029aaeaced7aa45667ae177",
+      "bytes": 3398
+    },
+    {
+      "path": "tests/bash-output-trace.test.ts",
+      "sha256": "bbc6b597ec3cefd98b3067dbefedffe37b41be171179ca80fada3fc7f6df1d66",
+      "bytes": 7349
+    },
+    {
+      "path": "tests/kernel-environment.test.ts",
+      "sha256": "4b3ce816008cbe2c933ad747196810cfdce628a347555dfa9c3e1e4ebcbf67fe",
+      "bytes": 11797
+    },
+    {
+      "path": "tests/python-runtime-lifecycle.test.ts",
+      "sha256": "e4c3b9271e7c07e80f9c4b2d7f8a1a48fd415282e15ace2ffff93cdf7b92f141",
+      "bytes": 2270
+    },
+    {
+      "path": "tests/task-result.test.ts",
+      "sha256": "c1136218e4d25ba22b9cbf241e9c35bf765d72b80192fc11d32faf8eb49bfeb6",
+      "bytes": 14922
+    },
+    {
+      "path": "tools/bench-code/build-environment.ts",
+      "sha256": "a673695a08e4c6b78799fdbff6a6d1fa20d76a550deee69757e57007957237c5",
+      "bytes": 6941
+    },
+    {
+      "path": "tools/bench-code/campaign.ts",
+      "sha256": "c83c988efe0633c3d1de822b0607f43084295d6436e3f28a52057cf986521c85",
+      "bytes": 24607
+    },
+    {
+      "path": "tools/bench-code/cli.ts",
+      "sha256": "deeb8cf8843c568e21fdb16bef3a8bd2b85fadbf837a43a55d0909738c042226",
+      "bytes": 6872
+    },
+    {
+      "path": "tools/bench-code/docker.ts",
+      "sha256": "6f0b05284ab368df212b3f9891a548959d4b111b76d9d97534b2089795e38539",
+      "bytes": 4629
+    },
+    {
+      "path": "tools/bench-code/environment/Dockerfile",
+      "sha256": "9e2aac5167531a6cbf82db7afebad64966e5e6ee74aefbcd6e785d39aabb2f8c",
+      "bytes": 1804
+    },
+    {
+      "path": "tools/bench-code/gateway.ts",
+      "sha256": "c0560920a375f89204dd6d876f4e34454330a7cadede19ce32d9f0cee65de997",
+      "bytes": 6565
+    },
+    {
+      "path": "tools/bench-code/local-worker.ts",
+      "sha256": "8701f23d5e739e7e49aa6b2b2fa3c97eee8069396321336975ac72cc1898bedd",
+      "bytes": 5103
+    },
+    {
+      "path": "tools/bench-code/model-access.ts",
+      "sha256": "103e208bf5d8db2688b616b77a7faa6351464fbc87065b6517bf596134d95ade",
+      "bytes": 1833
+    },
+    {
+      "path": "tools/bench-code/navigation.ts",
+      "sha256": "334576b1f8ad14acfd9540d3e20ba4b243b9a3dfe3c32d436090c0883b1858ff",
+      "bytes": 4001
+    },
+    {
+      "path": "tools/bench-code/patch-grader.ts",
+      "sha256": "bf6aa8785d516b36bf6c877f04d488649d497007f814121ab9226106afb4ce82",
+      "bytes": 8522
+    },
+    {
+      "path": "tools/bench-code/preflight.ts",
+      "sha256": "04e77df301135e439c23bea87f6fd5d32975350d3db12c13df456278867cbc4d",
+      "bytes": 12364
+    },
+    {
+      "path": "tools/bench-code/profile.ts",
+      "sha256": "2bd0597e5c99d0bc0e3ad74af1e22bc013a36476290090688f12ecb49a8a9f80",
+      "bytes": 985
+    },
+    {
+      "path": "tools/bench-code/provenance.ts",
+      "sha256": "880152cb40d159b9e61e6fe0d37acab6f32b39b850b5c73d03c263e4d885b0a9",
+      "bytes": 1362
+    },
+    {
+      "path": "tools/bench-code/score.ts",
+      "sha256": "0dac10d4c40860365b64c245304719d052fdfe7d63b3ba2a9ddf3fe930b22058",
+      "bytes": 4808
+    },
+    {
+      "path": "tools/bench-code/specs.ts",
+      "sha256": "37a8cf7f70f3c48cf5ff60d36cd647d3be7d52db73f264f4fd44ca8a4ee1889e",
+      "bytes": 2721
+    },
+    {
+      "path": "tools/bench-code/syntax-grade.py",
+      "sha256": "076931258cfc92bf300f7eacf58846dddae8d54ac2d53ebe2a8c98e98a80d66a",
+      "bytes": 899
+    },
+    {
+      "path": "tools/bench/adapters.ts",
+      "sha256": "ab512f27961601f4dd69e9a91b58d09b8bd9628780e661f75df6c392d675b91c",
+      "bytes": 4839
+    },
+    {
+      "path": "tools/bench/inputs.ts",
+      "sha256": "4abc785b809ac65c698f74df239524673953511ac5afccb1d3537d4cb13a9f24",
+      "bytes": 2150
+    },
+    {
+      "path": "tools/bench/local-trace.ts",
+      "sha256": "3beb621c7b040aa52ae83722ae9d18c155842050b3d657951f8c38f24ce93d93",
+      "bytes": 8510
+    },
+    {
+      "path": "tools/bench/parsers.ts",
+      "sha256": "aaf18ef60b4e16cfb4493e2482b5893bdbb27ba72e2557205ccc0b77fa17c0b7",
+      "bytes": 11177
+    },
+    {
+      "path": "tools/bench/process.ts",
+      "sha256": "a5f9af711a61f5879c8fc648683cf6b63b9a04516f1247cabcee8e1a3180aa58",
+      "bytes": 3970
+    },
+    {
+      "path": "tools/bench/report.ts",
+      "sha256": "12f897655053049ab95782d41b78f864bfde7394d80aa4d4e561aa978343fd9c",
+      "bytes": 6208
+    },
+    {
+      "path": "tools/bench/runner.ts",
+      "sha256": "cb17524dfa7a572b06f7ddd43eb7f7a20afebd6a152cf161bdbd0f11dfb905c2",
+      "bytes": 11199
+    },
+    {
+      "path": "tools/bench/types.ts",
+      "sha256": "ae25134dc9c945e1418bd5ac46f32055414829dc9865b762645113f68e6bfd47",
+      "bytes": 2783
+    },
+    {
+      "path": "vendor/prime-agent-runtime/LICENSE",
+      "sha256": "e0d1bf8d137e6d56e98ee968402b0b7f324c5c85ea505e4fd7b6b78615bc4e7a",
+      "bytes": 1234
+    },
+    {
+      "path": "vendor/prime-agent-runtime/PROVENANCE.md",
+      "sha256": "b34013f80d0a1b1110ec2d5053170a9ecac3631382260e2b1ab81bdbe815ce3d",
+      "bytes": 2851
+    },
+    {
+      "path": "vendor/prime-agent-runtime/UPSTREAM-SHA256.json",
+      "sha256": "59d418ae4775114ea745e6787ace5d1e615e896fb8ec06aa04be2210cfbb3d12",
+      "bytes": 915
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/__init__.py",
+      "sha256": "16795e8b10b0007fac9817560963fcec35f21bc1108712ee0ec166aee90adade",
+      "bytes": 44788
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/_winjob.py",
+      "sha256": "6709c169256e44b1c485e3285c4a4c1ae9ec779e899275ab192d191b82f5ede9",
+      "bytes": 17244
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/bash.py",
+      "sha256": "cc2f9a79a0c68699b5a0461fd7f2026bc73273991de13c1d335050d3a10443b0",
+      "bytes": 89460
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/factory.py",
+      "sha256": "01ae9ac07de0293357d3b266b048cb53ec7988f89d89ef8f84e06fe0aa95ef5c",
+      "bytes": 353680
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/file_guard.py",
+      "sha256": "cf7544405f8e3314cfd92301138fbd200ef7f4ba525a52dd7d5b81a01c907e02",
+      "bytes": 6687
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/harness.py",
+      "sha256": "684e24e1f871e38ddbc814c85d3a711907c493cc5f7083ab498fffb447f7f6fd",
+      "bytes": 57276
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py",
+      "sha256": "9c6c6c0b318431798c80bc83055c6cca4f83e325ff7ee56dc256ee731c3d59d6",
+      "bytes": 567
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/repl.md",
+      "sha256": "524f8bf2d52f4d3682707eabc3dac61ea9122162ede9981504abac08c4cc0187",
+      "bytes": 11522
+    },
+    {
+      "path": "vendor/prime-agent-runtime/src/rlm/repl.py",
+      "sha256": "440c601f06e52b5bc7446adbb68328a4abbd1e9cbc6bdcf238e33f16daecf2eb",
+      "bytes": 88139
+    }
+  ],
+  "changed": [
+    "src/agent-instructions.ts",
+    "tests/task-result.test.ts"
+  ],
+  "reviewStandards": "no finding",
+  "reviewSpec": "no finding"
+}

@@ -1,0 +1,50 @@
+{
+  "baselineTargeted": {
+    "passed": 18,
+    "failed": 0
+  },
+  "targeted": {
+    "passed": 18,
+    "failed": 0
+  },
+  "full": {
+    "passed": 188,
+    "skipped": 3,
+    "failed": 0
+  },
+  "typecheck": "pass",
+  "build": "pass",
+  "runtimeProvenance": "10 upstream files identical",
+  "standardsReview": {
+    "finding": null,
+    "method": "snapshot comparison, repository untracked"
+  },
+  "specReview": {
+    "finding": null,
+    "taskInstructionsChangeRequired": false
+  },
+  "before-testsLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/before-tests.log",
+    "sha256": "63d7aeefe93c2a8054feec05afac6dee1cfd07f2bc00d6c7dc2b74815cdb6c7a"
+  },
+  "targeted-testsLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/targeted-tests.log",
+    "sha256": "3d453f37205b56ac75b53de96bc3b9490784900bb1d7ebcc08a6c4f255326d42"
+  },
+  "full-testsLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/full-tests.log",
+    "sha256": "e62340dcef4e24d6785c99f359104c4a6bff431a8b15a28657eabb716ae577fa"
+  },
+  "typecheckLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/typecheck.log",
+    "sha256": "bdc44967063422dd76580a4c86f152326335c6a8d50d8465c8d97942317fefd3"
+  },
+  "buildLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/build.log",
+    "sha256": "7cdc2dd62874d6810ac7f1e1a16997176305e600538d12e8dcc88aa8b5d5d2b5"
+  },
+  "provenanceLog": {
+    "path": ".harness-state/codebench-delegation-prompt-2026-12-08/provenance.log",
+    "sha256": "fd2507a52fdcb4bda22afcaf42765d116fee92e2f7fd20dbc1c75d946c8ac23f"
+  }
+}

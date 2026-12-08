@@ -1,0 +1,791 @@
+{
+  "schemaVersion": 1,
+  "baseline": "Validation déléguée Ansible, 2026-12-08",
+  "frozenSourceCount": 74,
+  "files": {
+    "src/chat-commands.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "76ae7b0c8404071be4f882452e5f52ba345b6ce5785c6900969a4adcb19d393d"
+    },
+    "src/task-result.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "f5b62367ae0f5849f504544b73d266048bca986db029aaeaced7aa45667ae177"
+    },
+    "src/agent-instructions.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "30827c0680fc307b94d68af45c1534c1fbfe7f3a4dbd493f9b471c39869eeff6"
+    },
+    "src/chat-python.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "8675ea7403fdc71343508a3792a137813b51d3f0c21db037835342209ad103db"
+    },
+    "src/cli.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "f2d3466ddf7b00db459c115694d4dfde3bbd3d4e34c5f024544594376ae9d47c"
+    },
+    "src/python-runtime.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2143be9e8efe5d0adac38a750a75cec01a4848a383b3346877ad89c0074dadd9"
+    },
+    "src/chat.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "34e1e3931befd9eacdfc97ab1ea3b5e0a5a1b9bcd8bd678042a788f9aa59fd30"
+    },
+    "src/agent-run.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2643ff2cc6e28d5a68150908e023d3c84e10a038836c2b496118f0437e6e61b9"
+    },
+    "src/kernel-environment.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2e2a98a8d0b254a9216c4e234213bf45b1cffe3be4e73adf7535cbfc680e0f35"
+    },
+    "src/session-log.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "dd895accca688e25481a631badb1172c4103534b95868190032b1fbba02188ac"
+    },
+    "src/session.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "474448f0cc2cfa4e5084b58d9b7dbd19b2acac583f5e20e9af83a9c1bdd7f3ff"
+    },
+    "src/chat-skills.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "4754da6e4a6783d8574fc4f202687deec343878fed2bbdafa65a46329bdf670c"
+    },
+    "src/python-state.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "88bc8a41dec8eed764a8f24742bae7eb56023706e4a7ec6b1536600093e16fc3"
+    },
+    "src/models.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "3f83ab7a4fce5737e556f892931148875d979461dc722a56ce60f0a91d212c02"
+    },
+    "src/chat-ui.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "dbc27533f00b1420968a15c440df90e58e73047e9b21f5939cd184c497679b14"
+    },
+    "src/chat-panel.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2a23dbf0878b2d5482923f56eda11dcd317ada4e595280ad308861391d5102cf"
+    },
+    "src/chat-cells.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "9c9b5204dfb3c2008da8b73c6acfc63d6eae4f3c7cf2a65acc64f80cebfcddb2"
+    },
+    "src/repl-tool.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "26338d67d689560d689da168fbbc405fbb03ff1817a091f6bb9da553f787f938"
+    },
+    "src/compaction/summary-input.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2edd3de3de70f22c0af722636bacec4a7888672f5f439bde82258b611a217b73"
+    },
+    "src/compaction/archive.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "c2e8c531a15d89a5e65994dc6e9e808011482192a4cfeb36f09af9c6117a6a4a"
+    },
+    "src/compaction/context.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "6047f5c6c014ba1f1f4266509776f9e1c76f4567b6ac8b561e1ef9673aa9b9d0"
+    },
+    "src/compaction/service.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "7b540962b3898e9e3767d28b413057050a13242c37ce4d1f2fafc9cb082c5e1a"
+    },
+    "python/harness_shell.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "b8e0e39f86dd1060a234b27f6a1db3fa8aefc737b7f0bf1e86b42e20d045ce5c"
+    },
+    "python/harness_task.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "0989bfab97ffc928a8160ee2d40ced550adec02fb9b7f49dc5665edc3c14cee7"
+    },
+    "python/harness_repl.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "16d5d1c046d991e33032ba226b86b7dbf177bdfa680c26aec8e74c252a3189f1"
+    },
+    "python/harness_python_state.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "9fa4c8d103ac50a84b0759aae9269038985db565841d584afa802dff349721a8"
+    },
+    "python/harness_compaction.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "6287dfeece11a2774850eac4719bca1a7f6679550c227ed122d63bd3c7250f59"
+    },
+    "python/harness_tui.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "3007bfff262767b04ba26cd9ffda25e3c4df43ec7e4264c1e810ae09c70f1dbb"
+    },
+    "scripts/verify-runtime-source.ts": {
+      "source": "measurement support copy",
+      "sha256": "1908a6b21f00d7be46a86ef64396f23a61369e5044dec5b807c1adea01f176b2"
+    },
+    "scripts/setup-python.ts": {
+      "source": "measurement support copy",
+      "sha256": "aa877548d17805052ad4c00531ac921780518bfede071b336b0e97cbd133d6cb"
+    },
+    "tests/chat-python.test.ts": {
+      "source": ".harness-state/tui-workspace-2026-12-08/before/tests/chat-python.test.ts",
+      "sha256": "eaa9f06ebc134dc4048ede8dfe78bd0ef22bcb0b462ebc364d11e7c5553761a3"
+    },
+    "tests/session-log.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "051a45784255c0c4a52210795024fffc3874cac1408857180193fbd439fe77e5"
+    },
+    "tests/local-trace.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "ab7d8adc5617e24e41f2dca2e4597f28d65ee54545cacf3b2d394c66edb13e1e"
+    },
+    "tests/archive.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "ccafb347c953b9fd0c9e251388f3c3d41c83135fafc314cc3d54265b21a054d4"
+    },
+    "tests/python-runtime.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "1842f8b5a88638b2085c751a1db78aa6906ac009b27c8ed421c49bb427a7dbad"
+    },
+    "tests/bench-code-profile.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "50d5a1dd8557d5c6ba024fa965958622c4420261414241f60ca75299635300a1"
+    },
+    "tests/bench-code.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "1708823ce16d4a29318b84afad96c077407fcc19478fb0febf176e2b2f3ea495"
+    },
+    "tests/models.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "a1f152907476d8ea175e78055a6325d0e92bf0ab0ea663e34d87275ce859215f"
+    },
+    "tests/agent-run.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "2ec58f087f02fc40342bb6e84d403e799e91b7eb6d8335e41c5bc9d847385b7b"
+    },
+    "tests/bench-generation.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "26b63274e3fb484232ac01a3c8b65f972c7926b4f9425bc7b7608f355bc2dda1"
+    },
+    "tests/compaction-state.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "8e012e1a8d59b13704b9022f304ce6930b7743e48fc28e6bf7df1c82ae0084d9"
+    },
+    "tests/compaction.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "c218cfa0d1a996029c5190f040c90c9d1668b761ea1be39a6ea28671c5a32bb3"
+    },
+    "tests/python-state.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "6fdd20d103bcd8db0f03ff79a23b231edd25829eea1b728874e3d37e915c2ce7"
+    },
+    "tests/kernel-environment.test.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "4b3ce816008cbe2c933ad747196810cfdce628a347555dfa9c3e1e4ebcbf67fe"
+    },
+    "tests/chat-cells.test.ts": {
+      "source": ".harness-state/tui-workspace-2026-12-08/before/tests/chat-cells.test.ts",
+      "sha256": "8d6da2c12c636fa9fec0ee8f87d29428cf340abd2c27bedb8584d5fe7fa62c2d"
+    },
+    "tests/bench-code-selection.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "9537d5f69a7e5bd0268c99d856ddbc36a23c6a3b33ef1d9d8d0d8781e22b2a19"
+    },
+    "tests/bench-code-gateway.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "0265dc23eaa9f1c92e69375c5b6b518b879bc98c5e9a2da4b5f261728bbddc7b"
+    },
+    "tests/python-runtime-lifecycle.test.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "e4c3b9271e7c07e80f9c4b2d7f8a1a48fd415282e15ace2ffff93cdf7b92f141"
+    },
+    "tests/chat-skills.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "38c0d6bcf1d3fd005e1525720a786c19041345e87d4801a94b241b8e622f4922"
+    },
+    "tests/compaction-session.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "395f4b8eae41a11db59fb53879a6567d34223565827f90c06b646c8f0aebf98f"
+    },
+    "tests/chat.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "733dc240469ab030284b5f640f48006d5684a44d7402dc28db483e8dad15ede1"
+    },
+    "tests/thinking-policy.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "03ebb3a042f3adb0b4757a72cbd4e93550feb763591eeb942b910eae79b97531"
+    },
+    "tests/bench-isolation.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "0a690e4bade1681bfec5cf0858f9b851eb4714213d5f91573cdd23f37bb6af79"
+    },
+    "tests/compaction-python.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "092e9e2cbca0ba05ea9122fdc076c1af995ca091d7920b08faa0328fe47d6fc1"
+    },
+    "tests/chat-ui.test.ts": {
+      "source": ".harness-state/tui-workspace-2026-12-08/before/tests/chat-ui.test.ts",
+      "sha256": "f9df47f770c9d6f18cf5a8b5043845ba6b56afe8c7977a6f18c397009e2b176b"
+    },
+    "tests/bench-code-transport.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "c92ea15bd961b23e097667795a4667ae8a0dbff2115cfb1796482e037d81aef9"
+    },
+    "tests/bench.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "d6ba1f84c828b4266d31994c4ff354efbb8d442dc1b17e301f53100a7cc35fe5"
+    },
+    "tests/session.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "1b842b19099b5f6e44453290be8ffe5b0182303be406803e193e87b9faa9fc42"
+    },
+    "tests/bench-evaluation.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "c6ef53488f588f59655456e77353eb21af1782797bc477ca2270392fb3c1a4ee"
+    },
+    "tests/bench-code-score.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "2f645a49fbd7e2508acabba0720b510378e81440b05fcf676bd6b095024237b3"
+    },
+    "tests/bench-code-docker.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "5b4b50476a73abc557f0dfbcfaddffe6c83a320a07b86f16531016de68be0bca"
+    },
+    "tests/cli.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "8a345008e2cb96cc37a426e3457fad656254c93ba14f085ce70e73d0e6a811a5"
+    },
+    "tests/bash-output-trace.test.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "bbc6b597ec3cefd98b3067dbefedffe37b41be171179ca80fada3fc7f6df1d66"
+    },
+    "tests/repl-agent.test.ts": {
+      "source": "measurement support copy",
+      "sha256": "9f6c1a5572230c76ee46790cc1b6a1b2541540aafdffb8bbe987d7805d7b5238"
+    },
+    "tests/task-result.test.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "c1136218e4d25ba22b9cbf241e9c35bf765d72b80192fc11d32faf8eb49bfeb6"
+    },
+    "tools/bench/adapters.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "ab512f27961601f4dd69e9a91b58d09b8bd9628780e661f75df6c392d675b91c"
+    },
+    "tools/bench/local-trace.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "3beb621c7b040aa52ae83722ae9d18c155842050b3d657951f8c38f24ce93d93"
+    },
+    "tools/bench/report.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "12f897655053049ab95782d41b78f864bfde7394d80aa4d4e561aa978343fd9c"
+    },
+    "tools/bench/evaluate-cli.ts": {
+      "source": "measurement support copy",
+      "sha256": "536ee03a8f2f84033139dc1111bb73397c6a97efcffb7716f7bbf57ce049b7fe"
+    },
+    "tools/bench/process.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "a5f9af711a61f5879c8fc648683cf6b63b9a04516f1247cabcee8e1a3180aa58"
+    },
+    "tools/bench/local-worker.ts": {
+      "source": "measurement support copy",
+      "sha256": "8f8a30b2a88f811b39777ca326c834650e0fd72676659f234f779bb20c7e56e1"
+    },
+    "tools/bench/cli.ts": {
+      "source": "measurement support copy",
+      "sha256": "ed9f84ab6d50fee863ab2bc6e5cbc6091a4cf157f09e12df86000a00d381c963"
+    },
+    "tools/bench/inputs.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "4abc785b809ac65c698f74df239524673953511ac5afccb1d3537d4cb13a9f24"
+    },
+    "tools/bench/longbench-import.ts": {
+      "source": "measurement support copy",
+      "sha256": "012542a52aee56c7ad945f240806c0ee581000e7cdd690a9344d3468c6c2c7bf"
+    },
+    "tools/bench/types.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "ae25134dc9c945e1418bd5ac46f32055414829dc9865b762645113f68e6bfd47"
+    },
+    "tools/bench/parsers.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "aaf18ef60b4e16cfb4493e2482b5893bdbb27ba72e2557205ccc0b77fa17c0b7"
+    },
+    "tools/bench/evaluation.ts": {
+      "source": "measurement support copy",
+      "sha256": "4e0c1151d337e423e9f78e22add3fad6722022fc744954b855204b9082620a0e"
+    },
+    "tools/bench/suite.ts": {
+      "source": "measurement support copy",
+      "sha256": "b8dee3b84a2a68178e271475fe095d4bc0bb8c374458e1ddb1cafca97112dd56"
+    },
+    "tools/bench/runner.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "cb17524dfa7a572b06f7ddd43eb7f7a20afebd6a152cf161bdbd0f11dfb905c2"
+    },
+    "tools/compaction-check/cli.ts": {
+      "source": "measurement support copy",
+      "sha256": "00540d3424eac9acae8be719613e77782798deaf07ce0a7beeee219c88354e6c"
+    },
+    "tools/bench-code/preflight.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "04e77df301135e439c23bea87f6fd5d32975350d3db12c13df456278867cbc4d"
+    },
+    "tools/bench-code/score.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "0dac10d4c40860365b64c245304719d052fdfe7d63b3ba2a9ddf3fe930b22058"
+    },
+    "tools/bench-code/provenance.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "880152cb40d159b9e61e6fe0d37acab6f32b39b850b5c73d03c263e4d885b0a9"
+    },
+    "tools/bench-code/navigation.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "334576b1f8ad14acfd9540d3e20ba4b243b9a3dfe3c32d436090c0883b1858ff"
+    },
+    "tools/bench-code/syntax-grade.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "076931258cfc92bf300f7eacf58846dddae8d54ac2d53ebe2a8c98e98a80d66a"
+    },
+    "tools/bench-code/local-worker.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "8701f23d5e739e7e49aa6b2b2fa3c97eee8069396321336975ac72cc1898bedd"
+    },
+    "tools/bench-code/build-environment.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "a673695a08e4c6b78799fdbff6a6d1fa20d76a550deee69757e57007957237c5"
+    },
+    "tools/bench-code/cli.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "deeb8cf8843c568e21fdb16bef3a8bd2b85fadbf837a43a55d0909738c042226"
+    },
+    "tools/bench-code/campaign.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "c83c988efe0633c3d1de822b0607f43084295d6436e3f28a52057cf986521c85"
+    },
+    "tools/bench-code/docker.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "6f0b05284ab368df212b3f9891a548959d4b111b76d9d97534b2089795e38539"
+    },
+    "tools/bench-code/model-access.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "103e208bf5d8db2688b616b77a7faa6351464fbc87065b6517bf596134d95ade"
+    },
+    "tools/bench-code/profile.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "2bd0597e5c99d0bc0e3ad74af1e22bc013a36476290090688f12ecb49a8a9f80"
+    },
+    "tools/bench-code/import-cases.py": {
+      "source": "measurement support copy",
+      "sha256": "0f1a06e37bbea1137052e052840f9f4f82bd0e3b2f264f4a099435242c05cce4"
+    },
+    "tools/bench-code/analyze-local.py": {
+      "source": "measurement support copy",
+      "sha256": "b9ebe64cbb51eb415e1f350fbd0c30b9f400d50dd22dbec5f2b1fdea84934c8e"
+    },
+    "tools/bench-code/patch-grader.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "bf6aa8785d516b36bf6c877f04d488649d497007f814121ab9226106afb4ce82"
+    },
+    "tools/bench-code/gateway.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "c0560920a375f89204dd6d876f4e34454330a7cadede19ce32d9f0cee65de997"
+    },
+    "tools/bench-code/specs.ts": {
+      "source": "delivered Ansible freeze",
+      "sha256": "37a8cf7f70f3c48cf5ff60d36cd647d3be7d52db73f264f4fd44ca8a4ee1889e"
+    },
+    "tools/bench-code/environment/Dockerfile": {
+      "source": "delivered Ansible freeze",
+      "sha256": "9e2aac5167531a6cbf82db7afebad64966e5e6ee74aefbcd6e785d39aabb2f8c"
+    },
+    "tools/bench-code/upstream/NOTICE.md": {
+      "source": "measurement support copy",
+      "sha256": "b5099fbed2bfdb395a6806248ec5d0c12e4c7edf3f9cc4a888591760e1bd4a56"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/LICENSE": {
+      "source": "measurement support copy",
+      "sha256": "03a44b2f703779d3f34c18e056da5b893537ca61588e6b15b615a4a612e77fb9"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/instruction.md": {
+      "source": "measurement support copy",
+      "sha256": "0574bd29eb64d79bb66a69a45cb7067e9a3e57b39400f9e7e02623913a1502b8"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/manifest.json": {
+      "source": "measurement support copy",
+      "sha256": "1128d002c63575ad47b1ac988ca3e036baa2f9dc6fae574daf23daa4ca68e5e2"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/task.toml": {
+      "source": "measurement support copy",
+      "sha256": "982947294b1d723dcad38400336709106e6d6738ad50f3d2c3770c054bd8f3f5"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/config.json": {
+      "source": "measurement support copy",
+      "sha256": "59679673433866339642d4e001d21363c24c1c26a49b4e55b35b857e30a82083"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/parser.py": {
+      "source": "measurement support copy",
+      "sha256": "0f4ab63305c466c87689bd5d1581f6601666a4175269db58830014464111f761"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/run_script.sh": {
+      "source": "measurement support copy",
+      "sha256": "285a6163b889a7867388525f28f4a8c445f2a9a8adaf7cb7addb8cb7909d3453"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/test.sh": {
+      "source": "measurement support copy",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/tests/test_patch.patch": {
+      "source": "measurement support copy",
+      "sha256": "7de812e77770f2cf22ffe8441294ec99330dc36a20ac01517d606b5c1caaa99f"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/solution/gold_patch.diff": {
+      "source": "measurement support copy",
+      "sha256": "59a87bfccdfec081873ba2381668e1af6f336a19d3dc64ae10b9ef976c9856a0"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/solution/solve.sh": {
+      "source": "measurement support copy",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97"
+    },
+    "tools/bench-code/upstream/swe-pro-v2/instance_ansible__ansible-0ea40e09d1b35bcb69ff4d9cecf3d0defa4b36e8-v30a923fb5c164d6cd18280c02422f75e611e8fb2/environment/Dockerfile": {
+      "source": "measurement support copy",
+      "sha256": "f183e215094b9c7f55a72c61f7bc2bc4b212c88ff4e5e8843df962f598db5a5b"
+    },
+    "tools/bench-code/cases/repoqa-black/gold.json": {
+      "source": "measurement support copy",
+      "sha256": "b65643af8a8fea4e28d1766f210528b3440c0b3120bf49391838dec46fd41489"
+    },
+    "tools/bench-code/cases/repoqa-black/prompt.txt": {
+      "source": "measurement support copy",
+      "sha256": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32"
+    },
+    "tools/bench-code/cases/repoqa-black/BLACK-LICENSE": {
+      "source": "measurement support copy",
+      "sha256": "9c0428f0c3b4779850cf5bd96e11aaa8afc72d4a86d4a36223d7aba2e58d6e00"
+    },
+    "tools/bench-code/cases/repoqa-black/manifest.json": {
+      "source": "measurement support copy",
+      "sha256": "fd4d47e119ed919e22ff447195fe80918f69f9558c0b54ebaed2ca48b00158a1"
+    },
+    "tools/bench-code/cases/repoqa-black/DATASET-LICENSE": {
+      "source": "measurement support copy",
+      "sha256": "fcc1f77fe5443b21bfc4dfcc3d66f7654f599b91582df771850e5e876986a103"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/blackd/__init__.py": {
+      "source": "measurement support copy",
+      "sha256": "5eaa9eb22f22080b4bbd9490f830da8408bac5903152d85ec6f14a0bef3316f8"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/blackd/middlewares.py": {
+      "source": "measurement support copy",
+      "sha256": "412edcb3ce8e8ee6aa87ae1d1a77a29a127e7f7d2b0c8eb8e9cdbbb6ce03c21d"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/blackd/__main__.py": {
+      "source": "measurement support copy",
+      "sha256": "2f8c407038752b9cdbe92b09075d3601ec16d86d773fdfb0d91884c2e163f160"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/files.py": {
+      "source": "measurement support copy",
+      "sha256": "c59cd77e60dfda07966678e8396f8ac98e81662794c3d8cb626f3aa737585b46"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/parsing.py": {
+      "source": "measurement support copy",
+      "sha256": "39c98a9078fc2036332b831c28ed648bdc26c8dc7f877fcc80e0ac54dd50d6c8"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/handle_ipynb_magics.py": {
+      "source": "measurement support copy",
+      "sha256": "78050b0900a64116e096e491bb98c540db482cca579e365636839540b89a109f"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/rusty.py": {
+      "source": "measurement support copy",
+      "sha256": "e0b2a8dca4d459867670de902a6c306556ec08db767e9bb9973b9ed95faec480"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/concurrency.py": {
+      "source": "measurement support copy",
+      "sha256": "a321514a0e708ac4e2d9d34b2a283a0a6ed1dae1d657091f2db23aa42651342a"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/cache.py": {
+      "source": "measurement support copy",
+      "sha256": "e705c1da7a11cd321fa78166fd716ed86c97de4c5c1c3cf056dc0abf8518d813"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/__init__.py": {
+      "source": "measurement support copy",
+      "sha256": "4e9ed59ea80221aa39785b0a2e85e6030d78ce8bdcc6d80a80d5464129653486"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/brackets.py": {
+      "source": "measurement support copy",
+      "sha256": "bd20d4d74577702cc0a983be5c4f69ced454c78f4095a7cb442102029cc6cecc"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/lines.py": {
+      "source": "measurement support copy",
+      "sha256": "e8677f323c0f84c8df45caa332905f7998caf449d453036050b2f4987b254d5e"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/mode.py": {
+      "source": "measurement support copy",
+      "sha256": "246fa701104be7e05d10129f089d14909a267a7283b45ab1b7580c9ef81d0e84"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/_width_table.py": {
+      "source": "measurement support copy",
+      "sha256": "da54a7138b3f9d55d77c88fd84fdaa5804aa5fc234d375b104ce713e77a50eb4"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/ranges.py": {
+      "source": "measurement support copy",
+      "sha256": "c1d107da23cfbaffd61d105864908b6e76074e96bd999842609f77749515b9f6"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/debug.py": {
+      "source": "measurement support copy",
+      "sha256": "1e6a499dae4a8702e981092a106476157e86466276b45878265e97d9a311dda9"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/trans.py": {
+      "source": "measurement support copy",
+      "sha256": "b284d09bc46948a47d9cd78fb0ae5ae22a1c4da1340f0722c3bd2244aab3f1af"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/nodes.py": {
+      "source": "measurement support copy",
+      "sha256": "361ef5dac0edccb664284b8057c08e05c0d39354ad82747351bc16a2aa35d675"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/linegen.py": {
+      "source": "measurement support copy",
+      "sha256": "9f389a9f991f2b67e2d54afd96cec3c9c39c8c694cd487606deb2ff2c3290b83"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/__main__.py": {
+      "source": "measurement support copy",
+      "sha256": "9a881e038a3dcede30fae7cabda42348486d4a042470c54b2bd0a1bdd079c07f"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/report.py": {
+      "source": "measurement support copy",
+      "sha256": "8a090d8bc891e45a926b5b1775d4be1e7a2a5bb0aaecfbde0a61427ddfa937ac"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/strings.py": {
+      "source": "measurement support copy",
+      "sha256": "67534b3d5c328cb1841deece93c77db0f784fe33221db3b22bb450fd8e5d7f4d"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/const.py": {
+      "source": "measurement support copy",
+      "sha256": "53b7039e15a58e6ae278eb4f05474ed95733ebd27f55707af81afde30b8256ea"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/output.py": {
+      "source": "measurement support copy",
+      "sha256": "86193aef8ea564131b1ae27554b82397f26b9fb62f6f6e190456827e93bf8a33"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/numerics.py": {
+      "source": "measurement support copy",
+      "sha256": "c511a74d274c55b4da03d20679c85cf0933e708b89182737dbab3bd61917248c"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/comments.py": {
+      "source": "measurement support copy",
+      "sha256": "f42046921676b3e4f503e6340a71e84687102b54754f8465965091c72c69ffe5"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/schema.py": {
+      "source": "measurement support copy",
+      "sha256": "3e2490e474aba8599dbaa0bfdbff93ffee4643c16bf880d81ba91bca20bf3b26"
+    },
+    "tools/bench-code/cases/repoqa-black/corpus/src/black/resources/__init__.py": {
+      "source": "measurement support copy",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "tools/bench/prompts/readme.txt": {
+      "source": "measurement support copy",
+      "sha256": "c75714d0dfb0f2d097d37679838f916a4cc454506d433ba4e2156f60a1911a9a"
+    },
+    "tools/bench/upstream/DATASET-Apache-2.0-LICENSE": {
+      "source": "measurement support copy",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "tools/bench/upstream/LongBench-MIT-LICENSE": {
+      "source": "measurement support copy",
+      "sha256": "bf7f05f274d65931bdf14f060b6855f1c359b8424eb74fd3091d25de89d700c3"
+    },
+    "tools/bench/upstream/NOTICE.md": {
+      "source": "measurement support copy",
+      "sha256": "b98884a8e17272ba9277e0c5908262e667b727624387caef619f21cfd5683d5d"
+    },
+    "tools/bench/cases/longbench-v2/gold.json": {
+      "source": "measurement support copy",
+      "sha256": "37a3bb50b58010671a830a84354491487d7cc1ecac5aaff6fe3c6d606d25f36a"
+    },
+    "tools/bench/cases/longbench-v2/manifest.json": {
+      "source": "measurement support copy",
+      "sha256": "12e6f192c68a458f331b973f9edb871dc32981f042dd75309b27b7dc49b5d60a"
+    },
+    "tools/bench/cases/longbench-v2/66ebca1e5a08c7b9b35df5e8/document.txt": {
+      "source": "measurement support copy",
+      "sha256": "c0429e20126d1e29971dd5cde228417ade33a40329e454067c5fc861942b062c"
+    },
+    "tools/bench/cases/longbench-v2/66ebca1e5a08c7b9b35df5e8/prompt.txt": {
+      "source": "measurement support copy",
+      "sha256": "0c04c090cdcf890bd5e658d997d9c50f74c052072fa8a6dbbfe6c6efa8469f9b"
+    },
+    "tools/bench/cases/longbench-v2/66ebd22e5a08c7b9b35e0126/document.txt": {
+      "source": "measurement support copy",
+      "sha256": "e3f4cee27f3ab067719229c63ffbbfe4c4dcc8d13c1e45f892894edc629fec88"
+    },
+    "tools/bench/cases/longbench-v2/66ebd22e5a08c7b9b35e0126/prompt.txt": {
+      "source": "measurement support copy",
+      "sha256": "f080eaa25daef2c2845e8f8d7cb83ee04e07b9182d56d7cda9e5bf5a61460264"
+    },
+    "tools/bench/cases/longbench-v2/66eae4de5a08c7b9b35dd12d/document.txt": {
+      "source": "measurement support copy",
+      "sha256": "1288e26ded76df9e1bf3b58e438e51b8aa8fff93948e6f594b8cce72a51b0e30"
+    },
+    "tools/bench/cases/longbench-v2/66eae4de5a08c7b9b35dd12d/prompt.txt": {
+      "source": "measurement support copy",
+      "sha256": "06cf8d0dc6524b6c742aa3b26a7c7d87319a0df96a053b5f3239bd72fd5ee70c"
+    },
+    "vendor/prime-agent-runtime/LICENSE": {
+      "source": "delivered Ansible freeze",
+      "sha256": "e0d1bf8d137e6d56e98ee968402b0b7f324c5c85ea505e4fd7b6b78615bc4e7a"
+    },
+    "vendor/prime-agent-runtime/PROVENANCE.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "b34013f80d0a1b1110ec2d5053170a9ecac3631382260e2b1ab81bdbe815ce3d"
+    },
+    "vendor/prime-agent-runtime/UPSTREAM-SHA256.json": {
+      "source": "delivered Ansible freeze",
+      "sha256": "59d418ae4775114ea745e6787ace5d1e615e896fb8ec06aa04be2210cfbb3d12"
+    },
+    "vendor/prime-agent-runtime/src/rlm/harness.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "684e24e1f871e38ddbc814c85d3a711907c493cc5f7083ab498fffb447f7f6fd"
+    },
+    "vendor/prime-agent-runtime/src/rlm/repl.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "440c601f06e52b5bc7446adbb68328a4abbd1e9cbc6bdcf238e33f16daecf2eb"
+    },
+    "vendor/prime-agent-runtime/src/rlm/bash.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "cc2f9a79a0c68699b5a0461fd7f2026bc73273991de13c1d335050d3a10443b0"
+    },
+    "vendor/prime-agent-runtime/src/rlm/__init__.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "16795e8b10b0007fac9817560963fcec35f21bc1108712ee0ec166aee90adade"
+    },
+    "vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "9c6c6c0b318431798c80bc83055c6cca4f83e325ff7ee56dc256ee731c3d59d6"
+    },
+    "vendor/prime-agent-runtime/src/rlm/factory.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "01ae9ac07de0293357d3b266b048cb53ec7988f89d89ef8f84e06fe0aa95ef5c"
+    },
+    "vendor/prime-agent-runtime/src/rlm/file_guard.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "cf7544405f8e3314cfd92301138fbd200ef7f4ba525a52dd7d5b81a01c907e02"
+    },
+    "vendor/prime-agent-runtime/src/rlm/_winjob.py": {
+      "source": "delivered Ansible freeze",
+      "sha256": "6709c169256e44b1c485e3285c4a4c1ae9ec779e899275ab192d191b82f5ede9"
+    },
+    "vendor/prime-agent-runtime/src/rlm/repl.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "524f8bf2d52f4d3682707eabc3dac61ea9122162ede9981504abac08c4cc0187"
+    },
+    "package.json": {
+      "source": "delivered Ansible freeze",
+      "sha256": "b49ec1c4efed99e30601023539e0ba8f4271936395bb1df491e47d49b73199b7"
+    },
+    "package-lock.json": {
+      "source": "delivered Ansible freeze",
+      "sha256": "78ee82ca5bd914cf7fabebf0c12244adcc992202f561c3cb63734d391b609076"
+    },
+    "tsconfig.json": {
+      "source": "measurement support copy",
+      "sha256": "0dc5d995c5260aaa94e6f34e1e1a856278e79c2df4e62fb8767593aa14c2d450"
+    },
+    "docs/code-benchmark.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "6545b80c3489c3306a7c4136a6297fc5d22db11183b5d2e518f0b56d402d45e8"
+    },
+    "docs/research/2026-12-08-kernel-environment-bash.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "e644487ba95695fa5917b5e73e059f4b69f10a7128a084c422b4bb732478a391"
+    },
+    "docs/research/2026-12-08-linux-bash-cancellation.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "00c5b9003eac5de388edf342916b135a65e064c3572b8b86b7f23f00c70b2d38"
+    },
+    "docs/research/2026-12-08-post-compaction-python-state.md": {
+      "source": "delivered Ansible freeze",
+      "sha256": "c8bf8be58b82b1c955d461cbae46aeed88c7b12ee9ad212109a5bec05c3e94b3"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/recap.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "6afdc90799794ba24f42c01e8ab217bfe0972bfff99c34aeab1b420ce58ffeb4"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/report.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "a99ef69074cb6e4b0a37c9645c787b6a9fe54ef0f126d974693abdfb192d432c"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/results.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "0a5b7b3c0a99406fc6429faeae3301645e5007f63579865414d9f1e861cef3d5"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/results.schema.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "0c2b4fbeb72cf75ad1eb26e1548d18e8f71a4d02a889cdf452b885fa64d78328"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/validation.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "eda81d2e2218939f9e43ea391d448351f392dab9a197b30757ef1262b6cf2aec"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/validation.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "7507c9301c216e40de5fe98cae62acf4ccaf4c2d8339cbd736a477f31ced10ed"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/validation-verification.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "9e06f058ec2b628421dedb04d70fc0c92a5e39a523a5d492505b7299a443e8bb"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/verification.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "f4b19ba36a5270378d70573357707009f0a6f416fa6c49c4b3014a0bed67cf40"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/provenance.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "19fd4eaa38d0f765ddf30df40bef4cd8532ae36fe4ce849485bdc241ce6f75d0"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/archive.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "8ba8d5593e24d96d4b9fc279bd61f9a7396570abf484580a1072c641f3f4dd3b"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/manifest-sha256.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "8a2b2729680b83f9228072a8b901b14b5f1cec4dd6cfb84fdfd924c660ea2896"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/transcript-index.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "196f3db4f2bd872ecfa3f9d4c6e4f72ed0c19705376cbfc0550c01c003792999"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/README-transcripts.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "d4555ba2a7399c38a4b172bc326d3f17311c622f3e338e640540fd0dcea439ca"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/costs.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "d20351e26958325de05a02636050b3a1ae22226de5c4dbf60f18b0ff4cbd1b44"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/costs.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "e80d710457e9572e3a5e7636034bff74e72bc32666582f82df1e81fd3629cad4"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/external-comparison.json": {
+      "source": "delivered Ansible evidence",
+      "sha256": "acd19a98edc701dc93d7c084393bc22b3cc29d3bdeaf7096719dbab0fd47c837"
+    },
+    "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/external-comparison.md": {
+      "source": "delivered Ansible evidence",
+      "sha256": "91cbd39a389dd7f4ae68f56bc0bb770778cbbfdf7f8fd2be5adffa32cb05e70f"
+    }
+  },
+  "supportNote": "Support files from isolated measurement copy; frozen source overrides REPL changes; three TUI tests restored from pre-integration backups. No current workspace sources overwritten.",
+  "artifactArchive": {
+    "schemaVersion": 1,
+    "createdAt": "2026-12-08T15:54:07.765049+00:00",
+    "archive": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/evidence.tar.gz",
+    "sha256": "1271f4e922f994cf2ec4b9f44f72322ed4ca681ace6802eb2caa97b5e9f3d6de",
+    "bytes": 24034371,
+    "fileCount": 1290,
+    "verifiedEntries": 1289,
+    "manifest": "benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/manifest-sha256.json",
+    "privacy": "Credential files excluded; LocalTrace allowlist/redaction inherited and tested; credential-shaped-token structural scan passed. Actual credentials were not read or compared. Private reasoning not retained.",
+    "contents": "New preflight and repeats, complete immediate HOME/bash baseline, archived Codex/OpenCode repeats, public-price factual captures and normalized calculations, source snapshots, patch, Linux/gate proofs, upstream grader artifacts/licenses and reports. External comparisons remain exploratory.",
+    "images": "Immutable IDs recorded, layers not exported; external image corpus not bundled.",
+    "replay": "Extract into an empty folder; inspect transcript-index.json. Artifact-only Python analysis is manual. Never automatically execute archived candidate, provider or grader commands."
+  },
+  "branch": "codex/ansible-validation-2026-12-08"
+}

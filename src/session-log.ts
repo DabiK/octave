@@ -1,0 +1,315 @@
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { createReadStream } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import { join, resolve } from "node:path";
+import type { Agent } from "@earendil-works/pi-agent-core";
+import type { ReplObserver } from "./repl-tool.ts";
+import { redactor } from "../tools/bench/process.ts";
+
+export const SESSION_EXCERPT_CHARS = 4096;
+export const SESSION_STALE_MS = 10_000;
+export class SessionLogError extends Error {}
+type FinalStatus = "finished" | "error" | "cancelled";
+export interface SessionIdentity {
+  schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null;
+  cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string;
+}
+export interface SessionEvent {
+  schemaVersion: 1; sessionId: string; seq: number; at: string; turnId: string | null;
+  type: string; agentId?: string; data: Record<string, unknown>;
+}
+export interface SessionInspection {
+  identity: SessionIdentity; status: FinalStatus | "active" | "stale" | "crashed" | "log_error";
+  activity: string; heartbeatAt: string | null; incompleteTail: boolean; loggingError: boolean;
+  workers: Record<string, Record<string, unknown>>; events: SessionEvent[];
+}
+
+export function sessionLogRoot(cwd = process.cwd(), environment = process.env): string {
+  return resolve(cwd, environment.HARNESS_SESSION_LOG_DIR || ".harness-state/sessions");
+}
+
+// A PID alone is not an identity. A failed/unsupported probe never proves activity.
+function processStarted(pid: number): string | null {
+  try { return execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim() || null; }
+  catch { return null; }
+}
+function privateDirectory(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(path);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid()
+    || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new Error("Le dossier des journaux doit être privé (0700), détenu par l'utilisateur et sans lien symbolique.");
+}
+function publicText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter(block => block?.type === "text" && typeof block.text === "string").map(block => block.text).join("");
+}
+const omittedKeys = /^(?:thinking|reasoning|redacted_thinking|thinkingSignature|thoughtSignature|reasoning_content|encrypted_content|signature)$/i;
+const secretKeys = /^(?:apiKey|api_key|authorization|headers|auth|password|credentials|token|secret)$/i;
+function publicValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.filter(item => !(item && typeof item === "object" && omittedKeys.test(String(item.type)))).map(publicValue);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !omittedKeys.test(key)).map(([key, item]) => [key, secretKeys.test(key) ? "[REDACTED]" : publicValue(item)]));
+  return value;
+}
+
+/** Passive, synchronous, ordered writes. No stream deltas, model context, payload or raw Python protocol. */
+export class SessionLog {
+  readonly identity: SessionIdentity;
+  readonly directory: string;
+  readonly path: string;
+  private readonly fd: number;
+  private readonly clean: (text: string) => string;
+  private readonly unsubscribers = new Map<string, () => void>();
+  private readonly heartbeat: ReturnType<typeof setInterval>;
+  private readonly origins = new Map<string, string | null>();
+  private sequence = 0;
+  private turn = 0;
+  private turnId: string | null = null;
+  private activity = "starting";
+  private failed = false;
+  private closed = false;
+  private finalStatus?: FinalStatus;
+  private readonly onFailure?: () => void;
+
+  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; environment?: NodeJS.ProcessEnv; onFailure?: () => void }) {
+    const cwd = resolve(options.cwd ?? process.cwd());
+    const environment = options.environment ?? process.env;
+    const secrets = Object.entries(environment).filter(([key, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && value && value.trim().length >= 4);
+    this.clean = redactor({ ...environment, ...Object.fromEntries(secrets.flatMap(([, value], i) =>
+      [value!, value!.trim(), JSON.stringify(value!).slice(1, -1), JSON.stringify(value!.trim()).slice(1, -1)]
+        .map((variant, j) => [`SESSION_SECRET_${i}_${j}`, variant]))) });
+    this.onFailure = options.onFailure;
+    const root = resolve(options.root ?? sessionLogRoot(cwd, environment));
+    privateDirectory(root);
+    const sessionId = randomUUID();
+    this.directory = join(root, sessionId);
+    mkdirSync(this.directory, { mode: 0o700 });
+    this.path = join(this.directory, "events.jsonl");
+    this.identity = { schemaVersion: 1, sessionId, pid: process.pid, processStarted: processStarted(process.pid), cwd: this.clean(cwd),
+      startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model) };
+    writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    this.fd = openSync(this.path, "wx", 0o600);
+    this.record("session_started", { ...this.identity, excerptChars: SESSION_EXCERPT_CHARS });
+    this.pulse();
+    this.heartbeat = setInterval(() => this.pulse(), 2000);
+    this.heartbeat.unref();
+    if (this.failed) { clearInterval(this.heartbeat); closeSync(this.fd); this.closed = true; throw new Error("Impossible d'initialiser le journal de session."); }
+  }
+
+  private fail(): void {
+    if (this.failed) return;
+    this.failed = true;
+    try { writeFileSync(join(this.directory, "failure.json"), JSON.stringify({ at: new Date().toISOString(), error: "Journal persistence failed" }) + "\n", { flag: "wx", mode: 0o600 }); } catch { /* Disk failure may also prevent this marker; the heartbeat will expire. */ }
+    try { this.onFailure?.(); } catch { /* Logging must never throw from an observer. */ }
+  }
+  private pulse(): void {
+    if (this.closed || this.failed) return;
+    try {
+      const target = join(this.directory, "presence.json");
+      const pending = join(this.directory, `presence-${randomUUID()}.tmp`);
+      writeFileSync(pending, JSON.stringify({ at: new Date().toISOString(), activity: this.activity, status: this.finalStatus ?? null }) + "\n", { flag: "wx", mode: 0o600 });
+      renameSync(pending, target);
+    } catch { this.fail(); }
+  }
+  private excerpt(value: string): { text: string; truncated: boolean; redactedChars: number } {
+    // Redact before slicing, so a secret crossing the excerpt boundary cannot leak.
+    const text = this.clean(value);
+    return { text: text.slice(0, SESSION_EXCERPT_CHARS), truncated: text.length > SESSION_EXCERPT_CHARS, redactedChars: text.length };
+  }
+  private rememberOrigin(key: string, turnId: string | null): void {
+    this.origins.set(key, turnId);
+    // Old detached output is left unassigned after eviction, never attributed to a newer turn.
+    if (this.origins.size > 4096) this.origins.delete(this.origins.keys().next().value!);
+  }
+  private record(type: string, data: Record<string, unknown> = {}, agentId?: string, turnId = agentId ? this.origins.get(`agent:${agentId}`) ?? this.turnId : this.turnId): void {
+    if (this.closed || this.failed) return;
+    try {
+      const event: SessionEvent = { schemaVersion: 1, sessionId: this.identity.sessionId, seq: ++this.sequence, at: new Date().toISOString(),
+        turnId, type, ...(agentId ? { agentId } : {}), data };
+      const cleanStrings = (value: unknown): unknown => {
+        if (typeof value === "string") return this.clean(value);
+        if (Array.isArray(value)) return value.map(cleanStrings);
+        if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanStrings(item)]));
+        return value;
+      };
+      const buffer = Buffer.from(JSON.stringify(cleanStrings(event)) + "\n");
+      let offset = 0;
+      while (offset < buffer.length) {
+        const written = writeSync(this.fd, buffer, offset, buffer.length - offset);
+        if (!written) throw new Error("Journal write made no progress");
+        offset += written;
+      }
+    } catch { this.fail(); }
+  }
+
+  readonly onAgent = (agent: Agent, agentId: string): void => {
+    const unsubscribe = agent.subscribe(event => {
+      try {
+        if (event.type === "message_start" && event.message.role === "user") {
+          if (agentId === "main") {
+            this.turnId = `${this.identity.sessionId}:${++this.turn}`;
+            this.rememberOrigin("agent:main", this.turnId);
+            this.activity = "running";
+            this.record("turn_started", {}, agentId);
+            this.pulse();
+          }
+          this.record("user_message", { excerpt: this.excerpt(publicText(event.message.content)) }, agentId);
+        }
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          const text = publicText(event.message.content);
+          this.record("assistant_message", { excerpt: this.excerpt(text), stopReason: event.message.stopReason,
+            ...(event.message.stopReason === "error" ? { error: "Échec du fournisseur (diagnostic brut omis)." } : {}) }, agentId);
+        }
+        if (event.type === "tool_execution_start") this.record("tool_started", { toolCallId: event.toolCallId, toolName: event.toolName,
+          ...(event.toolName === "python_repl" && typeof event.args?.code === "string" ? { code: this.excerpt(event.args.code) } : {}) }, agentId);
+        if (event.type === "tool_execution_end") this.record("tool_finished", { toolCallId: event.toolCallId, toolName: event.toolName,
+          isError: event.isError, outputTextOmitted: true }, agentId);
+      } catch { this.fail(); }
+    });
+    this.unsubscribers.get(agentId)?.();
+    this.unsubscribers.set(agentId, unsubscribe);
+  };
+
+  readonly onTrace: ReplObserver = event => {
+    try {
+      const agentId = typeof event.agentId === "string" ? event.agentId : "main";
+      const links = Object.fromEntries(["callId", "toolCallId", "cellId"].flatMap(key => typeof event[key] === "string" ? [[key, event[key]]] : []));
+      if (event.type === "child_admitted") this.rememberOrigin(`agent:${agentId}`, this.turnId);
+      if (event.type === "model_input" && typeof event.callId === "string") this.rememberOrigin(`call:${event.callId}`, this.origins.get(`agent:${agentId}`) ?? this.turnId);
+      if (event.type === "cell_start" && typeof event.cellId === "string") {
+        const turnId = typeof event.callId === "string" ? this.origins.get(`call:${event.callId}`) ?? null : this.origins.get(`agent:${agentId}`) ?? null;
+        this.rememberOrigin(`cell:${agentId}:${event.cellId}`, turnId);
+      }
+      const origin = typeof event.cellId === "string" ? this.origins.get(`cell:${agentId}:${event.cellId}`) ?? null
+        : typeof event.callId === "string" ? this.origins.get(`call:${event.callId}`) ?? null
+        : this.origins.get(`agent:${agentId}`) ?? null;
+      switch (event.type) {
+        case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model }, agentId); break;
+        case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
+          objective: this.excerpt(String(event.objective ?? "")) }, agentId); break;
+        case "model_input": this.record("model_started", { callId: event.callId }, agentId); break;
+        case "cell_start": this.record("cell_started", links, agentId, origin); break;
+        case "cell_end": this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
+        case "cell_failure": this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
+        case "runtime_event": {
+          const runtime = event.event as { event?: string; text?: string; ename?: string; evalue?: string } | undefined;
+          if (runtime && ["stdout", "stderr", "result"].includes(runtime.event ?? "") && typeof runtime.text === "string") {
+            // Output arrives in arbitrary fragments and may already be runtime-truncated.
+            // Persist activity only: per-fragment masking cannot protect split credentials.
+            this.record("python_activity", { ...links, channel: runtime.event, receivedChars: runtime.text.length, outputTextOmitted: true }, agentId, typeof event.cellId === "string" ? origin : null);
+          } else if (runtime?.event === "error") {
+            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis)." }, agentId, typeof event.cellId === "string" ? origin : null);
+          }
+          break;
+        }
+        case "repl_failure": this.record("tool_error", { ...links, error: "Exécution Python interrompue ou échouée." }, agentId); break;
+        case "task_finished": {
+          const result = event.result as { status?: unknown; artifact?: unknown; checks?: unknown; remaining?: unknown } | null;
+          this.record("task_finished", { status: result?.status, result: this.excerpt(JSON.stringify(publicValue(result)) ?? "null") }, agentId); break;
+        }
+        case "agent_settled":
+          this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus }, agentId);
+          if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
+          break;
+        case "turn_settled":
+          this.activity = event.reusable ? "idle" : "closing";
+          this.record("turn_settled", { durationMs: event.durationMs, resultStatus: event.resultStatus, reusable: event.reusable }, agentId);
+          this.pulse(); break;
+      }
+    } catch { this.fail(); }
+  };
+
+  cancel(reason: string): void { this.activity = "cancelling"; this.record("session_cancelled", { reason: this.excerpt(reason) }); this.pulse(); }
+  error(message: string): void { this.record("session_error", { error: this.excerpt(message) }); }
+  finish(status: FinalStatus): void {
+    if (this.closed) { if (this.failed) throw new SessionLogError("Journal de session incomplet : écriture ou fermeture échouée."); return; }
+    clearInterval(this.heartbeat);
+    for (const unsubscribe of this.unsubscribers.values()) unsubscribe();
+    this.unsubscribers.clear();
+    this.activity = status;
+    this.finalStatus = status;
+    this.record("session_finished", { status });
+    try { fsyncSync(this.fd); } catch { this.fail(); }
+    this.pulse();
+    this.closed = true;
+    try { closeSync(this.fd); } catch { this.fail(); }
+    if (this.failed) throw new SessionLogError("Journal de session incomplet : écriture ou fermeture échouée.");
+  }
+}
+
+function directoryFor(root: string, id: string): string {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) throw new Error("Identifiant session invalide (UUID complet requis).");
+  return join(root, id);
+}
+
+/** Streams the journal; keeps only the requested tail while projecting all worker states. */
+export async function inspectSession(root: string, id: string, options: { worker?: string; tail?: number; now?: number } = {}): Promise<SessionInspection> {
+  const directory = directoryFor(root, id);
+  const identity: SessionIdentity = JSON.parse(readFileSync(join(directory, "session.json"), "utf8"));
+  if (identity.schemaVersion !== 1 || identity.sessionId !== id) throw new Error("Identité session invalide.");
+  const tail = options.tail ?? 30;
+  if (!Number.isSafeInteger(tail) || tail < 0 || tail > 1000) throw new Error("--tail doit être compris entre 0 et 1000.");
+  let presence: { at?: string; activity?: string; status?: string } = {};
+  try { presence = JSON.parse(readFileSync(join(directory, "presence.json"), "utf8")); } catch { /* Incomplete presence is uncertain. */ }
+  const workers: Record<string, Record<string, unknown>> = {};
+  const events: SessionEvent[] = [];
+  let finalStatus: FinalStatus | undefined, incompleteTail = false;
+  const input = createReadStream(join(directory, "events.jsonl"));
+  let lastByte: number | undefined;
+  input.on("data", chunk => { const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk; lastByte = bytes.at(-1); });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  for await (const line of lines) {
+    let event: SessionEvent;
+    try { event = JSON.parse(line); } catch { incompleteTail = true; continue; }
+    if (event.schemaVersion !== 1 || event.sessionId !== id || !event.data) { incompleteTail = true; continue; }
+    if (event.agentId) {
+      const worker = workers[event.agentId] ??= { agentId: event.agentId };
+      if (event.type === "turn_started") worker.turnId = event.turnId;
+      if (event.type === "worker_created") Object.assign(worker, event.data, { status: "starting", turnId: event.turnId });
+      if (event.type === "agent_created") Object.assign(worker, event.data, { status: "ready" });
+      if (event.type === "model_started") worker.status = "calling_model";
+      if (event.type === "tool_started") { worker.status = "running_tool"; worker.tool = event.data.toolName; worker.toolCallId = event.data.toolCallId; }
+      if (event.type === "tool_finished") { worker.status = event.data.isError ? "tool_error" : "tool_finished"; delete worker.tool; }
+      if (event.type === "task_finished") worker.resultStatus = event.data.status;
+      if (event.type === "assistant_message") { worker.lastMessage = event.data.excerpt; worker.status = event.data.stopReason === "error" ? "error" : event.data.stopReason === "aborted" ? "cancelled" : "responded"; }
+      if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
+      if (event.type === "agent_settled") Object.assign(worker, event.data);
+      worker.lastEvent = event.type; worker.updatedAt = event.at;
+    }
+    if (event.type === "session_finished" && ["finished", "error", "cancelled"].includes(String(event.data.status))) finalStatus = event.data.status as FinalStatus;
+    const matches = !options.worker || event.agentId === options.worker || workers[event.agentId ?? ""]?.name === options.worker;
+    if (matches && tail) { events.push(event); if (events.length > tail) events.shift(); }
+  }
+  incompleteTail ||= lastByte !== undefined && lastByte !== 10;
+  let status: SessionInspection["status"] = "stale";
+  const currentStart = processStarted(identity.pid);
+  let alive = false;
+  try { process.kill(identity.pid, 0); alive = true; } catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  const loggingError = existsSync(join(directory, "failure.json"));
+  if (loggingError) status = "log_error";
+  else if (finalStatus && presence.status === finalStatus && !incompleteTail) status = finalStatus;
+  else if (!alive || identity.processStarted && currentStart && identity.processStarted !== currentStart) status = "crashed";
+  else if (!incompleteTail && identity.processStarted && currentStart === identity.processStarted && presence.at
+    && (options.now ?? Date.now()) - Date.parse(presence.at) <= SESSION_STALE_MS && (options.now ?? Date.now()) >= Date.parse(presence.at)) status = "active";
+  for (const [agentId, worker] of Object.entries(workers)) {
+    if (["done", "error", "cancelled"].includes(String(worker.status))) continue;
+    if (status === "crashed" || status === "stale" || status === "log_error") { worker.observedStatus = worker.status; worker.status = "unknown"; }
+    else if (["finished", "error", "cancelled"].includes(status) && agentId === "main") worker.status = status;
+  }
+  const selectedWorkers = Object.fromEntries(Object.entries(workers).filter(([key, worker]) => !options.worker || key === options.worker || worker.name === options.worker));
+  if (options.worker && !Object.keys(selectedWorkers).length) throw new Error("Worker introuvable dans cette session.");
+  return { identity, status, activity: presence.activity ?? "unknown", heartbeatAt: presence.at ?? null, incompleteTail, loggingError, workers: selectedWorkers, events };
+}
+
+export async function listSessions(root: string): Promise<SessionInspection[]> {
+  if (!existsSync(root)) return [];
+  const sessions: SessionInspection[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try { sessions.push(await inspectSession(root, entry.name, { tail: 0 })); } catch { /* Foreign/incomplete directories are not sessions. */ }
+  }
+  return sessions.sort((a, b) => b.identity.startedAt.localeCompare(a.identity.startedAt));
+}

@@ -1,0 +1,326 @@
+import { spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { kernelEnvironment } from "./kernel-environment.ts";
+
+const root = fileURLToPath(new URL(
+  existsSync(new URL("../package.json", import.meta.url)) ? "../" : "../../", import.meta.url,
+));
+
+export type RuntimeEvent =
+  | { event: "ready"; protocol: number; python: string }
+  | { event: "stdout" | "stderr"; id: string | null; text: string }
+  | { event: "result"; id: string; text: string }
+  | { event: "error"; id: string | null; ename: string; evalue: string; traceback: string[] }
+  | { event: "done"; id: string; status: "ok" | "error" }
+  | { event: "host_request"; id: string; data: Record<string, unknown> }
+  | { event: "display"; id: string | null; data: Record<string, unknown> };
+
+export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+
+export interface CellResult {
+  id: string;
+  status: "ok" | "error";
+  stdout: string;
+  stderr: string;
+  result: string;
+  truncated: boolean;
+  error?: { ename: string; evalue: string; traceback: string[] };
+  /** Independent of capture saturation, so an error remains identifiable. */
+  errorType?: string;
+}
+
+interface PendingCell {
+  value: CellResult;
+  remaining: number;
+  resolve: (value: CellResult) => void;
+  reject: (error: Error) => void;
+  interruptDeadline?: ReturnType<typeof setTimeout>;
+  lengths?: Record<string, { received: number; retained: number }>;
+}
+
+export type CellObserver = (event: { type: string; cellId: string; [key: string]: unknown }) => void;
+
+export const MAX_CELL_CHARS = 32_768;
+export const DEFAULT_DISPLAY_CHARS = 4_096;
+export const OUTPUT_HISTORY_CELLS = 64;
+export const MAX_OUTPUT_PAGE_CHARS = 4_096;
+export const TRUNCATION_NOTICE = `[capture tronquée : limite de ${MAX_CELL_CHARS} unités UTF-16 par cellule]`;
+// Vendor owned-bash cancellation can spend 0.5 s TERM grace + 2 s confirming
+// group death. Leave protocol/scheduling room before declaring the kernel lost.
+// This deadline starts only on interruption, never on a running task/model.
+const INTERRUPT_GRACE_MS = 4_000;
+
+export interface RuntimeOptions { displayChars?: number }
+
+/** Processus et corrélation JSONL seulement ; l'exécution reste dans le runtime upstream. */
+export class PythonRuntime {
+  readonly cwd: string;
+  readonly process: ChildProcessWithoutNullStreams;
+  private readonly lifetime = new AbortController();
+  private cellSignal?: AbortSignal;
+  private readonly hostHandler?: HostRequestHandler;
+  readonly exited: Promise<void>;
+  private readonly ready: Promise<void>;
+  private readyResolve!: () => void;
+  private readyReject!: (error: Error) => void;
+  private pending?: PendingCell;
+  private pendingCompletion?: Promise<void>;
+  private hostRequests = 0;
+  private sequence = 0;
+  private closing?: Promise<void>;
+  private failure?: Error;
+  private cleanupFailure?: Error;
+  private readonly onEvent: (event: RuntimeEvent) => void;
+  private readonly onCell?: CellObserver;
+  readonly displayChars: number;
+  private readonly outputs = new Map<string, CellResult>();
+
+  get activeCellId(): string | undefined { return this.pending?.value.id; }
+  get hasActiveHostRequest(): boolean { return this.hostRequests > 0; }
+  get usable(): boolean { return !this.failure && !this.closing && this.process.exitCode === null && this.process.signalCode === null; }
+
+  private constructor(onEvent: (event: RuntimeEvent) => void, hostHandler?: HostRequestHandler, cwd = root, onCell?: CellObserver, options: RuntimeOptions = {}) {
+    this.displayChars = options.displayChars ?? DEFAULT_DISPLAY_CHARS;
+    if (!Number.isSafeInteger(this.displayChars) || this.displayChars < 1024 || this.displayChars > MAX_CELL_CHARS) {
+      throw new Error(`displayChars : 1024..${MAX_CELL_CHARS} unités UTF-16 requises.`);
+    }
+    this.cwd = resolve(cwd);
+    this.hostHandler = hostHandler;
+    this.onEvent = onEvent;
+    this.onCell = onCell;
+    this.ready = new Promise((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    const environment = kernelEnvironment(join(root, "vendor/prime-agent-runtime/src"));
+    try { this.process = spawn(join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
+      ["-P", "-s", "-m", "rlm.repl"], {
+        cwd: this.cwd,
+        env: environment.env,
+        stdio: ["pipe", "pipe", "pipe"],
+      }); } catch (error) { environment.dispose(); throw error; }
+    this.exited = new Promise(resolve => {
+      this.process.once("close", (code, signal) => {
+        try { environment.dispose(this.process.pid); }
+        catch (error) { this.cleanupFailure = error instanceof Error ? error : new Error(String(error)); }
+        this.fail(new Error(`Python fermé (code=${code}, signal=${signal}).`));
+        resolve();
+      });
+    });
+    this.process.on("error", error => this.fail(error));
+    this.process.stdin.on("error", error => this.fail(error));
+    // stderr natif est drainé sans le confondre avec les événements stderr JSONL.
+    this.process.stderr.on("data", () => {});
+    const lines = createInterface({ input: this.process.stdout });
+    lines.on("line", line => {
+      try {
+        const event: RuntimeEvent = JSON.parse(line);
+        if (!event || typeof event.event !== "string") throw new Error("Événement JSONL invalide.");
+        this.handle(event);
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+        this.process.kill("SIGKILL");
+      }
+    });
+  }
+
+  static async start(onEvent: (event: RuntimeEvent) => void = () => {}, hostHandler?: HostRequestHandler, cwd?: string, onCell?: CellObserver, options: RuntimeOptions = {}): Promise<PythonRuntime> {
+    const runtime = new PythonRuntime(onEvent, hostHandler, cwd, onCell, options);
+    const deadline = setTimeout(() => {
+      runtime.fail(new Error("Python : délai de ready dépassé ; lancer npm run setup:python."));
+      runtime.process.kill("SIGKILL");
+    }, 5_000);
+    try {
+      await runtime.ready;
+      return runtime;
+    } catch (error) {
+      await runtime.close();
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+
+  private fail(error: Error): void {
+    this.failure ??= error;
+    this.lifetime.abort();
+    this.readyReject(error);
+    clearTimeout(this.pending?.interruptDeadline);
+    this.pending?.reject(error);
+    this.pending = undefined;
+  }
+
+  private send(request: object): void {
+    if (this.failure) throw this.failure;
+    this.process.stdin.write(JSON.stringify(request) + "\n");
+  }
+
+  private handle(event: RuntimeEvent): void {
+    this.onEvent(event);
+    if (event.event === "ready") {
+      if (event.protocol !== 3) throw new Error(`Protocole Python ${event.protocol} non supporté.`);
+      this.readyResolve();
+    } else if (event.event === "host_request") {
+      // Ne jamais attendre ici : la cellule attend sa réponse sur ce même lecteur.
+      const signal = this.cellSignal
+        ? AbortSignal.any([this.lifetime.signal, this.cellSignal]) : this.lifetime.signal;
+      void this.replyToHost(event, signal);
+    } else if ("id" in event && event.id === this.pending?.value.id) {
+      const pending = this.pending;
+      if (!pending) return;
+      if (event.event === "stdout" || event.event === "stderr") pending.value[event.event] += this.capture(pending, event.text, event.event);
+      else if (event.event === "result") pending.value.result = this.capture(pending, event.text, "result");
+      else if (event.event === "error") {
+        pending.value.errorType = event.ename.slice(0, 120);
+        pending.value.error = {
+          ename: this.capture(pending, event.ename, "error.ename"), evalue: this.capture(pending, event.evalue, "error.evalue"),
+          traceback: event.traceback.map(line => this.capture(pending, line, "error.traceback")).filter(Boolean),
+        };
+      } else if (event.event === "done") {
+        clearTimeout(pending.interruptDeadline);
+        pending.value.status = event.status;
+        this.outputs.set(event.id, structuredClone(pending.value));
+        if (this.outputs.size > OUTPUT_HISTORY_CELLS) this.outputs.delete(this.outputs.keys().next().value!);
+        this.onCell?.({ type: "cell_end", cellId: event.id, result: pending.value,
+          lengths: pending.lengths && Object.fromEntries(Object.entries(pending.lengths).map(([channel, lengths]) => [channel,
+            { ...lengths, omitted: lengths.received - lengths.retained, truncated: lengths.received > lengths.retained }])),
+          lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
+        this.pending = undefined;
+        pending.resolve(pending.value);
+      }
+    }
+  }
+
+  private async replyToHost(event: Extract<RuntimeEvent, { event: "host_request" }>, signal: AbortSignal): Promise<void> {
+    this.hostRequests++;
+    try {
+      let data: object;
+      try {
+        signal.throwIfAborted();
+        if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
+        else {
+          if (!this.hostHandler) throw new Error(`Unsupported host_request: ${event.data.type}`);
+          data = { status: "ok", result: await this.hostHandler(event.data, signal) };
+        }
+      } catch (error) {
+        data = { status: "error", error: error instanceof Error ? error.message : "Échec de la demande hôte." };
+      }
+      if (!this.failure && !this.closing) {
+        try { this.send({ type: "host_reply", id: event.id, data }); }
+        catch (error) { this.fail(error instanceof Error ? error : new Error("Échec host_reply.")); }
+      }
+    } finally { this.hostRequests--; }
+  }
+
+  /** Read retained host data only: never execute another cell while host_request is pending. */
+  private readOutput(data: Record<string, unknown>) {
+    if (typeof data.cell !== "string") throw new Error("repl.read : cell requis.");
+    const cell = this.outputs.get(data.cell);
+    if (!cell) throw new Error("repl.read : cellule inconnue ou expirée dans ce runtime.");
+    const channels: Record<string, string> = { stdout: cell.stdout, stderr: cell.stderr, result: cell.result,
+      "error.ename": cell.error?.ename ?? "", "error.evalue": cell.error?.evalue ?? "", "error.traceback": cell.error?.traceback.join("") ?? "" };
+    if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read : canal invalide.");
+    const text = channels[data.channel]!;
+    const offset = Number(data.offset), limit = Number(data.limit);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_OUTPUT_PAGE_CHARS) {
+      throw new Error(`repl.read : offset 0..taille, limit 1..${MAX_OUTPUT_PAGE_CHARS} unités UTF-16 requis.`);
+    }
+    const end = Math.min(offset + limit, text.length);
+    return { cell: cell.id, channel: data.channel, offset, totalChars: text.length, text: text.slice(offset, end),
+      next: end < text.length ? end : null, captureTruncated: cell.truncated, upstreamOmitted: "unknown", lengthUnit: "UTF-16 code units" };
+  }
+
+  private capture(pending: PendingCell, text: string, channel: string): string {
+    const captured = text.slice(0, pending.remaining);
+    pending.remaining -= captured.length;
+    if (captured.length < text.length) pending.value.truncated = true;
+    if (pending.lengths) {
+      const lengths = pending.lengths[channel] ??= { received: 0, retained: 0 };
+      lengths.received += text.length;
+      lengths.retained += captured.length;
+    }
+    return captured;
+  }
+
+  private interrupt(id: string): void {
+    const pending = this.pending;
+    // Agent/session teardown may follow AbortSignal cancellation while the
+    // cell is already in its finally. Join that same cancellation and deadline.
+    if (!pending || pending.value.id !== id || pending.interruptDeadline) return;
+    this.send({ type: "interrupt", id });
+    pending.interruptDeadline = setTimeout(() => {
+      this.fail(new Error(`Python : interruption sans réponse pour ${id}.`));
+      this.process.kill("SIGKILL");
+    }, INTERRUPT_GRACE_MS);
+  }
+
+  async execute(code: string, signal?: AbortSignal): Promise<CellResult> {
+    if (this.closing) throw new Error("Python est en cours de fermeture.");
+    if (this.failure) throw this.failure;
+    if (this.pending) throw new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement.");
+    signal?.throwIfAborted();
+    const id = `cell-${++this.sequence}`;
+    this.cellSignal = signal;
+    const abort = () => {
+      // L'interruption et sa récupération sont entièrement celles du runtime upstream.
+      if (this.failure) return;
+      this.interrupt(id);
+    };
+    try {
+      const result = new Promise<CellResult>((resolve, reject) => {
+        this.pending = {
+          value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
+          remaining: MAX_CELL_CHARS, resolve, reject,
+          ...(this.onCell ? { lengths: Object.fromEntries(["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"]
+            .map(channel => [channel, { received: 0, retained: 0 }])) } : {}),
+        };
+      });
+      this.pendingCompletion = result.then(() => {}, () => {});
+      signal?.addEventListener("abort", abort, { once: true });
+      this.send({ type: "execute", id, code });
+      this.onCell?.({ type: "cell_start", cellId: id, code, boundary: "execute accepted by stdin.write; acknowledgement in runtime events" });
+      return await result;
+    } catch (error) {
+      this.onCell?.({ type: "cell_failure", cellId: id,
+        error: error instanceof Error ? { name: error.name, message: error.message } : { message: String(error) } });
+      throw error;
+    } finally {
+      this.pendingCompletion = undefined;
+      this.cellSignal = undefined;
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  close(): Promise<void> {
+    this.closing ??= this.shutdown();
+    return this.closing;
+  }
+
+  private async shutdown(): Promise<void> {
+    this.lifetime.abort();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (!this.failure && this.pending) {
+        // Sending shutdown/EOF immediately would start the vendor's shorter
+        // teardown window while the cell is still cleaning up. First collect
+        // its error+done (or the interrupt failure), then close the protocol.
+        this.interrupt(this.pending.value.id);
+        await this.pendingCompletion;
+      }
+      deadline = setTimeout(() => this.process.kill("SIGKILL"), 2_000);
+      if (!this.failure) {
+        this.send({ type: "shutdown", id: "shutdown" });
+      }
+      this.process.stdin.end();
+      await this.exited;
+      if (this.cleanupFailure) throw this.cleanupFailure;
+    } finally {
+      this.outputs.clear();
+      clearTimeout(deadline);
+    }
+  }
+}

@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { normalizeContext } from "@earendil-works/pi-ai";
+import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
+import { benchmarkAccess } from "../tools/bench-code/model-access.ts";
+
+// Real workers, Pi serialization and Python; only HTTP and the container's trace path are replaced.
+test("deux workers bench : profil réel 4096 / 32 principal et enfants, sans réseau ni Docker", { timeout: 15000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), "harness-bench-profile-"));
+  const fixture = join(root, "fetch.mjs");
+  writeFileSync(fixture, `import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const open=fs.openSync;
+fs.openSync=(path,...args)=>open(path==='/state/local-trace.jsonl'?process.env.OFFLINE_TRACE:path,...args);
+syncBuiltinESMExports();
+const counts=new Map();
+globalThis.fetch=async(input,init)=>{
+  const body=JSON.parse(init.body), session=new Headers(init.headers).get('x-opencode-session');
+  const n=(counts.get(session)??0)+1;counts.set(session,n);
+  const parent=body.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('parent-loop'));
+  console.log(JSON.stringify({type:'fixture_payload',session,parent,n,maxTokens:body.max_tokens,url:String(input)}));
+  const code=parent&&n===1?"h = await rlm.spawn('child-loop', name='loop')\\nrow, = await rlm.collect(h, timeout_ms=10000)\\nassert row.status == 'error', row":"0";
+  const chunk={id:'offline',object:'chat.completion.chunk',created:0,model:body.model,choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'call-'+n,type:'function',function:{name:'python_repl',arguments:JSON.stringify({code})}}]},finish_reason:'tool_calls'}]};
+  return new Response('data: '+JSON.stringify(chunk)+'\\n\\ndata: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
+};`);
+  try {
+    for (const worker of ["bench", "bench-code"]) {
+      const result = spawnSync(process.execPath, ["--import", fixture, resolve(`tools/${worker}/local-worker.ts`), DEFAULT_MODEL], {
+        cwd: root, encoding: "utf8", timeout: 6000, input: "parent-loop",
+        env: { ...process.env, OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "", CODEBENCH_TRIAL_ID: "offline-profile",
+          CODEBENCH_COMPACTION: "off", OFFLINE_TRACE: join(root, "code-trace.jsonl") },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
+      const payloads = events.filter(e => e.type === "fixture_payload");
+      assert.equal(payloads.length, 64, result.stdout + result.stderr);
+      assert.equal(payloads.filter(e => e.parent).length, 32);
+      assert.equal(payloads.filter(e => !e.parent).length, 32);
+      assert.equal(new Set(payloads.map(e => e.session)).size, 2);
+      assert.ok(payloads.every(e => e.maxTokens === 4096));
+      assert.ok(payloads.every(e => e.url === (worker === "bench-code" ? "http://gateway:8080/openai/v1/chat/completions"
+        : "https://opencode.ai/inference/go/openai/v1/chat/completions")));
+      assert.match(events.find(e => e.type === "error")?.message ?? "", /Limite d.appels/);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("profil codebench : plafond explicite 4096, synthèse 1000 préservée et demande 9000 bornée", async t => {
+  const budgets: number[] = [];
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    budgets.push(JSON.parse(await new Request(input, init).text()).max_tokens);
+    return new Response(JSON.stringify({ error: { message: "controlled" } }), { status: 400, headers: { "content-type": "application/json" } });
+  });
+  const access = benchmarkAccess(createModelAccess({ OPENCODE_GO_API_KEY: "test-only" }), DEFAULT_MODEL);
+  const context = normalizeContext({ messages: [{ role: "user", content: "offline-budget", timestamp: 0 }] });
+  for (const maxTokens of [undefined, 1000, 9000]) {
+    const stream = await access.stream(access.resolve(DEFAULT_MODEL), context, { maxTokens, maxRetries: 0 });
+    assert.equal((await stream.result()).stopReason, "error");
+  }
+  assert.deepEqual(budgets, [4096, 1000, 4096]);
+});

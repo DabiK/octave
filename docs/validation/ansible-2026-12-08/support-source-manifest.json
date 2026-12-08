@@ -1,0 +1,603 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-08T16:02:57.380880+00:00",
+  "root": "/Users/Dabi/Documents/ChatGPT/Harness/.harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout",
+  "sourceRelease": ".harness-state/codebench-repl-persistence-2026-12-08/dependency-release.json",
+  "patch": ".harness-state/codebench-repl-persistence-2026-12-08/prompt.patch",
+  "files": [
+    {
+      "originalPath": "docs/code-benchmark.md",
+      "baselineSha256": "6545b80c3489c3306a7c4136a6297fc5d22db11183b5d2e518f0b56d402d45e8",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/docs/code-benchmark.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/docs/code-benchmark.md",
+      "copiedSha256": "6545b80c3489c3306a7c4136a6297fc5d22db11183b5d2e518f0b56d402d45e8",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "docs/research/2026-12-08-kernel-environment-bash.md",
+      "baselineSha256": "e644487ba95695fa5917b5e73e059f4b69f10a7128a084c422b4bb732478a391",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/docs/research/2026-12-08-kernel-environment-bash.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/docs/research/2026-12-08-kernel-environment-bash.md",
+      "copiedSha256": "e644487ba95695fa5917b5e73e059f4b69f10a7128a084c422b4bb732478a391",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "docs/research/2026-12-08-linux-bash-cancellation.md",
+      "baselineSha256": "00c5b9003eac5de388edf342916b135a65e064c3572b8b86b7f23f00c70b2d38",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/docs/research/2026-12-08-linux-bash-cancellation.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/docs/research/2026-12-08-linux-bash-cancellation.md",
+      "copiedSha256": "00c5b9003eac5de388edf342916b135a65e064c3572b8b86b7f23f00c70b2d38",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "docs/research/2026-12-08-post-compaction-python-state.md",
+      "baselineSha256": "c8bf8be58b82b1c955d461cbae46aeed88c7b12ee9ad212109a5bec05c3e94b3",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/docs/research/2026-12-08-post-compaction-python-state.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/docs/research/2026-12-08-post-compaction-python-state.md",
+      "copiedSha256": "c8bf8be58b82b1c955d461cbae46aeed88c7b12ee9ad212109a5bec05c3e94b3",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "package-lock.json",
+      "baselineSha256": "78ee82ca5bd914cf7fabebf0c12244adcc992202f561c3cb63734d391b609076",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/package-lock.json",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/package-lock.json",
+      "copiedSha256": "78ee82ca5bd914cf7fabebf0c12244adcc992202f561c3cb63734d391b609076",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "package.json",
+      "baselineSha256": "b49ec1c4efed99e30601023539e0ba8f4271936395bb1df491e47d49b73199b7",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/package.json",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/package.json",
+      "copiedSha256": "b49ec1c4efed99e30601023539e0ba8f4271936395bb1df491e47d49b73199b7",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_compaction.py",
+      "baselineSha256": "6287dfeece11a2774850eac4719bca1a7f6679550c227ed122d63bd3c7250f59",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_compaction.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_compaction.py",
+      "copiedSha256": "6287dfeece11a2774850eac4719bca1a7f6679550c227ed122d63bd3c7250f59",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_python_state.py",
+      "baselineSha256": "9fa4c8d103ac50a84b0759aae9269038985db565841d584afa802dff349721a8",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_python_state.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_python_state.py",
+      "copiedSha256": "9fa4c8d103ac50a84b0759aae9269038985db565841d584afa802dff349721a8",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_repl.py",
+      "baselineSha256": "16d5d1c046d991e33032ba226b86b7dbf177bdfa680c26aec8e74c252a3189f1",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_repl.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_repl.py",
+      "copiedSha256": "16d5d1c046d991e33032ba226b86b7dbf177bdfa680c26aec8e74c252a3189f1",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_shell.py",
+      "baselineSha256": "b8e0e39f86dd1060a234b27f6a1db3fa8aefc737b7f0bf1e86b42e20d045ce5c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_shell.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_shell.py",
+      "copiedSha256": "b8e0e39f86dd1060a234b27f6a1db3fa8aefc737b7f0bf1e86b42e20d045ce5c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_task.py",
+      "baselineSha256": "0989bfab97ffc928a8160ee2d40ced550adec02fb9b7f49dc5665edc3c14cee7",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_task.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_task.py",
+      "copiedSha256": "0989bfab97ffc928a8160ee2d40ced550adec02fb9b7f49dc5665edc3c14cee7",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "python/harness_tui.py",
+      "baselineSha256": "3007bfff262767b04ba26cd9ffda25e3c4df43ec7e4264c1e810ae09c70f1dbb",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/python/harness_tui.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/python/harness_tui.py",
+      "copiedSha256": "3007bfff262767b04ba26cd9ffda25e3c4df43ec7e4264c1e810ae09c70f1dbb",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/agent-instructions.ts",
+      "baselineSha256": "30827c0680fc307b94d68af45c1534c1fbfe7f3a4dbd493f9b471c39869eeff6",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/agent-instructions.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/agent-instructions.ts",
+      "copiedSha256": "30827c0680fc307b94d68af45c1534c1fbfe7f3a4dbd493f9b471c39869eeff6",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/agent-run.ts",
+      "baselineSha256": "2643ff2cc6e28d5a68150908e023d3c84e10a038836c2b496118f0437e6e61b9",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/agent-run.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/agent-run.ts",
+      "copiedSha256": "2643ff2cc6e28d5a68150908e023d3c84e10a038836c2b496118f0437e6e61b9",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-cells.ts",
+      "baselineSha256": "9c9b5204dfb3c2008da8b73c6acfc63d6eae4f3c7cf2a65acc64f80cebfcddb2",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-cells.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-cells.ts",
+      "copiedSha256": "9c9b5204dfb3c2008da8b73c6acfc63d6eae4f3c7cf2a65acc64f80cebfcddb2",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-commands.ts",
+      "baselineSha256": "76ae7b0c8404071be4f882452e5f52ba345b6ce5785c6900969a4adcb19d393d",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-commands.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-commands.ts",
+      "copiedSha256": "76ae7b0c8404071be4f882452e5f52ba345b6ce5785c6900969a4adcb19d393d",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-panel.ts",
+      "baselineSha256": "2a23dbf0878b2d5482923f56eda11dcd317ada4e595280ad308861391d5102cf",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-panel.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-panel.ts",
+      "copiedSha256": "2a23dbf0878b2d5482923f56eda11dcd317ada4e595280ad308861391d5102cf",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-python.ts",
+      "baselineSha256": "8675ea7403fdc71343508a3792a137813b51d3f0c21db037835342209ad103db",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-python.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-python.ts",
+      "copiedSha256": "8675ea7403fdc71343508a3792a137813b51d3f0c21db037835342209ad103db",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-skills.ts",
+      "baselineSha256": "4754da6e4a6783d8574fc4f202687deec343878fed2bbdafa65a46329bdf670c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-skills.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-skills.ts",
+      "copiedSha256": "4754da6e4a6783d8574fc4f202687deec343878fed2bbdafa65a46329bdf670c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat-ui.ts",
+      "baselineSha256": "dbc27533f00b1420968a15c440df90e58e73047e9b21f5939cd184c497679b14",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat-ui.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat-ui.ts",
+      "copiedSha256": "dbc27533f00b1420968a15c440df90e58e73047e9b21f5939cd184c497679b14",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/chat.ts",
+      "baselineSha256": "34e1e3931befd9eacdfc97ab1ea3b5e0a5a1b9bcd8bd678042a788f9aa59fd30",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/chat.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/chat.ts",
+      "copiedSha256": "34e1e3931befd9eacdfc97ab1ea3b5e0a5a1b9bcd8bd678042a788f9aa59fd30",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/cli.ts",
+      "baselineSha256": "f2d3466ddf7b00db459c115694d4dfde3bbd3d4e34c5f024544594376ae9d47c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/cli.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/cli.ts",
+      "copiedSha256": "f2d3466ddf7b00db459c115694d4dfde3bbd3d4e34c5f024544594376ae9d47c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/compaction/archive.ts",
+      "baselineSha256": "c2e8c531a15d89a5e65994dc6e9e808011482192a4cfeb36f09af9c6117a6a4a",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/compaction/archive.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/compaction/archive.ts",
+      "copiedSha256": "c2e8c531a15d89a5e65994dc6e9e808011482192a4cfeb36f09af9c6117a6a4a",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/compaction/context.ts",
+      "baselineSha256": "6047f5c6c014ba1f1f4266509776f9e1c76f4567b6ac8b561e1ef9673aa9b9d0",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/compaction/context.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/compaction/context.ts",
+      "copiedSha256": "6047f5c6c014ba1f1f4266509776f9e1c76f4567b6ac8b561e1ef9673aa9b9d0",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/compaction/service.ts",
+      "baselineSha256": "7b540962b3898e9e3767d28b413057050a13242c37ce4d1f2fafc9cb082c5e1a",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/compaction/service.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/compaction/service.ts",
+      "copiedSha256": "7b540962b3898e9e3767d28b413057050a13242c37ce4d1f2fafc9cb082c5e1a",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/compaction/summary-input.ts",
+      "baselineSha256": "2edd3de3de70f22c0af722636bacec4a7888672f5f439bde82258b611a217b73",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/compaction/summary-input.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/compaction/summary-input.ts",
+      "copiedSha256": "2edd3de3de70f22c0af722636bacec4a7888672f5f439bde82258b611a217b73",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/kernel-environment.ts",
+      "baselineSha256": "2e2a98a8d0b254a9216c4e234213bf45b1cffe3be4e73adf7535cbfc680e0f35",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/kernel-environment.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/kernel-environment.ts",
+      "copiedSha256": "2e2a98a8d0b254a9216c4e234213bf45b1cffe3be4e73adf7535cbfc680e0f35",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/models.ts",
+      "baselineSha256": "3f83ab7a4fce5737e556f892931148875d979461dc722a56ce60f0a91d212c02",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/models.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/models.ts",
+      "copiedSha256": "3f83ab7a4fce5737e556f892931148875d979461dc722a56ce60f0a91d212c02",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/python-runtime.ts",
+      "baselineSha256": "2143be9e8efe5d0adac38a750a75cec01a4848a383b3346877ad89c0074dadd9",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/python-runtime.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/python-runtime.ts",
+      "copiedSha256": "2143be9e8efe5d0adac38a750a75cec01a4848a383b3346877ad89c0074dadd9",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/python-state.ts",
+      "baselineSha256": "88bc8a41dec8eed764a8f24742bae7eb56023706e4a7ec6b1536600093e16fc3",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/python-state.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/python-state.ts",
+      "copiedSha256": "88bc8a41dec8eed764a8f24742bae7eb56023706e4a7ec6b1536600093e16fc3",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/repl-tool.ts",
+      "baselineSha256": "26338d67d689560d689da168fbbc405fbb03ff1817a091f6bb9da553f787f938",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/repl-tool.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/repl-tool.ts",
+      "copiedSha256": "0deb6ee75cecd8536b117f214540e459d323fc2e0e4065cf7061c8625b66ebb2",
+      "changedByApprovedPatch": true
+    },
+    {
+      "originalPath": "src/session-log.ts",
+      "baselineSha256": "dd895accca688e25481a631badb1172c4103534b95868190032b1fbba02188ac",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/session-log.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/session-log.ts",
+      "copiedSha256": "dd895accca688e25481a631badb1172c4103534b95868190032b1fbba02188ac",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/session.ts",
+      "baselineSha256": "474448f0cc2cfa4e5084b58d9b7dbd19b2acac583f5e20e9af83a9c1bdd7f3ff",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/session.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/session.ts",
+      "copiedSha256": "474448f0cc2cfa4e5084b58d9b7dbd19b2acac583f5e20e9af83a9c1bdd7f3ff",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "src/task-result.ts",
+      "baselineSha256": "f5b62367ae0f5849f504544b73d266048bca986db029aaeaced7aa45667ae177",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/src/task-result.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/src/task-result.ts",
+      "copiedSha256": "f5b62367ae0f5849f504544b73d266048bca986db029aaeaced7aa45667ae177",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tests/bash-output-trace.test.ts",
+      "baselineSha256": "bbc6b597ec3cefd98b3067dbefedffe37b41be171179ca80fada3fc7f6df1d66",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tests/bash-output-trace.test.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tests/bash-output-trace.test.ts",
+      "copiedSha256": "bbc6b597ec3cefd98b3067dbefedffe37b41be171179ca80fada3fc7f6df1d66",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tests/kernel-environment.test.ts",
+      "baselineSha256": "4b3ce816008cbe2c933ad747196810cfdce628a347555dfa9c3e1e4ebcbf67fe",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tests/kernel-environment.test.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tests/kernel-environment.test.ts",
+      "copiedSha256": "4b3ce816008cbe2c933ad747196810cfdce628a347555dfa9c3e1e4ebcbf67fe",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tests/python-runtime-lifecycle.test.ts",
+      "baselineSha256": "e4c3b9271e7c07e80f9c4b2d7f8a1a48fd415282e15ace2ffff93cdf7b92f141",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tests/python-runtime-lifecycle.test.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tests/python-runtime-lifecycle.test.ts",
+      "copiedSha256": "e4c3b9271e7c07e80f9c4b2d7f8a1a48fd415282e15ace2ffff93cdf7b92f141",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tests/task-result.test.ts",
+      "baselineSha256": "c1136218e4d25ba22b9cbf241e9c35bf765d72b80192fc11d32faf8eb49bfeb6",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tests/task-result.test.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tests/task-result.test.ts",
+      "copiedSha256": "9b5010753959a1f4cb2c81cce43f55d8eff57f5b9873d81eea6f639979d1cdc7",
+      "changedByApprovedPatch": true
+    },
+    {
+      "originalPath": "tools/bench-code/build-environment.ts",
+      "baselineSha256": "a673695a08e4c6b78799fdbff6a6d1fa20d76a550deee69757e57007957237c5",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/build-environment.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/build-environment.ts",
+      "copiedSha256": "a673695a08e4c6b78799fdbff6a6d1fa20d76a550deee69757e57007957237c5",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/campaign.ts",
+      "baselineSha256": "c83c988efe0633c3d1de822b0607f43084295d6436e3f28a52057cf986521c85",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/campaign.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/campaign.ts",
+      "copiedSha256": "c83c988efe0633c3d1de822b0607f43084295d6436e3f28a52057cf986521c85",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/cli.ts",
+      "baselineSha256": "deeb8cf8843c568e21fdb16bef3a8bd2b85fadbf837a43a55d0909738c042226",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/cli.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/cli.ts",
+      "copiedSha256": "deeb8cf8843c568e21fdb16bef3a8bd2b85fadbf837a43a55d0909738c042226",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/docker.ts",
+      "baselineSha256": "6f0b05284ab368df212b3f9891a548959d4b111b76d9d97534b2089795e38539",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/docker.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/docker.ts",
+      "copiedSha256": "6f0b05284ab368df212b3f9891a548959d4b111b76d9d97534b2089795e38539",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/environment/Dockerfile",
+      "baselineSha256": "9e2aac5167531a6cbf82db7afebad64966e5e6ee74aefbcd6e785d39aabb2f8c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/environment/Dockerfile",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/environment/Dockerfile",
+      "copiedSha256": "9e2aac5167531a6cbf82db7afebad64966e5e6ee74aefbcd6e785d39aabb2f8c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/gateway.ts",
+      "baselineSha256": "c0560920a375f89204dd6d876f4e34454330a7cadede19ce32d9f0cee65de997",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/gateway.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/gateway.ts",
+      "copiedSha256": "c0560920a375f89204dd6d876f4e34454330a7cadede19ce32d9f0cee65de997",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/local-worker.ts",
+      "baselineSha256": "8701f23d5e739e7e49aa6b2b2fa3c97eee8069396321336975ac72cc1898bedd",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/local-worker.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/local-worker.ts",
+      "copiedSha256": "8701f23d5e739e7e49aa6b2b2fa3c97eee8069396321336975ac72cc1898bedd",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/model-access.ts",
+      "baselineSha256": "103e208bf5d8db2688b616b77a7faa6351464fbc87065b6517bf596134d95ade",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/model-access.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/model-access.ts",
+      "copiedSha256": "103e208bf5d8db2688b616b77a7faa6351464fbc87065b6517bf596134d95ade",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/navigation.ts",
+      "baselineSha256": "334576b1f8ad14acfd9540d3e20ba4b243b9a3dfe3c32d436090c0883b1858ff",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/navigation.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/navigation.ts",
+      "copiedSha256": "334576b1f8ad14acfd9540d3e20ba4b243b9a3dfe3c32d436090c0883b1858ff",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/patch-grader.ts",
+      "baselineSha256": "bf6aa8785d516b36bf6c877f04d488649d497007f814121ab9226106afb4ce82",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/patch-grader.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/patch-grader.ts",
+      "copiedSha256": "bf6aa8785d516b36bf6c877f04d488649d497007f814121ab9226106afb4ce82",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/preflight.ts",
+      "baselineSha256": "04e77df301135e439c23bea87f6fd5d32975350d3db12c13df456278867cbc4d",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/preflight.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/preflight.ts",
+      "copiedSha256": "04e77df301135e439c23bea87f6fd5d32975350d3db12c13df456278867cbc4d",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/profile.ts",
+      "baselineSha256": "2bd0597e5c99d0bc0e3ad74af1e22bc013a36476290090688f12ecb49a8a9f80",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/profile.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/profile.ts",
+      "copiedSha256": "2bd0597e5c99d0bc0e3ad74af1e22bc013a36476290090688f12ecb49a8a9f80",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/provenance.ts",
+      "baselineSha256": "880152cb40d159b9e61e6fe0d37acab6f32b39b850b5c73d03c263e4d885b0a9",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/provenance.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/provenance.ts",
+      "copiedSha256": "880152cb40d159b9e61e6fe0d37acab6f32b39b850b5c73d03c263e4d885b0a9",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/score.ts",
+      "baselineSha256": "0dac10d4c40860365b64c245304719d052fdfe7d63b3ba2a9ddf3fe930b22058",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/score.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/score.ts",
+      "copiedSha256": "0dac10d4c40860365b64c245304719d052fdfe7d63b3ba2a9ddf3fe930b22058",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/specs.ts",
+      "baselineSha256": "37a8cf7f70f3c48cf5ff60d36cd647d3be7d52db73f264f4fd44ca8a4ee1889e",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/specs.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/specs.ts",
+      "copiedSha256": "37a8cf7f70f3c48cf5ff60d36cd647d3be7d52db73f264f4fd44ca8a4ee1889e",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench-code/syntax-grade.py",
+      "baselineSha256": "076931258cfc92bf300f7eacf58846dddae8d54ac2d53ebe2a8c98e98a80d66a",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench-code/syntax-grade.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench-code/syntax-grade.py",
+      "copiedSha256": "076931258cfc92bf300f7eacf58846dddae8d54ac2d53ebe2a8c98e98a80d66a",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/adapters.ts",
+      "baselineSha256": "ab512f27961601f4dd69e9a91b58d09b8bd9628780e661f75df6c392d675b91c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/adapters.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/adapters.ts",
+      "copiedSha256": "ab512f27961601f4dd69e9a91b58d09b8bd9628780e661f75df6c392d675b91c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/inputs.ts",
+      "baselineSha256": "4abc785b809ac65c698f74df239524673953511ac5afccb1d3537d4cb13a9f24",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/inputs.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/inputs.ts",
+      "copiedSha256": "4abc785b809ac65c698f74df239524673953511ac5afccb1d3537d4cb13a9f24",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/local-trace.ts",
+      "baselineSha256": "3beb621c7b040aa52ae83722ae9d18c155842050b3d657951f8c38f24ce93d93",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/local-trace.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/local-trace.ts",
+      "copiedSha256": "3beb621c7b040aa52ae83722ae9d18c155842050b3d657951f8c38f24ce93d93",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/parsers.ts",
+      "baselineSha256": "aaf18ef60b4e16cfb4493e2482b5893bdbb27ba72e2557205ccc0b77fa17c0b7",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/parsers.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/parsers.ts",
+      "copiedSha256": "aaf18ef60b4e16cfb4493e2482b5893bdbb27ba72e2557205ccc0b77fa17c0b7",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/process.ts",
+      "baselineSha256": "a5f9af711a61f5879c8fc648683cf6b63b9a04516f1247cabcee8e1a3180aa58",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/process.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/process.ts",
+      "copiedSha256": "a5f9af711a61f5879c8fc648683cf6b63b9a04516f1247cabcee8e1a3180aa58",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/report.ts",
+      "baselineSha256": "12f897655053049ab95782d41b78f864bfde7394d80aa4d4e561aa978343fd9c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/report.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/report.ts",
+      "copiedSha256": "12f897655053049ab95782d41b78f864bfde7394d80aa4d4e561aa978343fd9c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/runner.ts",
+      "baselineSha256": "cb17524dfa7a572b06f7ddd43eb7f7a20afebd6a152cf161bdbd0f11dfb905c2",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/runner.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/runner.ts",
+      "copiedSha256": "cb17524dfa7a572b06f7ddd43eb7f7a20afebd6a152cf161bdbd0f11dfb905c2",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "tools/bench/types.ts",
+      "baselineSha256": "ae25134dc9c945e1418bd5ac46f32055414829dc9865b762645113f68e6bfd47",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/tools/bench/types.ts",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/tools/bench/types.ts",
+      "copiedSha256": "ae25134dc9c945e1418bd5ac46f32055414829dc9865b762645113f68e6bfd47",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/LICENSE",
+      "baselineSha256": "e0d1bf8d137e6d56e98ee968402b0b7f324c5c85ea505e4fd7b6b78615bc4e7a",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/LICENSE",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/LICENSE",
+      "copiedSha256": "e0d1bf8d137e6d56e98ee968402b0b7f324c5c85ea505e4fd7b6b78615bc4e7a",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/PROVENANCE.md",
+      "baselineSha256": "b34013f80d0a1b1110ec2d5053170a9ecac3631382260e2b1ab81bdbe815ce3d",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/PROVENANCE.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/PROVENANCE.md",
+      "copiedSha256": "b34013f80d0a1b1110ec2d5053170a9ecac3631382260e2b1ab81bdbe815ce3d",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/UPSTREAM-SHA256.json",
+      "baselineSha256": "59d418ae4775114ea745e6787ace5d1e615e896fb8ec06aa04be2210cfbb3d12",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/UPSTREAM-SHA256.json",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/UPSTREAM-SHA256.json",
+      "copiedSha256": "59d418ae4775114ea745e6787ace5d1e615e896fb8ec06aa04be2210cfbb3d12",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/__init__.py",
+      "baselineSha256": "16795e8b10b0007fac9817560963fcec35f21bc1108712ee0ec166aee90adade",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/__init__.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/__init__.py",
+      "copiedSha256": "16795e8b10b0007fac9817560963fcec35f21bc1108712ee0ec166aee90adade",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/_winjob.py",
+      "baselineSha256": "6709c169256e44b1c485e3285c4a4c1ae9ec779e899275ab192d191b82f5ede9",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/_winjob.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/_winjob.py",
+      "copiedSha256": "6709c169256e44b1c485e3285c4a4c1ae9ec779e899275ab192d191b82f5ede9",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/bash.py",
+      "baselineSha256": "cc2f9a79a0c68699b5a0461fd7f2026bc73273991de13c1d335050d3a10443b0",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/bash.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/bash.py",
+      "copiedSha256": "cc2f9a79a0c68699b5a0461fd7f2026bc73273991de13c1d335050d3a10443b0",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/factory.py",
+      "baselineSha256": "01ae9ac07de0293357d3b266b048cb53ec7988f89d89ef8f84e06fe0aa95ef5c",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/factory.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/factory.py",
+      "copiedSha256": "01ae9ac07de0293357d3b266b048cb53ec7988f89d89ef8f84e06fe0aa95ef5c",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/file_guard.py",
+      "baselineSha256": "cf7544405f8e3314cfd92301138fbd200ef7f4ba525a52dd7d5b81a01c907e02",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/file_guard.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/file_guard.py",
+      "copiedSha256": "cf7544405f8e3314cfd92301138fbd200ef7f4ba525a52dd7d5b81a01c907e02",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/harness.py",
+      "baselineSha256": "684e24e1f871e38ddbc814c85d3a711907c493cc5f7083ab498fffb447f7f6fd",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/harness.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/harness.py",
+      "copiedSha256": "684e24e1f871e38ddbc814c85d3a711907c493cc5f7083ab498fffb447f7f6fd",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py",
+      "baselineSha256": "9c6c6c0b318431798c80bc83055c6cca4f83e325ff7ee56dc256ee731c3d59d6",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/inbox_lifecycle.py",
+      "copiedSha256": "9c6c6c0b318431798c80bc83055c6cca4f83e325ff7ee56dc256ee731c3d59d6",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/repl.md",
+      "baselineSha256": "524f8bf2d52f4d3682707eabc3dac61ea9122162ede9981504abac08c4cc0187",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/repl.md",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/repl.md",
+      "copiedSha256": "524f8bf2d52f4d3682707eabc3dac61ea9122162ede9981504abac08c4cc0187",
+      "changedByApprovedPatch": false
+    },
+    {
+      "originalPath": "vendor/prime-agent-runtime/src/rlm/repl.py",
+      "baselineSha256": "440c601f06e52b5bc7446adbb68328a4abbd1e9cbc6bdcf238e33f16daecf2eb",
+      "baselineSource": ".harness-state/codebench-repl-persistence-2026-12-08/before/vendor/prime-agent-runtime/src/rlm/repl.py",
+      "copiedPath": ".harness-state/codebench-repl-persistence-2026-12-08/measurement-checkout/vendor/prime-agent-runtime/src/rlm/repl.py",
+      "copiedSha256": "440c601f06e52b5bc7446adbb68328a4abbd1e9cbc6bdcf238e33f16daecf2eb",
+      "changedByApprovedPatch": false
+    }
+  ],
+  "additionalSupportTestSources": ".harness-state/codebench-repl-persistence-2026-12-08/isolated-test-provenance.json",
+  "credentialPolicy": "No .env/auth/config copied; shared .env.local consumed only by node env loader outside Docker build context."
+}

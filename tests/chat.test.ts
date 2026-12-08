@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PassThrough, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { runChat, renderChatAnswer } from "../src/chat.ts";
+import { AgentSession } from "../src/session.ts";
+import { createModelAccess } from "../src/models.ts";
+
+// Offline transports only, with the real Pi agent and Python process.
+const access = createModelAccess({ OPENAI_API_KEY: "test-only" });
+const selector = "openai/gpt-4.1-mini";
+function message(model: Parameters<StreamFn>[0], text: string, stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage {
+  return { role: "assistant", content: [{ type: "text", text }], stopReason,
+    api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+}
+function textStream(waitMs = 0): StreamFn {
+  return (model, context) => {
+    const stream = createAssistantMessageEventStream();
+    void delay(waitMs).then(() => {
+      stream.push({ type: "done", reason: "stop", message: message(model, `réponse-${context.messages.filter(m => m.role === "user").length}`) });
+      stream.end();
+    });
+    return stream;
+  };
+}
+function io() {
+  const input = new PassThrough();
+  let stdout = "", stderr = "";
+  const output = new Writable({ write(chunk, _encoding, done) { stdout += chunk.toString(); done(); } });
+  const diagnostics = new Writable({ write(chunk, _encoding, done) { stderr += chunk.toString(); done(); } });
+  const controller = new AbortController();
+  return { input, output, diagnostics, controller, signal: controller.signal, onInterrupt: () => controller.abort(),
+    stdout: () => stdout, stderr: () => stderr };
+}
+function closed(session: AgentSession) {
+  assert.equal(session.runtime.usable, false);
+  assert.throws(() => process.kill(session.runtime.process.pid!, 0), { code: "ESRCH" });
+}
+
+test("chat offline : lignes pipées conservées jusqu'à EOF ; fermeture après deux réponses", async () => {
+  const session = await AgentSession.start({ ...access, stream: textStream(10) }, selector);
+  const streams = io();
+  const chat = runChat(session, streams);
+  streams.input.end("premier\nsecond\n");
+  await chat;
+  assert.equal(streams.stdout(), "réponse-1\nréponse-2\n");
+  assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 2);
+  closed(session);
+});
+
+test("chat offline : aide/commandes locales, /quit et /exit ferment sans nouvel appel", async () => {
+  for (const exit of ["/exit", "/quit"]) {
+    let calls = 0;
+    const session = await AgentSession.start({ ...access, stream: (...args) => { calls++; return textStream()(...args); } }, selector);
+    const streams = io();
+    const chat = runChat(session, streams);
+    streams.input.end(`\n/help\n/inconnue\nbonjour\n${exit}\nignoré\n`);
+    await chat;
+    assert.equal(calls, 1);
+    assert.match(streams.stdout(), /Entrée : envoyer/);
+    assert.match(streams.stdout(), /réponse-1/);
+    assert.match(streams.stderr(), /Commande inconnue/);
+    closed(session);
+  }
+});
+
+test("chat offline : délai renouvelé par message, aucune expiration pendant l'inactivité", { timeout: 5000 }, async () => {
+  const session = await AgentSession.start({ ...access, stream: textStream(120) }, selector);
+  const streams = io();
+  const chat = runChat(session, { ...streams, requestMs: 200 });
+  await delay(260); // Longer than the per-message deadline, before any input.
+  assert.equal(session.runtime.usable, true);
+  streams.input.end("un\ndeux\ntrois\n/exit\n");
+  await chat; // Three 120ms messages exceed one 200ms conversation timer.
+  assert.equal(streams.stdout(), "réponse-1\nréponse-2\nréponse-3\n");
+  closed(session);
+});
+
+test("chat offline : timeout et annulation active ferment, sans réponse de secours", async () => {
+  for (const mode of ["timeout", "interrupt"]) {
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const stream: StreamFn = (model, _context, options) => {
+      const events = createAssistantMessageEventStream();
+      options?.signal?.addEventListener("abort", () => {
+        events.push({ type: "error", reason: "aborted", error: message(model, "", "aborted") }); events.end();
+      }, { once: true });
+      started();
+      return events;
+    };
+    const session = await AgentSession.start({ ...access, stream }, selector);
+    const streams = io();
+    const chat = runChat(session, { ...streams, requestMs: mode === "timeout" ? 30 : 1000 });
+    const rejected = assert.rejects(chat);
+    streams.input.write("attendre\n");
+    await ready;
+    if (mode === "interrupt") streams.onInterrupt();
+    await rejected;
+    assert.equal(streams.stdout(), "");
+    closed(session);
+  }
+});
+
+test("chat offline : Ctrl-C readline pendant l'inactivité quitte proprement", async () => {
+  const session = await AgentSession.start({ ...access, stream: textStream() }, selector);
+  const streams = io();
+  const chat = runChat(session, { ...streams, terminal: true });
+  streams.input.write("\x03");
+  await chat;
+  assert.equal(streams.signal.aborted, true);
+  assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 0);
+  closed(session);
+});
+
+test("rendu : statut et lacunes déclarés, texte/source lisibles, aucun JSON deviné", () => {
+  assert.equal(renderChatAnswer('{"status":"done"}'), '{"status":"done"}');
+  for (const status of ["partial", "blocked"] as const) {
+    assert.equal(renderChatAnswer("ignored", { status, artifact: { answer: "utile" }, checks: ["lu"], remaining: ["manque"] }),
+      `[${status}]\nutile\nVérifications : lu\nÀ suivre : manque`);
+  }
+  assert.equal(renderChatAnswer("ignored", { status: "done", artifact: { source: "print(42)" }, checks: [], remaining: [] }), "[done]\nprint(42)");
+});
+
+test("chat /new : fermeture avant factory, nouveau PID/identité, historique et namespace réellement neufs", async () => {
+  const sessions: AgentSession[] = [];
+  let factoryCalls = 0, namespaceWasFresh = false;
+  let current: AgentSession;
+  const stream: StreamFn = (model, context) => {
+    assert.equal(context.messages.filter(m => m.role === "user").length, 1, "history starts empty for each session");
+    const events = createAssistantMessageEventStream();
+    void current.runtime.execute("print('marker' in globals())").then(cell => {
+      namespaceWasFresh ||= cell.stdout === "False\n";
+      events.push({ type: "done", reason: "stop", message: message(model, "réponse-unique") }); events.end();
+    });
+    return events;
+  };
+  current = await AgentSession.start({ ...access, stream }, selector);
+  sessions.push(current);
+  await current.runtime.execute("marker = 'old-namespace'");
+  const streams = io();
+  const chat = runChat(current, { ...streams, createSession: async signal => {
+    ++factoryCalls;
+    closed(current);
+    current = await AgentSession.start({ ...access, stream }, selector, signal);
+    sessions.push(current);
+    return current;
+  } });
+  streams.input.end("avant\n/new\naprès\n/exit\n");
+  await chat;
+  assert.equal(factoryCalls, 1);
+  assert.notEqual(sessions[0]!.agent.sessionId, sessions[1]!.agent.sessionId);
+  assert.notEqual(sessions[0]!.runtime.process.pid, sessions[1]!.runtime.process.pid);
+  assert.equal(namespaceWasFresh, true);
+  assert.match(streams.stdout(), /Nouveau contexte/);
+  for (const session of sessions) closed(session);
+});
+
+test("chat commandes locales : /new sans factory, /compact absent, /vars sans appel modèle", async () => {
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream: (...args) => { ++calls; return textStream()(...args); } }, selector);
+  await session.runtime.execute("answer = 42");
+  const streams = io();
+  const chat = runChat(session, streams);
+  streams.input.end("/new\n/vars\n/compact\n/compact status\nbonjour\n/exit\n");
+  await chat;
+  assert.equal(calls, 1);
+  assert.match(streams.stdout(), /aucune factory/);
+  assert.match(streams.stdout(), /answer · int · 42/);
+  assert.match(streams.stdout(), /Compaction non configurée/);
+  assert.match(streams.stdout(), /réponse-1/);
+  closed(session);
+});
+
+test("chat /new échoué : ancien kernel fermé, aucun repli sur le vieux contexte", async () => {
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream: (...args) => { ++calls; return textStream()(...args); } }, selector);
+  const streams = io();
+  const chat = runChat(session, { ...streams, createSession: async () => { closed(session); throw new Error("factory-failed"); } });
+  streams.input.end("/new\nmessage-interdit\n");
+  await assert.rejects(chat, /factory-failed/);
+  assert.equal(calls, 0);
+  closed(session);
+});
+
+test("chat /compact configuré : demande pending vraie, aucun appel de synthèse hors d'une requête", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const path = await mkdtemp(join(tmpdir(), "harness-tui-compact-"));
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream: (...args) => { ++calls; return textStream()(...args); } }, selector,
+    undefined, { compaction: { directory: join(path, "archive"), objective: "test local" } });
+  try {
+    const streams = io();
+    const chat = runChat(session, streams);
+    streams.input.end("/compact\n/compact status\n/exit\n");
+    await chat;
+    assert.equal(calls, 0);
+    assert.equal(session.compaction!.status().status, "pending");
+    assert.equal(session.compaction!.status().current, null);
+    assert.match(streams.stdout(), /Aucune synthèse publiée par cette commande/);
+    assert.match(streams.stdout(), /"status":"pending"/);
+  } finally { await session.close(); await rm(path, { recursive: true, force: true }); }
+});
+
+test("chat sans délai par défaut : horloge avancée au-delà de 180s, puis réponse et EOF propres", async t => {
+  let release!: () => void, started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  let requestSignal: AbortSignal | undefined;
+  const stream: StreamFn = (model, _context, options) => {
+    requestSignal = options?.signal;
+    const events = createAssistantMessageEventStream();
+    release = () => { events.push({ type: "done", reason: "stop", message: message(model, "après-180s") }); events.end(); };
+    started();
+    return events;
+  };
+  const session = await AgentSession.start({ ...access, stream }, selector);
+  const streams = io();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const chat = runChat(session, streams);
+    streams.input.end("attendre\n");
+    await ready;
+    t.mock.timers.tick(180_001);
+    assert.equal(requestSignal?.aborted, false);
+    // Restore native lifecycle timers before closing Python.
+    t.mock.timers.reset();
+    release();
+    await chat;
+    assert.equal(streams.stdout(), "après-180s\n");
+    closed(session);
+  } finally { t.mock.timers.reset(); await session.close(); }
+});
+
+test("délai explicite invalide refusé sans appel et avec nettoyage", async () => {
+  for (const requestMs of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
+    let calls = 0;
+    const session = await AgentSession.start({ ...access, stream: (...args) => { calls++; return textStream()(...args); } }, selector);
+    await assert.rejects(runChat(session, { ...io(), requestMs }), /requestMs/);
+    assert.equal(calls, 0);
+    closed(session);
+  }
+});

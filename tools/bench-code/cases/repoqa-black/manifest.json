@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "kind": "repoqa-files-ast-v1",
+  "id": "repoqa-black-first-needle",
+  "datasetRevision": "e6728df0ffcd912173dce77de9a2aeaa2687f033",
+  "datasetUrl": "https://raw.githubusercontent.com/evalplus/repoqa_release/e6728df0ffcd912173dce77de9a2aeaa2687f033/repoqa-2024-04-20.json.gz",
+  "datasetSha256": "e05b3f86081ef4143747c766baea295ae8546da66fcfd606f220092df7862162",
+  "datasetBytes": 10748755,
+  "repo": "psf/black",
+  "commit": "f03ee113c9f3dfeb477f2d4247bfb7de2e5f465c",
+  "selection": "First repository in python array, first needle in published order, no difficulty/output filter.",
+  "description": "\n1. **Purpose**: To combine adjacent strings into a single string within a line of code, ensuring that the merged result is syntactically correct.\n2. **Input**: A line of code and a list of indices indicating the starting points of groups of strings to be merged.\n3. **Output**: A modified line of code with the specified groups of strings merged, or an error if the merge cannot be performed.\n4. **Procedure**: \n   - The function iterates over the provided indices, each representing the start of a group of adjacent strings.\n   - For each index, it checks if the group of strings can be merged without violating syntax rules.\n   - If valid, it merges the strings and updates a dictionary with the new string and its position.\n   - If no strings can be merged, it returns an error.\n   - Otherwise, it constructs a new line of code with the merged strings and any remaining elements from the original line, including comments.\n",
+  "files": [
+    {
+      "path": "src/black/__init__.py",
+      "bytes": 51779,
+      "sha256": "4e9ed59ea80221aa39785b0a2e85e6030d78ce8bdcc6d80a80d5464129653486"
+    },
+    {
+      "path": "src/black/__main__.py",
+      "bytes": 47,
+      "sha256": "9a881e038a3dcede30fae7cabda42348486d4a042470c54b2bd0a1bdd079c07f"
+    },
+    {
+      "path": "src/black/_width_table.py",
+      "bytes": 10761,
+      "sha256": "da54a7138b3f9d55d77c88fd84fdaa5804aa5fc234d375b104ce713e77a50eb4"
+    },
+    {
+      "path": "src/black/brackets.py",
+      "bytes": 12426,
+      "sha256": "bd20d4d74577702cc0a983be5c4f69ced454c78f4095a7cb442102029cc6cecc"
+    },
+    {
+      "path": "src/black/cache.py",
+      "bytes": 4835,
+      "sha256": "e705c1da7a11cd321fa78166fd716ed86c97de4c5c1c3cf056dc0abf8518d813"
+    },
+    {
+      "path": "src/black/comments.py",
+      "bytes": 15983,
+      "sha256": "f42046921676b3e4f503e6340a71e84687102b54754f8465965091c72c69ffe5"
+    },
+    {
+      "path": "src/black/concurrency.py",
+      "bytes": 6410,
+      "sha256": "a321514a0e708ac4e2d9d34b2a283a0a6ed1dae1d657091f2db23aa42651342a"
+    },
+    {
+      "path": "src/black/const.py",
+      "bytes": 321,
+      "sha256": "53b7039e15a58e6ae278eb4f05474ed95733ebd27f55707af81afde30b8256ea"
+    },
+    {
+      "path": "src/black/debug.py",
+      "bytes": 1906,
+      "sha256": "1e6a499dae4a8702e981092a106476157e86466276b45878265e97d9a311dda9"
+    },
+    {
+      "path": "src/black/files.py",
+      "bytes": 14665,
+      "sha256": "c59cd77e60dfda07966678e8396f8ac98e81662794c3d8cb626f3aa737585b46"
+    },
+    {
+      "path": "src/black/handle_ipynb_magics.py",
+      "bytes": 13364,
+      "sha256": "78050b0900a64116e096e491bb98c540db482cca579e365636839540b89a109f"
+    },
+    {
+      "path": "src/black/linegen.py",
+      "bytes": 67152,
+      "sha256": "9f389a9f991f2b67e2d54afd96cec3c9c39c8c694cd487606deb2ff2c3290b83"
+    },
+    {
+      "path": "src/black/lines.py",
+      "bytes": 39261,
+      "sha256": "e8677f323c0f84c8df45caa332905f7998caf449d453036050b2f4987b254d5e"
+    },
+    {
+      "path": "src/black/mode.py",
+      "bytes": 8446,
+      "sha256": "246fa701104be7e05d10129f089d14909a267a7283b45ab1b7580c9ef81d0e84"
+    },
+    {
+      "path": "src/black/nodes.py",
+      "bytes": 28915,
+      "sha256": "361ef5dac0edccb664284b8057c08e05c0d39354ad82747351bc16a2aa35d675"
+    },
+    {
+      "path": "src/black/numerics.py",
+      "bytes": 1655,
+      "sha256": "c511a74d274c55b4da03d20679c85cf0933e708b89182737dbab3bd61917248c"
+    },
+    {
+      "path": "src/black/output.py",
+      "bytes": 3939,
+      "sha256": "86193aef8ea564131b1ae27554b82397f26b9fb62f6f6e190456827e93bf8a33"
+    },
+    {
+      "path": "src/black/parsing.py",
+      "bytes": 7518,
+      "sha256": "39c98a9078fc2036332b831c28ed648bdc26c8dc7f877fcc80e0ac54dd50d6c8"
+    },
+    {
+      "path": "src/black/ranges.py",
+      "bytes": 18820,
+      "sha256": "c1d107da23cfbaffd61d105864908b6e76074e96bd999842609f77749515b9f6"
+    },
+    {
+      "path": "src/black/report.py",
+      "bytes": 3452,
+      "sha256": "8a090d8bc891e45a926b5b1775d4be1e7a2a5bb0aaecfbde0a61427ddfa937ac"
+    },
+    {
+      "path": "src/black/rusty.py",
+      "bytes": 557,
+      "sha256": "e0b2a8dca4d459867670de902a6c306556ec08db767e9bb9973b9ed95faec480"
+    },
+    {
+      "path": "src/black/schema.py",
+      "bytes": 617,
+      "sha256": "3e2490e474aba8599dbaa0bfdbff93ffee4643c16bf880d81ba91bca20bf3b26"
+    },
+    {
+      "path": "src/black/strings.py",
+      "bytes": 11148,
+      "sha256": "67534b3d5c328cb1841deece93c77db0f784fe33221db3b22bb450fd8e5d7f4d"
+    },
+    {
+      "path": "src/black/trans.py",
+      "bytes": 95476,
+      "sha256": "b284d09bc46948a47d9cd78fb0ae5ae22a1c4da1340f0722c3bd2244aab3f1af"
+    },
+    {
+      "path": "src/blackd/__init__.py",
+      "bytes": 8867,
+      "sha256": "5eaa9eb22f22080b4bbd9490f830da8408bac5903152d85ec6f14a0bef3316f8"
+    },
+    {
+      "path": "src/blackd/__main__.py",
+      "bytes": 37,
+      "sha256": "2f8c407038752b9cdbe92b09075d3601ec16d86d773fdfb0d91884c2e163f160"
+    },
+    {
+      "path": "src/blackd/middlewares.py",
+      "bytes": 1585,
+      "sha256": "412edcb3ce8e8ee6aa87ae1d1a77a29a127e7f7d2b0c8eb8e9cdbbb6ce03c21d"
+    },
+    {
+      "path": "src/black/resources/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "promptSha256": "41d1cb16c0aa5c948105365966bffde77e0d4cefab7d9954586f08230ac2fd32",
+  "goldSha256": "b65643af8a8fea4e28d1766f210528b3440c0b3120bf49391838dec46fd41489",
+  "datasetTagObject": "9a01e0d511ad8b9cae1cd38bf8d11ccefc17dc82"
+}
