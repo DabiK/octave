@@ -9,6 +9,7 @@ import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRo
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
   --chat     /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --sessions Lister les journaux locaux sans accès fournisseur
@@ -23,7 +24,7 @@ Raisonnement : max demandé pour le principal et chaque enfant ; maximum pris en
 Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
 
 async function main(): Promise<void> {
-  const { args, subagents } = parseSubagentsArgs(process.argv.slice(2));
+  const { args, subagents, maxDepth } = parseSubagentsArgs(process.argv.slice(2));
   if (args[0] === "--sessions" || args[0] === "--session") {
     try {
       const root = sessionLogRoot();
@@ -80,7 +81,7 @@ async function main(): Promise<void> {
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), subagents,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), subagents, maxDepth,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },

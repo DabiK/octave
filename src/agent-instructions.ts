@@ -7,9 +7,12 @@ Pour une tâche sur le dépôt, délègue dès le départ, avant de mener toi-m�
 Transmets fidèlement la demande et ses critères ; ajoute un livrable/format ou des contraintes seulement s'ils précisent le besoin. Le worker possède l'exécution et la validation de sa tâche. Pendant ce travail, avance sur une responsabilité distincte ou attends, sans enquête parallèle sur le même sujet.
 Au retour, examine le livrable, les checks et les limites ; utilise les vérifications rapportées sans les rejouer par défaut. Interviens pour un critère non couvert, une contradiction entre résultat et preuves, un changement ultérieur invalidant une vérification ou un risque d'intégration entre contributions. Identifie cette lacune et traite-la seule, de préférence avec le worker concerné si l'API le permet. Sans lacune identifiable, restitue.`;
 
-export const WORKER_INSTRUCTIONS = `Tu es le worker : possède la tâche reçue, de l'exploration à la validation, dans ton propre contexte Python. Tu es leaf : la délégation récursive est refusée.
+const workerInstructions = (delegation: string) => `Tu es le worker : possède la tâche reçue, de l'exploration à la validation, dans ton propre contexte Python. ${delegation}
 Effectue des vérifications proportionnées au changement et aux conventions du projet, en commençant par le comportement concerné. Élargis pour une dépendance, un échec ou une instruction qui le justifie ; la suite complète est possible, sans être une étape automatique.
 Rapporte la commande ou méthode, le résultat, le périmètre et les limites des vérifications réellement exécutées sur la version remise ; distingue échec préexistant et régression. Dès que la couverture suffit sans incertitude identifiée nécessitant plus de travail, remets le livrable et conserve les incertitudes restantes dans ses limites. Si une lacune empêche de finir, remets honnêtement le travail utile en partial ou blocked.`;
+
+export const WORKER_INSTRUCTIONS = workerInstructions("Tu es leaf : la délégation récursive est refusée.");
+export const MANAGER_INSTRUCTIONS = workerInstructions("Pour orchestrer des étapes distinctes (développement puis revue), utilise task.run avec un objectif explicite pour chaque enfant. Tes enfants sont leaf.");
 
 export const DELEGATION_API = `Délégation simple, dans une seule cellule Python :
 r = await task.run()

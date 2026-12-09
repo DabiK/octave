@@ -125,7 +125,7 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
     undefined, { onTrace: event => traces.push(event) });
   try {
     assert.equal(session.subagents, "enabled");
-    for (const text of [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, "Les enfants sont leaf"]) assert.ok(session.agent.state.systemPrompt.includes(text));
+    for (const text of [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]) assert.ok(session.agent.state.systemPrompt.includes(text));
     assert.ok(!session.agent.state.systemPrompt.includes(WORKER_INSTRUCTIONS));
     assert.ok(!session.agent.state.systemPrompt.includes(SOLO_INSTRUCTIONS));
     const result = await session.runtime.execute("assert all(callable(getattr(task,n)) for n in ['run','spawn','wait','collect','request','finish'])\nassert await rlm.list_subagents()==[]");

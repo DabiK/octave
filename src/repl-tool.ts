@@ -11,7 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
-import { DELEGATION_API, ENVIRONMENT_API, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
+import { DELEGATION_API, ENVIRONMENT_API, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -83,7 +83,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
   };
 }
 
-export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
@@ -135,9 +135,9 @@ Regroupe dans une même cellule les opérations dont la suite est déjà déterm
 
 Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu’une vérification nouvelle l’exige. Un résultat de test concerne la version du code sur laquelle il a été exécuté.`,
         ENVIRONMENT_API,
-        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
+        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
-        ...(subagents === "enabled" ? ["Les enfants sont leaf, isolés par processus et état Pi, avec le même accès au disque local. Pas de récursion ni de changement cwd/kind. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
+        ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
         `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
       ].join("\n"),

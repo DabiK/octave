@@ -27,6 +27,8 @@ bash, la remise et la compaction restent disponibles.
 
 ## Sous-agents : worker vierge ou branche
 
+Avec la profondeur par défaut de 2, un worker peut orchestrer un développeur puis un reviewer via deux `task.run(...)` successifs. Les branches fork restent terminales. Les limites de 8 admissions et 4 enfants actifs sont partagées par tout l’arbre. Utilise `--max-depth 1` pour limiter la délégation aux enfants directs.
+
 Le principal a deux façons de confier un travail :
 
 - `await task.run(objectif)` lance un worker vierge. Il ne voit ni la

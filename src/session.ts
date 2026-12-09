@@ -53,6 +53,8 @@ function closeOpenCalls(messages: AgentMessage[], text: string): AgentMessage[] 
   return base;
 }
 interface Child {
+  parentId: string;
+  depth: number;
   id: string;
   name: string;
   model: Model<Api>;
@@ -81,6 +83,8 @@ async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<
 export interface SessionOptions {
   /** Internal subagent capabilities; independent of concurrency limits. Enabled by default. */
   subagents?: SubagentPolicy;
+  /** Main is depth zero. Spawned workers at the limit cannot delegate. */
+  maxDepth?: 1 | 2;
   cwd?: string;
   /** Standard automatic/manual compaction. Main agent only. */
   compaction?: CompactionOptions;
@@ -164,6 +168,7 @@ export class AgentSession {
 
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
     options = { ...options, subagents: subagentPolicy(options.subagents) };
+    if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector);
     signal?.throwIfAborted();
@@ -291,14 +296,21 @@ export class AgentSession {
     return { ...this.snapshot(child), status: child.status === "done" ? "completed" : child.status };
   }
 
-  private target(selector: unknown): Child {
+  private directChildren(parentId: string) {
+    return Array.from(this.children.values()).filter(child => child.parentId === parentId);
+  }
+
+  private target(selector: unknown, parentId: string): Child {
     if (typeof selector !== "string") throw new AgentRunError("Identifiant enfant invalide.");
-    const child = this.children.get(selector) ?? Array.from(this.children.values()).find(row => row.name === selector);
-    if (!child) throw new AgentRunError(`Enfant inconnu : ${selector}.`);
+    const child = this.children.get(selector) ?? this.directChildren(parentId).find(row => row.name === selector);
+    if (!child || child.parentId !== parentId) throw new AgentRunError(`Enfant inconnu : ${selector}.`);
     return child;
   }
 
-  private async handle(data: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
+    const parentId = owner?.id ?? "main";
+    if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Agent enfant leaf : délégation indisponible.");
+    if (owner && !["task.wait", "task.collect", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session fermée.");
     assertSubagentOperation(this.subagents, data.type);
@@ -318,7 +330,7 @@ export class AgentSession {
       case "task.collect":
       case "task.wait": {
         if (!Array.isArray(data.targets)) throw new AgentRunError("task.wait/collect : targets liste requise.");
-        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value)))] : [...this.children.values()];
+        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
         if (data.type === "task.wait") await waitForChildren(selected, signal);
         return { results: selected.map(child => this.snapshot(child)) };
       }
@@ -332,13 +344,13 @@ export class AgentSession {
       }
       case "task.checkpoint": return this.checkpoint(data);
       case "task.fork": return this.fork(data);
-      case "rlm.run": return this.spawn(data);
-      case "rlm.list_subagents": return { subagents: Array.from(this.children.values(), child => this.roster(child)) };
+      case "rlm.run": return this.spawn(data, owner);
+      case "rlm.list_subagents": return { subagents: this.directChildren(parentId).map(child => this.roster(child)) };
       case "rlm.collect": {
         if (!Array.isArray(data.targets) || !Number.isInteger(data.timeout_ms) || Number(data.timeout_ms) < 0 || Number(data.timeout_ms) > LIMITS.collectMs) {
           throw new AgentRunError(`collect : targets liste, timeout_ms entre 0 et ${LIMITS.collectMs} requis.`);
         }
-        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value)))] : [...this.children.values()];
+        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
         if (Number(data.timeout_ms) > 0) {
           await new Promise<void>((resolve, reject) => {
             const abort = () => { cleanup(); reject(new AgentRunError("Collecte interrompue.")); };
@@ -351,7 +363,7 @@ export class AgentSession {
         return { results: selected.map(child => this.snapshot(child)) };
       }
       case "rlm.delete_subagent": {
-        const child = this.target(data.target);
+        const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
         this.children.delete(child.id);
@@ -361,7 +373,7 @@ export class AgentSession {
     }
   }
 
-  private spawn(data: Record<string, unknown>) {
+  private spawn(data: Record<string, unknown>, owner?: Child) {
     assertSubagentOperation(this.subagents, "rlm.run");
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     const kwargs = data.kwargs;
@@ -373,17 +385,18 @@ export class AgentSession {
     if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Politique commune : thinking='max' requis, ou omettre thinking ; tout autre niveau est refusé.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Prompt enfant vide ou trop long.");
     if (typeof args.name !== "string" || !/^[\w-]{1,64}$/.test(args.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
-    if (Array.from(this.children.values()).some(child => child.name === args.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    if (this.directChildren(owner?.id ?? "main").some(child => child.name === args.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
     if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Sélecteur modèle vide/invalide ; omettre model pour hériter.");
-    const selector = typeof args.model === "string" ? args.model : `${this.model.provider}/${this.model.id}`;
+    const inherited = owner?.model ?? this.model;
+    const selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
-    const child: Child = { id: `child:${++this.sequence}`, name: args.name, model, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, status: "running", started: Date.now(), done: Promise.resolve() };
     ++this.admissions;
     this.children.set(child.id, child);
-    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: "main", name: child.name,
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
       model: `${model.provider}/${model.id}`, objective: data.prompt });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     child.done = this.runChild(child, data.prompt);
@@ -411,7 +424,7 @@ export class AgentSession {
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Objectif de branche vide ou trop long.");
     if (typeof data.name !== "string" || !/^[\w-]{1,64}$/.test(data.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
-    if (Array.from(this.children.values()).some(child => child.name === data.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    if (this.directChildren("main").some(child => child.name === data.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
     if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     let base: ForkBase, owned = false;
@@ -421,10 +434,10 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name: data.name, model: this.model, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, status: "running", started: Date.now(), done: Promise.resolve() };
     ++this.admissions;
     this.children.set(child.id, child);
-    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: "main", name: child.name, kind: "fork",
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective });
     child.done = this.runChild(child, data.objective, { base, owned });
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${this.model.provider}/${this.model.id}`,
@@ -435,9 +448,10 @@ export class AgentSession {
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
-      child.runtime = await PythonRuntime.start(hooks.onEvent, async data => {
+      child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (data.type === "task.request") return prompt;
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId);
+        if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
@@ -457,7 +471,7 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: true, maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, fork: branch });
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, fork: branch });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
@@ -474,6 +488,9 @@ export class AgentSession {
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
       }
     } finally {
+      const descendants = this.directChildren(child.id);
+      for (const descendant of descendants) this.cancel(descendant);
+      await Promise.all(descendants.map(descendant => descendant.done));
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       try { await child.runtime?.close(); }
       catch {

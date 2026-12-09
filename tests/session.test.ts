@@ -299,7 +299,7 @@ test("contrats upstream : erreurs, modèles configurés, leaf et collecte concur
     assert.match(JSON.stringify(results[0]!.content), /leaf/);
     return textReply(model, "récursion refusée");
   };
-  const session = await AgentSession.start({ ...catalog, stream }, parentModel);
+  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, {maxDepth: 1});
   try {
     const result = await session.runtime.execute(`import asyncio
 async def fails(operation, expected):
@@ -545,4 +545,29 @@ assert row.status == '${maxModelCalls === undefined ? "done" : "error"}', row`);
     } finally { await session.close(); }
     gone(session.runtime.process.pid);
   }
+});
+
+test("manager orchestre dev puis review : profondeur deux, descendants privés et troisième niveau refusé", async () => {
+  const edges: string[] = [];
+  const stream: StreamFn = (model, context) => {
+    const objective = JSON.stringify(context.messages.find(m => m.role === "user"));
+    const code = objective.includes("ROOT") ? `r = await task.run("MANAGER")
+assert r.artifact == "reviewed", r
+await task.finish(r)` : objective.includes("MANAGER") ? `dev = await task.run("DEV")
+assert dev.artifact == "developed", dev
+review = await task.run("REVIEW")
+await task.finish(review)` : `try:
+    await task.spawn("too deep")
+    raise AssertionError("spawn accepted")
+except RuntimeError as err:
+    assert "leaf" in str(err)
+await task.finish(dict(status="done", artifact="${objective.includes("DEV") ? "developed" : "reviewed"}", checks=[], remaining=[]))`;
+    return cell(model, code);
+  };
+  const session = await AgentSession.start({...catalog, stream}, parentModel, undefined, {maxModelCalls: 1, onTrace: e => {
+    if (e.type === "child_admitted") edges.push(String(e.parentAgentId));
+  }});
+  await session.run("ROOT");
+  assert.equal(session.result?.artifact, "reviewed");
+  assert.deepEqual(edges, ["main", "child:1", "child:1"]);
 });
