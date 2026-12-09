@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "measuredTurn": 2,
+  "initialMessage": "yo mec",
+  "requestedThinking": "max",
+  "testOnlyLimits": null,
+  "baseline": {
+    "sessionId": "4612bc4e-3a2a-441e-bc66-fead4562834c",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "mode": "chat",
+    "request": "etudie moi la structure de projet linguanomad V3 qui est dans mon folder document",
+    "durationMs": 3593065,
+    "modelCalls": 420,
+    "modelCallsByAgent": {
+      "main": 17,
+      "child:1": 403
+    },
+    "tools": 419,
+    "toolsByAgent": {
+      "main": 16,
+      "child:1": 403
+    },
+    "pythonErrors": 13
+  },
+  "after": {
+    "sessionId": "33890dc2-a5da-4dd2-96ad-f041e1d21cf5",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "mode": "chat",
+    "request": "etudie moi la structure de projet linguanomad V3 qui est dans mon folder document",
+    "durationMs": 195477,
+    "modelCalls": 42,
+    "modelCallsByAgent": {
+      "main": 42
+    },
+    "tools": 41,
+    "toolsByAgent": {
+      "main": 41
+    },
+    "pythonErrors": 0
+  },
+  "comparison": {
+    "sameRequest": true,
+    "sameModel": true,
+    "sameMode": true,
+    "speedup": 18.38101157680955,
+    "durationReductionPercent": 94.55960301302649,
+    "modelCallReductionPercent": 90.0
+  },
+  "observations": {
+    "bashCells": 16,
+    "bashCellsWithExplicitTimeout": 16,
+    "cellsWithSubprocess": 0,
+    "cellsWithFind": 0,
+    "cellsWithRecursiveDu": 0,
+    "cellsWithOriginMain": 0,
+    "toolSeconds": 6.009,
+    "modelIntervalSeconds": 189.411,
+    "finalAnswerUtf16Units": 8552
+  },
+  "limitations": [
+    "Single before/after observation, not a repeated benchmark on a frozen checkout.",
+    "The new run used the principal directly without a worker, contrary to its delegation instruction.",
+    "The gain does not isolate individual changes or validate updated worker behavior.",
+    "Raw session journals and the project analysis remain local."
+  ]
+}

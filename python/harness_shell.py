@@ -2,8 +2,10 @@
 
 No package installation, network probe, background scheduling or persistent
 shell recovery. Process creation, bounded capture and cancellation stay vendor
-owned. No timeout is added here.
+owned. An explicit timeout cancels that same vendor-owned foreground await.
 """
+import asyncio
+import math
 import os
 import platform
 import shutil
@@ -14,7 +16,7 @@ import uuid
 from rlm import BashResult, bash as _bash, emit as _emit
 
 
-async def bash(command: str) -> BashResult:
+async def bash(command: str, *, timeout: float | None = None) -> BashResult:
     """Await one command in the kernel's current cwd and environment.
 
     r = await bash('git status --short')
@@ -22,12 +24,23 @@ async def bash(command: str) -> BashResult:
 
     stdout/stderr are merged. Vendor capture retains the first 512 KiB and last
     1536 KiB, with a dropped-byte marker in between. The foreground completion
-    fence excludes late background/trap output. There is no implicit timeout,
+    fence excludes late background/trap output. timeout is optional, in seconds;
+    expiration raises TimeoutError after process-group cleanup (which may take
+    longer than the requested deadline). There is no implicit timeout,
     1-second yield, completion notification, cwd/env keyword, or persistent mode.
     Cancellation of this one-shot await kills the vendor-owned process group.
     A shell `cd` applies only to that command; os.chdir changes the kernel cwd.
     """
-    result = await _bash(command)
+    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError('timeout: finite positive seconds required, or None')
+    if timeout is None:
+        result = await _bash(command)
+    else:
+        try:
+            result = await asyncio.wait_for(_bash(command), timeout=timeout)
+        except asyncio.TimeoutError as error:
+            raise TimeoutError(f'Commande interrompue après {timeout:g} s ; réduire le périmètre avant de relancer.') from error
     # Display stays outside tool/model text. Archive the vendor-retained string
     # even for assignment-form calls; the trace redacts before paging large data.
     _emit({"application/vnd.harness.command-result+json": {

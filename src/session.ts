@@ -453,6 +453,7 @@ export class AgentSession {
   }
 
   private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
+    const sourceRequest = this.request;
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
@@ -479,7 +480,7 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt }) });
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");

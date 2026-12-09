@@ -134,6 +134,43 @@ print('bounded')`);
   } finally { await runtime.close(); }
 });
 
+test("bash : délai explicite tue le groupe et ses descendants, erreur récupérable et commandes suivantes intactes", posix, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-bash-timeout-"));
+  const pidfile = join(directory, "pids");
+  const runtime = await PythonRuntime.start();
+  try {
+    const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
+    const result = await runtime.execute(`${boot}\nsaved = 41\nawait bash(${JSON.stringify(command)}, timeout=0.5)`);
+    assert.equal(result.status, "error");
+    assert.equal(result.error?.ename, "TimeoutError");
+    assert.match(result.error?.evalue ?? "", /0.5/);
+    const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+    await until(() => pids.every(gone));
+    const next = await runtime.execute("r = await bash('printf recovered; exit 7', timeout=5)\nassert r.output == 'recovered' and r.exit_code == 7\nassert saved + 1 == 42");
+    assert.equal(next.status, "ok", next.error?.evalue);
+  } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("bash : délai invalide refusé avant exécution", posix, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-invalid-timeout-"));
+  const marker = join(directory, "launched");
+  const runtime = await PythonRuntime.start();
+  try {
+    const result = await runtime.execute(`${boot}
+for value in [0, -1, True, '1', float('nan'), float('inf')]:
+    try:
+        await bash(${JSON.stringify(`printf launched > '${marker}'`)}, timeout=value)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(value)
+r = await bash('exit 0', timeout=None)
+assert r.exit_code == 0`);
+    assert.equal(result.status, "ok", result.error?.evalue);
+    assert.equal(existsSync(marker), false);
+  } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("bash : interruption tue le groupe et ses descendants puis la cellule suivante fonctionne", posix, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-cancel-test-"));
   const pidfile = join(directory, "pids");

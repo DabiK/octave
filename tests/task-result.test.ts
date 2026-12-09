@@ -140,6 +140,28 @@ test('un appel length avec outils ne peut remettre un résultat', async () => {
   assert.equal(calls, 1);
 });
 
+test('la demande source exacte reste visible aux descendants malgré une reformulation, puis change au tour suivant', async () => {
+  const originals = ['Étudie la structure locale\nSans audit exhaustif : Ω', 'Explique seulement le routage\nGarde les changements locaux'];
+  let turn = 0;
+  const seen: string[] = [];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const user = context.messages.findLast(m => m.role === 'user');
+    const text = typeof user?.content === 'string' ? user.content : user?.content.map(c => c.type === 'text' ? c.text : '').join('');
+    if (text === originals[turn]) return response(model, ["r = await task.run('mission précisée')\nawait task.finish(r)"]);
+    const system = context.messages.filter(m => m.role === 'system').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
+    assert.ok(system.includes(JSON.stringify(originals[turn])), 'le texte source vient du tour utilisateur, pas de la reformulation');
+    assert.ok(!system.includes(JSON.stringify(originals[1 - turn])), 'aucune demande source d’un autre tour');
+    seen.push(text!);
+    return response(model, [text === 'mission précisée'
+      ? "assert await task.request() == 'mission précisée'\nr = await task.run('sous-tâche précise')\nawait task.finish(r)"
+      : "assert await task.request() == 'sous-tâche précise'\n" + finish()]);
+  } }, selector, undefined, { maxModelCalls: 1 });
+  try {
+    for (turn = 0; turn < originals.length; turn++) assert.equal(JSON.parse(await session.runTurn(originals[turn]!)).status, 'done');
+    assert.deepEqual(seen, ['mission précisée', 'sous-tâche précise', 'mission précisée', 'sous-tâche précise']);
+  } finally { await session.close(); }
+});
+
 for (const status of ['done', 'partial', 'blocked']) test(`task.run transmet la demande courante fidèlement et remet ${status} sans tour parent intermédiaire`, async () => {
   const calls: string[] = [];
   const original = 'Trouver la valeur demandée\nContrainte utilisateur exacte : Ω';

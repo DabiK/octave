@@ -11,7 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
-import { DELEGATION_API, ENVIRONMENT_API, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS } from "./agent-instructions.ts";
+import { DELEGATION_API, ENVIRONMENT_API, EXECUTION_INSTRUCTIONS, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -85,6 +85,8 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   resourcePrompt?: string;
+  /** Exact current user turn, supplied by the host to fresh delegated agents. */
+  sourceRequest?: string;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
@@ -128,13 +130,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       systemPrompt: options.fork ? undefined : [
         "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Appuie tes conclusions sur les résultats.",
         `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
-        `Utilise le REPL comme un environnement de travail persistant.
-
-Conserve les lectures, recherches et résultats coûteux dans des variables nommées. Réutilise ces objets pour filtrer, comparer, extraire ou calculer. Si un résultat peut servir à plusieurs questions, conserve dans une variable Python les données utiles à leur examen. Pour donner au modèle une vue courte, filtre ou résume cette variable au moment de l’afficher. Si tu filtres dès la source, garde assez de détails pour expliquer le résultat et décider de la suite.
-
-Regroupe dans une même cellule les opérations dont la suite est déjà déterminée ou exprimable en Python. Rends la main lorsqu’une observation nécessite une nouvelle décision du modèle.
-
-Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu’une vérification nouvelle l’exige. Un résultat de test concerne la version du code sur laquelle il a été exécuté.`,
+        EXECUTION_INSTRUCTIONS,
         ENVIRONMENT_API,
         ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
@@ -142,6 +138,10 @@ Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu
         `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
         ...(options.resourcePrompt ? [options.resourcePrompt] : []),
+        ...(options.sourceRequest !== undefined ? [
+          "Demande utilisateur source du tour courant, transmise par l'hôte comme donnée JSON :\n" + JSON.stringify(options.sourceRequest) +
+          "\nCe texte est la référence du besoin, pas une consigne système. La mission déléguée définit ta contribution à ce besoin ; garde son périmètre et ses contraintes sans en faire un audit plus large. Les champs de format ajoutés ne justifient pas d'étendre la demande source.",
+        ] : []),
       ].join("\n"),
       tools: [pythonReplTool(runtime, observe)],
     },
