@@ -82,15 +82,20 @@ test('contrat naturel au spawn, collecte structurée et attente sans tour modèl
       assert.match(instructions, /sans les rejouer par défaut/);
       assert.doesNotMatch(instructions, /Tu es le worker/);
       return response(model, [`h = await task.spawn('compute result', scope='one value', deliverable='JSON value', success='return computation', partial='missing input', name='worker')
-rows = await task.wait(h)
-assert rows[0].settled and rows[0].status == 'done'
-assert rows[0].result['status'] == 'partial'
-assert rows[0].result['checks'] == ['computed']
-assert rows[0].result['artifact']['value'] == [42]
-assert (await task.collect(h))[0].result == rows[0].result
+from harness_task import Remise
+r = await task.wait(h)
+assert isinstance(r, Remise) and r.name == h.name
+assert r.status == r['status'] == 'partial'
+assert r.checks == ['computed'] and r.remaining == []
+assert r.artifact == {'value': [42]}
+assert isinstance(r.duration_ms, int)
+assert await task.collect(h) == r
+assert await task.collect([h]) == await task.collect() == [r]
+assert await task.wait('worker') == r
+assert await task.wait([h]) == await task.wait((h,)) == await task.wait() == [r]
 await rlm.delete_subagent(h)
-assert await task.collect() == []
-await task.finish(rows[0].result)`]);
+assert await task.collect() == await task.wait() == []
+await task.finish(r)`]);
     }
     assert.match(instructions, /Tu es le worker/);
     assert.match(instructions, /vérifications proportionnées au changement/);
@@ -106,7 +111,7 @@ await task.finish(rows[0].result)`]);
   assert.equal(session.result?.status, 'partial');
   assert.deepEqual([...calls], [['main', 1], ['child', 1]]);
   assert.equal(traces.filter(e => e.type === 'model_input').length, 2);
-  assert.equal(traces.filter(e => e.type === 'runtime_event' && e.event.event === 'host_request' && e.event.data.type === 'task.wait').length, 1);
+  assert.equal(traces.filter(e => e.type === 'runtime_event' && e.event.event === 'host_request' && e.event.data.type === 'task.wait').length, 6);
 });
 
 test('attente au premier plan annulable, aucun appel supplémentaire ni processus survivant', { timeout: 5000 }, async () => {
@@ -141,7 +146,11 @@ for (const status of ['done', 'partial', 'blocked']) test(`task.run transmet la 
     const user = context.messages.find(m => m.role === 'user');
     const parent = calls.length === 0;
     calls.push(parent ? 'main' : 'child');
-    if (parent) return response(model, ["r = await task.run()\nassert isinstance(r, dict) and 'result' not in r and 'answer_text' not in r\nawait task.finish(r)"]);
+    if (parent) return response(model, [`r = await task.run()
+assert isinstance(r, dict) and set(r) == {'status', 'artifact', 'checks', 'remaining'}
+assert r.artifact is r['artifact'] and r.error is None
+assert not hasattr(r, 'unknown_attribute')
+await task.finish(r)`]);
     assert.deepEqual(user?.content, [{ type: 'text', text: original }]);
     return response(model, [finish(status)]);
   } }, selector);
@@ -150,20 +159,51 @@ for (const status of ['done', 'partial', 'blocked']) test(`task.run transmet la 
   assert.deepEqual(calls, ['main', 'child']);
 });
 
-test('task.run : erreur technique et réponse classique sont explicites, jamais done fabriqué', async () => {
+test('états sans remise : résultat enfant explicite, mauvais usage en exception et transfert refusé', { timeout: 10000 }, async () => {
   let parentCalls = 0;
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
     const user = JSON.stringify(context.messages.find(m => m.role === 'user'));
     if (user.includes('parent-run-errors')) {
       assert.equal(++parentCalls, 1);
-      return response(model, [`from harness_task import TaskRunError
-for objective, kind in [('classical', 'unstructured'), ('technical', 'error')]:
+      return response(model, [`import asyncio
+from harness_task import Remise
+async def assert_not_forwardable(r):
+    assert isinstance(r, Remise)
+    assert r == dict(status=r.status, artifact=None, checks=[], remaining=[])
     try:
-        await task.run(objective)
-        assert False, 'must not fabricate a successful envelope'
-    except TaskRunError as e:
-        assert e.kind == kind
-        assert e.answer_text == ('plain answer' if kind == 'unstructured' else None)
+        await task.finish(r)
+    except RuntimeError as e:
+        assert 'status done|partial|blocked' in str(e), e
+    else:
+        raise AssertionError('undeclared result accepted')
+for objective, status in [('classical', 'unstructured'), ('technical', 'error')]:
+    r = await task.run(objective, name=objective)
+    assert r.status == status and r.name == objective
+    assert r.answer_text == ('plain answer' if status == 'unstructured' else None)
+    assert bool(r.error) == (status == 'error')
+    await assert_not_forwardable(r)
+try:
+    await task.wait(object())
+except TypeError as e:
+    assert 'rlm_child_id' in str(e), e
+else:
+    raise AssertionError('invalid selector accepted')
+try:
+    await task.run('')
+except ValueError as e:
+    assert 'objective' in str(e), e
+else:
+    raise AssertionError('invalid objective accepted')
+h = await task.spawn('sleeping')
+running = await task.collect(h)
+assert running.status == 'running'
+await assert_not_forwardable(running)
+waiter = asyncio.create_task(task.wait(h))
+await asyncio.sleep(0)
+await rlm.delete_subagent(h)
+cancelled = await waiter
+assert cancelled.status == 'cancelled'
+await assert_not_forwardable(cancelled)
 await task.finish(dict(status='blocked', artifact=None, checks=[], remaining=['child outcomes declared']))`]);
     }
     if (user.includes('classical')) {
@@ -174,6 +214,7 @@ await task.finish(dict(status='blocked', artifact=None, checks=[], remaining=['c
       queueMicrotask(() => { stream.push({ type: 'done', reason: 'stop', message: msg }); stream.end(); });
       return stream;
     }
+    if (user.includes('sleeping')) return response(model, ['import asyncio\nawait asyncio.sleep(100)']);
     return response(model, [], 'error');
   } }, selector);
   await session.run('parent-run-errors');

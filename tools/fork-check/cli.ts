@@ -27,7 +27,7 @@ Cellule 2 :
 tasks = {'limites': "À partir du contexte déjà établi, liste en 3 points les limites LIMITS de src/session.ts, puis remets-les avec task.finish.", 'outil': "À partir du contexte déjà établi, donne en 3 points ce que fait pythonReplTool dans src/repl-tool.ts, puis remets-les avec task.finish."}
 ${delegate}
 rows = await task.wait(handles)
-print([(r.session_name, r.status) for r in rows])
+print([(r.name, r.status) for r in rows])
 Cellule 3 : remets avec task.finish un artifact {'limites': ..., 'outil': ...} repris des remises reçues.`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SECONDS * 1000);

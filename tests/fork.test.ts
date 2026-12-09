@@ -38,7 +38,7 @@ test("fork : même préfixe que le parent, copie isolée des variables, trois re
         return response(model, [cell("forks", `handles = [await task.fork('tâche ' + letter, name=letter) for letter in 'abc']
 assert all(h.kind == 'fork' and h.skipped == [] for h in handles)
 rows = await task.wait(handles)
-values = [row.result['artifact']['value'] for row in rows]
+values = [row.artifact['value'] for row in rows]
 assert secret == 41 and data == {'k': [1, 2, 3]}, 'les branches ne modifient pas le parent'
 import glob, tempfile
 assert glob.glob(tempfile.gettempdir() + '/harness-fork-*') == [], 'copies des branches supprimées après usage'
@@ -102,10 +102,10 @@ test("checkpoint : la branche repart du point figé, sans la suite du parent, et
 except Exception as error:
     assert 'Checkpoint inconnu' in str(error), error
 h = await task.fork('depuis base', at=cp)
-row, = await task.wait(h)
-again, = await task.wait(await task.fork('depuis base', at='base', name='second'))
+row = await task.wait(h)
+again = await task.wait(await task.fork('depuis base', at='base', name='second'))
 assert x == 2
-${finish("[row.result['artifact']['value'], again.result['artifact']['value'], h.skipped]")}`)]);
+${finish("[row.artifact['value'], again.artifact['value'], h.skipped]")}`)]);
       throw new Error("appel parent inattendu");
     }
     assert.equal(request, "depuis base");
@@ -125,13 +125,18 @@ ${finish("[row.result['artifact']['value'], again.result['artifact']['value'], h
   } finally { await session.close(); }
 });
 
-test("fork depuis la deuxième cellule d'une même réponse : le résultat réel de la première est conservé", { timeout: 30000 }, async () => {
+test("fork depuis la deuxième cellule du lot : la sortie et la remise de la première sont conservées", { timeout: 30000 }, async () => {
   let parentCalls = 0, branches = 0;
   const session = await AgentSession.start({ ...catalog, stream: guarded((model, context) => {
     const request = lastUser(context.messages);
+    if (request === "remise à copier") return response(model, [cell("worker", finish("'seed-' * 1000"))]);
     if (request === "demande") {
-      if (++parentCalls === 1) return response(model, [cell("first", "found = 'MARQUEUR-1'\nprint(found)"),
-        cell("second", `row, = await task.wait(await task.fork('branche'))\n${finish("row.result['artifact']['value']")}`)]);
+      if (++parentCalls === 1) return response(model, [cell("first", `found = 'MARQUEUR-1'
+print(found)
+seed = await task.run('remise à copier', name='seed')
+assert 'seed-' in repr(seed) and len(repr(seed)) < 240
+assert seed.artifact['value'] == 'seed-' * 1000`),
+        cell("second", `row = await task.wait(await task.fork('branche'))\n${finish("row.artifact['value']")}`)]);
       throw new Error("appel parent inattendu");
     }
     branches++;
@@ -139,7 +144,11 @@ test("fork depuis la deuxième cellule d'une même réponse : le résultat réel
     assert.deepEqual(results.map(message => message.toolCallId), ["first", "second"]);
     assert.match(text(results[0]), /MARQUEUR-1/);
     assert.ok(text(results[1]).includes("Branche : "));
-    return response(model, [cell("work", finish("found"))]);
+    return response(model, [cell("work", `from harness_task import Remise
+assert isinstance(seed, Remise) and seed.status == 'done' and seed.name == 'seed'
+assert seed.artifact['value'] == 'seed-' * 1000
+assert seed.duration_ms >= 0 and not hasattr(seed, 'unknown_attribute')
+${finish("found")}`)]);
   }) }, selector);
   try {
     assert.equal(JSON.parse(await session.runTurn("demande")).artifact.value, "MARQUEUR-1");

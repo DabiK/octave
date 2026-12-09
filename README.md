@@ -30,11 +30,25 @@ bash, la remise et la compaction restent disponibles.
 Le principal a deux façons de confier un travail :
 
 - `await task.run(objectif)` lance un worker vierge. Il ne voit ni la
-  conversation ni les variables du principal : l'objectif doit tout contenir.
+  conversation ni les variables du principal. L'objectif doit tout contenir.
+  L'appel attend la fin et le nettoyage du worker, puis rend sa remise.
 - `await task.fork(objectif)` ouvre une branche. Elle reprend la conversation
   du principal à l'identique, avec une copie de ses variables Python, puis
-  reçoit l'objectif comme message suivant. `await task.wait(...)` rend sa
-  remise ; ses variables ne reviennent pas au principal.
+  reçoit l'objectif comme message suivant. `await task.wait(h)` rend la
+  remise de la branche. Ses variables restent dans son propre Python.
+
+`task.run`, `task.wait` et `task.collect` exposent la même `Remise`, un
+dictionnaire aux quatre champs `status`, `artifact`, `checks` et
+`remaining`, lisibles aussi comme attributs. `r.name`, `r.error`,
+`r.answer_text` et `r.duration_ms` donnent les métadonnées de l'enfant.
+`await task.finish(r)` transmet les quatre champs pour une remise `done`,
+`partial` ou `blocked`. Les autres issues de l'enfant apparaissent sous
+les statuts `error`, `cancelled` ou `unstructured`. Un appel invalide
+lève une exception.
+
+`await task.collect(h)` lit l'état courant sans attendre, y compris
+`running`. Avec une liste de poignées, ou sans argument pour tous les
+enfants, `wait` et `collect` renvoient une liste de remises.
 
 `await task.checkpoint('nom')` enregistre un point de reprise ;
 `task.fork(objectif, at='nom')` ouvre une branche depuis ce point, ce qui

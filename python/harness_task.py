@@ -1,5 +1,6 @@
 """Task handoff and foreground completion waits on the existing host bridge."""
 import json
+import reprlib
 from uuid import uuid4
 from types import SimpleNamespace
 from rlm import host_request, rlm
@@ -7,19 +8,41 @@ from rlm.repl import current_cell_id
 import harness_fork
 
 
-def _selectors(targets):
-    if targets is None:
-        return []
-    if not isinstance(targets, (list, tuple)):
-        targets = [targets]
-    return [t if isinstance(t, str) else t.rlm_child_id for t in targets]
+def _selector(target):
+    selector = target if isinstance(target, str) else getattr(target, 'rlm_child_id', None)
+    if not isinstance(selector, str):
+        raise TypeError('Expected a child name/id or a handle with a string rlm_child_id')
+    return selector
 
 
-class TaskRunError(RuntimeError):
-    """No declared envelope: inspect kind, handle and optional answer_text."""
-    def __init__(self, kind, handle, message, answer_text=None):
-        super().__init__(message)
-        self.kind, self.handle, self.answer_text = kind, handle, answer_text
+class Remise(dict):
+    """The four transferable fields, with child metadata kept as attributes."""
+
+    def __init__(self, row):
+        status = row['status']
+        result = row['result'] if status == 'done' else None
+        if result is None:
+            super().__init__(status='unstructured' if status == 'done' else status,
+                             artifact=None, checks=[], remaining=[])
+        else:
+            super().__init__((field, result[field]) for field in ('status', 'artifact', 'checks', 'remaining'))
+        self.name = row['session_name']
+        self.error = row['error']
+        self.answer_text = row['answer_text']
+        self.duration_ms = row['duration_ms']
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __repr__(self):
+        artifact = reprlib.repr(self.artifact)
+        if len(artifact) > 160:
+            artifact = artifact[:157] + '...'
+        return (f'Remise(status={self.status!r}, artifact={artifact}, '
+                f'checks={reprlib.repr(self.checks)}, remaining={reprlib.repr(self.remaining)})')
 
 
 class TaskLifecycle:
@@ -54,20 +77,8 @@ class Task(TaskLifecycle):
         return await rlm.spawn(prompt, name=name, model=model, thinking=thinking)
 
     async def run(self, objective=None, **options):
-        """Spawn, wait through cleanup, return the declared envelope directly.
-
-        No polling or model turn while waiting. Partial/blocked pass through unchanged.
-        Technical failure/cancellation/unstructured text raises TaskRunError; a plain
-        answer is available as e.answer_text, never promoted to done. Outer cell/run
-        cancellation propagates; normal session teardown closes the children.
-        """
-        handle = await self.spawn(objective, **options)
-        row, = await self.wait(handle)
-        if row.status != 'done':
-            raise TaskRunError(row.status, handle, row.error or 'Child cancelled')
-        if row.result is None:
-            raise TaskRunError('unstructured', handle, 'Child returned text without task.finish; inspect e.answer_text', row.answer_text)
-        return row.result
+        """Spawn, wait through cleanup, and return a Remise with the child outcome."""
+        return await self.wait(await self.spawn(objective, **options))
 
     async def checkpoint(self, name):
         """Freeze this conversation and a copy of the Python variables under a name."""
@@ -103,18 +114,20 @@ class Task(TaskLifecycle):
         return SimpleNamespace(**payload)
 
     async def collect(self, targets=None):
-        """One snapshot; prefer wait when no independent work remains."""
-        payload = await host_request('task.collect', {'targets': _selectors(targets)})
-        return [SimpleNamespace(**row) for row in payload['results']]
+        """Snapshot without waiting. Return one Remise for a single target, or a list."""
+        return await self._remises('task.collect', targets)
 
     async def wait(self, targets=None):
-        """Wait for all selected runs including cleanup, cancelled with the cell/run.
+        """Wait through cleanup. Return one Remise for a single target, or a list."""
+        return await self._remises('task.wait', targets)
 
-        No timeout/poll loop or model notification. Existing outer deadlines apply.
-        row.result is a dict with status/artifact/checks/remaining, or None.
-        """
-        payload = await host_request('task.wait', {'targets': _selectors(targets)})
-        return [SimpleNamespace(**row) for row in payload['results']]
+    async def _remises(self, operation, targets):
+        single = targets is not None and not isinstance(targets, (list, tuple))
+        selected = [targets] if single else targets
+        selectors = [_selector(target) for target in selected] if selected is not None else []
+        payload = await host_request(operation, {'targets': selectors})
+        results = [Remise(row) for row in payload['results']]
+        return results[0] if single else results
 
 
 solo_task = TaskLifecycle()

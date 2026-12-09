@@ -88,9 +88,9 @@ except RuntimeError as e:
 ` : ""}rows = []
 for i in range(8):
     h = await task.spawn(name=f'w{i}')
-    row, = await task.wait(h)
-    assert row.result['artifact']['request'] == await task.request()
-    rows.append(row.result['artifact']['pid'])
+    row = await task.wait(h)
+    assert row.artifact['request'] == await task.request()
+    rows.append(row.artifact['pid'])
 try:
     await task.spawn(name='ninth')
     raise AssertionError('ninth admitted')

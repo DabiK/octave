@@ -28,7 +28,7 @@ try {
   const head = "Protocole d'essai imposé, prioritaire sur la consigne générale de délégation :\n1. Explore toi-même le dépôt : localise le code à modifier et les tests concernés, et garde tes lectures utiles dans des variables Python. Ne modifie aucun fichier à cette étape.\n";
   const tail = "Restitue ensuite la remise reçue avec task.finish, sans refaire ce travail ni ses vérifications.\n\nTâche :\n";
   const protocols: Record<string, string> = {
-    fork: `${head}2. Exécute await task.checkpoint('explore').\n3. Dans une cellule suivante, exécute exactement : row, = await task.wait(await task.fork(${JSON.stringify(objective)}, at='explore'))\n4. ${tail}`,
+    fork: `${head}2. Exécute await task.checkpoint('explore').\n3. Dans une cellule suivante, exécute exactement : r = await task.wait(await task.fork(${JSON.stringify(objective)}, at='explore'))\n4. ${tail}`,
     spawn: `${head}2. Mets dans une variable contexte (texte) ce que tu as établi : fichiers, fonctions et tests concernés.\n3. Dans une cellule suivante, exécute exactement : tache = (await task.request()).split('Tâche :\\n', 1)[1] ; r = await task.run(${JSON.stringify(objective)} + '\\n\\nTâche :\\n' + tache + '\\n\\nContexte déjà établi :\\n' + contexte)\n4. ${tail}`,
   };
   const delegation = process.env.CODEBENCH_DELEGATION ?? "free";
