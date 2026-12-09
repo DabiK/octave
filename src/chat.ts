@@ -4,10 +4,8 @@ import type { AgentSession } from "./session.ts";
 import type { TaskResult } from "./task-result.ts";
 import { AgentRunError } from "./agent-run.ts";
 import type { ChatUI } from "./chat-ui.ts";
-import { join } from "node:path";
 import { CHAT_HELP } from "./chat-commands.ts";
 import { inspectPython, inspectPythonValue } from "./chat-python.ts";
-import { discoverSkills } from "./chat-skills.ts";
 import { terminalText } from "./chat-cells.ts";
 
 const help = CHAT_HELP;
@@ -36,8 +34,6 @@ export interface ChatOptions {
   ui?: ChatUI;
   /** Called after the previous session has fully closed. Reattach UI/log observers here. */
   createSession?: (signal: AbortSignal) => Promise<AgentSession>;
-  /** Explicit resource directories; defaults to project-local .agents/skills and .codex/skills. */
-  skillDirectories?: readonly string[];
 }
 
 /** Sequential terminal input; no steering while a tool/child is running. Owns cleanup. */
@@ -145,10 +141,12 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         }
       }
       else if (command === "/skills") {
-        const inventory = await discoverSkills(options.skillDirectories ?? [join(session.runtime.cwd, ".agents/skills"), join(session.runtime.cwd, ".codex/skills")]);
-        view("Skills · ressources locales disponibles", ["Inventaire de SKILL.md seulement. Aucun moteur de skills ni chargement/injection d'instructions dans ce harness.",
-          ...inventory.resources.map(row => `${row.name} · disponible, non chargée\n${row.description}\n${row.path}`),
-          ...(!inventory.resources.length ? ["Aucune ressource trouvée."] : []), ...inventory.notes].join("\n\n"));
+        const { skills } = session.resources;
+        view("Skills du catalogue de la session", skills.length
+          ? skills.map(skill => `${skill.name}
+${skill.description}
+${skill.path}`).join("\n\n")
+          : "Aucune ressource trouvée.");
       }
       else if (/^\/settings(?:\s|$)/.test(command)) {
         if (options.ui) options.ui.settings(command.split(/\s+/).slice(1));

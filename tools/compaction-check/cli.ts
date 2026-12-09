@@ -46,7 +46,7 @@ async function live(output: string) {
   }) satisfies typeof access.stream };
   try {
     session = await AgentSession.start(limitedAccess, selector, controller.signal, {
-      maxModelCalls: 20,
+      resourceDiscovery: "none", maxModelCalls: 20,
       compaction: { directory: join(output, "archive"), objective: "Récupérer un détail exact après compaction standard et continuer dans le même Python",
         thresholdTokens: 7000, keepRecentTokens: 32, summaryTokens: 4096, maxSummaryChars: 4000, timeoutMs: 60000 },
       onTrace(event) {

@@ -41,7 +41,7 @@ Cellule 3 : remets avec task.finish un artifact {'limites': ..., 'outil': ...} r
   }) satisfies typeof access.stream };
   const started = Date.now();
   try {
-    session = await AgentSession.start(limited, selector, controller.signal, { maxModelCalls: MAX_CALLS,
+    session = await AgentSession.start(limited, selector, controller.signal, { resourceDiscovery: "none", maxModelCalls: MAX_CALLS,
       ...(mode === "spawn" ? {} : { forkSession: mode }),
       onTrace(event) {
         const message = event.message as { role?: string; usage?: { input: number; cacheRead: number; output: number } } | undefined;

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -136,16 +136,25 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
 
 test("CLI/factory : payload fournisseur réel intercepté et journaux one-shot/chat cohérents", { timeout: 15000 }, t => {
   const directory = mkdtempSync(join(tmpdir(), "harness-solo-cli-")); t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const cliPath = resolve("src/cli.ts");
+  const cwd = join(directory, "repo");
+  const skillDir = join(cwd, ".agents/skills/report");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(cwd, "AGENTS.md"), "CLI_PROJECT_RULE");
+  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: report\ndescription: CLI_PROJECT_SKILL\n---\nCLI_SKILL_BODY");
   const fixture = join(directory, "fetch.mjs"), payload = join(directory, "payload.json");
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
 globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)},options.body);return new Response(JSON.stringify({error:{message:'offline-test',type:'test'}}),{status:400,headers:{'content-type':'application/json'}})};`);
   for (const policy of ["off", "on"]) {
     const logs = join(directory, policy);
     const env = { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "", OPENAI_API_KEY: "" };
-    const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", "--subagents", policy, "effectuer le travail"], { encoding: "utf8", env, timeout: 5000 });
+    const result = spawnSync(process.execPath, ["--import", fixture, cliPath, "--subagents", policy, "effectuer le travail"], { cwd, encoding: "utf8", env, timeout: 5000 });
     assert.ifError(result.error); assert.equal(result.status, 1, result.stderr);
     const sent = JSON.parse(readFileSync(payload, "utf8"));
     const system = JSON.stringify(sent.messages.filter((m: { role: string }) => ["system", "developer"].includes(m.role)));
+    assert.match(system, /CLI_PROJECT_RULE/);
+    assert.match(system, /CLI_PROJECT_SKILL/);
+    assert.doesNotMatch(system, /CLI_SKILL_BODY/);
     assert.equal(sent.tools.length, 1); assert.equal(sent.tools[0].function.name, "python_repl");
     if (policy === "off") assert.doesNotMatch(system, /délég|worker|leaf|enfants|task\.(run|spawn|wait|collect)|rlm\./i);
     else assert.match(system, /task\.run/);
@@ -156,9 +165,10 @@ globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)}
     assert.equal(events.filter(e => e.type === "worker_created").length, 0);
   }
   const logs = join(directory, "chat");
-  const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", "--chat", "--subagents", "off"], { input: "/new\n/exit\n", encoding: "utf8", timeout: 5000,
+  const result = spawnSync(process.execPath, ["--import", fixture, cliPath, "--chat", "--subagents", "off"], { cwd, input: "/skills\n/new\n/skills\n/exit\n", encoding: "utf8", timeout: 5000,
     env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only" } });
   assert.ifError(result.error); assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.match(/CLI_PROJECT_SKILL/g)?.length, 2);
   const identities = readdirSync(logs).map(id => JSON.parse(readFileSync(join(logs, id, "session.json"), "utf8")));
   assert.equal(identities.length, 2); assert.ok(identities.every(i => i.mode === "chat" && i.subagents === "disabled"));
 });

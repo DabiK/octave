@@ -5,6 +5,8 @@ import { CompactionService } from "./compaction/service.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { loadAgentResources } from "./agent-resources.ts";
+import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
 import { AgentRunError, runPrompt } from "./agent-run.ts";
 import type { ModelAccess } from "./models.ts";
 import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
@@ -86,6 +88,8 @@ export interface SessionOptions {
   /** Main is depth zero. Spawned workers at the limit cannot delegate. */
   maxDepth?: 1 | 2;
   cwd?: string;
+  /** Project resources by default. Fixed benchmark profiles explicitly select "none". */
+  resourceDiscovery?: ResourceDiscovery;
   /** Standard automatic/manual compaction. Main agent only. */
   compaction?: CompactionOptions;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
@@ -139,6 +143,7 @@ export class AgentSession {
   readonly runtime: PythonRuntime;
   readonly agent: Agent;
   readonly compaction?: CompactionService;
+  readonly resources: AgentResources;
   private readonly access: ModelAccess;
   private readonly model: Model<Api>;
   private readonly children = new Map<string, Child>();
@@ -155,14 +160,15 @@ export class AgentSession {
   private request?: string;
   get result(): TaskResult | undefined { return this.completion.result; }
 
-  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, observe?: ReplObserver, compaction?: CompactionService) {
+  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
+    this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
     this.compaction = compaction;
     this.runtime = runtime;
     this.access = access;
     this.model = model;
-    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion });
+    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt });
     options.onAgent?.(this.agent, "main", runtime);
   }
 
@@ -184,7 +190,9 @@ export class AgentSession {
     const hooks = traceHooks(effectiveOptions, "main");
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
     try {
-      session = new AgentSession(runtime, access, model, effectiveOptions, hooks.observe, compaction);
+      const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project");
+      signal?.throwIfAborted();
+      session = new AgentSession(runtime, access, model, effectiveOptions, resources, hooks.observe, compaction);
       const boot = await runtime.execute(bootstrap(session.subagents), signal);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
@@ -471,7 +479,7 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, fork: branch });
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");

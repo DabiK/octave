@@ -39,7 +39,7 @@ try {
   emit({ type: "benchmark_profile", subagents, policy: profilePolicy(profile), modelMaxTokens: access.resolve(process.argv[2]!).maxTokens });
   session = await AgentSession.start(access, process.argv[2]!, controller.signal, {
     ...profileSessionOptions(profile), subagents,
-    cwd: process.cwd(), onTrace: event => {
+    cwd: process.cwd(), resourceDiscovery: "none", onTrace: event => {
       trace!.observe(event);
       if (event.type === "model_input" && event.purpose === "agent") emit({ type: "call_start", id: event.callId, agentId: event.agentId });
       if (event.type === "message") {

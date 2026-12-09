@@ -8,7 +8,7 @@ export const CHAT_COMMANDS = [
   { name: "copy", description: "Copier le canal de la cellule sélectionnée (macOS)" },
   { name: "new", description: "Fermer l'ancien contexte et démarrer un Python neuf" },
   { name: "compact", description: "Demander la compaction standard ; /compact status" },
-  { name: "skills", description: "Ressources SKILL.md disponibles, sans chargement automatique" },
+  { name: "skills", description: "Catalogue des skills accessibles à l’agent" },
   { name: "settings", description: "Affichage : cells compact|expanded, tools on|off" },
   { name: "exit", description: "Fermer les agents et quitter" },
   { name: "quit", description: "Quitter (alias)" },

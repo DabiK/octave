@@ -25,6 +25,34 @@ Le mode normal reste le défaut. Le mode solo retire les consignes et façades
 de délégation et refuse les appels internes de sous-agents côté hôte. Python,
 bash, la remise et la compaction restent disponibles.
 
+## Consignes du dépôt et skills
+
+Au démarrage, Harness compose le prompt avec les consignes de la racine Git
+jusqu’au répertoire de travail. Hors dépôt Git, seul le répertoire de travail
+constitue une source. À chaque niveau, Pi choisit `AGENTS.override.md` avant
+`AGENTS.md` ou `AGENTS.MD`. En cas de conflit, le fichier le plus proche du
+répertoire de travail prévaut.
+
+Un skill est déclaré dans un `SKILL.md` avec un nom et une description YAML.
+Harness recherche ces fichiers dans `.agents/skills`, `.pi/skills` et
+`.codex/skills` à chaque niveau. En cas de nom identique, le niveau le plus
+proche l’emporte, puis l’ordre des trois dossiers ci-dessus. Le catalogue
+contient jusqu’à 100 entrées avec le nom, une description abrégée et le
+chemin absolu. Un skill marqué `disable-model-invocation: true` est masqué.
+Le modèle lit le fichier au besoin via `python_repl`. En chat, `/skills`
+affiche le catalogue courant et `/new` relance la découverte.
+
+Les workers reçoivent les mêmes ressources que le principal. Un fork hérite
+du message système existant. Harness utilise les chargeurs de contexte et de
+skills de Pi sans lancer sa découverte de configuration ni ses extensions.
+Le chargeur de contexte Pi remonte les répertoires parents. Harness retient
+pour le prompt les fichiers du périmètre indiqué ci-dessus.
+
+Les workers des benchmarks locaux, leur préflight et les sondes de fork et
+de compaction sélectionnent `resourceDiscovery: "none"` avant toute
+découverte de ressources. Les entrées prévues par chaque essai restent
+définies dans son protocole.
+
 ## Sous-agents : worker vierge ou branche
 
 Avec la profondeur par défaut de 2, un worker peut orchestrer un développeur puis un reviewer via deux `task.run(...)` successifs. Les branches fork restent terminales. Les limites de 8 admissions et 4 enfants actifs sont partagées par tout l’arbre. Utilise `--max-depth 1` pour limiter la délégation aux enfants directs.

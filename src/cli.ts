@@ -81,7 +81,7 @@ async function main(): Promise<void> {
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), subagents, maxDepth,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },

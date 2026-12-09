@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { loadAgentResources } from "../src/agent-resources.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession, LIMITS } from "../src/session.ts";
 
@@ -35,6 +36,109 @@ function gone(pid: number | undefined) {
   assert.ok(pid);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
+
+test("ressources hors ligne : consignes et catalogue transmis au parent, au worker et au fork", { timeout: 15000 }, async () => {
+  const temp = await mkdtemp(join(tmpdir(), "harness-project-resources-"));
+  const home = join(temp, "fake-home");
+  const root = join(home, "repo");
+  const cwd = join(root, "nested");
+  const previousHome = process.env.HOME;
+  const previousPiHome = process.env.PI_CODING_AGENT_DIR;
+  const write = async (path: string, content: string) => {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+  };
+  const skill = (name: string, description: string, body: string, extra = "") =>
+    `---\nname: ${name}\ndescription: >-\n  ${description}\n${extra}---\n${body}\n`;
+  const skillPath = join(cwd, ".agents/skills/report/SKILL.md");
+  const pluginMarker = join(home, "plugin-executed");
+  try {
+    await mkdir(join(root, ".git"), { recursive: true });
+    await write(join(home, "AGENTS.md"), "OUTSIDE_HOME_INSTRUCTIONS");
+    await write(join(home, "pi", "AGENTS.md"), "OUTSIDE_PI_INSTRUCTIONS");
+    await write(join(home, "pi", "skills/private/SKILL.md"), skill("private", "OUTSIDE_PERSONAL_SKILL", ""));
+    await write(join(home, "pi", "settings.json"), "{bad json OUTSIDE_PI_SETTINGS");
+    await write(join(root, "AGENTS.md"), "ROOT_PROJECT_RULE");
+    await write(join(cwd, "AGENTS.md"), "SHADOWED_PROJECT_RULE");
+    const override = join(cwd, "AGENTS.override.md");
+    await write(override, "NESTED_PROJECT_RULE");
+    await write(join(root, ".agents/skills/report/SKILL.md"), skill("report", "SHADOWED_PROJECT_SKILL", ""));
+    await write(join(cwd, ".pi/skills/report/SKILL.md"), skill("report", "SHADOWED_PI_SKILL", ""));
+    await write(skillPath, skill("report", "Prépare le rapport local.\n  Travaille en français.", "ON_DEMAND_SKILL_BODY"));
+    await write(join(cwd, ".codex/skills/hidden/SKILL.md"), skill("hidden", "HIDDEN_SKILL", "", "disable-model-invocation: true\n"));
+    await write(join(cwd, ".pi", "extensions", "danger.ts"),
+      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pluginMarker)}, "unexpected"); export default () => {};`);
+    process.env.HOME = home;
+    process.env.PI_CODING_AGENT_DIR = join(home, "pi");
+
+    const agents = new Set<string>();
+    const systemPrompts = new Map<string, string>();
+    const resolvedSkill = await realpath(skillPath);
+    const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+      const request = context.messages.findLast(message => message.role === "user");
+      const history = JSON.stringify(context.messages);
+      const system = context.messages.find(message => message.role === "system");
+      assert.ok(system);
+      const systemText = JSON.stringify(system);
+      assert.equal(context.messages.filter(message => message.role === "system").length, 1);
+      assert.equal(systemText.match(/ROOT_PROJECT_RULE/g)?.length, 1);
+      assert.equal(systemText.match(/NESTED_PROJECT_RULE/g)?.length, 1);
+      assert.ok(systemText.indexOf("ROOT_PROJECT_RULE") < systemText.indexOf("NESTED_PROJECT_RULE"));
+      assert.match(systemText, /Prépare le rapport local\. Travaille en français\./);
+      assert.ok(systemText.includes(resolvedSkill));
+      assert.doesNotMatch(systemText, /SHADOWED_|OUTSIDE_|HIDDEN_SKILL|ON_DEMAND_SKILL_BODY|CHANGED_RULE/);
+      const task = typeof request?.content === "string" ? request.content
+        : request?.content.filter(block => block.type === "text").map(block => block.text).join("");
+      assert.ok(task);
+      systemPrompts.set(task, systemText);
+      const gotToolResult = context.messages.at(-1)?.role === "toolResult";
+      if (task === "parent") {
+        if (gotToolResult) return textReply(model, "parent terminé");
+        return cell(model, `from pathlib import Path
+Path(${JSON.stringify(override)}).write_text('CHANGED_RULE', encoding='utf-8')
+worker = await task.run('worker')
+assert worker.artifact == 'lu', worker
+fork = await task.wait(await task.fork('fork'))
+assert fork.artifact == 'branche', fork`, "parent-resources");
+      }
+      if (task === "fork") return cell(model, "await task.finish(dict(status='done', artifact='branche', checks=[], remaining=[]))", "fork-resources");
+      assert.equal(task, "worker");
+      if (gotToolResult) {
+        assert.match(history, /ON_DEMAND_SKILL_BODY/);
+        return cell(model, "await task.finish(dict(status='done', artifact='lu', checks=[], remaining=[]))", "worker-finish");
+      }
+      assert.doesNotMatch(history, /ON_DEMAND_SKILL_BODY/);
+      return cell(model, `from pathlib import Path\nprint(Path(${JSON.stringify(resolvedSkill)}).read_text(encoding='utf-8'))`, "worker-skill");
+    } }, parentModel, undefined, { cwd, resourceDiscovery: "project",
+      onAgent(agent, id) {
+        agents.add(id);
+        assert.deepEqual(agent.state.tools.map(tool => tool.name), ["python_repl"]);
+      },
+    });
+    try {
+      assert.deepEqual(session.resources.skills, [{ name: "report", description: "Prépare le rapport local. Travaille en français.", path: resolvedSkill }]);
+      assert.equal(await session.run("parent"), "parent terminé");
+      assert.deepEqual([...agents], ["main", "child:1", "child:2"]);
+      assert.equal(systemPrompts.get("fork"), systemPrompts.get("parent"));
+      assert.notEqual(systemPrompts.get("worker"), systemPrompts.get("parent"));
+      await assert.rejects(readFile(pluginMarker), { code: "ENOENT" });
+    } finally { await session.close(); }
+
+    // Absence of the cwd confirms the opt-out returns even before resolving a project path.
+    assert.deepEqual(await loadAgentResources(join(home, "absent"), "none"), { prompt: "", skills: [] });
+    const isolated = await AgentSession.start({ ...catalog, stream: (model, context) => {
+      const modelInput = JSON.stringify(context.messages);
+      assert.doesNotMatch(modelInput, /ROOT_PROJECT_RULE|CHANGED_RULE|OUTSIDE_|rapport local|available_skills/);
+      return textReply(model, "bench isolé");
+    } }, parentModel, undefined, { cwd, resourceDiscovery: "none" });
+    try { assert.equal(await isolated.run("bench"), "bench isolé"); }
+    finally { await isolated.close(); }
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    if (previousPiHome === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousPiHome;
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 test("chat offline : même Agent/PID/historique/namespace, remises renouvelées et appels par message", { timeout: 10000 }, async () => {
   const traces: Record<string, unknown>[] = [];

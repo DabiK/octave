@@ -84,6 +84,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
 }
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+  resourcePrompt?: string;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
@@ -140,6 +141,7 @@ Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu
         ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
         `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
+        ...(options.resourcePrompt ? [options.resourcePrompt] : []),
       ].join("\n"),
       tools: [pythonReplTool(runtime, observe)],
     },

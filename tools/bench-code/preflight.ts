@@ -141,7 +141,7 @@ export async function offlinePreflight(environment: string, proofs: string, outp
       const policy=${JSON.stringify(selection.subagents??"enabled")}; const observed=[];
       const access=createModelAccess({OPENCODE_GO_API_KEY:'fixture-no-provider-request'});
       // Starting/bootstrap constructs the real prompt and kernel; no session.run/provider call.
-      const session=await AgentSession.start(access,'opencode-go/deepseek-v4.1-flash',undefined,{cwd:'/app',subagents:policy,compaction:{directory:'/state/gate-compaction',objective:'Offline capability check'},onTrace:e=>observed.push(e)});
+      const session=await AgentSession.start(access,'opencode-go/deepseek-v4.1-flash',undefined,{cwd:'/app',resourceDiscovery:'none',subagents:policy,compaction:{directory:'/state/gate-compaction',objective:'Offline capability check'},onTrace:e=>observed.push(e)});
       try {
         assert.equal(session.subagents,policy);
         const created=observed.filter(e=>e.type==='agent_created');assert.equal(created.length,1);assert.equal(created[0].subagents,policy);
