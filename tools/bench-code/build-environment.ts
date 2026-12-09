@@ -35,7 +35,7 @@ export async function rebuildGatewayEnvironment(previousPath: string, output: st
     return evidence;
   } finally { await rm(context, { recursive: true, force: true }); }
 }
-export async function buildEnvironment(output: string, docker = "/usr/local/bin/docker", signal?: AbortSignal) {
+export async function buildEnvironment(output: string, docker = "/usr/local/bin/docker", signal?: AbortSignal, cliLockPath?: string) {
   output = resolve(output); await mkdir(output, { mode: 0o700 });
   const context = await mkdtemp(join(tmpdir(), "codebench-build-"));
   const run = async (command: string, args: string[], timeout = 120_000, log?: string) => {
@@ -52,13 +52,14 @@ export async function buildEnvironment(output: string, docker = "/usr/local/bin/
     await writeFile(join(context, "package.json"), JSON.stringify({ name: "codebench-cli-environment", version: "1.0.0", private: true, dependencies: {
       "@openai/codex": "0.173.0", "@anthropic-ai/claude-code": "2.1.332", "@opencode/cli": "2.1.2",
     } }));
-    await run("npm", ["install", "--package-lock-only", "--ignore-scripts"]);
+    if (cliLockPath) await cp(resolve(cliLockPath), join(context, "package-lock.json"));
+    else await run("npm", ["install", "--package-lock-only", "--ignore-scripts"]);
     await cp(join(context, "package.json"), join(context, "cli-package.json"));
     await cp(join(context, "package-lock.json"), join(context, "cli-package-lock.json"));
     const runtime = join(context, "runtime"); await mkdir(runtime);
     for (const file of ["package.json", "package-lock.json", "src", "python", "vendor/prime-agent-runtime"])
       await cp(join(project, file), join(runtime, file), { recursive: true, filter: path => !path.includes("__pycache__") });
-    for (const file of ["tools/bench/local-trace.ts", "tools/bench/process.ts", "tools/bench/inputs.ts", "tools/bench/types.ts", "tools/bench-code/local-worker.ts", "tools/bench-code/model-access.ts", "tools/bench-code/profile.ts"]) {
+    for (const file of ["tools/bench/local-trace.ts", "tools/bench/process.ts", "tools/bench/inputs.ts", "tools/bench/types.ts", "tools/bench-code/local-worker.ts", "tools/bench-code/model-access.ts", "tools/bench-code/profile.ts", "tools/bench-code/mode.ts"]) {
       await mkdir(dirname(join(runtime, file)), { recursive: true }); await cp(join(project, file), join(runtime, file));
     }
     const snapshot: { path: string; sha256: string; bytes: number }[] = [];

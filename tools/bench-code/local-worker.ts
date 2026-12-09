@@ -5,12 +5,15 @@ import { LocalTrace, TracePersistenceError, TRACE_FAILURE_MESSAGE } from "../ben
 import { AgentRunError } from "../../src/agent-run.ts";
 import { parseCodeProfile, profileSessionOptions, profilePolicy } from "./profile.ts";
 
+import { parseSubagents } from "./mode.ts";
+
 const emit = (event: object) => process.stdout.write(JSON.stringify(event) + "\n");
 const controller = new AbortController();
 process.on("SIGINT", () => controller.abort());
 process.on("SIGTERM", () => controller.abort());
 const base = createModelAccess({ OPENCODE_GO_API_KEY: "codebench-gateway-not-real" });
 const profile = parseCodeProfile(process.env.CODEBENCH_PROFILE ?? "legacy");
+const subagents = parseSubagents(process.env.CODEBENCH_SUBAGENTS ?? "enabled");
 const access = benchmarkAccess(base, process.argv[2]!, profile);
 let session: AgentSession | undefined;
 let trace: LocalTrace | undefined;
@@ -32,9 +35,10 @@ try {
   emit({ type: "delegation_protocol", delegation });
   prompt = (protocols[delegation] ?? "") + prompt;
   trace = new LocalTrace("/state/local-trace.jsonl", process.env.CODEBENCH_TRIAL_ID!, {});
-  emit({ type: "benchmark_profile", policy: profilePolicy(profile), modelMaxTokens: access.resolve(process.argv[2]!).maxTokens });
+  emit({ type: "benchmark_capabilities", subagents });
+  emit({ type: "benchmark_profile", subagents, policy: profilePolicy(profile), modelMaxTokens: access.resolve(process.argv[2]!).maxTokens });
   session = await AgentSession.start(access, process.argv[2]!, controller.signal, {
-    ...profileSessionOptions(profile),
+    ...profileSessionOptions(profile), subagents,
     cwd: process.cwd(), onTrace: event => {
       trace!.observe(event);
       if (event.type === "model_input" && event.purpose === "agent") emit({ type: "call_start", id: event.callId, agentId: event.agentId });
@@ -56,7 +60,6 @@ try {
   });
   const rawAnswer = await session.run(prompt, controller.signal);
   const answer = benchmarkAnswer(session.result, rawAnswer);
-  trace.finish();
   emit({ type: "result", answer, taskResult: session.result ?? null });
 } catch (error) {
   emit({ type: "error", message: error instanceof TracePersistenceError ? TRACE_FAILURE_MESSAGE

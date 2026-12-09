@@ -1,3 +1,5 @@
+import { parseSubagents } from "./mode.ts";
+import type { SubagentsPolicy } from "./mode.ts";
 import { makeSpec } from "../bench/adapters.ts";
 import type { Adapter } from "../bench/types.ts";
 import type { ProcessSpec } from "../bench/process.ts";
@@ -9,8 +11,9 @@ export function delegationProtocol(value = "free"): "free" | "fork" | "spawn" {
   return value;
 }
 /** Local benchmark-only overrides. The documentary adapters retain their original defaults. */
-export async function makeCodeSpec(adapter: Adapter, id: string, state: string, correction: boolean, compaction: "on" | "off", trialId: string, profile: CodeProfile = "legacy"): Promise<ProcessSpec> {
-  parseCodeProfile(profile);
+export async function makeCodeSpec(adapter: Adapter, id: string, state: string, correction: boolean, compaction: "on" | "off", trialId: string, profile: CodeProfile = "legacy", subagents: SubagentsPolicy = "enabled"): Promise<ProcessSpec> {
+  parseCodeProfile(profile); parseSubagents(subagents);
+  if(adapter!=="local" && subagents!=="enabled") throw new Error("Solo policy is local-only");
   const model = adapter === "local" || adapter === "opencode" ? `opencode-go/${id}` : id;
   const spec = await makeSpec(adapter, model, "/app", state, "", { PATH: "/usr/local/bin:/usr/bin:/bin", OPENCODE_GO_API_KEY: "codebench-gateway-not-real" }, adapter);
   const env = Object.fromEntries(Object.entries(spec.env).map(([k, v]) => [k, v?.replace(state, "/state")]));
@@ -37,7 +40,7 @@ export async function makeCodeSpec(adapter: Adapter, id: string, state: string, 
     // Historical policy is the default; native is an explicit campaign selection.
     // Task timeouts remain owned by the campaign runner.
     return { ...spec, command: "node", args: ["/opt/harness/tools/bench-code/local-worker.ts", model], env: {
-      ...env, CODEBENCH_COMPACTION: compaction, CODEBENCH_TRIAL_ID: trialId, CODEBENCH_PROFILE: profile,
+      ...env, CODEBENCH_COMPACTION: compaction, CODEBENCH_TRIAL_ID: trialId, CODEBENCH_PROFILE: profile, CODEBENCH_SUBAGENTS: subagents,
       // Exploratory delegation protocol for the fork prototype: free (default), fork or spawn.
       CODEBENCH_DELEGATION: delegationProtocol(process.env.CODEBENCH_DELEGATION),
     } };

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "swe-pro-v2",
+  "id": "instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "selection": "Public descriptions and setup metadata reviewed before candidate calls; no performance filtering.",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:1c0a198f4584d61e37040d0e8d71c6129e2e49d6de4c0c84d06c71037667593b",
+  "platform": "linux/amd64",
+  "baseCommit": "c5ae8a70e1b0305af324ad7b1b0911d4023f1338",
+  "workdir": "/app",
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/instruction.md",
+      "sha256": "2d03d08a0a282455b464b38d3e5f4dd6798aeca8465da36e6dd79d8f0cc06fec",
+      "bytes": 2411
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/task.toml",
+      "sha256": "cc3b35ad0279268565e58cf544a05307a98ca1b52d18a8d9eda3f75a31367783",
+      "bytes": 861
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/environment/Dockerfile",
+      "sha256": "ba79a379b95b88b2ba3f8934cc9263e0f3df0b3ca43a33bacefee0362084ce33",
+      "bytes": 146
+    },
+    {
+      "path": "solution/gold_patch.diff",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/solution/gold_patch.diff",
+      "sha256": "b9c260704ecbe824abb025abf4798a145e7142131e49d910cd8b5ee6c6f75cb2",
+      "bytes": 2831
+    },
+    {
+      "path": "solution/solve.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/solution/solve.sh",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97",
+      "bytes": 306
+    },
+    {
+      "path": "tests/test.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/tests/test.sh",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0",
+      "bytes": 7864
+    },
+    {
+      "path": "tests/run_script.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/tests/run_script.sh",
+      "sha256": "f7ae8ff66fd6a77a26a909b2812c84cfb5bfc3b369effc1e8bb683e7dfc56a47",
+      "bytes": 1067
+    },
+    {
+      "path": "tests/parser.py",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/tests/parser.py",
+      "sha256": "55c2418512e1f11fac1893043e2a588d6c0809071c373b989a6c3d86906cbd97",
+      "bytes": 4334
+    },
+    {
+      "path": "tests/config.json",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/tests/config.json",
+      "sha256": "76e353c577c722c404bfdebc00024408bc7831f1bdbdefb03bb227f748ff13c6",
+      "bytes": 14258
+    },
+    {
+      "path": "tests/test_patch.patch",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/tests/test_patch.patch",
+      "sha256": "4bf3eeaf152cb601d62572f3a387665ea4da34f4953241650cd506f2802fff10",
+      "bytes": 1960
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "regression-qutebrowser",
+  "instance": "instance_qutebrowser__qutebrowser-34a13afd36b5e529d553892b1cd8b9d5ce8881c4-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24",
+  "repo": "qutebrowser/qutebrowser",
+  "language": "python",
+  "family": "regression",
+  "partition": "active",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "f8692cb141776c3567e35f9032e9892bf0a7cfc9",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:45c50d0c5a82dffdc1a89259c2632596e6f767f0bf0705948a36ea6f32910a49",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_qutebrowser__qutebrowser-34a13afd36b5e529d553892b1cd8b9d5ce8881c4-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24",
+  "compressedBytes": 779439949,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_qutebrowser__qutebrowser-34a13afd36b5e529d553892b1cd8b9d5ce8881c4-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24/instruction.md",
+      "sha256": "f818cc6a51a24f39fd31a6a5f8f691d29d9019635fb57e9b33a3e89cc2571301",
+      "bytes": 2654
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_qutebrowser__qutebrowser-34a13afd36b5e529d553892b1cd8b9d5ce8881c4-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24/task.toml",
+      "sha256": "f4595799d6fc4c3a1fec1f89aed0ed2a08d2af543ebe442dd1c599f7c3521e32",
+      "bytes": 881
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_qutebrowser__qutebrowser-34a13afd36b5e529d553892b1cd8b9d5ce8881c4-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24/environment/Dockerfile",
+      "sha256": "1e874069550717075d09de6fcf3835c5138b5ad978d9a91067ac2de31ed01cba",
+      "bytes": 156
+    }
+  ],
+  "candidateTestMetadata": "tests/unit/misc/test_elf.py"
+}

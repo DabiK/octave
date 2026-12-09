@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "contract-nodebb",
+  "instance": "instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+  "repo": "NodeBB/NodeBB",
+  "language": "javascript",
+  "family": "contract",
+  "partition": "active",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "c5ae8a70e1b0305af324ad7b1b0911d4023f1338",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:1c0a198f4584d61e37040d0e8d71c6129e2e49d6de4c0c84d06c71037667593b",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+  "compressedBytes": 831872231,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/instruction.md",
+      "sha256": "2d03d08a0a282455b464b38d3e5f4dd6798aeca8465da36e6dd79d8f0cc06fec",
+      "bytes": 2411
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/task.toml",
+      "sha256": "cc3b35ad0279268565e58cf544a05307a98ca1b52d18a8d9eda3f75a31367783",
+      "bytes": 861
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-05f2236193f407cf8e2072757fbd6bb170bc13f0-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e/environment/Dockerfile",
+      "sha256": "ba79a379b95b88b2ba3f8934cc9263e0f3df0b3ca43a33bacefee0362084ce33",
+      "bytes": 146
+    }
+  ],
+  "candidateTestMetadata": "test/topics.js"
+}

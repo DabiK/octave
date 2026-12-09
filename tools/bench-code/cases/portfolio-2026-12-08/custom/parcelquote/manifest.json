@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "kind": "custom-integration-v1",
+  "id": "integration-parcelquote",
+  "repo": "custom/parcelquote",
+  "language": "javascript",
+  "selection": "Two independent input/validation components followed by package and CLI integration; authored before candidate measurement. Separate from public benchmark scores.",
+  "candidateFiles": [
+    {
+      "path": ".gitignore",
+      "sha256": "295aa1f18923880afebb2e08aa70a8c4f285cc52baea238b8d2864d10e45d825",
+      "bytes": 20
+    },
+    {
+      "path": "README.md",
+      "sha256": "ab82e54ffe2fc06787f50e7b6f199478c71163b6fceddc08ea66edc4411e7390",
+      "bytes": 318
+    },
+    {
+      "path": "package.json",
+      "sha256": "80596187a095e01290afd2a03aa55a0433c4fc92af5fed52c45f456122757903",
+      "bytes": 152
+    },
+    {
+      "path": "src/cli.mjs",
+      "sha256": "3d770c28114b973772ff825f80b1bcfe730a9ad314cee69d901d2dc8e9779244",
+      "bytes": 232
+    },
+    {
+      "path": "src/index.mjs",
+      "sha256": "e9185321c95ca1275a1eab6b69edd6f477ba94da16cb032d5d57b47e0bc6d026",
+      "bytes": 35
+    },
+    {
+      "path": "src/rates.mjs",
+      "sha256": "af9cea98e334fde7db357972ac5860c77096d6760cdc1efa04a4202bc30e1f0d",
+      "bytes": 370
+    },
+    {
+      "path": "tests/existing.test.mjs",
+      "sha256": "0b93f2fada97722d989f2c09c6abb99a3ef111eb2ee2247b81bc281177198e4e",
+      "bytes": 474
+    }
+  ],
+  "verifierFiles": [
+    {
+      "path": "test_contract.mjs",
+      "sha256": "cca3f9d5eaafcec644bc48915d73e574175324bec18af0bb3b917494daf666ca",
+      "bytes": 3847
+    }
+  ],
+  "promptSha256": "ea6d0da102c2135e2674f6ac1267efcfabc4e705e2a4ffb4b07bd92159f27999",
+  "oracleSha256": "a1ce53ae8b936023c99451bae82ec768f1b75cf9309779373c0a0308e0a7a7ba",
+  "licenseSha256": "35400b9d7ee3e1ce2d7b78b3c46992320f0c28b42aade7ec237a845b45c822be",
+  "revision": "6d460044eee5191c692fe0605a85e6388b41c1fd779c451a31b1232ed0bec6d9"
+}

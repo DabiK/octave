@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "kind": "custom-integration-v1",
+  "id": "integration-fieldlog",
+  "repo": "custom/fieldlog",
+  "language": "python",
+  "selection": "Two independent input/validation components followed by package and CLI integration; authored before candidate measurement. Separate from public benchmark scores.",
+  "candidateFiles": [
+    {
+      "path": ".gitignore",
+      "sha256": "6f4ff2992c4e2558837e2e09c39ed2bba140658755b22d046aab810ea2c90ca0",
+      "bytes": 34
+    },
+    {
+      "path": "README.md",
+      "sha256": "f644140bdc19391627c3d72eed5e191cec7d626abf28c7196dab9496a2096702",
+      "bytes": 422
+    },
+    {
+      "path": "fieldlog/__init__.py",
+      "sha256": "deaee863338a1a6e4a61735dec9af16cacbd27c4ca19dec0ca4899ab4a9d1f66",
+      "bytes": 98
+    },
+    {
+      "path": "fieldlog/__main__.py",
+      "sha256": "f247eae90f7684326b02877e728e2124468dd9d97cc7baa75e1fbfc3b1fae039",
+      "bytes": 434
+    },
+    {
+      "path": "fieldlog/csv_input.py",
+      "sha256": "6601bcabe5b4d467a93f93a52b584afd91c56a50fc4a47306843d90404f9c459",
+      "bytes": 167
+    },
+    {
+      "path": "fieldlog/model.py",
+      "sha256": "4e7bfd41b3f4a19623688f4ab73acff4bd7260df138718ad1f9a567b19be74d4",
+      "bytes": 449
+    },
+    {
+      "path": "fieldlog/report.py",
+      "sha256": "1fc9696bc35d12e53e8058302c9babb3335a6005e1fb2c8b5a57fdbb9a66befc",
+      "bytes": 405
+    },
+    {
+      "path": "tests/test_existing.py",
+      "sha256": "8221fb3aea8b4104bcae603b5ddb8c20a501bda8862a1a66332322d45de1c0bd",
+      "bytes": 645
+    }
+  ],
+  "verifierFiles": [
+    {
+      "path": "test_contract.py",
+      "sha256": "ca01cd393743880b32348be7b9013c7a14ac51ac1d7dc983bca74ad6d60f6b19",
+      "bytes": 2892
+    }
+  ],
+  "promptSha256": "362328c9cd66427cc12545e441d957da17b0a9d7ec71e82097bd9322515edd06",
+  "oracleSha256": "e5c8a29c907f20ad2676014500974b266341defa2ea02922b1499daeb645ed45",
+  "licenseSha256": "35400b9d7ee3e1ce2d7b78b3c46992320f0c28b42aade7ec237a845b45c822be",
+  "revision": "d67328d041aaa906c5b92193d36092475b591db8acd2bc5ba930ff342814f5ab"
+}

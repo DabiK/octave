@@ -81,10 +81,10 @@ export async function gradePatch(manifest: string, patch: string, output: string
     return p;
   };
   try {
-    await writeFile(join(state, "model.patch"), patch, { mode: 0o600 });
+    await writeFile(join(state, "model.patch"), patch, { mode: 0o444 });
     await copyInputs(files.filter(f => f.path.startsWith("tests/")).map(f => ({ ...f, path: f.path.slice(6) })), join(state, "tests"));
-    must(await call(["create", "--name", name, "--platform", task.platform, "--network", "none", "--cpus", "2", "--memory", "4g",
-      "--entrypoint", "/bin/bash", task.image, "-c",
+    must(await call(["create", "--init", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--name", name, "--platform", task.platform, "--network", "none", "--cpus", "2", "--memory", "4g",
+      "-e", "npm_config_offline=true", "-e", "npm_config_audit=false", ...(task.id.toLowerCase().includes("nodebb") ? ["-e", "NODE_OPTIONS=--dns-result-order=ipv4first"] : []), "--entrypoint", "/bin/bash", task.image, "-c",
       `set -eu; cd /app; test "$(git rev-parse HEAD)" = ${task.baseCommit}; mkdir -p /logs/verifier; ` +
       "if test -s /tmp/model.patch; then git -c core.hooksPath=/dev/null apply --check /tmp/model.patch && git -c core.hooksPath=/dev/null apply /tmp/model.patch || { echo PATCH_APPLY_FAILED >&2; exit 42; }; fi; bash /tests/test.sh"]));
     must(await call(["cp", join(state, "tests"), `${name}:/tests`]));

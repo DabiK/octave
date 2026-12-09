@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "transverse-nodebb",
+  "instance": "instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan",
+  "repo": "NodeBB/NodeBB",
+  "language": "javascript",
+  "family": "transverse",
+  "partition": "active",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "1e137b07052bc3ea0da44ed201702c94055b8ad2",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:dc3a5fc318f47cbf57e5726235d4e53dc08c244a8e5a5635da844da8217f9dbb",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan",
+  "compressedBytes": 934732395,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/instruction.md",
+      "sha256": "d6945e39ea44bd726bda06191c4617a9320621283f355f0c3a4f8497f1875713",
+      "bytes": 3254
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/task.toml",
+      "sha256": "c1a952c1d1739dfd848b6cb61a6f04f8b82dc1612dc4cacac29c02fa0796eea9",
+      "bytes": 787
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/environment/Dockerfile",
+      "sha256": "301502da857335738e4cc32a7a07775f2475c3098e2edb8346c8069d5d7cc03c",
+      "bytes": 109
+    }
+  ],
+  "candidateTestMetadata": "test/database.js,test/database/keys.js,test/user/emails.js"
+}

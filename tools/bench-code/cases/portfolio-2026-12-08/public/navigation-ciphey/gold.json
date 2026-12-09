@@ -1,0 +1,8 @@
+{
+  "path": "ciphey/basemods/Decoders/base69.py",
+  "name": "chars_to_byte",
+  "startLine": 60,
+  "endLine": 62,
+  "function": "    def chars_to_byte(self, s: str):\n        return (69 * self.CHARS.index(s[1])) + (self.CHARS.index(s[0]))\n",
+  "astSha256": "364287cb8d17cec50c5f56c8ad63336a1255a9aa350b91a7832135fb30488442"
+}

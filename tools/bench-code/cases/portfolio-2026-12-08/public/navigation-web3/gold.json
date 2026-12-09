@@ -1,0 +1,8 @@
+{
+  "path": "web3/_utils/module_testing/eth_module.py",
+  "name": "test_eth_get_logs_with_logs_none_topic_args",
+  "startLine": 4528,
+  "endLine": 4537,
+  "function": "    def test_eth_get_logs_with_logs_none_topic_args(self, w3: \"Web3\") -> None:\n        # Test with None overflowing\n        filter_params: FilterParams = {\n            \"fromBlock\": BlockNumber(0),\n            \"topics\": [None, None, None],\n        }\n\n        result = w3.eth.get_logs(filter_params)\n        assert len(result) == 0\n",
+  "astSha256": "642554c244f9a4f6c5d53c57ac41b7773ee04a41207ae46d51c453952e9e5c80"
+}

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "swe-pro-v2",
+  "id": "instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "selection": "Public descriptions and setup metadata reviewed before candidate calls; no performance filtering.",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:3a1f1bb6fd0864e2f9c84621e5ca953ecee676818db839b56e82e311ee0c376a",
+  "platform": "linux/amd64",
+  "baseCommit": "8472bc64099be00753167dbb516a1187e0ce9b69",
+  "workdir": "/app",
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/instruction.md",
+      "sha256": "ad36670ba65e7ec73d1b2357b9a4dddaedb29cb500077cff30a6a5c2f772623a",
+      "bytes": 3870
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/task.toml",
+      "sha256": "9c69a68cd1875b332707274153e979c00f2ad087f0530fd2595c60b164c82163",
+      "bytes": 793
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/environment/Dockerfile",
+      "sha256": "e980bf9e2454db849b09c8af990954f9a7a1be6e29d4cace85185017b269b388",
+      "bytes": 112
+    },
+    {
+      "path": "solution/gold_patch.diff",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/solution/gold_patch.diff",
+      "sha256": "0a5a998d447e384e7a789b65b3372788efe805804ee745d8959edd456530ae1d",
+      "bytes": 8352
+    },
+    {
+      "path": "solution/solve.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/solution/solve.sh",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97",
+      "bytes": 306
+    },
+    {
+      "path": "tests/test.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/tests/test.sh",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0",
+      "bytes": 7864
+    },
+    {
+      "path": "tests/run_script.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/tests/run_script.sh",
+      "sha256": "11d00d8f7dbe86bbccbcae84466db6da990fa22a3ad76a65387817dddfdfed50",
+      "bytes": 5059
+    },
+    {
+      "path": "tests/parser.py",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/tests/parser.py",
+      "sha256": "ed9fdce7768825057db4726a21a7545863df541ec25e64e0cd6c566097534142",
+      "bytes": 5084
+    },
+    {
+      "path": "tests/config.json",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/tests/config.json",
+      "sha256": "af956e6289eb4f14242e36fc16eaa90027aaea0796149f44e424caf0b4881e62",
+      "bytes": 1519
+    },
+    {
+      "path": "tests/test_patch.patch",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/tests/test_patch.patch",
+      "sha256": "1dece752df8ad2ea02141b62379cd344a3568eeec139f6166441f27e368dfbf6",
+      "bytes": 2774
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "regression-proton",
+  "instance": "instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f",
+  "repo": "protonmail/webclients",
+  "language": "typescript",
+  "family": "regression",
+  "partition": "reserve",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "8472bc64099be00753167dbb516a1187e0ce9b69",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:3a1f1bb6fd0864e2f9c84621e5ca953ecee676818db839b56e82e311ee0c376a",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f",
+  "compressedBytes": 5226838300,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/instruction.md",
+      "sha256": "ad36670ba65e7ec73d1b2357b9a4dddaedb29cb500077cff30a6a5c2f772623a",
+      "bytes": 3870
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/task.toml",
+      "sha256": "9c69a68cd1875b332707274153e979c00f2ad087f0530fd2595c60b164c82163",
+      "bytes": 793
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_protonmail__webclients-51742625834d3bd0d10fe0c7e76b8739a59c6b9f/environment/Dockerfile",
+      "sha256": "e980bf9e2454db849b09c8af990954f9a7a1be6e29d4cace85185017b269b388",
+      "bytes": 112
+    }
+  ],
+  "candidateTestMetadata": "packages/components/helpers/url.test.ts"
+}

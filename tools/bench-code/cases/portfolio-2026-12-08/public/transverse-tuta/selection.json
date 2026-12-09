@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "transverse-tuta",
+  "instance": "instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf",
+  "repo": "tutao/tutanota",
+  "language": "typescript",
+  "family": "transverse",
+  "partition": "reserve",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "376d4f298af944bda3e3207ab03de0fcbfc13b2f",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:9fbd2bdfb0304289cfae9960f979a8c86772813f4abfcb54ec62e19da35687d3",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf",
+  "compressedBytes": 1579981563,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/instruction.md",
+      "sha256": "e8bf735d7c2526f6507788642ec0f3c9bfe417ce65bce9b947ebe025a351c5f8",
+      "bytes": 6954
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/task.toml",
+      "sha256": "1617803a10b972b3f7395e9b6ba3dbc6bb6098de6d34e695ec1ae8603e010a2d",
+      "bytes": 863
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/environment/Dockerfile",
+      "sha256": "769e90f599518682ffbfa6148f341f92350c871d81257daaf43054a9d13b976d",
+      "bytes": 147
+    }
+  ],
+  "candidateTestMetadata": "test/tests/api/main/EntropyCollectorTest.js,test/tests/api/worker/facades/EntropyFacadeTest.js,test/tests/api/worker/facades/LoginFacadeTest.js"
+}

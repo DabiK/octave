@@ -1,0 +1,77 @@
+diff --git a/src/address.mjs b/src/address.mjs
+new file mode 100644
+index 0000000..5eb9a3f
+--- /dev/null
++++ b/src/address.mjs
+@@ -0,0 +1,9 @@
++export function normalizeAddress(address) {
++ if(!address || typeof address!=='object' || Array.isArray(address) || typeof address.country!=='string' || typeof address.postalCode!=='string') throw new TypeError('invalid address');
++ const country=address.country.trim().toUpperCase();let postalCode=address.postalCode.trim();
++ if(country==='GB') {postalCode=postalCode.toUpperCase().replace(/\s/g,'');if(!/^[A-Z0-9]{2,4}[0-9][A-Z]{2}$/.test(postalCode)) throw new TypeError('invalid postal code');postalCode=postalCode.slice(0,-3)+' '+postalCode.slice(-3);}
++ else if(country==='FR') {if(!/^[0-9]{5}$/.test(postalCode)) throw new TypeError('invalid postal code');}
++ else if(country==='US') {if(!/^[0-9]{5}(-[0-9]{4})?$/.test(postalCode)) throw new TypeError('invalid postal code');}
++ else throw new TypeError('unsupported country');
++ return {country,postalCode,zone:country==='FR'?'domestic':'international'};
++}
+diff --git a/src/batch.mjs b/src/batch.mjs
+new file mode 100644
+index 0000000..86a259b
+--- /dev/null
++++ b/src/batch.mjs
+@@ -0,0 +1,18 @@
++import {normalizeAddress} from './address.mjs';
++import {quoteOptions} from './options.mjs';
++import {quote} from './rates.mjs';
++export function quoteBatch(rows) {
++ if(!Array.isArray(rows)) throw new TypeError('expected array');
++ const quotes=[],errors=[],seen=new Set();let totalCents=0;
++ rows.forEach((row,index)=>{
++  const id=row && typeof row.id==='string' && row.id.trim()?row.id:null;
++  const fail=code=>errors.push({index,id,code});
++  if(id===null) {fail('invalid_id');return;}
++  if(seen.has(id)) {fail('duplicate_id');return;} seen.add(id);
++  let address;try{address=normalizeAddress(row.address);}catch{fail('invalid_address');return;}
++  try{quote(row.weightGrams,address.zone);}catch{fail('invalid_weight');return;}
++  let cents;try{cents=quoteOptions(row.weightGrams,address.zone,row.options);}catch{fail('invalid_options');return;}
++  quotes.push({id,country:address.country,postalCode:address.postalCode,cents});totalCents+=cents;
++ });
++ return {quotes,errors,totalCents};
++}
+diff --git a/src/cli.mjs b/src/cli.mjs
+index e24448f..d39dc04 100644
+--- a/src/cli.mjs
++++ b/src/cli.mjs
+@@ -1,4 +1,7 @@
+ import {readFileSync} from 'node:fs';
+-import {quote} from './index.mjs';
+-const rows=JSON.parse(readFileSync(process.argv[2], 'utf8'));
+-console.log(JSON.stringify(rows.map(row=>({id:row.id,cents:quote(row.weightGrams,row.zone)}))));
++import {quote,quoteBatch} from './index.mjs';
++try {
++ const batch=process.argv[2]==='--batch';
++ const rows=JSON.parse(readFileSync(process.argv[batch?3:2],'utf8'));
++ console.log(JSON.stringify(batch?quoteBatch(rows):rows.map(row=>({id:row.id,cents:quote(row.weightGrams,row.zone)}))));
++} catch(error) {console.error(error.message);process.exitCode=2;}
+diff --git a/src/index.mjs b/src/index.mjs
+index fc3c0b4..14b4236 100644
+--- a/src/index.mjs
++++ b/src/index.mjs
+@@ -1 +1,4 @@
+ export {quote} from './rates.mjs';
++export {normalizeAddress} from './address.mjs';
++export {quoteOptions} from './options.mjs';
++export {quoteBatch} from './batch.mjs';
+diff --git a/src/options.mjs b/src/options.mjs
+new file mode 100644
+index 0000000..cae2214
+--- /dev/null
++++ b/src/options.mjs
+@@ -0,0 +1,8 @@
++import {quote} from './rates.mjs';
++export function quoteOptions(weightGrams,zone,options={}) {
++ const base=quote(weightGrams,zone);
++ if(!options || typeof options!=='object' || Array.isArray(options) || Object.keys(options).some(k=>!['service','insuredValueCents'].includes(k))) throw new TypeError('invalid options');
++ const {service='standard',insuredValueCents=0}=options;
++ if(!['standard','express'].includes(service) || !Number.isSafeInteger(insuredValueCents) || insuredValueCents<0) throw new TypeError('invalid options');
++ return base+(service==='express'?Math.ceil(base/2):0)+(insuredValueCents>0?Math.max(100,Math.ceil(insuredValueCents/100)):0);
++}

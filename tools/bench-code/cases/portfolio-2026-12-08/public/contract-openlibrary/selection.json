@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "contract-openlibrary",
+  "instance": "instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+  "repo": "internetarchive/openlibrary",
+  "language": "python",
+  "family": "contract",
+  "partition": "reserve",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "datasetRevision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+  "baseCommit": "50350d0432e2edf3429552bd9b50e78e662df8eb",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:1f57fc1a3fd6ee235fa5a2c9343faae47b3f2d422fe4709bbd2ba04309da158b",
+  "originalImage": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+  "compressedBytes": 897324920,
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818/instruction.md",
+      "sha256": "972e3508782397c3678914683fb89acc42f7b496bd0868ee4b4c36eb9ef6882a",
+      "bytes": 4852
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818/task.toml",
+      "sha256": "3b6aa81e7bb19708421aa8bf8471414b547c8cf9dfe073c053204068ce0773ee",
+      "bytes": 889
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_internetarchive__openlibrary-09865f5fb549694d969f0a8e49b9d204ef1853ca-ve8c8d62a2b60610a3c4631f5f23ed866bada9818/environment/Dockerfile",
+      "sha256": "9a0d0f8c1a0d144c8278b34770fc94cb35c2c904b724d98c1d51fe232c6d903b",
+      "bytes": 160
+    }
+  ],
+  "candidateTestMetadata": "openlibrary/plugins/upstream/tests/test_table_of_contents.py"
+}

@@ -60,12 +60,16 @@ passent 16/16 ; la branche a coûté 0,013 et 0,035 $, le worker 0,055 et
 ouvert de branche ni délégué. `tools/fork-check/` contient les scripts de
 cette mesure.
 
+Campagne du 9 décembre 2026 sur cinq cas réels (SWE-Bench Pro et cas
+maison), un essai par cas et par mode :
+[rapport et pistes d'amélioration](docs/research/2026-12-09-fork-cas-reels.md).
+
 ## Versions et preuves
 
 - [Contrat du mode solo](docs/research/2026-12-08-subagents-policy.md)
 - [Provenance du runtime utilisé par le benchmark](docs/validation/portfolio-runtime-2026-12-08/README.md)
 - [Livraison historique Ansible](benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/recap.md)
 
-Les sources du nouveau comparateur multi-cas, les résultats live et les archives
-volumineuses restent dans les dossiers locaux de campagne ; cette sauvegarde
-versionne le runtime produit sans intervenir sur les mesures en cours.
+Le comparateur multi-cas est versionné dans `tools/bench-code/`, ses cas dans
+`tools/bench-code/cases/portfolio-2026-12-08/`. Les résultats live et les
+archives volumineuses restent dans les dossiers locaux de campagne.

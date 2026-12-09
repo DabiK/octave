@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "swe-pro-v2",
+  "id": "instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "selection": "Public descriptions and setup metadata reviewed before candidate calls; no performance filtering.",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:dc3a5fc318f47cbf57e5726235d4e53dc08c244a8e5a5635da844da8217f9dbb",
+  "platform": "linux/amd64",
+  "baseCommit": "1e137b07052bc3ea0da44ed201702c94055b8ad2",
+  "workdir": "/app",
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/instruction.md",
+      "sha256": "d6945e39ea44bd726bda06191c4617a9320621283f355f0c3a4f8497f1875713",
+      "bytes": 3254
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/task.toml",
+      "sha256": "c1a952c1d1739dfd848b6cb61a6f04f8b82dc1612dc4cacac29c02fa0796eea9",
+      "bytes": 787
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/environment/Dockerfile",
+      "sha256": "301502da857335738e4cc32a7a07775f2475c3098e2edb8346c8069d5d7cc03c",
+      "bytes": 109
+    },
+    {
+      "path": "solution/gold_patch.diff",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/solution/gold_patch.diff",
+      "sha256": "5604a864308d779c632e64c67c1c9b2eb0562c58bf4aeabc1fabfd43ff7a8f32",
+      "bytes": 12620
+    },
+    {
+      "path": "solution/solve.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/solution/solve.sh",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97",
+      "bytes": 306
+    },
+    {
+      "path": "tests/test.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/tests/test.sh",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0",
+      "bytes": 7864
+    },
+    {
+      "path": "tests/run_script.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/tests/run_script.sh",
+      "sha256": "bc7671392cff2fb792e994d6e36e630eab2feb73275a2809ef618f8f4438089b",
+      "bytes": 2660
+    },
+    {
+      "path": "tests/parser.py",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/tests/parser.py",
+      "sha256": "fdd7abc07a7909be8fa084055194a6f7fe4e3ab3654981ed0b367e2403a07745",
+      "bytes": 5769
+    },
+    {
+      "path": "tests/config.json",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/tests/config.json",
+      "sha256": "2cefa7529c6f10e87280b266237cf4959d98bd41785883a6262e056bee2f64c4",
+      "bytes": 37511
+    },
+    {
+      "path": "tests/test_patch.patch",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan/tests/test_patch.patch",
+      "sha256": "7b598b250cd12c68108906f35916b9a4d2b447f24fa0f46e49e25fa39e69e030",
+      "bytes": 1436
+    }
+  ]
+}

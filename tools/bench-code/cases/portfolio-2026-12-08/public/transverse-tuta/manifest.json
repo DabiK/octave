@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "swe-pro-v2",
+  "id": "instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf",
+  "revision": "66f92766bba642462d4bbe5479e83f91f9211862",
+  "selection": "Public descriptions and setup metadata reviewed before candidate calls; no performance filtering.",
+  "image": "ghcr.io/scaleapi/swe-bench_pro-v2@sha256:9fbd2bdfb0304289cfae9960f979a8c86772813f4abfcb54ec62e19da35687d3",
+  "platform": "linux/amd64",
+  "baseCommit": "376d4f298af944bda3e3207ab03de0fcbfc13b2f",
+  "workdir": "/app",
+  "files": [
+    {
+      "path": "instruction.md",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/instruction.md",
+      "sha256": "e8bf735d7c2526f6507788642ec0f3c9bfe417ce65bce9b947ebe025a351c5f8",
+      "bytes": 6954
+    },
+    {
+      "path": "task.toml",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/task.toml",
+      "sha256": "1617803a10b972b3f7395e9b6ba3dbc6bb6098de6d34e695ec1ae8603e010a2d",
+      "bytes": 863
+    },
+    {
+      "path": "environment/Dockerfile",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/environment/Dockerfile",
+      "sha256": "769e90f599518682ffbfa6148f341f92350c871d81257daaf43054a9d13b976d",
+      "bytes": 147
+    },
+    {
+      "path": "solution/gold_patch.diff",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/solution/gold_patch.diff",
+      "sha256": "3ca07bcc34802e70dcda6b5201ef84bae74e10d62ed3affacf73514f26947f94",
+      "bytes": 21187
+    },
+    {
+      "path": "solution/solve.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/solution/solve.sh",
+      "sha256": "6d7497394937410135791cc64ba2f32ad48a94daf6308f0f4c64c74d24c50f97",
+      "bytes": 306
+    },
+    {
+      "path": "tests/test.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/tests/test.sh",
+      "sha256": "b6f26eecd87c1696a3702ee115d31f9d42f4704cf2116419cd879f66b60976d0",
+      "bytes": 7864
+    },
+    {
+      "path": "tests/run_script.sh",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/tests/run_script.sh",
+      "sha256": "ec84b3b7a7ee2374459c3490cb240d9f922fc99e548b49a7a7d16bb3b7444488",
+      "bytes": 515
+    },
+    {
+      "path": "tests/parser.py",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/tests/parser.py",
+      "sha256": "1749948281124b500bd97e1792175a40a88e2bd39f7b955d4a7067dde75e8608",
+      "bytes": 11291
+    },
+    {
+      "path": "tests/config.json",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/tests/config.json",
+      "sha256": "009eaf0cd59512d81ff73b3f54a5411a151e72712734f93cef8c7b487c02c9a8",
+      "bytes": 435
+    },
+    {
+      "path": "tests/test_patch.patch",
+      "url": "https://raw.githubusercontent.com/scaleapi/SWE-bench_Pro-os/66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks/instance_tutao__tutanota-f3ffe17af6e8ab007e8d461355057ad237846d9d-vbc0d9ba8f0071fbe982809910959a6ff8884dbbf/tests/test_patch.patch",
+      "sha256": "90e9e8b3853513a38bc2fcd7a27c40f275c826c198224519e53b513fef0da0ad",
+      "bytes": 9564
+    }
+  ]
+}
