@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CompactionService } from "./compaction/service.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
-import type { Agent } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { AgentRunError, runPrompt } from "./agent-run.ts";
 import type { ModelAccess } from "./models.ts";
@@ -11,7 +11,7 @@ import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
 import { inspectPythonNames } from "./python-state.ts";
 import { createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
-import type { RuntimeEvent } from "./python-runtime.ts";
+import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
 import type { TaskResult } from "./task-result.ts";
 
@@ -22,7 +22,36 @@ const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_t
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
 const bootstrap = (subagents: SubagentPolicy) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment`;
 
-export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000 } as const;
+export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000, checkpoints: 8 } as const;
+
+/** Tool result given to a branch for the call that was still running when its base was captured. */
+export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. La délégation y est indisponible.";
+
+interface Snapshot { directory: string; skipped: string[] }
+/** Frozen fork base: transcript, REPL numbering/outputs and a Python namespace copy on disk. */
+interface ForkBase { messages: AgentMessage[]; history: RuntimeHistory; snapshot: Snapshot }
+
+function parseSnapshot(value: unknown): Snapshot {
+  const data = value as { directory?: unknown; skipped?: unknown } | null;
+  if (!data || typeof data.directory !== "string" || !existsSync(data.directory) || !Array.isArray(data.skipped)
+    || !data.skipped.every(name => typeof name === "string")) throw new AgentRunError("Copie Python de la branche invalide.");
+  return { directory: data.directory, skipped: data.skipped as string[] };
+}
+
+/** Answer every tool call left open at capture time, so the branch transcript stays well-formed. */
+function closeOpenCalls(messages: AgentMessage[], text: string): AgentMessage[] {
+  const base = structuredClone(messages);
+  const index = base.findLastIndex(message => message.role === "assistant");
+  const assistant = base[index];
+  if (assistant?.role !== "assistant") return base;
+  const answered = new Set(base.slice(index + 1).flatMap(message => message.role === "toolResult" ? [message.toolCallId] : []));
+  for (const block of assistant.content) {
+    if (block.type === "toolCall" && !answered.has(block.id)) {
+      base.push({ role: "toolResult", toolCallId: block.id, toolName: block.name, content: [{ type: "text", text }], isError: false, timestamp: assistant.timestamp });
+    }
+  }
+  return base;
+}
 interface Child {
   id: string;
   name: string;
@@ -57,6 +86,8 @@ export interface SessionOptions {
   compaction?: CompactionOptions;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
+  /** Provider session of a fork: the parent's (default, shared cache routing) or a fresh one. */
+  forkSession?: "inherit" | "fresh";
   /** Visible REPL text per cell, in UTF-16 units; does not change capture or model budgets. */
   replDisplayChars?: number;
   /** Observateur optionnel installé avant le premier prompt de chaque agent. */
@@ -107,6 +138,7 @@ export class AgentSession {
   private readonly access: ModelAccess;
   private readonly model: Model<Api>;
   private readonly children = new Map<string, Child>();
+  private readonly checkpoints = new Map<string, ForkBase>();
   private sequence = 0;
   private admissions = 0;
   private active = false;
@@ -231,6 +263,8 @@ export class AgentSession {
   private async shutdown(): Promise<void> {
     this.abort();
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
+    for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
+    this.checkpoints.clear();
     await this.agent.waitForIdle();
     if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage de session.");
   }
@@ -296,6 +330,8 @@ export class AgentSession {
         return { models: this.access.list({ configuredOnly: true }).filter(model => `${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(query))
           .slice(0, Number(data.limit)).map(model => ({ provider: model.provider, id: model.id, name: model.name, selector: `${model.provider}/${model.id}` })) };
       }
+      case "task.checkpoint": return this.checkpoint(data);
+      case "task.fork": return this.fork(data);
       case "rlm.run": return this.spawn(data);
       case "rlm.list_subagents": return { subagents: Array.from(this.children.values(), child => this.roster(child)) };
       case "rlm.collect": {
@@ -354,7 +390,48 @@ export class AgentSession {
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${model.provider}/${model.id}` };
   }
 
-  private async runChild(child: Child, prompt: string): Promise<void> {
+  /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
+  private capture(snapshot: unknown): ForkBase {
+    if (this.compaction) throw new AgentRunError("Fork indisponible avec la compaction activée (prototype).");
+    return { messages: structuredClone(this.agent.state.messages), history: this.runtime.captureHistory(), snapshot: parseSnapshot(snapshot) };
+  }
+
+  private checkpoint(data: Record<string, unknown>) {
+    if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
+    if (typeof data.name !== "string" || !/^[\w-]{1,64}$/.test(data.name)) throw new AgentRunError("Nom de checkpoint : 1 à 64 lettres ASCII, chiffres, _ ou -.");
+    if (this.checkpoints.has(data.name)) throw new AgentRunError("Nom de checkpoint déjà utilisé.");
+    if (this.checkpoints.size >= LIMITS.checkpoints) throw new AgentRunError(`Limite de ${LIMITS.checkpoints} checkpoints par conversation atteinte.`);
+    const base = this.capture(data.snapshot);
+    this.checkpoints.set(data.name, base);
+    this.options.onTrace?.({ type: "checkpoint_created", agentId: "main", name: data.name, messages: base.messages.length, skipped: base.snapshot.skipped });
+    return { name: data.name, skipped: base.snapshot.skipped };
+  }
+
+  private fork(data: Record<string, unknown>) {
+    if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
+    if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Objectif de branche vide ou trop long.");
+    if (typeof data.name !== "string" || !/^[\w-]{1,64}$/.test(data.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
+    if (Array.from(this.children.values()).some(child => child.name === data.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
+    let base: ForkBase, owned = false;
+    if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }
+    else {
+      const found = typeof data.at === "string" ? this.checkpoints.get(data.at) : undefined;
+      if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
+      base = found;
+    }
+    const child: Child = { id: `child:${++this.sequence}`, name: data.name, model: this.model, status: "running", started: Date.now(), done: Promise.resolve() };
+    ++this.admissions;
+    this.children.set(child.id, child);
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: "main", name: child.name, kind: "fork",
+      base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective });
+    child.done = this.runChild(child, data.objective, { base, owned });
+    return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${this.model.provider}/${this.model.id}`,
+      kind: "fork", skipped: base.snapshot.skipped };
+  }
+
+  private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
@@ -367,7 +444,20 @@ export class AgentSession {
       const boot = await child.runtime.execute(bootstrap(this.subagents));
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: true, maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion });
+      let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
+      if (fork) {
+        // Parent variables first, then the child's own facades over the copied ones.
+        const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
+        if (restored.status !== "ok") throw new AgentRunError("Échec de la copie Python de la branche.");
+        const failed = (JSON.parse(restored.stdout) as { failed: string[] }).failed;
+        if ((await child.runtime.execute(bootstrap(this.subagents))).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
+        if (child.status !== "running") return;
+        child.runtime.adoptHistory(fork.base.history);
+        const missing = [...new Set([...fork.base.snapshot.skipped, ...failed])];
+        branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
+          sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
+      }
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: true, maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, fork: branch });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
@@ -384,6 +474,7 @@ export class AgentSession {
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
       }
     } finally {
+      if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       try { await child.runtime?.close(); }
       catch {
         if (child.status !== "cancelled") {

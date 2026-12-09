@@ -4,6 +4,7 @@ from uuid import uuid4
 from types import SimpleNamespace
 from rlm import host_request, rlm
 from rlm.repl import current_cell_id
+import harness_fork
 
 
 def _selectors(targets):
@@ -67,6 +68,39 @@ class Task(TaskLifecycle):
         if row.result is None:
             raise TaskRunError('unstructured', handle, 'Child returned text without task.finish; inspect e.answer_text', row.answer_text)
         return row.result
+
+    async def checkpoint(self, name):
+        """Freeze this conversation and a copy of the Python variables under a name."""
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError('name: non-empty text required')
+        snapshot = harness_fork.snapshot()
+        try:
+            payload = await host_request('task.checkpoint', {'name': name, 'snapshot': snapshot})
+        except BaseException:
+            harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
+            raise
+        return SimpleNamespace(**payload)
+
+    async def fork(self, objective, *, at=None, name=None):
+        """Branch this conversation: same context and a copy of the variables, new task.
+
+        at=None forks from now; at='name' forks from a task.checkpoint. Returns a
+        handle for task.wait/collect, like spawn. The branch cannot delegate.
+        """
+        if not isinstance(objective, str) or not objective.strip():
+            raise ValueError('objective: non-empty text required')
+        if at is not None and not isinstance(at, str):
+            at = at.name
+        if name is None:
+            name = 'fork-' + uuid4().hex[:12]
+        snapshot = harness_fork.snapshot() if at is None else None
+        try:
+            payload = await host_request('task.fork', {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot})
+        except BaseException:
+            if snapshot:
+                harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
+            raise
+        return SimpleNamespace(**payload)
 
     async def collect(self, targets=None):
         """One snapshot; prefer wait when no independent work remains."""

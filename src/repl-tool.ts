@@ -2,7 +2,7 @@ import { COMPACTION_INSTRUCTIONS } from "./compaction/service.ts";
 import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
-import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
@@ -11,7 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
-import { DELEGATION_API, ENVIRONMENT_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
+import { DELEGATION_API, ENVIRONMENT_API, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -83,7 +83,9 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
   };
 }
 
-export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion } = {}): Agent {
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+  /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
+  fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
     throw new Error("maxModelCalls : entier strictement positif requis.");
   }
@@ -102,7 +104,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     if (!observe) return streamFn(currentModel, context, effectiveOptions);
-    const callId = `${agent.sessionId}:${calls}`;
+    const callId = `${agent.sessionId}:${options.fork ? options.fork.callScope + ":" : ""}${calls}`;
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
     return streamFn(currentModel, context, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
@@ -117,11 +119,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } });
   };
   const agent = new Agent({
-    sessionId: randomUUID(),
+    sessionId: options.fork?.sessionId ?? randomUUID(),
     initialState: {
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
-      systemPrompt: [
+      ...(options.fork ? { messages: options.fork.messages } : {}),
+      systemPrompt: options.fork ? undefined : [
         "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Appuie tes conclusions sur les résultats.",
         `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
         `Utilise le REPL comme un environnement de travail persistant.
@@ -132,7 +135,7 @@ Regroupe dans une même cellule les opérations dont la suite est déjà déterm
 
 Relis ou recalcule lorsqu’une source a changé, qu’un résultat manque ou qu’une vérification nouvelle l’exige. Un résultat de test concerne la version du code sur laquelle il a été exécuté.`,
         ENVIRONMENT_API,
-        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]),
+        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
         ...(subagents === "enabled" ? ["Les enfants sont leaf, isolés par processus et état Pi, avec le même accès au disque local. Pas de récursion ni de changement cwd/kind. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
         `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,

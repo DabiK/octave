@@ -25,6 +25,41 @@ Le mode normal reste le défaut. Le mode solo retire les consignes et façades
 de délégation et refuse les appels internes de sous-agents côté hôte. Python,
 bash, la remise et la compaction restent disponibles.
 
+## Sous-agents : worker vierge ou branche
+
+Le principal a deux façons de confier un travail :
+
+- `await task.run(objectif)` lance un worker vierge. Il ne voit ni la
+  conversation ni les variables du principal : l'objectif doit tout contenir.
+- `await task.fork(objectif)` ouvre une branche. Elle reprend la conversation
+  du principal à l'identique, avec une copie de ses variables Python, puis
+  reçoit l'objectif comme message suivant. `await task.wait(...)` rend sa
+  remise ; ses variables ne reviennent pas au principal.
+
+`await task.checkpoint('nom')` enregistre un point de reprise ;
+`task.fork(objectif, at='nom')` ouvre une branche depuis ce point, ce qui
+permet plusieurs branches au préfixe identique.
+
+Limites :
+
+- seul le principal ouvre une branche, et une branche ne délègue pas ;
+- indisponible avec la compaction activée et en mode solo ;
+- 8 points de reprise par session, mêmes plafonds d'enfants que les workers ;
+- les variables que `dill` ne sait pas copier sont signalées à la branche ;
+- la branche réutilise la session fournisseur du principal pour profiter de
+  son cache (`forkSession: "fresh"` dans `SessionOptions` l'en empêche).
+
+`npm run setup:python` installe `dill==0.4.1` dans `.venv`, seule dépendance
+Python ajoutée. La consigne du principal mentionne la branche sans la
+recommander.
+
+Mesure exploratoire du 8 décembre 2026, une tâche Ansible, branche et worker
+imposés avec la même phrase d'objectif : les deux essais notés de chaque mode
+passent 16/16 ; la branche a coûté 0,013 et 0,035 $, le worker 0,055 et
+0,057 $ en dépassant le délai de 15 minutes. Laissé libre, l'agent n'a ni
+ouvert de branche ni délégué. `tools/fork-check/` contient les scripts de
+cette mesure.
+
 ## Versions et preuves
 
 - [Contrat du mode solo](docs/research/2026-12-08-subagents-policy.md)

@@ -55,6 +55,7 @@ export const TRUNCATION_NOTICE = `[capture tronquée : limite de ${MAX_CELL_CHAR
 const INTERRUPT_GRACE_MS = 4_000;
 
 export interface RuntimeOptions { displayChars?: number }
+export interface RuntimeHistory { sequence: number; outputs: [string, CellResult][] }
 
 /** Processus et corrélation JSONL seulement ; l'exécution reste dans le runtime upstream. */
 export class PythonRuntime {
@@ -232,6 +233,17 @@ export class PythonRuntime {
     const end = Math.min(offset + limit, text.length);
     return { cell: cell.id, channel: data.channel, offset, totalChars: text.length, text: text.slice(offset, end),
       next: end < text.length ? end : null, captureTruncated: cell.truncated, upstreamOmitted: "unknown", lengthUnit: "UTF-16 code units" };
+  }
+
+  /** Cell numbering and retained outputs, so a fork keeps reading the cells its transcript cites. */
+  captureHistory(): RuntimeHistory { return { sequence: this.sequence, outputs: structuredClone([...this.outputs]) }; }
+
+  adoptHistory(history: RuntimeHistory): void {
+    if (this.pending) throw new Error("Historique REPL : runtime occupé.");
+    // Never reuse an id this runtime already issued for its own bootstrap cells.
+    this.sequence = Math.max(this.sequence, history.sequence);
+    this.outputs.clear();
+    for (const [id, cell] of structuredClone(history.outputs)) this.outputs.set(id, cell);
   }
 
   private capture(pending: PendingCell, text: string, channel: string): string {

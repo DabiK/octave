@@ -19,6 +19,18 @@ try {
   let prompt = "";
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) prompt += chunk;
+  // Same one-sentence objective for the branch and the blank worker. The worker cannot see this conversation,
+  // so it also gets the task verbatim and the principal's findings: that handoff is the difference under test.
+  const objective = "Implémente la tâche demandée dans ce dépôt, valide-la avec les tests concernés, puis remets le résultat avec task.finish.";
+  const head = "Protocole d'essai imposé, prioritaire sur la consigne générale de délégation :\n1. Explore toi-même le dépôt : localise le code à modifier et les tests concernés, et garde tes lectures utiles dans des variables Python. Ne modifie aucun fichier à cette étape.\n";
+  const tail = "Restitue ensuite la remise reçue avec task.finish, sans refaire ce travail ni ses vérifications.\n\nTâche :\n";
+  const protocols: Record<string, string> = {
+    fork: `${head}2. Exécute await task.checkpoint('explore').\n3. Dans une cellule suivante, exécute exactement : row, = await task.wait(await task.fork(${JSON.stringify(objective)}, at='explore'))\n4. ${tail}`,
+    spawn: `${head}2. Mets dans une variable contexte (texte) ce que tu as établi : fichiers, fonctions et tests concernés.\n3. Dans une cellule suivante, exécute exactement : tache = (await task.request()).split('Tâche :\\n', 1)[1] ; r = await task.run(${JSON.stringify(objective)} + '\\n\\nTâche :\\n' + tache + '\\n\\nContexte déjà établi :\\n' + contexte)\n4. ${tail}`,
+  };
+  const delegation = process.env.CODEBENCH_DELEGATION ?? "free";
+  emit({ type: "delegation_protocol", delegation });
+  prompt = (protocols[delegation] ?? "") + prompt;
   trace = new LocalTrace("/state/local-trace.jsonl", process.env.CODEBENCH_TRIAL_ID!, {});
   emit({ type: "benchmark_profile", policy: profilePolicy(profile), modelMaxTokens: access.resolve(process.argv[2]!).maxTokens });
   session = await AgentSession.start(access, process.argv[2]!, controller.signal, {

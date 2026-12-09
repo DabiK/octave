@@ -14,6 +14,8 @@ RUN cd /opt/cli && mv cli-package.json package.json && mv cli-package-lock.json 
     && ln -s /opt/cli/node_modules/.bin/codex /usr/local/bin/codex \
     && ln -s /opt/cli/node_modules/.bin/claude /usr/local/bin/claude \
     && ln -s /opt/cli/node_modules/.bin/opencode /usr/local/bin/opencode
+# Harness-only dependency: Python namespace copy for task.fork/checkpoint.
+RUN /usr/local/bin/python3 -m pip install --no-cache-dir --disable-pip-version-check --index-url https://pypi.org/simple dill==0.4.1
 COPY runtime/ /opt/harness/
 RUN cd /opt/harness && npm ci --omit=dev --ignore-scripts \
     && mkdir -p .venv/bin && ln -s /usr/local/bin/python3 .venv/bin/python \

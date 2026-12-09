@@ -4,6 +4,10 @@ import type { ProcessSpec } from "../bench/process.ts";
 import { parseCodeProfile } from "./profile.ts";
 import type { CodeProfile } from "./profile.ts";
 
+export function delegationProtocol(value = "free"): "free" | "fork" | "spawn" {
+  if (value !== "free" && value !== "fork" && value !== "spawn") throw new Error("Invalid CODEBENCH_DELEGATION; expected free, fork or spawn");
+  return value;
+}
 /** Local benchmark-only overrides. The documentary adapters retain their original defaults. */
 export async function makeCodeSpec(adapter: Adapter, id: string, state: string, correction: boolean, compaction: "on" | "off", trialId: string, profile: CodeProfile = "legacy"): Promise<ProcessSpec> {
   parseCodeProfile(profile);
@@ -34,6 +38,8 @@ export async function makeCodeSpec(adapter: Adapter, id: string, state: string, 
     // Task timeouts remain owned by the campaign runner.
     return { ...spec, command: "node", args: ["/opt/harness/tools/bench-code/local-worker.ts", model], env: {
       ...env, CODEBENCH_COMPACTION: compaction, CODEBENCH_TRIAL_ID: trialId, CODEBENCH_PROFILE: profile,
+      // Exploratory delegation protocol for the fork prototype: free (default), fork or spawn.
+      CODEBENCH_DELEGATION: delegationProtocol(process.env.CODEBENCH_DELEGATION),
     } };
   }
   return { ...spec, command: adapter, args, env };
