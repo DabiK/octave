@@ -151,6 +151,32 @@ test("bash : délai explicite tue le groupe et ses descendants, erreur récupér
   } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test("bash : délai de 600 s par défaut, surcharge explicite et désactivation", posix, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const result = await runtime.execute(`${boot}
+import asyncio
+import harness_shell
+from types import SimpleNamespace
+
+timeouts = []
+async def record_timeout(awaitable, timeout):
+    timeouts.append(timeout)
+    return await asyncio.wait_for(awaitable, timeout=timeout)
+
+# Observe the real deadline boundary while running short, real commands.
+harness_shell.asyncio = SimpleNamespace(wait_for=record_timeout, TimeoutError=asyncio.TimeoutError)
+try:
+    for options in ({}, {'timeout': 5}, {'timeout': None}):
+        r = await bash('printf ready', **options)
+        assert r.exit_code == 0 and r.output == 'ready'
+    assert timeouts == [600, 5], timeouts
+finally:
+    harness_shell.asyncio = asyncio`);
+    assert.equal(result.status, "ok", result.error?.evalue);
+  } finally { await runtime.close(); }
+});
+
 test("bash : délai invalide refusé avant exécution", posix, async () => {
   const directory = await mkdtemp(join(tmpdir(), "harness-invalid-timeout-"));
   const marker = join(directory, "launched");

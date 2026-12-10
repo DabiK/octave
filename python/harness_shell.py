@@ -2,7 +2,7 @@
 
 No package installation, network probe, background scheduling or persistent
 shell recovery. Process creation, bounded capture and cancellation stay vendor
-owned. An explicit timeout cancels that same vendor-owned foreground await.
+owned. The timeout cancels that same vendor-owned foreground await.
 """
 import asyncio
 import math
@@ -16,7 +16,7 @@ import uuid
 from rlm import BashResult, bash as _bash, emit as _emit
 
 
-async def bash(command: str, *, timeout: float | None = None) -> BashResult:
+async def bash(command: str, *, timeout: float | None = 600) -> BashResult:
     """Await one command in the kernel's current cwd and environment.
 
     r = await bash('git status --short')
@@ -24,10 +24,11 @@ async def bash(command: str, *, timeout: float | None = None) -> BashResult:
 
     stdout/stderr are merged. Vendor capture retains the first 512 KiB and last
     1536 KiB, with a dropped-byte marker in between. The foreground completion
-    fence excludes late background/trap output. timeout is optional, in seconds;
-    expiration raises TimeoutError after process-group cleanup (which may take
-    longer than the requested deadline). There is no implicit timeout,
-    1-second yield, completion notification, cwd/env keyword, or persistent mode.
+    fence excludes late background/trap output. timeout defaults to 600 seconds;
+    pass another positive duration to override it, or None to disable it.
+    Expiration raises TimeoutError after process-group cleanup (which may take
+    longer than the requested deadline). There is no 1-second yield,
+    completion notification, cwd/env keyword, or persistent mode.
     Cancellation of this one-shot await kills the vendor-owned process group.
     A shell `cd` applies only to that command; os.chdir changes the kernel cwd.
     """
