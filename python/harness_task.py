@@ -3,7 +3,8 @@ import json
 import reprlib
 from uuid import uuid4
 from types import SimpleNamespace
-from rlm import host_request, rlm
+from pathlib import Path
+from rlm import host_request, rlm, RLMSpawnHandle
 from rlm.repl import current_cell_id
 import harness_fork
 
@@ -58,7 +59,7 @@ class TaskLifecycle:
 
 class Task(TaskLifecycle):
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
-                    constraints=None, name=None, model=None, thinking=None):
+                    constraints=None, name=None, model=None, thinking=None, access=None):
         if objective is None:
             objective = await self.request()
         if not isinstance(objective, str) or not objective.strip():
@@ -74,6 +75,14 @@ class Task(TaskLifecycle):
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
         if name is None:
             name = 'worker-' + uuid4().hex[:12]
+        if access is not None:
+            kwargs = {'name': name, 'access': access}
+            if model is not None:
+                kwargs['model'] = model
+            if thinking is not None:
+                kwargs['thinking'] = thinking
+            payload = await host_request('rlm.run', {'prompt': prompt, 'kwargs': kwargs})
+            return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
         return await rlm.spawn(prompt, name=name, model=model, thinking=thinking)
 
     async def run(self, objective=None, **options):
@@ -92,7 +101,7 @@ class Task(TaskLifecycle):
             raise
         return SimpleNamespace(**payload)
 
-    async def fork(self, objective, *, at=None, name=None):
+    async def fork(self, objective, *, at=None, name=None, access=None):
         """Branch this conversation: same context and a copy of the variables, new task.
 
         at=None forks from now; at='name' forks from a task.checkpoint. Returns a
@@ -106,7 +115,7 @@ class Task(TaskLifecycle):
             name = 'fork-' + uuid4().hex[:12]
         snapshot = harness_fork.snapshot() if at is None else None
         try:
-            payload = await host_request('task.fork', {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot})
+            payload = await host_request('task.fork', {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot, 'access': access if access is not None else {}})
         except BaseException:
             if snapshot:
                 harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)

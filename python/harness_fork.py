@@ -12,7 +12,7 @@ from rlm import file_guard
 from rlm import repl as _repl
 
 # Facades rebound by the child's own bootstrap; never reported as lost variables.
-FACADES = ('task', 'repl', 'environment')
+FACADES = ('task', 'repl', 'environment', 'shared')
 
 
 def _namespace():

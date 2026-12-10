@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type ResourceDiscovery = "project" | "none";
 
@@ -93,6 +94,14 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
         skillByName.set(skill.name, skill);
       }
     }
+  }
+  // This facade belongs to the Harness even when cwd is another project.
+  // Fixed benchmark discovery='none' returned before reaching any of this work.
+  const builtin = ["../.agents/skills/shared-repl/", "../../.agents/skills/shared-repl/"]
+    .map(path => fileURLToPath(new URL(path, import.meta.url))).find(dir => existsSync(join(dir, "SKILL.md")));
+  if (builtin && !skillByName.has("shared-repl")) {
+    const skill = loadSkillsFromDir({ dir: builtin, source: "project" }).skills.find(skill => skill.name === "shared-repl");
+    if (skill) skillByName.set(skill.name, skill);
   }
   const visibleSkills = [...skillByName.values()].filter(skill => !skill.disableModelInvocation)
     .sort((a, b) => a.name.localeCompare(b.name, "en")).slice(0, 100)

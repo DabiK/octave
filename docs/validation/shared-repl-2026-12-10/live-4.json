@@ -1,0 +1,1026 @@
+{
+  "count": 4,
+  "selector": "openai/gpt-6.2-sol",
+  "status": "passed",
+  "durationMs": 50413,
+  "calls": 17,
+  "admissions": [
+    {
+      "agent": "child:1",
+      "name": "worker-1"
+    },
+    {
+      "agent": "child:2",
+      "name": "worker-2"
+    },
+    {
+      "agent": "child:3",
+      "name": "worker-3"
+    },
+    {
+      "agent": "child:4",
+      "name": "worker-4"
+    }
+  ],
+  "usage": [
+    {
+      "agent": "main",
+      "input": 3,
+      "cacheRead": 0,
+      "output": 79,
+      "cost": 0.010891
+    },
+    {
+      "agent": "main",
+      "input": 3,
+      "cacheRead": 4038,
+      "output": 40,
+      "cost": 0.0034273000000000003
+    },
+    {
+      "agent": "main",
+      "input": 3,
+      "cacheRead": 5085,
+      "output": 632,
+      "cost": 0.007522
+    },
+    {
+      "agent": "child:4",
+      "input": 3,
+      "cacheRead": 0,
+      "output": 62,
+      "cost": 0.0112635
+    },
+    {
+      "agent": "child:1",
+      "input": 3,
+      "cacheRead": 0,
+      "output": 62,
+      "cost": 0.0112635
+    },
+    {
+      "agent": "child:2",
+      "input": 3,
+      "cacheRead": 0,
+      "output": 77,
+      "cost": 0.0114135
+    },
+    {
+      "agent": "child:3",
+      "input": 3,
+      "cacheRead": 0,
+      "output": 70,
+      "cost": 0.0113435
+    },
+    {
+      "agent": "child:2",
+      "input": 3,
+      "cacheRead": 4255,
+      "output": 26,
+      "cost": 0.0033039999999999996
+    },
+    {
+      "agent": "child:4",
+      "input": 3,
+      "cacheRead": 4255,
+      "output": 41,
+      "cost": 0.0034165000000000003
+    },
+    {
+      "agent": "child:3",
+      "input": 3,
+      "cacheRead": 4255,
+      "output": 26,
+      "cost": 0.0032865000000000004
+    },
+    {
+      "agent": "child:1",
+      "input": 3,
+      "cacheRead": 4255,
+      "output": 40,
+      "cost": 0.0034065
+    },
+    {
+      "agent": "child:3",
+      "input": 3,
+      "cacheRead": 5293,
+      "output": 689,
+      "cost": 0.0081628
+    },
+    {
+      "agent": "child:2",
+      "input": 3,
+      "cacheRead": 5300,
+      "output": 1019,
+      "cost": 0.011120999999999999
+    },
+    {
+      "agent": "child:1",
+      "input": 3,
+      "cacheRead": 5285,
+      "output": 1023,
+      "cost": 0.0114845
+    },
+    {
+      "agent": "child:4",
+      "input": 3,
+      "cacheRead": 5285,
+      "output": 1296,
+      "cost": 0.0143345
+    },
+    {
+      "agent": "main",
+      "input": 3,
+      "cacheRead": 5360,
+      "output": 357,
+      "cost": 0.006026999999999999
+    },
+    {
+      "agent": "main",
+      "input": 3,
+      "cacheRead": 6126,
+      "output": 191,
+      "cost": 0.0045286
+    }
+  ],
+  "totals": {
+    "input": 51,
+    "cacheRead": 58792,
+    "output": 5730,
+    "cost": 0.1361962
+  },
+  "commits": [
+    {
+      "type": "shared_commit",
+      "agentId": "main",
+      "transaction": "5950a98d-ad23-494e-9324-48a644ea5746",
+      "sequence": 1,
+      "spaces": [
+        "brief",
+        "tasks",
+        "infos",
+        "ready"
+      ],
+      "versions": {
+        "brief": 1,
+        "tasks": 1,
+        "infos": 1,
+        "ready": 1
+      },
+      "elapsedMs": 12715
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "15809713-bbd1-4577-8e9d-b1cfe2e5d495",
+      "sequence": 2,
+      "spaces": [
+        "ready"
+      ],
+      "versions": {
+        "ready": 2
+      },
+      "elapsedMs": 24787
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "4532d087-8131-4e7a-892e-37c35cfc7dd7",
+      "sequence": 3,
+      "spaces": [
+        "ready"
+      ],
+      "versions": {
+        "ready": 3
+      },
+      "elapsedMs": 32469
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "a46f551f-6d3a-48f2-8f54-ba7e0f1098c1",
+      "sequence": 4,
+      "spaces": [
+        "ready"
+      ],
+      "versions": {
+        "brief": 1,
+        "ready": 4
+      },
+      "elapsedMs": 37513
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "d9b77cc5-f0ad-479e-98bd-2bf6f1d6fc55",
+      "sequence": 5,
+      "spaces": [
+        "ready"
+      ],
+      "versions": {
+        "ready": 5
+      },
+      "elapsedMs": 39694
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "fb3487ba-c4a3-4cc3-a48e-979e0fc60606",
+      "sequence": 6,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 2
+      },
+      "elapsedMs": 39701
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "3648b86a-1fc5-401e-b466-6a98fe0c6799",
+      "sequence": 7,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 3
+      },
+      "elapsedMs": 39714
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "c21f4927-119a-422c-b011-6a99eb9a09b4",
+      "sequence": 8,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 4
+      },
+      "elapsedMs": 39722
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "c2043b07-d8ec-418e-9185-1bb7f7a10205",
+      "sequence": 9,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 5
+      },
+      "elapsedMs": 39726
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "2308bcfe-15c9-46f1-8b15-7c8aaa87ed5a",
+      "sequence": 10,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 6,
+        "infos": 2
+      },
+      "elapsedMs": 39762
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "fc57e9ba-1af9-4826-ae28-db5bd350d0b2",
+      "sequence": 11,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 7
+      },
+      "elapsedMs": 39766
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "d1523e6c-f458-45e7-8dd2-d770574d9229",
+      "sequence": 12,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 8,
+        "infos": 3
+      },
+      "elapsedMs": 39788
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "ed0bf504-94f7-47b6-93d2-a7d2a6383446",
+      "sequence": 13,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 9,
+        "infos": 4
+      },
+      "elapsedMs": 39796
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "e42c4029-0228-4beb-8b69-55ee8c4d637d",
+      "sequence": 14,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 10
+      },
+      "elapsedMs": 39806
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "f5fd926f-dc78-4b66-a89a-ad42d668a590",
+      "sequence": 15,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 11,
+        "infos": 5
+      },
+      "elapsedMs": 39820
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "0cd225e1-2aba-40aa-b321-7520d461aa6d",
+      "sequence": 16,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 12
+      },
+      "elapsedMs": 39839
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "fbf45aa7-45ca-4593-939f-f8e5750f7d56",
+      "sequence": 17,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 13
+      },
+      "elapsedMs": 39853
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "e622a70c-a596-49a3-9bda-d8ee44d986e8",
+      "sequence": 18,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 14,
+        "infos": 6
+      },
+      "elapsedMs": 39869
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "c080d50c-5b5e-40e3-a19c-85b3c202d431",
+      "sequence": 19,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 15
+      },
+      "elapsedMs": 39891
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "8d4efcad-d9b4-440c-aaea-1668921bdc41",
+      "sequence": 20,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 16,
+        "infos": 7
+      },
+      "elapsedMs": 39901
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "e3c00bb2-d2b1-4373-af57-e49015cd19b4",
+      "sequence": 21,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 17,
+        "infos": 8
+      },
+      "elapsedMs": 39911
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "697ab657-13b6-4dcd-83af-517c52d947c0",
+      "sequence": 22,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 18
+      },
+      "elapsedMs": 39916
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "1d296839-01ed-41ba-84e5-c57777ac5fd0",
+      "sequence": 23,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 19
+      },
+      "elapsedMs": 39926
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "8a5f297b-69b3-42e1-bbce-f50debbc215e",
+      "sequence": 24,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 20,
+        "infos": 9
+      },
+      "elapsedMs": 39935
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "5c229b73-d40f-405e-a9d4-1d11caf56ac2",
+      "sequence": 25,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 21
+      },
+      "elapsedMs": 39939
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "8643db7f-58b8-45c4-9337-93dc73ef157c",
+      "sequence": 26,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 22,
+        "infos": 10
+      },
+      "elapsedMs": 39954
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "41e0f996-dace-4f1b-8048-b261f2cdd0c4",
+      "sequence": 27,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 23
+      },
+      "elapsedMs": 39956
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "bdc745c2-76f3-45a6-855c-f7cff53c93f1",
+      "sequence": 28,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 24,
+        "infos": 11
+      },
+      "elapsedMs": 39979
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "af6ae615-6f3a-4c1a-998f-b832a29d26d0",
+      "sequence": 29,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 25,
+        "infos": 12
+      },
+      "elapsedMs": 39981
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "a7aea983-1b0c-4243-9b8b-0e64218e591c",
+      "sequence": 30,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 26
+      },
+      "elapsedMs": 39983
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "2235399c-0aca-48b4-a99d-165c3a361720",
+      "sequence": 31,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 27
+      },
+      "elapsedMs": 39986
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "eed7d8e4-53ad-44f3-af98-f383b08dd0fc",
+      "sequence": 32,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 28,
+        "infos": 13
+      },
+      "elapsedMs": 39996
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "6b9dee31-8e82-4b18-88fd-29b3a94a313d",
+      "sequence": 33,
+      "spaces": [
+        "tasks"
+      ],
+      "versions": {
+        "tasks": 29
+      },
+      "elapsedMs": 39999
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:4",
+      "transaction": "39a7e540-b879-4701-95cd-7de4ce925685",
+      "sequence": 34,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 30,
+        "infos": 14
+      },
+      "elapsedMs": 40014
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:2",
+      "transaction": "115ab1e7-02c8-4971-b6b0-4a5b97ae9b08",
+      "sequence": 35,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 31,
+        "infos": 15
+      },
+      "elapsedMs": 40040
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:3",
+      "transaction": "11d966f6-7c87-4fe2-b422-605fa80d0ef1",
+      "sequence": 36,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 32,
+        "infos": 16
+      },
+      "elapsedMs": 40042
+    },
+    {
+      "type": "shared_commit",
+      "agentId": "child:1",
+      "transaction": "e77372df-d116-45cc-8fd0-8c5c7b8e6b64",
+      "sequence": 37,
+      "spaces": [
+        "tasks",
+        "infos"
+      ],
+      "versions": {
+        "tasks": 33,
+        "infos": 17
+      },
+      "elapsedMs": 40081
+    }
+  ],
+  "state": {
+    "tasks": [
+      {
+        "id": "batch-0",
+        "values": [
+          -3,
+          0,
+          2,
+          0,
+          0
+        ],
+        "state": "done",
+        "owner": "child:4"
+      },
+      {
+        "id": "batch-1",
+        "values": [
+          -2,
+          1,
+          3,
+          -1,
+          2
+        ],
+        "state": "done",
+        "owner": "child:1"
+      },
+      {
+        "id": "batch-2",
+        "values": [
+          -1,
+          2,
+          4,
+          -2,
+          4
+        ],
+        "state": "done",
+        "owner": "child:2"
+      },
+      {
+        "id": "batch-3",
+        "values": [
+          0,
+          3,
+          5,
+          -3,
+          6
+        ],
+        "state": "done",
+        "owner": "child:3"
+      },
+      {
+        "id": "batch-4",
+        "values": [
+          1,
+          4,
+          6,
+          -4,
+          8
+        ],
+        "state": "done",
+        "owner": "child:4"
+      },
+      {
+        "id": "batch-5",
+        "values": [
+          2,
+          5,
+          7,
+          -5,
+          10
+        ],
+        "state": "done",
+        "owner": "child:2"
+      },
+      {
+        "id": "batch-6",
+        "values": [
+          3,
+          6,
+          8,
+          -6,
+          12
+        ],
+        "state": "done",
+        "owner": "child:3"
+      },
+      {
+        "id": "batch-7",
+        "values": [
+          4,
+          7,
+          9,
+          -7,
+          14
+        ],
+        "state": "done",
+        "owner": "child:1"
+      },
+      {
+        "id": "batch-8",
+        "values": [
+          5,
+          8,
+          10,
+          -8,
+          16
+        ],
+        "state": "done",
+        "owner": "child:4"
+      },
+      {
+        "id": "batch-9",
+        "values": [
+          6,
+          9,
+          11,
+          -9,
+          18
+        ],
+        "state": "done",
+        "owner": "child:3"
+      },
+      {
+        "id": "batch-10",
+        "values": [
+          7,
+          10,
+          12,
+          -10,
+          20
+        ],
+        "state": "done",
+        "owner": "child:2"
+      },
+      {
+        "id": "batch-11",
+        "values": [
+          8,
+          11,
+          13,
+          -11,
+          22
+        ],
+        "state": "done",
+        "owner": "child:1"
+      },
+      {
+        "id": "batch-12",
+        "values": [
+          9,
+          12,
+          14,
+          -12,
+          24
+        ],
+        "state": "done",
+        "owner": "child:4"
+      },
+      {
+        "id": "batch-13",
+        "values": [
+          10,
+          13,
+          15,
+          -13,
+          26
+        ],
+        "state": "done",
+        "owner": "child:2"
+      },
+      {
+        "id": "batch-14",
+        "values": [
+          11,
+          14,
+          16,
+          -14,
+          28
+        ],
+        "state": "done",
+        "owner": "child:3"
+      },
+      {
+        "id": "batch-15",
+        "values": [
+          12,
+          15,
+          17,
+          -15,
+          30
+        ],
+        "state": "done",
+        "owner": "child:1"
+      }
+    ],
+    "infos": {
+      "batch-0": {
+        "count": 5,
+        "sum": -1,
+        "sum_squares": 13,
+        "worker": "child:4"
+      },
+      "batch-1": {
+        "count": 5,
+        "sum": 3,
+        "sum_squares": 19,
+        "worker": "child:1"
+      },
+      "batch-2": {
+        "count": 5,
+        "sum": 7,
+        "sum_squares": 41,
+        "worker": "child:2"
+      },
+      "batch-3": {
+        "count": 5,
+        "sum": 11,
+        "sum_squares": 79,
+        "worker": "child:3"
+      },
+      "batch-4": {
+        "count": 5,
+        "sum": 15,
+        "sum_squares": 133,
+        "worker": "child:4"
+      },
+      "batch-6": {
+        "count": 5,
+        "sum": 23,
+        "sum_squares": 289,
+        "worker": "child:3"
+      },
+      "batch-5": {
+        "count": 5,
+        "sum": 19,
+        "sum_squares": 203,
+        "worker": "child:2"
+      },
+      "batch-7": {
+        "count": 5,
+        "sum": 27,
+        "sum_squares": 391,
+        "worker": "child:1"
+      },
+      "batch-8": {
+        "count": 5,
+        "sum": 31,
+        "sum_squares": 509,
+        "worker": "child:4"
+      },
+      "batch-9": {
+        "count": 5,
+        "sum": 35,
+        "sum_squares": 643,
+        "worker": "child:3"
+      },
+      "batch-10": {
+        "count": 5,
+        "sum": 39,
+        "sum_squares": 793,
+        "worker": "child:2"
+      },
+      "batch-11": {
+        "count": 5,
+        "sum": 43,
+        "sum_squares": 959,
+        "worker": "child:1"
+      },
+      "batch-12": {
+        "count": 5,
+        "sum": 47,
+        "sum_squares": 1141,
+        "worker": "child:4"
+      },
+      "batch-13": {
+        "count": 5,
+        "sum": 51,
+        "sum_squares": 1339,
+        "worker": "child:2"
+      },
+      "batch-14": {
+        "count": 5,
+        "sum": 55,
+        "sum_squares": 1553,
+        "worker": "child:3"
+      },
+      "batch-15": {
+        "count": 5,
+        "sum": 59,
+        "sum_squares": 1783,
+        "worker": "child:1"
+      }
+    },
+    "ready": [
+      "child:3",
+      "child:2",
+      "child:1",
+      "child:4"
+    ]
+  },
+  "result": {
+    "status": "done",
+    "artifact": {
+      "workers": [
+        {
+          "name": "worker-1",
+          "status": "done",
+          "lots": 4,
+          "conflits": 3
+        },
+        {
+          "name": "worker-2",
+          "status": "done",
+          "lots": 4,
+          "conflits": 2
+        },
+        {
+          "name": "worker-3",
+          "status": "done",
+          "lots": 4,
+          "conflits": 3
+        },
+        {
+          "name": "worker-4",
+          "status": "done",
+          "lots": 4,
+          "conflits": 2
+        }
+      ],
+      "comptes": {
+        "tasks": 16,
+        "todo": 0,
+        "doing": 0,
+        "done": 16,
+        "results": 16,
+        "ready_distinct": 4
+      },
+      "conflits_total": 10
+    },
+    "checks": [
+      "Les quatre workers lancés avant l’attente ont confirmé avoir franchi la barrière ; ready contient quatre identités distinctes.",
+      "Les 16 lots sont done et correspondent à 16 résultats de mêmes identifiants, avec concordance entre owner et worker."
+    ],
+    "remaining": []
+  },
+  "error": null,
+  "limits": {
+    "maxCalls": 24,
+    "seconds": 240,
+    "providerRetries": 0
+  },
+  "simulatedWorkDelayMs": 50
+}

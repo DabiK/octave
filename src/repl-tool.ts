@@ -11,7 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
-import { DELEGATION_API, ENVIRONMENT_API, EXECUTION_INSTRUCTIONS, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS } from "./agent-instructions.ts";
+import { DELEGATION_API, ENVIRONMENT_API, EXECUTION_INSTRUCTIONS, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS, SHARED_API } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -132,6 +132,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
         `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
         EXECUTION_INSTRUCTIONS,
         ENVIRONMENT_API,
+        SHARED_API,
         ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
         ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),

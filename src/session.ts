@@ -15,6 +15,8 @@ import { createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
+import { SharedSpaces } from "./shared-space.ts";
+import type { SharedAccess } from "./shared-space.ts";
 import type { TaskResult } from "./task-result.ts";
 
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
@@ -22,7 +24,7 @@ import type { SubagentPolicy } from "./subagents.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment`;
+const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 
 export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000, checkpoints: 8 } as const;
 
@@ -148,6 +150,7 @@ export class AgentSession {
   private readonly model: Model<Api>;
   private readonly children = new Map<string, Child>();
   private readonly checkpoints = new Map<string, ForkBase>();
+  private readonly shared: SharedSpaces;
   private sequence = 0;
   private admissions = 0;
   private active = false;
@@ -162,6 +165,7 @@ export class AgentSession {
 
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
+    this.shared = new SharedSpaces(event => options.onTrace?.(event));
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
     this.compaction = compaction;
@@ -278,6 +282,7 @@ export class AgentSession {
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();
+    this.shared.close();
     await this.agent.waitForIdle();
     if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage de session.");
   }
@@ -285,6 +290,7 @@ export class AgentSession {
   private cancel(child: Child): void {
     if (child.status !== "running") return;
     child.status = "cancelled";
+    this.shared.revoke(child.id);
     child.agent?.abort();
     // Le finally de l'enfant attend aussi cette fermeture idempotente.
     void child.runtime?.close().catch(() => {});
@@ -317,6 +323,11 @@ export class AgentSession {
 
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
     const parentId = owner?.id ?? "main";
+    if (typeof data.type === "string" && data.type.startsWith("shared.")) {
+      signal.throwIfAborted();
+      if (this.stopped || (owner && owner.status !== "running")) return { ok: false, error: { kind: "permission", message: "Agent shared inactif ou session fermée." } };
+      return this.shared.handle(parentId, data, signal);
+    }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Agent enfant leaf : délégation indisponible.");
     if (owner && !["task.wait", "task.collect", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
     signal.throwIfAborted();
@@ -388,7 +399,7 @@ export class AgentSession {
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");
     const args = kwargs as Record<string, unknown>;
     for (const key of Object.keys(args)) {
-      if (!["name", "model", "thinking"].includes(key)) throw new AgentRunError(`Option spawn non prise en charge : ${key}.`);
+      if (!["name", "model", "thinking", "access"].includes(key)) throw new AgentRunError(`Option spawn non prise en charge : ${key}.`);
     }
     if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Politique commune : thinking='max' requis, ou omettre thinking ; tout autre niveau est refusé.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Prompt enfant vide ou trop long.");
@@ -402,6 +413,7 @@ export class AgentSession {
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
     const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, status: "running", started: Date.now(), done: Promise.resolve() };
+    this.shared.grant(child.id, args.access ?? {}, child.parentId);
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
@@ -443,6 +455,8 @@ export class AgentSession {
       base = found;
     }
     const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, status: "running", started: Date.now(), done: Promise.resolve() };
+    try { this.shared.grant(child.id, data.access ?? {}); }
+    catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
@@ -460,11 +474,12 @@ export class AgentSession {
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (data.type === "task.request") return prompt;
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId);
+        if (typeof data.type === "string" && data.type.startsWith("shared.")) return this.handle(data, signal, child);
         if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
-      const boot = await child.runtime.execute(bootstrap(this.subagents));
+      const boot = await child.runtime.execute(bootstrap(this.subagents, child.id, this.shared.permissions(child.id)));
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
       let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
@@ -473,7 +488,7 @@ export class AgentSession {
         const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
         if (restored.status !== "ok") throw new AgentRunError("Échec de la copie Python de la branche.");
         const failed = (JSON.parse(restored.stdout) as { failed: string[] }).failed;
-        if ((await child.runtime.execute(bootstrap(this.subagents))).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
+        if ((await child.runtime.execute(bootstrap(this.subagents, child.id, this.shared.permissions(child.id)))).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
         if (child.status !== "running") return;
         child.runtime.adoptHistory(fork.base.history);
         const missing = [...new Set([...fork.base.snapshot.skipped, ...failed])];
@@ -497,6 +512,7 @@ export class AgentSession {
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
       }
     } finally {
+      this.shared.revoke(child.id);
       const descendants = this.directChildren(child.id);
       for (const descendant of descendants) this.cancel(descendant);
       await Promise.all(descendants.map(descendant => descendant.done));

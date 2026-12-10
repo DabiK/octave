@@ -126,6 +126,8 @@ Au démarrage, Harness charge les consignes `AGENTS.md` — avec priorité à `A
 
 Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
 
+Le skill `shared-repl`, livré avec Harness, complète ce catalogue même pour un autre projet cible. Un skill du projet de même nom garde la priorité. Les profils de benchmark sans découverte de ressources restent sans catalogue.
+
 ### Inspecter une session
 
 Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Pour une session démarrée dans le dépôt Harness, ouvrez un autre terminal dans ce même dépôt :
@@ -150,7 +152,7 @@ flowchart LR
     H -->|résultat| P
 ```
 
-Le principal comprend la demande, coordonne et restitue. Son prompt lui demande de déléguer l'exploration et l'implémentation ; cette politique reste une consigne. Les lectures, calculs et résultats peuvent rester dans Python : seuls les extraits affichés ou explicitement transmis entrent dans le contexte du modèle.
+Le principal comprend la demande, réalise le travail ou délègue selon le besoin, puis restitue. Son prompt recommande la délégation pour une contribution indépendante, une compétence distincte ou une isolation utile du contexte ; un protocole explicitement demandé reste prioritaire. Les lectures, calculs et résultats peuvent rester dans Python : seuls les extraits affichés ou explicitement transmis entrent dans le contexte du modèle.
 
 <details>
 <summary><strong>Primitives Python et délégation</strong></summary>
@@ -183,6 +185,24 @@ if remise.status in ("done", "partial", "blocked"):
 `task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
 
 `task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et sont incompatibles avec la compaction.
+
+Les espaces `shared` permettent de mettre en commun des données structurées, indépendamment des variables privées de chaque Python :
+
+```python
+async with shared('tasks', 'infos') as env:
+    env.tasks = [{'title': 'Vérifier les index', 'state': 'todo'}]
+    env.infos = {}
+
+h = await task.spawn(
+    'Choisir une tâche et publier les observations utiles',
+    access={'tasks': 'write', 'infos': 'append'},
+)
+remise = await task.wait(h)
+```
+
+Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, `+=`, affectation, `del`, boucles et filtres. Les changements sont publiés ensemble à la sortie, après contrôle des droits et des versions. `SharedConflict` impose une nouvelle lecture; le bloc n'est jamais rejoué automatiquement. `read` autorise la consultation, `append` les ajouts sans changer l'existant, `write` toutes les modifications de l'espace. Sans `access`, un enfant n'a aucun accès au tableau. `task.fork` accepte les mêmes droits et consulte le tableau courant, même depuis un ancien checkpoint.
+
+Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Il apparaît dans le catalogue même lorsque le Harness travaille sur un autre projet; les profils `resourceDiscovery='none'` restent sans catalogue. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
 
 </details>
 

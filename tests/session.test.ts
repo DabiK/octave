@@ -116,7 +116,8 @@ assert fork.artifact == 'branche', fork`, "parent-resources");
       },
     });
     try {
-      assert.deepEqual(session.resources.skills, [{ name: "report", description: "Prépare le rapport local. Travaille en français.", path: resolvedSkill }]);
+      assert.deepEqual(session.resources.skills.filter(s => s.name === "report"), [{ name: "report", description: "Prépare le rapport local. Travaille en français.", path: resolvedSkill }]);
+      assert.ok(session.resources.skills.some(s => s.name === "shared-repl"));
       assert.equal(await session.run("parent"), "parent terminé");
       assert.deepEqual([...agents], ["main", "child:1", "child:2"]);
       assert.equal(systemPrompts.get("fork"), systemPrompts.get("parent"));
