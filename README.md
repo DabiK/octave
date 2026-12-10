@@ -1,4 +1,8 @@
-<h1 align="center">Harness</h1>
+<p align="center">
+  <img src="assets/octave-logo.png" alt="Octave — agents et orchestration" width="300">
+</p>
+
+<h1 align="center">Octave</h1>
 
 <p align="center">
   <strong>Un agent Pi. Un Python persistant. Des tâches déléguées.</strong>
@@ -18,7 +22,7 @@
 
 ---
 
-Harness est un agent de travail en ligne de commande. Il s'appuie sur la boucle d'agent de **Pi** et lui donne un seul outil : **`python_repl`**. L'agent peut lire des fichiers, lancer des commandes, traiter des données et déléguer des tâches depuis un environnement Python qui conserve ses variables entre les cellules.
+Octave est un agent de travail en ligne de commande qui orchestre des agents et leurs tâches. Il s'appuie sur la boucle d'agent de **Pi** et lui donne un seul outil : **`python_repl`**. L'agent peut lire des fichiers, lancer des commandes, traiter des données et déléguer des tâches depuis un environnement Python qui conserve ses variables entre les cellules.
 
 | Travailler dans la durée | Déléguer une tâche | Voir ce qui se passe |
 | :--- | :--- | :--- |
@@ -29,8 +33,8 @@ Harness est un agent de travail en ligne de commande. Il s'appuie sur la boucle 
 **Prérequis :** Node.js 24 ou plus récent, npm, `uv` et Bash accessible dans le `PATH`.
 
 ```sh
-git clone https://github.com/DabiK/harness.git
-cd harness
+git clone https://github.com/DabiK/octave.git
+cd octave
 npm ci
 npm run setup:python
 ```
@@ -114,23 +118,23 @@ Les vues des workers fermés restent consultables sous forme de copies. `/vars` 
 
 ### Travailler sur un autre projet
 
-Le répertoire courant devient celui du Python et des commandes. Pour lancer Harness depuis le projet cible :
+Le répertoire courant devient celui du Python et des commandes. Pour lancer Octave depuis le projet cible :
 
 ```sh
-HARNESS_DIR=/chemin/vers/harness
+OCTAVE_DIR=/chemin/vers/octave
 cd /chemin/du/projet
-node --env-file-if-exists="$HARNESS_DIR/.env.local" "$HARNESS_DIR/src/cli.ts" --chat
+node --env-file-if-exists="$OCTAVE_DIR/.env.local" "$OCTAVE_DIR/src/cli.ts" --chat
 ```
 
-Au démarrage, Harness charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
+Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
 
 Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
 
-Le skill `shared-repl`, livré avec Harness, complète ce catalogue même pour un autre projet cible. Un skill du projet de même nom garde la priorité. Les profils de benchmark sans découverte de ressources restent sans catalogue.
+Le skill `shared-repl`, livré avec Octave, complète ce catalogue même pour un autre projet cible. Un skill du projet de même nom garde la priorité. Les profils de benchmark sans découverte de ressources restent sans catalogue.
 
 ### Inspecter une session
 
-Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Pour une session démarrée dans le dépôt Harness, ouvrez un autre terminal dans ce même dépôt :
+Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
 
 ```sh
 npm --silent start -- --sessions
@@ -202,7 +206,7 @@ remise = await task.wait(h)
 
 Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, `+=`, affectation, `del`, boucles et filtres. Les changements sont publiés ensemble à la sortie, après contrôle des droits et des versions. `SharedConflict` impose une nouvelle lecture; le bloc n'est jamais rejoué automatiquement. `read` autorise la consultation, `append` les ajouts sans changer l'existant, `write` toutes les modifications de l'espace. Sans `access`, un enfant n'a aucun accès au tableau. `task.fork` accepte les mêmes droits et consulte le tableau courant, même depuis un ancien checkpoint.
 
-Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Il apparaît dans le catalogue même lorsque le Harness travaille sur un autre projet; les profils `resourceDiscovery='none'` restent sans catalogue. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
+Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Il apparaît dans le catalogue même lorsqu'Octave travaille sur un autre projet; les profils `resourceDiscovery='none'` restent sans catalogue. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
 
 </details>
 
@@ -217,7 +221,7 @@ npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 nive
 
 | Sujet | Comportement actuel |
 | :--- | :--- |
-| Accès local | Python et Bash ont les droits du compte qui lance Harness. Les processus séparés ne constituent pas une sandbox. |
+| Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
 | Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
 | Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
