@@ -75,7 +75,11 @@ test('contrat naturel au spawn, collecte structurée et attente sans tour modèl
     assert.match(instructions, /Relis ou recalcule lorsqu’une source a changé/);
     assert.match(instructions, /Un résultat de test concerne la version du code/);
     if (parent) {
-      assert.match(instructions, /Pour une tâche sur le dépôt, délègue dès le départ/);
+      assert.match(instructions, /réalise toi-même une tâche cohérente quand déléguer n'apporte pas de bénéfice concret/);
+      assert.match(instructions, /Délègue pour un travail indépendant, une compétence distincte ou une isolation utile du contexte/);
+      assert.doesNotMatch(instructions, /délègue dès le départ/);
+      assert.match(instructions, /protocole de délégation explicitement demandé prime sur les recommandations génériques task.run\/spawn/);
+      assert.match(instructions, /étapes réservées au principal.*ne transfère pas ce protocole entier à un worker/);
       assert.match(instructions, /un seul worker/);
       assert.match(instructions, /Le worker possède l'exécution et la validation/);
       assert.match(instructions, /sans enquête parallèle sur le même sujet/);
