@@ -23,10 +23,10 @@ Depuis `prime-agent-runtime/src/rlm/` :
 
 Le fichier `factory.py` est volumineux mais nécessaire aux imports inchangés. Sa présence n’implémente pas une orchestration dans notre adaptateur : aucun bootstrap de factory, de délégation ou de sessions enfants n’est raccordé. Les fonctions upstream qui demandent un service hôte reçoivent une erreur. Ne pas considérer les symboles importables du package comme des fonctionnalités validées par cet essai.
 
-Aucun produit Rust, template de machine, module MCP, SDK MCP, CLI `skill`, ni tests upstream complets n’est repris. La surface MCP n’est pas supportée. `dill`, chargé seulement pour les snapshots upstream, n’est pas installé.
+Aucun produit Rust, template de machine, module MCP, SDK MCP, CLI `skill`, ni tests upstream complets n’est repris. La surface MCP n’est pas supportée. Le script local `npm run setup:python` installe `dill==0.4.1` pour la copie des variables Python utilisée par `task.fork` et `task.checkpoint`.
 
 ## Adaptations et emballage local
 
-**Aucune adaptation du code Python copié.** Nous ne copions pas le `pyproject.toml` upstream : il installerait des dépendances du produit complet, inutiles pour cette boucle. L’environnement `.venv/` isolé contient CPython 3.14.2 et sa bibliothèque standard seulement. L’hôte définit `PYTHONPATH` vers ce répertoire `src`, puis lance `python -P -s -m rlm.repl`. Les options empêchent l’ajout implicite du dossier courant et du site utilisateur ; elles ne constituent pas une sandbox.
+**Aucune adaptation du code Python copié.** Nous ne copions pas le `pyproject.toml` upstream : il installerait des dépendances du produit complet, inutiles pour cette boucle. L’environnement `.venv/` isolé contient CPython 3.14.2, sa bibliothèque standard et `dill==0.4.1`. L’hôte définit `PYTHONPATH` vers ce répertoire `src`, puis lance `python -P -s -m rlm.repl`. Les options empêchent l’ajout implicite du dossier courant et du site utilisateur ; elles ne constituent pas une sandbox.
 
 Le code écrit dans ce dépôt est le driver de processus / JSONL, la traduction en `AgentTool`, la démo scriptée et les tests d’intégration. Pi conserve sa propre boucle d’agent. Aucun moteur d’inférence supplémentaire n’est ajouté. Le module `rlm` ici est celui du runtime upstream, pas le paquet `rlms` des auteurs RLM.

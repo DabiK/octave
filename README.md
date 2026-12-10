@@ -1,119 +1,232 @@
-# Harness
+<h1 align="center">Harness</h1>
 
-Agent de code avec un environnement Python persistant et un outil python_repl.
-Cette version fixe le runtime utilisé par la campagne de code du 8 décembre 2026.
-Elle inclut les consignes de composition REPL et un mode sans sous-agents.
+<p align="center">
+  <strong>Un agent Pi. Un Python persistant. Des tâches déléguées.</strong>
+</p>
 
-## Démarrer
+<p align="center">
+  <code>Node.js ≥ 24</code> · <code>Pi 1.8.0</code> · <code>CPython 3.14.2</code>
+</p>
 
-Node.js 24 ou supérieur et Python sont nécessaires.
+<p align="center">
+  <a href="#démarrage">Démarrage</a> ·
+  <a href="#modèles-et-accès">Modèles et accès</a> ·
+  <a href="#dans-le-terminal">Dans le terminal</a> ·
+  <a href="#sous-le-capot">Sous le capot</a> ·
+  <a href="#limites">Limites</a>
+</p>
+
+---
+
+Harness est un agent de travail en ligne de commande. Il s'appuie sur la boucle d'agent de **Pi** et lui donne un seul outil : **`python_repl`**. L'agent peut lire des fichiers, lancer des commandes, traiter des données et déléguer des tâches depuis un environnement Python qui conserve ses variables entre les cellules.
+
+| Travailler dans la durée | Déléguer une tâche | Voir ce qui se passe |
+| :--- | :--- | :--- |
+| Le chat conserve la conversation et le Python du principal entre les messages. | Chaque worker dispose de son propre contexte et de son propre Python. | La TUI affiche les agents, leurs cellules et les variables inspectables. |
+
+## Démarrage
+
+**Prérequis :** Node.js 24 ou plus récent, npm, `uv` et Bash accessible dans le `PATH`.
 
 ```sh
+git clone https://github.com/DabiK/harness.git
+cd harness
 npm ci
 npm run setup:python
+```
+
+`setup:python` recrée `.venv/` avec CPython 3.14.2 et installe `dill==0.4.1`, utilisé pour copier les variables lors des forks.
+
+### Avec une clé API
+
+Créez `.env.local` à partir de [`.env.example`](.env.example), puis renseignez l'accès choisi. Par exemple, pour le modèle par défaut :
+
+```dotenv
+PI_MODEL=opencode-go/deepseek-v4.1-flash
+OPENCODE_GO_API_KEY=votre_cle
+```
+
+Lancez le chat ou envoyez une demande unique :
+
+```sh
+npm run chat
+npm --silent start -- "Présente la structure de ce dépôt et ses points d'entrée."
+```
+
+### Avec un abonnement ChatGPT
+
+Le chat peut démarrer sans clé. Dans un terminal interactif :
+
+```sh
 npm run chat
 ```
 
-Configurer OPENCODE_GO_API_KEY dans .env.local pour les appels réels.
+Puis, dans le chat :
 
-```sh
-npm --silent start -- --subagents off "demande"
-npm run chat -- --subagents off
+```text
+/login openai
+/model
 ```
 
-Le mode normal reste le défaut. Le mode solo retire les consignes et façades
-de délégation et refuse les appels internes de sous-agents côté hôte. Python,
-bash, la remise et la compaction restent disponibles.
+Ouvrez le lien proposé avec **Ctrl+O** ou copiez-le avec **Ctrl+Y**, autorisez la connexion dans le navigateur, puis choisissez un modèle OpenAI dans `/model`. Si le retour automatique ne fonctionne pas, la TUI accepte l'URL de retour dans une saisie dédiée. **Échap** ou `/cancel` annule la connexion. `/login openai-codex` propose l'autre fournisseur Codex.
 
-## Consignes du dépôt et skills
+La connexion utilise les droits et limites de votre compte ; le catalogue local ne garantit pas l'accès à tous les modèles. Les connexions Pi ou Codex déjà présentes sur la machine ne sont pas importées.
 
-Au démarrage, Harness compose le prompt avec les consignes de la racine Git
-jusqu’au répertoire de travail. Hors dépôt Git, seul le répertoire de travail
-constitue une source. À chaque niveau, Pi choisit `AGENTS.override.md` avant
-`AGENTS.md` ou `AGENTS.MD`. En cas de conflit, le fichier le plus proche du
-répertoire de travail prévaut.
+## Modèles et accès
 
-Un skill est déclaré dans un `SKILL.md` avec un nom et une description YAML.
-Harness recherche ces fichiers dans `.agents/skills`, `.pi/skills` et
-`.codex/skills` à chaque niveau. En cas de nom identique, le niveau le plus
-proche l’emporte, puis l’ordre des trois dossiers ci-dessus. Le catalogue
-contient jusqu’à 100 entrées avec le nom, une description abrégée et le
-chemin absolu. Un skill marqué `disable-model-invocation: true` est masqué.
-Le modèle lit le fichier au besoin via `python_repl`. En chat, `/skills`
-affiche le catalogue courant et `/new` relance la découverte.
+`PI_MODEL` choisit explicitement le fournisseur et le modèle. Le défaut reste **`opencode-go/deepseek-v4.1-flash`**, même si seule une clé OpenAI est présente.
 
-Les workers reçoivent les mêmes ressources que le principal. Un fork hérite
-du message système existant. Harness utilise les chargeurs de contexte et de
-skills de Pi sans lancer sa découverte de configuration ni ses extensions.
-Le chargeur de contexte Pi remonte les répertoires parents. Harness retient
-pour le prompt les fichiers du périmètre indiqué ci-dessus.
+| Sélecteur | Accès utilisé |
+| :--- | :--- |
+| `opencode-go/<modèle>` | `OPENCODE_GO_API_KEY`, sinon `OPENCODE_API_KEY` |
+| `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
+| `openai-codex/<modèle>` | Connexion `/login openai-codex` |
 
-Les workers des benchmarks locaux, leur préflight et les sondes de fork et
-de compaction sélectionnent `resourceDiscovery: "none"` avant toute
-découverte de ressources. Les entrées prévues par chaque essai restent
-définies dans son protocole.
+```sh
+# Catalogue local, sans appel fournisseur
+npm --silent start -- --models
 
-## Sous-agents : worker vierge ou branche
+# Exemple de sélection explicite avec une clé OpenAI configurée
+PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelques lignes."
+```
 
-Avec la profondeur par défaut de 2, un worker peut orchestrer un développeur puis un reviewer via deux `task.run(...)` successifs. Les branches fork restent terminales. Les limites de 8 admissions et 4 enfants actifs sont partagées par tout l’arbre. Utilise `--max-depth 1` pour limiter la délégation aux enfants directs.
+- `.env.local` est chargé par les scripts npm. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
+- Les connexions sont conservées dans `~/.harness/`, ou dans `HARNESS_AUTH_DIR` : dossier privé `0700`, fichiers `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
+- Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
+- Le raisonnement demandé est `max` par défaut, adapté par Pi aux capacités du modèle. `/effort` permet de le modifier dans le chat ; les prochains workers héritent du réglage.
 
-Le principal a deux façons de confier un travail :
+## Dans le terminal
 
-- `await task.run(objectif)` lance un worker vierge. Il ne voit ni la
-  conversation ni les variables du principal. L'objectif doit tout contenir.
-  L'appel attend la fin et le nettoyage du worker, puis rend sa remise.
-- `await task.fork(objectif)` ouvre une branche. Elle reprend la conversation
-  du principal à l'identique, avec une copie de ses variables Python, puis
-  reçoit l'objectif comme message suivant. `await task.wait(h)` rend la
-  remise de la branche. Ses variables restent dans son propre Python.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement. **Ctrl+C** annule le travail et quitte le chat.
 
-`task.run`, `task.wait` et `task.collect` exposent la même `Remise`, un
-dictionnaire aux quatre champs `status`, `artifact`, `checks` et
-`remaining`, lisibles aussi comme attributs. `r.name`, `r.error`,
-`r.answer_text` et `r.duration_ms` donnent les métadonnées de l'enfant.
-`await task.finish(r)` transmet les quatre champs pour une remise `done`,
-`partial` ou `blocked`. Les autres issues de l'enfant apparaissent sous
-les statuts `error`, `cancelled` ou `unstructured`. Un appel invalide
-lève une exception.
+| Commande | Usage |
+| :--- | :--- |
+| `/help` | Commandes et raccourcis disponibles |
+| `/model` · `/effort` | Choisir le modèle et son niveau de raisonnement au repos |
+| `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
+| `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
+| `/skills` | Voir les skills découverts dans le projet |
+| `/new` | Fermer le contexte et repartir avec un Python neuf |
+| `/settings` | Régler l'affichage pour ce lancement |
+| `/exit` · `/quit` | Fermer les agents et quitter |
 
-`await task.collect(h)` lit l'état courant sans attendre, y compris
-`running`. Avec une liste de poignées, ou sans argument pour tous les
-enfants, `wait` et `collect` renvoient une liste de remises.
+Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées. `/compact` existe, mais la compaction n'est pas configurée dans la CLI actuelle.
 
-`await task.checkpoint('nom')` enregistre un point de reprise ;
-`task.fork(objectif, at='nom')` ouvre une branche depuis ce point, ce qui
-permet plusieurs branches au préfixe identique.
+### Travailler sur un autre projet
 
-Limites :
+Le répertoire courant devient celui du Python et des commandes. Pour lancer Harness depuis le projet cible :
 
-- seul le principal ouvre une branche, et une branche ne délègue pas ;
-- indisponible avec la compaction activée et en mode solo ;
-- 8 points de reprise par session, mêmes plafonds d'enfants que les workers ;
-- les variables que `dill` ne sait pas copier sont signalées à la branche ;
-- la branche réutilise la session fournisseur du principal pour profiter de
-  son cache (`forkSession: "fresh"` dans `SessionOptions` l'en empêche).
+```sh
+HARNESS_DIR=/chemin/vers/harness
+cd /chemin/du/projet
+node --env-file-if-exists="$HARNESS_DIR/.env.local" "$HARNESS_DIR/src/cli.ts" --chat
+```
 
-`npm run setup:python` installe `dill==0.4.1` dans `.venv`, seule dépendance
-Python ajoutée. La consigne du principal mentionne la branche sans la
-recommander.
+Au démarrage, Harness charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
 
-Mesure exploratoire du 8 décembre 2026, une tâche Ansible, branche et worker
-imposés avec la même phrase d'objectif : les deux essais notés de chaque mode
-passent 16/16 ; la branche a coûté 0,013 et 0,035 $, le worker 0,055 et
-0,057 $ en dépassant le délai de 15 minutes. Laissé libre, l'agent n'a ni
-ouvert de branche ni délégué. `tools/fork-check/` contient les scripts de
-cette mesure.
+Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
 
-Campagne du 9 décembre 2026 sur cinq cas réels (SWE-Bench Pro et cas
-maison), un essai par cas et par mode :
-[rapport et pistes d'amélioration](docs/research/2026-12-09-fork-cas-reels.md).
+### Inspecter une session
 
-## Versions et preuves
+Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Pour une session démarrée dans le dépôt Harness, ouvrez un autre terminal dans ce même dépôt :
 
-- [Contrat du mode solo](docs/research/2026-12-08-subagents-policy.md)
-- [Provenance du runtime utilisé par le benchmark](docs/validation/portfolio-runtime-2026-12-08/README.md)
-- [Livraison historique Ansible](benchmark-results/codebench-delegation-prompt-comparison-2026-12-08/recap.md)
+```sh
+npm --silent start -- --sessions
+npm --silent start -- --session UUID --worker analyse --tail 50
+```
 
-Le comparateur multi-cas est versionné dans `tools/bench-code/`, ses cas dans
-`tools/bench-code/cases/portfolio-2026-12-08/`. Les résultats live et les
-archives volumineuses restent dans les dossiers locaux de campagne.
+Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces commandes n'utilisent ni fournisseur ni Python. `HARNESS_SESSION_LOG_DIR` permet de choisir un dossier commun explicite. Les journaux conservent des extraits de messages, de code et de remises ; ils restent sur disque après la sortie, sans rotation automatique. Le filtrage des secrets connus ne couvre pas toute donnée sensible.
+
+## Sous le capot
+
+```mermaid
+flowchart LR
+    U[Demande] --> A[Agent principal · Pi]
+    A -->|python_repl| P[Python persistant]
+    P --> F[Fichiers · Bash · données]
+    P -->|task.run / task.spawn| H[Hôte TypeScript]
+    H --> W[Worker Pi + Python séparé]
+    W -->|remise| H
+    H -->|résultat| P
+```
+
+Le principal comprend la demande, coordonne et restitue. Son prompt lui demande de déléguer l'exploration et l'implémentation ; cette politique reste une consigne. Les lectures, calculs et résultats peuvent rester dans Python : seuls les extraits affichés ou explicitement transmis entrent dans le contexte du modèle.
+
+<details>
+<summary><strong>Primitives Python et délégation</strong></summary>
+
+Les primitives suivantes sont préchargées dans `python_repl`. Ce sont des cellules exécutées par l'agent, pas des commandes à saisir dans le chat :
+
+```python
+# Lire et filtrer localement, en conservant les données complètes.
+from pathlib import Path
+readme = Path("README.md").read_text(encoding="utf-8")
+titres = [ligne for ligne in readme.splitlines() if ligne.startswith("#")]
+print(titres)
+
+# Lancer une commande avec un délai explicite en secondes.
+resultat = await bash("rg --files src", timeout=30)
+print(resultat.exit_code, resultat.output[:2000])
+```
+
+Pour déléguer une tâche autonome :
+
+```python
+remise = await task.run(
+    "Lire README.md et relever les commandes de démarrage",
+    constraints="Ne modifier aucun fichier",
+)
+if remise.status in ("done", "partial", "blocked"):
+    await task.finish(remise)
+```
+
+`task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
+
+`task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et sont incompatibles avec la compaction.
+
+</details>
+
+Pour choisir le mode de délégation :
+
+```sh
+npm run chat -- --subagents off   # mode solo : délégation refusée côté hôte
+npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 niveaux
+```
+
+## Limites
+
+| Sujet | Comportement actuel |
+| :--- | :--- |
+| Accès local | Python et Bash ont les droits du compte qui lance Harness. Les processus séparés ne constituent pas une sandbox. |
+| Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
+| Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
+| Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
+| Sorties REPL | Aperçu de 4 096 unités UTF-16 ; capture de 32 768 par cellule ; 64 captures retenues, relisibles par pages avec `repl.read`. Une capture tronquée a déjà perdu des données. |
+| Persistance | Conversation et variables en mémoire pendant le chat. Les enfants sont fermés entre les messages ; leurs handles expirent, les résultats copiés dans Python restent. Pas de reprise après crash ou depuis les journaux. |
+| Compaction | Service optionnel via `SessionOptions.compaction`, sans activation dans la CLI. |
+| Plateformes | Windows reste non vérifié. |
+
+## Développer et explorer
+
+Les contrôles suivants ne lancent aucun fournisseur réel :
+
+```sh
+npm run check:runtime-source
+npm run typecheck
+npm test
+npm run build
+```
+
+Les tests utilisent des transports modèle contrôlés avec la boucle Pi et de vrais processus Python. Pour afficher l'aide de la CLI : `npm --silent start -- --help` ; pour les diagnostics du chat : `npm run chat -- --debug`.
+
+| Point d'entrée | Rôle |
+| :--- | :--- |
+| [`src/cli.ts`](src/cli.ts) · [`src/chat.ts`](src/chat.ts) | Lancement, conversation et commandes |
+| [`src/session.ts`](src/session.ts) · [`python/harness_task.py`](python/harness_task.py) | Agents, délégation, forks et remises |
+| [`src/repl-tool.ts`](src/repl-tool.ts) · [`src/python-runtime.ts`](src/python-runtime.ts) | Outil Pi et transport vers le Python persistant |
+| [`src/agent-resources.ts`](src/agent-resources.ts) | Découverte des consignes et skills |
+| [`tools/bench/`](tools/bench/) · [`tools/bench-code/`](tools/bench-code/) | Comparateurs documentaires et de code, séparés du lancement ordinaire |
+
+Les benchmarks peuvent lancer de vrais fournisseurs et générer des frais ; ils ne font pas partie de `npm test`. Leur présence ne constitue pas une garantie de performance.
+
+Le runtime Python embarqué provient de **PrimeIntellect/prime-agent** ; ses sources sont conservées sans modification, avec leurs [notices et leur provenance](vendor/prime-agent-runtime/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.
