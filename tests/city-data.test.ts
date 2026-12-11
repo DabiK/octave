@@ -33,7 +33,7 @@ const finish = "await task.finish(dict(status='done', artifact={}, checks=[], re
 test("l'ancienne session d98a684f se redessine à l'identique", () => {
   const journal = gunzipSync(readFileSync(new URL("./fixtures/d98a684f.events.jsonl.gz", import.meta.url))).toString("utf8");
   const events: SessionEvent[] = journal.trimEnd().split("\n").map(line => JSON.parse(line));
-  const expected = JSON.parse(readFileSync(new URL("../web/src/city-data.json", import.meta.url), "utf8"));
+  const expected = JSON.parse(readFileSync(new URL("../web/src/sessions/d98a684f.json", import.meta.url), "utf8"));
   assert.deepStrictEqual(cityData(events), expected);
 });
 
@@ -100,7 +100,10 @@ ${finish}`), 31, 1);
     assert.equal(agent.calls, starts.length);
     assert.deepStrictEqual(city.calls.filter(call => call.a === agent.id), starts.map(event => {
       const answer = answers.find(answer => answer.data.callId === event.data.callId)!;
-      return { a: agent.id, s: time(event), e: time(answer), id: event.data.callId, stop: answer.data.stopReason };
+      // Lot D6 : chaque appel porte l'usage de la réponse qui le clôt, coût compris quand il est journalisé.
+      const { input, output, cacheRead, cacheWrite, cost } = answer.data.usage as Record<string, any>;
+      return { a: agent.id, s: time(event), e: time(answer), id: event.data.callId, stop: answer.data.stopReason,
+        u: { input, output, cacheRead, cacheWrite, ...(cost ? { cost: { total: cost.total, totalFromProvider: cost.totalFromProvider } } : {}) } };
     }));
   }
   assert.deepStrictEqual(city.agents.map(agent => agent.usage?.cost), [
@@ -114,7 +117,8 @@ ${finish}`), 31, 1);
     .map(event => ({ t: time(event), agent: event.agentId, name: event.data.name })));
   assert.deepStrictEqual(city.shared?.map(({ agent, versions }) => [agent, versions]), [["main", { notes: 1 }], ["child:2", { notes: 2 }]]);
   assert.deepStrictEqual(city.shared, events.filter(event => event.type === "shared_commit")
-    .map(event => ({ t: time(event), agent: event.agentId, spaces: event.data.spaces, versions: event.data.versions })));
+    .map(event => ({ t: time(event), agent: event.agentId, spaces: event.data.spaces, versions: event.data.versions,
+      ...(event.data.cellId !== undefined ? { cell: event.data.cellId } : {}), ...(event.data.bytes !== undefined ? { bytes: event.data.bytes } : {}) })));
   assert.doesNotMatch(JSON.stringify(city), /VALEUR_PRIVEE_VILLE|SECRET_TEST_VILLE/);
 });
 

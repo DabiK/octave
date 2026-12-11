@@ -261,7 +261,7 @@ export class AgentSession {
     this.effort = settings.effort as ModelThinkingLevel ?? this.effort;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
-    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, ...this.thinking });
+    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, ...this.thinking });
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */

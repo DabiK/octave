@@ -1,6 +1,6 @@
 import { useState } from "react"
-import { Building2, DatabaseZap, ChevronDown, FileCode, MessageSquare, Sprout, X } from "lucide-react"
-import { cacheAt, type CacheState, BUILDING_NAME, DISPLAY, FLOOR_TOK, KIND_COLOR, ROLE_NAME, SAMPLE, WINDOW, byId, ctxAt, dur, fmt, gardenAt, handin, harvested, missionLine, pct, RIGHT_NAME, rightLive, spaceAt, stateAt, tok, type Agent, type Right, type AgentState, type Kind } from "./data"
+import { Building2, Coins, DatabaseZap, ChevronDown, FileCode, MessageSquare, Sprout, X } from "lucide-react"
+import { cacheAt, type CacheState, BUILDING_NAME, DISPLAY, FLOOR_TOK, KIND_COLOR, ROLE_NAME, EXAMPLE, MESSAGES, SPACES, WINDOW, WINDOW_SOURCE, byId, contextAt, costAt, dur, fmt, floorsAt, gardenSummary, handin, harvested, holderName, messagesAt, missionLine, pct, RIGHT_NAME, rightLive, spaceAt, stateAt, tok, type Agent, type AgentState, type Kind } from "./data"
 import { useT } from "./store"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -25,6 +25,7 @@ export function AgentPanel({ id, onClose, onSelect, onAsk, sample }: { id: strin
   if (!a) return null
   const s = stateAt(a, t)
   const parent = a.parent ? byId[a.parent] : null
+  const cost = costAt(a, t)
   return (
     <div className="flex max-h-full min-h-0 flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-[0_8px_24px_-12px_var(--shadow)]">
       <div className="flex items-start gap-3 p-4 pb-3">
@@ -34,10 +35,10 @@ export function AgentPanel({ id, onClose, onSelect, onAsk, sample }: { id: strin
           <Tooltip>
             <TooltipTrigger asChild>
               <p className="w-fit cursor-default text-[14px] text-muted-foreground">
-                {a.id === "main" ? "le principal, à qui vous parlez" : `${ROLE_NAME[a.role].toLowerCase()} · lancé par ${parent?.name}`}
+                {a.id === "main" ? "le principal, à qui vous parlez" : `${a.kind === "fork" ? "branche · ouverte" : ROLE_NAME[a.role].toLowerCase() + " · lancé"} par ${parent?.name}`}
               </p>
             </TooltipTrigger>
-            <TooltipContent side="bottom">{a.id === "main" ? "Il occupe la mairie : les routes de ses sous-agents en partent." : `Rôle et bâtiment (${BUILDING_NAME[a.role]}) déduits du nom de l'agent.`}</TooltipContent>
+            <TooltipContent side="bottom">{a.id === "main" ? "Il occupe la mairie : les routes de ses sous-agents en partent." : a.kind === "fork" ? "Une annexe reliée à son parent par un pont." : `Rôle et bâtiment (${BUILDING_NAME[a.role]}) déduits du nom de l'agent.`}</TooltipContent>
           </Tooltip>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label="Fermer la fiche" onClick={onClose}><X /></Button>
@@ -51,11 +52,17 @@ export function AgentPanel({ id, onClose, onSelect, onAsk, sample }: { id: strin
             <Now a={a} s={s} t={t} onSelect={onSelect} />
             <Steps a={a} s={s} t={t} />
             <Ribbon a={a} t={t} />
+            {a.kind === "fork" && <p className="rounded-xl border p-3 text-[15px]">Ouverte à {fmt(a.start)}{a.base && <> depuis le repère « {a.base} »</>}.</p>}
             <Memory a={a} t={t} />
-            <CacheTile c={cacheAt(a, t)} sample={sample} />
-            {sample && <Shared id={a.id} t={t} />}
+            <CacheTile c={cacheAt(a, t, sample)} />
+            {cost && <Tile icon={<Coins />} title="Coût des appels terminés"
+              value={cost.total.toLocaleString("fr-FR", { style: "currency", currency: "USD", minimumFractionDigits: 3, maximumFractionDigits: 6 })}
+              sub={cost.totalFromProvider ? "facturé" : "estimation (Pi)"}
+              tip="Somme cumulée des coûts journalisés pour les appels terminés à cet instant." />}
+            {(sample || !EXAMPLE.spaces) && <Shared id={a.id} t={t} />}
             {a.id === "main" && <Team a={a} t={t} onSelect={onSelect} />}
             <Mission a={a} />
+            {a.teamBrief !== undefined && <details className="rounded-xl border p-3 text-[14px]"><summary className="cursor-pointer font-semibold">Consigne d’équipe</summary><p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{a.teamBrief}</p></details>}
             {s.k === "done" && <Handin a={a} />}
             <Button size="lg" variant="secondary" className="h-auto min-h-10 w-full justify-start py-2 text-left whitespace-normal" onClick={() => onAsk(askText(a, s))}>
               <MessageSquare /> {a.id === "main" ? "Demander au principal où il en est" : `Demander au principal à propos de ${a.name}`}
@@ -68,14 +75,14 @@ export function AgentPanel({ id, onClose, onSelect, onAsk, sample }: { id: strin
   )
 }
 
-/* Droits sur les espaces partagés (exemple) : accordés au lancement, retirés quand l'agent s'arrête. */
+/* Droits sur les espaces partagés : accordés au lancement, retirés quand l'agent s'arrête. */
 export function Shared({ id, t }: { id: string; t: number }) {
-  const rows = SAMPLE.spaces.flatMap((sp) => { const r = (sp.rights as Record<string, Right>)[id]; return r ? [{ sp, r }] : [] })
+  const rows = SPACES.flatMap((sp) => { const r = sp.rights[id]; return r ? [{ sp, r }] : [] })
   if (!rows.length) return null
   const live = rightLive(id, t)
   return (
-    <div className="rounded-xl border border-dashed border-[var(--sample)] p-3 text-[15px]">
-      <div className="mb-1 font-semibold">Espaces partagés <span className="font-normal text-[var(--sample)]">exemple</span></div>
+    <div className={"rounded-xl border p-3 text-[15px]" + (EXAMPLE.spaces ? " border-dashed border-[var(--sample)]" : "")}>
+      <div className="mb-1 font-semibold">Espaces partagés {EXAMPLE.spaces && <span className="font-normal text-[var(--sample)]">exemple</span>}</div>
       <ul className="space-y-0.5">
         {rows.map(({ sp, r }) => (
           <li key={sp.name} className="flex items-baseline gap-2">
@@ -91,7 +98,7 @@ export function Shared({ id, t }: { id: string; t: number }) {
 }
 
 function Now({ a, s, t, onSelect }: { a: Agent; s: AgentState; t: number; onSelect: (id: string) => void }) {
-  const line = s.k === "done" ? "A remis son travail" : s.k === "bad" ? "Interrompu par Ctrl+C" : s.k === "wait" ? "Attend" : cap(s.label)
+  const line = s.k === "done" ? "A remis son travail" : s.k === "bad" ? (a.status === "cancelled" ? "Interrompu par Ctrl+C" : "A échoué") : s.k === "wait" ? "Attend" : cap(s.label)
   const sub = s.k === "done" ? `à ${fmt(s.since)}` : s.k === "bad" ? `après ${dur((a.end ?? t) - a.start)} de travail, sans remise` : `depuis ${dur(t - s.since)}`
   return (
     <div className="rounded-xl p-3" style={{ background: SOFT[s.k] }}>
@@ -155,16 +162,21 @@ function Ribbon({ a, t }: { a: Agent; t: number }) {
 
 /* Mémoire : ce que la ville montre en hauteur (contexte) et en jardin (noms définis), en chiffres. */
 function Memory({ a, t }: { a: Agent; t: number }) {
-  const c = ctxAt(a, t), names = gardenAt(a, t), nf = names.filter((n) => n.k === "f").length, gone = harvested(a, t)
-  const floors = c / FLOOR_TOK
+  const { tokens: c, estimated } = contextAt(a, t), { names } = gardenSummary(a, t)
+  const nf = names.filter((n) => n.k === "f").length, gone = harvested(a, t)
+  const floors = estimated && !WINDOW_SOURCE ? c / FLOOR_TOK : floorsAt(a, t)
+  const windowLabel = WINDOW_SOURCE === "catalogue" ? " (catalogue Pi)" : WINDOW_SOURCE === "journal" ? " (journal)" : ""
+  const source = estimated
+    ? `Estimation : mission, code envoyé et sorties telles que le modèle les voit (aperçu limité à ${DISPLAY.toLocaleString("fr-FR")} caractères par cellule), divisés par 4. Le journal ne garde ni le prompt système, ni les outils, ni la réflexion du modèle.`
+    : "Contexte du dernier appel commencé : jetons d’entrée, lus en cache et écrits en cache."
   return (
     <div className="grid grid-cols-2 gap-2">
-      <Tile icon={<Building2 />} title="Contexte" value={"≈ " + tok(c) + " jetons"} sub={`estimation · ${pct(c)} de la fenêtre`}
-        tip={`Estimation : mission, code envoyé et sorties telles que le modèle les voit (aperçu limité à ${DISPLAY.toLocaleString("fr-FR")} caractères par cellule), divisés par 4. Le journal ne garde ni le prompt système, ni les outils, ni la réflexion du modèle. Un étage ≈ ${FLOOR_TOK.toLocaleString("fr-FR")} jetons (ici ${floors.toFixed(1).replace(".", ",")}) ; la fenêtre du modèle compte ${WINDOW.toLocaleString("fr-FR")} jetons.`}>
+      <Tile icon={<Building2 />} title="Contexte" value={(estimated ? "≈ " : "") + tok(c) + " jetons"} sub={`${estimated ? "estimation · " : ""}${pct(c)} de la fenêtre`}
+        tip={`${source} Un étage ${estimated ? "≈ " : "= "}${FLOOR_TOK.toLocaleString("fr-FR")} jetons (ici ${floors.toFixed(1).replace(".", ",")}) ; la fenêtre du modèle compte ${WINDOW.toLocaleString("fr-FR")} jetons${windowLabel}.`}>
         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-[var(--done)]" style={{ width: Math.max(1.5, (c / WINDOW) * 100) + "%" }} /></div>
       </Tile>
       <Tile icon={<Sprout />} title="Jardin" value={`${names.length} nom${names.length > 1 ? "s" : ""}`} sub={gone ? "récolté : Python fermé à la remise" : nf ? `dont ${nf} fonction${nf > 1 ? "s" : ""}` : "des variables"}
-        tip={"Noms définis par les cellules réussies, lus dans le code envoyé. C'est une déduction : l'interpréteur n'est pas interrogé, et un nom supprimé ensuite resterait compté. " + (gone ? "Le Python d'un agent lancé est fermé à sa remise : ces noms n'existent plus. " : "") + "La liste est dans Détails, onglet Jardin."} />
+        tip={gone && a.variables !== undefined ? "Noms définis dans les cellules réussies et présents dans le relevé final du worker. La liste est dans Détails, onglet Jardin." : "Noms définis par les cellules réussies, lus dans le code envoyé. C'est une déduction : l'interpréteur n'est pas interrogé, et un nom supprimé ensuite resterait compté. " + (gone ? "Le Python d'un agent lancé est fermé à sa remise : ces noms n'existent plus. " : "") + "La liste est dans Détails, onglet Jardin."} />
     </div>
   )
 }
@@ -258,8 +270,8 @@ function Details({ a, t, sample }: { a: Agent; t: number; sample: boolean }) {
   const cells = a.cells.filter((c) => c.s <= t)
   const calls = a.calls.filter((c) => c.s <= t)
   const errs = cells.filter((c) => c.err && c.e <= t).length
-  const garden = gardenAt(a, t)
-  const msgs = sample ? SAMPLE.msgs.filter((m) => m.t <= t && (m.from === a.id || m.to === a.id)) : []
+  const { names: garden, other } = gardenSummary(a, t)
+  const msgs = messagesAt(MESSAGES, t, a.id).filter((m) => sample || !m.sample)
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="rounded-xl border">
       <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2.5 text-[15px] font-semibold">
@@ -281,9 +293,15 @@ function Details({ a, t, sample }: { a: Agent; t: number; sample: boolean }) {
           </TabsContent>
           <TabsContent value="msg" className="mt-2 text-[14px]">
             {msgs.length ? (
-              <ul className="space-y-2">{msgs.map((m) => <li key={m.t} className="rounded-lg border border-dashed border-[var(--sample)] p-2"><span className="font-semibold">{byId[m.from].name} → {byId[m.to].name}</span> <span className="text-[var(--sample)]">exemple</span><p className="mt-0.5">{m.text}</p></li>)}</ul>
+              <ul className="space-y-2">{msgs.map((m) => (
+                <li key={m.sample ? m.t : m.seq} className={"rounded-lg border p-2" + (m.sample ? " border-dashed border-[var(--sample)]" : "")}>
+                  <span className="font-semibold">{holderName(m.from)} → {holderName(m.to)}</span>
+                  {m.sample ? <span className="text-[var(--sample)]"> exemple</span> : <span className="block text-[13px] text-muted-foreground">Envoyé à {fmt(m.t)}{m.delivered !== null && m.delivered <= t ? ` · livré à ${fmt(m.delivered)}` : " · en attente de livraison"}</span>}
+                  <p className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
+                </li>
+              ))}</ul>
             ) : (
-              <p className="text-muted-foreground">Le journal ne garde pas encore les messages entre agents. Activez la couche d'exemple pour voir à quoi ils ressembleraient.</p>
+              <p className="text-muted-foreground">{EXAMPLE.messages ? "Le journal ne garde pas encore les messages entre agents. Activez la couche d'exemple pour voir à quoi ils ressembleraient." : "Aucun message à cet instant."}</p>
             )}
           </TabsContent>
           <TabsContent value="gdn" className="mt-2 text-[14px]">
@@ -292,11 +310,13 @@ function Details({ a, t, sample }: { a: Agent; t: number; sample: boolean }) {
                 <ul className="flex max-h-48 flex-wrap gap-1 overflow-y-auto">
                   {garden.map((n) => <li key={n.n} className="flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[13px]"><span className={"size-2 " + (n.k === "f" ? "rotate-45 rounded-[1px] bg-[var(--leaf-2)]" : "rounded-full bg-[var(--leaf)]")} />{n.n}</li>)}
                 </ul>
-                <p className="mt-2 text-[13px] text-muted-foreground">Rond : variable. Losange : fonction ou classe. Lu dans le code, pas dans l'interpréteur.</p>
+                <p className="mt-2 text-[13px] text-muted-foreground">Rond : variable. Losange : fonction ou classe. {harvested(a, t) && a.variables !== undefined ? "Noms retrouvés dans le relevé final." : "Lu dans le code, pas dans l’interpréteur."}</p>
               </>
             ) : (
               <p className="text-muted-foreground">Aucun nom défini pour l'instant.</p>
             )}
+            {other > 0 && <p className="mt-2 text-[13px] text-muted-foreground">+ {other} autres noms : modules, outils du harnais</p>}
+            {harvested(a, t) && a.variablesUnavailable && <p className="mt-2 text-[13px] text-muted-foreground">Relevé des variables indisponible.</p>}
           </TabsContent>
           <TabsContent value="data" className="mt-2">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[14px]">
@@ -336,17 +356,17 @@ function CellRow({ c, t }: { c: { id: string; s: number; e: number; label: strin
 
 /* Cache : la part du dernier appel relue depuis le cache du fournisseur. Modèle d'exemple tant que le journal ne garde pas l'usage. */
 export const HATCH_BG = "repeating-linear-gradient(135deg, var(--sample) 0 2px, var(--sample-soft) 2px 6px)"
-export function CacheTile({ c, sample, fork }: { c: CacheState; sample: boolean; fork?: boolean }) {
-  if (!sample)
+export function CacheTile({ c, fork }: { c?: CacheState; fork?: boolean }) {
+  if (!c)
     return <Tile icon={<DatabaseZap />} title="Cache" value="non mesuré" sub="le journal ne garde pas l'usage des appels"
-      tip="Le fournisseur renvoie à chaque réponse les jetons lus en cache (cacheRead), mais le journal de session ne les enregistre pas. Activez la couche Exemple pour voir le modèle." />
+      tip={EXAMPLE.cache ? "Activez la couche Exemple pour voir le modèle d’estimation." : "Le journal ne donne pas les compteurs d’usage de cet appel."} />
   const p = Math.round(c.share * 100)
   return (
-    <Tile icon={<DatabaseZap />} title="Cache · exemple" value={c.calls ? `${p} % relu au dernier appel` : "pas encore d'appel"}
-      sub={c.calls ? `≈ ${tok(c.cached)} sur ≈ ${tok(c.total)} jetons` : fork ? "le premier relira la copie héritée" : "le premier appel part à froid"}
-      tip={(fork ? "Une branche garde la session fournisseur de son parent : dès son premier appel, la conversation copiée est relue depuis le cache. " : "") + "Modèle d'exemple : à chaque appel, tout ce qui avait déjà été envoyé est relu depuis le cache ; seul l'ajout depuis l'appel précédent est neuf. Prompt système et outils non comptés, expiration du cache ignorée. Dans la ville, la part hachurée de chaque bâtiment est cette part relue."}>
+    <Tile icon={<DatabaseZap />} title={c.sample ? "Cache · exemple" : "Cache"} value={c.calls ? `${p} % relu au dernier appel` : "pas encore d'appel"}
+      sub={c.calls ? c.sample ? `≈ ${tok(c.cached)} sur ≈ ${tok(c.total)} jetons` : `${c.cached.toLocaleString("fr-FR")} sur ${c.total.toLocaleString("fr-FR")} jetons` : c.sample ? fork ? "le premier relira la copie héritée" : "le premier appel part à froid" : "part lue en cache"}
+      tip={!c.sample ? "Part du contexte du dernier appel commencé lue en cache, calculée avec les compteurs journalisés." : (fork ? "Une branche garde la session fournisseur de son parent : dès son premier appel, la conversation copiée est relue depuis le cache. " : "") + "Modèle d'exemple : à chaque appel, tout ce qui avait déjà été envoyé est relu depuis le cache ; seul l'ajout depuis l'appel précédent est neuf. Prompt système et outils non comptés, expiration du cache ignorée. Dans la ville, la part hachurée de chaque bâtiment est cette part relue."}>
       <div className="mt-1.5 flex h-2 overflow-hidden rounded-full bg-muted">
-        <div className="h-full" style={{ width: p + "%", background: HATCH_BG }} />
+        <div className="h-full" style={{ width: p + "%", background: c.sample ? HATCH_BG : "var(--think)" }} />
         <div className="h-full bg-[var(--done)]" style={{ width: (c.calls ? 100 - p : 0) + "%" }} />
       </div>
     </Tile>
