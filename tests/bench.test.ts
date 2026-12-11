@@ -208,6 +208,10 @@ test("process runner drains bounded output, distinguishes first stdout, and clos
     assert.equal(timed.timedOut, true);
     const pid = Number(timed.stdout.trim());
     assert.ok(pid > 0);
+    // Le groupe a reçu SIGKILL ; le petit-fils, rattaché à init, peut répondre encore un instant avant d'être ramassé.
+    for (const deadline = Date.now() + 2000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 20))) {
+      try { process.kill(pid, 0); } catch { break; }
+    }
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   }
 });
