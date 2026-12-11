@@ -18,13 +18,15 @@ import { TaskCompletion } from "./task-result.ts";
 import { SharedSpaces } from "./shared-space.ts";
 import type { SharedAccess } from "./shared-space.ts";
 import type { TaskResult } from "./task-result.ts";
+import { TeamMailbox, teamBrief } from "./team-mailbox.ts";
+import type { TeamMember } from "./team-mailbox.ts";
 
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 
 export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000, checkpoints: 8 } as const;
 
@@ -61,6 +63,7 @@ interface Child {
   depth: number;
   id: string;
   name: string;
+  teamBrief?: string;
   model: Model<Api>;
   status: "running" | "done" | "error" | "cancelled";
   started: number;
@@ -151,6 +154,7 @@ export class AgentSession {
   private readonly children = new Map<string, Child>();
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
+  private readonly mailbox = new TeamMailbox();
   private sequence = 0;
   private admissions = 0;
   private active = false;
@@ -246,6 +250,7 @@ export class AgentSession {
         for (const child of this.children.values()) this.cancel(child);
         await Promise.all([...this.children.values()].map(child => child.done));
         this.children.clear();
+        this.mailbox.clear();
       }
       signal?.throwIfAborted();
       // Do not announce a reusable session after a dead/poisoned kernel.
@@ -283,6 +288,7 @@ export class AgentSession {
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();
     this.shared.close();
+    this.mailbox.clear();
     await this.agent.waitForIdle();
     if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage de session.");
   }
@@ -314,6 +320,22 @@ export class AgentSession {
     return Array.from(this.children.values()).filter(child => child.parentId === parentId);
   }
 
+  private teamPeers(owner?: Child): TeamMember[] {
+    const peers: TeamMember[] = this.directChildren(owner?.id ?? "main")
+      .filter(child => child.teamBrief !== undefined)
+      .map(child => ({ id: child.id, name: child.name, status: child.status, brief: child.teamBrief! }));
+    if (owner?.teamBrief === undefined) return peers;
+    for (const sibling of this.directChildren(owner.parentId)) {
+      if (sibling.id !== owner.id && sibling.teamBrief !== undefined) {
+        peers.push({ id: sibling.id, name: sibling.name, status: sibling.status, brief: sibling.teamBrief });
+      }
+    }
+    const parent = this.children.get(owner.parentId);
+    if (parent) peers.push({ id: parent.id, name: parent.name, status: parent.status, brief: null });
+    else if (owner.parentId === "main") peers.push({ id: "main", name: "main", status: "running", brief: null });
+    return peers;
+  }
+
   private target(selector: unknown, parentId: string): Child {
     if (typeof selector !== "string") throw new AgentRunError("Identifiant enfant invalide.");
     const child = this.children.get(selector) ?? this.directChildren(parentId).find(row => row.name === selector);
@@ -327,6 +349,12 @@ export class AgentSession {
       signal.throwIfAborted();
       if (this.stopped || (owner && owner.status !== "running")) return { ok: false, error: { kind: "permission", message: "Agent shared inactif ou session fermée." } };
       return this.shared.handle(parentId, data, signal);
+    }
+    if (typeof data.type === "string" && data.type.startsWith("team.")) {
+      signal.throwIfAborted();
+      assertSubagentOperation(this.subagents, data.type);
+      if (this.stopped || this.request === undefined || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactif ou tour terminé.");
+      return this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Agent enfant leaf : délégation indisponible.");
     if (owner && !["task.wait", "task.collect", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
@@ -399,7 +427,7 @@ export class AgentSession {
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");
     const args = kwargs as Record<string, unknown>;
     for (const key of Object.keys(args)) {
-      if (!["name", "model", "thinking", "access"].includes(key)) throw new AgentRunError(`Option spawn non prise en charge : ${key}.`);
+      if (!["name", "model", "thinking", "access", "team_brief"].includes(key)) throw new AgentRunError(`Option spawn non prise en charge : ${key}.`);
     }
     if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Politique commune : thinking='max' requis, ou omettre thinking ; tout autre niveau est refusé.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Prompt enfant vide ou trop long.");
@@ -412,7 +440,8 @@ export class AgentSession {
     const selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
-    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, status: "running", started: Date.now(), done: Promise.resolve() };
+    const brief = teamBrief(args.team_brief);
+    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     ++this.admissions;
     this.children.set(child.id, child);
@@ -447,6 +476,7 @@ export class AgentSession {
     if (this.directChildren("main").some(child => child.name === data.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
     if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
+    const brief = teamBrief(data.team_brief);
     let base: ForkBase, owned = false;
     if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }
     else {
@@ -454,7 +484,7 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     ++this.admissions;
@@ -474,7 +504,7 @@ export class AgentSession {
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (data.type === "task.request") return prompt;
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId);
-        if (typeof data.type === "string" && data.type.startsWith("shared.")) return this.handle(data, signal, child);
+        if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team."))) return this.handle(data, signal, child);
         if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });

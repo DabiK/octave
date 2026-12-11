@@ -14,7 +14,7 @@ export class SubagentsDisabledError extends AgentRunError {
 /** Runs before dispatch, validation, model resolution or child admission. */
 export function assertSubagentOperation(policy: SubagentPolicy, operation: unknown): void {
   if (policy === "disabled" && typeof operation === "string" &&
-    (operation.startsWith("rlm.") || operation.startsWith("task.") && !["task.request", "task.finish"].includes(operation))) {
+    (operation.startsWith("team.") || operation.startsWith("rlm.") || operation.startsWith("task.") && !["task.request", "task.finish"].includes(operation))) {
     throw new SubagentsDisabledError(operation);
   }
 }

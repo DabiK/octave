@@ -59,7 +59,7 @@ class TaskLifecycle:
 
 class Task(TaskLifecycle):
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
-                    constraints=None, name=None, model=None, thinking=None, access=None):
+                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None):
         if objective is None:
             objective = await self.request()
         if not isinstance(objective, str) or not objective.strip():
@@ -75,8 +75,12 @@ class Task(TaskLifecycle):
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
         if name is None:
             name = 'worker-' + uuid4().hex[:12]
-        if access is not None:
-            kwargs = {'name': name, 'access': access}
+        if access is not None or team_brief is not None:
+            kwargs = {'name': name}
+            if access is not None:
+                kwargs['access'] = access
+            if team_brief is not None:
+                kwargs['team_brief'] = team_brief
             if model is not None:
                 kwargs['model'] = model
             if thinking is not None:
@@ -101,7 +105,7 @@ class Task(TaskLifecycle):
             raise
         return SimpleNamespace(**payload)
 
-    async def fork(self, objective, *, at=None, name=None, access=None):
+    async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None):
         """Branch this conversation: same context and a copy of the variables, new task.
 
         at=None forks from now; at='name' forks from a task.checkpoint. Returns a
@@ -114,8 +118,11 @@ class Task(TaskLifecycle):
         if name is None:
             name = 'fork-' + uuid4().hex[:12]
         snapshot = harness_fork.snapshot() if at is None else None
+        args = {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot, 'access': access if access is not None else {}}
+        if team_brief is not None:
+            args['team_brief'] = team_brief
         try:
-            payload = await host_request('task.fork', {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot, 'access': access if access is not None else {}})
+            payload = await host_request('task.fork', args)
         except BaseException:
             if snapshot:
                 harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
@@ -139,5 +146,22 @@ class Task(TaskLifecycle):
         return results[0] if single else results
 
 
+class Team:
+    __slots__ = ()
+
+    async def roster(self):
+        return await host_request('team.roster')
+
+    async def report(self, text):
+        return await host_request('team.report', {'text': text})
+
+    async def send(self, target, text):
+        return await host_request('team.send', {'to': _selector(target), 'text': text})
+
+    async def messages(self, peer=None, *, after=0):
+        return await host_request('team.messages', {'peer': _selector(peer) if peer is not None else None, 'after': after})
+
+
+team = Team()
 solo_task = TaskLifecycle()
 task = Task()

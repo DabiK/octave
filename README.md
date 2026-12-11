@@ -208,6 +208,8 @@ Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, 
 
 Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Il apparaît dans le catalogue même lorsqu'Octave travaille sur un autre projet; les profils `resourceDiscovery='none'` restent sans catalogue. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
 
+Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot.
+
 </details>
 
 Pour choisir le mode de délégation :

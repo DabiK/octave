@@ -80,3 +80,40 @@ test("shared : append dictionnaire, suppression racine et limites sans publicati
   assert.equal(commit(store, "main", begin(store, "main", ["constructor"]), {}).ok, true);
   assert.equal(Object.hasOwn(begin(store, "main", ["constructor"]).values, "constructor"), false);
 });
+
+test("shared lots V2 : la sélection des lots lus protège une décision et lie le bloc à son auteur", () => {
+  const store = new SharedSpaces();
+  const run = (actor: string, operation: string, payload: object) => store.handle(actor, { type: `shared.lots.${operation}`, ...payload }) as {
+    ok: boolean;
+    transaction: string;
+    lots: unknown;
+    error?: { kind: string; details?: { reason: string; id: string }[] };
+  };
+  assert.equal(run("main", "create", { space: "tasks", values: { quota: { slots: 1 }, T1: {} } }).ok, true);
+  store.grant("a", { tasks: "write" });
+  store.grant("b", { tasks: "write" });
+  const a = run("a", "begin", { space: "tasks", ids: ["T1", "quota"] });
+  const reserve = { transaction: a.transaction, actions: { T1: "reserve" }, values: { T1: { note: "A" } } };
+  assert.equal(run("b", "commit", reserve).error?.kind, "permission");
+  assert.equal(begin(store).error?.kind, "value");
+  const quota = run("b", "begin", { space: "tasks", ids: ["quota"] });
+  assert.equal(run("b", "commit", { transaction: quota.transaction, values: { quota: { slots: 0 } }, actions: {} }).ok, true);
+  const rejected = run("a", "commit", reserve);
+  assert.equal(rejected.error?.kind, "conflict");
+  assert.equal(rejected.error?.details?.length, 1);
+  assert.equal(rejected.error?.details?.[0]?.id, "quota");
+  assert.equal(rejected.error?.details?.[0]?.reason, "version_changed");
+  assert.deepEqual(run("main", "begin", { space: "tasks", ids: ["T1"] }).lots,
+    { T1: { id: "T1", version: 1, owner: null, state: "available", data: {} } });
+
+  const fresh = run("a", "begin", { space: "tasks", ids: ["T1"] });
+  const next = { ...reserve, transaction: fresh.transaction };
+  const accepted = run("a", "commit", next);
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(run("a", "commit", next), accepted);
+  store.revoke("a");
+  const recovery = run("main", "begin", { space: "tasks", ids: ["T1"] });
+  assert.equal(run("main", "commit", { transaction: recovery.transaction, actions: { T1: "release" }, values: {} }).ok, true);
+  assert.deepEqual(run("main", "begin", { space: "tasks", ids: ["T1"] }).lots,
+    { T1: { id: "T1", version: 3, owner: null, state: "available", data: { note: "A" } } });
+});

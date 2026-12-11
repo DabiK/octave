@@ -9,9 +9,10 @@ _permissions = {'*': 'write'}
 
 
 class SharedConflict(RuntimeError):
-    def __init__(self, message, spaces=()):
+    def __init__(self, message, spaces=(), details=()):
         super().__init__(message)
         self.spaces = tuple(spaces)
+        self.details = tuple(details)
 
 
 class SharedPermissionError(PermissionError):
@@ -28,7 +29,7 @@ async def _request(operation, **payload):
         error = reply.get('error', {})
         message = error.get('message', 'Échec du bloc shared.')
         if error.get('kind') == 'conflict':
-            raise SharedConflict(message, error.get('spaces', ()))
+            raise SharedConflict(message, error.get('spaces', ()), error.get('details', ()))
         if error.get('kind') == 'permission':
             raise SharedPermissionError(message)
         raise SharedValueError(message)
@@ -133,8 +134,83 @@ def _shared_handle():
     return shared
 
 
+class _LotView:
+    def __init__(self, lots):
+        self._data = {key: lot.pop('data') for key, lot in lots.items()}
+        self._metadata = lots
+        self._actions = {}
+
+    def __getitem__(self, lot_id):
+        return self._data[lot_id]
+
+    def metadata(self, lot_id):
+        return dict(self._metadata[lot_id])
+
+    def _act(self, lot_id, action):
+        if lot_id not in self._data:
+            raise SharedValueError('Sélectionner le lot à l’ouverture du bloc.')
+        if lot_id in self._actions:
+            raise SharedValueError('Un lot accepte une seule action de réservation par bloc.')
+        self._actions[lot_id] = action
+
+    def reserve(self, lot_id):
+        self._act(lot_id, 'reserve')
+
+    def release(self, lot_id):
+        self._act(lot_id, 'release')
+
+
+class _LotTransaction:
+    def __init__(self, space, ids):
+        self._space = space
+        self._ids = ids
+        self._entered = False
+
+    def __reduce__(self):
+        raise TypeError('Ouvrir un nouveau bloc de lots dans la branche.')
+
+    async def __aenter__(self):
+        if self._entered:
+            raise SharedValueError('Créer un nouveau bloc de lots pour chaque utilisation.')
+        self._entered = True
+        reply = await _request('lots.begin', space=self._space, ids=list(self._ids))
+        self._transaction = reply['transaction']
+        self._view = _LotView(reply['lots'])
+        return self._view
+
+    async def __aexit__(self, exc_type, exc, tb):
+        accepted = False
+        try:
+            if exc_type is None:
+                values = _copy(self._view._data)
+                actions = dict(self._view._actions)
+                if len(json.dumps([values, actions], ensure_ascii=False).encode('utf-8')) > 1048576:
+                    raise SharedValueError('Publication de lots trop volumineuse.')
+                await _request('lots.commit', transaction=self._transaction, values=values, actions=actions)
+                accepted = True
+        finally:
+            if not accepted:
+                try:
+                    await _request('abort', transaction=self._transaction)
+                except BaseException:
+                    pass  # An interrupted or closed runtime also expires the block on the host.
+        return False
+
+
+class _Lots:
+    def __call__(self, space, *ids):
+        return _LotTransaction(space, ids)
+
+    async def create(self, space, values):
+        return (await _request('lots.create', space=space, values=_copy(values)))['lots']
+
+    async def list(self, space):
+        return (await _request('lots.list', space=space))['lots']
+
+
 class Shared:
     __slots__ = ()
+    lots = _Lots()
 
     @property
     def me(self):

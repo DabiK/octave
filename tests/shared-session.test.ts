@@ -23,6 +23,145 @@ const request = (messages: Message[]) => { const user = messages.findLast(m => m
 const guarded = (stream: StreamFn): StreamFn => (...args) => { try { return stream(...args); } catch (error) { console.error(error); throw error; } };
 const finish = (value: string) => `await task.finish(dict(status='done', artifact=${value}, checks=[], remaining=[]))`;
 
+for (const sameLot of [false, true]) test(`shared lots V2 : ${sameLot ? "une réservation, conflit détaillé et identité contrôlée par l’hôte" : "deux écritures indépendantes"}`, { timeout: 20000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "harness-lots-"));
+  const seen = new Set<string>();
+  const gate = `import asyncio
+from pathlib import Path
+gate = Path(${JSON.stringify(directory)})
+async def wait_for(name):
+    async with asyncio.timeout(5):
+        while not (gate / name).exists():
+            await asyncio.sleep(.01)
+`;
+  const session = await AgentSession.start({ ...access, stream: guarded((model, context) => {
+    const objective = request(context.messages);
+    assert.ok(!seen.has(objective), JSON.stringify(context.messages.at(-1)));
+    seen.add(objective);
+    if (objective === "main") return response(model, `await shared.lots.create('tasks', {'T1': {'note': ''}, 'T2': {'note': ''}})
+a = await task.spawn('A', name='A', access={'tasks':'write'})
+b = await task.spawn('B', name='B', access={'tasks':'write'})
+rows = await task.wait([a, b])
+assert all(row.status == 'done' for row in rows), rows
+async with shared.lots('tasks', 'T1', 'T2') as lots:
+    metadata = {k: lots.metadata(k) for k in ('T1', 'T2')}
+    notes = [lots['T1']['note'], lots['T2']['note']]
+${finish("{'metadata': metadata, 'notes': notes, 'b': rows[1].artifact}")}`);
+    if (objective === "A") return response(model, gate + `async with shared.lots('tasks', 'T1') as lots:
+    lots['T1']['note'] = 'par A'
+    ${sameLot ? "lots.reserve('T1')" : "assert lots.metadata('T1')['version'] == 1"}
+    await wait_for('b-read')
+(gate / 'a-committed').touch()
+${finish("{}")}`);
+    if (!sameLot) return response(model, gate + `async with shared.lots('tasks', 'T2') as lots:
+    lots['T2']['note'] = 'par B'
+    (gate / 'b-read').touch()
+    await wait_for('a-committed')
+${finish("{}")}`);
+    return response(model, gate + `from harness_shared import bind_shared
+from rlm import host_request
+actor_b = shared.me
+try:
+    async with shared.lots('tasks', 'T1') as lots:
+        lots.reserve('T1')
+        stale = await host_request('shared.lots.begin', dict(space='tasks', ids=['T1']))
+        (gate / 'b-read').touch()
+        await wait_for('a-committed')
+        bind_shared('child:1', {'tasks':'write'})
+        forged = await host_request('shared.lots.commit', dict(
+            transaction=stale['transaction'], values={'T1': {'note': 'forgée'}},
+            actions={'T1':'reserve'}, actor='child:1', versions={'T1':9999}))
+        assert not forged['ok'] and forged['error']['kind'] == 'value', forged
+        await host_request('shared.abort', dict(transaction=stale['transaction']))
+except SharedConflict as error:
+    details = error.details
+else:
+    raise AssertionError('double réservation')
+try:
+    async with shared.lots('tasks', 'T1') as fresh:
+        fresh['T1']['note'] = 'écrasée'
+except SharedConflict as error:
+    assert error.details[0]['reason'] == 'reserved'
+else:
+    raise AssertionError('l’autre agent a modifié un lot réservé')
+${finish("{'actor': actor_b, 'details': details}")}`);
+  }) }, selector);
+  try {
+    const result = JSON.parse(await session.runTurn("main")).artifact;
+    assert.deepEqual(result.notes, sameLot ? ["par A", ""] : ["par A", "par B"]);
+    assert.deepEqual(result.metadata, sameLot
+      ? { T1: { id: "T1", version: 2, owner: "child:1", state: "reserved" }, T2: { id: "T2", version: 1, owner: null, state: "available" } }
+      : { T1: { id: "T1", version: 2, owner: null, state: "available" }, T2: { id: "T2", version: 2, owner: null, state: "available" } });
+    if (sameLot) assert.deepEqual(result.b, {
+      actor: "child:2",
+      details: [{ space: "tasks", id: "T1", reason: "reserved", expectedVersion: 1, currentVersion: 2,
+        current: { id: "T1", version: 2, owner: "child:1", state: "reserved" } }],
+    });
+  } finally { await session.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("team : messages adressés, progression choisie et identité déduite du REPL", { timeout: 20000 }, async () => {
+  const seen = new Set<string>();
+  const session = await AgentSession.start({ ...access, stream: guarded((model, context) => {
+    const objective = request(context.messages);
+    assert.ok(!seen.has(objective), JSON.stringify(context.messages.at(-1)));
+    seen.add(objective);
+    if (objective === "main") return response(model, `await shared.lots.create('tasks', {'T1': {'note': ''}})
+a = await task.spawn('A', name='A', team_brief='Analyser T1', access={'tasks':'write'})
+b = await task.spawn('B', name='B', team_brief='Aider au diagnostic', access={'tasks':'read'})
+c = await task.spawn('C', name='C')
+rows = await task.wait([a, b, c])
+assert all(row.status == 'done' for row in rows), rows
+assert {m['name'] for m in await team.roster()} == {'A', 'B'}
+assert await team.messages() == []
+${finish("rows[0].artifact")}`);
+    if (objective === "nouveau tour") return response(model, `assert await team.roster() == []
+assert await team.messages() == []
+${finish("{}")}`);
+    if (objective === "A") return response(model, `import asyncio
+async with shared.lots('tasks', 'T1') as lots:
+    lots.reserve('T1')
+await team.report('T1 en cours : je cherche les doublons')
+async with asyncio.timeout(5):
+    while not (messages := await team.messages()):
+        await asyncio.sleep(.02)
+assert len(messages) == 1
+assert await team.messages(after=messages[0]['seq']) == []
+${finish("messages[0]")}`);
+    if (objective === "B") return response(model, `import asyncio
+from rlm import host_request
+async with asyncio.timeout(5):
+    while True:
+        lot = next(row for row in await shared.lots.list('tasks') if row['id'] == 'T1')
+        a = next((m for m in await team.roster() if m['id'] == lot['owner'] and m['progress']), None)
+        if a:
+            break
+        await asyncio.sleep(.02)
+assert a['brief'] == 'Analyser T1' and a['status'] == 'running'
+assert 'T1 en cours' in a['progress']
+try:
+    await host_request('team.send', {'to': a['id'], 'text': 'Usurpation', 'from': 'main'})
+    raise AssertionError('expéditeur fourni par le client accepté')
+except RuntimeError:
+    pass
+await team.send(a['id'], 'T1 : j’ai trouvé un fichier utile.')
+${finish("{}")}`);
+    return response(model, `assert await team.roster() == []
+assert await team.messages() == []
+try:
+    await team.send('child:1', 'Message non autorisé')
+    raise AssertionError('envoi hors équipe accepté')
+except RuntimeError:
+    pass
+${finish("{}")}`);
+  }) }, selector);
+  try {
+    assert.deepEqual(JSON.parse(await session.runTurn("main")).artifact,
+      { seq: 1, from: "child:2", to: "child:1", text: "T1 : j’ai trouvé un fichier utile." });
+    assert.deepEqual(JSON.parse(await session.runTurn("nouveau tour")).artifact, {});
+  } finally { await session.close(); }
+});
+
 test("shared Python : syntaxe native, rollback, nested values, types et copies locales", async () => {
   const session = await AgentSession.start(access, selector);
   try {

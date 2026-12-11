@@ -52,7 +52,57 @@ except SharedConflict:
 
 Les champs des tâches et leur organisation sont libres. Si un champ désigne un propriétaire, respecte cette convention; le runtime vérifie les droits sur l'espace, pas le sens métier du champ. Publie les sources des observations et le hash ou la version exacte des artefacts testés. Préserve les contradictions utiles plutôt que de remplacer une preuve par une affirmation.
 
-La première version valide une version par espace : deux ajouts indépendants peuvent entrer en conflit. Regroupe les changements qui doivent rester cohérents dans un même bloc. Il n'y a pas de notification automatique; relis les espaces utiles à la prochaine étape.
+Dans un espace classique, la version est celle de l’espace entier. Deux ajouts indépendants à une même liste peuvent donc entrer en conflit. Pour un tableau de tâches à répartir, utilise les lots versionnés ci-dessous.
+
+## Lots versionnés
+
+Le principal crée un tableau de lots en choisissant un ID stable et unique par lot. Chaque valeur est un dictionnaire de données. Le tableau utilise un nom distinct des espaces classiques. Le principal peut ajouter de nouveaux lots en appelant à nouveau `create` avec des IDs inédits.
+
+```python
+await shared.lots.create('jobs', {
+    'T1': {'titre': 'Vérifier les index'},
+    'T2': {'titre': 'Rejouer les tests'},
+})
+h = await task.spawn('Prendre un lot et publier son résultat',
+    access={'jobs': 'write'}, team_brief='Analyser les requêtes')
+```
+
+Le worker peut lister les états, choisir un lot disponible puis le réserver. Fais le travail coûteux après la confirmation de la réservation.
+
+```python
+available = [lot for lot in await shared.lots.list('jobs') if lot['state'] == 'available']
+if available:
+    lot_id = available[0]['id']
+    try:
+        async with shared.lots('jobs', lot_id) as lots:
+            lots.reserve(lot_id)
+    except SharedConflict as error:
+        print(error.details)  # Relire la liste et choisir en fonction du motif.
+```
+
+- `lots[lot_id]` contient une copie des données du lot. `lots.metadata(lot_id)` donne l’ID, la version, l’état et le propriétaire vus à l’ouverture.
+- L’hôte garde les versions et l’identité de l’appelant. Il vérifie la version de tous les lots sélectionnés avant de publier, y compris les lots lus pour prendre une décision. Deux blocs sur des lots distincts peuvent aboutir si leurs conditions restent valides.
+- Un conflit sur un lot donne `space`, `id`, `reason`, `expectedVersion`, `currentVersion` et les métadonnées `current` observées au refus. Un bloc inconnu ou expiré demande une nouvelle lecture.
+- `write` permet de modifier un lot libre ou de le réserver. Un lot réservé est modifiable par son propriétaire et le principal. `lots.release(lot_id)` le rend disponible. Le propriétaire ou le principal peut libérer le lot, y compris après la fin du worker pour le principal. Les réservations restent dans le tableau jusqu’à leur libération ou jusqu’à la fin de la session.
+- Pour publier un résultat associé à un lot, modifie ses données dans un bloc court. Les changements sur plusieurs lots d’un même bloc s’appliquent ensemble. Sélectionne aussi le lot portant un éventuel quota ou une autre donnée qui conditionne l’opération.
+
+## Coordination ciblée
+
+`team_brief` sur `task.spawn` ou `task.fork` publie un court résumé de mission. Un agent inscrit peut échanger avec son parent et les coéquipiers inscrits auprès du même parent. Un parent peut échanger avec les enfants qu’il a inscrits. Le propriétaire indiqué par `shared.lots.list` utilise le même ID que `team.roster()`.
+
+```python
+await team.report('T1 en cours : je vérifie le plan de requête.')
+# Depuis un autre agent, retrouver le propriétaire du lot et lui proposer une aide.
+lot = next((row for row in await shared.lots.list('jobs') if row['id'] == 'T1'), None)
+if lot:
+    peer = next((row for row in await team.roster()
+                 if row['id'] == lot['owner'] and row['status'] == 'running'), None)
+    if peer:
+        await team.send(peer['id'], 'J’ai un cas de test utile pour T1.')
+messages = await team.messages()
+```
+
+Choisis le destinataire concerné et précise le lot et l’information utile. Les destinataires lisent les messages à leur prochaine étape de coordination. Après une lecture, utilise `await team.messages(after=dernier_seq)` pour reprendre à la suite. Les missions, progressions et messages de l’équipe vivent le temps du tour. La vue d’équipe montre ce que les agents publient pour se coordonner.
 
 ## Valeurs et limites
 
