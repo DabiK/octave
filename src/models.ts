@@ -35,8 +35,14 @@ interface ModelEnvironment {
   OPENCODE_API_KEY?: string;
 }
 
+export interface ModelAccessCheck {
+  state: "verified" | "unverified" | "denied" | "missing";
+  note?: string;
+}
+
 export interface ManagedModelAccess extends ModelAccess {
   initialize(signal?: AbortSignal): Promise<void>;
+  verifyAccess(model: Model<Api>, signal: AbortSignal): Promise<ModelAccessCheck>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string, signal?: AbortSignal): Promise<void>;
 }
@@ -70,6 +76,37 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       for (const provider of models.getProviders()) {
         if (await models.checkAuth(provider.id, { signal })) configured.add(provider.id);
         else configured.delete(provider.id);
+      }
+    },
+    async verifyAccess(model, signal) {
+      const { provider } = model;
+      const go = provider === "opencode-go";
+      const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+      const unverified = { state: "unverified" } as const;
+      let action = go ? "Vérifiez OPENCODE_GO_API_KEY ou OPENCODE_API_KEY." : "Vérifiez OPENAI_API_KEY ou utilisez /login openai.";
+      const denied = (): ModelAccessCheck => ({ state: "denied", note: `Accès refusé pour ${provider}. ${action}` });
+      try {
+        const stored = await options.credentials?.read(provider, { signal: probe });
+        if (stored?.type === "oauth" || provider === "openai-codex") action = `Relancez /login ${provider}.`;
+        const auth = await models.getAuth(provider, { signal: probe });
+        if (!auth?.auth.apiKey) return { state: "missing", note: `Accès non configuré pour ${provider}. ${action}` };
+        if (auth.source === "OAuth") {
+          // Pi ne contacte le fournisseur que lorsqu'il renouvelle le jeton.
+          const current = await options.credentials?.read(provider, { signal: probe });
+          return stored?.type === "oauth" && current?.type === "oauth" && current.expires > stored.expires
+            ? { state: "verified" } : unverified;
+        }
+        const url = go ? "https://opencode.ai/inference/go/openai/v1/models" : "https://api.openai.com/v1/models";
+        const response = await fetch(url, { signal: probe, redirect: "error", headers: { Authorization: `Bearer ${auth.auth.apiKey}` } });
+        void response.body?.cancel().catch(() => {});
+        if (response.status === 401 || response.status === 403) return denied();
+        return response.ok ? { state: "verified" } : unverified;
+      } catch (error) {
+        signal.throwIfAborted();
+        // Pi 1.8 transmet le statut du renouvellement dans le message de la cause.
+        const cause = error instanceof Error ? error.cause : undefined;
+        return cause instanceof Error && /^OpenAI (OAuth token request|Codex token refresh) failed \((400|401|403)\):/.test(cause.message)
+          ? denied() : unverified;
       }
     },
     async login(provider, interaction) {

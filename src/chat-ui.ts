@@ -51,13 +51,14 @@ export class ChatUI {
   private pendingInput?: (value: ChatInput | undefined) => void;
   private inputEnded = false;
   private started = false;
-  private running = false;
+  private turn?: { startedAt: number; lastSignal: number };
+  private get running(): boolean { return this.turn !== undefined; }
+  private readyStatus = "Prêt";
   private interruptTurn?: () => void;
   private lastIdleInterrupt = -Infinity;
   private inspecting = false;
   private timer?: ReturnType<typeof setInterval>;
   private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  private startedAt = 0;
   private mainFinalText?: string;
   private cancelLogin?: () => void;
   private loginEditor?: Editor;
@@ -74,7 +75,7 @@ export class ChatUI {
       this.tui = new TuiAltScreen(terminal, true, undefined, { mouse: true });
       this.view("main");
       this.workspace = new ChatLayout({ agents: () => [...this.agents.values()], rows: () => terminal.rows,
-        redraw: () => this.render(), busy: () => this.running || this.inspecting, running: () => this.running,
+        redraw: () => this.render(), busy: () => this.running || this.inspecting, turn: () => this.turn,
         cells: this.cells, inspect: (key, request) => this.requestVariable(key, request) });
       this.tui.setLayoutRoot(this.workspace); this.tui.setFocus(this.workspace);
       this.tui.addInputListener(data => {
@@ -131,6 +132,9 @@ export class ChatUI {
     if (view.status !== status || view.active !== active) view.since = Date.now();
     view.status = status; view.active = active;
   }
+  setReadyStatus(status: string): void {
+    this.readyStatus = status; this.status(this.view("main"), status, false); this.render();
+  }
   private lockEditors(): void {
     for (const a of this.agents.values()) if (a.editor && a.editor !== this.loginEditor) a.editor.disableSubmit = (this.running || this.inspecting || !!this.cancelLogin) && !a.editor.getText().trimStart().startsWith("/");
   }
@@ -164,7 +168,7 @@ export class ChatUI {
       const name = command.slice(6).trim();
       const view = [...this.agents.values()].findLast(a => a.session === this.generation && [a.id, a.name, a.key].some(n => n.toLowerCase() === name.toLowerCase()));
       if (view) this.workspace.select(view.key); else this.showView("Agents", "Agent introuvable. /agents ouvre l’arbre.");
-    } else if (command === "/help") this.showView("Aide Harness", CHAT_HELP);
+    } else if (command === "/help") this.showView("Aide Octave", CHAT_HELP);
     else if (/^\/settings(?:\s|$)/.test(command)) this.settings(command.split(/\s+/).slice(1));
     else if (command === "/copy") {
       try {
@@ -188,10 +192,10 @@ export class ChatUI {
     return true;
   }
   start(model: string): void {
-    this.view("main").model = model; this.status(this.view("main"), "Prêt", false);
-    if (!this.tui) this.note(`HARNESS · ${model}\nMessages et actions observés · /cells · /vars · /help`);
+    this.view("main").model = model; this.status(this.view("main"), this.readyStatus, false);
+    if (!this.tui) this.note(`OCTAVE · ${model}\nMessages et actions observés · /cells · /vars · /help`);
     this.started = true; this.tui?.start();
-    this.timer = setInterval(() => { if ([...this.agents.values()].some(a => a.active)) this.render(); }, 120);
+    this.timer = setInterval(() => { if (this.running || [...this.agents.values()].some(a => a.active)) this.render(); }, 120);
     this.timer.unref();
   }
   async *messages(): AsyncGenerator<ChatInput> {
@@ -270,7 +274,7 @@ export class ChatUI {
     this.loginUrl = undefined;
     this.view("main").inputLabel = undefined;
     this.view("main").inputActions = undefined;
-    this.status(this.view("main"), "Prêt", false); this.lockEditors(); this.render();
+    this.status(this.view("main"), this.readyStatus, false); this.lockEditors(); this.render();
   }
   showLoginUrl(url: string): void {
     const parsed = new URL(url);
@@ -384,7 +388,7 @@ export class ChatUI {
     else this.queue.push(action);
   }
   beginInspection(key: string): void { this.inspecting = true; const a = this.agents.get(key); if (a) this.status(a, "Inspection Python locale", true); this.lockEditors(); this.render(); }
-  endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? "Prêt" : "Kernel fermé", false); this.lockEditors(); this.render(); }
+  endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? a.id === "main" ? this.readyStatus : "Prêt" : "Kernel fermé", false); this.lockEditors(); this.render(); }
   showVariables(snapshot: PythonVariables | undefined, key: string, note?: string, filter = ""): void {
     const a = this.agents.get(key);
     if (!a) return;
@@ -408,13 +412,14 @@ export class ChatUI {
   }
   resetSession(): void {
     for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
-    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined;
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt";
     this.workspace?.select(this.view("main").key);
   }
   beginTurn(prompt: string, interrupt?: () => void): void {
     this.interruptTurn = interrupt; this.lastIdleInterrupt = -Infinity;
-    this.running = true; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    this.startedAt = Date.now(); this.mainFinalText = undefined; this.answer("Vous", prompt);
+    const now = Date.now();
+    this.turn = { startedAt: now, lastSignal: now }; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    this.mainFinalText = undefined; this.answer("Vous", prompt);
     this.note("Principal · requête en cours"); this.status(this.view("main"), "Préparation de la requête", true); this.lockEditors(); this.render();
   }
   finishTurn(answer: string, result?: TaskResult): void {
@@ -422,7 +427,8 @@ export class ChatUI {
       ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []), ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
     else if (result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
     const u = this.usage;
-    this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - this.startedAt) / 1000).toFixed(1)} s`);
+    this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - (this.turn?.startedAt ?? Date.now())) / 1000).toFixed(1)} s`);
+    this.readyStatus = "Prêt";
     this.endTurn();
   }
   failTurn(message: string): void {
@@ -431,7 +437,7 @@ export class ChatUI {
   }
   private endTurn(): void {
     this.interruptTurn = undefined;
-    this.running = false; this.status(this.view("main"), "Prêt", false); this.lockEditors(); this.render();
+    this.turn = undefined; this.status(this.view("main"), this.readyStatus, false); this.lockEditors(); this.render();
   }
   attach(agent: Agent, id: string, runtime?: PythonRuntime): void {
     const view = this.view(id); view.unsubscribe?.(); view.agent = agent; view.runtime = runtime;
@@ -439,6 +445,7 @@ export class ChatUI {
     view.unsubscribe = agent.subscribe(event => this.event(id, view, event));
   }
   private event(id: string, view: AgentView, event: AgentEvent): void {
+    if (this.turn) this.turn.lastSignal = Date.now();
     const label = id === "main" ? "Principal" : `Worker ${view.name}`;
     if (event.type === "agent_start" && id !== "main") this.noteFor(view, `${label} · actif · ${view.model}`);
     if (event.type === "message_start" && event.message.role === "assistant") view.bubble = undefined;
@@ -459,6 +466,7 @@ export class ChatUI {
     this.render();
   }
   readonly trace: ReplObserver = event => {
+    if (this.turn) this.turn.lastSignal = Date.now();
     this.cells.observe(event);
     const id = String(event.agentId ?? "main"), view = this.view(id);
     if (event.type === "agent_created" || event.type === "agent_configured") {
@@ -492,11 +500,11 @@ export class ChatUI {
       this.status(view, event.status === "done" ? "Terminé" : event.status === "cancelled" ? "Annulé" : "Erreur", false);
       view.unsubscribe?.(); view.unsubscribe = undefined;
     }
-    if (event.type === "turn_settled" || (event.type === "agent_settled" && id === "main")) this.status(view, "Prêt", false);
+    if (event.type === "turn_settled" || (event.type === "agent_settled" && id === "main")) this.status(view, this.readyStatus, false);
     this.render();
   };
   close(): void {
-    this.endInput(); clearInterval(this.timer); this.cells.close(); this.interruptTurn = undefined;
+    this.endInput(); clearInterval(this.timer); this.cells.close(); this.interruptTurn = undefined; this.turn = undefined;
     for (const view of this.agents.values()) { view.unsubscribe?.(); view.unsubscribe = undefined; view.active = false; }
     if (this.started) this.tui?.stop(); this.started = false;
   }

@@ -119,7 +119,7 @@ async function main(): Promise<void> {
         ui?.attach(agent, agentId, runtime);
       } });
     if (!chat || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
-    if (chat) diagnostic(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
+    ui?.note(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
     if (!chat || debug) unsubscribe = session.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant") {
         const { usage } = event.message;
@@ -134,6 +134,7 @@ async function main(): Promise<void> {
     session = await createSession(controller.signal);
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
       terminal, signal: controller.signal, onInterrupt: cancel, ui, createSession, modelAccess: access, authStorageNotice,
+      verifyAccess: terminal ? access.verifyAccess : undefined,
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
     else {
       const answer = await session.run(prompt, controller.signal);

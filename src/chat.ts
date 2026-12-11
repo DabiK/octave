@@ -37,6 +37,7 @@ export interface ChatOptions {
   /** Called after the previous session has fully closed. Reattach UI/log observers here. */
   createSession?: (signal: AbortSignal) => Promise<AgentSession>;
   modelAccess?: ManagedModelAccess;
+  verifyAccess?: ManagedModelAccess["verifyAccess"];
   authStorageNotice?: string;
   onConfigurationChange?: (session: AgentSession) => void;
 }
@@ -55,6 +56,13 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
   }
   const note = (text: string) => options.ui ? options.ui.note(text) : options.output.write(`${terminalText(text)}\n`);
   const view = (title: string, text: string) => options.ui ? options.ui.showView(title, text) : note(`${title}\n${text}`);
+  const checkAccess = async () => {
+    if (!options.ui || !options.verifyAccess) return;
+    options.ui.setReadyStatus("Vérification de l’accès…");
+    const check = await options.verifyAccess(session.agent.state.model, options.signal);
+    options.ui.setReadyStatus({ verified: "Prêt", unverified: "Prêt (accès non vérifié)", denied: "Accès refusé", missing: "Accès non configuré" }[check.state]);
+    if (check.note) note(check.note);
+  };
   let inputClosed = false;
   lines?.once("close", () => { inputClosed = true; });
   const abort = () => {
@@ -69,7 +77,12 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       throw new AgentRunError("requestMs : entier de 1 à 2147483647 millisecondes requis.");
     }
     options.signal.throwIfAborted();
-    if (options.ui) { options.ui.setSession(session); options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
+    if (options.ui) {
+      options.ui.setSession(session);
+      const accessCheck = checkAccess();
+      options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+      await accessCheck;
+    }
     else options.diagnostics.write(`[chat] ${help}\n`);
     if (options.authStorageNotice) note(options.authStorageNotice);
     if (terminal) lines?.prompt();
@@ -90,7 +103,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       }
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
-      if (command === "/help") view("Aide Harness", help);
+      if (command === "/help") view("Aide Octave", help);
       else if (/^\/(login|logout|model|effort)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
@@ -104,6 +117,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             const login = new AbortController();
             const signal = AbortSignal.any([options.signal, login.signal]);
             const ui = options.ui;
+            let connected = false;
             ui.beginLogin(() => login.abort());
             try {
               await options.modelAccess.login(provider, { signal,
@@ -118,17 +132,20 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
                 },
               });
               signal.throwIfAborted();
+              connected = true;
               note(`ChatGPT connecté (${provider}). /model pour choisir un modèle. L'usage consomme les limites de votre abonnement.`);
             } catch (error) {
               options.signal.throwIfAborted();
               note(login.signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
                 : "Connexion échouée. Vérifiez le réseau, l'autorisation ChatGPT et la disponibilité du port 1455, puis relancez /login.");
             } finally { ui.endLogin(); }
+            if (connected && session.agent.state.model.provider === provider) await checkAccess();
           } else if (name === "/logout") {
             if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
             const provider = arg || "openai";
             await options.modelAccess.logout(provider, options.signal);
             note(`Connexion retirée (${provider}).`);
+            if (session.agent.state.model.provider === provider) await checkAccess();
           } else if (name === "/model") {
             if (!options.modelAccess) throw new AgentRunError("Catalogue des modèles indisponible pour ce chat.");
             let selected = arg;
@@ -144,6 +161,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
               session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
               const policy = session.thinking;
               note(`Modèle : ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
+              await checkAccess();
             }
           } else if (!arg) {
             const p = session.thinking;
@@ -173,6 +191,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             throw new AgentRunError("/new : la factory n'a pas créé une session et un Python neufs.");
           }
           note(`Nouveau contexte · ${session.agent.state.model.provider}/${session.agent.state.model.id} · Python neuf (PID ${session.runtime.process.pid})`);
+          await checkAccess();
         }
       }
       else if (/^\/cells(?:\s|$)/.test(command)) {

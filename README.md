@@ -102,17 +102,21 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
 
+Au démarrage dans un terminal interactif, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence. Le contrôle concerne uniquement le chat interactif.
+
 ## Dans le terminal
 
 **Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement.
 
 Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
 
+L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal. Après 10 secondes sans événement, il indique le temps écoulé depuis le dernier signal. Le fil identifie les cellules par leur premier commentaire ou, à défaut, la première ligne d’instruction. Voir le [guide du terminal](docs/tui.md).
+
 | Commande | Usage |
 | :--- | :--- |
 | `/help` | Commandes et raccourcis disponibles |
 | `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
-| `/model` · `/effort` | Choisir le modèle et son niveau de raisonnement au repos |
+| `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
 | `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
 | `/skills` | Voir les skills découverts dans le projet |
@@ -140,7 +144,7 @@ Le skill `shared-repl`, livré avec Octave, complète ce catalogue même pour un
 
 ### Inspecter une session
 
-Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
+Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. La note `[journal] session=… dossier=…` donne l’identifiant et le dossier dès le démarrage du chat. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
 
 ```sh
 npm --silent start -- --sessions
@@ -193,6 +197,8 @@ if remise.status in ("done", "partial", "blocked"):
 ```
 
 `task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
+
+Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
 
 `task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et sont incompatibles avec la compaction.
 

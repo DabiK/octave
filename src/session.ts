@@ -165,6 +165,8 @@ export class AgentSession {
   private model: Model<Api>;
   private effort: ModelThinkingLevel;
   private readonly children = new Map<string, Child>();
+  // « main » et « principal » désignent le principal (/agent, roster) : un nom par défaut ne les prend jamais.
+  private readonly workerNames = new Set<string>(["main", "principal"]);
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
   private readonly mailbox: TeamMailbox;
@@ -511,6 +513,20 @@ export class AgentSession {
     return this.mailbox.deferFinish(actor);
   }
 
+  /** Nom tiré de la mission par Python (harness_task._worker_name), rendu unique dans la session. */
+  private defaultWorkerName(base: unknown): string | undefined {
+    return typeof base === "string" && base.length <= 24 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(base) ? this.availableWorkerName(base) : undefined;
+  }
+
+  private availableWorkerName(base: string): string {
+    let name = base;
+    for (let index = 2; this.workerNames.has(name); index++) {
+      const suffix = `-${index}`;
+      name = base.slice(0, 24 - suffix.length).replace(/-+$/, "") + suffix;
+    }
+    return name;
+  }
+
   private spawn(data: Record<string, unknown>, owner?: Child) {
     assertSubagentOperation(this.subagents, "rlm.run");
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
@@ -522,8 +538,9 @@ export class AgentSession {
     }
     if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Politique commune : thinking='max' requis, ou omettre thinking ; tout autre niveau est refusé.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Prompt enfant vide ou trop long.");
-    if (typeof args.name !== "string" || !/^[\w-]{1,64}$/.test(args.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
-    if (this.directChildren(owner?.id ?? "main").some(child => child.name === args.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
+    if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
+    if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Nom enfant déjà utilisé (éventuellement attribué d'office à un worker lancé sans name) ; choisir un autre name.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
     if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Sélecteur modèle vide/invalide ; omettre model pour hériter.");
@@ -532,8 +549,9 @@ export class AgentSession {
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
     const brief = teamBrief(args.team_brief);
-    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
+    this.workerNames.add(child.name);
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
@@ -563,8 +581,9 @@ export class AgentSession {
   private fork(data: Record<string, unknown>) {
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Objectif de branche vide ou trop long.");
-    if (typeof data.name !== "string" || !/^[\w-]{1,64}$/.test(data.name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
-    if (this.directChildren("main").some(child => child.name === data.name)) throw new AgentRunError("Nom enfant déjà utilisé.");
+    const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
+    if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
+    if (this.directChildren("main").some(child => child.name === name)) throw new AgentRunError("Nom enfant déjà utilisé (éventuellement attribué d'office à un worker lancé sans name) ; choisir un autre name.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
     if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     const brief = teamBrief(data.team_brief);
@@ -575,9 +594,10 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
+    this.workerNames.add(child.name);
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
