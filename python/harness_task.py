@@ -158,8 +158,10 @@ class Team:
     async def send(self, target, text):
         return await host_request('team.send', {'to': _selector(target), 'text': text})
 
-    async def messages(self, peer=None, *, after=0):
-        return await host_request('team.messages', {'peer': _selector(peer) if peer is not None else None, 'after': after})
+    async def messages(self, peer=None, *, after=0, unread=False):
+        return await host_request('team.messages', {
+            'peer': _selector(peer) if peer is not None else None, 'after': after, 'unread': unread,
+        })
 
 
 team = Team()

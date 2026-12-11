@@ -99,6 +99,8 @@ export interface SessionOptions {
   compaction?: CompactionOptions;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
+  /** Recipient model calls between unread reminders. Zero keeps manual reading only. */
+  teamReminderEvery?: number;
   /** Provider session of a fork: the parent's (default, shared cache routing) or a fresh one. */
   forkSession?: "inherit" | "fresh";
   /** Visible REPL text per cell, in UTF-16 units; does not change capture or model budgets. */
@@ -154,7 +156,7 @@ export class AgentSession {
   private readonly children = new Map<string, Child>();
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
-  private readonly mailbox = new TeamMailbox();
+  private readonly mailbox: TeamMailbox;
   private sequence = 0;
   private admissions = 0;
   private active = false;
@@ -167,8 +169,10 @@ export class AgentSession {
   private request?: string;
   get result(): TaskResult | undefined { return this.completion.result; }
 
-  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources, observe?: ReplObserver, compaction?: CompactionService) {
+  private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
+    mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
+    this.mailbox = mailbox;
     this.shared = new SharedSpaces(event => options.onTrace?.(event));
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
@@ -176,12 +180,14 @@ export class AgentSession {
     this.runtime = runtime;
     this.access = access;
     this.model = model;
-    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt });
+    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+      teamNotice: () => this.mailbox.notice("main"), deferTeamFinish: () => this.deferTeamFinish("main", this.modelCallBudget.used) });
     options.onAgent?.(this.agent, "main", runtime);
   }
 
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
     options = { ...options, subagents: subagentPolicy(options.subagents) };
+    const mailbox = new TeamMailbox(options.teamReminderEvery);
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector);
@@ -200,7 +206,7 @@ export class AgentSession {
     try {
       const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project");
       signal?.throwIfAborted();
-      session = new AgentSession(runtime, access, model, effectiveOptions, resources, hooks.observe, compaction);
+      session = new AgentSession(runtime, access, model, effectiveOptions, resources, mailbox, hooks.observe, compaction);
       const boot = await runtime.execute(bootstrap(session.subagents), signal);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
@@ -372,7 +378,7 @@ export class AgentSession {
       }
       case "task.finish": {
         if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
-        return this.completion.submit(data, this.runtime.activeCellId);
+        return this.completion.submit(data, this.runtime.activeCellId, () => this.deferTeamFinish("main", this.modelCallBudget.used));
       }
       case "task.collect":
       case "task.wait": {
@@ -418,6 +424,11 @@ export class AgentSession {
       }
       default: throw new AgentRunError(`Unsupported host_request: ${String(data.type)}.`);
     }
+  }
+
+  private deferTeamFinish(actor: string, calls: number): number {
+    if (this.options.maxModelCalls !== undefined && calls >= this.options.maxModelCalls) return 0;
+    return this.mailbox.deferFinish(actor);
   }
 
   private spawn(data: Record<string, unknown>, owner?: Child) {
@@ -501,9 +512,10 @@ export class AgentSession {
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
+      const modelCallBudget = { used: 0 };
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (data.type === "task.request") return prompt;
-        if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId);
+        if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferTeamFinish(child.id, modelCallBudget.used));
         if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team."))) return this.handle(data, signal, child);
         if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
@@ -525,7 +537,9 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, observe: hooks.observe, completion, ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
+        teamNotice: () => this.mailbox.notice(child.id), deferTeamFinish: () => this.deferTeamFinish(child.id, modelCallBudget.used),
+        ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
       if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");

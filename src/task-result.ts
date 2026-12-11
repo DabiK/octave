@@ -31,13 +31,15 @@ export class TaskCompletion {
     this.failure = undefined;
   }
 
-  submit(data: Record<string, unknown>, activeCellId?: string): { pending: true } {
+  submit(data: Record<string, unknown>, activeCellId?: string, deferFinish?: () => number) {
     if (!activeCellId || data.cell !== activeCellId) throw new AgentRunError("task.finish doit provenir de la cellule active.");
     if (this.pending || this.accepted) throw new AgentRunError("task.finish déjà demandé pour ce run.");
     if (!envelope.check(data.result)) throw new AgentRunError("task.finish : status done|partial|blocked, artifact JSON, checks et remaining listes de textes requis.");
     const serialized = JSON.stringify(data.result);
     if (serialized.length > MAX_CELL_CHARS) throw new AgentRunError("Résultat task.finish trop volumineux ; utiliser des références.");
     const copy: TaskResult = JSON.parse(serialized);
+    const unread = deferFinish?.() ?? 0;
+    if (unread) return { pending: false, unread, message: "Consulte les messages avec await team.messages(unread=True), puis remets ton résultat." };
     freeze(copy);
     this.pending = copy;
     return { pending: true };
@@ -58,4 +60,4 @@ export class TaskCompletion {
   assertSuccess(): void { if (this.failure) throw new AgentRunError(this.failure); }
 }
 
-export const TASK_INSTRUCTIONS = `Remise : await task.finish(dict(status='done', artifact=donnees_ou_references, checks=['vérifications réellement effectuées'], remaining=[])). Les statuts partial et blocked sont aussi terminaux : précise les lacunes/contradictions dans remaining et conserve le travail utile dans artifact. L'hôte contrôle seulement le format et le transfert, jamais la justesse métier. La valeur JSON est copiée à l'appel ; la fin intervient après réussite de toute la cellule et du lot d'outils, sans réponse assistant supplémentaire. N'imprime pas tout l'artifact pour le recopier. Pour du code complet, utilise artifact={'source': texte_complet} ; pour un texte, artifact={'answer': texte}.`;
+export const TASK_INSTRUCTIONS = `Remise : await task.finish(dict(status='done', artifact=donnees_ou_references, checks=['vérifications réellement effectuées'], remaining=[])). Les statuts partial et blocked sont aussi terminaux : précise les lacunes/contradictions dans remaining et conserve le travail utile dans artifact. L'hôte contrôle seulement le format et le transfert, jamais la justesse métier. Une remise acceptée est copiée à l'appel ; la fin intervient après réussite de toute la cellule et du lot d'outils, sans réponse assistant supplémentaire. N'imprime pas tout l'artifact pour le recopier. Pour du code complet, utilise artifact={'source': texte_complet} ; pour un texte, artifact={'answer': texte}.`;

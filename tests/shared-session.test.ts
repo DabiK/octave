@@ -11,12 +11,14 @@ import { createModelAccess } from "../src/models.ts";
 
 const access = createModelAccess({ OPENCODE_GO_API_KEY: "test-only" });
 const selector = "opencode-go/deepseek-v4.1-flash";
-function response(model: Parameters<StreamFn>[0], code: string) {
-  const message: AssistantMessage = { role: "assistant", content: [{ type: "toolCall", id: "cell", name: "python_repl", arguments: { code } }],
-    api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: Date.now(),
+function response(model: Parameters<StreamFn>[0], code: string, stopReason: "toolUse" | "stop" = "toolUse") {
+  const content: AssistantMessage["content"] = stopReason === "toolUse"
+    ? [{ type: "toolCall", id: "cell", name: "python_repl", arguments: { code } }] : [{ type: "text", text: code }];
+  const message: AssistantMessage = { role: "assistant", content,
+    api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(),
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
   const stream = createAssistantMessageEventStream();
-  queueMicrotask(() => { stream.push({ type: "done", reason: "toolUse", message }); stream.end(); });
+  queueMicrotask(() => { stream.push({ type: "done", reason: stopReason, message }); stream.end(); });
   return stream;
 }
 const request = (messages: Message[]) => { const user = messages.findLast(m => m.role === "user"); return typeof user?.content === "string" ? user.content : (user?.content ?? []).map(block => block.type === "text" ? block.text : "").join(""); };
@@ -156,10 +158,74 @@ except RuntimeError:
 ${finish("{}")}`);
   }) }, selector);
   try {
-    assert.deepEqual(JSON.parse(await session.runTurn("main")).artifact,
+    const before = Date.now();
+    const { receivedAt, ...message } = JSON.parse(await session.runTurn("main")).artifact;
+    const arrived = Date.parse(receivedAt);
+    assert.ok(arrived >= before && arrived <= Date.now(), receivedAt);
+    assert.deepEqual(message,
       { seq: 1, from: "child:2", to: "child:1", text: "T1 : j’ai trouvé un fichier utile." });
     assert.deepEqual(JSON.parse(await session.runTurn("nouveau tour")).artifact, {});
   } finally { await session.close(); }
+});
+
+for (const ending of ["done", "blocked", "texte libre"]) test(`team : rappel espacé, dernier rappel (${ending}) puis silence après lecture`, { timeout: 20000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "harness-team-reminder-"));
+  const marker = JSON.stringify(join(directory, "sent"));
+  const payload = "INDICE_BENCH_7495";
+  const notices: { call: number; kind: unknown; pending: unknown }[] = [];
+  let receiverCalls = 0, parentCalls = 0;
+  let historyHadNotice = false;
+  const session = await AgentSession.start({ ...access, stream: guarded((model, context) => {
+    const objective = request(context.messages);
+    const serialized = JSON.stringify(context);
+    if (objective === "main") {
+      assert.equal(++parentCalls, 1, serialized);
+      return response(model, `import asyncio
+from pathlib import Path
+worker = await task.spawn('receiver', team_brief='Audit synthétique')
+async with asyncio.timeout(5):
+    while not any(m['progress'] for m in await team.roster()):
+        await asyncio.sleep(.01)
+await team.send(worker, ${JSON.stringify(payload)})
+Path(${marker}).touch()
+result = await task.wait(worker)
+assert result.status == 'done', result
+${finish("result.artifact")}`);
+    }
+    assert.ok(++receiverCalls <= 6, serialized);
+    assert.ok(!serialized.includes(payload), "Le corps est resté dans Python");
+    assert.equal(serialized.includes("[Boîte d’équipe]"), [2, 4, 5].includes(receiverCalls), `appel ${receiverCalls} : ${JSON.stringify(context.messages.at(-1))}`);
+    if ([2, 4, 5].includes(receiverCalls)) assert.match(serialized, /Reçu à \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
+    assert.equal(serialized.includes("Remise différée une fois"), receiverCalls === 5);
+    switch (receiverCalls) {
+      case 1: return response(model, `import asyncio
+from pathlib import Path
+await team.report('En cours')
+async with asyncio.timeout(5):
+    while not Path(${marker}).exists():
+        await asyncio.sleep(.01)`);
+      case 2:
+      case 3: return response(model, "checks = globals().get('checks', 0) + 1");
+      case 4: return ending === "texte libre" ? response(model, "J’ai terminé mes vérifications.", "stop")
+        : response(model, `await task.finish(dict(status='${ending}', artifact={'checks':checks,'read':False}, checks=[], remaining=[]))`);
+      case 5: return response(model, "inbox = await team.messages(unread=True)\nassert len(inbox) == 1\nassert await team.messages(unread=True) == []");
+      default: return response(model, finish("{'checks': checks, 'read': len(inbox) > 0}"));
+    }
+  }) }, selector, undefined, { teamReminderEvery: 2, maxModelCalls: 9, onTrace(event) {
+    if (event.type === "team_notice") notices.push({ call: receiverCalls + 1, kind: event.kind, pending: event.pending });
+  }, onWorkerClosing(agent) {
+    historyHadNotice = JSON.stringify(agent.state.messages).includes("[Boîte d’équipe]");
+    return Promise.resolve();
+  } });
+  try {
+    assert.deepEqual(JSON.parse(await session.runTurn("main")).artifact, { checks: 2, read: true });
+    assert.equal(historyHadNotice, false);
+    assert.deepEqual(notices, [
+      { call: 2, kind: "arrival", pending: 1 },
+      { call: 4, kind: "reminder", pending: 1 },
+      { call: 5, kind: "finish", pending: 1 },
+    ]);
+  } finally { await session.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("shared Python : syntaxe native, rollback, nested values, types et copies locales", async () => {

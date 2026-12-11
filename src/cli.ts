@@ -16,6 +16,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
   --models   Lister les catalogues OpenAI et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
+HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : OPENAI_API_KEY ; opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY.
 Clé requise du fournisseur sélectionné ; .env.local chargé si présent.
@@ -82,6 +83,7 @@ async function main(): Promise<void> {
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth,
+      teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },

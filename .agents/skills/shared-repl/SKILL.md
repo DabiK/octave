@@ -102,7 +102,9 @@ if lot:
 messages = await team.messages()
 ```
 
-Choisis le destinataire concerné et précise le lot et l’information utile. Les destinataires lisent les messages à leur prochaine étape de coordination. Après une lecture, utilise `await team.messages(after=dernier_seq)` pour reprendre à la suite. Les missions, progressions et messages de l’équipe vivent le temps du tour. La vue d’équipe montre ce que les agents publient pour se coordonner.
+Choisis le destinataire concerné et précise le lot et l’information utile. Le prochain appel modèle du destinataire peut afficher un avis avec le nombre de messages non lus et leurs heures d’arrivée en UTC. Lis `await team.messages(unread=True)` au moment utile. Chaque message retourné contient `receivedAt` et son numéro `seq`. Une lecture marque comme reçus les messages entrants effectivement retournés, même avec un filtre. `await team.messages()` donne aussi l’historique des échanges envoyés ou reçus. Utilise `after=dernier_seq` pour parcourir cet historique par pages.
+
+Par défaut, le rappel revient tous les cinq appels modèle du destinataire tant qu’il reste des messages à lire. Les nouvelles arrivées dans une boîte qui a déjà des messages non lus rejoignent le prochain rappel. À la fin du travail, Octave peut différer une fois la remise pour proposer une dernière lecture. Si tu as déjà le nécessaire, tu peux remettre une deuxième fois. Le réglage CLI `HARNESS_TEAM_REMINDER_EVERY` change l’intervalle, et `0` conserve la consultation manuelle. Les missions, progressions et messages de l’équipe vivent le temps du tour. La vue d’équipe montre ce que les agents publient pour se coordonner.
 
 ## Valeurs et limites
 

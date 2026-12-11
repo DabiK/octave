@@ -210,6 +210,8 @@ Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règle
 
 Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot.
 
+Quand un message arrive dans une boîte qui n’a aucun non-lu, un avis horodaté apparaît à l’appel modèle suivant. Tant qu’il reste des messages non lus, le rappel revient tous les cinq appels du destinataire. Les messages qui arrivent entre deux avis rejoignent le prochain rappel. Une dernière vérification intervient avant la remise si le budget le permet. `HARNESS_TEAM_REMINDER_EVERY` règle l’intervalle. La valeur `0` conserve la consultation manuelle.
+
 </details>
 
 Pour choisir le mode de délégation :

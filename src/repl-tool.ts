@@ -3,7 +3,7 @@ import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, TranscriptContext } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { thinkingPolicy } from "./models.ts";
@@ -11,6 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
+import type { TeamNotice } from "./team-mailbox.ts";
 import { DELEGATION_API, ENVIRONMENT_API, EXECUTION_INSTRUCTIONS, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS, SHARED_API } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
@@ -20,6 +21,24 @@ const parameters = obj({ code: str({ description: "Cellule Python à exécuter d
 
 /** Host-only observation; never added to tools, messages or the Python namespace. */
 export type ReplObserver = (event: { type: string; [key: string]: unknown }) => void;
+
+function withTeamNotice(context: TranscriptContext, notice: TeamNotice): TranscriptContext {
+  const { kind, pending, oldestAt, latestAt } = notice;
+  const label = kind === "finish" ? "Remise différée une fois. " : kind === "reminder" ? "Rappel. " : "";
+  const guidance = kind === "finish" ? "Consulte-les, puis soumets ta remise." : "Consulte-les au moment utile, au plus tard avant ta remise.";
+  const timing = pending === 1 ? `Reçu à ${oldestAt}.` : `Premier ${oldestAt}, dernier ${latestAt}.`;
+  const text = `[Boîte d’équipe] ${label}${pending} message(s) à consulter. ${timing} ${guidance} await team.messages(unread=True).`;
+  const block = { type: "text" as const, text };
+  const last = context.messages.at(-1);
+  if (last?.role === "toolResult") {
+    return { ...context, messages: [...context.messages.slice(0, -1), { ...last, content: [...last.content, block] }] };
+  }
+  if (last?.role === "user") {
+    const content = typeof last.content === "string" ? `${last.content}\n\n${text}` : [...last.content, block];
+    return { ...context, messages: [...context.messages.slice(0, -1), { ...last, content }] };
+  }
+  return { ...context, messages: [...context.messages, { role: "user", content: text, timestamp: Date.now() }] };
+}
 
 function payloadFields(payload: unknown): object {
   if (!payload || typeof payload !== "object") return { unsupportedPayload: true };
@@ -87,6 +106,10 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   resourcePrompt?: string;
   /** Exact current user turn, supplied by the host to fresh delegated agents. */
   sourceRequest?: string;
+  /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
+  teamNotice?: () => TeamNotice | undefined;
+  /** One final checkpoint for plain-text endings with an unread inbox. */
+  deferTeamFinish?: () => number;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
@@ -98,16 +121,19 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const observe = options.observe;
   const policy = thinkingPolicy(model);
   const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
-    const [currentModel, context, streamOptions] = args;
+    const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
     if (options.maxModelCalls !== undefined && budget.used >= options.maxModelCalls) throw new Error(MODEL_CALL_LIMIT_MESSAGE);
     ++budget.used;
     ++calls; // Trace identities span the conversation, independently of request limits.
+    const notice = purpose === "agent" ? options.teamNotice?.() : undefined;
+    const context = notice ? withTeamNotice(originalContext, notice) : originalContext;
     const currentPolicy = thinkingPolicy(currentModel);
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     if (!observe) return streamFn(currentModel, context, effectiveOptions);
     const callId = `${agent.sessionId}:${options.fork ? options.fork.callScope + ":" : ""}${calls}`;
+    if (notice) observe({ type: "team_notice", callId, ...notice });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
     return streamFn(currentModel, context, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
@@ -156,6 +182,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ...(options.completion ? { finishTurn: (turn, signal) => {
       const decision = options.completion!.finishTurn(turn, signal);
       if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
+      if (!decision && turn.message.stopReason === "stop" && !turn.toolResults.length && !signal?.aborted
+        && options.deferTeamFinish?.()) return { action: "continue" };
       return decision;
     } } : {}),
     streamFn: (...args) => callStream("agent", ...args),
