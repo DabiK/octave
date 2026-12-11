@@ -91,7 +91,7 @@ test("plafond partagé tâche+synthèse", { timeout: 10000 }, async t => {
     if (options?.sessionId?.endsWith(":compaction")) { summaries++; return response(model, [{ type: "text", text: "Continuer" }], "stop"); }
     return response(model, [{ type: "toolCall", id: `t${calls}`, name: "python_repl", arguments: { code: calls === 1 ? "print('x'*22000)" : "print('tail')" } }], "toolUse");
   };
-  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { replDisplayChars: 32768, compaction: { directory, objective: "x", thresholdTokens: 5000, keepRecentTokens: 100 }, maxModelCalls: 3 });
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", replDisplayChars: 32768, compaction: { directory, objective: "x", thresholdTokens: 5000, keepRecentTokens: 100 }, maxModelCalls: 3 });
   try { await assert.rejects(session.run("Run"), /appels modèle/); assert.equal(calls, 3); assert.ok(summaries > 0); }
   finally { await session.close(); }
 });

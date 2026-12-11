@@ -6,7 +6,8 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 
 - `npm run setup:python` une fois : crée `.venv/` (CPython 3.14.2 et `dill`, via `uv`).
 - `npm run check` avant chaque commit : typecheck, tests, puis lien scénarios-tests. Les tests lancent de vrais kernels Python mais n'appellent ni réseau ni modèle. Lancez une seule suite à la fois sur la machine : deux suites en parallèle font échouer les tests de délai. Un échec qui se reproduit sur une suite lancée seule est réel.
-- `features/*.feature` décrit les critères d'acceptation en Gherkin français. Chaque `Scénario:` a un test `node:test` qui porte exactement son titre ; `node scripts/check-features.ts` le vérifie.
+- `features/*.feature` décrit les critères d'acceptation en Gherkin français. Chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
+- `web/` est un paquet à part (prototype de la ville : Vite, React, shadcn/ui), hors du `tsc` racine et de `npm run check`. Depuis `web/` : `npm ci`, `npm run typecheck`, `npm run lint`, `npm run build`.
 - `npm run chat` (TUI) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
 
 ## Architecture
@@ -18,7 +19,7 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 ## Règles
 
 - Des primitives, pas des règles : n'imposez aucune politique (validation de plan, bornes de travail) dans le harnais. Exposez une capacité que l'agent ou le dépôt choisit d'utiliser.
-- Le journal ne garde jamais de secret, de sortie Python, de valeur d'espace partagé ni de pensée privée. Il garde des noms, des versions, des tailles, des compteurs et des extraits bornés par `excerpt`.
+- Le journal ne garde jamais de secret, de sortie Python, de valeur d'espace partagé ni de pensée privée. Il garde des noms, des versions, des tailles, des compteurs, et des extraits bornés et masqués (`excerpt`) des messages et du code des cellules.
 - Aucune lecture de l'authentification globale de Pi ou de Codex.
 - Toute correction ou fonctionnalité arrive avec un test hors réseau qui échouait avant elle.
 - Textes visibles, documentation et messages de commit en français ; identifiants de code en anglais.
