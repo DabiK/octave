@@ -1,4 +1,5 @@
 import { AgentRunError } from "./agent-run.ts";
+import type { ReplObserver } from "./repl-tool.ts";
 
 export type TeamMember = { id: string; name: string; status: string; brief: string | null };
 export type TeamMessage = { seq: number; from: string; to: string; text: string; receivedAt: string };
@@ -28,10 +29,12 @@ export class TeamMailbox {
   private finishDeferred = new Set<string>();
 
   private readonly remindEvery: number;
+  private readonly observe?: ReplObserver;
 
-  constructor(remindEvery = DEFAULT_TEAM_REMINDER_EVERY) {
+  constructor(remindEvery = DEFAULT_TEAM_REMINDER_EVERY, observe?: ReplObserver) {
     if (!Number.isSafeInteger(remindEvery) || remindEvery < 0) throw new AgentRunError("teamReminderEvery : entier positif ou nul requis.");
     this.remindEvery = remindEvery;
+    this.observe = observe;
   }
 
   clear(): void {
@@ -66,6 +69,10 @@ export class TeamMailbox {
     return batch.ids.size;
   }
 
+  private trace(event: Parameters<ReplObserver>[0]): void {
+    try { this.observe?.(event); } catch { /* L'observation ne change pas la remise des messages. */ }
+  }
+
   handle(actor: string, peers: TeamMember[], canReport: boolean, data: Record<string, unknown>) {
     switch (data.type) {
       case "team.roster":
@@ -88,6 +95,7 @@ export class TeamMailbox {
         const batch = this.unread.get(peer.id) ?? { ids: new Set<number>(), callsUntilReminder: null, finishing: false };
         batch.ids.add(message.seq);
         this.unread.set(peer.id, batch);
+        this.trace({ type: "team_message_sent", agentId: actor, seq: message.seq, from: actor, to: peer.id, message: text });
         return { seq: message.seq };
       }
       case "team.messages": {
@@ -105,6 +113,7 @@ export class TeamMailbox {
           for (const message of page) batch.ids.delete(message.seq);
           if (!batch.ids.size) this.unread.delete(actor);
         }
+        for (const { seq } of page) this.trace({ type: "team_message_delivered", agentId: actor, seq, to: actor });
         return page.map(message => ({ ...message }));
       }
       default: throw new AgentRunError("Opération team inconnue.");

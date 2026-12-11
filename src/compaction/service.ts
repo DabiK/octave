@@ -7,6 +7,7 @@ import { contextSize, messageGroups } from "./context.ts";
 import { MAX_SUMMARY_TOOL_CHARS, summaryMessage } from "./summary-input.ts";
 import { MAX_PYTHON_STATE_NOTICE_CHARS } from "../python-state.ts";
 import type { PythonNames } from "../python-state.ts";
+import type { ReplObserver } from "../repl-tool.ts";
 
 export interface CompactionOptions {
   directory: string;
@@ -47,9 +48,11 @@ export class CompactionService {
   private lastAttempt?: string;
 
   private readonly snapshotNames?: SnapshotNames;
+  private readonly onTrace?: ReplObserver;
 
-  constructor(options: CompactionOptions, secrets: readonly string[] = [], snapshotNames?: SnapshotNames) {
+  constructor(options: CompactionOptions, secrets: readonly string[] = [], snapshotNames?: SnapshotNames, onTrace?: ReplObserver) {
     this.snapshotNames = snapshotNames;
+    this.onTrace = onTrace;
     const window = options.contextWindow ?? 128_000;
     this.options = { ...options, contextWindow: window, thresholdTokens: options.thresholdTokens ?? window,
       reserveTokens: options.reserveTokens ?? 8192, keepRecentTokens: options.keepRecentTokens ?? 8000,
@@ -92,6 +95,10 @@ export class CompactionService {
       else this.archive.append(event.type, event);
     } catch { this.archiveFailed = true; this.publication = { status: "refused", reason: "archive_failed" }; }
   };
+  private report(event: Parameters<ReplObserver>[0]): void {
+    this.observe(event);
+    try { this.onTrace?.(event); } catch { /* L'observateur ne décide pas de la publication. */ }
+  }
   status() { return { ...this.publication, current: this.active?.ref ?? null, ceilingEstimatedTokens: this.ceiling }; }
 
   async handle(data: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -241,7 +248,7 @@ export class CompactionService {
         ]);
       } finally {
         clearTimeout(timer); signal?.removeEventListener("abort", abort);
-        this.observe({ type: "compaction_usage", durationMs: Date.now() - started, usage: response?.usage ?? null,
+        this.report({ type: "compaction_usage", durationMs: Date.now() - started, usage: response?.usage ?? null,
           stopReason: response?.stopReason ?? null, aborted: controller.signal.aborted,
           inputSize: contextSize(context.messages), serialization, outputBudgetTokens: this.options.summaryTokens });
       }
@@ -271,7 +278,7 @@ export class CompactionService {
       const allowed = /^(archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
       const reason = error instanceof Error && allowed.test(error.message) ? error.message : "compaction_failed";
       this.pending = false;
-      this.observe({ type: "compaction_refused", reason });
+      this.report({ type: "compaction_refused", reason });
       this.publication = { status: "refused", reason };
       signal?.throwIfAborted();
       return previous();

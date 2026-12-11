@@ -120,8 +120,9 @@ export class SharedSpaces {
     try {
       signal?.throwIfAborted();
       if (this.closed || (actor !== "main" && !this.access.has(actor))) return fail("permission", "Agent shared inactif ou session fermée.");
+      const cellId = typeof data.cellId === "string" && /^cell-[1-9][0-9]{0,15}$/.test(data.cellId) ? data.cellId : undefined;
       if (data.type === "shared.begin") return { ok: true, ...this.begin(actor, data.spaces) };
-      if (data.type === "shared.commit") return this.commit(actor, data.transaction, data.values);
+      if (data.type === "shared.commit") return this.commit(actor, data.transaction, data.values, cellId);
       if (data.type === "shared.lots.create") return this.createLots(actor, data.space, data.values);
       if (data.type === "shared.lots.list") {
         const { lots } = this.lotSpace(actor, data.space);
@@ -129,8 +130,8 @@ export class SharedSpaces {
       }
       if (data.type === "shared.lots.begin") return this.beginLots(actor, data.space, data.ids);
       if (data.type === "shared.lots.commit") {
-        if (Object.keys(data).some(key => !["type", "transaction", "values", "actions"].includes(key))) return fail("value", "Publication de lots : seuls transaction, values et actions sont acceptés.");
-        return this.commitLots(actor, data.transaction, data.values, data.actions);
+        if (Object.keys(data).some(key => !["type", "transaction", "values", "actions", "cellId"].includes(key))) return fail("value", "Publication de lots : seuls transaction, values, actions et cellId sont acceptés.");
+        return this.commitLots(actor, data.transaction, data.values, data.actions, cellId);
       }
       if (data.type === "shared.abort") {
         if (typeof data.transaction !== "string") return fail("value", "Identifiant de bloc requis.");
@@ -204,7 +205,7 @@ export class SharedSpaces {
     return { ok: true, transaction, lots: snapshot };
   }
 
-  private commitLots(actor: string, id: unknown, proposed: unknown, requested: unknown) {
+  private commitLots(actor: string, id: unknown, proposed: unknown, requested: unknown, cellId?: string) {
     if (typeof id !== "string") return fail("value", "Identifiant de bloc de lots requis.");
     const values = valueRecord(proposed), actions = valueRecord(requested);
     if (size([values, actions]) > SHARED_LIMITS.bytes) return fail("value", "Publication de lots trop volumineuse.");
@@ -247,8 +248,8 @@ export class SharedSpaces {
     this.lotBytes += delta;
     const result = { ok: true, lots: Array.from(changed, ([key, lot]) => lotMetadata(key, lot)) };
     this.remember(actor, id, digest, result);
-    this.traceCommit(actor, id, changed.size ? [tx.space] : [], {
-      lotVersions: Object.fromEntries(Array.from(changed, ([key, lot]) => [key, lot.version])),
+    if (changed.size && this.observe) this.traceCommit(actor, id, [tx.space], cellId, {
+      lotVersions: Object.fromEntries(Array.from(changed, ([key, lot]) => [key, lot.version])), bytes: { [tx.space]: size([...lots]) },
     });
     return result;
   }
@@ -274,7 +275,7 @@ export class SharedSpaces {
     return { transaction, values, versions: Object.fromEntries(versions) };
   }
 
-  private commit(actor: string, id: unknown, proposed: unknown): object {
+  private commit(actor: string, id: unknown, proposed: unknown, cellId?: string): object {
     if (typeof id !== "string") return fail("value", "Identifiant de bloc shared requis.");
     const values = valueCopy(proposed);
     if (values === null || typeof values !== "object" || Array.isArray(values)) return fail("value", "Espaces shared : dictionnaire requis.");
@@ -310,7 +311,8 @@ export class SharedSpaces {
     for (const name of changed) this.rows.set(name, future.get(name)!);
     const result = { ok: true, versions: Object.fromEntries([...tx.versions.keys()].map(name => [name, this.rows.get(name)?.version ?? 0])) };
     this.remember(actor, id, digest, result);
-    this.traceCommit(actor, id, changed, { versions: result.versions });
+    if (changed.length && this.observe) this.traceCommit(actor, id, changed, cellId, { versions: result.versions,
+      bytes: Object.fromEntries(changed.map(name => [name, Object.hasOwn(values, name) ? size(values[name]) : 0])) });
     return result;
   }
 
@@ -327,10 +329,9 @@ export class SharedSpaces {
     while (this.receipts.size > SHARED_LIMITS.receipts) this.receipts.delete(this.receipts.keys().next().value!);
   }
 
-  private traceCommit(actor: string, id: string, spaces: string[], metadata: object) {
-    if (spaces.length) {
-      try { this.observe?.({ type: "shared_commit", agentId: actor, transaction: id, sequence: ++this.sequence, spaces, ...metadata }); }
-      catch { /* Passive tracing cannot undo or misreport an accepted commit. */ }
-    }
+  private traceCommit(actor: string, id: string, spaces: string[], cellId: string | undefined, metadata: object) {
+    try { this.observe?.({ type: "shared_commit", agentId: actor, transaction: id, sequence: ++this.sequence, spaces,
+      ...(cellId ? { cellId } : {}), ...metadata }); }
+    catch { /* Passive tracing cannot undo or misreport an accepted commit. */ }
   }
 }

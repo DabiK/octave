@@ -3,6 +3,7 @@ import json
 import math
 import reprlib
 from rlm import host_request
+from rlm.repl import current_cell_id
 
 _identity = 'main'
 _permissions = {'*': 'write'}
@@ -24,6 +25,8 @@ class SharedValueError(ValueError):
 
 
 async def _request(operation, **payload):
+    if operation in ('commit', 'lots.commit'):
+        payload['cellId'] = current_cell_id()
     reply = await host_request('shared.' + operation, payload)
     if not reply.get('ok'):
         error = reply.get('error', {})
