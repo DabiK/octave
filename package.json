@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "node --test tests/*.test.ts",
+    "check": "tsc --noEmit && node --test tests/*.test.ts && node scripts/check-features.ts",
     "bench:suite": "node --env-file-if-exists=.env.local tools/bench/evaluate-cli.ts run",
     "bench:score": "node tools/bench/evaluate-cli.ts score",
     "bench:import": "node tools/bench/longbench-import.ts"
