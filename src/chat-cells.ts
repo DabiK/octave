@@ -1,3 +1,4 @@
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ReplObserver } from "./repl-tool.ts";
 
 export const CELL_HISTORY_LIMIT = 128;
@@ -7,6 +8,14 @@ export const terminalText = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\
 export const excerpt = (text: string, limit: number) => text.length > limit
   ? `${text.slice(0, limit)}\n[… ${text.length - limit} unités UTF-16 omises dans cette copie TUI]` : text;
 
+export function fitCellLabel(text: string, width: number): string {
+  if (width < 1) return "";
+  if (visibleWidth(text) <= width) return text;
+  const prefix = truncateToWidth(text, width - 1, "");
+  const end = text[prefix.length] === " " ? prefix.length : Math.max(0, prefix.lastIndexOf(" "));
+  return prefix.slice(0, end).trimEnd() + "…";
+}
+
 export interface ObservedCell {
   number: number;
   key: string;
@@ -15,6 +24,7 @@ export interface ObservedCell {
   cellId: string;
   turn: number;
   phase: string;
+  label: string;
   started: number;
   durationMs?: number;
   status: "running" | "ok" | "error" | "interrupted";
@@ -63,10 +73,14 @@ export class ChatCells {
     if (typeof event.cellId !== "string") return;
     const runtime = `${this.generation}/${id}`, key = `${runtime}/${event.cellId}`;
     if (event.type === "cell_start") {
+      const code = String(event.code ?? "");
+      const comment = code.match(/^[ \t]*#[ \t]*(\S[^\r\n]*)/m)?.[1];
+      const instruction = code.split(/\r?\n/).find(line => line.trim() && !line.trimStart().startsWith("#"));
+      const label = fitCellLabel(terminalText(comment ?? instruction ?? "").replace(/\s+/g, " ").trim(), 48);
       this.rows.set(key, { number: ++this.sequence, key, runtime,
         agent: id === "main" ? "Principal" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
-        turn: this.turn, phase: String(event.code).startsWith("# Inspection locale TUI /vars") ? "inspection locale TUI /vars" : String(event.phase ?? "observée"), started: Date.now(), status: "running", closed: false,
-        code: excerpt(String(event.code ?? ""), CELL_CODE_LIMIT), codeTruncated: String(event.code ?? "").length > CELL_CODE_LIMIT, channels: "", outputs: {}, captureTruncated: false });
+        turn: this.turn, phase: code.startsWith("# Inspection locale TUI /vars") ? "inspection locale TUI /vars" : String(event.phase ?? "observée"), label, started: Date.now(), status: "running", closed: false,
+        code: excerpt(code, CELL_CODE_LIMIT), codeTruncated: code.length > CELL_CODE_LIMIT, channels: "", outputs: {}, captureTruncated: false });
       if (this.rows.size > CELL_HISTORY_LIMIT) { this.rows.delete(this.rows.keys().next().value!); ++this.omitted; }
     }
     const row = this.rows.get(key);
@@ -98,7 +112,7 @@ export class ChatCells {
   };
 
   summary(row: ObservedCell): string {
-    return `#${row.number} · ${row.agent} · ${row.cellId} · tour ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "en cours" : `${row.durationMs} ms`}${row.closed ? " · copie, runtime fermé" : ""}`;
+    return `#${row.number} · ${row.agent} · ${row.cellId} · tour ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "en cours" : `${row.durationMs} ms`}${row.closed ? " · copie, runtime fermé" : ""}${row.label ? ` · ${row.label}` : ""}`;
   }
   index(): string {
     return [`Cellules observées · ${this.rows.size}/${CELL_HISTORY_LIMIT} retenues${this.omitted ? ` · ${this.omitted} anciennes expirées` : ""}`,

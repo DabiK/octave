@@ -1,6 +1,6 @@
 import { CURSOR_MARKER, Text, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Component, Editor, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { terminalText } from "./chat-cells.ts";
+import { fitCellLabel, terminalText } from "./chat-cells.ts";
 import type { ChatCells, ObservedCell } from "./chat-cells.ts";
 import type { PythonVariables, PythonValue, PythonValueRequest } from "./chat-python.ts";
 
@@ -11,6 +11,10 @@ const fit = (s: string, width: number) => truncateToWidth(s, Math.max(0, width),
 const lines = (s: string, width: number) => new Text(terminalText(s), 0, 0).render(Math.max(1, width));
 const spinner = () => [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"][Math.floor(Date.now() / 120) % 10]!;
 const channelNames = ["Code", "stdout", "Résultat", "Erreur", "Retour outil"];
+const cellHeading = (heading: string, cell: ObservedCell, width: number): string => {
+  const label = fitCellLabel(cell.label, width - visibleWidth(heading) - 3);
+  return label ? `${heading} · ${label}` : heading;
+};
 
 export interface ChatEntry { component?: Component; cell?: number }
 export interface WorkspaceAgent {
@@ -26,7 +30,8 @@ export interface WorkspaceAgent {
   variables?: { at: number; data: PythonVariables }; variableNote?: string; variableFilter: string;
   variableDetail?: { at: number; data: PythonValue }; selectedVariable?: string; selectedChild?: number;
 }
-interface Options { agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; busy: () => boolean; running: () => boolean; cells: ChatCells; inspect: (key: string, request: PythonValueRequest) => void }
+interface Options { agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; busy: () => boolean;
+  turn: () => { startedAt: number; lastSignal: number } | undefined; cells: ChatCells; inspect: (key: string, request: PythonValueRequest) => void }
 interface DisplayRow { text: string; action?: () => void; zone?: "conversation" | "inspecteur"; anchor?: string }
 interface Hit { x: number; y: number; width: number; action: () => void }
 
@@ -202,13 +207,15 @@ export class ChatLayout implements Component {
   }
   private transcript(width: number): DisplayRow[] {
     const rows: DisplayRow[] = [];
+    const inspectingCells = this.current.panel?.kind === "cells";
     for (const [index, entry] of this.current.entries.entries()) {
       const first = rows.length;
       if (entry.cell !== undefined) {
         const c = this.options.cells.get(entry.cell);
         if (!c) { rows.push({ text: muted(`#${entry.cell} · copie expirée`), anchor: `${index}/0` }); continue; }
-        const open = this.expanded.has(c.number) && this.current.panel?.kind !== "cells";
-        rows.push({ text: muted(`${open ? "▾" : "▸"} Python #${c.number} · ${c.status}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`), action: () => this.toggle(c.number) });
+        const open = this.expanded.has(c.number) && !inspectingCells;
+        const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${c.status}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
+        rows.push({ text: muted(inspectingCells ? heading : cellHeading(heading, c, width)), action: () => this.toggle(c.number) });
         if (open) rows.push(...lines(c.code, width).map(text => ({ text })));
         rows.push({ text: "" });
       } else if (entry.component) rows.push(...entry.component.render(width).map(text => ({ text })));
@@ -223,7 +230,11 @@ export class ChatLayout implements Component {
       const own = this.ownCells(), c = this.cell(), index = own.findIndex(x => x.number === a.selectedCell);
       rows.push({ text: bold(`CELLULES${c ? " #" + c.number : ""} · copie${c?.captureTruncated || c?.codeTruncated ? " tronquée" : ""}`), action: c ? () => this.toggle(c.number) : undefined });
       const count = height < 9 ? 0 : Math.max(1, Math.min(4, Math.floor(height / 4))), top = Math.max(0, index - count + 1);
-      for (const cell of own.slice(top, top + count)) rows.push({ text: (c === cell ? selected : muted)(`${c === cell ? "›" : " "} ${this.expanded.has(cell.number) ? "▾" : "▸"} #${cell.number} · ${cell.status}`), action: () => { a.selectedCell = cell.number; a.inspectorScroll = 0; this.toggle(cell.number); } });
+      for (const cell of own.slice(top, top + count)) {
+        const open = this.expanded.has(cell.number), heading = `${c === cell ? "›" : " "} ${open ? "▾" : "▸"} #${cell.number} · ${cell.status}`;
+        rows.push({ text: (c === cell ? selected : muted)(c === cell && open && a.channel === 0 ? heading : cellHeading(heading, cell, width)),
+          action: () => { a.selectedCell = cell.number; a.inspectorScroll = 0; this.toggle(cell.number); } });
+      }
       if (height >= 12) rows.push({ text: muted(`${own.length} retenues · ${this.options.cells.omitted} expirées`) });
       if (c) {
         rows.push({ text: muted(truncateToWidth(height < 9 ? `[${channelNames[a.channel]}] · ←→ canal` : channelNames.map((name, i) => i === a.channel ? `[${name}]` : name).join("  "), width)) });
@@ -278,8 +289,16 @@ export class ChatLayout implements Component {
     const maxEditor = Math.max(1, height - 8), cursor = this.editorLines.findIndex(s => s.includes(CURSOR_MARKER));
     const editorOffset = this.editorLines.length > maxEditor ? Math.max(0, Math.min(cursor - 1, this.editorLines.length - maxEditor)) : 0;
     const editorRows = this.editorLines.slice(editorOffset, editorOffset + maxEditor);
-    const bodyHeight = Math.max(0, height - editorRows.length - 5);
-    const output: string[] = [fit(bold(`HARNESS · ${a.model || "initialisation"}`), w), fit(`${a.active ? spinner() + " " : ""}${a.status}${a.effort ? ` · effort ${a.effort}` : ""}${a.active ? ` · ${Math.floor((Date.now() - a.since) / 1000)} s` : ""}${a.archived ? " · ancienne session" : ""}`, w)];
+    const turn = this.options.turn(), now = Date.now();
+    const since = a.id === "main" && !a.archived && turn ? turn.startedAt : a.active ? a.since : undefined;
+    const status = `${a.active ? spinner() + " " : ""}${a.status}${a.effort ? ` · effort ${a.effort}` : ""}${since === undefined ? "" : ` · ${Math.floor((now - since) / 1000)} s`}${a.archived ? " · ancienne session" : ""}`;
+    const silence = turn ? Math.floor((now - turn.lastSignal) / 1000) : 0;
+    const signal = silence >= 10 ? `dernier signal il y a ${silence} s` : "";
+    const header = signal ? `${status} · ${signal}` : status;
+    const output = [fit(bold(`OCTAVE · ${a.model || "initialisation"}`), w)];
+    if (visibleWidth(header) > w && signal) output.push(fit(status, w), fit(signal, w));
+    else output.push(fit(header, w));
+    const bodyHeight = Math.max(0, height - editorRows.length - output.length - 3);
     const agents = this.options.agents(), treeRows: DisplayRow[] = [{ text: bold("AGENTS") }, { text: "" }];
     for (const view of agents) {
       treeRows.push({ text: (view === a ? selected : (s: string) => s)(`${view === a ? "›" : " "} ${view.id === "main" ? "" : "└─ "}${terminalText(view.name)}${view.archived ? " · archive" : ""}`), action: () => this.select(view.key) });
@@ -345,7 +364,7 @@ export class ChatLayout implements Component {
         return { row: { text: bold(label), action: run }, width };
       }).filter(part => part.width > 0));
     } else {
-      const interrupt = this.options.running() ? "Ctrl+C arrêter le tour" : "Ctrl+C ×2 quitter";
+      const interrupt = turn ? "Ctrl+C arrêter le tour" : "Ctrl+C ×2 quitter";
       append([{ row: { text: muted(a.inputLabel ? `Entrée valider · Échap annuler · ${interrupt}` : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
         : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · ${interrupt}`) }, width: right }]);
     }

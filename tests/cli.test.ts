@@ -58,7 +58,7 @@ test("chat CLI offline : SIGINT/SIGTERM ferment Python au repos et pendant un ap
         });
         child.stdout.on("data", chunk => {
           stdout += chunk.toString();
-          if (!active && stdout.includes("HARNESS")) resolve();
+          if (!active && stdout.includes("OCTAVE")) resolve();
         });
       });
       const watchdog = setTimeout(() => child.kill("SIGKILL"), 5000);

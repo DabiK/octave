@@ -1,12 +1,28 @@
 """Task handoff and foreground completion waits on the existing host bridge."""
 import json
+import re
 import reprlib
-from uuid import uuid4
+import unicodedata
 from types import SimpleNamespace
 from pathlib import Path
 from rlm import host_request, rlm, RLMSpawnHandle
 from rlm.repl import current_cell_id
 import harness_fork
+
+
+_NAME_STOP_WORDS = set('a au aux avec ce ces d dans de des du en et la le les l ou pour sur un une the and of to in for objectif'.split())
+
+
+def _worker_name(objective):
+    normalized = unicodedata.normalize('NFKD', objective).casefold().replace('œ', 'oe').replace('æ', 'ae')
+    ascii_words = ''.join(char for char in normalized if not unicodedata.combining(char))
+    words = [word for word in re.findall('[a-z0-9]+', ascii_words) if word not in _NAME_STOP_WORDS]
+    parts = []
+    for word in words[:4]:
+        if parts and len('-'.join([*parts, word])) > 24:
+            break
+        parts.append(word[:24])
+    return '-'.join(parts) or 'tache'
 
 
 def _selector(target):
@@ -73,10 +89,8 @@ class Task(TaskLifecycle):
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
-        if name is None:
-            name = 'worker-' + uuid4().hex[:12]
-        if access is not None or team_brief is not None:
-            kwargs = {'name': name}
+        if name is None or access is not None or team_brief is not None:
+            kwargs = {'name': name} if name is not None else {}
             if access is not None:
                 kwargs['access'] = access
             if team_brief is not None:
@@ -85,7 +99,10 @@ class Task(TaskLifecycle):
                 kwargs['model'] = model
             if thinking is not None:
                 kwargs['thinking'] = thinking
-            payload = await host_request('rlm.run', {'prompt': prompt, 'kwargs': kwargs})
+            data = {'prompt': prompt, 'kwargs': kwargs}
+            if name is None:
+                data['defaultName'] = _worker_name(objective)
+            payload = await host_request('rlm.run', data)
             return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
         return await rlm.spawn(prompt, name=name, model=model, thinking=thinking)
 
@@ -115,10 +132,12 @@ class Task(TaskLifecycle):
             raise ValueError('objective: non-empty text required')
         if at is not None and not isinstance(at, str):
             at = at.name
-        if name is None:
-            name = 'fork-' + uuid4().hex[:12]
         snapshot = harness_fork.snapshot() if at is None else None
-        args = {'objective': objective, 'at': at, 'name': name, 'snapshot': snapshot, 'access': access if access is not None else {}}
+        args = {'objective': objective, 'at': at, 'snapshot': snapshot, 'access': access if access is not None else {}}
+        if name is None:
+            args['defaultName'] = _worker_name(objective)
+        else:
+            args['name'] = name
         if team_brief is not None:
             args['team_brief'] = team_brief
         try:

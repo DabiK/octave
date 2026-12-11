@@ -161,7 +161,7 @@ test("TUI /model : filtre, flèche bas, sélection et retour au chat", { timeout
   terminal.input!("/model"); terminal.input!("\r"); await delay(30);
   terminal.input!("gpt-6.2"); terminal.input!("\x1b[B"); terminal.input!("\r"); await delay(30);
   assert.equal(session.agent.state.model.id, "gpt-6.2-astra");
-  assert.match(ui.screenLines().join("\n"), /HARNESS · openai\/gpt-6.2-astra/);
+  assert.match(ui.screenLines().join("\n"), /OCTAVE · openai\/gpt-6.2-astra/);
   terminal.input!("/model"); terminal.input!("\r"); await delay(30);
   terminal.input!("\x1b"); terminal.input!("/effort low"); terminal.input!("\r"); await delay(30);
   assert.equal(session.thinking.requestedThinkingLevel, "low");
@@ -205,7 +205,7 @@ test("éditeur Pi : multiligne, historique, verrou d'envoi occupé et resize, sa
   terminal.columns = 34; terminal.resize!();
   await delay(30);
   const rendered = stripTerminalSequences(terminal.output);
-  assert.match(rendered, /HARNESS/);
+  assert.match(rendered, /OCTAVE/);
   assert.match(rendered, /Markdown/);
   ui.close();
   assert.equal(terminal.stopped, true);
