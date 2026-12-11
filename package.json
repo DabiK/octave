@@ -11,6 +11,7 @@
     "check:runtime-source": "node scripts/verify-runtime-source.ts",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
+    "city": "node scripts/city-data.ts",
     "bench": "node --env-file-if-exists=.env.local tools/bench/cli.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",

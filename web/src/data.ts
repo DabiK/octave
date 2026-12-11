@@ -4,20 +4,33 @@ import raw from "./city-data.json"
 export type Cell = { a: string; id: string; s: number; e: number; status: string; label: string; code: string; len: number; vars: [string, "v" | "f"][]; out: number; err: boolean; last: number }
 export type Call = { a: string; s: number; e: number; id: string; stop: string }
 export type Role = "hall" | "search" | "dev" | "review" | "house"
-export type Agent = {
+export type Usage = {
+  input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number
+  cost?: { total: number; totalFromProvider: boolean }
+}
+type AgentRecord = {
   id: string; name: string; parent: string | null; objective: string; start: number; end: number | null
   status: string; result: string; files: string[]; model?: string; objLen?: number
+  kind?: "spawn" | "fork"; base?: string; access?: Record<string, Right>; usage?: Usage
+}
+export type Agent = AgentRecord & {
   cells: Cell[]; calls: Call[]; kids: string[]; depth: number; role: Role
 }
 export type Kind = "future" | "exec" | "think" | "wait" | "done" | "bad"
 export type AgentState = { k: Kind; label: string; since: number; awaited?: Agent[]; cell?: Cell }
 
-type Raw = { session: string; date: string; model: string; end: number; cancelAt: number; agents: Omit<Agent, "cells" | "calls" | "kids" | "depth" | "role">[]; cells: Cell[]; calls: Call[]; convo: { t: number; who: string; text: string; len?: number }[] }
+type Raw = {
+  session: string; date: string; model: string; end: number; cancelAt: number | null
+  agents: (AgentRecord & { depth?: number; calls?: number })[]; cells: Cell[]; calls: Call[]
+  convo: { t: number; who: string; text: string; len?: number }[]
+  checkpoints?: { t: number; agent: string; name: string }[]
+  shared?: { t: number; agent: string; spaces: string[]; versions: Record<string, number> }[]
+}
 const D = raw as unknown as Raw
 
 export const SESSION = { id: D.session, date: D.date, model: D.model }
 export const END = D.end
-export const CANCEL = D.cancelAt
+export const CANCEL = D.cancelAt ?? Infinity
 export const USER_MSG = D.convo[0]
 
 /* Rôle lu dans le nom : c'est une déduction, marquée comme telle dans la fiche. */
@@ -103,7 +116,7 @@ export const tok = (n: number) => (n < 1000 ? "< 1 k" : n < 10000 ? (n / 1000).t
 export const pct = (n: number) => { const p = (n / WINDOW) * 100; return (p < 0.1 ? "< 0,1" : p.toFixed(p < 10 ? 1 : 0).replace(".", ",")) + " %" }
 /* Pendant la session : seuls les agents encore en vie comptent. Une fois la session finie : le pic, annoncé comme tel. */
 export function healthAt(t: number) {
-  const over = t >= Math.min(CANCEL ?? END, END)
+  const over = t >= Math.min(CANCEL, END)
   const pool = AGENTS.filter((a) => a.start <= t && (over || !(a.end != null && a.end <= t) || a.id === "main"))
   const heavy = pool.reduce<Agent | null>((m, a) => (!m || ctxAt(a, t) > ctxAt(m, t) ? a : m), null)
   const names = pool.reduce((n, a) => n + gardenAt(a, t).length, 0)
@@ -258,7 +271,7 @@ export const FEED: FeedItem[] = (() => {
   for (const w of WAVES.filter((w) => w.parent === "main")) items.push({ kind: "delegate", id: w.id, t: w.start, agents: w.agents })
   for (const a of AGENTS) if (a.parent === "main" && a.status === "done" && a.end != null) items.push({ kind: "handin", id: "h-" + a.id, t: a.end, agent: a })
   for (const c of byId.main.cells) if (c.err && c.e < CANCEL) items.push({ kind: "error", id: "e-" + c.id, t: c.e, cell: c })
-  items.push({ kind: "cancel", id: "cancel", t: CANCEL, pending: AGENTS.filter((a) => a.parent && a.status === "cancelled") })
+  if (D.cancelAt !== null) items.push({ kind: "cancel", id: "cancel", t: D.cancelAt, pending: AGENTS.filter((a) => a.parent && a.status === "cancelled") })
   for (const n of SAMPLE.notes) items.push({ kind: "sample", id: "n-" + n.t, t: n.t, from: byId.main, text: n.text })
   for (const m of SAMPLE.msgs.filter((m) => m.to === "main")) items.push({ kind: "sample", id: "s-" + m.t, t: m.t, from: byId[m.from], text: m.text })
   /* Actions courantes du principal, regroupées entre deux événements. */
@@ -279,7 +292,7 @@ export const MARKS = [
   ...AGENTS.filter((a) => a.parent).map((a) => ({ t: a.start, k: "start" as const })),
   ...AGENTS.filter((a) => a.parent && a.end != null && a.status === "done").map((a) => ({ t: a.end as number, k: "done" as const })),
   ...byId.main.cells.filter((c) => c.err && c.e < CANCEL).map((c) => ({ t: c.e, k: "alert" as const })),
-  { t: CANCEL, k: "alert" as const },
+  ...(D.cancelAt === null ? [] : [{ t: D.cancelAt, k: "alert" as const }]),
 ]
 export const JUMPS = [...new Set(MARKS.map((m) => m.t))].sort((a, b) => a - b)
 
