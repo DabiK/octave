@@ -61,7 +61,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
   };
   // Keep room for the system instructions and the worst-case Python notice;
   // 22K visible tool text still triggers compaction (production previews 4K).
-  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { subagents, replDisplayChars: 32768, compaction: {
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { subagents, resourceDiscovery: "none", replDisplayChars: 32768, compaction: {
     directory, objective: "Continuer après compaction", thresholdTokens: 6500, keepRecentTokens: 150, summaryTokens: 1000, maxSummaryChars: 1000,
   }, maxModelCalls: 11, onTrace(event) {
     if (event.type === "model_input") purposes.push(event.purpose);
