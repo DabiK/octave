@@ -1,4 +1,5 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
+import type { UserMessage } from "@earendil-works/pi-ai";
 import type { TaskCompletion } from "./task-result.ts";
 
 export class AgentRunError extends Error {}
@@ -8,8 +9,9 @@ const OPENCODE_GO_KEY_EXPIRED_MESSAGE = "Clé API OpenCode Go expirée. Créez u
 
 export const MODEL_CALL_LIMIT_MESSAGE = "Limite d’appels modèle par agent atteinte.";
 
-export async function runPrompt(agent: Agent, prompt: string, completion?: TaskCompletion): Promise<string> {
-  await agent.prompt(prompt);
+export async function runPrompt(agent: Agent, prompt: string | UserMessage, completion?: TaskCompletion): Promise<string> {
+  if (typeof prompt === "string") await agent.prompt(prompt);
+  else await agent.prompt(prompt);
   const last = agent.state.messages.findLast(message => message.role === "assistant");
   if (last?.role !== "assistant") throw new AgentRunError("La boucle s'est terminée sans réponse finale.");
   if (last.stopReason === "aborted") throw new AgentRunError("Exécution interrompue.");

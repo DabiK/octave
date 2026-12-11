@@ -73,6 +73,7 @@ export class PythonRuntime {
   private pendingCompletion?: Promise<void>;
   private hostRequests = 0;
   private sequence = 0;
+  private internalSequence = 0;
   private closing?: Promise<void>;
   private failure?: Error;
   private cleanupFailure?: Error;
@@ -273,12 +274,12 @@ export class PythonRuntime {
     }, INTERRUPT_GRACE_MS);
   }
 
-  async execute(code: string, signal?: AbortSignal, { internal = false } = {}): Promise<CellResult> {
+  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true } = {}): Promise<CellResult> {
     if (this.closing) throw new Error("Python est en cours de fermeture.");
     if (this.failure) throw this.failure;
     if (this.pending) throw new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement.");
     signal?.throwIfAborted();
-    const id = `cell-${++this.sequence}`;
+    const id = internal && !numbered ? `internal-${++this.internalSequence}` : `cell-${++this.sequence}`;
     this.cellSignal = signal;
     const abort = () => {
       // L'interruption et sa récupération sont entièrement celles du runtime upstream.

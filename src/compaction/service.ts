@@ -147,6 +147,15 @@ export class CompactionService {
     return projection;
   }
 
+  /** Projection courante, sans lecture d'archive ni nouvelle synthèse. */
+  resumeMessages(messages: AgentMessage[]): AgentMessage[] {
+    const refs = new Map(messages.flatMap(message => {
+      const ref = this.references.get(message);
+      return ref ? [[message, ref] as const] : [];
+    }));
+    return this.view(messages, refs);
+  }
+
   private async afterPublication(candidate: Active, messages: AgentMessage[], refs: Map<AgentMessage, SourceRef>, signal?: AbortSignal): Promise<AgentMessage[]> {
     if (!this.snapshotNames) return this.view(messages, refs);
     // The fallback is already installed. An abort cannot roll back a publication

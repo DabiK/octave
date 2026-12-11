@@ -4,6 +4,24 @@
 le modèle et l’effort peuvent être réglés au repos avec les commandes ci-dessous.
 Le mode one-shot et l’entrée pipée restent disponibles.
 
+Après fermeture, `npm run chat -- --resume` reprend la sauvegarde valide la plus
+récente pour ce dossier. Si une sauvegarde plus récente est écartée, le fil indique
+son identifiant court et la raison. Ajoutez un identifiant de session ou un préfixe
+unique après `--resume` pour choisir une autre sauvegarde. Le fil s’ouvre sur le
+nombre de tours repris, le bilan de la restauration Python et des extraits du
+dernier message et de la dernière réponse. Le bilan cite jusqu’à 64 noms non
+restaurés et indique combien sont omis. Les noms commençant par `_` ne sont jamais
+sauvegardés.
+
+Si la copie Python échoue, la reprise conserve le transcript et l’historique des
+cellules et signale que les variables Python n’ont pas été restaurées. Le chat
+affiche une note au premier échec de chaque série de sauvegardes. La reprise
+rétablit le modèle, l’effort, `--subagents` et `--max-depth`, avec priorité à
+`PI_MODEL` pour le modèle. Un drapeau de délégation contradictoire est refusé avec
+la valeur sauvegardée. `/model` et `/effort` mettent à jour le point de reprise
+disponible, même après le dernier tour. `/new` ouvre une autre conversation et
+l’ancienne sauvegarde reste disponible.
+
 ## Rejoindre un moteur détaché
 
 Lancez `npm run serve` dans un terminal, puis `node src/cli.ts --attach` dans un
@@ -30,6 +48,8 @@ pas récupérés.
 Utilisez `npm run chat` pour ces commandes ou relancez le moteur pour changer sa
 configuration. Les sections sur les variables, la connexion au fournisseur et
 les réglages de la session décrivent le chat local.
+Si le moteur a été lancé avec `--resume`, la TUI attachée affiche le même bilan
+de reprise que le chat.
 
 ## Disposition
 

@@ -11,6 +11,7 @@ import type { ReplObserver } from "./repl-tool.ts";
 import { redactor } from "../tools/bench/process.ts";
 import { addSecretVariants, environmentSecrets, maskSecrets } from "./secrets.ts";
 import { MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
+import { withoutResumeNotice } from "./resume-notice.ts";
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
@@ -24,6 +25,7 @@ interface PythonActivity {
 export interface SessionIdentity {
   schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null;
   cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy;
+  resumedFrom?: string;
 }
 export interface SessionEvent {
   schemaVersion: 1; sessionId: string; seq: number; at: string; turnId: string | null;
@@ -104,7 +106,7 @@ export class SessionLog {
   private finalStatus?: FinalStatus;
   private readonly onFailure?: () => void;
 
-  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; secrets?: Iterable<string>; onFailure?: () => void }) {
+  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; secrets?: Iterable<string>; resumedFrom?: string; onFailure?: () => void }) {
     const cwd = resolve(options.cwd ?? process.cwd());
     const environment = options.environment ?? process.env;
     this.addSecrets([...environmentSecrets(environment), ...(options.secrets ?? [])]);
@@ -116,10 +118,11 @@ export class SessionLog {
     mkdirSync(this.directory, { mode: 0o700 });
     this.path = join(this.directory, "events.jsonl");
     this.identity = { schemaVersion: 1, sessionId, pid: process.pid, processStarted: processStarted(process.pid), cwd: this.clean(cwd),
-      startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents) };
+      startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents),
+      ...(options.resumedFrom === undefined ? {} : { resumedFrom: options.resumedFrom }) };
     writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     this.fd = openSync(this.path, "wx", 0o600);
-    this.record("session_started", { ...this.identity, excerptChars: SESSION_EXCERPT_CHARS });
+    if (!this.identity.resumedFrom) this.recordStarted();
     this.pulse();
     this.heartbeat = setInterval(() => this.pulse(), 2000);
     this.heartbeat.unref();
@@ -164,8 +167,10 @@ export class SessionLog {
     // Old detached output is left unassigned after eviction, never attributed to a newer turn.
     if (this.origins.size > 4096) this.origins.delete(this.origins.keys().next().value!);
   }
+  private recordStarted(): void { this.record("session_started", { ...this.identity, excerptChars: SESSION_EXCERPT_CHARS }); }
   private record(type: string, data: Record<string, unknown> = {}, agentId?: string, turnId = agentId ? this.origins.get(`agent:${agentId}`) ?? this.turnId : this.turnId): void {
     if (this.closed || this.failed) return;
+    if (!this.sequence && this.identity.resumedFrom && type !== "session_started" && type !== "session_resumed") this.recordStarted();
     let line: string;
     try {
       const event: SessionEvent = { schemaVersion: 1, sessionId: this.identity.sessionId, seq: this.sequence + 1, at: new Date().toISOString(),
@@ -238,7 +243,7 @@ export class SessionLog {
             this.record("turn_started", {}, agentId);
             this.pulse();
           }
-          this.record("user_message", { excerpt: this.excerpt(publicText(event.message.content)) }, agentId);
+          this.record("user_message", { excerpt: this.excerpt(publicText(withoutResumeNotice(event.message.content))) }, agentId);
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
           const text = publicText(event.message.content);
@@ -275,6 +280,18 @@ export class SessionLog {
         : typeof event.callId === "string" ? this.origins.get(`call:${event.callId}`) ?? null
         : this.origins.get(`agent:${agentId}`) ?? null;
       switch (event.type) {
+        case "session_resumed": {
+          const first = !this.sequence;
+          this.record("session_resumed", { from: event.from, messages: event.messages, turns: event.turns,
+            restored: event.restored, failed: names(event.failed).map(name => this.mask(name)), python: event.python, ms: event.ms,
+            lastUser: this.excerpt(String(event.lastUser ?? "")), lastAssistant: this.excerpt(String(event.lastAssistant ?? "")) });
+          if (first) this.recordStarted();
+          break;
+        }
+        case "resume_saved": this.record("resume_saved", { messages: event.messages, saved: event.saved,
+          skipped: names(event.skipped).map(name => this.mask(name)), python: event.python, bytes: event.bytes, ms: event.ms }, agentId); break;
+        case "resume_save_failed": this.record("resume_save_failed", { reason: this.excerpt(String(event.reason)),
+          ...(event.transcriptSaved ? { transcriptSaved: true } : {}) }, agentId); break;
         case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
         case "agent_configured": this.record("agent_configured", { model: event.model,
           ...(typeof event.contextWindow === "number" && Number.isFinite(event.contextWindow) ? { contextWindow: event.contextWindow } : {}),
@@ -363,8 +380,9 @@ export class SessionLog {
   }
 }
 
+export const SESSION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function directoryFor(root: string, id: string): string {
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) throw new Error("Identifiant session invalide (UUID complet requis).");
+  if (!SESSION_ID_PATTERN.test(id)) throw new Error("Identifiant session invalide (UUID complet requis).");
   return join(root, id);
 }
 /** Sums the usage journaled per response; cost is from the provider only if every summed response said so. */
@@ -379,7 +397,7 @@ function addUsage(worker: Record<string, unknown>, value: unknown): void {
 }
 
 /** Streams the journal; keeps only the requested tail while projecting all worker states. */
-export async function inspectSession(root: string, id: string, options: { worker?: string; tail?: number; now?: number } = {}): Promise<SessionInspection> {
+export async function inspectSession(root: string, id: string, options: { worker?: string; tail?: number; now?: number; protectLiveProcess?: boolean } = {}): Promise<SessionInspection> {
   const directory = directoryFor(root, id);
   const identity: SessionIdentity = JSON.parse(readFileSync(join(directory, "session.json"), "utf8"));
   if (identity.schemaVersion !== 1 || identity.sessionId !== id) throw new Error("Identité session invalide.");
@@ -423,9 +441,13 @@ export async function inspectSession(root: string, id: string, options: { worker
   let alive = false;
   try { process.kill(identity.pid, 0); alive = true; } catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; }
   const loggingError = existsSync(join(directory, "failure.json"));
-  if (loggingError) status = "log_error";
-  else if (finalStatus && presence.status === finalStatus && !incompleteTail) status = finalStatus;
-  else if (!alive || identity.processStarted && currentStart && identity.processStarted !== currentStart) status = "crashed";
+  const finished = presence.status === finalStatus && !incompleteTail ? finalStatus : undefined;
+  const gone = !alive || identity.processStarted && currentStart && identity.processStarted !== currentStart;
+  // La reprise exige une preuve de fermeture si le PID peut encore être celui du journal.
+  if (options.protectLiveProcess && !finished && !gone) status = "active";
+  else if (loggingError) status = "log_error";
+  else if (finished) status = finished;
+  else if (gone) status = "crashed";
   else if (!incompleteTail && identity.processStarted && currentStart === identity.processStarted && presence.at
     && (options.now ?? Date.now()) - Date.parse(presence.at) <= SESSION_STALE_MS && (options.now ?? Date.now()) >= Date.parse(presence.at)) status = "active";
   for (const [agentId, worker] of Object.entries(workers)) {

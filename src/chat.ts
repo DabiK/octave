@@ -89,6 +89,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
     for await (const line of iterator) {
       if (options.signal.aborted) break;
       if (typeof line !== "string") {
+        await session.waitForResumeSave();
         const { target, request } = line;
         options.ui?.beginInspection(target.key);
         try {
@@ -108,6 +109,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
         try {
+          if (name === "/model" || name === "/effort") await session.waitForResumeSave();
           if ((name === "/login" || name === "/logout") && options.authStorageNotice) throw new AgentRunError(options.authStorageNotice);
           if (name === "/login") {
             if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
@@ -201,6 +203,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         else note("Cellules indisponibles : aucune TUI observatrice configurée.");
       }
       else if (/^\/vars(?:\s|$)/.test(command)) {
+        await session.waitForResumeSave();
         const target = options.ui ? options.ui.variableTarget() : { key: "main", agent: session.agent, runtime: session.runtime };
         if (!target) { view("Variables Python", "Kernel de cet agent indisponible ; aucun instantané récupérable."); continue; }
         note("/vars · inspection locale du namespace Python au repos ; une cellule d'inspection, aucun appel modèle.");

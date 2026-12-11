@@ -574,3 +574,15 @@ test("la copie d’une mise à jour différée lit le dernier état au moment de
   assert.ok(masked.includes("dernier état"));
   assert.ok(!masked.includes("intermédiaire") && !masked.includes("différé"));
 });
+
+test("la TUI attachée affiche le bilan d’une session reprise", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("ok")]));
+  log.onTrace({ type: "session_resumed", from: "ancienne", messages: 4, turns: 2, restored: 3, failed: ["gen"], python: "python", ms: 12,
+    lastUser: "dernière question", lastAssistant: "dernière réponse" });
+  const client = tui();
+  await client.ready();
+  await until(() => client.screen.output.includes("Session reprise"), "bilan affiché");
+  assert.match(client.screen.output, /2 tour\(s\) · 3 variable\(s\) restaurée\(s\)/);
+  assert.match(client.screen.output, /Variables non restaurées · gen/);
+  assert.match(client.screen.output, /Dernier message · dernière question/);
+});

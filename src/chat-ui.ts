@@ -16,6 +16,7 @@ import { ChatLayout } from "./chat-layout.ts";
 import type { WorkspaceAgent } from "./chat-layout.ts";
 import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
 import { EFFORT_LEVELS } from "./models.ts";
+import { PYTHON_RESUME_MISSING } from "./session-resume.ts";
 
 const clean = terminalText;
 const short = (s: string, n = 160) => { const t = clean(s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
@@ -67,6 +68,7 @@ export class ChatUI {
   private turn?: { startedAt: number; lastSignal: number };
   private get running(): boolean { return this.turn !== undefined; }
   private readyStatus = "Prêt";
+  private resumeSaveFailed = false;
   private interruptTurn?: () => void;
   private lastIdleInterrupt = -Infinity;
   private inspecting = false;
@@ -361,6 +363,15 @@ export class ChatUI {
     this.render();
   }
   note(text: string): void { this.noteFor(this.view("main"), text); }
+  showResume(data: Record<string, unknown>): void {
+    const user = data.lastUser as { text: string; truncated: boolean };
+    const assistant = data.lastAssistant as { text: string; truncated: boolean };
+    const failed = Array.isArray(data.failed) ? data.failed.join(", ") : "";
+    this.note([`Session reprise · ${data.turns} tour(s) · ${data.restored} variable(s) restaurée(s)`,
+      data.python === null ? PYTHON_RESUME_MISSING : `Variables non restaurées · ${failed || "aucune"}`,
+      ...(user.text ? [`Dernier message · ${user.text}${user.truncated ? "…" : ""}`] : []),
+      ...(assistant.text ? [`Dernière réponse · ${assistant.text}${assistant.truncated ? "…" : ""}`] : [])].join("\n"));
+  }
   private answer(label: string, text: string, view = this.view("main")): Markdown | undefined {
     if (!this.tui) { this.options.output.write(`\n${clean(label)}\n${clean(text)}\n`); return; }
     const body = new Markdown(clean(text), 0, 0, theme);
@@ -426,7 +437,7 @@ export class ChatUI {
   }
   resetSession(): void {
     for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
-    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt";
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt"; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
   }
   showUserMessage(prompt: string): void { this.answer("Vous", prompt); }
@@ -486,6 +497,11 @@ export class ChatUI {
     this.render();
   }
   readonly trace: ReplObserver = event => {
+    if (event.type === "resume_saved" && event.python !== null) this.resumeSaveFailed = false;
+    if (event.type === "resume_save_failed" && !this.resumeSaveFailed) {
+      this.resumeSaveFailed = true;
+      this.note(event.transcriptSaved ? "Conversation sauvegardée. Copie des variables Python indisponible." : "Sauvegarde de reprise indisponible.");
+    }
     if (this.turn) this.turn.lastSignal = Date.now();
     this.cells.observe(event);
     const id = String(event.agentId ?? "main"), view = this.view(id);

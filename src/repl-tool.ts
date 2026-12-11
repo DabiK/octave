@@ -112,7 +112,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   /** One final checkpoint for plain-text endings with an unread inbox. */
   deferTeamFinish?: () => number;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
-  fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string } } = {}): Agent {
+  fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
+  resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
     throw new Error("maxModelCalls : entier strictement positif requis.");
   }
@@ -121,6 +122,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const budget = options.modelCallBudget ?? { used: 0 };
   const observe = options.observe;
   const policy = thinkingPolicy(model, options.getThinkingLevel?.());
+  const instanceId = randomUUID();
+  const callScope = options.fork?.callScope ?? (options.resume ? instanceId : undefined);
   const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
@@ -133,7 +136,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     if (!observe) return streamFn(currentModel, context, effectiveOptions);
-    const callId = `${agent.sessionId}:${options.fork ? options.fork.callScope + ":" : ""}${calls}`;
+    const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (notice) observe({ type: "team_notice", callId, ...notice });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
@@ -149,12 +152,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } });
   };
   const agent = new Agent({
-    sessionId: options.fork?.sessionId ?? randomUUID(),
+    sessionId: options.fork?.sessionId ?? instanceId,
     initialState: {
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
-      ...(options.fork ? { messages: options.fork.messages } : {}),
-      systemPrompt: options.fork ? undefined : [
+      messages: (options.resume ?? options.fork)?.messages,
+      systemPrompt: options.fork || options.resume ? undefined : [
         "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Appuie tes conclusions sur les résultats.",
         `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
         EXECUTION_INSTRUCTIONS,
@@ -188,6 +191,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } } : {}),
     streamFn: (...args) => callStream("agent", ...args),
   });
+  if (options.resume) agent.sessionId = options.resume.sessionId;
   if (observe) {
     observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents, ...policy });
     agent.subscribe(event => {
