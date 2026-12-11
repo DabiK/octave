@@ -174,11 +174,13 @@ export class AgentSession {
   private acceptingChildren = true;
   private readonly modelCallBudget = { used: 0 };
   private stopped = false;
+  private turnInterrupted = false;
   private closing?: Promise<void>;
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
   get result(): TaskResult | undefined { return this.completion.result; }
+  get closed(): boolean { return this.stopped || !this.runtime.usable; }
 
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
@@ -260,7 +262,7 @@ export class AgentSession {
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, ...this.thinking });
   }
 
-  /** Native Pi history and the main Python namespace survive successful turns. */
+  /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
   async runTurn(prompt: string, signal?: AbortSignal): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
     if (this.stopped) throw new AgentRunError("Session fermée.");
@@ -271,6 +273,7 @@ export class AgentSession {
     signal?.throwIfAborted();
     this.access.resolve(`${this.model.provider}/${this.model.id}`);
     this.active = true;
+    this.turnInterrupted = false;
     this.acceptingChildren = true;
     this.completion.reset();
     this.modelCallBudget.used = 0;
@@ -280,28 +283,35 @@ export class AgentSession {
     const abort = () => this.abort();
     try {
       signal?.addEventListener("abort", abort, { once: true });
+      // Pi libère le streaming à la fin du prompt. Ses transports filtrent
+      // les réponses assistant en erreur ou interrompues à la conversion fournisseur.
       let answer: string;
       try { answer = await runPrompt(this.agent, prompt, this.completion); }
       finally {
         this.request = undefined;
         this.acceptingChildren = false;
         for (const child of this.children.values()) this.cancel(child);
-        await Promise.all([...this.children.values()].map(child => child.done));
+        const children = await Promise.allSettled([...this.children.values()].map(child => child.done));
         this.children.clear();
         this.mailbox.clear();
+        const failed = children.find(child => child.status === "rejected");
+        if (failed) throw failed.reason;
       }
       signal?.throwIfAborted();
-      // Do not announce a reusable session after a dead/poisoned kernel.
-      if (this.stopped || !this.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+      if (this.closed || this.turnInterrupted) throw new AgentRunError("Exécution interrompue.");
       return answer;
     } catch (error) {
-      await this.close();
+      const pythonLost = !this.stopped && !this.runtime.usable;
+      if (this.closed) await this.close();
+      if (pythonLost) throw new AgentRunError("Python indisponible ; conversation terminée.");
+      if (this.turnInterrupted && !this.stopped) throw new AgentRunError("Tour interrompu.");
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
       try {
+        if (this.turnInterrupted) this.options.onTrace?.({ type: "turn_interrupted", agentId: "main", reason: "Interruption demandée." });
         this.options.onTrace?.({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null,
-          reusable: !this.stopped && this.runtime.usable });
+          reusable: !this.closed });
       } finally {
         this.request = undefined;
         this.active = false;
@@ -309,8 +319,20 @@ export class AgentSession {
     }
   }
 
+  /** Arrête le tour actif en conservant le kernel principal et l'historique. */
+  interrupt(): void {
+    if (!this.active || this.stopped || this.turnInterrupted) return;
+    this.turnInterrupted = true;
+    this.stopTurn();
+  }
+
   abort(): void {
     this.stopped = true;
+    this.stopTurn();
+  }
+
+  private stopTurn(): void {
+    this.acceptingChildren = false;
     this.agent.abort();
     for (const child of this.children.values()) this.cancel(child);
   }

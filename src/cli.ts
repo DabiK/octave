@@ -10,7 +10,8 @@ import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRo
 
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
-  --chat     /login, /logout, /model, /effort, /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --chat     /login, /logout, /model, /effort, /help, /exit, /quit ; en TUI : Ctrl+C arrête le tour, deux au repos quittent
+             Aucun délai global par message ou d'inactivité
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
@@ -85,13 +86,14 @@ async function main(): Promise<void> {
   const controller = new AbortController();
   let signalExitCode = 0;
   let outcome: "finished" | "error" | "cancelled" = "finished";
-  const interrupt = () => { signalExitCode = 130; log?.cancel("SIGINT"); controller.abort(); };
+  const cancel = (exitCode = 130) => { signalExitCode = exitCode; log?.cancel("SIGINT"); controller.abort(); };
   const terminate = () => { signalExitCode = 143; log?.cancel("SIGTERM"); controller.abort(); };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", terminate);
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: interrupt, models: () => access.list({ configuredOnly: true }) }) : undefined;
+  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel, models: () => access.list({ configuredOnly: true }) }) : undefined;
+  const interrupt = () => { if (!ui?.handleInterrupt()) cancel(); };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
     // runChat closes the previous conversation before /new invokes this factory.
@@ -131,7 +133,7 @@ async function main(): Promise<void> {
   try {
     session = await createSession(controller.signal);
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
-      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession, modelAccess: access, authStorageNotice,
+      terminal, signal: controller.signal, onInterrupt: cancel, ui, createSession, modelAccess: access, authStorageNotice,
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
     else {
       const answer = await session.run(prompt, controller.signal);

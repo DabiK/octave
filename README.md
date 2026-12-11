@@ -104,7 +104,9 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 
 ## Dans le terminal
 
-**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement. **Ctrl+C** annule le travail et quitte le chat.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement.
+
+Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
 
 | Commande | Usage |
 | :--- | :--- |

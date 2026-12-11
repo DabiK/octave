@@ -26,7 +26,7 @@ export interface WorkspaceAgent {
   variables?: { at: number; data: PythonVariables }; variableNote?: string; variableFilter: string;
   variableDetail?: { at: number; data: PythonValue }; selectedVariable?: string; selectedChild?: number;
 }
-interface Options { agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; busy: () => boolean; cells: ChatCells; inspect: (key: string, request: PythonValueRequest) => void }
+interface Options { agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; busy: () => boolean; running: () => boolean; cells: ChatCells; inspect: (key: string, request: PythonValueRequest) => void }
 interface DisplayRow { text: string; action?: () => void; zone?: "conversation" | "inspecteur"; anchor?: string }
 interface Hit { x: number; y: number; width: number; action: () => void }
 
@@ -345,7 +345,9 @@ export class ChatLayout implements Component {
         return { row: { text: bold(label), action: run }, width };
       }).filter(part => part.width > 0));
     } else {
-      append([{ row: { text: muted(a.inputLabel ? "Entrée valider · Échap annuler · Ctrl+C quitter" : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie" : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · Ctrl+C quitter`) }, width: right }]);
+      const interrupt = this.options.running() ? "Ctrl+C arrêter le tour" : "Ctrl+C ×2 quitter";
+      append([{ row: { text: muted(a.inputLabel ? `Entrée valider · Échap annuler · ${interrupt}` : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
+        : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · ${interrupt}`) }, width: right }]);
     }
     return output.slice(0, height);
   }

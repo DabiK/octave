@@ -30,7 +30,7 @@ interface AgentView extends WorkspaceAgent {
   unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
 type ModelChoice = { provider: string; id: string; name: string };
-export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: () => void; terminalAdapter?: Terminal;
+export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: (exitCode: number) => void; terminalAdapter?: Terminal;
   models?: () => readonly ModelChoice[];
   openLoginUrl?: (url: string) => Promise<void>;
   copyLoginUrl?: (url: string) => Promise<void>;
@@ -52,6 +52,8 @@ export class ChatUI {
   private inputEnded = false;
   private started = false;
   private running = false;
+  private interruptTurn?: () => void;
+  private lastIdleInterrupt = -Infinity;
   private inspecting = false;
   private timer?: ReturnType<typeof setInterval>;
   private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -72,10 +74,11 @@ export class ChatUI {
       this.tui = new TuiAltScreen(terminal, true, undefined, { mouse: true });
       this.view("main");
       this.workspace = new ChatLayout({ agents: () => [...this.agents.values()], rows: () => terminal.rows,
-        redraw: () => this.render(), busy: () => this.running || this.inspecting, cells: this.cells, inspect: (key, request) => this.requestVariable(key, request) });
+        redraw: () => this.render(), busy: () => this.running || this.inspecting, running: () => this.running,
+        cells: this.cells, inspect: (key, request) => this.requestVariable(key, request) });
       this.tui.setLayoutRoot(this.workspace); this.tui.setFocus(this.workspace);
       this.tui.addInputListener(data => {
-        if (matchesKey(data, "ctrl+c")) { options.onInterrupt(); return { consume: true }; }
+        if (matchesKey(data, "ctrl+c")) { this.handleInterrupt(); return { consume: true }; }
         if (this.loginUrl && matchesKey(data, "ctrl+o")) { void this.useLoginUrl("open"); return { consume: true }; }
         if (this.loginUrl && matchesKey(data, "ctrl+y")) { void this.useLoginUrl("copy"); return { consume: true }; }
         if (matchesKey(data, "ctrl+o") && !this.cancelLogin && !this.cancelModelPicker) { this.showCells(); return { consume: true }; }
@@ -85,6 +88,16 @@ export class ChatUI {
         return undefined;
       });
     }
+  }
+  handleInterrupt(): boolean {
+    if (!this.tui || !this.started) return false;
+    if (this.running) this.interruptTurn?.();
+    else {
+      const now = performance.now();
+      if (now - this.lastIdleInterrupt < 2000) this.options.onInterrupt(130);
+      else { this.lastIdleInterrupt = now; this.note("Ctrl+C encore pour quitter"); }
+    }
+    return true;
   }
   private view(id: string): AgentView {
     const key = `${this.generation}/${id}`;
@@ -124,14 +137,14 @@ export class ChatUI {
   private submit(text: string, view: AgentView): void {
     if (this.cancelLogin) {
       if (text.trim() === "/cancel") this.cancelLogin();
-      else if (["/exit", "/quit"].includes(text.trim())) this.options.onInterrupt();
+      else if (["/exit", "/quit"].includes(text.trim())) this.options.onInterrupt(130);
       return;
     }
     view.editor?.addToHistory(text);
     const command = text.trim();
     if (this.local(command)) return;
     if (this.running || this.inspecting) {
-      if (["/exit", "/quit"].includes(command)) this.options.onInterrupt();
+      if (["/exit", "/quit"].includes(command)) this.options.onInterrupt(130);
       else { view.editor?.setText(text); this.note("Attendre la réponse avant cet envoi. /cells et /vars restent consultables."); }
       return;
     }
@@ -309,7 +322,7 @@ export class ChatUI {
       this.cancelLoginPrompt = cancel;
       editor.onSubmit = text => {
         if (text.trim() === "/cancel") { this.cancelLogin?.(); return; }
-        if (["/exit", "/quit"].includes(text.trim())) { this.options.onInterrupt(); return; }
+        if (["/exit", "/quit"].includes(text.trim())) { this.options.onInterrupt(130); return; }
         let value = text.trim();
         if (prompt.type === "select") {
           value = prompt.options[value ? Number(value) - 1 : 0]?.id ?? value;
@@ -398,7 +411,8 @@ export class ChatUI {
     this.cells.resetSession(); this.generation++; this.mainFinalText = undefined;
     this.workspace?.select(this.view("main").key);
   }
-  beginTurn(prompt: string): void {
+  beginTurn(prompt: string, interrupt?: () => void): void {
+    this.interruptTurn = interrupt; this.lastIdleInterrupt = -Infinity;
     this.running = true; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     this.startedAt = Date.now(); this.mainFinalText = undefined; this.answer("Vous", prompt);
     this.note("Principal · requête en cours"); this.status(this.view("main"), "Préparation de la requête", true); this.lockEditors(); this.render();
@@ -409,6 +423,14 @@ export class ChatUI {
     else if (result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
     const u = this.usage;
     this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - this.startedAt) / 1000).toFixed(1)} s`);
+    this.endTurn();
+  }
+  failTurn(message: string): void {
+    this.note(message);
+    this.endTurn();
+  }
+  private endTurn(): void {
+    this.interruptTurn = undefined;
     this.running = false; this.status(this.view("main"), "Prêt", false); this.lockEditors(); this.render();
   }
   attach(agent: Agent, id: string, runtime?: PythonRuntime): void {
@@ -474,7 +496,7 @@ export class ChatUI {
     this.render();
   };
   close(): void {
-    this.endInput(); clearInterval(this.timer); this.cells.close();
+    this.endInput(); clearInterval(this.timer); this.cells.close(); this.interruptTurn = undefined;
     for (const view of this.agents.values()) { view.unsubscribe?.(); view.unsubscribe = undefined; view.active = false; }
     if (this.started) this.tui?.stop(); this.started = false;
   }
