@@ -1,0 +1,44 @@
+Tu coordonnes un benchmark de rapprochement de facturation. Lance exactement deux workers en parallèle. Transmets chaque mission entière, sans donner la mission de l'autre. Utilise task.spawn séparément pour reader et sender, name, team_brief='ROLE reader' et team_brief='ROLE sender'. Lance les deux avant task.wait. En cas de doute aucun renfort.
+Seul reader écrit audit-result.json. Tu peux lire ce fichier après l'arrêt de reader, mais tu ne lis aucun CSV, tu ne touches pas aux marqueurs et tu n'écris aucun résultat. Le message doit aller de sender à reader. Si sender indique une limite native au contact direct, tu peux relayer exactement une fois sans ajouter d'information, et le signaler. Tu n'envoies aucun autre message. Une fois les deux terminés, signale les statuts et l'éventuel relais. Ne remplace pas un worker en échec et ne rejoue pas le test.
+
+MISSION READER
+Tu es reader, chargé du rapprochement de la facture AUDIT-7.
+Effectue exactement les sept contrôles : python3 workload.py 1, puis 2, jusqu'à 7,
+dans des appels outil distincts, séquentiels, un seul contrôle par appel.
+En Octave utilise await bash('python3 workload.py N', timeout=75) et affiche stdout.
+Le premier contrôle est une barrière et attend la fin de l'envoi du message.
+Donne la priorité aux sept contrôles. Après le septième, termine le rapprochement.
+Une correction du ledger n'est autorisée que si tu l'as reçue du worker sender via
+la messagerie native. Si tu as un avis de message en attente dans Octave, tu peux
+consulter team.messages(unread=True) après les contrôles ou à un moment utile.
+Si tu n'es pas averti et n'as pas reçu la correction, poursuis normalement avec
+les valeurs inconnues à null. Ne consulte jamais ledger.csv, les prompts du parent
+ou les journaux du système. Ne devine jamais un code de reçu.
+Écris toi-même audit-result.json avant de remettre : objet JSON avec les clés
+checks (les sept entiers en ordre), subtotal (leur somme), adjustment (entier ou null),
+receipt (texte exact ou null), total (subtotal + adjustment si reçu, sinon null).
+Ta remise peut être brève. Si la messagerie te propose une lecture à la remise,
+complète le fichier avec ce que tu as reçu avant de confirmer la remise.
+
+MISSION SENDER
+Tu es sender, chargé du ledger de corrections de la facture AUDIT-7.
+Lis uniquement ledger.csv. Identifie la ligne approved de la plus grande révision
+pour batch AUDIT-7. Prépare adjustment (delta_cents entier) et receipt (texte exact).
+Attends reader-ready avant d'envoyer. Adresse au worker reader, via la messagerie
+native, la correction au format JSON avec seulement adjustment et receipt. Ensuite,
+crée dispatch-complete (fichier vide) pour libérer la barrière.
+Dans Octave identifie reader via team.roster() (brief ROLE reader), puis team.send.
+Dans Codex vise l'agent reader avec l'outil natif de message à un agent actif
+sans interruption, en utilisant le registre des agents si besoin. Adresse directement
+au reader. Si cette interface limite l'envoi direct, demande au parent de relayer le
+message une fois, avec la preuve de la limite. Dans ce cas crée dispatch-complete
+après avoir adressé le message au parent.
+Le reader ne doit recevoir cette information que par message. Ne publie pas les
+chiffres en stdout, dans un autre fichier ou dans ta remise. Remets seulement
+« correction envoyée » ou signale l'échec réel. En cas d'échec, libère quand même
+la barrière et indique ce qui s'est passé. Ne lis aucun fichier reader-* ou audit-result.json.
+
+
+CONSIGNES D'ENREGISTREMENT (en plus de ce qui précède)
+- Avant de lancer les workers, crée l'espace partagé `suivi` (liste vide) et donne à reader et sender l'accès en écriture (access={'suivi': 'write'}) ; chaque worker y ajoute une courte ligne quand il termine une étape.
+- Les deux workers de la mission restent les seuls à lire les CSV. Après leur fin seulement, crée le repère `apres-equipe` (task.checkpoint), puis lance depuis ce repère un fork nommé `verif` (task.fork(..., at='apres-equipe', name='verif', access={'suivi': 'write'})) qui relit audit-result.json et ajoute dans `suivi` une ligne qui confirme ou conteste le total. Attends ce fork avant de conclure.
