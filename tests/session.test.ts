@@ -221,7 +221,7 @@ await task.finish(dict(status='done', artifact=rows, checks=[], remaining=[]))`,
   } finally { await session.close(); }
 });
 
-test("chat offline : refus concurrent avant mutation ; erreur fatale ferme la conversation", { timeout: 10000 }, async () => {
+test("chat offline : refus concurrent avant mutation ; erreur fournisseur récupérable", { timeout: 10000 }, async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let calls = 0;
@@ -235,14 +235,16 @@ test("chat offline : refus concurrent avant mutation ; erreur fatale ferme la co
     return events;
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel);
-  const first = session.runTurn("premier");
-  await assert.rejects(session.runTurn("intrus"), /déjà en cours/);
-  await assert.rejects(session.run("intrus one-shot"), /déjà en cours/);
-  release();
-  assert.equal(JSON.parse(await first).artifact, 1);
-  await assert.rejects(session.runTurn("erreur fournisseur"), /Échec du fournisseur/);
-  assert.equal(session.result, undefined);
-  await assert.rejects(session.runTurn("après fermeture"), /Session fermée/);
+  try {
+    const first = session.runTurn("premier");
+    await assert.rejects(session.runTurn("intrus"), /déjà en cours/);
+    await assert.rejects(session.run("intrus one-shot"), /déjà en cours/);
+    release();
+    assert.equal(JSON.parse(await first).artifact, 1);
+    await assert.rejects(session.runTurn("erreur fournisseur"), /Échec du fournisseur/);
+    assert.equal(session.result, undefined);
+    assert.equal(session.runtime.usable, true);
+  } finally { release(); await session.close(); }
   gone(session.runtime.process.pid);
 });
 

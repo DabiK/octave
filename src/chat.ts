@@ -231,7 +231,7 @@ ${skill.path}`).join("\n\n")
           try { options.modelAccess.resolve(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
           catch (error) { note(error instanceof AgentRunError ? error.message : "Connexion indisponible. /login puis /model pour choisir un modèle."); continue; }
         }
-        options.ui?.beginTurn(line);
+        options.ui?.beginTurn(line, () => session.interrupt());
         const deadline = new AbortController();
         const timer = options.requestMs === undefined ? undefined : setTimeout(() => deadline.abort(), options.requestMs);
         try {
@@ -242,7 +242,10 @@ ${skill.path}`).join("\n\n")
           else options.output.write(`${rendered}\n`);
         } catch (error) {
           if (deadline.signal.aborted && !options.signal.aborted) throw new AgentRunError("Délai du message dépassé ; conversation terminée.");
-          throw error;
+          if (options.signal.aborted || session.closed) throw error;
+          const message = error instanceof AgentRunError ? error.message : "Échec de la requête.";
+          if (options.ui) options.ui.failTurn(message);
+          else note(message);
         } finally { clearTimeout(timer); }
       }
       if (terminal && !options.signal.aborted && !inputClosed) lines?.prompt();

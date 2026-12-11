@@ -263,6 +263,7 @@ export class SessionLog {
           this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
           break;
+        case "turn_interrupted": this.record("turn_interrupted", { reason: this.excerpt(String(event.reason)) }, agentId); break;
         case "turn_settled":
           this.activity = event.reusable ? "idle" : "closing";
           this.record("turn_settled", { durationMs: event.durationMs, resultStatus: event.resultStatus, reusable: event.reusable }, agentId);
