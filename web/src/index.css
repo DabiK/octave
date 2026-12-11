@@ -1,0 +1,157 @@
+@font-face{font-family:'Overpass';font-style:normal;font-display:swap;font-weight:100 900;src:url('@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2') format('woff2-variations')}
+@font-face{font-family:'Overpass Mono';font-style:normal;font-display:swap;font-weight:400;src:url('@fontsource/overpass-mono/files/overpass-mono-latin-400-normal.woff2') format('woff2')}
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Overpass', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Overpass Mono', ui-monospace, Menlo, monospace;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* VOICE  outil de travail, calme : une maquette d'urbaniste posée sur la table
+   IDEA   la session est une petite ville : la mairie (le principal), une route par lancement (graphe, jamais de croisement), une parcelle par agent
+   PICTURE la ville isométrique, grande, où seuls les changements prennent de la couleur
+   COLOUR jour : herbe tendre, routes sable, bâtiments plâtre, toits ardoise ; nuit : même ville, fenêtres allumées
+          signaux : lampe (travaille), ciel (réfléchit), ardoise (attend), vert (remis), corail (alerte), violet pointillé (exemple)
+   TYPE   Overpass, le lettrage des panneaux routiers, partout ; Overpass Mono pour le code
+   LAYOUT écran large : conversation | ville avec fiche flottante ; 720 px et moins : ville, fiche, conversation empilées */
+:root {
+    --background: #f6f7f3;
+    --foreground: #18241f;
+    --card: #ffffff;
+    --card-foreground: #18241f;
+    --popover: #ffffff;
+    --popover-foreground: #18241f;
+    --primary: #1d2b25;
+    --primary-foreground: #f6f7f3;
+    --secondary: #ecefe8;
+    --secondary-foreground: #18241f;
+    --muted: #eef1ea;
+    --muted-foreground: #56655d;
+    --accent: #e8eee4;
+    --accent-foreground: #18241f;
+    --destructive: #d9472f;
+    --border: #dfe4dc;
+    --input: #d3dad1;
+    --ring: #6f8f7c;
+    --chart-1: #e3a21a; --chart-2: #3f86d0; --chart-3: #6e7f99; --chart-4: #2b9563; --chart-5: #d9472f;
+    --radius: 0.75rem;
+    --sidebar: #f6f7f3; --sidebar-foreground: #18241f; --sidebar-primary: #1d2b25; --sidebar-primary-foreground: #f6f7f3;
+    --sidebar-accent: #e8eee4; --sidebar-accent-foreground: #18241f; --sidebar-border: #dfe4dc; --sidebar-ring: #6f8f7c;
+
+    /* signaux */
+    --work: #d99413; --think: #3f86d0; --wait: #6e7f99; --done: #2b9563; --alert: #d9472f; --sample: #7c5cd6;
+    --work-soft: #fbefd2; --think-soft: #e2eefa; --wait-soft: #e9edf3; --done-soft: #dff1e7; --alert-soft: #fbe5e0; --sample-soft: #eee8fb;
+    /* la ville */
+    --stage: #e7ede3; --stage-2: #dde6d8;
+    --ground: #cfe2bf; --ground-l: #a9c896; --ground-r: #93b582; --ground-line: #c2d9b0;
+    --plot: #ddecd1; --plot-edge: #b7d2a3;
+    --road: #f3ecdb; --road-edge: #ddd1b6; --road-line: #ffffff;
+    --wall-t: #ffffff; --wall-l: #f1eee7; --wall-r: #dcd7cc; --wall-line: #c9c2b4;
+    --roof-t: #93a1b3; --roof-l: #7f8ea3; --roof-r: #6a7990;
+    --win-off: #c6d0da; --win-on: #ffc53d; --glow: rgba(255,197,61,.0);
+    --tree: #8fc07a; --tree-2: #76a964; --trunk: #9a7a5a;
+    --sample-wall: #e2d9f7; --sample-roof: #cbbcf1; --crate-t: #e9cf9f; --crate-l: #d8b47a; --crate-r: #b98f55;
+    --bed: #e6d8bd; --bed-edge: #cbb48c; --leaf: #86bd6c; --leaf-2: #4f8a4a; --leaf-hi: #c4e3a6; --leaf-line: #4c7a3f; --bloom: #fffdf6;
+    --bot: #ffffff; --bot-line: #2b3a33; --visor: #24322c;
+    --shadow: rgba(36,64,40,.16);
+}
+
+.dark {
+    --background: #0e1513;
+    --foreground: #e4ebe6;
+    --card: #141d1a;
+    --card-foreground: #e4ebe6;
+    --popover: #17211d;
+    --popover-foreground: #e4ebe6;
+    --primary: #e4ebe6;
+    --primary-foreground: #0e1513;
+    --secondary: #1d2824;
+    --secondary-foreground: #e4ebe6;
+    --muted: #1a2420;
+    --muted-foreground: #97a79e;
+    --accent: #202c27;
+    --accent-foreground: #e4ebe6;
+    --destructive: #f0705a;
+    --border: #25322d;
+    --input: #2c3a34;
+    --ring: #6f8f7c;
+    --chart-1: #ffc53d; --chart-2: #6aaef0; --chart-3: #8d9bb3; --chart-4: #4cc48a; --chart-5: #f0705a;
+    --sidebar: #0e1513; --sidebar-foreground: #e4ebe6; --sidebar-primary: #e4ebe6; --sidebar-primary-foreground: #0e1513;
+    --sidebar-accent: #202c27; --sidebar-accent-foreground: #e4ebe6; --sidebar-border: #25322d; --sidebar-ring: #6f8f7c;
+
+    --work: #ffc53d; --think: #6aaef0; --wait: #9aa8bf; --done: #4cc48a; --alert: #f0705a; --sample: #a58cf0;
+    --work-soft: #3a2f12; --think-soft: #15293d; --wait-soft: #232b36; --done-soft: #143325; --alert-soft: #3d1c16; --sample-soft: #261f3d;
+    --stage: #0b1210; --stage-2: #0f1916;
+    --ground: #1b2e24; --ground-l: #14241c; --ground-r: #101d17; --ground-line: #20362a;
+    --plot: #20372b; --plot-edge: #2b4738;
+    --road: #27302d; --road-edge: #323d39; --road-line: #46524d;
+    --wall-t: #4a5560; --wall-l: #36404a; --wall-r: #2b333c; --wall-line: #59646f;
+    --roof-t: #56657a; --roof-l: #475569; --roof-r: #3a4657;
+    --win-off: #1f272e; --win-on: #ffc53d; --glow: rgba(255,197,61,.35);
+    --tree: #2d5a41; --tree-2: #244b36; --trunk: #5a4636;
+    --sample-wall: #2e2747; --sample-roof: #3d3463; --crate-t: #8a6c45; --crate-l: #6f5536; --crate-r: #59442b;
+    --bed: #3b3327; --bed-edge: #57493a; --leaf: #4f9a66; --leaf-2: #2f6f4c; --leaf-hi: #7fc08f; --leaf-line: #1d3a2b; --bloom: #f3eedb;
+    --bot: #dfe6ec; --bot-line: #0e1513; --visor: #18221e;
+    --shadow: rgba(0,0,0,.38);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html, body, #root { height: 100%; }
+  body { @apply bg-background text-foreground; margin: 0; overflow-x: clip; font-size: 15px; }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+  html { @apply font-sans; }
+}
+
+/* mouvements discrets : seulement pendant la lecture, jamais avec « réduire les animations » */
+@keyframes march { to { stroke-dashoffset: -18; } }
+.march { animation: march 1.1s linear infinite; }
+@keyframes thinkdot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.thinkdot { animation: thinkdot 1.5s ease-in-out infinite; }
+@keyframes smoke { from { transform: translateY(0) scale(.6); opacity: .7; } to { transform: translateY(-22px) scale(1.25); opacity: 0; } }
+.smoke { animation: smoke 2.4s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.city.paused .march, .city.paused .thinkdot, .city.paused .smoke { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .march, .thinkdot, .smoke { animation: none; } }
