@@ -41,6 +41,12 @@ python3 tools/team-cooperation-codex-usage.py \
 
 Le total entrée et sortie est environ 13,2 fois plus élevé côté Codex sur cet essai. Après retrait des lectures de cache, l’entrée et la sortie représentent 67 513 tokens côté Codex et 47 302 côté Octave avec rappel. Le temps global des deux essais réussis est proche. Un seul essai par configuration ne permet pas de mesurer un taux de réussite, une latence habituelle ou le coût causal du rappel.
 
+## Contexte effectivement chargé
+
+Codex a été lancé avec `--ignore-user-config` et le sandbox `workspace-write`. L’option écarte le fichier de configuration utilisateur. Les rollouts montrent cependant le contexte Codex Desktop dans le principal et les deux workers. Chacun a reçu un catalogue de 105 skills (40 194 caractères dans le bloc) et la description de 20 espaces de noms MCP différés. On ne voit aucun appel à un outil MCP dans ces trois traces. Le texte du catalogue fait partie du contexte, même sans lecture des fichiers de skills ni appel à un connecteur.
+
+Octave utilisait `resourceDiscovery: "none"` et un seul outil exposé au modèle, `python_repl`. Les trois essais avaient la même fixture et le même modèle, avec des contextes et des surfaces d’outils différents. Le premier appel de chaque agent Codex contenait entre 26 304 et 27 164 tokens d’entrée. Sur l’ensemble des appels, Codex a compté environ 28 931 tokens d’entrée par appel (35 appels), contre 4 332 pour Octave avec rappel (16 appels). Les traces ne permettent pas d’attribuer l’écart exactement à chaque composant du contexte. Le facteur 13,2 caractérise ce lancement Codex Desktop et cette tâche.
+
 ## Benchmarks complémentaires
 
 Pour un essai coopératif de code, [CooperBench](https://arxiv.org/abs/2601.13295) fournit des paires de fonctionnalités avec des tests exécutables dans de vrais dépôts. [InformativeBench](https://arxiv.org/abs/2406.14928) isole la coopération quand chaque agent possède des informations différentes. [MultiAgentBench / MARBLE](https://aclanthology.org/2025.acl-long.421/) permet de comparer des architectures de coordination et de mesurer les jalons atteints.
