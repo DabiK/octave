@@ -23,3 +23,21 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
   }
   return { args, subagents, ...(maxDepth ? { maxDepth } : {}) };
 }
+
+export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[] } {
+  const allowedOrigins: string[] = [];
+  let port: number | undefined;
+  for (let i = 0; i < args.length; i += 2) {
+    const option = args[i], value = args[i + 1];
+    if (option === "--port" && port === undefined && value && /^\d+$/.test(value) && Number(value) <= 65535) {
+      port = Number(value);
+    } else if (option === "--allow-origin" && value) {
+      const url = URL.parse(value);
+      if (!url || url.origin === "null" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+        throw new AgentRunError("--allow-origin attend une origine, sans chemin ni paramètres.");
+      }
+      allowedOrigins.push(url.origin);
+    } else throw new AgentRunError("Usage : --serve [--port N] [--allow-origin URL]…");
+  }
+  return { port, allowedOrigins };
+}

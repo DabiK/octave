@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { AgentRunError } from "../agent-run.ts";
+import type { AgentSession } from "../session.ts";
+import type { SessionEvent, SessionLog } from "../session-log.ts";
+import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
+import type { EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
+
+export interface EnginePeer {
+  send(json: string): void;
+  close(code: number, reason: string): void;
+  buffered(): number;
+}
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed">;
+interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
+
+export class EngineHub {
+  private readonly peers = new Set<EnginePeer>();
+  private readonly results = new Map<number, EngineResult[]>();
+  private readonly unsubscribe: () => void;
+  private readonly maxBufferedBytes: number;
+  private readonly session: EngineSession;
+  private readonly log: SessionLog;
+  private readonly options: HubOptions;
+  private pending?: Promise<void>;
+  private turnId?: string;
+  private closing?: string;
+
+  constructor(session: EngineSession, log: SessionLog, options: HubOptions = {}) {
+    this.session = session;
+    this.log = log;
+    this.options = options;
+    this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
+    this.unsubscribe = log.subscribe(event => {
+      if (event.type === "turn_started" && event.turnId) this.turnId = event.turnId;
+      this.broadcast({ type: "event", event });
+    });
+  }
+
+  private get activity(): EngineActivity {
+    return this.session.closed || this.options.signal?.aborted || this.closing !== undefined ? "closed" : this.pending ? "turn" : "idle";
+  }
+
+  attach(peer: EnginePeer, since = 0): void {
+    if (this.closing !== undefined) { this.closePeer(peer, 1001, this.closing); return; }
+    if (this.peers.has(peer)) return;
+    const { schemaVersion, sessionId, model } = this.log.identity;
+    if (!this.send(peer, { type: "hello", protocol: ENGINE_PROTOCOL, schemaVersion, sessionId, model, activity: this.activity })) return;
+    // Lecture et abonnement dans le même tour de la boucle, même si le transport met les trames en file.
+    // Sans événement relu, live reprend le curseur du client (borné au journal) : un client qui suit live.seq ne recule pas.
+    let seq = Math.min(since, this.log.lastSeq);
+    // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
+    if (since) for (const result of this.results.get(since) ?? []) if (!this.send(peer, result)) return;
+    for (const line of readFileSync(this.log.path, "utf8").split("\n").slice(0, -1)) {
+      const event = JSON.parse(line) as SessionEvent;
+      if (event.seq <= since) continue;
+      if (!this.send(peer, { type: "event", event })) return;
+      seq = event.seq;
+      for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
+    }
+    if (this.send(peer, { type: "live", seq })) this.peers.add(peer);
+  }
+
+  detach(peer: EnginePeer): void { this.peers.delete(peer); }
+
+  handle(peer: EnginePeer, text: string): void {
+    if (!this.peers.has(peer)) return;
+    const command = parseCommand(text);
+    if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    const { id } = command;
+    if (command.type === "interrupt") {
+      const pending = this.pending;
+      if (pending) queueMicrotask(() => { if (this.pending === pending) this.session.interrupt(); });
+      this.send(peer, { type: "ack", id, ok: true });
+      return;
+    }
+    const reason = this.activity === "closed" ? "Session fermée."
+      : this.pending ? "Une demande est déjà en cours." : this.options.unavailableReason;
+    if (reason) { this.send(peer, { type: "ack", id, ok: false, reason }); return; }
+    this.turnId = undefined;
+    this.pending = Promise.resolve().then(() => this.runTurn(command.text));
+    this.send(peer, { type: "ack", id, ok: true });
+  }
+
+  async waitForTurn(): Promise<void> { await this.pending; }
+
+  close(reason: string): void {
+    this.closing = reason;
+    this.unsubscribe();
+    for (const peer of this.peers) {
+      this.send(peer, { type: "closing", reason }, false);
+      if (this.peers.has(peer)) this.closePeer(peer, 1001, reason);
+    }
+  }
+
+  private async runTurn(text: string): Promise<void> {
+    let result: EngineResult;
+    try {
+      const answer = await this.session.runTurn(text, this.options.signal);
+      result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer) };
+    } catch (error) {
+      const reason = error instanceof AgentRunError ? error.message : "Échec de la requête.";
+      const turnId = this.turnId ?? this.fallbackTurnId();
+      this.log.turnFailed(reason, turnId);
+      result = { type: "result", turnId, ok: false, reason: this.log.mask(reason) };
+    }
+    const seq = this.log.lastSeq;
+    const previous = this.results.get(seq);
+    if (previous) previous.push(result);
+    else this.results.set(seq, [result]);
+    this.pending = undefined;
+    this.broadcast(result);
+  }
+
+  private fallbackTurnId(): string { return `${this.log.identity.sessionId}:${randomUUID()}`; }
+
+  private broadcast(message: EngineMessage): void {
+    const json = JSON.stringify(message);
+    for (const peer of this.peers) this.send(peer, json);
+  }
+
+  private send(peer: EnginePeer, message: EngineMessage | string, enforceLimit = this.peers.has(peer)): boolean {
+    try {
+      if (enforceLimit && peer.buffered() > this.maxBufferedBytes) {
+        this.closePeer(peer, 1008, "Client trop lent.");
+        return false;
+      }
+      peer.send(typeof message === "string" ? message : JSON.stringify(message));
+      return true;
+    } catch {
+      this.closePeer(peer, 1011, "Envoi impossible.");
+      return false;
+    }
+  }
+
+  private closePeer(peer: EnginePeer, code: number, reason: string): void {
+    this.detach(peer);
+    try { peer.close(code, reason); } catch { /* Le transport peut déjà être fermé. */ }
+  }
+}

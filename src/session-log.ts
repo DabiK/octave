@@ -84,6 +84,7 @@ export class SessionLog {
   private secrets: string[] = [];
   private readonly cleanPatterns = redactor({});
   private readonly unsubscribers = new Map<string, () => void>();
+  private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   private readonly origins = new Map<string, string | null>();
   /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
@@ -121,6 +122,15 @@ export class SessionLog {
 
   addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
 
+  mask(text: string): string { return this.clean(text); }
+
+  subscribe(listener: (event: SessionEvent) => void): () => void {
+    if (!this.closed) this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  get lastSeq(): number { return this.sequence; }
+
   private clean = (text: string): string => this.cleanPatterns(maskSecrets(text, this.secrets, "[REDACTED]"));
 
   private fail(): void {
@@ -150,8 +160,9 @@ export class SessionLog {
   }
   private record(type: string, data: Record<string, unknown> = {}, agentId?: string, turnId = agentId ? this.origins.get(`agent:${agentId}`) ?? this.turnId : this.turnId): void {
     if (this.closed || this.failed) return;
+    let line: string;
     try {
-      const event: SessionEvent = { schemaVersion: 1, sessionId: this.identity.sessionId, seq: ++this.sequence, at: new Date().toISOString(),
+      const event: SessionEvent = { schemaVersion: 1, sessionId: this.identity.sessionId, seq: this.sequence + 1, at: new Date().toISOString(),
         turnId, type, ...(agentId ? { agentId } : {}), data };
       const cleanStrings = (value: unknown): unknown => {
         if (typeof value === "string") return this.clean(value);
@@ -159,14 +170,19 @@ export class SessionLog {
         if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cleanStrings(item)]));
         return value;
       };
-      const buffer = Buffer.from(JSON.stringify(cleanStrings(event)) + "\n");
+      line = JSON.stringify(cleanStrings(event));
+      const buffer = Buffer.from(line + "\n");
       let offset = 0;
       while (offset < buffer.length) {
         const written = writeSync(this.fd, buffer, offset, buffer.length - offset);
         if (!written) throw new Error("Journal write made no progress");
         offset += written;
       }
-    } catch { this.fail(); }
+      this.sequence = event.seq;
+    } catch { this.fail(); return; }
+    for (const listener of [...this.listeners]) {
+      try { listener(JSON.parse(line) as SessionEvent); } catch { /* Un auditeur ne doit pas interrompre le journal. */ }
+    }
   }
 
   readonly onAgent = (agent: Agent, agentId: string): void => {
@@ -279,6 +295,7 @@ export class SessionLog {
 
   cancel(reason: string): void { this.activity = "cancelling"; this.record("session_cancelled", { reason: this.excerpt(reason) }); this.pulse(); }
   error(message: string): void { this.record("session_error", { error: this.excerpt(message) }); }
+  turnFailed(reason: string, turnId = this.turnId): void { this.record("turn_failed", { reason: this.excerpt(reason) }, "main", turnId); }
   finish(status: FinalStatus): void {
     if (this.closed) { if (this.failed) throw new SessionLogError("Journal de session incomplet : écriture ou fermeture échouée."); return; }
     clearInterval(this.heartbeat);
@@ -287,6 +304,7 @@ export class SessionLog {
     this.activity = status;
     this.finalStatus = status;
     this.record("session_finished", { status });
+    this.listeners.clear();
     try { fsyncSync(this.fd); } catch { this.fail(); }
     this.pulse();
     this.closed = true;

@@ -102,7 +102,22 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
 
-Au démarrage dans un terminal interactif, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence. Le contrôle concerne uniquement le chat interactif.
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+
+## Moteur détaché
+
+Lancez le moteur dans un terminal et rejoignez-le depuis un autre.
+
+```sh
+npm run serve
+node src/cli.ts --attach
+```
+
+Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run serve -- --port 49152 --allow-origin http://localhost:5173` fixe le port et ajoute une origine autorisée. La commande directe est `node src/cli.ts --serve`. Le moteur affiche son adresse et le chemin du fichier privé `engine.json`, qui contient le jeton de connexion.
+
+`--attach` choisit la session la plus récemment démarrée parmi celles qui possèdent un `engine.json`. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Le client vérifie que le processus existe, envoie les lignes saisies et affiche les réponses complètes du principal. Après une coupure, il tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Le moteur conserve Python et l’historique quand le client se déconnecte.
+
+Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](docs/protocole-moteur.md).
 
 ## Dans le terminal
 

@@ -11,6 +11,7 @@
     "check:runtime-source": "node scripts/verify-runtime-source.ts",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
+    "serve": "node --env-file-if-exists=.env.local src/cli.ts --serve",
     "city": "node scripts/city-data.ts",
     "bench": "node --env-file-if-exists=.env.local tools/bench/cli.ts",
     "typecheck": "tsc --noEmit",
@@ -27,11 +28,13 @@
     "@earendil-works/pi-coding-agent": "1.8.0",
     "@earendil-works/pi-schema": "1.8.0",
     "@earendil-works/pi-tui": "1.8.0",
-    "proper-lockfile": "4.1.2"
+    "proper-lockfile": "4.1.2",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
     "@types/proper-lockfile": "4.1.4",
+    "@types/ws": "8.18.2",
     "typescript": "7.0.2"
   }
 }
