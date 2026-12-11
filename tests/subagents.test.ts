@@ -147,7 +147,7 @@ test("CLI/factory : payload fournisseur réel intercepté et journaux one-shot/c
 globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)},options.body);return new Response(JSON.stringify({error:{message:'offline-test',type:'test'}}),{status:400,headers:{'content-type':'application/json'}})};`);
   for (const policy of ["off", "on"]) {
     const logs = join(directory, policy);
-    const env = { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "", OPENAI_API_KEY: "" };
+    const env = { ...process.env, HARNESS_AUTH_DIR: directory, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "", OPENAI_API_KEY: "" };
     const result = spawnSync(process.execPath, ["--import", fixture, cliPath, "--subagents", policy, "effectuer le travail"], { cwd, encoding: "utf8", env, timeout: 5000 });
     assert.ifError(result.error); assert.equal(result.status, 1, result.stderr);
     const sent = JSON.parse(readFileSync(payload, "utf8"));
@@ -166,7 +166,7 @@ globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)}
   }
   const logs = join(directory, "chat");
   const result = spawnSync(process.execPath, ["--import", fixture, cliPath, "--chat", "--subagents", "off"], { cwd, input: "/skills\n/new\n/skills\n/exit\n", encoding: "utf8", timeout: 5000,
-    env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only" } });
+    env: { ...process.env, HARNESS_AUTH_DIR: directory, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: selector, OPENCODE_GO_API_KEY: "test-only" } });
   assert.ifError(result.error); assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.match(/CLI_PROJECT_SKILL/g)?.length, 2);
   const identities = readdirSync(logs).map(id => JSON.parse(readFileSync(join(logs, id, "session.json"), "utf8")));

@@ -71,6 +71,8 @@ export class CompactionService {
       durability: "immutable files fsynced before atomic pointer rename; directory fsync/power-loss recovery not guaranteed",
       estimation: contextSize([]).estimation });
   }
+  addSecrets(values: Iterable<string>): void { this.archive.addSecrets(values); }
+
   get ceiling(): number { return Math.min(this.options.thresholdTokens, this.options.contextWindow - this.options.reserveTokens); }
 
   private reference = (message: AgentMessage): SourceRef => {
@@ -202,11 +204,11 @@ export class CompactionService {
       const minimum = this.view(messages, refs, { id: "pending", summary: "", hidden,
         ref: { id: `${this.archive.sessionId}:pending`, digest: "0".repeat(64) } });
       if (contextSize(minimum).estimatedTokens >= this.ceiling) throw new Error("retained_context_over_budget");
-      // Use the canonical expurgated archive before making excerpts; no credential can be split.
+      // Repasser l'archive dans le filtre courant avant de découper les aperçus.
       const sourceMessages: AgentMessage[] = [];
       const conversation = selected.map(group => group.messages.map(message => {
         const ref = refs.get(message)!;
-        const captured = (this.archive.read(ref).payload as { message: AgentMessage }).message;
+        const captured = (this.archive.clean(this.archive.read(ref).payload).payload as { message: AgentMessage }).message;
         sourceMessages.push(captured);
         return summaryMessage(captured, ref);
       }));
@@ -245,8 +247,9 @@ export class CompactionService {
       }
       if (signal?.aborted || controller.signal.aborted) throw new Error("summary_aborted");
       if (response.stopReason !== "stop" || response.content.some(block => block.type === "toolCall")) throw new Error("summary_incomplete");
-      const summary = response.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
-      if (!summary || summary.length > this.options.maxSummaryChars) throw new Error("summary_size_refused");
+      const text = response.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
+      const summary = this.archive.clean(text).payload as string;
+      if (!summary || Math.max(text.length, summary.length) > this.options.maxSummaryChars) throw new Error("summary_size_refused");
       const id = `compact-${++this.sequence}`;
       const ref = this.archive.append("summary", { id, summary, previous: this.active?.ref ?? null, sources: selectedRefs });
       const candidate: Active = { id, summary, hidden, ref,

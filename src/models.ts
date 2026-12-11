@@ -38,6 +38,7 @@ interface ModelEnvironment {
 export interface ManagedModelAccess extends ModelAccess {
   initialize(signal?: AbortSignal): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
+  logout(provider: string, signal?: AbortSignal): Promise<void>;
 }
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
@@ -76,6 +77,13 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
       await models.login(provider, "oauth", interaction, options.login);
       configured.add(provider);
+    },
+    async logout(provider, signal) {
+      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /logout [openai|openai-codex]");
+      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      await models.logout(provider, { signal });
+      configured.delete(provider);
+      if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
     resolve(selector, options) {
       const normalized = selector.includes("/") ? selector : `openai/${selector}`;

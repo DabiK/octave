@@ -3,16 +3,14 @@ import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
 import { DEFAULT_MODEL, createModelAccess } from "./models.ts";
-import { createModelAuth, modelAuthDirectory } from "./model-auth.ts";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
 
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
-  --chat     /login, /model, /effort, /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --chat     /login, /logout, /model, /effort, /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
@@ -62,21 +60,35 @@ async function main(): Promise<void> {
   const debug = chat && args.includes("--debug");
   if (!chat && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const authDirectory = modelAuthDirectory();
+  const secrets = new Set<string>();
+  let log: SessionLog | undefined;
+  let session: AgentSession | undefined;
+  let authStorageNotice: string | undefined;
   // API-key one-shots need no state directory; an existing OAuth grant still takes precedence.
-  if (chat || existsSync(join(authDirectory, "auth.json"))) access = createModelAccess(process.env, await createModelAuth(authDirectory));
+  try {
+    if (chat || hasModelAuth(authDirectory)) access = createModelAccess(process.env, await createModelAuth(authDirectory, values => {
+      const added = values.filter(value => !secrets.has(value));
+      if (!added.length) return;
+      for (const value of added) secrets.add(value);
+      log?.addSecrets(added);
+      session?.compaction?.addSecrets(added);
+    }));
+  } catch (error) {
+    if (!(error instanceof ModelAuthDirectoryError)) throw error;
+    authStorageNotice = `${error.message} /login et /logout sont indisponibles tant que HARNESS_AUTH_DIR ne désigne pas un dossier privé (0700).`;
+    if (!chat) process.stderr.write(`${authStorageNotice}\n`);
+  }
   await access.initialize();
   let selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
   let effort: ModelThinkingLevel = "max";
   access.resolve(selector, { requireAuth: !chat });
   const controller = new AbortController();
   let signalExitCode = 0;
-  let log: SessionLog | undefined;
   let outcome: "finished" | "error" | "cancelled" = "finished";
   const interrupt = () => { signalExitCode = 130; log?.cancel("SIGINT"); controller.abort(); };
   const terminate = () => { signalExitCode = 143; log?.cancel("SIGTERM"); controller.abort(); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
-  let session: AgentSession | undefined;
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: interrupt, models: () => access.list({ configuredOnly: true }) }) : undefined;
@@ -88,11 +100,11 @@ async function main(): Promise<void> {
     unsubscribe = undefined;
     log?.finish(signal.aborted ? "cancelled" : "finished");
     try {
-      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector, subagents,
+      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector, subagents, secrets,
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, allowUnconfiguredModel: chat,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat,
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
@@ -119,7 +131,7 @@ async function main(): Promise<void> {
   try {
     session = await createSession(controller.signal);
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
-      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession, modelAccess: access,
+      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession, modelAccess: access, authStorageNotice,
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
     else {
       const answer = await session.run(prompt, controller.signal);

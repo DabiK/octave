@@ -1,21 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { addSecretVariants, maskSecrets } from "../secrets.ts";
 
 export interface SourceRef { id: string; digest: string }
 export interface ArchiveRecord extends SourceRef {
   schemaVersion: 1; kind: string; bytes: number; losses: string[]; payload: unknown;
 }
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const privateKey = /^(headers?|authorization|auth|credentials?|api[_-]?key|password|token|env|environment|signature|access[_-]?token|refresh[_-]?token|private[_-]?key|secret|thinking|thinkingSignature|textSignature)$/i;
+const privateKey = /^(headers?|authorization|auth|credentials?|api[_-]?key|password|token|env|environment|signature|access[_-]?token|refresh[_-]?token|id[_-]?token|private[_-]?key|secret|thinking|thinkingSignature|textSignature)$/i;
+const redacted = "[credential removed]";
 
 /** Deliberately expurgated boundary. No environment object or auth header is captured. */
 export function expurgate(value: unknown, secrets: readonly string[], losses: string[]): unknown {
+  return expurgateValue(value, secrets.filter(secret => secret.length >= 4), losses);
+}
+function expurgateValue(value: unknown, secrets: readonly string[], losses: string[]): unknown {
   if (typeof value === "string") {
-    let clean = value;
-    for (const secret of secrets) if (secret.length >= 4) clean = clean.split(secret).join("[credential removed]");
-    clean = clean.replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+\/-]+=*)/gi, "[credential removed]")
-      .replace(/((?:api[_-]?key|password|authorization|access[_-]?token)["']?\s*[=:]\s*["']?)[^\s"',;}]+/gi, "$1[credential removed]");
+    const clean = maskSecrets(value, secrets, redacted)
+      .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+\/-]+=*)/gi, redacted)
+      .replace(/((?:api[_-]?key|password|authorization|access[_-]?token)["']?\s*[=:]\s*["']?)(?!\[credential removed\])[^\s"',;}]+/gi, "$1" + redacted);
     if (clean !== value) losses.push("credential text expurgated");
     return clean;
   }
@@ -24,10 +28,12 @@ export function expurgate(value: unknown, secrets: readonly string[], losses: st
       losses.push("private thinking omitted"); return false;
     }
     return true;
-  }).map(item => expurgate(item, secrets, losses));
+  }).map(item => expurgateValue(item, secrets, losses));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
     if (privateKey.test(key)) { losses.push(`field ${key} omitted`); return []; }
-    return [[key, expurgate(item, secrets, losses)]];
+    const clean = maskSecrets(key, secrets, redacted);
+    if (clean !== key) losses.push("credential text expurgated");
+    return [[clean, expurgateValue(item, secrets, losses)]];
   }));
   return value;
 }
@@ -38,11 +44,11 @@ export class Archive {
   readonly sessionId: string;
   private sequence = 0;
   private readonly records: ArchiveRecord[] = [];
-  private readonly secrets: readonly string[];
+  private secrets: string[] = [];
   constructor(directory: string, secrets: readonly string[] = []) {
     this.directory = directory;
     this.sessionId = randomUUID();
-    this.secrets = secrets;
+    this.addSecrets(secrets);
     // Never silently attach a second writer to an existing session directory.
     mkdirSync(directory, { recursive: true });
     const lock = openSync(join(directory, "owner.json"), "wx", 0o600);
@@ -50,9 +56,11 @@ export class Archive {
     finally { closeSync(lock); }
     mkdirSync(join(directory, "records"));
   }
+  addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
+
   clean(value: unknown): { payload: unknown; losses: string[] } {
     const losses: string[] = [];
-    const payload = expurgate(value, this.secrets, losses);
+    const payload = expurgateValue(value, this.secrets, losses);
     return { payload: JSON.parse(JSON.stringify(payload)), losses: [...new Set(losses)] };
   }
   immutable(path: string, value: unknown): void {

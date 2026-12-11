@@ -100,3 +100,15 @@ test("OAuth Pi : refresh concurrent sérialisé entre deux stores, aucune clé A
   assert.equal(requests.length, 0);
   assert.equal((await first.credentials.read("openai") as OAuthCredential).refresh, credential.refresh, "failed refresh preserves the stored credential");
 });
+
+test("store : seuls les jetons et clés longs, imbriqués compris, sont signalés comme secrets", async t => {
+  const root = mkdtempSync(join(tmpdir(), "harness-secrets-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reported = new Set<string>();
+  const auth = await createModelAuth(root, values => { for (const value of values) reported.add(value); });
+  await auth.credentials.modify("openai", async () => ({ ...credential, plan: "plus", account: { id: "fixture-account-0123456789" } }));
+  await auth.credentials.modify("openai-codex", async () => ({ type: "api_key", env: { CODEX_KEY: "fixture-nested-key-0123456789" } }));
+  assert.ok(reported.has(credential.access) && reported.has(credential.refresh));
+  assert.ok(reported.has("fixture-account-0123456789") && reported.has("fixture-nested-key-0123456789"));
+  for (const value of ["plus", "oauth", "fixture-issued-client", "chatgpt.tokens.use.direct"]) assert.ok(!reported.has(value), value);
+});

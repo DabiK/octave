@@ -9,6 +9,7 @@ import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import { redactor } from "../tools/bench/process.ts";
+import { addSecretVariants, environmentSecrets, maskSecrets } from "./secrets.ts";
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
@@ -79,7 +80,8 @@ export class SessionLog {
   readonly directory: string;
   readonly path: string;
   private readonly fd: number;
-  private readonly clean: (text: string) => string;
+  private secrets: string[] = [];
+  private readonly cleanPatterns = redactor({});
   private readonly unsubscribers = new Map<string, () => void>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   private readonly origins = new Map<string, string | null>();
@@ -94,13 +96,10 @@ export class SessionLog {
   private finalStatus?: FinalStatus;
   private readonly onFailure?: () => void;
 
-  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; onFailure?: () => void }) {
+  constructor(options: { cwd?: string; root?: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy; environment?: NodeJS.ProcessEnv; secrets?: Iterable<string>; onFailure?: () => void }) {
     const cwd = resolve(options.cwd ?? process.cwd());
     const environment = options.environment ?? process.env;
-    const secrets = Object.entries(environment).filter(([key, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && value && value.trim().length >= 4);
-    this.clean = redactor({ ...environment, ...Object.fromEntries(secrets.flatMap(([, value], i) =>
-      [value!, value!.trim(), JSON.stringify(value!).slice(1, -1), JSON.stringify(value!.trim()).slice(1, -1)]
-        .map((variant, j) => [`SESSION_SECRET_${i}_${j}`, variant]))) });
+    this.addSecrets([...environmentSecrets(environment), ...(options.secrets ?? [])]);
     this.onFailure = options.onFailure;
     const root = resolve(options.root ?? sessionLogRoot(cwd, environment));
     privateDirectory(root);
@@ -118,6 +117,10 @@ export class SessionLog {
     this.heartbeat.unref();
     if (this.failed) { clearInterval(this.heartbeat); closeSync(this.fd); this.closed = true; throw new Error("Impossible d'initialiser le journal de session."); }
   }
+
+  addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
+
+  private clean = (text: string): string => this.cleanPatterns(maskSecrets(text, this.secrets, "[REDACTED]"));
 
   private fail(): void {
     if (this.failed) return;

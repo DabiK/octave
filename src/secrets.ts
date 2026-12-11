@@ -1,0 +1,23 @@
+/** Formes possibles dans les arguments d'outil et les messages sérialisés. */
+function secretVariants(value: string): string[] {
+  if (!value) return [];
+  const variants = [value, JSON.stringify(value).slice(1, -1)];
+  try { variants.push(encodeURIComponent(value)); } catch { /* JSON échappe déjà les moitiés de paires UTF-16 isolées. */ }
+  return variants;
+}
+
+export function maskSecrets(text: string, variants: readonly string[], replacement: string): string {
+  for (const variant of variants) text = text.split(variant).join(replacement);
+  return text;
+}
+
+export function addSecretVariants(current: readonly string[], values: Iterable<string>): string[] {
+  const variants = new Set(current);
+  for (const value of values) for (const variant of secretVariants(value)) variants.add(variant);
+  return [...variants].sort((a, b) => b.length - a.length);
+}
+
+export function environmentSecrets(environment: NodeJS.ProcessEnv): string[] {
+  return Object.entries(environment).flatMap(([name, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(name) && value && value.length >= 4
+    ? [value, ...(value.trim().length >= 4 ? [value.trim()] : [])] : []);
+}
