@@ -1,6 +1,7 @@
 export const CHAT_COMMANDS = [
   { name: "help", description: "Commandes et raccourcis" },
   { name: "login", description: "Connecter ChatGPT : /login [openai|openai-codex]" },
+  { name: "logout", description: "Retirer une connexion ChatGPT avec /logout [openai|openai-codex] (openai par défaut)" },
   { name: "model", description: "Choisir un modèle avec ↑↓ et Entrée ou /model provider/modèle" },
   { name: "effort", description: "Raisonnement : /effort off|minimal|low|medium|high|xhigh|max" },
   { name: "cells", description: "Cellules Python observées ; /cells N pour le détail" },

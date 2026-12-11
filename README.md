@@ -74,6 +74,8 @@ Puis, dans le chat :
 
 Ouvrez le lien proposé avec **Ctrl+O** ou copiez-le avec **Ctrl+Y**, autorisez la connexion dans le navigateur, puis choisissez un modèle OpenAI dans `/model`. Si le retour automatique ne fonctionne pas, la TUI accepte l'URL de retour dans une saisie dédiée. **Échap** ou `/cancel` annule la connexion. `/login openai-codex` propose l'autre fournisseur Codex.
 
+Utilisez `/logout` pour retirer la connexion locale au fournisseur `openai`, ou `/logout openai-codex` pour retirer celle de Codex. Si `OPENAI_API_KEY` est définie, elle redevient utilisable dans le chat dès le retrait de la connexion OpenAI.
+
 La connexion utilise les droits et limites de votre compte ; le catalogue local ne garantit pas l'accès à tous les modèles. Les connexions Pi ou Codex déjà présentes sur la machine ne sont pas importées.
 
 ## Modèles et accès
@@ -95,9 +97,10 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 ```
 
 - `.env.local` est chargé par les scripts npm. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
-- Les connexions sont conservées dans `~/.harness/`, ou dans `HARNESS_AUTH_DIR` : dossier privé `0700`, fichiers `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
+- Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
+- Si le dossier de connexion est trop permissif, le chat et les demandes ponctuelles utilisent les clés de l'environnement. `/login` et `/logout` restent indisponibles pendant ce lancement.
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
-- Le raisonnement demandé est `max` par défaut, adapté par Pi aux capacités du modèle. `/effort` permet de le modifier dans le chat ; les prochains workers héritent du réglage.
+- Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
 
 ## Dans le terminal
 
@@ -106,6 +109,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 | Commande | Usage |
 | :--- | :--- |
 | `/help` | Commandes et raccourcis disponibles |
+| `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
 | `/model` · `/effort` | Choisir le modèle et son niveau de raisonnement au repos |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
 | `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |

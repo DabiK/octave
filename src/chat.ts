@@ -37,6 +37,7 @@ export interface ChatOptions {
   /** Called after the previous session has fully closed. Reattach UI/log observers here. */
   createSession?: (signal: AbortSignal) => Promise<AgentSession>;
   modelAccess?: ManagedModelAccess;
+  authStorageNotice?: string;
   onConfigurationChange?: (session: AgentSession) => void;
 }
 
@@ -70,6 +71,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
     options.signal.throwIfAborted();
     if (options.ui) { options.ui.setSession(session); options.ui.start(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
     else options.diagnostics.write(`[chat] ${help}\n`);
+    if (options.authStorageNotice) note(options.authStorageNotice);
     if (terminal) lines?.prompt();
     for await (const line of iterator) {
       if (options.signal.aborted) break;
@@ -89,10 +91,11 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
       if (command === "/help") view("Aide Harness", help);
-      else if (/^\/(login|model|effort)(?:\s|$)/.test(command)) {
+      else if (/^\/(login|logout|model|effort)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
         try {
+          if ((name === "/login" || name === "/logout") && options.authStorageNotice) throw new AgentRunError(options.authStorageNotice);
           if (name === "/login") {
             if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
             if (!terminal || !options.ui) throw new AgentRunError("/login nécessite la TUI interactive : lancez npm run chat dans un terminal.");
@@ -121,6 +124,11 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
               note(login.signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
                 : "Connexion échouée. Vérifiez le réseau, l'autorisation ChatGPT et la disponibilité du port 1455, puis relancez /login.");
             } finally { ui.endLogin(); }
+          } else if (name === "/logout") {
+            if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
+            const provider = arg || "openai";
+            await options.modelAccess.logout(provider, options.signal);
+            note(`Connexion retirée (${provider}).`);
           } else if (name === "/model") {
             if (!options.modelAccess) throw new AgentRunError("Catalogue des modèles indisponible pour ce chat.");
             let selected = arg;
@@ -139,7 +147,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             }
           } else if (!arg) {
             const p = session.thinking;
-            view("Effort de raisonnement", `Demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}\nNiveaux du modèle : ${p.supportedThinkingLevels.join(", ")}\nChoisir : /effort ${EFFORT_LEVELS.join("|")}\nLes prochains workers héritent du réglage ; Pi l'adapte à leur modèle.`);
+            view("Effort de raisonnement", `Demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}\nNiveaux du modèle : ${p.supportedThinkingLevels.join(", ")}\nChoisir : /effort ${EFFORT_LEVELS.join("|")}\nLes prochains workers héritent du réglage et Pi l'adapte à leur modèle. Au spawn, vous pouvez demander explicitement thinking='max'.`);
           } else {
             session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
             const p = session.thinking;

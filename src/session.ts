@@ -24,6 +24,7 @@ import type { TeamMember } from "./team-mailbox.ts";
 
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
+import { environmentSecrets } from "./secrets.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
@@ -102,6 +103,7 @@ export interface SessionOptions {
   resourceDiscovery?: ResourceDiscovery;
   /** Standard automatic/manual compaction. Main agent only. */
   compaction?: CompactionOptions;
+  secrets?: Iterable<string>;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
   /** Recipient model calls between unread reminders. Zero keeps manual reading only. */
@@ -201,9 +203,9 @@ export class AgentSession {
     if (options.effort !== undefined && !EFFORT_LEVELS.includes(options.effort)) throw new AgentRunError("Effort invalide.");
     signal?.throwIfAborted();
     let session: AgentSession | undefined;
-    const secrets = Object.entries(process.env).filter(([name]) => /(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)/i.test(name)).map(([, value]) => value ?? "");
     if (options.compaction?.contextWindow !== undefined && options.compaction.contextWindow > model.contextWindow) throw new AgentRunError("Fenêtre compaction supérieure au modèle.");
-    const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow }, secrets,
+    const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
+      [...environmentSecrets(process.env), ...(options.secrets ?? [])],
       checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal)) : undefined;
     const effectiveOptions = compaction ? { ...options, onTrace: ((event) => {
       if (event.agentId === "main") compaction.observe(event);

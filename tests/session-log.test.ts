@@ -45,7 +45,7 @@ test("journal : configuration modèle/effort actualisée, identité initiale con
 });
 function cli(args: string[], root: string) {
   return spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", timeout: 5000,
-    env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });
+    env: { ...process.env, HARNESS_AUTH_DIR: root, HARNESS_SESSION_LOG_DIR: root, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });
 }
 
 test("journal Pi/Python réel : lecture concurrente depuis un autre processus, workers et deux tours reliés", { timeout: 15000 }, async () => {
@@ -212,10 +212,10 @@ test("inspection CLI sans clé : découverte, tail, worker inconnu, identifiant 
 });
 
 test("CLI --chat ferme les journaux au repos et /new crée deux identités sans fournisseur", () => {
-  const root = directory();
+  const root = directory(), auth = directory();
   try {
     const result = spawnSync(process.execPath, ["src/cli.ts", "--chat"], { encoding: "utf8", input: "/new\n/exit\n", timeout: 8000,
-      env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, PI_MODEL: modelName, OPENAI_API_KEY: "test-no-network" } });
+      env: { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: root, PI_MODEL: modelName, OPENAI_API_KEY: "test-no-network" } });
     assert.equal(result.status, 0, result.stderr);
     const ids = readdirSync(root);
     assert.equal(ids.length, 2, result.stdout);
@@ -225,7 +225,7 @@ test("CLI --chat ferme les journaux au repos et /new crée deux identités sans 
       assert.equal(events.at(-1).data.status, "finished");
       assert.ok(!events.some(e => e.type === "model_started"));
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true }); }
 });
 
 // Native transport is intercepted before SDK initialization; provider cannot be reached.
@@ -236,7 +236,7 @@ test("one-shot CLI garde stdout exact et persiste le message et sa réponse", ()
   const logs = join(root, "logs");
   try {
     const result = spawnSync(process.execPath, ["--import", fixture, resolve("src/cli.ts"), "message exact"], { encoding: "utf8", timeout: 5000,
-      env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
+      env: { ...process.env, HARNESS_AUTH_DIR: root, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, "réponse exacte\n");
     const [id] = readdirSync(logs);
@@ -255,7 +255,7 @@ test("annulation CLI pendant un appel intercepté : footer cancelled après ferm
     return new Promise((_resolve,reject) => options.signal.addEventListener('abort', () => reject(new Error('offline abort')), {once:true}));
   };`);
   const child = spawn(process.execPath, ["--import", fixture, "src/cli.ts", "--chat"], { stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
+    env: { ...process.env, HARNESS_AUTH_DIR: root, HARNESS_SESSION_LOG_DIR: logs, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-no-network" } });
   const exit = once(child, "close");
   const watchdog = setTimeout(() => child.kill("SIGKILL"), 6000);
   try {

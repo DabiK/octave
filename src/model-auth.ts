@@ -1,23 +1,46 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, linkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, linkSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { CredentialStore, Credential, LoginOptions, AuthOperationOptions } from "@earendil-works/pi-ai";
 import { AgentRunError } from "./agent-run.ts";
 
 /** Harness-owned store, separate from Pi and Codex accounts. Tokens never enter session logs. */
 export function modelAuthDirectory(): string { return process.env.HARNESS_AUTH_DIR?.trim() || join(homedir(), ".harness"); }
 
-export async function createModelAuth(directory = modelAuthDirectory()):
-Promise<{ credentials: CredentialStore; login: LoginOptions }> {
+const storageError = () => new AgentRunError("Stockage de connexion Harness indisponible. Vérifiez HARNESS_AUTH_DIR (dossier 0700, fichiers 0600).");
+export class ModelAuthDirectoryError extends AgentRunError {}
+function authRoot(directory: string): string {
+  if (!isAbsolute(directory)) throw new ModelAuthDirectoryError("HARNESS_AUTH_DIR doit être un chemin absolu.");
+  return resolve(directory);
+}
+function checkDirectory(dir: Stats): void {
+  if (!dir.isDirectory() || (process.platform !== "win32" &&
+    ((dir.mode & 0o077) !== 0 || process.getuid && dir.uid !== process.getuid()))) {
+    throw new ModelAuthDirectoryError("Stockage de connexion Harness indisponible.");
+  }
+}
+
+/** Un lancement ponctuel avec une clé d'environnement peut se passer de créer le store. */
+export function hasModelAuth(directory: string): boolean {
+  const root = authRoot(directory);
   try {
-    const root = resolve(directory);
+    const dir = lstatSync(root, { throwIfNoEntry: false });
+    if (dir?.isDirectory()) checkDirectory(dir);
+    return existsSync(join(root, "auth.json"));
+  } catch (error) { if (error instanceof ModelAuthDirectoryError) throw error; throw storageError(); }
+}
+
+const credentialMetadata = new Set(["type", "expires", "scopes", "clientId"]);
+export async function createModelAuth(directory = modelAuthDirectory(), onSecrets?: (values: readonly string[]) => void):
+Promise<{ credentials: CredentialStore; login: LoginOptions }> {
+  const root = authRoot(directory);
+  try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    const dir = lstatSync(root);
-    if (!dir.isDirectory() || dir.isSymbolicLink() || (process.platform !== "win32" &&
-      ((dir.mode & 0o077) !== 0 || process.getuid && dir.uid !== process.getuid()))) throw new Error("private directory required");
+    checkDirectory(lstatSync(root));
     const checkFile = (path: string) => {
       try {
         const stat = lstatSync(path);
@@ -38,21 +61,34 @@ Promise<{ credentials: CredentialStore; login: LoginOptions }> {
     };
     const authPath = join(root, "auth.json");
     createPrivateFile(authPath, "{}");
+    // Jetons et clés, imbriqués compris ; une chaîne courte (offre, région) n'est pas un secret et masquerait du texte ordinaire.
+    const secretsOf = (value: unknown): string[] => typeof value === "string" ? (value.length >= 12 ? [value] : [])
+      : value && typeof value === "object" ? Object.entries(value).flatMap(([name, item]) => credentialMetadata.has(name) ? [] : secretsOf(item)) : [];
+    const report = (data: Record<string, Credential>) => {
+      if (!onSecrets) return;
+      const values = secretsOf(data);
+      if (values.length) onSecrets(values);
+    };
     const read = (): Record<string, Credential> => {
-      checkFile(authPath);
-      const data: unknown = JSON.parse(readFileSync(authPath, "utf8"));
-      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("invalid auth store");
-      for (const value of Object.values(data)) {
-        if (!value || typeof value !== "object" || !("type" in value) ||
-          (value.type !== "api_key" && value.type !== "oauth")) throw new Error("invalid credential");
-      }
-      return data as Record<string, Credential>;
+      try {
+        checkFile(authPath);
+        const data: unknown = JSON.parse(readFileSync(authPath, "utf8"));
+        if (!data || typeof data !== "object" || Array.isArray(data)) throw storageError();
+        for (const value of Object.values(data)) {
+          if (!value || typeof value !== "object" || !("type" in value) ||
+            (value.type !== "api_key" && value.type !== "oauth")) throw storageError();
+        }
+        const credentials = data as Record<string, Credential>;
+        report(credentials);
+        return credentials;
+      } catch { throw storageError(); }
     };
     const write = (data: Record<string, Credential>) => {
       const temporary = join(root, `auth-${randomUUID()}.tmp`);
       try {
         writeFileSync(temporary, JSON.stringify(data), { flag: "wx", mode: 0o600 });
         renameSync(temporary, authPath);
+        report(data);
       } finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; } }
     };
     async function locked<T>(operation: (check: () => void) => Promise<T>, options?: AuthOperationOptions): Promise<T> {
@@ -98,5 +134,5 @@ Promise<{ credentials: CredentialStore; login: LoginOptions }> {
         return id;
       } catch { throw new AgentRunError("Identifiant d'installation Harness illisible. Vérifiez HARNESS_AUTH_DIR (dossier 0700, fichiers 0600)."); }
     } } };
-  } catch { throw new AgentRunError("Stockage de connexion Harness indisponible. Vérifiez HARNESS_AUTH_DIR (dossier 0700, fichiers 0600)."); }
+  } catch (error) { if (error instanceof ModelAuthDirectoryError) throw error; throw storageError(); }
 }
