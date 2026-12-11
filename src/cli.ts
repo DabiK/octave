@@ -18,7 +18,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
-  --attach [dossier de session] : rejoindre le moteur avec le client ligne
+  --attach [dossier de session] : rejoindre le moteur (TUI dans un terminal, client ligne sinon)
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
@@ -37,8 +37,13 @@ async function main(): Promise<void> {
     if (process.argv.length > 4 || process.argv[3]?.startsWith("--")) throw new AgentRunError("Usage : --attach [dossier de session]");
     const { findEngine } = await import("./engine/discovery.ts");
     const info = findEngine(sessionLogRoot(), process.argv[3]);
-    const { runEngineClient } = await import("./engine/client.ts");
-    process.exitCode = await runEngineClient(info);
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+      const { runEngineTui } = await import("./engine/tui-client.ts");
+      process.exitCode = await runEngineTui(info);
+    } else {
+      const { runEngineClient } = await import("./engine/client.ts");
+      process.exitCode = await runEngineClient(info);
+    }
     return;
   }
   const { args, subagents, maxDepth } = parseSubagentsArgs(process.argv.slice(2));
@@ -116,6 +121,7 @@ async function main(): Promise<void> {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
+  let hub: EngineHub | undefined;
   const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
     // runChat closes the previous conversation before /new invokes this factory.
     await session?.close();
@@ -127,17 +133,22 @@ async function main(): Promise<void> {
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
+    if (serve) {
+      const { EngineHub } = await import("./engine/hub.ts");
+      hub = new EngineHub(undefined, currentLog, { signal });
+    }
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) {
-        currentLog.onTrace(event); ui?.trace(event);
+        currentLog.onTrace(event); ui?.trace(event); hub?.onTrace(event);
         if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
       },
       onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
         ui?.attach(agent, agentId, runtime);
+        hub?.onAgent(agent, agentId);
       } });
     if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     ui?.note(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
@@ -151,7 +162,6 @@ async function main(): Promise<void> {
     });
     return session;
   };
-  let hub: EngineHub | undefined;
   let stopServer: ((reason: string) => Promise<void>) | undefined;
   try {
     session = await createSession(controller.signal);
@@ -168,11 +178,10 @@ async function main(): Promise<void> {
       if (check.note) diagnostic(engineLog.mask(check.note));
       const unavailableReason = check.state === "missing" || check.state === "denied"
         ? "Accès au modèle indisponible. Lancez npm run chat puis utilisez /login." : undefined;
-      const { EngineHub } = await import("./engine/hub.ts");
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
-      hub = new EngineHub(session, engineLog, { signal: controller.signal, unavailableReason });
-      const server = await startEngineServer(hub, engineLog, serve).catch(error => {
+      hub!.bindSession(session, unavailableReason);
+      const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Démarrage du moteur impossible${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);
       });
@@ -200,7 +209,10 @@ async function main(): Promise<void> {
     } finally {
       try { log?.finish(outcome === "error" ? "error" : controller.signal.aborted ? "cancelled" : outcome); }
       finally {
-        try { if (stopServer) await stopServer("Arrêt du moteur."); }
+        try {
+          if (stopServer) await stopServer("Arrêt du moteur.");
+          else hub?.close("Arrêt du moteur.");
+        }
         finally {
           ui?.close();
           process.off("SIGINT", interrupt);

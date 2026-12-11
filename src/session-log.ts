@@ -14,8 +14,13 @@ import { MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
+const PYTHON_ACTIVITY_INTERVAL_MS = 100;
 export class SessionLogError extends Error {}
 type FinalStatus = "finished" | "error" | "cancelled";
+interface PythonActivity {
+  agentId: string; cellId: string | null; channel: string; links: Record<string, unknown>; turnId: string | null;
+  receivedChars: number; fragments: number; writtenAt: number; timer?: ReturnType<typeof setTimeout>;
+}
 export interface SessionIdentity {
   schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null;
   cwd: string; startedAt: string; mode: "chat" | "one-shot"; model: string; subagents?: SubagentPolicy;
@@ -87,6 +92,7 @@ export class SessionLog {
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   private readonly origins = new Map<string, string | null>();
+  private readonly pythonActivity = new Map<string, PythonActivity>();
   /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
   private readonly calls = new Map<string, string>();
   private sequence = 0;
@@ -185,6 +191,42 @@ export class SessionLog {
     }
   }
 
+  private writePythonActivity(activity: PythonActivity): void {
+    const { agentId, channel, links, turnId, receivedChars, fragments } = activity;
+    if (!fragments) return;
+    activity.receivedChars = 0;
+    activity.fragments = 0;
+    activity.writtenAt = performance.now();
+    this.record("python_activity", { ...links, channel, receivedChars, fragments, outputTextOmitted: true }, agentId, turnId);
+  }
+
+  private collectPythonActivity(agentId: string, cellId: string | null, channel: string, links: Record<string, unknown>, turnId: string | null, receivedChars: number): void {
+    if (this.closed || this.failed) return;
+    const key = JSON.stringify([agentId, cellId, channel]);
+    const activity = this.pythonActivity.get(key) ?? { agentId, cellId, channel, links, turnId, receivedChars: 0, fragments: 0, writtenAt: -Infinity };
+    this.pythonActivity.set(key, activity);
+    activity.receivedChars += receivedChars;
+    activity.fragments++;
+    if (performance.now() - activity.writtenAt < PYTHON_ACTIVITY_INTERVAL_MS) return;
+    const write = () => {
+      if (!activity.fragments) { this.pythonActivity.delete(key); return; }
+      activity.timer = setTimeout(write, PYTHON_ACTIVITY_INTERVAL_MS).unref();
+      this.writePythonActivity(activity);
+    };
+    clearTimeout(activity.timer);
+    write();
+  }
+
+  private flushPythonActivity(agentId?: string, cellId?: string | null): void {
+    for (const [key, activity] of this.pythonActivity) {
+      if (agentId !== undefined && activity.agentId !== agentId) continue;
+      if (cellId !== undefined && activity.cellId !== cellId) continue;
+      clearTimeout(activity.timer);
+      this.pythonActivity.delete(key);
+      this.writePythonActivity(activity);
+    }
+  }
+
   readonly onAgent = (agent: Agent, agentId: string): void => {
     const unsubscribe = agent.subscribe(event => {
       try {
@@ -221,6 +263,7 @@ export class SessionLog {
   readonly onTrace: ReplObserver = event => {
     try {
       const agentId = typeof event.agentId === "string" ? event.agentId : "main";
+      const cellId = typeof event.cellId === "string" ? event.cellId : null;
       const links = Object.fromEntries(["callId", "toolCallId", "cellId"].flatMap(key => typeof event[key] === "string" ? [[key, event[key]]] : []));
       if (event.type === "child_admitted") this.rememberOrigin(`agent:${agentId}`, this.turnId);
       if (event.type === "model_input" && typeof event.callId === "string") this.rememberOrigin(`call:${event.callId}`, this.origins.get(`agent:${agentId}`) ?? this.turnId);
@@ -252,16 +295,21 @@ export class SessionLog {
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
           this.record("model_started", { callId: event.callId, purpose: event.purpose }, agentId); break;
         case "cell_start": this.record("cell_started", links, agentId, origin); break;
-        case "cell_end": this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
-        case "cell_failure": this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
+        case "cell_end":
+          this.flushPythonActivity(agentId, cellId);
+          this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
+        case "cell_failure":
+          this.flushPythonActivity(agentId, cellId);
+          this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
         case "runtime_event": {
-          const runtime = event.event as { event?: string; text?: string; ename?: string; evalue?: string } | undefined;
-          if (runtime && ["stdout", "stderr", "result"].includes(runtime.event ?? "") && typeof runtime.text === "string") {
+          const runtime = event.event as { event?: string; text?: string } | undefined;
+          if ((runtime?.event === "stdout" || runtime?.event === "stderr" || runtime?.event === "result") && typeof runtime.text === "string") {
             // Output arrives in arbitrary fragments and may already be runtime-truncated.
             // Persist activity only: per-fragment masking cannot protect split credentials.
-            this.record("python_activity", { ...links, channel: runtime.event, receivedChars: runtime.text.length, outputTextOmitted: true }, agentId, typeof event.cellId === "string" ? origin : null);
+            this.collectPythonActivity(agentId, cellId, runtime.event, links, cellId === null ? null : origin, runtime.text.length);
           } else if (runtime?.event === "error") {
-            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis)." }, agentId, typeof event.cellId === "string" ? origin : null);
+            this.flushPythonActivity(agentId, cellId);
+            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis)." }, agentId, cellId === null ? null : origin);
           }
           break;
         }
@@ -276,6 +324,7 @@ export class SessionLog {
             : { names: variableNames, count: event.count, truncated: event.truncated }, agentId); break;
         }
         case "agent_settled":
+          this.flushPythonActivity(agentId);
           this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus }, agentId);
           this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
@@ -303,6 +352,7 @@ export class SessionLog {
     this.unsubscribers.clear();
     this.activity = status;
     this.finalStatus = status;
+    this.flushPythonActivity();
     this.record("session_finished", { status });
     this.listeners.clear();
     try { fsyncSync(this.fd); } catch { this.fail(); }

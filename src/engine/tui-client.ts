@@ -1,0 +1,202 @@
+import type { Terminal } from "@earendil-works/pi-tui";
+import type { Readable, Writable } from "node:stream";
+import { renderChatAnswer } from "../chat.ts";
+import { CHAT_COMMANDS } from "../chat-commands.ts";
+import { ChatUI } from "../chat-ui.ts";
+import type { ChatAgent, ChatAgentEvent } from "../chat-ui.ts";
+import type { SessionEvent } from "../session-log.ts";
+import { openEngineConnection } from "./connection.ts";
+import type { EngineSocketFactory } from "./connection.ts";
+import type { EngineInfo } from "./discovery.ts";
+import type { EngineActivity, EngineMessage } from "./protocol.ts";
+
+const localCommands = new Set(["/vars", "/model", "/effort", "/login", "/logout", "/new", "/compact", "/skills"]);
+const alternative = "Utilisez npm run chat ou relancez le moteur pour changer sa configuration.";
+const commands = CHAT_COMMANDS.filter(({ name }) => !localCommands.has(`/${name}`)).map(command =>
+  command.name === "exit" ? { ...command, description: "Quitter la TUI en laissant tourner le moteur" } : command);
+const help = ["Entrée envoie au Principal. Alt+Entrée ajoute une ligne. Ctrl+O ouvre les cellules.",
+  "Ctrl+C arrête le tour. Deux pressions au repos quittent la TUI.",
+  ...commands.map(({ name, description }) => `/${name} — ${description}`),
+  `${[...localCommands].join(", ")} sont indisponibles en mode attaché. ${alternative}`].join("\n");
+
+type AgentListener = (event: ChatAgentEvent) => void;
+interface SignalSource {
+  on(signal: NodeJS.Signals, listener: () => void): void;
+  off(signal: NodeJS.Signals, listener: () => void): void;
+}
+
+function fakeAgent(model: string) {
+  const slash = model.indexOf("/");
+  const state = { model: slash < 0 ? { provider: "", id: model } : { provider: model.slice(0, slash), id: model.slice(slash + 1) } };
+  let listener: AgentListener | undefined;
+  const agent: ChatAgent = { state, subscribe(next) { listener = next; return () => { if (listener === next) listener = undefined; }; } };
+  return { agent, emit(event: ChatAgentEvent) { listener?.(event); } };
+}
+
+function journalText(value: unknown, forceExcerpt = false): string | undefined {
+  const excerpt = value as { text?: unknown; truncated?: unknown } | undefined;
+  if (typeof excerpt?.text !== "string") return;
+  return forceExcerpt || excerpt.truncated === true ? `${excerpt.text}\n[Extrait du journal]` : excerpt.text;
+}
+
+export async function runEngineTui(info: EngineInfo, options: {
+  input?: Readable; output?: Writable; terminalAdapter?: Terminal; createSocket?: EngineSocketFactory;
+  signals?: SignalSource;
+} = {}): Promise<number> {
+  const input = options.input ?? process.stdin;
+  const signals = options.signals ?? process;
+  const agents = new Map<string, ReturnType<typeof fakeAgent>>();
+  const models = new Map<string, string>();
+  const shown = new Set<string>();
+  let turn: { id: string | null; begun?: boolean; assistant?: string; failure?: string } | undefined;
+  let activity: EngineActivity = "idle", initialActivity: EngineActivity = "idle";
+  let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0;
+  let connection: ReturnType<typeof openEngineConnection> | undefined;
+
+  const ui = new ChatUI({ output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
+    commands, onInterrupt: finish, interruptPendingTurn() {
+      if (activity !== "turn") return false;
+      interrupt();
+      return true;
+    }, onCommand(command) {
+      if (command === "/exit" || command === "/quit") finish(0);
+      else if (command === "/help") ui.showView("Aide Octave · mode attaché", help);
+      else {
+        const name = command.split(/\s+/, 1)[0]!;
+        if (!localCommands.has(name)) return false;
+        ui.note(`${name} indisponible en mode attaché. ${alternative}`);
+      }
+      return true;
+    } });
+
+  function finish(code: number): void {
+    if (finished) return;
+    exitCode = code; finished = true; connection?.close(); ui.endInput();
+  }
+  function endInput(): void { ui.endInput(); }
+  function interrupt(): void {
+    if (!live || !connection?.send({ type: "interrupt", id: String(++nextId) })) ui.note("Connexion au moteur indisponible.");
+  }
+  function signalInterrupt(): void { ui.handleInterrupt(); }
+  function signalTerminate(): void { finish(143); }
+  function signalHangup(): void { finish(129); }
+  function begin(prompt?: string): void {
+    turn ??= { id: null };
+    if (turn.begun) return;
+    turn.begun = true;
+    ui.beginTurn(prompt, interrupt);
+  }
+  function finishFromJournal(): void {
+    if (!turn) return;
+    const { assistant, failure, begun } = turn;
+    turn = undefined;
+    if (failure) ui.failTurn(failure);
+    else if (assistant) ui.finishTurn(assistant);
+    else if (begun) ui.failTurn("Fin du tour non observée.");
+  }
+  function agent(id: string) {
+    let source = agents.get(id);
+    if (!source) {
+      source = fakeAgent(models.get(id) ?? "");
+      agents.set(id, source);
+      ui.attach(source.agent, id);
+    }
+    return source;
+  }
+  function eventReceived(event: SessionEvent): void {
+    const { agentId: id, type, data, turnId } = event;
+    if (id && ["agent_created", "agent_configured", "worker_created"].includes(type) && typeof data.model === "string") {
+      models.set(id, data.model);
+      if (!live && id === "main" && type === "agent_configured") ui.trace({ ...data, type, agentId: id });
+    }
+    if (type === "worker_created" && !live) {
+      ui.note(`Délégation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
+    }
+    if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
+    if (id !== "main") return;
+    if (type === "turn_started") {
+      if (turn?.begun && (live || turn.id === null)) turn.id ??= turnId;
+      else if (turn?.id !== turnId) { finishFromJournal(); turn = { id: turnId }; }
+      if (live) activity = "turn";
+    } else if (type === "user_message") {
+      const prompt = journalText(data.excerpt);
+      if (prompt === undefined) return;
+      if (live && !turn?.begun) begin(prompt);
+      else ui.showUserMessage(prompt);
+    } else if (type === "assistant_message" && turn && (turn.id === turnId || (live && turn.begun))) {
+      turn.assistant = journalText(data.excerpt, true);
+    } else if (type === "turn_failed") {
+      if (turn?.id !== turnId && !turn?.begun) { finishFromJournal(); turn = { id: turnId }; }
+      turn ??= { id: turnId };
+      turn.failure = journalText(data.reason);
+    } else if (type === "turn_settled" && live && data.reusable === false) activity = "closed";
+  }
+  function receive(message: EngineMessage): void {
+    switch (message.type) {
+      case "hello":
+        initialActivity = message.activity;
+        models.set("main", message.model);
+        agent("main");
+        break;
+      case "event": eventReceived(message.event); break;
+      case "live":
+        live = true;
+        activity = initialActivity;
+        if (activity === "turn") begin();
+        else {
+          finishFromJournal();
+          ui.setReadyStatus(activity === "closed" ? "Session fermée" : "Prêt");
+        }
+        if (rejoining) { ui.note("Connexion au moteur rétablie."); rejoining = false; }
+        break;
+      case "agent": agent(message.agentId).emit(message.event); break;
+      case "trace":
+        if (message.event.omitted === true) break;
+        ui.trace(message.event);
+        if (message.event.type === "agent_settled" && typeof message.event.agentId === "string" && message.event.agentId !== "main") {
+          agents.delete(message.event.agentId); models.delete(message.event.agentId);
+        }
+        break;
+      case "result":
+        if (shown.has(message.turnId)) break;
+        shown.add(message.turnId);
+        if (turn?.id && turn.id !== message.turnId && !turn.begun) finishFromJournal();
+        if (message.ok) ui.finishTurn(renderChatAnswer(message.text, message.task), message.task);
+        else ui.failTurn(message.reason);
+        turn = undefined;
+        if (live && activity !== "closed") activity = "idle";
+        if (live && activity === "closed") ui.setReadyStatus("Session fermée");
+        break;
+      case "ack": if (!message.ok) ui.note(message.reason); break;
+      case "error": ui.note(message.reason); break;
+      case "closing": ui.note(message.reason); finish(0); break;
+    }
+  }
+
+  ui.setReadyStatus("Connexion au moteur…");
+  ui.start("");
+  signals.on("SIGINT", signalInterrupt);
+  signals.on("SIGTERM", signalTerminate);
+  signals.on("SIGHUP", signalHangup);
+  input.once("end", endInput);
+  input.once("close", endInput);
+  if (input.readableEnded || input.destroyed) endInput();
+  try {
+    connection = openEngineConnection(info, { receive, note: text => ui.note(text), createSocket: options.createSocket,
+      disconnected() { live = false; rejoining = true; ui.resetAgentStreams(); }, failed: () => finish(1) });
+    for await (const line of ui.messages()) {
+      if (finished) break;
+      if (typeof line !== "string" || !line.trim()) continue;
+      if (line.trimStart().startsWith("/")) ui.note("Commande inconnue. /help pour l'aide.");
+      else if (!live || !connection.send({ type: "send", text: line, id: String(++nextId) })) ui.note("Connexion au moteur indisponible.");
+    }
+  } finally {
+    connection?.close();
+    signals.off("SIGINT", signalInterrupt);
+    signals.off("SIGTERM", signalTerminate);
+    signals.off("SIGHUP", signalHangup);
+    input.off("end", endInput); input.off("close", endInput); input.pause();
+    ui.close();
+  }
+  return exitCode;
+}

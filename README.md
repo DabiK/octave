@@ -115,7 +115,9 @@ node src/cli.ts --attach
 
 Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run serve -- --port 49152 --allow-origin http://localhost:5173` fixe le port et ajoute une origine autorisée. La commande directe est `node src/cli.ts --serve`. Le moteur affiche son adresse et le chemin du fichier privé `engine.json`, qui contient le jeton de connexion.
 
-`--attach` choisit la session la plus récemment démarrée parmi celles qui possèdent un `engine.json`. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Le client vérifie que le processus existe, envoie les lignes saisies et affiche les réponses complètes du principal. Après une coupure, il tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Le moteur conserve Python et l’historique quand le client se déconnecte.
+`--attach` choisit la session la plus récemment démarrée parmi celles qui possèdent un `engine.json`. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Avec une entrée et une sortie dans un terminal, le client ouvre la TUI plein écran. Elle affiche l’historique de la conversation, puis les messages, agents et cellules en direct, y compris les tours lancés par un autre client. Avec une entrée ou une sortie redirigée, le client ligne envoie les lignes saisies et affiche les réponses complètes et les remises structurées du principal.
+
+Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](docs/tui.md#rejoindre-un-moteur-détaché).
 
 Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](docs/protocole-moteur.md).
 
@@ -166,7 +168,7 @@ npm --silent start -- --sessions
 npm --silent start -- --session UUID --worker analyse --tail 50
 ```
 
-Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces commandes n'utilisent ni fournisseur ni Python. `HARNESS_SESSION_LOG_DIR` permet de choisir un dossier commun explicite. Les journaux conservent des extraits de messages, de code et de remises ; ils restent sur disque après la sortie, sans rotation automatique. Le filtrage des secrets connus ne couvre pas toute donnée sensible.
+Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces commandes n'utilisent ni fournisseur ni Python. `HARNESS_SESSION_LOG_DIR` permet de choisir un dossier commun explicite. Les journaux conservent des extraits de messages, de code et de remises, ainsi que des compteurs de sortie Python regroupés par agent, cellule et canal sur des fenêtres de 100 ms. Ils restent sur disque après la sortie, sans rotation automatique. Le filtrage des secrets connus ne couvre pas toute donnée sensible.
 
 ## Sous le capot
 

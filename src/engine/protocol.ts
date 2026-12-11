@@ -1,11 +1,18 @@
 import type { SessionEvent } from "../session-log.ts";
+import type { ChatAgentEvent } from "../chat-ui.ts";
+import type { ReplObserver } from "../repl-tool.ts";
+import type { TaskResult } from "../task-result.ts";
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
 export type EngineCommand = { type: "send"; id: string; text: string } | { type: "interrupt"; id: string };
 export type EngineResult =
-  | { type: "result"; turnId: string; ok: true; text: string }
+  | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
   | { type: "result"; turnId: string; ok: false; reason: string };
+
+export type EngineLiveMessage =
+  | { type: "agent"; agentId: string; event: ChatAgentEvent }
+  | { type: "trace"; event: Parameters<ReplObserver>[0] };
 
 export type EngineMessage =
   | { type: "hello"; protocol: 1; schemaVersion: 1; sessionId: string; model: string; activity: EngineActivity }
@@ -14,6 +21,7 @@ export type EngineMessage =
   | { type: "ack"; id: string; ok: true }
   | { type: "ack"; id: string; ok: false; reason: string }
   | { type: "error"; reason: string }
+  | EngineLiveMessage
   | EngineResult
   | { type: "closing"; reason: string };
 

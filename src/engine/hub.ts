@@ -3,42 +3,61 @@ import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
 import type { AgentSession } from "../session.ts";
 import type { SessionEvent, SessionLog } from "../session-log.ts";
+import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
+import type { TaskResult } from "../task-result.ts";
 
 export interface EnginePeer {
   send(json: string): void;
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed">;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 export class EngineHub {
-  private readonly peers = new Set<EnginePeer>();
+  private readonly peers = new Map<EnginePeer, number>();
+  private peerGeneration = 0;
   private readonly results = new Map<number, EngineResult[]>();
   private readonly unsubscribe: () => void;
   private readonly maxBufferedBytes: number;
-  private readonly session: EngineSession;
+  private session?: EngineSession;
   private readonly log: SessionLog;
   private readonly options: HubOptions;
+  private unavailableReason?: string;
+  private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
   private turnId?: string;
   private closing?: string;
 
-  constructor(session: EngineSession, log: SessionLog, options: HubOptions = {}) {
+  constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.session = session;
     this.log = log;
     this.options = options;
+    this.unavailableReason = options.unavailableReason;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
+    this.relay = new EngineLiveRelay(text => log.mask(text), () => {
+      if (!this.peers.size) return;
+      const generation = this.peerGeneration;
+      return message => this.broadcast(message, generation);
+    });
     this.unsubscribe = log.subscribe(event => {
-      if (event.type === "turn_started" && event.turnId) this.turnId = event.turnId;
+      if (this.pending && this.turnId === undefined && event.type === "turn_started" && event.agentId === "main" && event.turnId) this.turnId = event.turnId;
       this.broadcast({ type: "event", event });
     });
   }
 
+  bindSession(session: EngineSession, unavailableReason?: string): void {
+    this.session = session;
+    this.unavailableReason = unavailableReason;
+  }
+
+  get onAgent(): EngineLiveRelay["onAgent"] { return this.relay.onAgent; }
+  get onTrace(): EngineLiveRelay["onTrace"] { return this.relay.onTrace; }
+
   private get activity(): EngineActivity {
-    return this.session.closed || this.options.signal?.aborted || this.closing !== undefined ? "closed" : this.pending ? "turn" : "idle";
+    return !this.session || this.session.closed || this.options.signal?.aborted || this.closing !== undefined ? "closed" : this.pending ? "turn" : "idle";
   }
 
   attach(peer: EnginePeer, since = 0): void {
@@ -58,7 +77,7 @@ export class EngineHub {
       seq = event.seq;
       for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
     }
-    if (this.send(peer, { type: "live", seq })) this.peers.add(peer);
+    if (this.send(peer, { type: "live", seq })) this.peers.set(peer, ++this.peerGeneration);
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); }
@@ -70,15 +89,16 @@ export class EngineHub {
     const { id } = command;
     if (command.type === "interrupt") {
       const pending = this.pending;
-      if (pending) queueMicrotask(() => { if (this.pending === pending) this.session.interrupt(); });
+      if (pending) queueMicrotask(() => { if (this.pending === pending) this.session?.interrupt(); });
       this.send(peer, { type: "ack", id, ok: true });
       return;
     }
+    const session = this.session;
     const reason = this.activity === "closed" ? "Session fermée."
-      : this.pending ? "Une demande est déjà en cours." : this.options.unavailableReason;
-    if (reason) { this.send(peer, { type: "ack", id, ok: false, reason }); return; }
+      : this.pending ? "Une demande est déjà en cours." : this.unavailableReason;
+    if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session fermée." }); return; }
     this.turnId = undefined;
-    this.pending = Promise.resolve().then(() => this.runTurn(command.text));
+    this.pending = Promise.resolve().then(() => this.runTurn(session, command.text));
     this.send(peer, { type: "ack", id, ok: true });
   }
 
@@ -87,17 +107,19 @@ export class EngineHub {
   close(reason: string): void {
     this.closing = reason;
     this.unsubscribe();
-    for (const peer of this.peers) {
+    this.relay.close();
+    for (const peer of this.peers.keys()) {
       this.send(peer, { type: "closing", reason }, false);
       if (this.peers.has(peer)) this.closePeer(peer, 1001, reason);
     }
   }
 
-  private async runTurn(text: string): Promise<void> {
+  private async runTurn(session: EngineSession, text: string): Promise<void> {
     let result: EngineResult;
     try {
-      const answer = await this.session.runTurn(text, this.options.signal);
-      result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer) };
+      const answer = await session.runTurn(text, this.options.signal);
+      const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
+      result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
       const reason = error instanceof AgentRunError ? error.message : "Échec de la requête.";
       const turnId = this.turnId ?? this.fallbackTurnId();
@@ -114,9 +136,9 @@ export class EngineHub {
 
   private fallbackTurnId(): string { return `${this.log.identity.sessionId}:${randomUUID()}`; }
 
-  private broadcast(message: EngineMessage): void {
+  private broadcast(message: EngineMessage, generation = this.peerGeneration): void {
     const json = JSON.stringify(message);
-    for (const peer of this.peers) this.send(peer, json);
+    for (const [peer, attached] of this.peers) if (attached <= generation) this.send(peer, json);
   }
 
   private send(peer: EnginePeer, message: EngineMessage | string, enforceLimit = this.peers.has(peer)): boolean {

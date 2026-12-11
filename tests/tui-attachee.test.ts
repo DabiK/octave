@@ -1,0 +1,576 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Agent, AgentEvent, StreamFn } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import type { Terminal } from "@earendil-works/pi-tui";
+import { cityData } from "../src/city-data.ts";
+import { EngineHub } from "../src/engine/hub.ts";
+import type { EnginePeer } from "../src/engine/hub.ts";
+import { EngineLiveRelay } from "../src/engine/live-relay.ts";
+import type { EngineCommand, EngineLiveMessage, EngineMessage } from "../src/engine/protocol.ts";
+import { runEngineTui } from "../src/engine/tui-client.ts";
+import { createModelAccess } from "../src/models.ts";
+import { AgentSession } from "../src/session.ts";
+import { SessionLog } from "../src/session-log.ts";
+import type { SessionEvent } from "../src/session-log.ts";
+
+const selector = "openai/gpt-4.1-mini";
+const access = createModelAccess({ OPENAI_API_KEY: "test-only" });
+const secret = "secret-de-cellule-confidentiel";
+const timeout = { timeout: 15000 };
+const cell = (code: string) => ({ type: "toolCall" as const, id: "cell", name: "python_repl", arguments: { code } });
+const text = (value: string) => ({ type: "text" as const, text: value });
+const usage: AssistantMessage["usage"] = { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, totalTokens: 18,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+const last = (model: Parameters<StreamFn>[0], content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage =>
+  ({ role: "assistant", content, stopReason, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), usage });
+function response(model: Parameters<StreamFn>[0], content: AssistantMessage["content"], reason: "stop" | "toolUse" = "stop") {
+  const events = createAssistantMessageEventStream();
+  const message = last(model, content, reason);
+  events.push({ type: "start", partial: message });
+  for (const [contentIndex, block] of content.entries()) if (block.type === "text") {
+    events.push({ type: "text_delta", contentIndex, delta: block.text, partial: message });
+  }
+  events.push({ type: "done", reason, message });
+  events.end();
+  return events;
+}
+
+class Screen implements Terminal {
+  columns = 130; rows = 140; kittyProtocolActive = false;
+  output = "";
+  input?: (data: string) => void;
+  stopped = false;
+  start(input: (data: string) => void) { this.input = input; }
+  stop() { this.stopped = true; }
+  async drainInput() {}
+  write(data: string) { this.output += stripTerminalSequences(data); }
+  type(line: string) { this.input!(line); this.input!("\r"); }
+  ctrlC() { this.input!("\x03"); }
+  moveBy() {} hideCursor() {} showCursor() {} clearLine() {} clearFromCursor() {} clearScreen() {} setTitle() {} setProgress() {} setProgramStatus() {}
+}
+
+class Peer implements EnginePeer {
+  frames: EngineMessage[] = [];
+  readonly updatesAt: number[] = [];
+  closed?: { code: number; reason: string };
+  bytes = 0;
+  draining = true;
+  send(json: string): void {
+    if (!this.draining) this.bytes += Buffer.byteLength(json);
+    const frame = JSON.parse(json) as EngineMessage;
+    if (frame.type === "agent" && frame.event.type === "message_update") this.updatesAt.push(performance.now());
+    this.frames.push(frame);
+  }
+  close(code: number, reason: string): void { this.closed = { code, reason }; }
+  buffered(): number { return this.bytes; }
+}
+
+class Socket extends EventTarget {
+  readonly peer: EnginePeer;
+  readonly frames: EngineMessage[] = [];
+  readonly commands: EngineCommand[] = [];
+  readyState: WebSocket["readyState"] = WebSocket.CONNECTING;
+  private readonly hub: EngineHub;
+  constructor(hub: EngineHub, url: URL) {
+    super();
+    this.hub = hub;
+    this.peer = { send: json => this.deliver(JSON.parse(json) as EngineMessage), close: () => this.close(), buffered: () => 0 };
+    queueMicrotask(() => {
+      if (this.readyState !== WebSocket.CONNECTING) return;
+      this.readyState = WebSocket.OPEN;
+      this.dispatchEvent(new Event("open"));
+      hub.attach(this.peer, Number(url.searchParams.get("since") ?? 0));
+    });
+  }
+  deliver(frame: EngineMessage): void {
+    this.frames.push(frame);
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+  }
+  send(json: string): void {
+    this.commands.push(JSON.parse(json) as EngineCommand);
+    this.hub.handle(this.peer, json);
+  }
+  close(): void {
+    if (this.readyState === WebSocket.CLOSED) return;
+    this.readyState = WebSocket.CLOSED;
+    this.hub.detach(this.peer);
+    this.dispatchEvent(new Event("close"));
+  }
+}
+
+async function until(check: () => unknown, message: string): Promise<void> {
+  const deadline = performance.now() + 5000;
+  while (!check() && performance.now() < deadline) await delay(10);
+  assert.ok(check(), message);
+}
+
+async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTrace"]) {
+  const root = mkdtempSync(join(tmpdir(), "harness-attache-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {}, secrets: [secret] });
+  const hub = new EngineHub(undefined, log);
+  let session: AgentSession | undefined;
+  t.after(async () => {
+    hub.close("Fin de l’essai.");
+    try { await session?.close(); await hub.waitForTurn(); }
+    finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+  });
+  const current = session = await AgentSession.start({ ...access, stream }, selector, undefined, { resourceDiscovery: "none",
+    onAgent(agent, id) { log.onAgent(agent, id); hub.onAgent(agent, id); },
+    onTrace(event) { log.onTrace(event); hub.onTrace(event); trace?.(event); } });
+  hub.bindSession(current);
+  const connect = (since?: number) => { const peer = new Peer(); hub.attach(peer, since); return peer; };
+  function tui(target = hub, signals = new EventEmitter()) {
+    const screen = new Screen(), input = new PassThrough();
+    const sockets: { socket: Socket; url: URL }[] = [];
+    const done = runEngineTui({ ...log.identity, url: "ws://127.0.0.1:49152/", token: secret }, {
+      input, terminalAdapter: screen, signals, createSocket(url) {
+        const socket = new Socket(target, url);
+        sockets.push({ socket, url });
+        return socket;
+      } });
+    t.after(async () => { input.end(); await done; });
+    return { screen, sockets, done, signals, ready: () => until(() => sockets.at(-1)?.socket.frames.some(f => f.type === "live"), "TUI raccordée") };
+  }
+  return { hub, log, session: current, connect, tui };
+}
+
+function send(hub: EngineHub, peer: EnginePeer, prompt: string): void {
+  hub.handle(peer, JSON.stringify({ type: "send", id: "essai", text: prompt }));
+}
+
+test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout, async t => {
+  let calls = 0;
+  const full = "réponse ancienne " + "mot ".repeat(1100) + "fin intégrale";
+  const { hub, log, session, connect, tui } = await engine(t, model => {
+    if (++calls === 1) return response(model, [cell("rapport = await task.run('lire le dossier', name='lecture')")], "toolUse");
+    if (calls === 2) return response(model, [text("lecture terminée")]);
+    return response(model, [text(calls === 3 ? full : "réponse directe")]);
+  });
+  const sender = connect();
+  send(hub, sender, "question ancienne " + "mot ".repeat(1050));
+  await hub.waitForTurn();
+  assert.ok(sender.frames.some(frame => frame.type === "agent" && frame.agentId !== "main" && frame.event.type === "message_end"));
+
+  const client = tui();
+  await client.ready();
+  await until(() => client.screen.output.includes("fin intégrale"), "réponse au-delà de l’extrait");
+  assert.match(client.screen.output, /question ancienne/);
+  assert.match(client.screen.output, /Extrait du journal/);
+  assert.match(client.screen.output, /Délégation → lecture/);
+  send(hub, sender, "nouvelle question");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("réponse directe"), "direct après historique");
+  assert.match(client.screen.output, /nouvelle question/);
+
+  const restarted = new EngineHub(session, log);
+  t.after(() => restarted.close("Fin de l’essai."));
+  const resumed = tui(restarted);
+  await resumed.ready();
+  await until(() => resumed.screen.output.includes("réponse ancienne"), "secours du journal sans résultat en mémoire");
+  assert.ok((resumed.screen.output.match(/Extrait du journal/g) ?? []).length >= 3);
+  assert.doesNotMatch(resumed.screen.output, /fin intégrale/);
+});
+
+test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
+  const { hub, connect, tui } = await engine(t, model => response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse"));
+  const sender = connect();
+  send(hub, sender, "cellule longue déjà en cours");
+  await until(() => sender.frames.some(f => f.type === "trace" && f.event.type === "cell_start"), "début de la cellule");
+
+  const client = tui();
+  await client.ready();
+  const socket = client.sockets[0]!.socket;
+  assert.equal(socket.frames[0]?.type === "hello" && socket.frames[0].activity, "turn");
+  await until(() => client.screen.output.includes("Ctrl+C arrêter le tour"), "affichage du tour retrouvé");
+  assert.match(client.screen.output, /cellule longue déjà en cours/);
+  const observed = socket.frames.findLast(frame => frame.type === "event")!.event;
+  socket.deliver({ type: "event", event: { ...observed, seq: observed.seq + 1, type: "user_message",
+    data: { excerpt: { text: "consigne ajoutée au tour", truncated: false } } } });
+  await until(() => client.screen.output.includes("consigne ajoutée au tour"), "consigne affichée pendant le tour");
+  assert.equal((client.screen.output.match(/requête en cours/g) ?? []).length, 1);
+  socket.deliver({ type: "agent", agentId: "child:orphelin", event: { type: "message_update",
+    message: { role: "assistant", content: [text("texte orphelin")], stopReason: "stop", usage } } });
+  socket.deliver({ type: "trace", event: { type: "cell_end", agentId: "child:orphelin", cellId: "cell-absente", result: { stdout: "orpheline" } } });
+  client.screen.ctrlC();
+  await hub.waitForTurn();
+  assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
+  await until(() => client.screen.output.includes("Tour interrompu"), "interruption affichée");
+  assert.equal(client.screen.stopped, false);
+});
+
+test("le texte en cours et les cellules arrivent en direct", timeout, async t => {
+  let calls = 0, fragments = 0;
+  const firstHalf = secret.slice(0, 10), secondHalf = secret.slice(10);
+  const quote = (part: string) => "bytes.fromhex('" + Buffer.from(part).toString("hex") + "').decode()";
+  const marker = "SORTIE-RUNTIME";
+  const receivedChars = 48_890 + secret.length + marker.length + 2;
+  const { hub, log, session, connect, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [text("Texte pendant la génération"),
+      { type: "thinking", thinking: "PENSÉE PRIVÉE" },
+      cell(`import sys\nsys.stdout.write(${quote(firstHalf)})\nsys.stdout.write(${quote(secondHalf)} + '\\n')\nprint('SORTIE-' + 'RUNTIME')\nfor i in range(10_000): print(i)`)], "toolUse")
+    : response(model, [text("terminé")]),
+  event => { if (event.type === "runtime_event" && (event.event as { event: string }).event === "stdout") fragments++; });
+  const sender = connect(), slow = connect(), client = tui();
+  slow.draining = false;
+  await client.ready();
+  send(hub, sender, "produire les sorties");
+  await hub.waitForTurn();
+  assert.ok(fragments >= 10_000);
+  assert.equal(sender.closed, undefined);
+  assert.equal(slow.closed, undefined);
+  assert.ok(slow.bytes > 0 && slow.bytes < 1024 * 1024);
+  const frames = client.sockets[0]!.socket.frames;
+  assert.equal(frames.at(-1)?.type, "result");
+  const wire = JSON.stringify(frames.filter(f => f.type !== "event"));
+  assert.match(wire, /message_update.*Texte pendant la génération/);
+  assert.doesNotMatch(wire, /PENSÉE PRIVÉE|assistantMessageEvent/);
+  for (const part of [secret, firstHalf, secondHalf]) assert.ok(!JSON.stringify(frames).includes(part));
+  const streamed = frames.filter(f => f.type === "trace" && f.event.type === "runtime_event" && (f.event.event as { event: string }).event === "stdout");
+  assert.ok(streamed.length > 0 && streamed.length < fragments / 10);
+  const end = frames.findLast(f => f.type === "trace" && f.event.type === "cell_end");
+  assert.equal(end?.type, "trace");
+  const stdout = (end.event.result as { stdout: string }).stdout;
+  assert.ok(stdout.length <= 4096);
+  assert.match(stdout, /\[REDACTED\]/);
+  assert.match(stdout, /sortie tronquée/);
+  const journal = readFileSync(log.path, "utf8");
+  assert.doesNotMatch(journal, /"type":"(?:agent|trace)"|PENSÉE PRIVÉE|secret-de-cellule-confidentiel|SORTIE-RUNTIME/);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
+  const activities = events.filter(e => e.type === "python_activity" && e.data.channel === "stdout");
+  assert.ok(activities.length > 0 && activities.length < 200);
+  assert.equal(activities.reduce((sum, e) => sum + Number(e.data.receivedChars), 0), receivedChars);
+  assert.equal(activities.reduce((sum, e) => sum + Number(e.data.fragments), 0), fragments);
+  const finished = events.find(e => e.type === "cell_finished" && e.data.cellId === end.event.cellId)!;
+  assert.ok(activities.every(e => e.seq < finished.seq));
+  assert.equal(cityData(events).cells.find(c => c.id === end.event.cellId)?.out, receivedChars);
+  await until(() => client.screen.output.includes("terminé"), "direct rendu dans la TUI");
+  client.screen.type("/cells 1");
+  client.screen.input!("\t"); client.screen.input!("\x1b[C");
+  await until(() => client.screen.output.includes(marker), "copie de la cellule consultable");
+
+  const cycle: Record<string, unknown> = { error: new Error(secret), process: session.runtime.process, fn: () => {}, [secret]: secret };
+  cycle.self = cycle;
+  Object.defineProperty(cycle, "getter", { enumerable: true, get() { assert.fail("le getter doit rester inerte"); } });
+  hub.onTrace({ type: "essai_sérialisation", cycle });
+  assert.deepEqual(sender.frames.at(-1), { type: "trace", event: { type: "essai_sérialisation", cycle: {
+    error: { message: "[REDACTED]" }, "[REDACTED]": "[REDACTED]" } } });
+});
+
+test("un message envoyé par un autre client s'affiche dans la TUI", timeout, async t => {
+  let calls = 0;
+  const { hub, connect, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [cell(`await task.finish(dict(status='partial', artifact={'answer': 'remise structurée'}, checks=['${secret}'], remaining=['suite visible']))`)], "toolUse")
+    : response(model, [text("inattendu")]));
+  const client = tui(), peer = connect();
+  await client.ready();
+  send(hub, peer, "demande de l'autre client");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("remise structurée"), "remise structurée affichée");
+  assert.match(client.screen.output, /demande de l'autre client/);
+  assert.match(client.screen.output, /requête en cours/);
+  assert.match(client.screen.output, /suite visible/);
+  assert.match(client.screen.output, /\[REDACTED\]/);
+  assert.equal(calls, 1);
+  const result = peer.frames.at(-1);
+  assert.equal(result?.type === "result" && result.ok && result.task?.status, "partial");
+  assert.deepEqual(connect().frames.find(f => f.type === "result"), result);
+  assert.deepEqual(client.sockets[0]!.socket.commands, []);
+});
+
+test("la TUI envoie un message puis arrête le tour", timeout, async t => {
+  let calls = 0;
+  const { hub, session, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse")
+    : response(model, [text("reprise réussie")]));
+  const client = tui();
+  await client.ready();
+  client.screen.type("message de la TUI");
+  const socket = client.sockets[0]!.socket;
+  await until(() => socket.frames.some(f => f.type === "trace" && f.event.type === "cell_start"), "exécution du message TUI");
+  client.screen.ctrlC();
+  await hub.waitForTurn();
+  assert.deepEqual(socket.commands, [{ type: "send", id: "1", text: "message de la TUI" }, { type: "interrupt", id: "2" }]);
+  assert.equal(session.runtime.usable, true);
+  await until(() => client.screen.output.includes("Tour interrompu"), "raison affichée");
+  client.screen.type("autre message");
+  await until(() => client.screen.output.includes("reprise réussie"), "session réutilisée");
+});
+
+test("fermer la TUI ne ferme pas la session", timeout, async t => {
+  const { hub, session, connect, tui } = await engine(t, model => response(model, [text("toujours vivant")]));
+  const first = tui();
+  await first.ready();
+  first.screen.type("/exit");
+  assert.equal(await first.done, 0);
+  assert.equal(first.screen.stopped, true);
+  assert.equal(session.closed, false);
+  const pid = session.runtime.process.pid;
+  const second = tui(), sender = connect();
+  await second.ready();
+  send(hub, sender, "poursuivre après la fermeture");
+  await hub.waitForTurn();
+  await until(() => second.screen.output.includes("toujours vivant"), "même moteur");
+  second.screen.ctrlC();
+  assert.equal(second.screen.stopped, false);
+  second.screen.ctrlC();
+  assert.equal(await second.done, 130);
+  assert.equal(session.closed, false);
+  assert.equal(session.runtime.process.pid, pid);
+});
+
+test("les commandes qui demandent le moteur local sont expliquées", timeout, async t => {
+  let calls = 0;
+  const { hub, session, tui } = await engine(t, model => { calls++; return response(model, [text("appel inattendu")]); });
+  const client = tui();
+  await client.ready();
+  for (const command of ["/vars nom", "/model openai/gpt-4.1-mini", "/effort low", "/login", "/logout", "/new", "/compact status", "/skills"]) {
+    client.screen.type(command);
+    const name = command.split(" ")[0]!;
+    await until(() => client.screen.output.includes(`${name} indisponible en mode attaché`), `explication pour ${name}`);
+  }
+  client.screen.type("/cancel");
+  await until(() => client.screen.output.includes("Commande inconnue"), "commande inconnue");
+  client.screen.type("/help");
+  await until(() => client.screen.output.includes("Aide Octave · mode attaché"), "aide attachée");
+  assert.match(client.screen.output, /npm run chat/);
+  assert.deepEqual(client.sockets[0]!.socket.commands, []);
+  hub.bindSession(session, "Message refusé pour l’essai.");
+  client.screen.type("/chat");
+  client.screen.type("essai de commande refusée");
+  await until(() => client.screen.output.includes("Message refusé pour l’essai."), "refus du moteur affiché en note");
+  assert.equal(calls, 0);
+});
+
+test("les mises à jour Pi sont espacées, complètes et supplantées par la fin", timeout, async t => {
+  let update!: (value: string) => void, finish!: (value: string) => void;
+  const { hub, connect } = await engine(t, model => {
+    const stream = createAssistantMessageEventStream();
+    stream.push({ type: "start", partial: last(model, []) });
+    update = value => stream.push({ type: "text_delta", contentIndex: 0, delta: value, partial: last(model, [text(value)]) });
+    finish = value => { stream.push({ type: "done", reason: "stop", message: last(model, [text(value)]) }); stream.end(); };
+    return stream;
+  });
+  const sender = connect();
+  const updates = () => sender.frames.flatMap(frame => frame.type === "agent" && frame.event.type === "message_update" ? [frame.event.message.content[0]?.text] : []);
+  send(hub, sender, "cadencer");
+  await until(() => update, "flux modèle ouvert");
+  update("premier");
+  await until(() => updates().length === 1, "premier delta");
+  update("premier second"); update("premier second troisième");
+  await delay(30);
+  assert.deepEqual(updates(), ["premier"]);
+  const newcomer = connect();
+  assert.equal(newcomer.frames.some(f => f.type === "agent" || f.type === "trace"), false);
+  await until(() => updates().length === 2, "dernier état regroupé");
+  assert.deepEqual(updates(), ["premier", "premier second troisième"]);
+  assert.ok(sender.updatesAt[1]! - sender.updatesAt[0]! >= 98, "intervalle de 100 ms entre deux envois");
+  assert.equal(newcomer.frames.slice().find(f => f.type === "agent"), undefined);
+  update("premier second troisième quatrième");
+  finish("texte final");
+  await hub.waitForTurn();
+  const frames = sender.frames.filter(f => f.type === "agent");
+  assert.equal(frames.at(-1)?.event.type, "message_end");
+  assert.deepEqual(updates(), ["premier", "premier second troisième"]);
+  await delay(120);
+  assert.deepEqual(updates(), ["premier", "premier second troisième"]);
+});
+
+test("la reprise par since dédoublonne les résultats et ne rejoue que le journal", timeout, async t => {
+  let calls = 0;
+  const { hub, connect, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [text("avant la coupure")])
+    : response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse"));
+  const client = tui(), sender = connect();
+  await client.ready();
+  send(hub, sender, "premier tour");
+  await hub.waitForTurn();
+  const old = client.sockets[0]!.socket;
+  const seq = old.frames.findLast(f => f.type === "event")!.event.seq;
+  old.close();
+  send(hub, sender, "demande reçue pendant la coupure");
+  await until(() => client.sockets.length === 2, "reconnexion tentée");
+  await client.ready();
+  const { socket, url } = client.sockets[1]!;
+  assert.equal(url.searchParams.get("since"), String(seq));
+  assert.equal(socket.frames[0]?.type === "hello" && socket.frames[0].activity, "turn");
+  const replay = socket.frames.slice(0, socket.frames.findIndex(f => f.type === "live"));
+  assert.ok(replay.every(f => f.type !== "agent" && f.type !== "trace"));
+  const duplicate = replay.find(f => f.type === "result");
+  assert.equal(duplicate?.type, "result");
+  socket.deliver({ type: "result", turnId: duplicate.turnId, ok: true, text: "FAUSSE RÉPONSE RÉPÉTÉE" });
+  await until(() => client.screen.output.includes("Connexion au moteur rétablie"), "retour signalé");
+  assert.match(client.screen.output, /Connexion perdue/);
+  assert.match(client.screen.output, /demande reçue pendant la coupure/);
+  assert.doesNotMatch(client.screen.output, /FAUSSE RÉPONSE RÉPÉTÉE/);
+  client.screen.ctrlC();
+  await hub.waitForTurn();
+  assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
+});
+
+test("le journal groupe par agent, cellule et canal et vide les cumuls avant les fins", timeout, async t => {
+  const root = mkdtempSync(join(tmpdir(), "harness-attache-journal-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  const events: SessionEvent[] = [];
+  log.subscribe(event => events.push(event));
+  const activity = (agentId: string, cellId: string, channel: string, text: string) =>
+    log.onTrace({ type: "runtime_event", agentId, cellId, event: { event: channel, text } });
+  const sizes = () => events.filter(e => e.type === "python_activity")
+    .map(e => [e.agentId, e.data.cellId, e.data.channel, e.data.receivedChars, e.data.fragments]);
+  activity("main", "cell-1", "stdout", "a");
+  activity("main", "cell-1", "stdout", "bc");
+  activity("main", "cell-1", "stdout", "def");
+  activity("main", "cell-1", "stderr", "g");
+  activity("main", "cell-2", "stdout", "h");
+  activity("child:1", "cell-1", "stdout", "i");
+  assert.deepEqual(sizes(), [
+    ["main", "cell-1", "stdout", 1, 1], ["main", "cell-1", "stderr", 1, 1],
+    ["main", "cell-2", "stdout", 1, 1], ["child:1", "cell-1", "stdout", 1, 1],
+  ]);
+  await until(() => sizes().length === 5, "cumul écrit à la fin de la fenêtre");
+  assert.deepEqual(sizes().at(-1), ["main", "cell-1", "stdout", 5, 2]);
+
+  const boundaries: { trace: Parameters<SessionLog["onTrace"]>[0]; type: string; agentId: string; cellId: string }[] = [
+    { trace: { type: "cell_end" }, type: "cell_finished", agentId: "main", cellId: "cell-3" },
+    { trace: { type: "cell_failure" }, type: "cell_error", agentId: "main", cellId: "cell-4" },
+    { trace: { type: "runtime_event", event: { event: "error" } }, type: "python_error", agentId: "main", cellId: "cell-5" },
+    { trace: { type: "agent_settled" }, type: "agent_settled", agentId: "child:1", cellId: "cell-6" },
+  ];
+  for (const { trace, type, agentId, cellId } of boundaries) {
+    for (const part of ["a", "bc", "def"]) activity(agentId, cellId, "stdout", part);
+    log.onTrace({ ...trace, agentId, ...(type === "agent_settled" ? {} : { cellId }) });
+    assert.equal(events.at(-1)?.type, type);
+    assert.equal(events.at(-2)?.type, "python_activity");
+    assert.deepEqual(sizes().at(-1), [agentId, cellId, "stdout", 5, 2]);
+  }
+  for (const part of ["a", "bc", "def"]) activity("main", "cell-7", "stdout", part);
+  log.finish("finished");
+  assert.equal(events.at(-1)?.type, "session_finished");
+  assert.equal(events.at(-2)?.type, "python_activity");
+  assert.deepEqual(sizes().at(-1), ["main", "cell-7", "stdout", 5, 2]);
+});
+
+test("les traces bornent le code, filtrent les requêtes hôte et résument les trames de plus de 64 Kio", () => {
+  const frames: EngineLiveMessage[] = [];
+  const relay = new EngineLiveRelay(value => value, () => frame => frames.push(frame));
+  const locator = { agentId: "main", cellId: "cell-1" };
+  const hostRequest = (type: string, value: string) =>
+    relay.onTrace({ ...locator, type: "runtime_event", event: { event: "host_request", id: "req-1", data: { type, value } } });
+  hostRequest("shared.commit", "x".repeat(1024 * 1024));
+  assert.equal(frames.length, 0);
+  for (const type of ["task.run", "task.wait", "task.collect", "rlm.collect", "rlm.wait"]) {
+    hostRequest(type, "charge ignorée");
+    assert.deepEqual(frames.at(-1), { type: "trace", event: { ...locator, type: "runtime_event", event: { event: "host_request", data: { type } } } });
+  }
+  for (const type of ["cell_start", "repl_start"]) {
+    relay.onTrace({ ...locator, type, code: "x".repeat(300_000) });
+    const frame = frames.at(-1);
+    assert.equal(frame?.type, "trace");
+    const code = String(frame.event.code);
+    assert.ok(code.length <= 4096);
+    assert.match(code, /code tronqué/);
+  }
+  const oversized = { type: "essai", ...locator, details: "é".repeat(33_000) };
+  const bytes = Buffer.byteLength(JSON.stringify({ type: "trace", event: oversized }));
+  assert.ok(JSON.stringify(oversized).length < 64 * 1024 && bytes > 64 * 1024);
+  relay.onTrace(oversized);
+  assert.deepEqual(frames.at(-1), { type: "trace", event: { type: "essai", ...locator, omitted: true, bytes } });
+});
+
+test("les traces regroupent les compteurs des flux sans texte ni données MIME", timeout, async t => {
+  const frames: EngineLiveMessage[] = [];
+  const relay = new EngineLiveRelay(value => value, () => frame => frames.push(frame));
+  t.after(() => relay.close());
+  const stream = (cellId: string, event: Record<string, unknown>) =>
+    relay.onTrace({ type: "runtime_event", agentId: "main", cellId, event });
+  stream("cell-1", { event: "stdout", text: "première moitié" });
+  assert.deepEqual(frames, [{ type: "trace", event: { type: "runtime_event", agentId: "main", cellId: "cell-1",
+    event: { event: "stdout", receivedChars: 15, fragments: 1 } } }]);
+  stream("cell-1", { event: "stdout", text: "seconde moitié" });
+  stream("cell-1", { event: "stdout", text: "fin" });
+  stream("cell-2", { event: "stderr", text: "diagnostic" });
+  stream("cell-2", { event: "result", text: "résultat" });
+  stream("cell-2", { event: "display", data: { "text/plain": "contenu", "image/png": "image" } });
+  stream("cell-2", { event: "display", data: { "text/plain": "autre contenu", "application/json": {} } });
+  assert.equal(frames.length, 1);
+  await until(() => frames.length === 2, "cumul des flux envoyé");
+  assert.deepEqual(frames[1], { type: "trace", event: { type: "runtime_event", agentId: "main", event: { event: "streams", streams: [
+    { event: "stdout", cellId: "cell-1", receivedChars: 17, fragments: 2 },
+    { event: "stderr", cellId: "cell-2", receivedChars: 10, fragments: 1 },
+    { event: "result", cellId: "cell-2", receivedChars: 8, fragments: 1 },
+    { event: "display", cellId: "cell-2", receivedChars: 0, fragments: 2, mimeTypes: ["text/plain", "image/png", "application/json"] },
+  ] } } });
+});
+
+test("SIGTERM et SIGHUP ferment la TUI et détachent ses écouteurs de signaux", timeout, async t => {
+  const { session, tui } = await engine(t, model => response(model, [text("inattendu")]));
+  for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    const client = tui();
+    await client.ready();
+    assert.equal(client.signals.emit(signal), true);
+    assert.equal(await client.done, code);
+    assert.equal(client.screen.stopped, true);
+    assert.equal(client.sockets[0]!.socket.readyState, WebSocket.CLOSED);
+    assert.deepEqual(client.signals.eventNames(), []);
+    assert.equal(session.closed, false);
+  }
+});
+
+test("la relecture adopte l’identifiant d’un tour déjà ouvert sans identifiant", timeout, async t => {
+  const { hub, session, connect, tui } = await engine(t, model => response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse"));
+  let release!: () => void;
+  const start = new Promise<void>(resolve => { release = resolve; });
+  const runTurn = session.runTurn.bind(session);
+  t.mock.method(session, "runTurn", async (...args: Parameters<typeof runTurn>) => { await start; return runTurn(...args); });
+  const sender = connect();
+  send(hub, sender, "question après la coupure");
+  try {
+    const client = tui();
+    await client.ready();
+    const old = client.sockets[0]!.socket;
+    assert.equal(old.frames[0]?.type === "hello" && old.frames[0].activity, "turn");
+    assert.ok(!old.frames.some(f => f.type === "event" && f.event.type === "turn_started"));
+    old.close();
+    release();
+    await until(() => client.sockets.length === 2, "reconnexion tentée");
+    await client.ready();
+    const socket = client.sockets[1]!.socket;
+    assert.ok(socket.frames.slice(0, socket.frames.findIndex(f => f.type === "live"))
+      .some(f => f.type === "event" && f.event.type === "turn_started"));
+    await until(() => client.screen.output.includes("Connexion au moteur rétablie"), "retour signalé");
+    assert.match(client.screen.output, /question après la coupure/);
+    assert.doesNotMatch(client.screen.output, /Fin du tour non observée/);
+    client.screen.ctrlC();
+    await hub.waitForTurn();
+    assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
+  } finally { release(); }
+});
+
+test("la copie d’une mise à jour différée lit le dernier état au moment de l’envoi", timeout, async t => {
+  const frames: EngineLiveMessage[] = [], masked: string[] = [];
+  const relay = new EngineLiveRelay(value => { masked.push(value); return value; }, () => frame => frames.push(frame));
+  t.after(() => relay.close());
+  let emit!: (event: AgentEvent) => void;
+  relay.onAgent({ subscribe(listener: typeof emit) { emit = listener; return () => {}; } } as Agent, "main");
+  const message = { role: "assistant", content: [text("premier")], usage, stopReason: "stop" } as AssistantMessage;
+  emit({ type: "message_update", message } as AgentEvent);
+  message.content = [text("intermédiaire")];
+  emit({ type: "message_update", message } as AgentEvent);
+  message.content = [text("différé")];
+  emit({ type: "message_update", message } as AgentEvent);
+  assert.ok(!masked.includes("intermédiaire") && !masked.includes("différé"));
+  message.content = [text("dernier état")];
+  await until(() => frames.length === 2, "mise à jour différée envoyée");
+  assert.ok(masked.includes("dernier état"));
+  assert.ok(!masked.includes("intermédiaire") && !masked.includes("différé"));
+});

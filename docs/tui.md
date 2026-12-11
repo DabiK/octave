@@ -4,6 +4,33 @@
 le modèle et l’effort peuvent être réglés au repos avec les commandes ci-dessous.
 Le mode one-shot et l’entrée pipée restent disponibles.
 
+## Rejoindre un moteur détaché
+
+Lancez `npm run serve` dans un terminal, puis `node src/cli.ts --attach` dans un
+autre. Le client ouvre la TUI si l’entrée et la sortie sont interactives. Il reprend
+les messages du principal, les réponses et remises complètes disponibles en mémoire
+du moteur et les délégations sous forme de notes. Le journal fournit les messages
+utilisateur et, si une réponse complète manque, son dernier extrait disponible.
+La TUI signale les extraits. Les agents et cellules sont observés à partir de
+l’attache. `/cells` consulte les cellules reçues en direct. Le code est limité à
+4 096 unités UTF-16 et les extraits de sortie reçus à la fin de la cellule partagent
+une limite de 4 096 unités UTF-16. Les flux en cours fournissent des compteurs.
+
+Tout client peut envoyer le tour affiché. Si un tour est en cours à l’arrivée,
+Ctrl+C demande son interruption. Deux pressions au repos ou `/exit` ferment le
+client en laissant le moteur tourner. SIGTERM et SIGHUP ferment aussi le client,
+restaurent le terminal et donnent respectivement les codes de sortie 143 et 129.
+En cas de coupure, la TUI signale la
+reconnexion et reprend le journal et les résultats au dernier événement reçu.
+Les traces de cellules et le texte en cours perdus pendant la coupure ne sont
+pas récupérés.
+
+`/help` liste les commandes disponibles. `/vars`, `/model`, `/effort`, `/login`,
+`/logout`, `/new`, `/compact` et `/skills` relèvent du chat local.
+Utilisez `npm run chat` pour ces commandes ou relancez le moteur pour changer sa
+configuration. Les sections sur les variables, la connexion au fournisseur et
+les réglages de la session décrivent le chat local.
+
 ## Disposition
 
 L’arbre d’agents reste visible à gauche dès 55 colonnes. Le fil montre les messages
@@ -17,8 +44,8 @@ Le fond est celui du terminal, sans fond vert imposé. L’interface utilise Pi 
 Le titre indique « OCTAVE · modèle ».
 Le plein écran donne des coordonnées stables pour le clic et restaure le terminal
 à la fermeture. Le fil défile dans l’application ; ce n’est plus le scrollback du
-buffer principal. La note `[journal] session=… dossier=…` indique l’identifiant
-et le dossier du journal privé de la session, y compris sans `--debug`.
+buffer principal. Dans le chat local, la note `[journal] session=… dossier=…`
+indique l’identifiant et le dossier du journal privé, y compris sans `--debug`.
 
 ## Saisie et navigation
 
@@ -50,7 +77,7 @@ instantané disponible et indique qu’il faudra réessayer après la réponse.
 ## Connexion, modèle et effort
 
 - `/login` ou `/login openai` connecte ChatGPT avec le forfait de l'utilisateur, sans clé API. Cliquez sur **Ouvrir (Ctrl+O)** pour lancer le navigateur ou sur **Copier (Ctrl+Y)** pour copier l'URL entière. La TUI attend le retour du navigateur et accepte une URL de retour collée dans la saisie temporaire. `/login openai-codex` propose le flux Codex, par navigateur ou code appareil.
-- Échap ou `/cancel` annule la connexion. La fermeture de l’entrée annule aussi une connexion en attente. La saisie OAuth reste dans l’éditeur temporaire.
+- Échap annule la connexion. La fermeture de l’entrée annule aussi une connexion en attente. La saisie OAuth reste dans l’éditeur temporaire.
 - Les identifiants d’Octave sont stockés sous `~/.harness/`, configurable via `HARNESS_AUTH_DIR` (dossier 0700, fichiers 0600). Pi gère les renouvellements avec un verrou entre processus et une sauvegarde par remplacement atomique. Un jeton enregistré prime sur la clé d’environnement du même fournisseur. `/logout` retire la connexion OpenAI ou `/logout openai-codex` celle de Codex.
 - `/model` ouvre le sélecteur. Tapez pour filtrer, utilisez ↑↓ et Entrée pour choisir, ou Échap pour fermer. La forme `/model provider/modèle` sélectionne directement un modèle. Le catalogue installé n'atteste pas les droits du compte. Aucun fournisseur n'est choisi automatiquement après connexion : choisir explicitement un modèle OpenAI si le modèle courant est Go.
 - `/effort` montre le niveau demandé, effectif et les niveaux pris en charge ; `/effort off|minimal|low|medium|high|xhigh|max` change le réglage. Pi adapte le niveau au modèle. Le bandeau montre le niveau effectif. Le défaut reste `max`.
@@ -68,7 +95,8 @@ ou déconnexion du fournisseur courant.
 
 Un indicateur animé et le temps écoulé accompagnent l’état de l’agent : préparation,
 réflexion en cours, réponse en cours, exécution Python, attente des workers, puis état
-final ou prêt. Le minuteur du principal compte depuis le début du tour. À partir
+final ou prêt. Le minuteur du principal compte depuis le début du tour ou depuis
+l’attache lorsqu’il est déjà en cours. À partir
 de 10 secondes sans événement Pi ni événement de l’hôte, l’en-tête affiche
 « dernier signal il y a N s » jusqu’au prochain événement ou à la fin du tour.
 Les états proviennent des événements hôte et des messages publics ; aucun pourcentage
