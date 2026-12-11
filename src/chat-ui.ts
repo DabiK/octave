@@ -1,5 +1,5 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
-import type { AuthPrompt } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AuthPrompt } from "@earendil-works/pi-ai";
 import { Editor, Input, SelectList, Markdown, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Component, Focusable, MarkdownTheme, Terminal, OverlayHandle, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Writable } from "node:stream";
@@ -30,7 +30,20 @@ interface AgentView extends WorkspaceAgent {
   unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
 type ModelChoice = { provider: string; id: string; name: string };
+export type ChatAgentEvent =
+  | { type: "agent_start" }
+  | { type: "message_start" | "message_update" | "message_end"; message: Pick<AssistantMessage, "role" | "usage" | "stopReason"> & {
+      content: Extract<AssistantMessage["content"][number], { type: "text" }>[] } }
+  | { type: "tool_execution_start"; toolName: string }
+  | { type: "tool_execution_end"; toolName: string; isError: boolean };
+export interface ChatAgent {
+  state: { model: { provider: string; id: string } };
+  subscribe(listener: (event: ChatAgentEvent) => void): () => void;
+}
 export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: (exitCode: number) => void; terminalAdapter?: Terminal;
+  commands?: readonly { name: string; description: string }[];
+  onCommand?: (command: string) => boolean;
+  interruptPendingTurn?: () => boolean;
   models?: () => readonly ModelChoice[];
   openLoginUrl?: (url: string) => Promise<void>;
   copyLoginUrl?: (url: string) => Promise<void>;
@@ -93,7 +106,7 @@ export class ChatUI {
   handleInterrupt(): boolean {
     if (!this.tui || !this.started) return false;
     if (this.running) this.interruptTurn?.();
-    else {
+    else if (!this.options.interruptPendingTurn?.()) {
       const now = performance.now();
       if (now - this.lastIdleInterrupt < 2000) this.options.onInterrupt(130);
       else { this.lastIdleInterrupt = now; this.note("Ctrl+C encore pour quitter"); }
@@ -110,7 +123,7 @@ export class ChatUI {
       if (this.tui) {
         const editor = view.editor = new Editor(this.tui, { borderColor: muted, selectList: {
           selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } }, { paddingX: 1, autocompleteMaxVisible: 4 });
-        editor.setAutocompleteProvider(new CombinedAutocompleteProvider(CHAT_COMMANDS.map(command => ({ ...command,
+        editor.setAutocompleteProvider(new CombinedAutocompleteProvider((this.options.commands ?? CHAT_COMMANDS).map(command => ({ ...command,
           getArgumentCompletions: (prefix: string) => {
             const choices = command.name === "model" ? (this.options.models?.() ?? []).map(m => ({ value: `${m.provider}/${m.id}`, label: `${m.provider}/${m.id}`, description: m.name }))
               : command.name === "effort" ? EFFORT_LEVELS.map(value => ({ value, label: value }))
@@ -146,6 +159,7 @@ export class ChatUI {
     }
     view.editor?.addToHistory(text);
     const command = text.trim();
+    if (command.startsWith("/") && this.options.onCommand?.(command)) return;
     if (this.local(command)) return;
     if (this.running || this.inspecting) {
       if (["/exit", "/quit"].includes(command)) this.options.onInterrupt(130);
@@ -415,19 +429,21 @@ export class ChatUI {
     this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt";
     this.workspace?.select(this.view("main").key);
   }
-  beginTurn(prompt: string, interrupt?: () => void): void {
+  showUserMessage(prompt: string): void { this.answer("Vous", prompt); }
+  beginTurn(prompt: string | undefined, interrupt?: () => void): void {
     this.interruptTurn = interrupt; this.lastIdleInterrupt = -Infinity;
     const now = Date.now();
     this.turn = { startedAt: now, lastSignal: now }; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    this.mainFinalText = undefined; this.answer("Vous", prompt);
-    this.note("Principal · requête en cours"); this.status(this.view("main"), "Préparation de la requête", true); this.lockEditors(); this.render();
+    this.mainFinalText = undefined; if (prompt !== undefined) this.showUserMessage(prompt);
+    this.note("Principal · requête en cours");
+    this.status(this.view("main"), prompt === undefined ? "Tour en cours" : "Préparation de la requête", true); this.lockEditors(); this.render();
   }
   finishTurn(answer: string, result?: TaskResult): void {
-    if (result && artifactText(result) === this.mainFinalText) this.note([`Principal · ${result.status}`,
+    if (this.turn && result && artifactText(result) === this.mainFinalText) this.note([`Principal · ${result.status}`,
       ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []), ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
-    else if (result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
+    else if (!this.turn || result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
     const u = this.usage;
-    this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - (this.turn?.startedAt ?? Date.now())) / 1000).toFixed(1)} s`);
+    if (this.turn) this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite} · ${((Date.now() - this.turn.startedAt) / 1000).toFixed(1)} s`);
     this.readyStatus = "Prêt";
     this.endTurn();
   }
@@ -439,18 +455,22 @@ export class ChatUI {
     this.interruptTurn = undefined;
     this.turn = undefined; this.status(this.view("main"), this.readyStatus, false); this.lockEditors(); this.render();
   }
-  attach(agent: Agent, id: string, runtime?: PythonRuntime): void {
-    const view = this.view(id); view.unsubscribe?.(); view.agent = agent; view.runtime = runtime;
-    view.model = `${agent.state.model.provider}/${agent.state.model.id}`;
-    view.unsubscribe = agent.subscribe(event => this.event(id, view, event));
+  resetAgentStreams(): void {
+    for (const view of this.agents.values()) view.bubble = undefined;
   }
-  private event(id: string, view: AgentView, event: AgentEvent): void {
+  attach(agent: Agent | ChatAgent, id: string, runtime?: PythonRuntime): void {
+    const view = this.view(id); view.unsubscribe?.(); view.agent = "prompt" in agent ? agent : undefined; view.runtime = runtime;
+    const { provider, id: modelId } = agent.state.model;
+    view.model = provider ? `${provider}/${modelId}` : modelId;
+    view.unsubscribe = agent.subscribe((event: AgentEvent | ChatAgentEvent) => this.event(id, view, event));
+  }
+  private event(id: string, view: AgentView, event: AgentEvent | ChatAgentEvent): void {
     if (this.turn) this.turn.lastSignal = Date.now();
     const label = id === "main" ? "Principal" : `Worker ${view.name}`;
     if (event.type === "agent_start" && id !== "main") this.noteFor(view, `${label} · actif · ${view.model}`);
     if (event.type === "message_start" && event.message.role === "assistant") view.bubble = undefined;
     if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
-      const text = event.message.content.filter(block => block.type === "text").map(block => block.text).join("");
+      const text = event.message.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");
       if (text && (this.tui || event.type === "message_end")) {
         if (view.bubble) view.bubble.setText(clean(text)); else view.bubble = this.answer(label, text, view);
         this.status(view, "Réponse en cours", true);
