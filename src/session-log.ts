@@ -56,6 +56,22 @@ function publicValue(value: unknown): unknown {
     .filter(([key]) => !omittedKeys.test(key)).map(([key, item]) => [key, secretKeys.test(key) ? "[REDACTED]" : publicValue(item)]));
   return value;
 }
+const usageCounts = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "reasoning", "totalTokens"] as const;
+/** Provider counts only, as reported; absent or malformed usage is omitted, never invented. */
+function usageOf(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const usage = value as Record<string, unknown>, cost = usage.cost as Record<string, unknown> | undefined;
+  const counts = Object.fromEntries(usageCounts.flatMap(key => Number.isFinite(usage[key]) ? [[key, usage[key]]] : []));
+  if (!Object.keys(counts).length) return undefined;
+  return { ...counts, ...(cost && Number.isFinite(cost.total) ? { cost: { total: cost.total, totalFromProvider: cost.totalFromProvider === true } } : {}) };
+}
+/** Shared spaces: names with rights or versions only, never their values. Names are keys here, so they are cleaned like strings. */
+function spaceMap(value: unknown, keep: (item: unknown) => boolean, clean: (text: string) => string): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => keep(item)).map(([name, item]) => [clean(name), item]));
+}
+const names = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+const sharedRight = (item: unknown) => item === "read" || item === "append" || item === "write";
 
 /** Passive, synchronous, ordered writes. No stream deltas, model context, payload or raw Python protocol. */
 export class SessionLog {
@@ -67,6 +83,8 @@ export class SessionLog {
   private readonly unsubscribers = new Map<string, () => void>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   private readonly origins = new Map<string, string | null>();
+  /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
+  private readonly calls = new Map<string, string>();
   private sequence = 0;
   private turn = 0;
   private turnId: string | null = null;
@@ -162,7 +180,12 @@ export class SessionLog {
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
           const text = publicText(event.message.content);
+          // Pi streams one model call at a time per agent, and every call ends with exactly one assistant message.
+          // A failure raised before the call (budget, abort) also ends with one, but it has no pending call.
+          const callId = this.calls.get(agentId), usage = usageOf(event.message.usage);
+          this.calls.delete(agentId);
           this.record("assistant_message", { excerpt: this.excerpt(text), stopReason: event.message.stopReason,
+            ...(callId ? { callId } : {}), ...(usage ? { usage } : {}),
             ...(event.message.stopReason === "error" ? { error: "Échec du fournisseur (diagnostic brut omis)." } : {}) }, agentId);
         }
         if (event.type === "tool_execution_start") this.record("tool_started", { toolCallId: event.toolCallId, toolName: event.toolName,
@@ -191,8 +214,12 @@ export class SessionLog {
       switch (event.type) {
         case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
-          objective: this.excerpt(String(event.objective ?? "")) }, agentId); break;
-        case "model_input": this.record("model_started", { callId: event.callId }, agentId); break;
+          objective: this.excerpt(String(event.objective ?? "")), depth: event.depth, kind: typeof event.kind === "string" ? event.kind : "spawn",
+          ...(typeof event.base === "string" ? { base: event.base } : {}), access: spaceMap(event.access, sharedRight, this.clean) }, agentId); break;
+        case "model_input":
+          // Compaction calls never end in an agent message: only agent calls await one.
+          if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
+          this.record("model_started", { callId: event.callId, purpose: event.purpose }, agentId); break;
         case "cell_start": this.record("cell_started", links, agentId, origin); break;
         case "cell_end": this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
         case "cell_failure": this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
@@ -214,12 +241,16 @@ export class SessionLog {
         }
         case "agent_settled":
           this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus }, agentId);
+          this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
           break;
         case "turn_settled":
           this.activity = event.reusable ? "idle" : "closing";
           this.record("turn_settled", { durationMs: event.durationMs, resultStatus: event.resultStatus, reusable: event.reusable }, agentId);
           this.pulse(); break;
+        case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
+        case "shared_commit": this.record("shared_commit", { transaction: event.transaction, sequence: event.sequence, spaces: names(event.spaces),
+          versions: spaceMap(event.versions, Number.isSafeInteger, this.clean) }, agentId); break;
       }
     } catch { this.fail(); }
   };
@@ -245,6 +276,16 @@ export class SessionLog {
 function directoryFor(root: string, id: string): string {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) throw new Error("Identifiant session invalide (UUID complet requis).");
   return join(root, id);
+}
+/** Sums the usage journaled per response; cost is from the provider only if every summed response said so. */
+function addUsage(worker: Record<string, unknown>, value: unknown): void {
+  const usage = usageOf(value);
+  if (!usage) return;
+  const total = (worker.usage ??= { responses: 0 }) as Record<string, unknown>;
+  total.responses = Number(total.responses) + 1;
+  for (const key of usageCounts) { const count = usage[key]; if (typeof count === "number") total[key] = Number(total[key] ?? 0) + count; }
+  const cost = usage.cost as { total: number; totalFromProvider: boolean } | undefined, sum = total.cost as typeof cost;
+  if (cost) total.cost = { total: (sum?.total ?? 0) + cost.total, totalFromProvider: (sum?.totalFromProvider ?? true) && cost.totalFromProvider };
 }
 
 /** Streams the journal; keeps only the requested tail while projecting all worker states. */
@@ -276,7 +317,7 @@ export async function inspectSession(root: string, id: string, options: { worker
       if (event.type === "tool_started") { worker.status = "running_tool"; worker.tool = event.data.toolName; worker.toolCallId = event.data.toolCallId; }
       if (event.type === "tool_finished") { worker.status = event.data.isError ? "tool_error" : "tool_finished"; delete worker.tool; }
       if (event.type === "task_finished") worker.resultStatus = event.data.status;
-      if (event.type === "assistant_message") { worker.lastMessage = event.data.excerpt; worker.status = event.data.stopReason === "error" ? "error" : event.data.stopReason === "aborted" ? "cancelled" : "responded"; }
+      if (event.type === "assistant_message") { worker.lastMessage = event.data.excerpt; worker.status = event.data.stopReason === "error" ? "error" : event.data.stopReason === "aborted" ? "cancelled" : "responded"; addUsage(worker, event.data.usage); }
       if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
       if (event.type === "agent_settled") Object.assign(worker, event.data);
       worker.lastEvent = event.type; worker.updatedAt = event.at;
