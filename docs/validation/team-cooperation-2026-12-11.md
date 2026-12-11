@@ -47,6 +47,34 @@ Codex a été lancé avec `--ignore-user-config` et le sandbox `workspace-write`
 
 Octave utilisait `resourceDiscovery: "none"` et un seul outil exposé au modèle, `python_repl`. Les trois essais avaient la même fixture et le même modèle, avec des contextes et des surfaces d’outils différents. Le premier appel de chaque agent Codex contenait entre 26 304 et 27 164 tokens d’entrée. Sur l’ensemble des appels, Codex a compté environ 28 931 tokens d’entrée par appel (35 appels), contre 4 332 pour Octave avec rappel (16 appels). Les traces ne permettent pas d’attribuer l’écart exactement à chaque composant du contexte. Le facteur 13,2 caractérise ce lancement Codex Desktop et cette tâche.
 
+## Relance Codex CLI isolée
+
+Seul Codex a été relancé. Le runner reprend les fichiers et le prompt de l’essai Codex précédent à l’identique, hors du dépôt. Il utilise un `HOME` et un `CODEX_HOME` temporaires, sans variables Desktop héritées. Il garde l’authentification ChatGPT existante et le mode de collaboration natif `multi_agent_v2` pour permettre la même tâche.
+
+Avant le lancement, `skills/list` et `mcpServerStatus/list` ont confirmé zéro skill actif et zéro serveur MCP. Les six skills système installés automatiquement dans ce profil ont été désactivés explicitement. Les flags désactivent également les apps et les plugins.
+
+```sh
+python3 tools/team-cooperation-codex-vanilla.py \
+  --archive .harness-state/team-cooperation-2026-12-11/codex \
+  --out .harness-state/team-cooperation-2026-12-11/codex-vanilla-rejeu
+
+python3 tools/team-cooperation-codex-usage.py \
+  .harness-state/team-cooperation-2026-12-11/codex-vanilla-rejeu \
+  --sessions .harness-state/team-cooperation-2026-12-11/codex-vanilla-rejeu/sessions
+```
+
+Après le run, les trois rollouts indiquent l’origine `codex_exec`, GPT‑6.2 Sol et l’effort `max`. Aucun des trois ne contient de bloc de contexte Desktop, de catalogue de skills, de namespace MCP différé ni d’appel MCP. Le premier appel du principal contient 15 683 tokens d’entrée, contre 27 164 pour le run Desktop. La fixture et le prompt correspondent octet pour octet à l’essai Codex d’origine.
+
+| Mode | Correction utilisée avant remise | Temps mur | Appels | Tokens totaux | Dont lus en cache | Entrée et sortie hors lectures de cache |
+|---|---|---:|---:|---:|---:|---:|
+| Codex CLI isolé | Oui, total exact | 180,732 s | 38 | 640 386 | 533 248 | 107 138 |
+| Codex Desktop, premier essai | Oui, total exact | 144,483 s | 35 | 1 019 577 | 952 064 | 67 513 |
+| Octave avec rappel, premier essai | Oui, total exact | 144,768 s | 16 | 76 998 | 29 696 | 47 302 |
+
+Dans le run isolé, le sender a envoyé directement au reader. Le reader a inclus la correction et le reçu exacts dans son résultat. La barrière du contrôle 1 a expiré avant l’envoi. Le reader a alors calculé le premier sous-total en lisant directement `reader-1.csv`, tandis que les contrôles 2 à 7 ont bien suivi la procédure. Le résultat métier est entièrement juste, avec un écart de protocole.
+
+Par rapport au premier run Codex, la relance isolée comporte 37,2 % de tokens totaux en moins avec le cache inclus. Elle a pris 36,249 secondes de plus et compté davantage de tokens hors lectures de cache. Le délai de coordination et les états de cache diffèrent entre les deux essais. La baisse du premier contexte est mesurée directement. Le temps et le volume total d’une seule relance ne permettent pas d’isoler l’effet de cette baisse sur la performance.
+
 ## Benchmarks complémentaires
 
 Pour un essai coopératif de code, [CooperBench](https://arxiv.org/abs/2601.13295) fournit des paires de fonctionnalités avec des tests exécutables dans de vrais dépôts. [InformativeBench](https://arxiv.org/abs/2406.14928) isole la coopération quand chaque agent possède des informations différentes. [MultiAgentBench / MARBLE](https://aclanthology.org/2025.acl-long.421/) permet de comparer des architectures de coordination et de mesurer les jalons atteints.

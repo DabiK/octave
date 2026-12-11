@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 
 USAGE_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens")
 
@@ -37,8 +38,15 @@ def run_stats(path, thread, receipt):
     contexts = set()
     token_events = 0
     mentions = []
+    originator = None
+    desktop_blocks = 0
+    skills_entries = 0
+    mcp_namespaces = set()
+    mcp_calls = 0
     for event in json_lines(path):
         payload = event.get("payload", {})
+        if event.get("type") == "session_meta":
+            originator = payload.get("originator")
         if event.get("type") == "turn_context":
             contexts.add((payload.get("model", ""), payload.get("effort", "")))
         if event.get("type") == "event_msg" and payload.get("type") == "token_count" and payload.get("info"):
@@ -47,11 +55,28 @@ def run_stats(path, thread, receipt):
         if event.get("type") == "token_usage_record" and payload.get("thread_id") == thread and payload.get("response_id"):
             responses[payload["response_id"]] = payload["usage"]
             thread_usage = payload.get("thread_token_usage")
-        if receipt and event.get("type") == "response_item" and receipt in json.dumps(payload):
-            mentions.append({"timestamp": event.get("timestamp"), "kind": payload.get("type"), "role": payload.get("role"),
-                             "name": payload.get("name")})
+        if event.get("type") == "response_item":
+            kind = payload.get("type")
+            role = payload.get("role")
+            if receipt and receipt in json.dumps(payload):
+                mentions.append({"timestamp": event.get("timestamp"), "kind": kind, "role": role, "name": payload.get("name")})
+            if kind in {"mcp_tool_call", "function_call", "custom_tool_call"} and (
+                kind == "mcp_tool_call" or (payload.get("name") or "").startswith("mcp__")
+            ):
+                mcp_calls += 1
+            if kind == "message" and role in {"developer", "system"}:
+                body = "\n".join(part.get("text", "") for part in payload.get("content", []))
+                desktop_blocks += sum(marker in body for marker in ("<app-context>", "<codex_apps_client_time_context>"))
+                for block in re.findall(r"<skills_instructions>(.*?)</skills_instructions>", body, re.DOTALL):
+                    skills_entries += sum("(file:" in line and "SKILL.md" in line for line in block.splitlines())
+                for block in re.findall(r"<tools>(.*?)</tools>", body, re.DOTALL):
+                    mcp_namespaces.update(re.findall(r"\bmcp__[\w]+", block))
     usage = sum_usage(responses.values()) if responses else event_usage
+    first = next(iter(responses.values()), {})
     return {"usage": usage, "modelResponses": len(responses), "tokenCountEvents": token_events,
+            "firstInputTokens": first.get("input_tokens"),
+            "contextAudit": {"originator": originator, "desktopBlocks": desktop_blocks, "listedSkills": skills_entries,
+                             "deferredMcpNamespaces": len(mcp_namespaces), "mcpCalls": mcp_calls},
             "reconcilesThreadUsage": usage == thread_usage if thread_usage is not None else None,
             "reconcilesEventUsage": usage == event_usage if event_usage is not None else None,
             "contexts": [{"model": model, "effort": effort} for model, effort in sorted(contexts)],
@@ -69,7 +94,7 @@ def main():
     root_id = report["threadId"]
     if not root_id:
         raise SystemExit("Pas d’identifiant de session Codex dans la sortie du benchmark.")
-    fixture = str((args.run / "fixture").resolve())
+    fixture = report.get("workspace") or str((args.run / "fixture").resolve())
     day = datetime.fromtimestamp(report_file.stat().st_mtime).date()
     candidates = {}
     for directory in roots_for_date(args.sessions, day):
