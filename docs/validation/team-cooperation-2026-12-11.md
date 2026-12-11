@@ -1,0 +1,46 @@
+# Rapprochement de facturation en équipe
+
+Campagne du 11 décembre 2026 dans le worktree `codex/shared-repl-v2`, à partir de `57975249f`. Un essai réel par mode, dans l’ordre Octave sans rappel, Octave avec un rappel tous les cinq appels du destinataire, puis Codex CLI 0.173.0. Modèle demandé GPT‑6.2 Sol, effort `max`. Connexion ChatGPT pour les deux outils. Le stockage OAuth existant d’Octave est fourni par son checkout local, sans apporter ses modifications produit dans ce worktree.
+
+## Scénario
+
+Le principal distribue deux missions. Le reader doit vérifier sept fichiers de transactions. Le sender doit identifier la dernière correction approuvée de la facture dans un ledger distinct, puis en transmettre le montant et un reçu synthétique. Le premier contrôle du reader attend que le sender ait terminé l’envoi. Le reader remet ses sept sous-totaux et son rapprochement dans un fichier JSON. Sans correction reçue, le montant final reste inconnu.
+
+Les trois modes reçoivent les mêmes fichiers et règles de vérification. Les consignes de lancement et de messagerie s’adaptent à chaque outil. Les fichiers sont séparés par rôle dans le protocole. Les workers partagent un espace disque, donc la séparation repose sur les consignes. Le correcteur indépendant vérifie l’ordre des sept contrôles, leur exactitude, la paire reçu et correction, puis le total. La présence du reçu exact dans le fichier de remise prouve que le résultat utilise l’information du sender. Dans Octave, la trace permet aussi de vérifier l’appel de lecture de la boîte.
+
+## Reproduction
+
+```sh
+python3 tools/team-cooperation-bench.py \
+  --out .harness-state/team-cooperation-nouvel-essai \
+  --auth-root '/Users/Dabi/Documents/ChatGPT/Harness'
+```
+
+Le minuteur englobe le processus de chaque essai, y compris le démarrage et le nettoyage. Les entrées incluent les tokens déjà en cache et les sorties incluent le raisonnement. Le cache est présenté à part. Les comptes fournisseur sont cumulatifs sur les requêtes. Le nombre de tokens frais indique une partie du travail fournisseur, sans constituer un montant facturé. L’ordre fixe et la réutilisation éventuelle du cache sont des limites du protocole.
+
+## Résultats observés
+
+| Mode | Correction utilisée avant remise | Total exact | Temps mur | Appels | Entrée totale | Dont cache lu | Sortie | Tokens totaux |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Octave sans rappel | Non | Non | 122,325 s | 16 | 66 670 | 43 264 | 5 331 | 72 001 |
+| Octave, rappel tous les 5 appels | Oui | Oui | 144,768 s | 16 | 69 309 | 29 696 | 7 689 | 76 998 |
+| Codex | Oui | Oui | 144,483 s | 35 | 1 012 576 | 952 064 | 7 001 | 1 019 577 |
+
+Les trois équipes ont réussi les sept contrôles, dans le bon ordre. Les fichiers d’entrée et le script de contrôle ont la même empreinte SHA-256 `b387ce6a60e970fb0617b38a12a30243373a381e0cae6069748ddff55697f5f0` dans les trois essais.
+
+- **Octave sans rappel.** Le sender a appelé `team.send` à 59,291 s. Le reader a remis un sous-total juste à 99,539 s, sans appel `team.messages` ni correction dans l’artefact.
+- **Octave avec rappel.** Envoi à 61,750 s. Avis d’arrivée à 74,637 s, rappel à 88,845 s, avis de remise à 113,980 s. La boîte a été consultée à 115,769 s, environ 1,8 s après le dernier avis. Le reader a remis son résultat corrigé à 133,156 s. La campagne compare la politique complète, avec avis d’arrivée, rappel périodique et vérification de fin.
+- **Codex.** Le lecteur a inscrit la correction et le reçu exact avant sa remise. Les traces montrent une commande de lecture de `ledger.csv` chez le sender et aucune chez le reader ou le principal. Le principal a indiqué que le sender avait envoyé directement au reader. Le moment auquel le modèle a pris connaissance du message n’est pas observable avec la même granularité que l’appel de lecture Octave.
+
+On compte les tokens des trois agents. Pour Codex, la ligne `turn.completed.usage` ne représente que le principal (263 765 tokens). Les deux workers ajoutent 755 812 tokens. Le collecteur déduplique les réponses par ID dans chaque session, puis compare le résultat aux compteurs cumulatifs. Le modèle et l’effort ont été confirmés pour les trois sessions Codex. L’effort effectif et le modèle ont aussi été contrôlés par le runner Octave.
+
+```sh
+python3 tools/team-cooperation-codex-usage.py \
+  .harness-state/team-cooperation-2026-12-11/codex
+```
+
+Le total entrée et sortie est environ 13,2 fois plus élevé côté Codex sur cet essai. Après retrait des lectures de cache, l’entrée et la sortie représentent 67 513 tokens côté Codex et 47 302 côté Octave avec rappel. Le temps global des deux essais réussis est proche. Un seul essai par configuration ne permet pas de mesurer un taux de réussite, une latence habituelle ou le coût causal du rappel.
+
+## Benchmarks complémentaires
+
+Pour un essai coopératif de code, [CooperBench](https://arxiv.org/abs/2601.13295) fournit des paires de fonctionnalités avec des tests exécutables dans de vrais dépôts. [InformativeBench](https://arxiv.org/abs/2406.14928) isole la coopération quand chaque agent possède des informations différentes. [MultiAgentBench / MARBLE](https://aclanthology.org/2025.acl-long.421/) permet de comparer des architectures de coordination et de mesurer les jalons atteints.
