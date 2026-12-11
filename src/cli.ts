@@ -1,4 +1,5 @@
-import { parseSubagentsArgs } from "./cli-options.ts";
+import { once } from "node:events";
+import { parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
@@ -7,6 +8,7 @@ import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirect
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
+import type { EngineHub } from "./engine/hub.ts";
 
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
@@ -15,6 +17,8 @@ const usage = `Usage : npm --silent start -- "demande"
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
+  --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
+  --attach [dossier de session] : rejoindre le moteur avec le client ligne
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
@@ -29,6 +33,14 @@ Raisonnement : par défaut max demandé pour le principal et chaque enfant ; /ef
 Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "--attach") {
+    if (process.argv.length > 4 || process.argv[3]?.startsWith("--")) throw new AgentRunError("Usage : --attach [dossier de session]");
+    const { findEngine } = await import("./engine/discovery.ts");
+    const info = findEngine(sessionLogRoot(), process.argv[3]);
+    const { runEngineClient } = await import("./engine/client.ts");
+    process.exitCode = await runEngineClient(info);
+    return;
+  }
   const { args, subagents, maxDepth } = parseSubagentsArgs(process.argv.slice(2));
   if (args[0] === "--sessions" || args[0] === "--session") {
     try {
@@ -59,7 +71,8 @@ async function main(): Promise<void> {
   const prompt = args.join(" ").trim();
   const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
   const debug = chat && args.includes("--debug");
-  if (!chat && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
+  const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
+  if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const authDirectory = modelAuthDirectory();
   const secrets = new Set<string>();
   let log: SessionLog | undefined;
@@ -67,7 +80,7 @@ async function main(): Promise<void> {
   let authStorageNotice: string | undefined;
   // API-key one-shots need no state directory; an existing OAuth grant still takes precedence.
   try {
-    if (chat || hasModelAuth(authDirectory)) access = createModelAccess(process.env, await createModelAuth(authDirectory, values => {
+    if (chat || serve || hasModelAuth(authDirectory)) access = createModelAccess(process.env, await createModelAuth(authDirectory, values => {
       const added = values.filter(value => !secrets.has(value));
       if (!added.length) return;
       for (const value of added) secrets.add(value);
@@ -82,7 +95,15 @@ async function main(): Promise<void> {
   await access.initialize();
   let selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
   let effort: ModelThinkingLevel = "max";
-  access.resolve(selector, { requireAuth: !chat });
+  let invalidModel: string | undefined;
+  if (serve) {
+    try { const model = access.resolve(selector, { requireAuth: false }); selector = `${model.provider}/${model.id}`; }
+    catch (error) {
+      if (!(error instanceof AgentRunError)) throw error;
+      invalidModel = error.message;
+      selector = DEFAULT_MODEL;
+    }
+  } else access.resolve(selector, { requireAuth: !chat });
   const controller = new AbortController();
   let signalExitCode = 0;
   let outcome: "finished" | "error" | "cancelled" = "finished";
@@ -102,25 +123,25 @@ async function main(): Promise<void> {
     unsubscribe = undefined;
     log?.finish(signal.aborted ? "cancelled" : "finished");
     try {
-      log = new SessionLog({ mode: chat ? "chat" : "one-shot", model: selector, subagents, secrets,
+      log = new SessionLog({ mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) {
         currentLog.onTrace(event); ui?.trace(event);
-        if (event.type === "agent_created" && (!chat || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
+        if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
       },
       onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
         ui?.attach(agent, agentId, runtime);
       } });
-    if (!chat || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+    if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     ui?.note(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
-    if (!chat || debug) unsubscribe = session.agent.subscribe(event => {
+    if ((!chat && !serve) || debug) unsubscribe = session.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant") {
         const { usage } = event.message;
         diagnostic(`[usage] model=${event.message.model} input=${usage.input} output=${usage.output} cacheRead=${usage.cacheRead}`);
@@ -130,24 +151,48 @@ async function main(): Promise<void> {
     });
     return session;
   };
+  let hub: EngineHub | undefined;
+  let stopServer: ((reason: string) => Promise<void>) | undefined;
   try {
     session = await createSession(controller.signal);
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
       terminal, signal: controller.signal, onInterrupt: cancel, ui, createSession, modelAccess: access, authStorageNotice,
       verifyAccess: terminal ? access.verifyAccess : undefined,
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
-    else {
+    else if (serve) {
+      const engineLog = log!;
+      diagnostic("Vérification de l’accès…");
+      const check = invalidModel ? { state: "missing" as const, note: invalidModel }
+        : await access.verifyAccess(session.agent.state.model, controller.signal);
+      diagnostic({ verified: "Prêt", unverified: "Prêt (accès non vérifié)", denied: "Accès refusé", missing: "Accès non configuré" }[check.state]);
+      if (check.note) diagnostic(engineLog.mask(check.note));
+      const unavailableReason = check.state === "missing" || check.state === "denied"
+        ? "Accès au modèle indisponible. Lancez npm run chat puis utilisez /login." : undefined;
+      const { EngineHub } = await import("./engine/hub.ts");
+      const { startEngineServer } = await import("./engine/server.ts");
+      controller.signal.throwIfAborted();
+      hub = new EngineHub(session, engineLog, { signal: controller.signal, unavailableReason });
+      const server = await startEngineServer(hub, engineLog, serve).catch(error => {
+        const code = (error as NodeJS.ErrnoException).code;
+        throw new AgentRunError(`Démarrage du moteur impossible${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);
+      });
+      stopServer = server.close;
+      process.stdout.write(`Moteur à l’écoute sur ${server.url}\nFichier de connexion : ${server.path}\n`);
+      if (!controller.signal.aborted) await once(controller.signal, "abort");
+    } else {
       const answer = await session.run(prompt, controller.signal);
       if (!controller.signal.aborted) process.stdout.write(`${answer}\n`);
     }
   } catch (error) {
     outcome = controller.signal.aborted ? "cancelled" : "error";
-    log?.error((error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée (diagnostic brut omis).");
-    throw error;
+    if (!serve || !controller.signal.aborted) {
+      log?.error((error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée (diagnostic brut omis).");
+      throw error;
+    }
   } finally {
     try {
       unsubscribe?.();
-      await session?.close();
+      try { await session?.close(); } finally { if (hub) await hub.waitForTurn(); }
     } catch (error) {
       outcome = "error";
       log?.error("Échec de fermeture de la session.");
@@ -155,10 +200,13 @@ async function main(): Promise<void> {
     } finally {
       try { log?.finish(outcome === "error" ? "error" : controller.signal.aborted ? "cancelled" : outcome); }
       finally {
-        ui?.close();
-        process.off("SIGINT", interrupt);
-        process.off("SIGTERM", terminate);
-        if (signalExitCode) process.exitCode = signalExitCode;
+        try { if (stopServer) await stopServer("Arrêt du moteur."); }
+        finally {
+          ui?.close();
+          process.off("SIGINT", interrupt);
+          process.off("SIGTERM", terminate);
+          if (signalExitCode) process.exitCode = signalExitCode;
+        }
       }
     }
   }
