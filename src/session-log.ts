@@ -10,6 +10,7 @@ import type { SubagentPolicy } from "./subagents.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import { redactor } from "../tools/bench/process.ts";
 import { addSecretVariants, environmentSecrets, maskSecrets } from "./secrets.ts";
+import { MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
@@ -66,7 +67,7 @@ function usageOf(value: unknown): Record<string, unknown> | undefined {
   if (!Object.keys(counts).length) return undefined;
   return { ...counts, ...(cost && Number.isFinite(cost.total) ? { cost: { total: cost.total, totalFromProvider: cost.totalFromProvider === true } } : {}) };
 }
-/** Shared spaces: names with rights or versions only, never their values. Names are keys here, so they are cleaned like strings. */
+/** Shared metadata only. Space names are keys here, so they are cleaned like strings. */
 function spaceMap(value: unknown, keep: (item: unknown) => boolean, clean: (text: string) => string): Record<string, unknown> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   return Object.fromEntries(Object.entries(value).filter(([, item]) => keep(item)).map(([name, item]) => [clean(name), item]));
@@ -221,7 +222,14 @@ export class SessionLog {
           supportedThinkingLevels: event.supportedThinkingLevels, thinkingLimitation: event.thinkingLimitation }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
           objective: this.excerpt(String(event.objective ?? "")), depth: event.depth, kind: typeof event.kind === "string" ? event.kind : "spawn",
+          ...(typeof event.teamBrief === "string" ? { teamBrief: this.excerpt(event.teamBrief) } : {}),
           ...(typeof event.base === "string" ? { base: event.base } : {}), access: spaceMap(event.access, sharedRight, this.clean) }, agentId); break;
+        case "team_message_sent": this.record("team_message_sent", { seq: event.seq, from: event.from, to: event.to,
+          message: this.excerpt(String(event.message ?? "")) }, agentId); break;
+        case "team_message_delivered": this.record("team_message_delivered", { seq: event.seq, to: event.to }, agentId); break;
+        case "team_notice": this.record("team_notice", { kind: event.kind, pending: event.pending, callId: event.callId }, agentId); break;
+        case "compaction_usage": this.record("compaction_finished", { durationMs: event.durationMs, usage: usageOf(event.usage) }, agentId); break;
+        case "compaction_refused": this.record("compaction_refused", { reason: this.excerpt(String(event.reason ?? "")) }, agentId); break;
         case "model_input":
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
@@ -245,6 +253,11 @@ export class SessionLog {
           const result = event.result as { status?: unknown; artifact?: unknown; checks?: unknown; remaining?: unknown } | null;
           this.record("task_finished", { status: result?.status, result: this.excerpt(JSON.stringify(publicValue(result)) ?? "null") }, agentId); break;
         }
+        case "worker_variables": {
+          const variableNames = names(event.names).slice(0, MAX_WORKER_VARIABLE_NAMES).map(this.clean).sort();
+          this.record("worker_variables", event.unavailable === true ? { unavailable: true }
+            : { names: variableNames, count: event.count, truncated: event.truncated }, agentId); break;
+        }
         case "agent_settled":
           this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus }, agentId);
           this.calls.delete(agentId);
@@ -256,7 +269,8 @@ export class SessionLog {
           this.pulse(); break;
         case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
         case "shared_commit": this.record("shared_commit", { transaction: event.transaction, sequence: event.sequence, spaces: names(event.spaces),
-          versions: spaceMap(event.versions, Number.isSafeInteger, this.clean) }, agentId); break;
+          ...(typeof event.cellId === "string" ? { cellId: event.cellId } : {}),
+          versions: spaceMap(event.versions, Number.isSafeInteger, this.clean), bytes: spaceMap(event.bytes, Number.isSafeInteger, this.clean) }, agentId); break;
       }
     } catch { this.fail(); }
   };

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { existsSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,8 @@ import { AgentRunError, runPrompt } from "./agent-run.ts";
 import type { ModelAccess } from "./models.ts";
 import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
-import { inspectPythonNames } from "./python-state.ts";
+import { inspectPythonNames, MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
+import type { PythonNames } from "./python-state.ts";
 import { createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
@@ -76,6 +78,7 @@ interface Child {
   error?: string;
   runtime?: PythonRuntime;
   agent?: Agent;
+  variablesObserved?: true;
   done: Promise<void>;
 }
 
@@ -181,7 +184,7 @@ export class AgentSession {
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
     this.mailbox = mailbox;
-    this.shared = new SharedSpaces(event => options.onTrace?.(event));
+    this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
     this.compaction = compaction;
@@ -196,7 +199,7 @@ export class AgentSession {
 
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
     options = { ...options, subagents: subagentPolicy(options.subagents) };
-    const mailbox = new TeamMailbox(options.teamReminderEvery);
+    const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
@@ -206,17 +209,17 @@ export class AgentSession {
     if (options.compaction?.contextWindow !== undefined && options.compaction.contextWindow > model.contextWindow) throw new AgentRunError("Fenêtre compaction supérieure au modèle.");
     const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
       [...environmentSecrets(process.env), ...(options.secrets ?? [])],
-      checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal)) : undefined;
-    const effectiveOptions = compaction ? { ...options, onTrace: ((event) => {
-      if (event.agentId === "main") compaction.observe(event);
+      checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal),
+      options.onTrace && (event => options.onTrace?.({ ...event, agentId: "main" }))) : undefined;
+    const hooks = traceHooks(compaction ? { ...options, onTrace(event) {
+      compaction.observe(event);
       options.onTrace?.(event);
-    }) as ReplObserver } : options;
-    const hooks = traceHooks(effectiveOptions, "main");
+    } } : options, "main");
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
     try {
       const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project");
       signal?.throwIfAborted();
-      session = new AgentSession(runtime, access, model, effectiveOptions, resources, mailbox, hooks.observe, compaction);
+      session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       const boot = await runtime.execute(bootstrap(session.subagents), signal);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
@@ -334,7 +337,33 @@ export class AgentSession {
     this.shared.revoke(child.id);
     child.agent?.abort();
     // Le finally de l'enfant attend aussi cette fermeture idempotente.
-    void child.runtime?.close().catch(() => {});
+    if (child.runtime) {
+      this.traceWorkerVariables(child);
+      void child.runtime.close().catch(() => {});
+    }
+  }
+
+  private traceWorkerVariables(child: Child, snapshot?: PythonNames): void {
+    if (!this.options.onTrace || child.variablesObserved) return;
+    child.variablesObserved = true;
+    try { this.options.onTrace({ type: "worker_variables", agentId: child.id, ...(snapshot
+      ? { names: snapshot.names, count: snapshot.names.length + snapshot.omitted, truncated: snapshot.omitted > 0 }
+      : { unavailable: true }) }); }
+    catch { /* L'observation ne doit pas retarder la fermeture du kernel. */ }
+  }
+
+  private async inspectWorkerVariables(child: Child): Promise<void> {
+    let snapshot: PythonNames | undefined;
+    if (child.runtime && child.status !== "cancelled") {
+      const signal = AbortSignal.timeout(2000);
+      try {
+        snapshot = await Promise.race([
+          inspectPythonNames(child.runtime, signal, { limit: MAX_WORKER_VARIABLE_NAMES, internal: true }),
+          once(signal, "abort").then(() => undefined),
+        ]);
+      } catch { /* Le kernel peut être occupé ou indisponible. */ }
+    }
+    this.traceWorkerVariables(child, snapshot);
   }
 
   private snapshot(child: Child) {
@@ -486,7 +515,7 @@ export class AgentSession {
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
-      model: `${model.provider}/${model.id}`, objective: data.prompt, access: this.shared.permissions(child.id) });
+      model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     child.done = this.runChild(child, data.prompt);
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${model.provider}/${model.id}` };
@@ -530,7 +559,8 @@ export class AgentSession {
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
-      base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective, access: this.shared.permissions(child.id) });
+      base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
+      ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, { base, owned });
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", skipped: base.snapshot.skipped };
@@ -590,6 +620,7 @@ export class AgentSession {
       for (const descendant of descendants) this.cancel(descendant);
       await Promise.all(descendants.map(descendant => descendant.done));
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
+      if (this.options.onTrace && !child.variablesObserved) await this.inspectWorkerVariables(child);
       try { await child.runtime?.close(); }
       catch {
         if (child.status !== "cancelled") {

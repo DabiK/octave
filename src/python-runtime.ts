@@ -35,6 +35,7 @@ export interface CellResult {
 
 interface PendingCell {
   value: CellResult;
+  internal: boolean;
   remaining: number;
   resolve: (value: CellResult) => void;
   reject: (error: Error) => void;
@@ -161,7 +162,7 @@ export class PythonRuntime {
   }
 
   private handle(event: RuntimeEvent): void {
-    this.onEvent(event);
+    if (!this.pending?.internal || !("id" in event) || event.id !== this.pending.value.id) this.onEvent(event);
     if (event.event === "ready") {
       if (event.protocol !== 3) throw new Error(`Protocole Python ${event.protocol} non supporté.`);
       this.readyResolve();
@@ -184,12 +185,14 @@ export class PythonRuntime {
       } else if (event.event === "done") {
         clearTimeout(pending.interruptDeadline);
         pending.value.status = event.status;
-        this.outputs.set(event.id, structuredClone(pending.value));
-        if (this.outputs.size > OUTPUT_HISTORY_CELLS) this.outputs.delete(this.outputs.keys().next().value!);
-        this.onCell?.({ type: "cell_end", cellId: event.id, result: pending.value,
-          lengths: pending.lengths && Object.fromEntries(Object.entries(pending.lengths).map(([channel, lengths]) => [channel,
-            { ...lengths, omitted: lengths.received - lengths.retained, truncated: lengths.received > lengths.retained }])),
-          lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
+        if (!pending.internal) {
+          this.outputs.set(event.id, structuredClone(pending.value));
+          if (this.outputs.size > OUTPUT_HISTORY_CELLS) this.outputs.delete(this.outputs.keys().next().value!);
+          this.onCell?.({ type: "cell_end", cellId: event.id, result: pending.value,
+            lengths: pending.lengths && Object.fromEntries(Object.entries(pending.lengths).map(([channel, lengths]) => [channel,
+              { ...lengths, omitted: lengths.received - lengths.retained, truncated: lengths.received > lengths.retained }])),
+            lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
+        }
         this.pending = undefined;
         pending.resolve(pending.value);
       }
@@ -270,7 +273,7 @@ export class PythonRuntime {
     }, INTERRUPT_GRACE_MS);
   }
 
-  async execute(code: string, signal?: AbortSignal): Promise<CellResult> {
+  async execute(code: string, signal?: AbortSignal, { internal = false } = {}): Promise<CellResult> {
     if (this.closing) throw new Error("Python est en cours de fermeture.");
     if (this.failure) throw this.failure;
     if (this.pending) throw new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement.");
@@ -286,18 +289,18 @@ export class PythonRuntime {
       const result = new Promise<CellResult>((resolve, reject) => {
         this.pending = {
           value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
-          remaining: MAX_CELL_CHARS, resolve, reject,
-          ...(this.onCell ? { lengths: Object.fromEntries(["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"]
+          internal, remaining: MAX_CELL_CHARS, resolve, reject,
+          ...(this.onCell && !internal ? { lengths: Object.fromEntries(["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"]
             .map(channel => [channel, { received: 0, retained: 0 }])) } : {}),
         };
       });
       this.pendingCompletion = result.then(() => {}, () => {});
       signal?.addEventListener("abort", abort, { once: true });
       this.send({ type: "execute", id, code });
-      this.onCell?.({ type: "cell_start", cellId: id, code, boundary: "execute accepted by stdin.write; acknowledgement in runtime events" });
+      if (!internal) this.onCell?.({ type: "cell_start", cellId: id, code, boundary: "execute accepted by stdin.write; acknowledgement in runtime events" });
       return await result;
     } catch (error) {
-      this.onCell?.({ type: "cell_failure", cellId: id,
+      if (!internal) this.onCell?.({ type: "cell_failure", cellId: id,
         error: error instanceof Error ? { name: error.name, message: error.message } : { message: String(error) } });
       throw error;
     } finally {
