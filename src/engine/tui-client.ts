@@ -113,6 +113,7 @@ export async function runEngineTui(info: EngineInfo, options: {
       ui.note(`Délégation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
     }
     if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
+    if (type === "session_resumed") { ui.showResume(data); return; }
     if (id !== "main") return;
     if (type === "turn_started") {
       if (turn?.begun && (live || turn.id === null)) turn.id ??= turnId;

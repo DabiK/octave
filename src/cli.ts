@@ -8,6 +8,7 @@ import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirect
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
+import { loadResume, resumeDelegation } from "./session-resume.ts";
 import type { EngineHub } from "./engine/hub.ts";
 
 const usage = `Usage : npm --silent start -- "demande"
@@ -18,6 +19,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
+  --resume [id] : reprendre une session fermée avec --chat ou --serve
   --attach [dossier de session] : rejoindre le moteur (TUI dans un terminal, client ligne sinon)
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
@@ -46,7 +48,9 @@ async function main(): Promise<void> {
     }
     return;
   }
-  const { args, subagents, maxDepth } = parseSubagentsArgs(process.argv.slice(2));
+  const parsed = parseSubagentsArgs(process.argv.slice(2));
+  const { args, resume } = parsed;
+  if (resume && !args.includes("--chat") && args[0] !== "--serve") throw new AgentRunError("--resume s’utilise avec --chat ou --serve.");
   if (args[0] === "--sessions" || args[0] === "--session") {
     try {
       const root = sessionLogRoot();
@@ -78,6 +82,11 @@ async function main(): Promise<void> {
   const debug = chat && args.includes("--debug");
   const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
   if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
+  const skippedResumes: string[] = [];
+  let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
+    skippedResumes.push(`Sauvegarde ${id} écartée. ${reason}`);
+  }) : undefined;
+  const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
   const authDirectory = modelAuthDirectory();
   const secrets = new Set<string>();
   let log: SessionLog | undefined;
@@ -98,13 +107,13 @@ async function main(): Promise<void> {
     if (!chat) process.stderr.write(`${authStorageNotice}\n`);
   }
   await access.initialize();
-  let selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
-  let effort: ModelThinkingLevel = "max";
+  let selector = process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || DEFAULT_MODEL;
+  let effort: ModelThinkingLevel = resumeBase?.transcript.effort ?? "max";
   let invalidModel: string | undefined;
   if (serve) {
     try { const model = access.resolve(selector, { requireAuth: false }); selector = `${model.provider}/${model.id}`; }
     catch (error) {
-      if (!(error instanceof AgentRunError)) throw error;
+      if (!(error instanceof AgentRunError) || resumeBase) throw error;
       invalidModel = error.message;
       selector = DEFAULT_MODEL;
     }
@@ -117,6 +126,10 @@ async function main(): Promise<void> {
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel, models: () => access.list({ configuredOnly: true }) }) : undefined;
+  for (const note of skippedResumes) {
+    if (ui) ui.note(note);
+    else process.stderr.write(`${note}\n`);
+  }
   const interrupt = () => { if (!ui?.handleInterrupt()) cancel(); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
@@ -128,8 +141,11 @@ async function main(): Promise<void> {
     unsubscribe?.();
     unsubscribe = undefined;
     log?.finish(signal.aborted ? "cancelled" : "finished");
+    const previous = resumeBase;
+    resumeBase = undefined;
     try {
       log = new SessionLog({ mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
+        resumedFrom: previous?.transcript.sessionId,
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
@@ -137,7 +153,9 @@ async function main(): Promise<void> {
       const { EngineHub } = await import("./engine/hub.ts");
       hub = new EngineHub(undefined, currentLog, { signal });
     }
+    if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
+      ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),

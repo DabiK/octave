@@ -1,11 +1,16 @@
 import { once } from "node:events";
 import { existsSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CompactionService } from "./compaction/service.ts";
+import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { contentText } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
 import { AgentRunError, runPrompt } from "./agent-run.ts";
@@ -27,10 +32,20 @@ import type { TeamMember } from "./team-mailbox.ts";
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import { environmentSecrets } from "./secrets.ts";
+import { checkResumeFiles, limitResumeNames, PYTHON_RESUME_MISSING, resumeDelegation, writeResume } from "./session-resume.ts";
+import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
 const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const resumeCell = { internal: true, numbered: false };
+const pythonModules = JSON.stringify(dirname(taskModule));
+const forkImport = `import sys as _harness_sys\nif ${pythonModules} not in _harness_sys.path:\n    _harness_sys.path.insert(0, ${pythonModules})\ndel _harness_sys\nimport harness_fork as _harness_fork`;
+
+function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): string {
+  const content = messages.findLast(message => message.role === role && message.timestamp !== 0)?.content;
+  return content === undefined ? "" : contentText(role === "user" ? withoutResumeNotice(content) : content, "");
+}
 
 export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000, checkpoints: 8 } as const;
 
@@ -106,6 +121,8 @@ export interface SessionOptions {
   resourceDiscovery?: ResourceDiscovery;
   /** Standard automatic/manual compaction. Main agent only. */
   compaction?: CompactionOptions;
+  resume?: ResumeBase;
+  resumeSave?: ResumeSaveOptions;
   secrets?: Iterable<string>;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
@@ -178,6 +195,11 @@ export class AgentSession {
   private stopped = false;
   private turnInterrupted = false;
   private closing?: Promise<void>;
+  private settlingForSave?: Promise<void>;
+  private resumeSaving?: Promise<void>;
+  private resumeNotice?: string;
+  private resumeVersion?: Pick<ResumeBase, "transcript" | "versionDirectory" | "snapshot">;
+  private turns: number;
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
@@ -195,16 +217,26 @@ export class AgentSession {
     this.runtime = runtime;
     this.access = access;
     this.model = model;
-    this.effort = options.effort ?? REQUESTED_THINKING_LEVEL;
+    this.effort = options.effort ?? options.resume?.transcript.effort ?? REQUESTED_THINKING_LEVEL;
+    this.turns = options.resume?.transcript.turns ?? 0;
+    this.resumeVersion = options.resume;
+    const transcript = options.resume?.transcript;
     this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+      ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       teamNotice: () => this.mailbox.notice("main"), deferTeamFinish: () => this.deferTeamFinish("main", this.modelCallBudget.used) });
+    if (transcript) this.agent.subscribe(event => {
+      if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
+        this.resumeNotice = undefined;
+      }
+    });
     options.onAgent?.(this.agent, "main", runtime);
   }
 
   static async start(access: ModelAccess, selector: string, signal?: AbortSignal, options: SessionOptions = {}): Promise<AgentSession> {
-    options = { ...options, subagents: subagentPolicy(options.subagents) };
-    const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
+    if (options.subagents !== undefined) subagentPolicy(options.subagents);
+    options = { ...options, ...resumeDelegation(options.resume?.transcript, options.subagents, options.maxDepth) };
+    const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
     if (options.effort !== undefined && !EFFORT_LEVELS.includes(options.effort)) throw new AgentRunError("Effort invalide.");
@@ -215,26 +247,89 @@ export class AgentSession {
       [...environmentSecrets(process.env), ...(options.secrets ?? [])],
       checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal),
       options.onTrace && (event => options.onTrace?.({ ...event, agentId: "main" }))) : undefined;
-    const hooks = traceHooks(compaction ? { ...options, onTrace(event) {
-      compaction.observe(event);
+    let creation: Parameters<ReplObserver>[0] | undefined;
+    const hooks = traceHooks(compaction || options.resume && options.onTrace ? { ...options, onTrace(event) {
+      if (options.resume && !session && event.type === "agent_created") { creation = event; return; }
+      compaction?.observe(event);
       options.onTrace?.(event);
     } } : options, "main");
+    const resumeStarted = options.resume ? performance.now() : 0;
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
     try {
       const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project");
       signal?.throwIfAborted();
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
-      const boot = await runtime.execute(bootstrap(session.subagents), signal);
+      const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;
+      const resumeBootstrap = options.resumeSave ? `\n${forkImport}\ndel _harness_fork` : "";
+      const boot = await runtime.execute(bootstrap(session.subagents) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
         const modulePath = fileURLToPath(new URL(existsSync(new URL("../python/harness_compaction.py", import.meta.url))
           ? "../python/harness_compaction.py" : "../../python/harness_compaction.py", import.meta.url));
-        const loaded = await runtime.execute(`import sys\nsys.path.insert(0, ${JSON.stringify(dirname(modulePath))})\nfrom harness_compaction import compaction`, signal);
+        const loaded = await runtime.execute(`import sys\nsys.path.insert(0, ${JSON.stringify(dirname(modulePath))})\nfrom harness_compaction import compaction`, signal, options.resume ? resumeCell : undefined);
         if (loaded.status !== "ok") throw new AgentRunError("Échec du bootstrap compaction.");
       }
+      if (restored && options.resume) {
+        const { transcript } = options.resume, { restored: count, failed } = restored;
+        const status = options.resume.snapshot
+          ? `${count} variables restaurées${failed.length ? ` ; non restaurées : ${failed.join(", ")} (à recalculer si besoin)` : ""}`
+          : PYTHON_RESUME_MISSING;
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python relancé, ${status}. Les noms qui commencent par _ ne sont jamais sauvegardés. Les workers, checkpoints et l'espace partagé de la session précédente sont fermés.]`;
+        options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, messages: transcript.messages.length, turns: transcript.turns,
+          restored: count, failed, python: transcript.python, ms: Math.round(performance.now() - resumeStarted), lastUser: lastMessageText(transcript.messages, "user"),
+          lastAssistant: lastMessageText(transcript.messages, "assistant") });
+      }
+      if (creation) { compaction?.observe(creation); options.onTrace?.(creation); }
       return session;
     } catch (error) { if (session) await session.close(); else await runtime.close(); throw error; }
   }
+
+  private async restorePython(base: ResumeBase, signal?: AbortSignal): Promise<{ restored: number; failed: string[] }> {
+    this.runtime.adoptHistory(base.history);
+    if (!base.snapshot) return { restored: 0, failed: [] };
+    const temporary = await mkdtemp(join(tmpdir(), "harness-resume-"));
+    try {
+      const report = join(temporary, "restored.json");
+      checkResumeFiles(base);
+      const result = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.restore(${JSON.stringify(base.snapshot)}, ${JSON.stringify(report)})\nfinally:\n    del _harness_fork`, signal, resumeCell);
+      if (result.status !== "ok") throw new AgentRunError("Échec de la restauration de l’état Python.");
+      const { restored, failed } = JSON.parse(await readFile(report, "utf8")) as { restored: number; failed: string[] };
+      return { restored, failed: limitResumeNames([...new Set([...base.skipped, ...failed])]) };
+    } finally { await rm(temporary, { recursive: true, force: true }); }
+  }
+
+  private async saveResume(save: ResumeSaveOptions, configuration?: { model: string; effort: ModelThinkingLevel }): Promise<void> {
+    // Les consommateurs du tour (dont la diffusion de result) reprennent avant cette sauvegarde.
+    await setImmediate();
+    const started = performance.now();
+    const events: Parameters<ReplObserver>[0][] = [];
+    try {
+      const reuse = configuration ? this.resumeVersion : undefined;
+      if (configuration && !reuse) return;
+      const { messages: source, model } = this.agent.state;
+      const messages = reuse?.transcript.messages ?? [...(this.compaction?.resumeMessages(source) ?? source)];
+      const result = await writeResume(save.directory, { schemaVersion: 1, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
+        model: configuration?.model ?? `${model.provider}/${model.id}`, effort: configuration?.effort ?? this.effort,
+        subagents: this.subagents, maxDepth: this.options.maxDepth ?? 2, turns: reuse?.transcript.turns ?? this.turns, messages },
+      reuse ? { reuse } : { history: this.runtime.captureHistory(), snapshot: async directory => {
+        if (!this.runtime.usable) throw new Error("Python indisponible.");
+        const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
+        const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, undefined, resumeCell);
+        if (cell.status !== "ok") throw new Error("Échec de la copie Python.");
+      } });
+      this.resumeVersion = result;
+      events.push({ type: "resume_saved", messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
+        python: result.transcript.python, bytes: result.bytes, ms: Math.round(performance.now() - started) });
+      if (result.pythonFailure !== undefined) events.push({ type: "resume_save_failed", reason: result.pythonFailure, transcriptSaved: true });
+    } catch (error) {
+      events.push({ type: "resume_save_failed", reason: error instanceof Error ? error.message : "Échec de la sauvegarde." });
+    }
+    for (const event of events) {
+      try { this.options.onTrace?.(event); } catch { /* La sauvegarde en arrière-plan ne dépend pas de ses observateurs. */ }
+    }
+  }
+
+  async waitForResumeSave(): Promise<void> { await this.resumeSaving; }
 
   async run(prompt: string, signal?: AbortSignal): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
@@ -257,16 +352,31 @@ export class AgentSession {
     if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
     const model = settings.model ? this.access.resolve(settings.model) : this.model;
     if (this.compaction && model.contextWindow < this.compaction.options.contextWindow) throw new AgentRunError("Fenêtre du modèle inférieure à la configuration de compaction ; démarrez une nouvelle session.");
+    const effort = settings.effort as ModelThinkingLevel ?? this.effort;
+    const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort;
     this.model = model;
-    this.effort = settings.effort as ModelThinkingLevel ?? this.effort;
+    this.effort = effort;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
+    const save = this.options.resumeSave;
+    if (save && changed && this.turns > 0) {
+      const persist = () => this.saveResume(save, { model: `${model.provider}/${model.id}`, effort });
+      this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(persist);
+    }
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, ...this.thinking });
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
   async runTurn(prompt: string, signal?: AbortSignal): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
+    if (this.resumeSaving) {
+      this.active = true;
+      this.turnInterrupted = false;
+      try {
+        await this.resumeSaving;
+        if (this.turnInterrupted) throw new AgentRunError("Tour interrompu.");
+      } finally { this.active = false; }
+    }
     if (this.stopped) throw new AgentRunError("Session fermée.");
     if (!this.runtime.usable) {
       await this.close();
@@ -281,6 +391,9 @@ export class AgentSession {
     this.modelCallBudget.used = 0;
     this.admissions = 0;
     this.request = prompt;
+    const save = this.options.resumeSave;
+    let settle: (() => void) | undefined;
+    if (save) this.settlingForSave = new Promise<void>(resolve => { settle = resolve; });
     const started = Date.now();
     const abort = () => this.abort();
     try {
@@ -288,8 +401,12 @@ export class AgentSession {
       // Pi libère le streaming à la fin du prompt. Ses transports filtrent
       // les réponses assistant en erreur ou interrompues à la conversion fournisseur.
       let answer: string;
-      try { answer = await runPrompt(this.agent, prompt, this.completion); }
+      const user: UserMessage | undefined = this.resumeNotice ? { role: "user", timestamp: Date.now(),
+        content: [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] } : undefined;
+      try { answer = await runPrompt(this.agent, user ?? prompt, this.completion); }
       finally {
+        // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
+        if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
         this.request = undefined;
         this.acceptingChildren = false;
         for (const child of this.children.values()) this.cancel(child);
@@ -304,7 +421,7 @@ export class AgentSession {
       return answer;
     } catch (error) {
       const pythonLost = !this.stopped && !this.runtime.usable;
-      if (this.closed) await this.close();
+      if (this.closed && !save) await this.close();
       if (pythonLost) throw new AgentRunError("Python indisponible ; conversation terminée.");
       if (this.turnInterrupted && !this.stopped) throw new AgentRunError("Tour interrompu.");
       throw error;
@@ -317,6 +434,13 @@ export class AgentSession {
       } finally {
         this.request = undefined;
         this.active = false;
+        if (save) {
+          ++this.turns;
+          this.resumeSaving = this.saveResume(save);
+          this.settlingForSave = undefined;
+          settle?.();
+          if (this.closed) void this.close().catch(() => { /* close() garde la promesse de fermeture. */ });
+        }
       }
     }
   }
@@ -346,6 +470,8 @@ export class AgentSession {
 
   private async shutdown(): Promise<void> {
     this.abort();
+    if (this.settlingForSave) await this.settlingForSave;
+    if (this.resumeSaving) await this.resumeSaving;
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();

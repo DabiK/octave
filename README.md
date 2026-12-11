@@ -170,6 +170,21 @@ npm --silent start -- --session UUID --worker analyse --tail 50
 
 Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces commandes n'utilisent ni fournisseur ni Python. `HARNESS_SESSION_LOG_DIR` permet de choisir un dossier commun explicite. Les journaux conservent des extraits de messages, de code et de remises, ainsi que des compteurs de sortie Python regroupés par agent, cellule et canal sur des fenêtres de 100 ms. Ils restent sur disque après la sortie, sans rotation automatique. Le filtrage des secrets connus ne couvre pas toute donnée sensible.
 
+### Reprendre après fermeture
+
+```sh
+npm run chat -- --resume
+npm run serve -- --resume UUID
+```
+
+`--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
+
+La reprise applique le modèle, l’effort, `--subagents` et `--max-depth` sauvegardés. `PI_MODEL`, lorsqu’il est défini, a priorité pour le modèle. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
+
+Après la réponse de chaque tour du chat ou du moteur, y compris en cas d’échec ou d’interruption, Octave sauvegarde le transcript du principal, l’historique des cellules et les variables Python sérialisables. Le dossier `resume` reste sur la machine, lisible par vous seul, sous `.harness-state/sessions/<UUID>/` par défaut. La version désignée par `resume/current.json` contient `transcript.json`, `history.json` et, lorsque la copie Python réussit, le dossier `python/`. Si la copie échoue ou si le kernel s’est arrêté, Octave publie le transcript et l’historique avec `"python": null` dans le transcript. Les échecs sont journalisés et le chat affiche une note au premier échec de chaque série. Octave synchronise les fichiers et les dossiers avant de supprimer l’ancienne version. `/new` crée un autre dossier et laisse l’ancienne sauvegarde disponible.
+
+Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
+
 ## Sous le capot
 
 ```mermaid
@@ -259,7 +274,7 @@ npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 nive
 | Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
 | Sorties REPL | Aperçu de 4 096 unités UTF-16 ; capture de 32 768 par cellule ; 64 captures retenues, relisibles par pages avec `repl.read`. Une capture tronquée a déjà perdu des données. |
-| Persistance | Conversation et variables en mémoire pendant le chat. Les enfants sont fermés entre les messages ; leurs handles expirent, les résultats copiés dans Python restent. Pas de reprise après crash ou depuis les journaux. |
+| Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
 | Compaction | Service optionnel via `SessionOptions.compaction`, sans activation dans la CLI. |
 | Plateformes | Windows reste non vérifié. |
 

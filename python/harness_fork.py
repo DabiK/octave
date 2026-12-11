@@ -13,22 +13,56 @@ from rlm import repl as _repl
 
 # Facades rebound by the child's own bootstrap; never reported as lost variables.
 FACADES = ('task', 'repl', 'environment', 'shared')
+_INITIAL_IMPORT_PATH = tuple(sys.path)
+_INTERNAL_NAMES = {'_', '__name__', '__doc__', '__package__', '__loader__', '__spec__', '__builtins__'}
 
 
 def _namespace():
     return sys.modules['__main__'].__dict__
 
 
+def _write_snapshot(directory, excluded=()):
+    namespace = _namespace()
+    if excluded:
+        namespace = {name: value for name, value in namespace.items() if isinstance(name, str) and name not in excluded}
+    with file_guard.suppress():
+        result = _repl._snapshot_state(
+            namespace, os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'),
+            _repl.DEFAULT_SNAPSHOT_MAX_BYTES, _repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, False)
+    if 'error' in result:
+        raise RuntimeError(f"copie Python impossible ({result['error']})")
+    return result
+
+
+def snapshot_for_resume(directory, team, compaction):
+    rebound = (*FACADES, 'sys', 'bind_shared', 'SharedConflict', 'SharedPermissionError', 'SharedValueError')
+    if team:
+        rebound += ('team',)
+    if compaction:
+        rebound += ('compaction',)
+    path = sys.path
+    try:
+        # Le modèle peut avoir modifié sys.path depuis le bootstrap.
+        sys.path = [*path, *(entry for entry in _INITIAL_IMPORT_PATH if entry not in path)]
+        _write_snapshot(directory, rebound)
+    finally:
+        sys.path = path
+    private = sorted(name for name in _namespace() if isinstance(name, str) and name.startswith('_')
+                     and name not in _INTERNAL_NAMES and not name.startswith('_harness_'))
+    if private:
+        with file_guard.suppress(), open(os.path.join(directory, 'manifest.json'), 'r+') as output:
+            manifest = json.load(output)
+            manifest['skipped'].extend({'name': name, 'reason': 'nom privé'} for name in private)
+            output.seek(0)
+            json.dump(manifest, output)
+            output.truncate()
+
+
 def snapshot():
     """Copy the public names of the live namespace into a private directory."""
     directory = tempfile.mkdtemp(prefix='harness-fork-')
     try:
-        with file_guard.suppress():
-            result = _repl._snapshot_state(
-                _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'),
-                _repl.DEFAULT_SNAPSHOT_MAX_BYTES, _repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, False)
-        if 'error' in result:
-            raise RuntimeError(f"fork: copie Python impossible ({result['error']})")
+        result = _write_snapshot(directory)
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise
@@ -36,11 +70,16 @@ def snapshot():
     return {'directory': directory, 'saved': len(result['saved']), 'skipped': skipped[:64]}
 
 
-def restore(directory):
-    """Load a snapshot into this namespace and print one JSON line for the host."""
+def restore(directory, report_path=None):
+    """Load a snapshot and return its report to the host."""
     with file_guard.suppress():
         result = _repl._restore_state(_namespace(), os.path.join(directory, 'state.bin'))
     if 'error' in result or result.get('reason'):
         raise RuntimeError(f"fork: restauration impossible ({result.get('error') or result.get('reason')})")
-    failed = [row['name'] for row in result['failed'] if row['name'] not in FACADES]
-    print(json.dumps({'restored': len(result['restored']), 'failed': failed[:64]}))
+    report = {'restored': len(result['restored']), 'failed': [row['name'] for row in result['failed'] if row['name'] not in FACADES]}
+    if report_path is None:
+        report['failed'] = report['failed'][:64]
+        print(json.dumps(report))
+    else:
+        with file_guard.suppress(), open(report_path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+            json.dump(report, output)

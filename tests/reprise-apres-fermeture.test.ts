@@ -1,0 +1,722 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { Writable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { EngineHub } from "../src/engine/hub.ts";
+import { ChatUI } from "../src/chat-ui.ts";
+import type { EngineMessage } from "../src/engine/protocol.ts";
+import { createModelAccess } from "../src/models.ts";
+import { AgentSession } from "../src/session.ts";
+import type { SessionOptions } from "../src/session.ts";
+import { SESSION_EXCERPT_CHARS, SessionLog } from "../src/session-log.ts";
+import type { SessionEvent } from "../src/session-log.ts";
+import { loadResume } from "../src/session-resume.ts";
+import { parseSubagentsArgs } from "../src/cli-options.ts";
+
+const catalog = createModelAccess({ OPENAI_API_KEY: "test-seulement", OPENCODE_GO_API_KEY: "test-seulement" });
+const selector = "openai/gpt-4.1-mini";
+const otherModel = "opencode-go/deepseek-v4.1-flash";
+const limit = { timeout: 15_000 };
+const reply = (model: Parameters<StreamFn>[0], text: string) => response(model, [{ type: "text", text }], "stop");
+const cell = (model: Parameters<StreamFn>[0], code: string, id = "python-1") =>
+  response(model, [{ type: "toolCall", name: "python_repl", id, arguments: { code } }], "toolUse");
+
+function response(model: Parameters<StreamFn>[0], content: AssistantMessage["content"], stopReason: Exclude<AssistantMessage["stopReason"], "pending">) {
+  const message: AssistantMessage = { role: "assistant", content, api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(),
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  const stream = createAssistantMessageEventStream();
+  if (stopReason === "error" || stopReason === "aborted") stream.push({ type: "error", reason: stopReason, error: message });
+  else stream.push({ type: "done", reason: stopReason, message });
+  stream.end();
+  return stream;
+}
+
+function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "harness-reprise-"));
+  const cleanup: (() => Promise<void>)[] = [];
+  t.after(async () => {
+    try { for (const close of cleanup) await close(); }
+    finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  const load = (id?: string) => loadResume(root, process.cwd(), id);
+  async function start(stream: StreamFn, options: SessionOptions = {}, mode: "chat" | "one-shot" = "chat") {
+    const from = options.resume?.transcript;
+    const model = from?.model ?? selector;
+    const log = new SessionLog({ root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
+      environment: {}, secrets: options.secrets });
+    let session: AgentSession | undefined;
+    const close = async () => { try { await session?.close(); } finally { log.finish("finished"); } };
+    cleanup.push(close);
+    session = await AgentSession.start({ ...catalog, stream }, model, undefined, { resourceDiscovery: "none", onAgent: log.onAgent,
+      ...(mode === "chat" ? { resumeSave: { directory: log.directory, sessionId: log.identity.sessionId } } : {}), ...options,
+      onTrace(event) { log.onTrace(event); options.onTrace?.(event); } });
+    const events = (): SessionEvent[] => readFileSync(log.path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    return { session, log, close, events, id: log.identity.sessionId, resumeDir: join(log.directory, "resume") };
+  }
+  function cli(mode: "--chat" | "--serve", args: string[], input = "/exit\n", model = "") {
+    return spawnSync(process.execPath, [resolve("src/cli.ts"), mode, "--resume", ...args], { encoding: "utf8", input, timeout: 5_000,
+      env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, HARNESS_AUTH_DIR: join(root, "auth"), PI_MODEL: model, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });
+  }
+  return { root, load, start, cli };
+}
+
+test("fermer, relancer, retrouver un fait ancien et une variable Python", limit, async t => {
+  const { start, load, cli } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\nprint('SORTIE-ANCIENNE')") : reply(model, "Le code de la porte est turquoise."));
+  const providerId = old.session.agent.sessionId;
+  assert.equal(await old.session.runTurn("Mémorise le code de la porte."), "Le code de la porte est turquoise.");
+  const original = JSON.parse(JSON.stringify(old.session.agent.state.messages));
+  const history = old.session.runtime.captureHistory();
+  await old.close();
+  const resume = await load(old.id.slice(0, 12));
+  assert.deepEqual(resume.transcript.messages, original);
+  assert.deepEqual(resume.history, history);
+  let seen = "";
+  const next = await start((model, context, options) => {
+    assert.equal(options?.sessionId, providerId);
+    if (!seen) {
+      seen = JSON.stringify(context.messages);
+      return cell(model, "assert valeur == 42\nassert 'SORTIE-ANCIENNE' in (await repl.read('cell-2'))['text']\nprint('REPRISE-OK')", "python-2");
+    }
+    assert.match(JSON.stringify(context.messages.at(-1)), /REPRISE-OK/);
+    assert.equal(JSON.stringify(context.messages).split("Reprise de session").length - 1, 1);
+    return reply(model, "Turquoise, 42");
+  }, { resume });
+  assert.deepEqual(next.session.runtime.captureHistory(), history);
+  assert.equal(await next.session.runTurn("Quel était le code ?"), "Turquoise, 42");
+  assert.match(seen, /code de la porte est turquoise/);
+  assert.match(seen, /Reprise de session.*Quel était le code/);
+  assert.equal(JSON.stringify(next.session.agent.state.messages).split("Reprise de session").length - 1, 1);
+  assert.equal(next.session.runtime.captureHistory().sequence, history.sequence + 1);
+  const command = cli("--chat", [old.id]);
+  assert.equal(command.status, 0, command.stderr);
+  assert.match(command.stdout, /Session reprise.*1 tour.*1 variable\(s\) restaurée\(s\)/);
+  assert.match(command.stdout, /Dernier message.*Mémorise.*Dernière réponse.*turquoise/s);
+});
+
+test("une variable non sérialisable est signalée", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "generateur = (n for n in range(3))") : reply(model, "Terminé"));
+  await old.session.runTurn("Prépare un générateur");
+  await old.close();
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["generateur"]);
+  let user = "";
+  const next = await start((model, context) => { user = JSON.stringify(context.messages.at(-1)); return reply(model, "Je pourrai le recalculer."); }, { resume: await load(old.id) });
+  assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Je pourrai le recalculer.");
+  assert.match(user, /non restaurées : generateur.*à recalculer.*Où en sommes-nous/);
+  const resumed = next.events()[0];
+  assert.equal(resumed?.type, "session_resumed");
+  assert.deepEqual(resumed?.data.failed, ["generateur"]);
+  assert.equal(next.log.identity.resumedFrom, old.id);
+});
+
+test("un échec de sauvegarde ne casse pas le tour", limit, async t => {
+  const { start, load } = setup(t);
+  const { session, events, resumeDir, id, close } = await start(model => reply(model, "Réponse normale"));
+  writeFileSync(resumeDir, "Obstacle", { mode: 0o600 });
+  assert.equal(await session.runTurn("Premier tour"), "Réponse normale");
+  assert.equal(events().some(event => event.type === "resume_save_failed"), false);
+  await session.waitForResumeSave();
+  assert.match(String((events().find(event => event.type === "resume_save_failed")?.data.reason as { text: string })?.text), /privé/);
+  assert.equal(session.closed, false);
+  rmSync(resumeDir);
+  assert.equal(await session.runTurn("Deuxième tour"), "Réponse normale");
+  await close();
+  assert.equal((await load(id)).transcript.turns, 2);
+});
+
+test("une session encore ouverte ne se reprend pas", limit, async t => {
+  const { start, load, cli, root } = setup(t);
+  const { session, id, log } = await start(model => reply(model, "En cours"));
+  await assert.rejects(load(id), /encore active/);
+  await session.runTurn("Tour sauvegardé, session ouverte");
+  await session.waitForResumeSave();
+  // Simule explicitement une identité ps indisponible, même hors du bac à sable.
+  writeFileSync(join(log.directory, "session.json"), JSON.stringify({ ...log.identity, processStarted: null }));
+  for (const mode of ["--chat", "--serve"] as const) {
+    const command = cli(mode, [id]);
+    assert.equal(command.status, 1, command.stderr);
+    assert.match(command.stderr, /session .* encore active/);
+  }
+  assert.deepEqual(readdirSync(root), [id]);
+});
+
+test("les fichiers de reprise restent privés et hors du journal", limit, async t => {
+  const { start, load } = setup(t);
+  const secret = "SECRET_TRANSCRIPT_PRIVE";
+  const value = "SORTIE_PYTHON_JAMAIS_JOURNALISEE";
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = bytes.fromhex('" + Buffer.from(value).toString("hex") + "').decode()\nprint(valeur)") : reply(model, "C'est fait"), { secrets: [secret] });
+  await old.session.runTurn(secret);
+  await old.close();
+  const resume = await load(old.id);
+  assert.ok(resume.snapshot);
+  const version = resume.versionDirectory;
+  for (const path of [old.resumeDir, version, resume.snapshot]) assert.equal(lstatSync(path).mode & 0o777, 0o700, path);
+  for (const path of [join(old.resumeDir, "current.json"), join(version, "transcript.json"), join(version, "history.json"),
+    join(resume.snapshot, "state.bin"), join(resume.snapshot, "manifest.json")]) assert.equal(lstatSync(path).mode & 0o777, 0o600, path);
+  assert.match(JSON.stringify(resume.transcript.messages), new RegExp(secret));
+  assert.match(JSON.stringify(resume.history.outputs), new RegExp(value));
+  assert.ok(readFileSync(join(resume.snapshot, "state.bin")).includes(value));
+  const log = readFileSync(old.log.path, "utf8");
+  assert.doesNotMatch(log, new RegExp(`${secret}|${value}|transcript\\.json`));
+  assert.match(log, /REDACTED/);
+});
+
+test("le moteur détaché reprend une session", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "Réponse du moteur initiale"));
+  const open = (source: typeof old) => {
+    const hub = new EngineHub(source.session, source.log);
+    const frames: EngineMessage[] = [];
+    const peer = { send: (json: string) => frames.push(JSON.parse(json)), close() {}, buffered: () => 0 };
+    hub.attach(peer);
+    t.after(() => hub.close("Fin de l’essai."));
+    const send = (text: string, id = "1") => hub.handle(peer, JSON.stringify({ type: "send", id, text }));
+    return { hub, frames, send };
+  };
+  const first = open(old);
+  first.send("Ancienne consigne");
+  await first.hub.waitForTurn();
+  assert.equal(first.frames.at(-1)?.type, "result");
+  assert.equal(old.events().some(event => event.type === "resume_saved"), false);
+  await old.close();
+  const sourceIds = new Set(old.events().map(event => event.sessionId));
+  let calls = 0;
+  const next = await start((model, context) => {
+    ++calls;
+    assert.match(JSON.stringify(context.messages), /Ancienne consigne.*Réponse du moteur initiale/);
+    return reply(model, "Le moteur s'en souvient");
+  }, { resume: await load(old.id) });
+  const second = open(next);
+  const replay = second.frames.flatMap(frame => frame.type === "event" ? [frame.event] : []);
+  assert.ok(replay.every(event => !sourceIds.has(event.sessionId)));
+  const resumed = replay.find(event => event.type === "session_resumed");
+  assert.equal(resumed?.data.from, old.id);
+  assert.equal((resumed?.data.lastUser as { text: string })?.text, "Ancienne consigne");
+  assert.equal((resumed?.data.lastAssistant as { text: string })?.text, "Réponse du moteur initiale");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const execute = next.session.runtime.execute.bind(next.session.runtime);
+  next.session.runtime.execute = async (code, ...args) => { if (code.includes("_harness_fork.snapshot_for_resume")) await gate; return execute(code, ...args); };
+  try {
+    second.send("Continue");
+    await second.hub.waitForTurn();
+    assert.deepEqual(second.frames.at(-1), { type: "result", turnId: `${next.id}:1`, ok: true, text: "Le moteur s'en souvient" });
+    second.send("Tour suivant", "2");
+    await setImmediate();
+    assert.equal(calls, 1);
+  } finally { release(); }
+  await second.hub.waitForTurn();
+  assert.equal(calls, 2);
+  await next.close();
+  assert.equal((await load(next.id)).transcript.turns, 3);
+});
+
+test("le mode one-shot et les benchmarks ne sauvegardent rien", limit, async t => {
+  const { start } = setup(t);
+  const oneShot = await start(model => reply(model, "Ponctuel"), {}, "one-shot");
+  assert.equal(await oneShot.session.run("Une demande"), "Ponctuel");
+  assert.equal(existsSync(oneShot.resumeDir), false);
+  const benchmark = await start(model => reply(model, "Évaluation"), { resumeSave: undefined });
+  await benchmark.session.run("Demande d’un benchmark");
+  assert.equal(existsSync(benchmark.resumeDir), false);
+});
+
+test("la version publiée survit à une sauvegarde interrompue et les orphelins sont nettoyés", limit, async t => {
+  const { start, load } = setup(t);
+  const { session, id, close, resumeDir } = await start(model => reply(model, "OK"));
+  await session.runTurn("Version publiée");
+  await session.waitForResumeSave();
+  const pointer = join(resumeDir, "current.json");
+  const previous = readFileSync(pointer, "utf8");
+  const temp = join(resumeDir, "current-aaaaaaaa.tmp");
+  const orphan = join(resumeDir, "2");
+  mkdirSync(orphan, { mode: 0o700 });
+  writeFileSync(join(orphan, "transcript.json"), "{", { mode: 0o600 });
+  writeFileSync(temp, '{"version":"2"}', { mode: 0o600 });
+  assert.equal(readFileSync(pointer, "utf8"), previous);
+  assert.match(readFileSync(join(resumeDir, "1/transcript.json"), "utf8"), /Version publiée/);
+  await session.runTurn("Publication suivante");
+  await close();
+  assert.deepEqual(readdirSync(resumeDir).sort(), ["2", "current.json"]);
+  assert.equal(existsSync(temp), false);
+  mkdirSync(join(resumeDir, "3"), { mode: 0o700 });
+  writeFileSync(join(resumeDir, "3/transcript.json"), "{", { mode: 0o600 });
+  writeFileSync(temp, '{"version":"3"}', { mode: 0o600 });
+  assert.equal((await load(id)).transcript.turns, 2);
+});
+
+test("une reprise crée une sauvegarde à son tour et prolonge exactement le transcript", limit, async t => {
+  const { start, load, cli, root } = setup(t);
+  const old = await start(model => reply(model, "Première réponse"));
+  await old.session.runTurn("Premier tour");
+  await old.close();
+  const base = await load(old.id);
+  const next = await start(model => reply(model, "Deuxième réponse"), { resume: base });
+  next.session.configure({ model: otherModel, effort: "low" });
+  await next.session.runTurn("Deuxième tour");
+  await next.close();
+  const resumed = await load(next.id);
+  assert.equal(resumed.transcript.model, otherModel);
+  assert.equal(resumed.transcript.effort, "low");
+  assert.equal(resumed.transcript.turns, 2);
+  assert.deepEqual(resumed.transcript.messages.slice(0, base.transcript.messages.length), base.transcript.messages);
+  assert.deepEqual(await load(old.id), base);
+  const before = new Set(readdirSync(root));
+  const command = cli("--chat", [next.id, "--debug"], "/new\n/exit\n", selector);
+  assert.equal(command.status, 0, command.stderr);
+  assert.match(command.stdout, /agent=main model=openai\/gpt-4\.1-mini requested=low/);
+  const created = readdirSync(root).filter(name => !before.has(name) && name !== "auth");
+  assert.equal(created.length, 2);
+  const identities = created.map(name => JSON.parse(readFileSync(join(root, name, "session.json"), "utf8")));
+  assert.deepEqual(identities.map(identity => identity.resumedFrom ?? "").sort(), ["", next.id]);
+  assert.deepEqual(await load(next.id), resumed);
+  const third = await start(model => reply(model, "Troisième réponse"), { resume: resumed });
+  assert.equal(third.session.thinking.requestedThinkingLevel, "low");
+  await third.session.runTurn("Troisième tour");
+  await third.close();
+  assert.equal((await load(third.id)).transcript.turns, 3);
+});
+
+test("le journal masque les noms non sérialisables et borne les extraits de reprise", limit, async t => {
+  const { start, load } = setup(t);
+  const secret = "SECRET_DANS_VARIABLE";
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, `variable_${secret} = (x for x in range(3))`) : reply(model, `Fin ${secret}`), { secrets: [secret] });
+  await old.session.runTurn("x".repeat(SESSION_EXCERPT_CHARS - 3) + secret + " encore");
+  await old.close();
+  const next = await start(model => reply(model, "OK"), { secrets: [secret], resume: await load(old.id) });
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["variable_[REDACTED]"]);
+  const resumed = next.events().find(event => event.type === "session_resumed");
+  assert.deepEqual(resumed?.data.failed, ["variable_[REDACTED]"]);
+  assert.equal((resumed?.data.lastUser as { text: string }).text.length, SESSION_EXCERPT_CHARS);
+  assert.equal((resumed?.data.lastUser as { truncated: boolean }).truncated, true);
+  assert.match((resumed?.data.lastAssistant as { text: string }).text, /REDACTED/);
+  assert.doesNotMatch(readFileSync(next.log.path, "utf8"), new RegExp(secret));
+});
+
+test("la reprise conserve la vue compactée et la variable Python avec la compaction active", limit, async t => {
+  const { start, load, root } = setup(t);
+  const compaction = { directory: join(root, "compact-1"), objective: "Se souvenir de la valeur", thresholdTokens: 14000, keepRecentTokens: 20 };
+  let calls = 0;
+  const old = await start((model, _context, options) => {
+    if (options?.sessionId?.endsWith(":compaction")) return reply(model, "Synthèse gardée : le code est 314.");
+    return ++calls === 2 ? cell(model, "code = 314\nprint('DETAIL-ANCIEN-' + 'x'*22000)") : reply(model, "Étape terminée");
+  }, { replDisplayChars: 32768, compaction });
+  await old.session.runTurn("Tour de départ");
+  await old.session.runTurn("Produis un grand détail");
+  await old.session.waitForResumeSave();
+  await old.session.compaction!.handle({ type: "compaction.compact" });
+  await old.session.runTurn("Clôture");
+  assert.equal(old.session.compaction?.status().status, "published", JSON.stringify(old.session.compaction?.status()));
+  await old.close();
+  const resume = await load(old.id);
+  assert.match(JSON.stringify(resume.transcript.messages), /Synthèse gardée/);
+  assert.doesNotMatch(JSON.stringify(resume.transcript.messages), /DETAIL-ANCIEN/);
+  calls = 0;
+  const next = await start((model, context) => {
+    assert.match(JSON.stringify(context.messages), /Synthèse gardée/);
+    return ++calls === 1 ? cell(model, "assert code == 314\nassert (await compaction.status())['status'] == 'idle'\nprint('COMPACTION-OK')", "suite")
+      : reply(model, JSON.stringify(context.messages.at(-1)).includes("COMPACTION-OK") ? "Code retrouvé" : "Python perdu");
+  }, { resume, compaction: { ...compaction, directory: join(root, "compact-2") } });
+  assert.equal(await next.session.runTurn("Vérifie le code"), "Code retrouvé");
+  await next.close();
+  assert.equal((await load(next.id)).transcript.turns, 4);
+});
+
+test("la sélection prend savedAt et refuse les sources non privées, incompatibles ou étrangères", limit, async t => {
+  const { start, load, root } = setup(t);
+  assert.deepEqual(parseSubagentsArgs(["--serve", "--port", "0", "--resume", "abc", "--allow-origin", "http://localhost"]).resume, { id: "abc" });
+  const first = await start(model => reply(model, "Le premier"));
+  await first.session.runTurn("Plus tôt");
+  await first.close();
+  const base = await load(first.id);
+  const second = await start(model => reply(model, "Le second"));
+  await second.session.runTurn("Plus tard");
+  await second.close();
+  assert.equal((await load()).transcript.sessionId, second.id);
+  const transcript = join(base.versionDirectory, "transcript.json");
+  writeFileSync(transcript, JSON.stringify({ ...base.transcript, savedAt: "2099-01-01T00:00:00.000Z" }));
+  assert.equal((await load()).transcript.sessionId, first.id);
+  await assert.rejects(load("pas-un-id"), /inconnu/);
+  const collision = first.id.slice(0, -1) + (first.id.endsWith("a") ? "b" : "a");
+  mkdirSync(join(root, collision), { mode: 0o700 });
+  await assert.rejects(load(first.id.slice(0, -1)), /ambigu/);
+  const empty = await start(model => reply(model, "Aucun tour"));
+  await empty.close();
+  await assert.rejects(load(empty.id), /Aucune sauvegarde/);
+  await assert.rejects(loadResume(root, dirname(process.cwd()), first.id), /relancez la commande dans le dossier/);
+  assert.ok(base.snapshot);
+  const state = join(base.snapshot, "state.bin");
+  chmodSync(state, 0o644);
+  await assert.rejects(load(first.id), /privé/);
+  chmodSync(state, 0o600);
+  renameSync(state, state + ".origin");
+  symlinkSync(state + ".origin", state);
+  await assert.rejects(load(first.id), /lien symbolique/);
+  rmSync(state);
+  renameSync(state + ".origin", state);
+  writeFileSync(transcript, JSON.stringify({ ...base.transcript, schemaVersion: 999 }));
+  await assert.rejects(load(first.id), /version.*inconnue/);
+  writeFileSync(transcript, "{");
+  await assert.rejects(load(first.id), /transcript\.json est illisible/);
+});
+
+test("les tours en échec et interrompus publient aussi un point de reprise", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0, began!: () => void;
+  const streaming = new Promise<void>(resolve => { began = resolve; });
+  const old = await start((model, _context, options) => {
+    if (++calls === 1) return response(model, [], "error");
+    const stream = createAssistantMessageEventStream();
+    options!.signal!.addEventListener("abort", () => {
+      stream.push({ type: "error", reason: "aborted", error: { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+        stopReason: "aborted", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } });
+      stream.end();
+    }, { once: true });
+    began();
+    return stream;
+  });
+  await assert.rejects(old.session.runTurn("Tour en échec"), /Échec du fournisseur/);
+  const turn = old.session.runTurn("Tour interrompu");
+  await streaming;
+  old.session.interrupt();
+  await assert.rejects(turn, /Tour interrompu/);
+  assert.equal(old.session.closed, false);
+  await old.close();
+  assert.equal(old.events().filter(event => event.type === "resume_saved").length, 2);
+  assert.equal((await load(old.id)).transcript.turns, 2);
+});
+
+test("l'avis de reprise survit à un échec et reste unique pendant le tour avec outil", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "Premier contexte"));
+  await old.session.runTurn("Premier tour");
+  await old.close();
+  const calls: string[] = [];
+  const next = await start((model, context) => {
+    calls.push(JSON.stringify(context.messages));
+    if (calls.length === 1) return response(model, [], "error");
+    if (calls.length === 2) return cell(model, "print('OUTIL-OK')");
+    return reply(model, "Terminé");
+  }, { resume: await load(old.id) });
+  await assert.rejects(next.session.runTurn("Première tentative"), /Échec du fournisseur/);
+  assert.equal(await next.session.runTurn("Nouvelle tentative"), "Terminé");
+  assert.equal(await next.session.runTurn("Encore un tour"), "Terminé");
+  assert.equal(calls.length, 4);
+  for (const [index, call] of calls.entries()) {
+    assert.equal(call.split("Reprise de session").length - 1, 1);
+    if (index > 0) assert.match(call, /Reprise de session[^\]]*\].*Nouvelle tentative/);
+  }
+  assert.match(calls[0]!, /Reprise de session.*Première tentative/);
+  assert.match(calls[2]!, /OUTIL-OK/);
+  await next.close();
+  const { messages } = (await load(next.id)).transcript;
+  assert.equal(JSON.stringify(messages).split("Reprise de session").length - 1, 1);
+  assert.match(JSON.stringify(messages.find(message => message.role === "user" && JSON.stringify(message.content).includes("Nouvelle tentative"))),
+    /Reprise de session.*Nouvelle tentative/);
+});
+
+test("la copie Python réussit dès la première sauvegarde après avoir vidé sys.path", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\nsys.path[:] = []") : reply(model, "OK"));
+  await old.session.runTurn("Vide le chemin des imports");
+  await old.close();
+  assert.equal(old.events().some(event => event.type === "resume_save_failed"), false);
+  const resume = await load(old.id);
+  assert.equal(resume.transcript.python, "python");
+  calls = 0;
+  const next = await start((model, context) => ++calls === 1 ? cell(model, "assert valeur == 42\nprint('VALEUR-OK')", "verifier")
+    : reply(model, JSON.stringify(context.messages.at(-1)).includes("VALEUR-OK") ? "Valeur retrouvée" : "Valeur perdue"), { resume });
+  assert.equal(await next.session.runTurn("Vérifie la valeur"), "Valeur retrouvée");
+});
+
+test("une copie Python en échec publie le transcript et le chat signale une fois chaque série", limit, async t => {
+  const { start, load, cli } = setup(t);
+  let output = "";
+  const ui = new ChatUI({ terminal: false, onInterrupt() {}, output: new Writable({
+    write(chunk, _encoding, done) { output += chunk.toString(); done(); },
+  }) });
+  t.after(() => ui.close());
+  const old = await start(model => reply(model, "Réponse conservée"), { onTrace: ui.trace });
+  const execute = old.session.runtime.execute.bind(old.session.runtime);
+  let fail = true;
+  old.session.runtime.execute = (code, ...args) => {
+    if (fail && code.includes("_harness_fork.snapshot_for_resume")) {
+      return execute(code.replace("    _harness_fork.snapshot_for_resume", "    raise RuntimeError('Copie indisponible')\n    _harness_fork.snapshot_for_resume"), ...args);
+    }
+    return execute(code, ...args);
+  };
+  for (const prompt of ["Sans Python", "Toujours sans Python", "Python rétabli", "Perte suivante"]) {
+    fail = prompt !== "Python rétabli";
+    assert.equal(await old.session.runTurn(prompt), "Réponse conservée");
+    await old.session.waitForResumeSave();
+    if (prompt === "Sans Python") {
+      old.session.configure({ effort: "low" });
+      await old.session.waitForResumeSave();
+    }
+  }
+  const history = old.session.runtime.captureHistory();
+  await old.close();
+  assert.equal(output.split("Copie des variables Python indisponible.").length - 1, 2);
+  assert.equal(old.events().filter(event => event.type === "resume_save_failed" && event.data.transcriptSaved).length, 3);
+  const resume = await load(old.id);
+  assert.equal(resume.transcript.effort, "low");
+  assert.equal(resume.transcript.python, null);
+  assert.equal(resume.snapshot, null);
+  assert.equal(existsSync(join(resume.versionDirectory, "python")), false);
+  assert.match(JSON.stringify(resume.transcript.messages), /Sans Python.*Réponse conservée/);
+  assert.deepEqual(resume.history, history);
+  const next = await start((model, context) => {
+    assert.match(JSON.stringify(context.messages), /variables Python non restaurées \(la dernière sauvegarde n'a pas pu les copier\)/);
+    return reply(model, "Repris");
+  }, { resume });
+  assert.equal(await next.session.runTurn("Continue"), "Repris");
+  const command = cli("--chat", [old.id]);
+  assert.equal(command.status, 0, command.stderr);
+  assert.match(command.stdout, /variables Python non restaurées/);
+});
+
+test("la perte du kernel pendant un tour conserve le transcript et les cellules précédentes", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => {
+    if (++calls === 1) return cell(model, "valeur = 42\nprint('HISTORIQUE')", "garder");
+    if (calls === 3) return cell(model, "import os\nos._exit(5)", "terminer");
+    return reply(model, "Historique prêt");
+  });
+  await old.session.runTurn("Prépare les données");
+  await assert.rejects(old.session.runTurn("Tour avec arrêt Python"), /Python indisponible/);
+  await old.close();
+  const resume = await load(old.id);
+  assert.equal(resume.transcript.python, null);
+  assert.match(JSON.stringify(resume.transcript.messages), /Historique prêt.*Tour avec arrêt Python/);
+  assert.match(JSON.stringify(resume.history.outputs), /HISTORIQUE/);
+});
+
+test("la reprise applique les réglages de délégation et refuse les drapeaux contradictoires", limit, async t => {
+  const { start, load, cli } = setup(t);
+  const old = await start(model => reply(model, "Solo"), { subagents: "disabled", maxDepth: 1 });
+  await old.session.runTurn("Travaille seul");
+  await old.close();
+  const resume = await load(old.id);
+  assert.equal(resume.transcript.subagents, "disabled");
+  assert.equal(resume.transcript.maxDepth, 1);
+  let calls = 0;
+  const next = await start((model, context) => ++calls === 1 ? cell(model, "assert 'team' not in globals() and 'rlm' not in globals()\nprint('SOLO')")
+    : reply(model, JSON.stringify(context.messages.at(-1)).includes("SOLO") ? "Façades solo" : "Façades incohérentes"), { resume });
+  assert.equal(next.session.subagents, "disabled");
+  assert.equal(await next.session.runTurn("Vérifie les façades"), "Façades solo");
+  assert.equal(cli("--chat", [old.id]).status, 0);
+  assert.equal(cli("--chat", [old.id, "--subagents", "off", "--max-depth", "1"]).status, 0);
+  for (const [args, saved] of [[["--subagents", "on"], "--subagents off"], [["--max-depth", "2"], "--max-depth 1"]] as const) {
+    const command = cli("--serve", [old.id, ...args]);
+    assert.equal(command.status, 1);
+    assert.ok(command.stderr.includes(`valeur sauvegardée est ${saved}`), command.stderr);
+  }
+});
+
+test("la reprise signale les noms privés et borne les listes à 64 noms", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "_secret = 42\nglobals().update((f'var{i:03}', (x for x in ())) for i in range(400))")
+    : reply(model, "Prêt"));
+  await old.session.runTurn("Prépare les variables");
+  await old.close();
+  const resume = await load(old.id);
+  assert.ok(resume.skipped.includes("_secret"));
+  assert.ok(!resume.skipped.includes("__builtins__") && !resume.skipped.includes("_harness_fork"));
+  const skipped = [...resume.skipped.slice(0, 64), "… et 337 autres"];
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, skipped);
+  const next = await start((model, context) => {
+    const user = JSON.stringify(context.messages.at(-1));
+    assert.match(user, /les noms qui commencent par _ ne sont jamais sauvegardés/i);
+    assert.ok(user.includes(skipped.join(", ")));
+    assert.doesNotMatch(user, /var064/);
+    return reply(model, "Compris");
+  }, { resume });
+  await next.session.runTurn("Continue");
+  assert.deepEqual(next.events()[0]?.data.failed, skipped);
+});
+
+test("les réglages du modèle et de l'effort republient le point de reprise sans copie Python", limit, async t => {
+  const { start, load, cli, root } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\nprint('VALEUR')") : reply(model, "Prêt"));
+  await old.session.runTurn("Tour avec données");
+  await old.session.waitForResumeSave();
+  const previous = join(old.resumeDir, "1");
+  const transcript = JSON.parse(readFileSync(join(previous, "transcript.json"), "utf8"));
+  const content = ["history.json", "python/state.bin", "python/manifest.json"].map(path => [path, readFileSync(join(previous, path))] as const);
+  old.session.runtime.execute = async () => { throw new Error("Aucune cellule attendue après le dernier tour"); };
+  old.session.configure({ model: otherModel });
+  old.session.configure({ effort: "low" });
+  await old.close();
+  const resume = await load(old.id);
+  assert.deepEqual(readdirSync(old.resumeDir).sort(), ["3", "current.json"]);
+  assert.equal(resume.transcript.model, otherModel);
+  assert.equal(resume.transcript.effort, "low");
+  assert.equal(resume.transcript.turns, transcript.turns);
+  assert.deepEqual(resume.transcript.messages, transcript.messages);
+  for (const [path, bytes] of content) assert.deepEqual(readFileSync(join(resume.versionDirectory, path)), bytes);
+  assert.equal(old.events().filter(event => event.type === "resume_save_failed").length, 0);
+  const before = new Set(readdirSync(root));
+  const command = cli("--chat", [old.id], "/effort medium\n/exit\n");
+  assert.equal(command.status, 0, command.stderr);
+  const created = readdirSync(root).find(name => !before.has(name) && name !== "auth");
+  assert.ok(created);
+  const configured = await load(created);
+  assert.equal(configured.transcript.effort, "medium");
+  assert.deepEqual(configured.transcript.messages, resume.transcript.messages);
+  for (const [path, bytes] of content) assert.deepEqual(readFileSync(join(configured.versionDirectory, path)), bytes);
+});
+
+test("les synchronisations précèdent le nettoyage et une erreur conserve l'ancienne version", limit, async t => {
+  const { start } = setup(t);
+  const old = await start(model => reply(model, "OK"));
+  await old.session.runTurn("Ancre");
+  await old.session.waitForResumeSave();
+  const resume = old.resumeDir, pointer = join(resume, "current.json"), previous = join(resume, "1");
+  const operations: string[] = [];
+  const { open, rename, writeFile, rm } = fs;
+  t.mock.method(fs, "open", async (path: string, ...args: [string?]) => {
+    const handle = await open(path, ...args);
+    if (path === resume || path.startsWith(resume + "/")) {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        operations.push("sync " + path);
+        if (path === resume && operations.includes("rename " + pointer)) throw new Error("Synchronisation du pointeur refusée");
+        return sync();
+      };
+    }
+    return handle;
+  });
+  t.mock.method(fs, "writeFile", async (...args: Parameters<typeof writeFile>) => {
+    const [path, , options] = args;
+    if (typeof path === "string" && path.startsWith(resume + "/")) {
+      assert.equal(typeof options === "object" && options?.flush, true, path);
+      operations.push("write " + (path.endsWith(".tmp") ? "pointer" : path));
+    }
+    return writeFile(...args);
+  });
+  t.mock.method(fs, "rename", async (source: string, path: string) => {
+    if (path === pointer) operations.push("rename " + path);
+    await rename(source, path);
+  });
+  t.mock.method(fs, "rm", async (...args: Parameters<typeof rm>) => {
+    if (args[0] === previous) operations.push("remove " + previous);
+    return rm(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await old.session.runTurn("Publication suivante");
+    await old.session.waitForResumeSave();
+    const next = join(resume, "2");
+    assert.deepEqual(operations, [
+      "sync " + resume,
+      "sync " + join(next, "python/state.bin"),
+      "sync " + join(next, "python/manifest.json"),
+      "sync " + join(next, "python"),
+      "write " + join(next, "history.json"),
+      "write " + join(next, "transcript.json"),
+      "sync " + next,
+      "write pointer",
+      "rename " + pointer,
+      "sync " + resume,
+    ]);
+    assert.ok(existsSync(previous));
+    assert.equal(old.events().filter(event => event.type === "resume_save_failed").length, 1);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  await old.session.runTurn("Nouvelle publication");
+  await old.close();
+  assert.deepEqual(readdirSync(resume).sort(), ["3", "current.json"]);
+});
+
+test("les droits et liens de la sauvegarde sont revérifiés juste avant de charger Python", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "Privé"));
+  await old.session.runTurn("Sauvegarde");
+  await old.close();
+  const resume = await load(old.id);
+  assert.ok(resume.snapshot);
+  const state = join(resume.snapshot, "state.bin");
+  chmodSync(state, 0o644);
+  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /privé/);
+  chmodSync(state, 0o600);
+  renameSync(state, state + ".original");
+  symlinkSync(state + ".original", state);
+  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /lien symbolique/);
+});
+
+test("sans identifiant le démarrage signale la sauvegarde récente invalide et reprend la précédente", limit, async t => {
+  const { start, load, cli } = setup(t);
+  const old = await start(model => reply(model, "Réponse valide"));
+  await old.session.runTurn("Tour valide");
+  await old.close();
+  const recent = await start(model => reply(model, "Réponse récente"));
+  await recent.session.runTurn("Tour récent");
+  await recent.close();
+  const version = (await load(recent.id)).versionDirectory;
+  writeFileSync(join(version, "history.json"), "{}");
+  const command = cli("--chat", []);
+  assert.equal(command.status, 0, command.stderr);
+  assert.match(command.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*history\\.json est invalide`));
+  assert.match(command.stdout, /Dernier message.*Tour valide/);
+  writeFileSync(join(version, "transcript.json"), "{");
+  const unreadable = cli("--chat", []);
+  assert.equal(unreadable.status, 0, unreadable.stderr);
+  assert.match(unreadable.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*transcript\\.json est illisible`));
+  assert.match(unreadable.stdout, /Dernier message.*Tour valide/);
+  writeFileSync(join(recent.log.directory, "session.json"), "{}");
+  const invalidIdentity = cli("--chat", []);
+  assert.equal(invalidIdentity.status, 0, invalidIdentity.stderr);
+  assert.match(invalidIdentity.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*session\\.json est invalide`));
+  assert.match(invalidIdentity.stdout, /Dernier message.*Tour valide/);
+});
+
+test("une sauvegarde plus récente dans un dossier de session non privé est signalée", limit, async t => {
+  const { root, start } = setup(t);
+  const old = await start(model => reply(model, "Ancienne"));
+  await old.session.runTurn("Ancien tour");
+  await old.close();
+  const recent = await start(model => reply(model, "Récente"));
+  await recent.session.runTurn("Tour récent");
+  await recent.close();
+  chmodSync(recent.log.directory, 0o755);
+  try {
+    const skipped: string[] = [];
+    const selected = await loadResume(root, process.cwd(), undefined, id => skipped.push(id));
+    assert.equal(selected.transcript.sessionId, old.id);
+    assert.deepEqual(skipped, [recent.id.slice(0, 8)]);
+  } finally { chmodSync(recent.log.directory, 0o700); }
+});
+
+test("le journal d'une session reprise garde le message tapé sans l'avis de reprise", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "Première réponse"));
+  await old.session.runTurn("Premier tour");
+  await old.close();
+  const next = await start(model => reply(model, "Réponse après reprise"), { resume: await load(old.id) });
+  await next.session.runTurn("Question après reprise");
+  const user = next.events().find(event => event.type === "user_message");
+  assert.equal((user?.data.excerpt as { text: string }).text, "Question après reprise");
+  const sent = next.session.agent.state.messages.findLast(message => message.role === "user");
+  assert.match(JSON.stringify(sent?.content), /Reprise de session/, "le modèle a bien reçu l'avis");
+});
