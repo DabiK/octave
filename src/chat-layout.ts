@@ -15,6 +15,9 @@ const channelNames = ["Code", "stdout", "Résultat", "Erreur", "Retour outil"];
 export interface ChatEntry { component?: Component; cell?: number }
 export interface WorkspaceAgent {
   key: string; id: string; session: number; name: string; model: string;
+  effort?: string;
+  inputLabel?: string;
+  inputActions?: readonly { label: string; run: () => void }[];
   status: string; active: boolean; since: number; archived: boolean;
   editor?: Editor; entries: ChatEntry[];
   panel?: { kind: "cells" | "vars" | "text"; title?: string; text?: string };
@@ -120,7 +123,7 @@ export class ChatLayout implements Component {
       const lastLogical = position.line === logicalLines.length - 1;
       const cursorColumn = cursorRow < 0 ? 0 : visibleWidth(this.editorLines[cursorRow]!.split(CURSOR_MARKER)[0]!);
       const remaining = visibleWidth((logicalLines.at(-1) ?? "").slice(position.col));
-      if (matchesKey(data, "down") && !editor.isShowingAutocomplete() && lastLogical && remaining <= Math.max(0, this.editorRect.width - editor.getPaddingX() - cursorColumn) && cursorRow >= this.editorLines.length - 2) { this.focus("tabs"); return; }
+      if (matchesKey(data, "down") && !editor.isShowingAutocomplete() && !editor.getText().trimStart().startsWith("/") && lastLogical && remaining <= Math.max(0, this.editorRect.width - editor.getPaddingX() - cursorColumn) && cursorRow >= this.editorLines.length - 2) { this.focus("tabs"); return; }
       if (matchesKey(data, "tab") && !editor.isShowingAutocomplete() && !editor.getText().trimStart().startsWith("/")) { this.focus(a.panel ? "inspecteur" : "conversation"); return; }
       editor.handleInput(data);
     } else if (this.zone === "tabs" || this.zone === "tree") {
@@ -276,7 +279,7 @@ export class ChatLayout implements Component {
     const editorOffset = this.editorLines.length > maxEditor ? Math.max(0, Math.min(cursor - 1, this.editorLines.length - maxEditor)) : 0;
     const editorRows = this.editorLines.slice(editorOffset, editorOffset + maxEditor);
     const bodyHeight = Math.max(0, height - editorRows.length - 5);
-    const output: string[] = [fit(bold(`HARNESS · ${a.model || "initialisation"}`), w), fit(`${a.active ? spinner() + " " : ""}${a.status}${a.active ? ` · ${Math.floor((Date.now() - a.since) / 1000)} s` : ""}${a.archived ? " · ancienne session" : ""}`, w)];
+    const output: string[] = [fit(bold(`HARNESS · ${a.model || "initialisation"}`), w), fit(`${a.active ? spinner() + " " : ""}${a.status}${a.effort ? ` · effort ${a.effort}` : ""}${a.active ? ` · ${Math.floor((Date.now() - a.since) / 1000)} s` : ""}${a.archived ? " · ancienne session" : ""}`, w)];
     const agents = this.options.agents(), treeRows: DisplayRow[] = [{ text: bold("AGENTS") }, { text: "" }];
     for (const view of agents) {
       treeRows.push({ text: (view === a ? selected : (s: string) => s)(`${view === a ? "›" : " "} ${view.id === "main" ? "" : "└─ "}${terminalText(view.name)}${view.archived ? " · archive" : ""}`), action: () => this.select(view.key) });
@@ -321,7 +324,7 @@ export class ChatLayout implements Component {
       while (body.length < bodyHeight) body.push([{ row: { text: "" }, width: right }]);
     }
     body.forEach((parts, i) => append(parts, treeRows[treeTop + i]));
-    append([{ row: { text: muted(`Message au Principal${a.id !== "main" ? ` · consultation de ${terminalText(a.name)}` : ""} · /cells · /vars`) }, width: right }]);
+    append([{ row: { text: muted(a.inputLabel ?? `Message au Principal${a.id !== "main" ? ` · consultation de ${terminalText(a.name)}` : ""} · /cells · /vars`) }, width: right }]);
     this.editorRect = { x: left, y: output.length, width: right, height: editorRows.length, offset: editorOffset };
     for (const text of editorRows) append([{ row: { text }, width: right }]);
     const tabs = agents.filter(v => v.session === a.session), tabRows: { row: DisplayRow; width: number }[] = [];
@@ -334,7 +337,16 @@ export class ChatLayout implements Component {
     }
     if (remaining) tabRows.push({ row: { text: muted(this.zone === "tabs" ? " ←→ agent · ↑ saisir" : " ↓ agents") }, width: remaining });
     append(tabRows);
-    append([{ row: { text: muted(this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie" : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · Ctrl+C quitter`) }, width: right }]);
+    if (a.inputActions?.length) {
+      let available = right;
+      append(a.inputActions.map(({ label, run }) => {
+        const width = Math.min(available, visibleWidth(label) + 2);
+        available -= width;
+        return { row: { text: bold(label), action: run }, width };
+      }).filter(part => part.width > 0));
+    } else {
+      append([{ row: { text: muted(a.inputLabel ? "Entrée valider · Échap annuler · Ctrl+C quitter" : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie" : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · Ctrl+C quitter`) }, width: right }]);
+    }
     return output.slice(0, height);
   }
 }

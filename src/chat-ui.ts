@@ -1,8 +1,10 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
-import { Editor, Markdown, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey } from "@earendil-works/pi-tui";
-import type { MarkdownTheme, Terminal } from "@earendil-works/pi-tui";
+import type { AuthPrompt } from "@earendil-works/pi-ai";
+import { Editor, Input, SelectList, Markdown, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import type { Component, Focusable, MarkdownTheme, Terminal, OverlayHandle, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Writable } from "node:stream";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { TaskResult } from "./task-result.ts";
 import type { AgentSession } from "./session.ts";
@@ -13,17 +15,26 @@ import { ChatCells, terminalText } from "./chat-cells.ts";
 import { ChatLayout } from "./chat-layout.ts";
 import type { WorkspaceAgent } from "./chat-layout.ts";
 import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
+import { EFFORT_LEVELS } from "./models.ts";
 
 const clean = terminalText;
 const short = (s: string, n = 160) => { const t = clean(s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 const style = (n: number) => (s: string) => `\x1b[${n}m${s}\x1b[0m`;
 const muted = style(90), bold = style(1);
+const execute = promisify(execFile);
+const selectionTheme = { selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted,
+  noMatch: () => muted("Aucun modèle correspondant") };
 const theme: MarkdownTheme = { heading: bold, link: bold, linkUrl: muted, code: s => s, codeBlock: s => s, codeBlockBorder: muted,
   quote: muted, quoteBorder: muted, hr: muted, listBullet: muted, bold, italic: style(3), strikethrough: style(9), underline: style(4) };
 interface AgentView extends WorkspaceAgent {
   unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
-export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: () => void; terminalAdapter?: Terminal }
+type ModelChoice = { provider: string; id: string; name: string };
+export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: () => void; terminalAdapter?: Terminal;
+  models?: () => readonly ModelChoice[];
+  openLoginUrl?: (url: string) => Promise<void>;
+  copyLoginUrl?: (url: string) => Promise<void>;
+}
 export interface VariableTarget { key: string; agent: Agent; runtime: PythonRuntime }
 export type ChatInput = string | { type: "inspect_variable"; target: VariableTarget; request: PythonValueRequest };
 
@@ -46,20 +57,31 @@ export class ChatUI {
   private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   private startedAt = 0;
   private mainFinalText?: string;
+  private cancelLogin?: () => void;
+  private loginEditor?: Editor;
+  private cancelLoginPrompt?: () => void;
+  private loginUrl?: string;
+  private cancelModelPicker?: () => void;
+  private readonly terminal?: Terminal;
 
   constructor(options: ChatUIOptions) {
     this.options = options;
     if (options.terminal) {
       const terminal = options.terminalAdapter ?? new ProcessTerminal();
+      this.terminal = terminal;
       this.tui = new TuiAltScreen(terminal, true, undefined, { mouse: true });
       this.view("main");
       this.workspace = new ChatLayout({ agents: () => [...this.agents.values()], rows: () => terminal.rows,
         redraw: () => this.render(), busy: () => this.running || this.inspecting, cells: this.cells, inspect: (key, request) => this.requestVariable(key, request) });
       this.tui.setLayoutRoot(this.workspace); this.tui.setFocus(this.workspace);
       this.tui.addInputListener(data => {
-        if (matchesKey(data, "ctrl+o")) { this.showCells(); return { consume: true }; }
         if (matchesKey(data, "ctrl+c")) { options.onInterrupt(); return { consume: true }; }
-        if (matchesKey(data, "ctrl+d") && !this.workspace!.current.editor?.getText()) { this.endInput(); return { consume: true }; }
+        if (this.loginUrl && matchesKey(data, "ctrl+o")) { void this.useLoginUrl("open"); return { consume: true }; }
+        if (this.loginUrl && matchesKey(data, "ctrl+y")) { void this.useLoginUrl("copy"); return { consume: true }; }
+        if (matchesKey(data, "ctrl+o") && !this.cancelLogin && !this.cancelModelPicker) { this.showCells(); return { consume: true }; }
+        if (this.cancelLogin && matchesKey(data, "escape")) { this.cancelLogin(); return { consume: true }; }
+        if (matchesKey(data, "ctrl+d") && !this.cancelModelPicker && !this.workspace!.current.editor?.getText()) { this.endInput(); return { consume: true }; }
+        if (this.loginEditor) { this.loginEditor.handleInput(data); this.render(); return { consume: true }; }
         return undefined;
       });
     }
@@ -74,7 +96,13 @@ export class ChatUI {
       if (this.tui) {
         const editor = view.editor = new Editor(this.tui, { borderColor: muted, selectList: {
           selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } }, { paddingX: 1, autocompleteMaxVisible: 4 });
-        editor.setAutocompleteProvider(new CombinedAutocompleteProvider(CHAT_COMMANDS, process.cwd(), null));
+        editor.setAutocompleteProvider(new CombinedAutocompleteProvider(CHAT_COMMANDS.map(command => ({ ...command,
+          getArgumentCompletions: (prefix: string) => {
+            const choices = command.name === "model" ? (this.options.models?.() ?? []).map(m => ({ value: `${m.provider}/${m.id}`, label: `${m.provider}/${m.id}`, description: m.name }))
+              : command.name === "effort" ? EFFORT_LEVELS.map(value => ({ value, label: value }))
+              : command.name === "login" ? ["openai", "openai-codex"].map(value => ({ value, label: value })) : [];
+            return choices.filter(choice => choice.value.toLowerCase().includes(prefix.toLowerCase()));
+          } })), process.cwd(), null));
         editor.onChange = () => this.lockEditors();
         editor.onSubmit = text => this.submit(text, view!);
       }
@@ -91,9 +119,14 @@ export class ChatUI {
     view.status = status; view.active = active;
   }
   private lockEditors(): void {
-    for (const a of this.agents.values()) if (a.editor) a.editor.disableSubmit = (this.running || this.inspecting) && !a.editor.getText().trimStart().startsWith("/");
+    for (const a of this.agents.values()) if (a.editor && a.editor !== this.loginEditor) a.editor.disableSubmit = (this.running || this.inspecting || !!this.cancelLogin) && !a.editor.getText().trimStart().startsWith("/");
   }
   private submit(text: string, view: AgentView): void {
+    if (this.cancelLogin) {
+      if (text.trim() === "/cancel") this.cancelLogin();
+      else if (["/exit", "/quit"].includes(text.trim())) this.options.onInterrupt();
+      return;
+    }
     view.editor?.addToHistory(text);
     const command = text.trim();
     if (this.local(command)) return;
@@ -154,7 +187,140 @@ export class ChatUI {
       if (text === undefined) return; yield text;
     }
   }
-  endInput(): void { this.inputEnded = true; this.pendingInput?.(undefined); this.pendingInput = undefined; }
+  endInput(): void { this.inputEnded = true; this.cancelLogin?.(); this.cancelModelPicker?.(); this.pendingInput?.(undefined); this.pendingInput = undefined; }
+  chooseModel(models: readonly ModelChoice[], current: string): Promise<string | undefined> {
+    const tui = this.tui, terminal = this.terminal;
+    if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
+    const items = models.map(model => {
+      const value = `${model.provider}/${model.id}`;
+      return { value, label: value, description: value === current ? `Actuel · ${model.name}` : model.name };
+    });
+    const search = new Input({ prompt: "Filtrer : " });
+    return new Promise(resolve => {
+      let overlay: OverlayHandle;
+      const finish = (value?: string) => {
+        this.cancelModelPicker = undefined;
+        overlay.hide();
+        resolve(value);
+      };
+      this.cancelModelPicker = () => finish();
+      let list: SelectList;
+      let rows = 0;
+      const refresh = (selected?: string) => {
+        rows = terminal.rows;
+        const query = search.getValue().trim().toLowerCase();
+        const matches = items.filter(item => `${item.value} ${item.description}`.toLowerCase().includes(query));
+        list = new SelectList(matches, Math.max(1, Math.min(10, rows - 6)), selectionTheme, { maxPrimaryColumnWidth: 56 });
+        if (selected) list.setSelectedIndex(matches.findIndex(item => item.value === selected));
+        list.onSelect = item => finish(item.value);
+        list.onCancel = () => finish();
+      };
+      refresh(current);
+      const picker: Component & Focusable = {
+        capturesViewportInput: true,
+        get focused() { return search.focused; },
+        set focused(value: boolean) { search.focused = value; },
+        invalidate() { search.invalidate(); list.invalidate(); },
+        render(width: number) {
+          if (terminal.rows !== rows) refresh(list.getSelectedItem()?.value);
+          return [bold("Choisir un modèle"), ...search.render(width), ...list.render(width), muted("↑↓ Choisir · Entrée Valider · Échap Fermer")]
+            .map(line => truncateToWidth(line, width, "", true));
+        },
+        handleInput: data => {
+          if ((["up", "down", "pageUp", "pageDown", "enter", "escape"] as const).some(key => matchesKey(data, key))) {
+            list.handleInput(data);
+          } else {
+            const query = search.getValue();
+            search.handleInput(data);
+            if (query !== search.getValue()) refresh();
+          }
+          this.render();
+        },
+        handleMouse(event: TuiMouseEvent) {
+          if (event.type === "wheel") return list.handleMouse(event);
+          if (event.y >= 2) return list.handleMouse({ ...event, y: event.y - 2 });
+          return { handled: true };
+        },
+      };
+      overlay = tui.showOverlay(picker, { width: 76, margin: 1 });
+    });
+  }
+  beginLogin(cancel: () => void): void {
+    this.cancelLogin = cancel;
+    this.view("main").inputLabel = "Connexion ChatGPT · saisie temporaire";
+    this.workspace?.select(this.view("main").key); this.workspace?.closePanel();
+    this.status(this.view("main"), "Connexion ChatGPT · Échap pour annuler", true);
+    this.lockEditors(); this.render();
+  }
+  endLogin(): void {
+    this.cancelLoginPrompt?.(); this.cancelLogin = undefined;
+    this.loginUrl = undefined;
+    this.view("main").inputLabel = undefined;
+    this.view("main").inputActions = undefined;
+    this.status(this.view("main"), "Prêt", false); this.lockEditors(); this.render();
+  }
+  showLoginUrl(url: string): void {
+    const parsed = new URL(url);
+    if (!this.cancelLogin || parsed.protocol !== "https:" || /[\x00-\x20\x7f]/.test(url)) return;
+    this.loginUrl = url;
+    this.view("main").inputActions = [
+      { label: "Ouvrir (Ctrl+O)", run: () => void this.useLoginUrl("open") },
+      { label: "Copier (Ctrl+Y)", run: () => void this.useLoginUrl("copy") },
+    ];
+    this.render();
+  }
+  private async useLoginUrl(action: "open" | "copy"): Promise<void> {
+    const url = this.loginUrl;
+    if (!url) return;
+    try {
+      const override = action === "open" ? this.options.openLoginUrl : this.options.copyLoginUrl;
+      if (override) await override(url);
+      else if (action === "open") {
+        const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32.exe" : "xdg-open";
+        const args = process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url];
+        await execute(command, args, { timeout: 5000 });
+      } else if (process.platform === "darwin" && !process.env.SSH_CONNECTION) {
+        const result = spawnSync("pbcopy", [], { input: url, timeout: 1000 });
+        if (result.status !== 0) throw new Error("Presse-papiers indisponible.");
+      } else {
+        this.terminal?.write(`\x1b]52;c;${Buffer.from(url).toString("base64")}\x07`);
+      }
+      if (this.loginUrl === url) this.note(action === "open" ? "Lien envoyé au navigateur." : "Lien envoyé au presse-papiers.");
+    } catch {
+      if (this.loginUrl === url) this.note(action === "open" ? "Navigateur indisponible. Ctrl+Y pour copier le lien." : "Copie impossible. Ctrl+O pour ouvrir le lien.");
+    }
+  }
+  /** Dedicated transient editor: pasted callback URLs never enter chat/history or logs. */
+  promptLogin(prompt: AuthPrompt, signal: AbortSignal): Promise<string> {
+    if (!this.tui || !this.workspace || prompt.type === "secret") return Promise.reject(new Error("Saisie de connexion indisponible."));
+    signal.throwIfAborted(); prompt.signal?.throwIfAborted();
+    const main = this.view("main"), previous = main.editor;
+    const editor = this.loginEditor = new Editor(this.tui, { borderColor: muted, selectList: {
+      selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } });
+    main.editor = editor; this.workspace.select(main.key); this.workspace.closePanel();
+    this.note([prompt.message, ...(prompt.type === "select" ? prompt.options.map((o, i) => `${i + 1}. ${o.label}`) : []),
+      prompt.type === "select" ? "Numéro puis Entrée (vide : premier choix). Échap : annuler." : "Ctrl+O ouvre le navigateur. Collez l'URL de retour ici si nécessaire. Échap annule."].join("\n"));
+    return new Promise<string>((resolve, reject) => {
+      const cleanup = () => {
+        signal.removeEventListener("abort", cancel); prompt.signal?.removeEventListener("abort", cancel);
+        this.cancelLoginPrompt = undefined; this.loginEditor = undefined; main.editor = previous; this.lockEditors(); this.render();
+      };
+      const cancel = () => { cleanup(); reject(new Error("Connexion annulée.")); };
+      this.cancelLoginPrompt = cancel;
+      editor.onSubmit = text => {
+        if (text.trim() === "/cancel") { this.cancelLogin?.(); return; }
+        if (["/exit", "/quit"].includes(text.trim())) { this.options.onInterrupt(); return; }
+        let value = text.trim();
+        if (prompt.type === "select") {
+          value = prompt.options[value ? Number(value) - 1 : 0]?.id ?? value;
+          if (!prompt.options.some(o => o.id === value)) { editor.setText(""); return; }
+        }
+        cleanup(); resolve(value);
+      };
+      signal.addEventListener("abort", cancel, { once: true }); prompt.signal?.addEventListener("abort", cancel, { once: true });
+      this.render();
+    });
+  }
   private render(): void { if (this.started) this.tui?.requestRender(); }
   /** Last public screen, for local diagnostics/PTY verification; never a model context. */
   screenLines(): readonly string[] { return this.tui?.getScreenLines() ?? []; }
@@ -186,7 +352,11 @@ export class ChatUI {
     } else if (args.length) { this.note("Usage : /settings cells compact|expanded ; /settings tools on|off"); return; }
     this.note(`Affichage local · statuts outils ${this.toolStatus ? "on" : "off"}. Aucun modèle, effort ou budget modifié.`);
   }
-  setSession(session: AgentSession): void { const main = this.view("main"); main.agent = session.agent; main.runtime = session.runtime; }
+  setSession(session: AgentSession): void {
+    const main = this.view("main"); main.agent = session.agent; main.runtime = session.runtime;
+    main.model = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
+    main.effort = session.thinking.effectiveThinkingLevel; this.render();
+  }
   variableTarget(): VariableTarget | undefined {
     const view = this.workspace ? this.agents.get(this.workspace.current.key) : this.view("main");
     return view?.agent && view.runtime ? { key: view.key, agent: view.agent, runtime: view.runtime } : undefined;
@@ -269,6 +439,9 @@ export class ChatUI {
   readonly trace: ReplObserver = event => {
     this.cells.observe(event);
     const id = String(event.agentId ?? "main"), view = this.view(id);
+    if (event.type === "agent_created" || event.type === "agent_configured") {
+      view.model = String(event.model); view.effort = String(event.effectiveThinkingLevel);
+    }
     if (event.type === "model_input") this.status(view, "Réflexion en cours", true);
     if (event.type === "cell_start") {
       const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);

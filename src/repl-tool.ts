@@ -3,7 +3,7 @@ import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
-import type { Api, Model, TranscriptContext } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { thinkingPolicy } from "./models.ts";
@@ -104,6 +104,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   resourcePrompt?: string;
+  getThinkingLevel?: () => ModelThinkingLevel;
   /** Exact current user turn, supplied by the host to fresh delegated agents. */
   sourceRequest?: string;
   /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
@@ -119,7 +120,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   let calls = 0;
   const budget = options.modelCallBudget ?? { used: 0 };
   const observe = options.observe;
-  const policy = thinkingPolicy(model);
+  const policy = thinkingPolicy(model, options.getThinkingLevel?.());
   const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
@@ -128,7 +129,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ++calls; // Trace identities span the conversation, independently of request limits.
     const notice = purpose === "agent" ? options.teamNotice?.() : undefined;
     const context = notice ? withTeamNotice(originalContext, notice) : originalContext;
-    const currentPolicy = thinkingPolicy(currentModel);
+    const currentPolicy = thinkingPolicy(currentModel, options.getThinkingLevel?.());
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     if (!observe) return streamFn(currentModel, context, effectiveOptions);
@@ -161,8 +162,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
         SHARED_API,
         ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
-        ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le raisonnement max est demandé pour tous les agents ; Pi utilise le maximum pris en charge par chaque modèle. Au spawn, thinking peut être omis ou valoir 'max' uniquement. Le rôle n'est pas une restriction d'accès."] : []),
-        `Raisonnement demandé : ${policy.requestedThinkingLevel} ; effectif : ${policy.effectiveThinkingLevel}.${policy.thinkingLimitation ? ` ${policy.thinkingLimitation}` : ""}`,
+        ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le niveau de raisonnement configuré par l'hôte est hérité par les enfants ; Pi l'adapte aux niveaux pris en charge par chaque modèle. Au spawn, thinking peut être omis (héritage) ou valoir 'max'. Le rôle n'est pas une restriction d'accès."] : []),
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
         ...(options.resourcePrompt ? [options.resourcePrompt] : []),
         ...(options.sourceRequest !== undefined ? [
@@ -174,7 +174,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     },
     ...(options.compaction ? {
       transformContext: (messages, signal) => options.compaction!.transform(messages, signal,
-        async request => (await callStream("compaction", model, request.context, {
+        async request => (await callStream("compaction", agent.state.model, request.context, {
           signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`,
         })).result()),
     } : {}),

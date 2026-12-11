@@ -19,7 +19,7 @@ function cli(args: string[]) {
     return spawnSync(process.execPath, ["--env-file-if-exists=.env.local", "src/cli.ts", ...args], {
       encoding: "utf8",
       // Les valeurs explicites priment sur le fichier natif et la configuration du shell.
-      env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", PI_MODEL: "" },
+      env: { ...process.env, HARNESS_AUTH_DIR: join(logs, "auth"), HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", PI_MODEL: "" },
       timeout: 5000,
     });
   } finally { rmSync(logs, { recursive: true, force: true }); }
@@ -46,7 +46,7 @@ test("chat CLI offline : SIGINT/SIGTERM ferment Python au repos et pendant un ap
   try {
     for (const active of [false, true]) for (const signal of ["SIGINT", "SIGTERM"] as const) {
       const child = spawn(process.execPath, ["--import", fixture, "src/cli.ts", "--chat"], {
-        env: { ...process.env, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "" },
+        env: { ...process.env, HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "" },
         stdio: ["pipe", "pipe", "pipe"],
       });
       const exit = once(child, "close");
@@ -88,7 +88,7 @@ test("journal CLI : max effectif ou limite off honnête, avec transport entière
     for (const [selector, effective] of [["opencode-go/deepseek-v4.1-flash", "max"], ["openai/gpt-4.1-mini", "off"]]) {
       const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", "test offline"], {
         encoding: "utf8", timeout: 5000,
-        env: { ...process.env, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: selector, OPENAI_API_KEY: "test-openai", OPENCODE_GO_API_KEY: "test-go", OPENCODE_API_KEY: "" },
+        env: { ...process.env, HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: selector, OPENAI_API_KEY: "test-openai", OPENCODE_GO_API_KEY: "test-go", OPENCODE_API_KEY: "" },
       });
       assert.ifError(result.error);
       assert.equal(result.status, 1);
@@ -109,6 +109,22 @@ test("la clé absente bloque la CLI avant le fournisseur et laisse stdout vide",
   assert.doesNotMatch(result.stderr, /\[agent_start\]/);
 });
 
+test("one-shot avec clé API : aucun stockage OAuth requis sans connexion enregistrée", t => {
+  const root = privateLogRoot(t);
+  const blocked = join(root, "not-a-directory"), fixture = join(root, "offline.mjs");
+  writeFileSync(blocked, "fixture");
+  writeFileSync(fixture, `globalThis.fetch = async () => { process.stderr.write('OFFLINE-PROVIDER-REACHED\\n'); return Response.json({error:{message:'controlled'}},{status:400}); };`);
+  const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", "test offline"], {
+    encoding: "utf8", timeout: 5000,
+    env: { ...process.env, HARNESS_SESSION_LOG_DIR: join(root, "logs"), HARNESS_AUTH_DIR: blocked,
+      PI_MODEL: "openai/gpt-4.1-mini", OPENAI_API_KEY: "sk-fixture-only" },
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, "controlled provider rejection");
+  assert.match(result.stderr, /OFFLINE-PROVIDER-REACHED/);
+  assert.doesNotMatch(result.stderr, /Stockage de connexion Harness indisponible/);
+});
+
 test("le catalogue est consultable sans clé et sans démarrer Python", () => {
   const result = cli(["--models"]);
   assert.ifError(result.error);
@@ -123,7 +139,7 @@ test("un modèle inconnu ou un fournisseur non configuré échoue avant le kerne
   const logs = privateLogRoot(t);
   for (const [selector, expected] of [["openai/does-not-exist", /Modèle inconnu/], ["anthropic/claude", /Fournisseur non configuré/]] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "demande"], {
-      encoding: "utf8", env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "test-only", PI_MODEL: selector }, timeout: 5000,
+      encoding: "utf8", env: { ...process.env, HARNESS_AUTH_DIR: join(logs, "auth"), HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "test-only", PI_MODEL: selector }, timeout: 5000,
     });
     assert.ifError(result.error);
     assert.equal(result.status, 1);
@@ -141,7 +157,7 @@ test("la CLI exige la clé du fournisseur choisi sans utiliser celle de l'autre"
   ] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "demande"], {
       encoding: "utf8", timeout: 5000,
-      env: { ...process.env, HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: openai, OPENCODE_GO_API_KEY: go, OPENCODE_API_KEY: "", PI_MODEL: selector },
+      env: { ...process.env, HARNESS_AUTH_DIR: join(logs, "auth"), HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: openai, OPENCODE_GO_API_KEY: go, OPENCODE_API_KEY: "", PI_MODEL: selector },
     });
     assert.ifError(result.error);
     assert.equal(result.status, 1);
@@ -173,7 +189,7 @@ globalThis.fetch=async(_input,init)=>{
   for (const chat of [false, true]) {
     const result = spawnSync(process.execPath, ["--import", fixture, "src/cli.ts", chat ? "--chat" : "offline"], {
       encoding: "utf8", timeout: 5000, input: chat ? "offline\n/exit\n" : undefined,
-      env: { ...process.env, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "" },
+      env: { ...process.env, HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "test-only", OPENCODE_API_KEY: "" },
     });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr + result.stdout);

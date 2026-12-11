@@ -52,6 +52,42 @@ test("chat offline : lignes pipées conservées jusqu'à EOF ; fermeture après 
   closed(session);
 });
 
+test("commandes modèle/effort : erreurs récupérables, aucun tour modèle, /new garde la sélection", async () => {
+  const connected = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only" });
+  let calls = 0, selected = selector, effort: "low" | "max" = "max";
+  const sessions: AgentSession[] = [];
+  const factory = async () => {
+    const session = await AgentSession.start({ ...connected, stream: (...args) => { calls++; return textStream()(...args); } }, selected, undefined, { effort });
+    sessions.push(session); return session;
+  };
+  const streams = io();
+  const chat = runChat(await factory(), { ...streams, modelAccess: connected, createSession: factory,
+    onConfigurationChange(session) { selected = `${session.agent.state.model.provider}/${session.agent.state.model.id}`; effort = session.thinking.requestedThinkingLevel as "low" | "max"; } });
+  streams.input.end("/model\n/model opencode-go/deepseek-v4.1-flash\n/effort low\n/effort\n/effort wat\n/model openai/nope\n/login openai\n/new\n/exit\n");
+  await chat;
+  assert.equal(calls, 0);
+  assert.match(streams.stdout(), /Modèles connectés/); assert.match(streams.stdout(), /Effort demandé : low/);
+  assert.match(streams.stdout(), /Effort invalide/); assert.match(streams.stdout(), /Modèle inconnu/);
+  assert.match(streams.stdout(), /nécessite la TUI interactive/);
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1]!.agent.state.model.id, "deepseek-v4.1-flash");
+  assert.equal(sessions[1]!.thinking.requestedThinkingLevel, "low");
+  assert.ok(sessions.every(s => !s.runtime.usable));
+});
+
+test("chat sans identifiants : /login et /model restent accessibles et un message ne part pas au fournisseur", async () => {
+  const empty = createModelAccess();
+  let calls = 0;
+  const session = await AgentSession.start({ ...empty, stream: (...args) => { calls++; return textStream()(...args); } }, selector, undefined, { allowUnconfiguredModel: true });
+  const streams = io();
+  const chat = runChat(session, { ...streams, modelAccess: empty });
+  streams.input.end("bonjour\n/model\n/effort low\n/exit\n");
+  await chat;
+  assert.equal(calls, 0); assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 0);
+  assert.match(streams.stdout(), /OPENAI_API_KEY absente/); assert.match(streams.stdout(), /Aucun fournisseur connecté/);
+  closed(session);
+});
+
 test("chat offline : aide/commandes locales, /quit et /exit ferment sans nouvel appel", async () => {
   for (const exit of ["/exit", "/quit"]) {
     let calls = 0;

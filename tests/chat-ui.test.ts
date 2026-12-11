@@ -90,6 +90,104 @@ class TestTerminal implements Terminal {
   moveBy() {} hideCursor() {} showCursor() {} clearLine() {} clearFromCursor() {} clearScreen() {} setTitle() {} setProgress() {} setProgramStatus() {}
 }
 
+test("TUI /login : interaction host, saisie OAuth éphémère, annulation locale et session encore utilisable", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController();
+  const url = `https://example.invalid/offline-login?state=${"a".repeat(260)}&challenge=test`;
+  const opened: string[] = [], copied: string[] = [];
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort(),
+    openLoginUrl: async url => { opened.push(url); }, copyLoginUrl: async url => { copied.push(url); } });
+  let ready!: () => void, finished!: () => void, response = "", attempts = 0;
+  let promptReady = new Promise<void>(resolve => { ready = resolve; });
+  let loginFinished = new Promise<void>(resolve => { finished = resolve; });
+  const modelAccess = { ...access, async login(_provider: string, interaction: import("@earendil-works/pi-ai").AuthInteraction) {
+    attempts++;
+    interaction.notify({ type: "auth_url", url });
+    const pending = interaction.prompt({ type: "manual_code", message: "Retour OAuth de test" });
+    ready();
+    try { response = await pending; }
+    finally { finished(); }
+  } };
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream: model => { calls++; return reply(model, [], "stop"); } }, selector, undefined, { onTrace: ui.trace,
+    onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess });
+  chat.catch(() => {});
+  terminal.input!("/login openai"); terminal.input!("\r");
+  await promptReady;
+  terminal.input!("\x0f"); // Ctrl+O
+  terminal.input!("\x19"); // Ctrl+Y
+  await delay(30);
+  assert.deepEqual(opened, [url]);
+  assert.deepEqual(copied, [url]);
+  assert.doesNotMatch(ui.screenLines().join("\n"), /offline-login\?state=/);
+  click(ui, terminal, "Copier (Ctrl+Y)");
+  assert.deepEqual(copied, [url, url], "le clic copie aussi le lien entier");
+  terminal.input!("CALLBACK-PRIVATE-URL"); terminal.input!("\r");
+  await loginFinished; await delay(30);
+  assert.equal(response, "CALLBACK-PRIVATE-URL");
+  assert.doesNotMatch(ui.screenLines().join("\n"), /CALLBACK-PRIVATE-URL/);
+  terminal.input!("\x1b[A"); await delay(30);
+  assert.match(ui.screenLines().join("\n"), /\/login openai/);
+  assert.doesNotMatch(ui.screenLines().join("\n"), /CALLBACK-PRIVATE-URL/, "callback not stored in input history");
+  terminal.input!("\x1b");
+  promptReady = new Promise(resolve => { ready = resolve; });
+  loginFinished = new Promise(resolve => { finished = resolve; });
+  terminal.input!("\r"); await promptReady;
+  terminal.input!("\x1b");
+  await loginFinished; await delay(30);
+  assert.equal(controller.signal.aborted, false, "Escape cancels login without quitting the chat");
+  terminal.input!("/effort low"); terminal.input!("\r"); await delay(30);
+  assert.equal(session.thinking.requestedThinkingLevel, "low");
+  assert.match(ui.screenLines().join("\n"), /effort low/);
+  input.end(); await chat;
+  assert.equal(attempts, 2); assert.equal(calls, 0); assert.equal(session.runtime.usable, false);
+});
+
+test("TUI /model : filtre, flèche bas, sélection et retour au chat", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController();
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort() });
+  const models = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only" });
+  const choices = [models.resolve("openai/gpt-6.2-sol"), models.resolve("openai/gpt-6.2-astra")];
+  const session = await AgentSession.start(models, selector);
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal,
+    onInterrupt: () => controller.abort(), ui, modelAccess: { ...models, list: () => choices } });
+  chat.catch(() => {});
+  terminal.input!("/model"); terminal.input!("\r"); await delay(30);
+  terminal.input!("gpt-6.2"); terminal.input!("\x1b[B"); terminal.input!("\r"); await delay(30);
+  assert.equal(session.agent.state.model.id, "gpt-6.2-astra");
+  assert.match(ui.screenLines().join("\n"), /HARNESS · openai\/gpt-6.2-astra/);
+  terminal.input!("/model"); terminal.input!("\r"); await delay(30);
+  terminal.input!("\x1b"); terminal.input!("/effort low"); terminal.input!("\r"); await delay(30);
+  assert.equal(session.thinking.requestedThinkingLevel, "low");
+  input.end(); await chat;
+});
+
+test("TUI OAuth : callback navigateur et EOF annulent la saisie en attente et restaurent le brouillon", async () => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  ui.start(selector);
+  terminal.input!("brouillon conservé");
+  const flow = new AbortController(), callback = new AbortController();
+  ui.beginLogin(() => flow.abort());
+  const pending = ui.promptLogin({ type: "manual_code", message: "Attente du navigateur", signal: callback.signal }, flow.signal);
+  const cancelled = assert.rejects(pending, /Connexion annulée/);
+  callback.abort(); await cancelled; ui.endLogin();
+  await delay(30);
+  assert.match(ui.screenLines().join("\n"), /brouillon conservé/);
+  const nextFlow = new AbortController();
+  ui.beginLogin(() => nextFlow.abort());
+  const next = ui.promptLogin({ type: "select", message: "Méthode", options: [{ id: "browser", label: "Navigateur" }] }, nextFlow.signal);
+  const eof = assert.rejects(next, /Connexion annulée/);
+  ui.endInput(); await eof; ui.endLogin(); ui.close();
+  assert.equal(nextFlow.signal.aborted, true);
+});
+
 test("éditeur Pi : multiligne, historique, verrou d'envoi occupé et resize, sans transport réseau", async () => {
   const terminal = new TestTerminal();
   const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
