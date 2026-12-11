@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Bug, Building2, ChartGantt, Ellipsis, FlaskConical, Info, Map as MapIcon, MessagesSquare, Sprout, X } from "lucide-react"
 import { Toggle } from "@/components/ui/toggle"
-import { CANCEL, JUMPS, AGENTS, SESSION, FLOOR_TOK, HALL_ID, byId, forkById, healthAt, isSampleId, pct, stateAt } from "./data"
+import { CANCEL, JUMPS, AGENTS, SESSION, LEGACY, EXAMPLE, SAMPLE_LABELS, FLOOR_TOK, HALL_ID, byId, forkById, healthAt, isSampleId, pct, stateAt } from "./data"
 import { player, usePlay, useT } from "./store"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -29,9 +29,9 @@ export default function App() {
   const mode = useMode()
   const { playing } = usePlay()
   const [view, setView] = useState<"city" | "tl">("city")
-  const [sel, setSelRaw] = useState<string | null>("child:4")
-  /* un agent réel, ou une branche / la halle quand la couche d'exemple est visible */
-  const setSel = (id: string | null) => setSelRaw(id && (byId[id] || (sample && isSampleId(id))) ? id : null)
+  const [sel, setSelRaw] = useState<string | null>(LEGACY ? "child:4" : null)
+  /* Les fiches d’exemple suivent la visibilité de la couche. */
+  const setSel = (id: string | null) => setSelRaw(id && (byId[id] || ((id === HALL_ID || forkById[id]) && (sample || !isSampleId(id)))) ? id : null)
   const [sample, setSample] = useState(true)
   const [quiz, setQuiz] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
@@ -68,7 +68,7 @@ export default function App() {
   const insets = { top: bulH + 24, bottom: 84, left: 16, right: floating && side ? panelW + 28 : 16 }
 
   const chat = <Chat sample={sample} onSelect={setSel} draft={draft} setDraft={setDraft} inputRef={input} className="h-full" />
-  const sidePanel = side === "quiz" ? <Quiz view={view} onClose={() => setQuiz(false)} /> : sel ? (forkById[sel] ? <ForkPanel key={sel} f={forkById[sel]} onClose={() => setSel(null)} onSelect={setSel} onAsk={ask} /> : sel === HALL_ID ? <HallPanel onClose={() => setSel(null)} onSelect={setSel} /> : <AgentPanel key={sel} id={sel} onClose={() => setSel(null)} onSelect={setSel} onAsk={ask} sample={sample} />) : null
+  const sidePanel = side === "quiz" ? <Quiz view={view} onClose={() => setQuiz(false)} /> : sel ? (forkById[sel]?.sample ? <ForkPanel key={sel} f={forkById[sel]} onClose={() => setSel(null)} onSelect={setSel} onAsk={ask} /> : sel === HALL_ID ? <HallPanel onClose={() => setSel(null)} onSelect={setSel} /> : <AgentPanel key={sel} id={sel} onClose={() => setSel(null)} onSelect={setSel} onAsk={ask} sample={sample} />) : null
 
   return (
     <TooltipProvider delayDuration={250}>
@@ -79,7 +79,7 @@ export default function App() {
           <main className={"relative min-h-0 overflow-hidden " + (mode === "narrow" ? "h-[min(68svh,560px)] min-h-[440px] border-b" : "h-full")}>
             {view === "city" ? <City sel={sel} onSelect={setSel} sample={sample} insets={insets} compact={mode === "narrow"} playing={playing} /> : <Timeline sel={sel} onSelect={(id) => setSel(id)} sample={sample} insets={{ top: bulH + 28, right: insets.right, bottom: 88 }} />}
             <Bulletin right={floating && side ? panelW + 28 : 12} compact={mode === "narrow"} onHeight={onBulletin} />
-            <div className="absolute bottom-3 left-3" style={{ right: floating && side ? panelW + 28 : 12 }}><Player compact={mode === "narrow"} sample={sample} hint={sample && view === "city"} /></div>
+            <div className="absolute bottom-3 left-3" style={{ right: floating && side ? panelW + 28 : 12 }}><Player compact={mode === "narrow"} sample={sample} hint={view === "city"} /></div>
             {floating && sidePanel && <div className="absolute top-3 right-3 bottom-3 flex flex-col justify-start" style={{ width: panelW }}>{sidePanel}</div>}
           </main>
           {mode === "mid" && chatOpen && (
@@ -114,7 +114,7 @@ function Bulletin({ right, compact, onHeight }: { right: number; compact: boolea
   const cancelled = t >= CANCEL
   const busy = AGENTS.filter((a) => a.id !== "main" && ["exec", "think", "wait"].includes(stateAt(a, t).k)).length
   const pending = AGENTS.filter((a) => a.parent && a.status === "cancelled")
-  const line = cancelled ? "Session interrompue par Ctrl+C" : main.k === "wait" ? "Le principal " + main.label : main.k === "exec" ? "Le principal travaille" : "Le principal réfléchit"
+  const line = cancelled ? "Session interrompue par Ctrl+C" : main.k === "wait" ? "Le principal " + main.label : main.k === "exec" ? "Le principal travaille" : main.k === "done" ? "Le principal a répondu" : "Le principal réfléchit"
   return (
     <div ref={ref} className="pointer-events-none absolute top-3 left-3 z-[1] flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border bg-card/95 px-3.5 py-2 text-[15px] shadow-[0_1px_2px_var(--shadow)] backdrop-blur" style={{ maxWidth: `calc(100% - ${right + 12}px)` }}>
       <span className="flex min-w-0 items-center gap-2 font-semibold">
@@ -179,7 +179,7 @@ function TopBar({ view, setView, sample, setSample, onQuiz, mode, chatOpen, setC
               <FlaskConical />{mode !== "narrow" && "Exemple"}
             </Toggle>
           </TooltipTrigger>
-          <TooltipContent className="max-w-[260px]">Couche d'exemple, en violet pointillé : ce que ce journal ne contient pas (branches, halle, messages). Repères violets sur la barre de lecture.</TooltipContent>
+          <TooltipContent className="max-w-[260px]">En violet pointillé, la couche d’exemple montre {SAMPLE_LABELS}.{(EXAMPLE.spaces || EXAMPLE.checkpoints || EXAMPLE.forks) && " Les repères violets sont sur la barre de lecture."}</TooltipContent>
         </Tooltip>
         <HoverCard openDelay={150}>
           <HoverCardTrigger asChild><Button variant="ghost" size="icon" aria-label="Lire la ville"><Info /></Button></HoverCardTrigger>
@@ -199,14 +199,14 @@ function TopBar({ view, setView, sample, setSample, onQuiz, mode, chatOpen, setC
             </ul>
             <p className="mt-3 mb-1 font-semibold">Santé</p>
             <ul className="space-y-1">
-              <li><b>Étages</b> : le contexte grandit, le bâtiment monte. Un étage ≈ {FLOOR_TOK.toLocaleString("fr-FR")} jetons, estimation basse tirée du journal.</li>
-              <li><b className="text-[var(--sample)]">Niveau violet</b> : le bâtiment se remplit depuis le sol jusqu'à la part du contexte relue depuis le cache au dernier appel ; le chiffre est sur l'arête avant. Au-dessus de la ligne, ce qui est neuf. Modèle d'exemple : le journal du 8 décembre ne garde pas l'usage. Cliquez un bâtiment pour le détail.</li>
-              <li><b className="text-[var(--leaf-2)]">Jardin</b> : une plante par nom défini (rond : variable, pointu : fonction ou classe). Carré plein, puis fleurs.</li>
-              <li><b className="text-[var(--sample)]">Halle</b> : un étal par espace partagé. La pile de cagettes monte avec sa taille, jusqu'au cadre pointillé (1 Mio). Agent sélectionné : trait plein = écriture, tirets = ajout, pointillés = lecture.</li>
-              <li><b className="text-[var(--sample)]">Annexe et pont</b> : une branche (fork), bâtie à côté de l'agent qui l'a lancée (dans Octave, toujours le principal) et reliée à lui par un pont. Le pont est à la hauteur du repère d'où elle part : dessous, la conversation copiée au départ, relue en cache dès son premier appel ; au-dessus, ses propres étages. Un clic ouvre sa fiche. Boutures : la copie de ses variables. Seule sa remise revient, par le pont.</li>
-              <li className="text-muted-foreground">Halle et annexes sont en exemple seulement : ces fonctions sont arrivées le 10 décembre, après cette session, et le journal ne garde ni l'usage du cache ni les dépôts.</li>
+              <li><b>Étages</b> · {FLOOR_TOK.toLocaleString("fr-FR")} jetons par étage, {EXAMPLE.cache ? "estimation basse tirée du journal" : "d’après le dernier appel commencé, six étages au plus"}.</li>
+              <li><b className={EXAMPLE.cache ? "text-[var(--sample)]" : "text-[var(--think)]"}>Niveau de cache</b> · la part lue en cache au dernier appel apparaît sur la façade. {EXAMPLE.cache && "Estimation de la couche d’exemple."}</li>
+              <li><b className="text-[var(--leaf-2)]">Jardin</b> · une plante par nom défini (rond pour une variable, pointu pour une fonction ou une classe).</li>
+              <li><b className={EXAMPLE.spaces ? "text-[var(--sample)]" : "text-[var(--done)]"}>Halle</b> · un étal par espace partagé. La pile de cagettes monte avec sa taille, jusqu’au cadre pointillé (1 Mio). Agent sélectionné, le trait plein indique l’écriture, les tirets l’ajout et les pointillés la lecture.</li>
+              <li><b className={EXAMPLE.forks ? "text-[var(--sample)]" : undefined}>Annexe et pont</b> · une branche à côté de son parent, reliée à la hauteur du contexte au repère de départ. Un clic ouvre sa fiche.</li>
+              {LEGACY && <li className="text-muted-foreground">Halle et annexes sont en exemple seulement : ces fonctions sont arrivées le 10 décembre, après cette session, et le journal ne garde ni l'usage du cache ni les dépôts.</li>}
             </ul>
-            <p className="mt-2 text-muted-foreground">Rejoue le journal réel du {date}. Une route par lancement, posée dans l'ordre des délégations. « Attend », rôles et bâtiments sont déduits ; le <span className="text-[var(--sample)]">violet pointillé</span> est un exemple, absent du journal.</p>
+            <p className="mt-2 text-muted-foreground">Rejoue le journal réel du {date}. Une route par lancement, posée dans l'ordre des délégations. « Attend », rôles et bâtiments sont déduits ; le <span className="text-[var(--sample)]">violet pointillé</span> signale la couche d’exemple ({SAMPLE_LABELS}).</p>
           </HoverCardContent>
         </HoverCard>
         <DropdownMenu>

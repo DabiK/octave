@@ -10,10 +10,10 @@ export function Quiz({ view, onClose }: { view: View; onClose: () => void }) {
   const [res, setRes] = useState<Record<View, (number | null)[]>>({ city: [], tl: [] })
   const [run, setRun] = useState<{ i: number; t0: number; v: View } | null>(null)
   const [shown, setShown] = useState<number[]>([])
-  const [, tick] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     if (!run) return
-    const id = setInterval(() => tick((n) => n + 1), 100)
+    const id = setInterval(() => setElapsed((performance.now() - run.t0) / 1000), 100)
     return () => clearInterval(id)
   }, [run])
   const fmtS = (s: number) => s.toFixed(1) + " s"
@@ -32,9 +32,9 @@ export function Quiz({ view, onClose }: { view: View; onClose: () => void }) {
             <p className="text-[15px] leading-6 font-semibold">{i + 1}. {q.q}</p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {run?.i === i ? (
-                <Button size="sm" onClick={() => { setRes((r) => { const v = [...r[run.v]]; v[i] = (performance.now() - run.t0) / 1000; return { ...r, [run.v]: v } }); setRun(null) }}>Répondu · {fmtS((performance.now() - run.t0) / 1000)}</Button>
+                <Button size="sm" onClick={() => { const seconds = (performance.now() - run.t0) / 1000; setRes((r) => { const v = [...r[run.v]]; v[i] = seconds; return { ...r, [run.v]: v } }); setRun(null) }}>Répondu · {fmtS(elapsed)}</Button>
               ) : (
-                <Button size="sm" variant="outline" onClick={() => { player.pause(); player.setT(q.t); setRun({ i, t0: performance.now(), v: view }) }}>Lancer en {view === "city" ? "ville" : "chronologie"}</Button>
+                <Button size="sm" variant="outline" onClick={() => { player.pause(); player.setT(q.t); setElapsed(0); setRun({ i, t0: performance.now(), v: view }) }}>Lancer en {view === "city" ? "ville" : "chronologie"}</Button>
               )}
               <Button size="sm" variant="ghost" onClick={() => setShown((s) => (s.includes(i) ? s.filter((x) => x !== i) : [...s, i]))}>{shown.includes(i) ? "Masquer" : "Réponse"}</Button>
               <span className="ml-auto text-[13px] text-muted-foreground tabular-nums">ville {res.city[i] != null ? fmtS(res.city[i]!) : "—"} · chrono {res.tl[i] != null ? fmtS(res.tl[i]!) : "—"}</span>

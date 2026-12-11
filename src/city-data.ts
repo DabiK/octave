@@ -2,28 +2,10 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionEvent } from "./session-log.ts";
 
-type SharedRight = "read" | "append" | "write";
-type UsageCost = { total: number; totalFromProvider: boolean };
+import type { Agent, Call, Cell, CityData, Definition, SharedRight, Usage } from "./city-types.ts";
+export type { CityData } from "./city-types.ts";
+
 const usageKeys = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
-type Usage = Partial<Record<typeof usageKeys[number], number>> & { cost?: UsageCost };
-type Agent = {
-  id: string; name: string; parent: string | null; objective: string; start: number | null; end: number | null;
-  status: string | null; result: string; files: string[]; model?: string | null; objLen?: number;
-  kind?: "spawn" | "fork"; base?: string; access?: Record<string, SharedRight>; depth?: number; usage?: Usage; calls?: number;
-};
-type Definition = [string, "v" | "f"];
-type Cell = {
-  a: string; id: string; s: number; e: number | null; status: string; label: string; code: string;
-  len: number; vars: Definition[]; out: number; err: boolean; last: number;
-};
-type Call = { a: string; s: number; e: number | null; id: string | null; stop: string | null };
-export type CityData = {
-  session: string; date: string; model: string | null; end: number; cancelAt: number | null;
-  agents: Agent[]; cells: (Cell & { e: number })[]; calls: (Call & { e: number })[];
-  convo: { t: number; who: "vous" | "principal"; text: string; len?: number }[];
-  checkpoints?: { t: number; agent: string; name: string }[];
-  shared?: { t: number; agent: string; spaces: string[]; versions: Record<string, number> }[];
-};
 
 const text = (value: unknown) => typeof value === "string" ? value : undefined;
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
@@ -31,6 +13,8 @@ const fields = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const isRight = (value: unknown): value is SharedRight => value === "read" || value === "append" || value === "write";
 const excerpt = (value: unknown) => text(fields(value).text) ?? "";
+const names = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+const counts = (value: unknown) => Object.fromEntries(Object.entries(fields(value)).filter((pair): pair is [string, number] => Number.isSafeInteger(pair[1])));
 const length = (value: string) => [...value].length;
 const excerptLength = (value: unknown) => Math.max(length(excerpt(value)), number(fields(value).redactedChars) ?? 0);
 const trimEnd = (value: string) => value.replace(/[\p{White_Space}\u001c-\u001f]+$/u, "");
@@ -196,7 +180,7 @@ function responseUsage(value: unknown): Usage | undefined {
   }
   if (!Object.keys(usage).length) return;
   const cost = fields(source.cost), total = number(cost.total);
-  if (total !== undefined) usage.cost = { total, totalFromProvider: cost.totalFromProvider === true };
+  if (total !== undefined && typeof cost.totalFromProvider === "boolean") usage.cost = { total, totalFromProvider: cost.totalFromProvider };
   return usage;
 }
 
@@ -215,8 +199,10 @@ const eventTypes = new Set([
   "session_started", "session_cancelled", "session_error", "session_finished", "turn_started", "turn_settled",
   "agent_created", "agent_configured", "agent_settled", "worker_created", "user_message", "assistant_message", "model_started",
   "tool_started", "tool_finished", "tool_error", "cell_started", "cell_finished", "cell_error", "python_activity", "python_error",
-  "task_finished", "checkpoint_created", "shared_commit",
+  "task_finished", "checkpoint_created", "shared_commit", "team_message_sent", "team_message_delivered",
 ]);
+const knownEvent = (event: SessionEvent) => eventTypes.has(event.type)
+  || event.type === "worker_variables" && (Array.isArray(event.data.names) || event.data.unavailable === true);
 function enriched(event: SessionEvent): boolean {
   const { type, data } = event;
   return type === "checkpoint_created" || type === "shared_commit" || type === "model_started" && "purpose" in data
@@ -225,7 +211,7 @@ function enriched(event: SessionEvent): boolean {
 }
 
 export function cityData(events: readonly SessionEvent[]): CityData {
-  const known = events.filter(event => eventTypes.has(event.type));
+  const known = events.filter(knownEvent);
   const first = known.find(event => event.type === "session_started") ?? known[0];
   if (!first) throw new Error("Le journal ne contient aucun événement de session reconnu.");
   const origin = known.find(event => event.type === "turn_started")?.at ?? first.at;
@@ -238,6 +224,8 @@ export function cityData(events: readonly SessionEvent[]): CityData {
   const tools = new Map<string, { code: string; len: number }>();
   const usageByAgent = new Map<string, Usage>(), callsByAgent = new Map<string, number>();
   const convo: CityData["convo"] = [], checkpoints: NonNullable<CityData["checkpoints"]> = [], shared: NonNullable<CityData["shared"]> = [];
+  const messages: NonNullable<CityData["messages"]> = [];
+  let window: number | undefined;
   const agent = (id: string) => {
     let record = agents.get(id);
     if (!record) {
@@ -258,6 +246,11 @@ export function cityData(events: readonly SessionEvent[]): CityData {
         record.start = Math.max(t, 0); record.model = text(d.model) ?? null;
         break;
       }
+      case "agent_configured": {
+        const contextWindow = number(d.contextWindow);
+        if (a === "main" && contextWindow !== undefined && contextWindow > 0) window = contextWindow;
+        break;
+      }
       case "worker_created": {
         const record = agent(a);
         Object.assign(record, { parent: text(d.parentAgentId) ?? null, name: text(d.name) || a, model: text(d.model) ?? null,
@@ -266,6 +259,24 @@ export function cityData(events: readonly SessionEvent[]): CityData {
         if (typeof d.base === "string") record.base = d.base;
         if (typeof d.depth === "number") record.depth = d.depth;
         if (d.access !== undefined) record.access = Object.fromEntries(Object.entries(fields(d.access)).filter((pair): pair is [string, SharedRight] => isRight(pair[1])));
+        const brief = text(fields(d.teamBrief).text);
+        if (brief !== undefined) record.teamBrief = brief;
+        break;
+      }
+      case "worker_variables": {
+        const record = agent(a);
+        if (Array.isArray(d.names)) record.variables = names(d.names);
+        if (d.unavailable === true) record.variablesUnavailable = true;
+        break;
+      }
+      case "team_message_sent": {
+        const seq = number(d.seq), from = text(d.from), to = text(d.to);
+        if (seq !== undefined && from !== undefined && to !== undefined) messages.push({ seq, t, from, to, text: excerpt(d.message), delivered: null });
+        break;
+      }
+      case "team_message_delivered": {
+        const message = messages.find(message => message.seq === d.seq && message.to === d.to);
+        if (message && message.delivered === null) message.delivered = t;
         break;
       }
       case "user_message":
@@ -275,11 +286,17 @@ export function cityData(events: readonly SessionEvent[]): CityData {
         const reply = excerpt(d.excerpt), callId = text(d.callId);
         if (a === "main" && reply) convo.push({ t, who: "principal", text: clip(reply, 600) });
         const usage = responseUsage(d.usage);
-        if (usage) usageByAgent.set(a, sumUsage(usageByAgent.get(a), usage));
         // L'extracteur historique réservait les réponses textuelles du principal à la conversation.
         const call = callId !== undefined ? calls.findLast(call => call.a === a && call.id === callId && call.e === null)
-          : a === "main" && reply ? undefined : legacyCalls.findLast(call => call.a === a && call.e === null);
-        if (call) { call.e = t; call.stop = text(d.stopReason) ?? null; }
+          : a === "main" && reply && !usage ? undefined : legacyCalls.findLast(call => call.a === a && call.e === null);
+        if (call) {
+          call.e = t; call.stop = text(d.stopReason) ?? null;
+          const { input, output, cacheRead, cacheWrite, cost } = usage ?? {};
+          if (input !== undefined && output !== undefined && cacheRead !== undefined && cacheWrite !== undefined) {
+            call.u = { input, output, cacheRead, cacheWrite, ...(cost ? { cost: { ...cost } } : {}) };
+          }
+        }
+        if (usage) usageByAgent.set(a, sumUsage(usageByAgent.get(a), usage));
         break;
       }
       case "model_started": {
@@ -328,9 +345,8 @@ export function cityData(events: readonly SessionEvent[]): CityData {
         if (typeof d.name === "string") checkpoints.push({ t, agent: a, name: d.name });
         break;
       case "shared_commit": {
-        const spaces = Array.isArray(d.spaces) ? d.spaces.filter((name): name is string => typeof name === "string") : [];
-        const versions = Object.fromEntries(Object.entries(fields(d.versions)).filter((pair): pair is [string, number] => Number.isSafeInteger(pair[1])));
-        shared.push({ t, agent: a, spaces, versions });
+        shared.push({ t, agent: a, spaces: names(d.spaces), versions: counts(d.versions),
+          ...(cellId !== undefined ? { cell: cellId } : {}), ...(d.bytes !== undefined ? { bytes: counts(d.bytes) } : {}) });
         break;
       }
     }
@@ -346,6 +362,7 @@ export function cityData(events: readonly SessionEvent[]): CityData {
     cells: [...cells.values()].sort((a, b) => a.s - b.s).map(cell => ({ ...cell, e: cell.e ?? end, status: cell.e === null ? "interrupted" : cell.status })),
     calls: calls.map(call => ({ ...call, e: call.e ?? end, stop: call.e === null ? "aborted" : call.stop })),
     convo, ...(checkpoints.length ? { checkpoints } : {}), ...(shared.length ? { shared } : {}),
+    ...(messages.length ? { messages } : {}), ...(window !== undefined ? { window, windowSource: "journal" } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 import { Children, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, Hourglass, LocateFixed, Minus, OctagonX, Plus } from "lucide-react"
-import { FLOOR_TOK, HALL_ID, cacheAt, forkCacheAt, forkById, MAX_FLOORS, forkBase, inheritedAt, AGENTS, HALL_START, RIGHT_NAME, SAMPLE, byId, ctxAt, dur, fmt, floorsAt, forkCtx, gardenAt, harvested, holderName, rightLive, short, spaceAt, stateAt, tok, type Agent, type AgentState, type Fork, type Kind, type Right } from "../data"
+import { FLOOR_TOK, HALL_ID, cacheAt, forkCacheAt, MAX_FLOORS, inheritedAt, AGENTS, HALL_START, RIGHT_NAME, CHECKPOINTS, DIFFS, EXAMPLE, FORKS, MESSAGES, SPACES, byId, contextAt, dur, fmt, floorsAt, forkCtx, forkNames, forkState, gardenAt, harvested, holderName, rightLive, short, spaceAt, stateAt, tok, type Agent, type AgentState, type Fork, type Right } from "../data"
 import { REDUCED, rt, useT } from "../store"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -84,11 +84,12 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
     return poly(g, [[p.x, p.y, 0], [p.x + p.w, p.y, 0], [p.x + p.w, p.y + p.d, 0], [p.x, p.y + p.d, 0]], p.sample ? "var(--sample-soft)" : "var(--plot)", p.sample ? "var(--sample)" : "var(--plot-edge)", { opacity: k, ...(p.sample ? { strokeDasharray: "5 4" } : {}) })
   }
   PLOTS.filter((p) => p.start <= t).forEach((p) => ground.push(plotNode(p)))
-  /* couche d'exemple : parcelle de chaque branche, à côté de son parent ; dalle de la halle */
-  const ck = SAMPLE.checkpoint
-  const forks = sample ? SAMPLE.forks.filter((f) => f.start <= t && ANNEXES[f.id]) : []
+  const checkpoints = CHECKPOINTS.filter((c) => (sample || !c.sample) && c.t <= t && LOTS[c.agent])
+  const forks = FORKS.filter((f) => (sample || !f.sample) && f.start <= t && ANNEXES[f.id])
+  const hallVisible = (sample || !EXAMPLE.spaces) && HALL_START <= t
+  const hallTone = EXAMPLE.spaces ? "var(--sample)" : "var(--done)"
   for (const f of forks) ground.push(plotNode(ANNEXES[f.id].plot))
-  if (sample && HALL_START <= t) ground.push(plotNode(HALL_PLOT))
+  if (hallVisible) ground.push(plotNode(HALL_PLOT))
   /* routes de lancement : une par lien parent → sous-agent ; elle pousse depuis le parent quand l'agent est lancé */
   for (const a of visible) {
     const r = ROADS[a.id]
@@ -136,8 +137,12 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
     rings.push(<ellipse key={key} cx={cx} cy={cy} rx={r * g.u * C * 1.42} ry={r * g.u * 0.71} fill="none" stroke={color} strokeWidth={2} opacity={op} strokeDasharray={dash} />)
   }
   if (sel && LOTS[sel] && byId[sel].start <= t) ringAt(LOTS[sel], "sel", (LOTS[sel].w / 2) * 1.5, "var(--foreground)", 0.55, "6 5")
-  if (sample && sel && ANNEXES[sel] && forkById[sel].start <= t) ringAt(ANNEXES[sel], "sel", (ANNEXES[sel].w / 2) * 1.6, "var(--sample)", 0.7, "6 5")
-  if (sample && sel === HALL_ID && HALL_START <= t) ringAt(HALL, "sel", (HALL.w / 2) * 1.25, "var(--sample)", 0.7, "6 5")
+  const selectedFork = forks.find((f) => f.id === sel)
+  if (selectedFork) {
+    const L = ANNEXES[selectedFork.id]
+    ringAt(L, "sel", (L.w / 2) * 1.6, selectedFork.sample ? "var(--sample)" : "var(--foreground)", 0.7, "6 5")
+  }
+  if (hallVisible && sel === HALL_ID) ringAt(HALL, "sel", (HALL.w / 2) * 1.25, hallTone, 0.7, "6 5")
   for (const a of visible) {
     if (a.end == null || a.end > t) continue
     const f = (t - a.end) / rt(1.4)
@@ -156,7 +161,8 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
   const lotNode = (L: Lot, a: Agent, s: AgentState) => {
     const k = grow(a.start), floors = fl[a.id] * k
     const lit = s.k === "exec"
-    const nodes = Children.toArray(building(g, L, { lit, grow: k, dim: s.k === "done", floors, cache: sample ? cacheAt(a, t).share : 0 }))
+    const cache = cacheAt(a, t, sample)
+    const nodes = Children.toArray(building(g, L, { lit, grow: k, dim: s.k === "done", floors, cache: cache?.share, sampleCache: cache?.sample }))
     const extra: ReactNode[] = []
     if (lit) { const [gx, gy] = P(g, L.x + L.w / 2, L.y + L.d + 0.6); extra.push(<ellipse key="glow" cx={gx} cy={gy} rx={g.u * 1.5} ry={g.u * 0.6} fill="var(--glow)" />) }
     if (L.role === "dev" && lit && !REDUCED) {
@@ -183,13 +189,11 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
   for (const a of visible) objs.push({ z: LOTS[a.id].x + LOTS[a.id].w / 2 + LOTS[a.id].y + LOTS[a.id].d / 2, node: lotNode(LOTS[a.id], a, st[a.id]) })
   /* jardins : une plante par nom défini ; au-delà du carré plein, les plantes fleurissent */
   const sprout = (born: number) => (REDUCED ? 1 : clamp01((t - born) / rt(0.6)))
-  const FLOOR = FLOOR_TOK
   /* hauteurs d'une branche : rez-de-chaussée du parent, étages hérités (contexte du parent au départ), dessus du pont */
   const forkZ = (f: Fork) => {
-    const base = BASE_H[LOTS[f.parent].role], inh = Math.min(MAX_FLOORS, inheritedAt(f) / FLOOR)
-    return { base, inh, top: base + inh * FH }
+    const base = BASE_H[LOTS[f.parent].role], inh = Math.min(MAX_FLOORS, inheritedAt(f) / FLOOR_TOK)
+    return { base, inh: f.sample ? inh : Math.min(inh, fl[f.id]), top: base + inh * FH }
   }
-  const ckZ = BASE_H[LOTS.main.role] + floorsAt(byId.main, SAMPLE.checkpoint.t) * FH
   for (const a of visible) {
     const b = LOTS[a.id].bed
     if (!b || grow(a.start) < 1) continue
@@ -200,38 +204,35 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
     if (keep > 0) names.slice(cap).forEach((n, j) => { const p = plants[j % cap]; p.bloom = Math.max(p.bloom, sprout(n.t)) * keep })
     objs.push({ z: b.x + b.w / 2 + b.y + b.d / 2, node: <g key={"gd" + a.id} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(a.id) }}>{Children.toArray(garden(g, b, plants))}</g> })
   }
-  /* couche d'exemple : repère, annexes des branches, étals de la halle */
-  const forkKind = (f: Fork): Kind => (t >= f.end ? "done" : (t - f.start) % 60000 < 38000 ? "exec" : "think")
-  const ML = LOTS.main
-  if (sample && ck.t <= t) objs.push({ z: ML.x + ML.w / 2 + ML.y + ML.d / 2 + 0.01, node: <g key="mark" opacity={grow(ck.t)}>{Children.toArray(mark(g, ML, ckZ))}</g> })
+  for (const ck of checkpoints) {
+    const L = LOTS[ck.agent], z = BASE_H[L.role] + floorsAt(byId[ck.agent], ck.t) * FH
+    objs.push({ z: L.x + L.w / 2 + L.y + L.d / 2 + 0.01, node: <g key={`mark-${ck.agent}-${ck.t}-${ck.name}`} opacity={grow(ck.t)}>{Children.toArray(mark(g, L, z, ck.sample))}</g> })
+  }
   for (const f of forks) {
-    const L = ANNEXES[f.id], k = grow(f.start), c = forkCtx(f, t), kind = forkKind(f), fz = forkZ(f)
+    const L = ANNEXES[f.id], k = grow(f.start), own = forkCtx(f, t), kind = forkState(f, t).k, fz = forkZ(f), cache = forkCacheAt(f, t, sample)
     const extra: ReactNode[] = []
     /* le pont : il sort du parent, puis l'annexe pousse au bout */
     const kb = REDUCED ? 1 : clamp01((t - f.start) / rt(0.7))
-    objs.push({ z: L.A[0] + L.A[1] + 0.5, node: <g key={"br" + f.id} opacity={kind === "done" ? 0.8 : 1} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(bridge(g, L.A, L.B, fz.top, kb))}</g> })
+    objs.push({ z: L.A[0] + L.A[1] + 0.5, node: <g key={"br" + f.id} opacity={kind === "done" ? 0.8 : 1} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(bridge(g, L.A, L.B, fz.top, kb, f.sample))}</g> })
     if (kind === "done") {
-      const [fx, fy] = P(g, L.x + L.w / 2, L.y + L.d / 2, annexTop(fz.inh, c.own / FLOOR, k, fz.base))
+      const [fx, fy] = P(g, L.x + L.w / 2, L.y + L.d / 2, annexTop(fz.inh, own, k, fz.base))
       const fl = REDUCED ? 1 : clamp01((t - f.end) / rt(0.8)), h = g.u * 0.95
       extra.push(<g key="flag"><line x1={fx} x2={fx} y1={fy} y2={fy - h} stroke="var(--roof-r)" strokeWidth={1.4} /><path d={`M${fx},${fy - h * (0.35 + 0.65 * fl)} l${g.u * 0.55},${g.u * 0.17} l${-g.u * 0.55},${g.u * 0.17}z`} fill="var(--done)" /></g>)
     }
-    objs.push({ z: L.x + L.w / 2 + L.y + L.d / 2, node: <g key={f.id} opacity={kind === "done" ? 0.92 : 1} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(annex(g, L, k, fz.inh, c.own / FLOOR, kind === "exec", fz.base, forkCacheAt(f, t).share))}{extra}</g> })
-    /* boutures : copie des variables du parent au départ, puis ses propres noms ; récoltées à la remise */
-    const cuttings = gardenAt(byId[f.parent], forkBase(f)).map((n) => ({ k: n.k, t: f.start }))
-    const own = f.names.map((_n, j) => ({ k: "v" as const, t: f.start + ((j + 1) * (f.end - f.start)) / (f.names.length + 1) }))
-    const all = [...cuttings, ...own].filter((n) => n.t <= t)
+    objs.push({ z: L.x + L.w / 2 + L.y + L.d / 2, node: <g key={f.id} opacity={kind === "done" ? 0.92 : 1} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(annex(g, L, k, fz.inh, own, kind === "exec", fz.base, f.sample, cache?.share, cache?.sample))}{extra}</g> })
+    const all = forkNames(f, t)
     const keep = t >= f.end ? (REDUCED ? 0 : 1 - clamp01((t - f.end) / rt(0.8))) : 1
     const plants: Sprout[] = keep <= 0 ? [] : all.slice(0, 6).map((n) => ({ k: n.k, grow: sprout(n.t) * keep, bloom: 0 }))
     if (keep > 0) all.slice(6).forEach((n, j) => { const p = plants[j % 6]; p.bloom = Math.max(p.bloom, sprout(n.t)) * keep })
     const b = L.bed!
-    objs.push({ z: b.x + b.w / 2 + b.y + b.d / 2, node: <g key={"gd" + f.id} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(garden(g, b, plants, true, 2, 3))}</g> })
+    objs.push({ z: b.x + b.w / 2 + b.y + b.d / 2, node: <g key={"gd" + f.id} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}>{Children.toArray(garden(g, b, plants, f.sample, 2, 3))}</g> })
     const pose = kind === "done" ? (t - f.end < rt(2.5) && !REDUCED ? "wave" : null) : "stand"
     if (pose && k >= 1) { const [bx, by] = P(g, L.yard[0], L.yard[1]); objs.push({ z: L.yard[0] + L.yard[1] + 0.3, node: <g key={"b" + f.id} opacity={0.85} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(f.id) }}><Bot x={bx} y={by} s={Math.min(g.u * 2.2, Math.max(34, g.u * 1.3))} kind={kind} pose={pose} /></g> }) }
   }
-  if (sample && HALL_START <= t)
-    SAMPLE.spaces.forEach((sp, i) => {
+  if (hallVisible)
+    SPACES.forEach((sp, i) => {
       const S = STALLS[i], st = spaceAt(sp, t)
-      objs.push({ z: S.x + S.w / 2 + S.y + S.d / 2 + 0.6, node: <g key={"st" + i} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(HALL_ID) }}>{Children.toArray(stall(g, S, st.ratio, st.ratio > 0.6 ? "var(--work)" : "var(--sample)", grow(HALL_START)))}</g> })
+      objs.push({ z: S.x + S.w / 2 + S.y + S.d / 2 + 0.6, node: <g key={"st" + i} className="lot" style={{ cursor: "pointer" }} onClick={() => { if (!moved.current) onSelect(HALL_ID) }}>{Children.toArray(stall(g, S, st.ratio, st.ratio > 0.6 ? "var(--work)" : hallTone, grow(HALL_START), EXAMPLE.spaces))}</g> })
     })
   /* habitants */
   for (const a of visible) {
@@ -264,16 +265,16 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
     const d = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1])
     return [r.a[0] + (r.b[0] - r.a[0]) * f, r.a[1] + (r.b[1] - r.a[1]) * f, lift + Math.sin(Math.PI * f) * Math.min(3.2, 0.9 + d * 0.22)]
   }
-  if (sample && !REDUCED) {
-    SAMPLE.spaces.forEach((sp, i) => sp.commits.forEach((c) => {
+  if (!REDUCED) {
+    if (hallVisible) SPACES.forEach((sp, i) => sp.commits.forEach((c) => {
       const f = (t - c.t) / rt(1.8), r = arc(c.a, i)
       if (f < 0 || f >= 1 || !r) return
       const [x, y, z] = arcAt(r, f); const [sx, sy] = P(g, x, y, z)
-      mail.push(<Crate key={"c" + c.t} x={sx} y={sy} s={g.u * 0.9} />)
+      mail.push(<Crate key={`c-${i}-${c.t}-${c.version ?? c.a}`} x={sx} y={sy} s={g.u * 0.9} sample={EXAMPLE.spaces} />)
     }))
     for (const f of forks) {
       const back = (t - f.end) / rt(1.6)
-      if (back < 0 || back >= 1) continue
+      if (back < 0 || back >= 1 || forkState(f, t).k !== "done") continue
       /* la remise revient par le pont, à sa hauteur */
       const an = ANNEXES[f.id], [x, y] = along([an.B, an.A], back); const [sx, sy] = P(g, x, y, forkZ(f).top - BRIDGE_MID)
       mail.push(<Envelope key={"rf" + f.id} x={sx} y={sy} s={g.u * 0.9} back />)
@@ -281,25 +282,25 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
   }
   /* droits de l'agent sélectionné : plein = écriture, tirets = ajout, pointillés = lecture */
   const rightPath = (id: string, i: number) => { const r = arc(id, i); return r ? Array.from({ length: 21 }, (_, j) => arcAt(r, j / 20, 0.1)) : null }
-  const holders = !sample || !sel ? [] : sel === HALL_ID ? [...new Set(SAMPLE.spaces.flatMap((sp) => Object.keys(sp.rights)))] : [sel]
+  const holders = !hallVisible || !sel ? [] : sel === HALL_ID ? [...new Set(SPACES.flatMap((sp) => Object.keys(sp.rights)))] : [sel]
   for (const id of holders) {
     if (!rightLive(id, t)) continue
-    SAMPLE.spaces.forEach((sp, i) => {
+    SPACES.forEach((sp, i) => {
       const r = (sp.rights as Record<string, Right>)[id], route = r && rightPath(id, i)
       if (!route) return
       const d = route.map(([x, y, z], j) => (j ? "L" : "M") + P(g, x, y, z).map((n) => n.toFixed(1)).join(",")).join(" ")
-      links.push(<path key={"r" + id + i} d={d} fill="none" stroke="var(--sample)" strokeWidth={sel === HALL_ID ? 1.8 : 2.4} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={r === "write" ? undefined : r === "append" ? "9 5" : "1.5 6"} opacity={sel === HALL_ID ? 0.6 : 0.85} />)
+      links.push(<path key={"r" + id + i} d={d} fill="none" stroke={hallTone} strokeWidth={sel === HALL_ID ? 1.8 : 2.4} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={r === "write" ? undefined : r === "append" ? "9 5" : "1.5 6"} opacity={sel === HALL_ID ? 0.6 : 0.85} />)
     })
   }
-  if (sample)
-    for (const m of SAMPLE.msgs) {
+  for (const m of MESSAGES) {
+      if (!sample && m.sample) continue
       const f = (t - m.t) / rt(2.2)
       if (f < 0 || f >= 1 || !LOTS[m.from] || !LOTS[m.to]) continue
       const [ax, ay] = roofPoint(g, LOTS[m.from], 1, fl[m.from]), [bx, by] = roofPoint(g, LOTS[m.to], 1, fl[m.to])
       const cx = (ax + bx) / 2, cy = Math.min(ay, by) - Math.abs(bx - ax) * 0.25 - 30
       const q = (u: number) => [(1 - u) ** 2 * ax + 2 * (1 - u) * u * cx + u ** 2 * bx, (1 - u) ** 2 * ay + 2 * (1 - u) * u * cy + u ** 2 * by]
       const [ex, ey] = q(REDUCED ? 1 : f)
-      mail.push(<g key={"s" + m.t} opacity={f > 0.75 ? (1 - f) * 4 : 1}><path d={`M${ax},${ay} Q${cx},${cy} ${bx},${by}`} fill="none" stroke="var(--sample)" strokeWidth={1.6} strokeDasharray="4 4" /><Envelope x={ex} y={ey} s={g.u * 0.8} /></g>)
+      mail.push(<g key={m.sample ? "s" + m.t : "m" + m.seq} opacity={f > 0.75 ? (1 - f) * 4 : 1}><path d={`M${ax},${ay} Q${cx},${cy} ${bx},${by}`} fill="none" stroke={m.sample ? "var(--sample)" : "var(--think)"} strokeWidth={1.6} strokeDasharray={m.sample ? "4 4" : undefined} /><Envelope x={ex} y={ey} s={g.u * 0.8} /></g>)
     }
 
   /* ---- étiquettes HTML, écartées si elles se chevauchent ---- */
@@ -310,16 +311,16 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
     const [x, y] = roofPoint(g, L, grow(a.start), fl[a.id] * grow(a.start))
     const annot = !compact && (s.k === "exec" || s.k === "think" || s.k === "wait")
     const ty = y - (s.k === "bad" ? g.u * 0.9 : s.k === "done" ? g.u * 1.05 : 8)
-    const chip = sample && SAMPLE.diff.some((d) => d.a === a.id && d.t <= t) ? 26 : 0
+    const chip = sample && DIFFS.some((d) => d.a === a.id && d.t <= t) ? 26 : 0
     tags.push({ id: a.id, x, y: ty, oy: ty, w: Math.max(a.name.length * 8.4 + 48, chip ? 280 : 0), h: (annot ? 50 : 30) + chip, a })
   }
   for (const f of forks) {
-    const L = ANNEXES[f.id], c = forkCtx(f, t), k = grow(f.start), fz = forkZ(f)
-    const [x, y] = P(g, L.x + L.w / 2, L.y + L.d / 2, annexTop(fz.inh, c.own / FLOOR, k, fz.base))
-    const ty = y - (t >= f.end ? g.u * 1.05 : 8)
+    const L = ANNEXES[f.id], own = forkCtx(f, t), k = grow(f.start), fz = forkZ(f)
+    const [x, y] = P(g, L.x + L.w / 2, L.y + L.d / 2, annexTop(fz.inh, own, k, fz.base))
+    const ty = y - (forkState(f, t).k === "done" ? g.u * 1.05 : 8)
     tags.push({ id: f.id, x, y: ty, oy: ty, w: compact ? 30 : f.name.length * 8.4 + 40, h: compact ? 26 : 30, a: null, fork: f })
   }
-  const hallAt = sample && HALL_START <= t ? P(g, HALL.x + HALL.w * 0.55, HALL.y + HALL.d) : null
+  const hallAt = hallVisible ? P(g, HALL.x + HALL.w * 0.55, HALL.y + HALL.d) : null
   const placed: Tag[] = []
   /* les agents réels d'abord ; une branche cède la place en glissant vers son côté, puis vers le haut */
   const topLimit = (insets?.top ?? 0) + 2
@@ -385,6 +386,7 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
             <line x1="0" y1="0" x2="0" y2="6" stroke="var(--sample)" strokeWidth="2.2" opacity="0.55" />
           </pattern>
           <pattern id="hatchO" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--sample)" strokeWidth="2" opacity="0.5" /></pattern>
+          <pattern id="hatchCache" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--think)" strokeWidth="2" opacity="0.5" /></pattern>
         </defs>
         <rect width={size.W} height={size.H} fill="url(#sky)" />
         <g>{Children.toArray(ground)}</g>
@@ -396,7 +398,10 @@ export function City({ sel, onSelect, sample, insets, compact, playing }: { sel:
       {district}
       {placed.filter((tg) => tg.oy - tg.y > 6).map((tg) => <div key={"lead" + tg.id} className="pointer-events-none absolute w-px bg-foreground/35" style={{ left: tg.x, top: tg.y, height: tg.oy - tg.y }} />)}
       {hallAt && <HallCard tag={{ x: Math.max(compact ? 70 : 100, hallAt[0]), y: hallAt[1] + 10 }} t={t} compact={compact} sel={sel === HALL_ID} onSelect={onSelect} />}
-      {sample && !compact && ck.t <= t && (() => { const [x, y] = P(g, ML.x + ML.w * 0.4, ML.y + ML.d, 0); return <div className="pointer-events-none absolute -translate-x-1/2 rounded-full whitespace-nowrap bg-card/85 px-2 text-[13px] text-[var(--sample)]" style={{ left: x, top: y + 4 }}>repère « {ck.name} »</div> })()}
+      {!compact && checkpoints.map((ck) => {
+        const L = LOTS[ck.agent], [x, y] = P(g, L.x + L.w * 0.4, L.y + L.d)
+        return <div key={`label-${ck.agent}-${ck.t}-${ck.name}`} className={"pointer-events-none absolute -translate-x-1/2 rounded-full whitespace-nowrap bg-card/85 px-2 text-[13px] " + (ck.sample ? "text-[var(--sample)]" : "text-[var(--think)]")} style={{ left: x, top: y + 4 }}>repère « {ck.name} »</div>
+      })}
       {placed.map((tg) => tg.fork ? <ForkTag key={tg.id} tag={tg} f={tg.fork} t={t} compact={compact} sel={sel === tg.id} onSelect={onSelect} /> : <NameTag key={tg.id} tag={tg} s={tg.a ? st[tg.a.id] : null} t={t} sel={sel === tg.id} compact={compact} onSelect={onSelect} sample={sample} />)}
       <div className="absolute flex flex-col gap-1 rounded-xl border bg-card/90 p-1 shadow-sm backdrop-blur" style={{ bottom: insets.bottom - 8, right: insets.right - 4 }}>
         <ZoomBtn label="Rapprocher" onClick={() => zoomBy(1.25)}><Plus /></ZoomBtn>
@@ -421,16 +426,17 @@ function NameTag({ tag, s, t, sel, compact, onSelect, sample }: { tag: { id: str
   if (!a) return null
   if (!s) return null
   const annot = !compact && (s.k === "exec" || s.k === "think" || s.k === "wait")
-  const diffs = sample ? SAMPLE.diff.filter((d) => d.a === a.id && d.t <= t) : []
+  const diffs = sample ? DIFFS.filter((d) => d.a === a.id && d.t <= t) : []
   const detail = s.k === "done" ? `a remis à ${fmt(s.since)}` : s.k === "bad" ? "interrompu par Ctrl+C, sans remise" : `${s.label} · depuis ${dur(t - s.since)}`
   const nNames = gardenAt(a, t).length
-  const health = `contexte ≈ ${tok(ctxAt(a, t))} jetons · ` + (harvested(a, t) ? `jardin récolté (${nNames} nom${nNames > 1 ? "s" : ""} définis)` : `${nNames} nom${nNames > 1 ? "s" : ""} au jardin`)
+  const context = contextAt(a, t)
+  const health = `contexte ${context.estimated ? "≈ " : ""}${tok(context.tokens)} jetons · ` + (harvested(a, t) ? `jardin récolté (${nNames} nom${nNames > 1 ? "s" : ""} définis)` : `${nNames} nom${nNames > 1 ? "s" : ""} au jardin`)
   /* sous-agents lancés sans place libre dans la ville : le lien existe, la route n'a pas pu être tracée */
   const over = (OVERFLOW[a.id] ?? []).map((id) => byId[id]).filter((k) => k && k.start <= t)
   return (
     <div className="absolute flex -translate-x-1/2 -translate-y-full flex-col items-center gap-1" style={{ left: tag.x, top: tag.y }}>
       {diffs.length > 0 && (
-        <div className="rounded-md border border-dashed border-[var(--sample)] bg-card/95 px-1.5 text-[13px] text-[var(--sample)]">{diffs.map((d) => `${d.file.split("/").pop()} +${d.plus} −${d.minus}`).join(" · ")}</div>
+        <div className="rounded-md border border-dashed border-[var(--sample)] bg-card/95 px-1.5 text-[13px] text-[var(--sample)]">{diffs.map((d) => d.plus === undefined ? `${d.file} · exemple` : `${d.file.split("/").pop()} +${d.plus} −${d.minus}`).join(" · ")}</div>
       )}
       <Tooltip>
         <TooltipTrigger asChild>
@@ -456,22 +462,23 @@ export function StateGlyph({ s, className = "size-3.5" }: { s: AgentState; class
   return <span className="relative inline-block size-2 rounded-full" style={{ background: s.k === "exec" ? "var(--work)" : "var(--think)" }} />
 }
 
-/* Étiquette d'une branche (exemple) : un clic ouvre sa fiche ; l'infobulle rappelle ce que montrent pont, étages et hachures. */
+/* Étiquette d'une branche : un clic ouvre sa fiche ; l'infobulle rappelle ce que montrent pont, étages et hachures. */
 function ForkTag({ tag, f, t, compact, sel, onSelect }: { tag: { x: number; y: number }; f: Fork; t: number; compact: boolean; sel: boolean; onSelect: (id: string | null) => void }) {
-  const done = t >= f.end
-  const s: AgentState = done ? { k: "done", label: "", since: f.end } : { k: (t - f.start) % 60000 < 38000 ? "exec" : "think", label: "", since: f.start }
+  const s = forkState(f, t), done = s.k === "done"
+  const border = f.sample ? "border-dashed border-[var(--sample)] hover:bg-[var(--sample-soft)]" : "hover:bg-muted"
+  const selected = f.sample ? "border-solid bg-[var(--sample-soft)] ring-[var(--sample)]" : "border-foreground bg-card ring-foreground/15"
   return (
     <div className="absolute flex -translate-x-1/2 -translate-y-full flex-col items-center gap-0.5" style={{ left: tag.x, top: tag.y }}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" onClick={() => onSelect(f.id)} aria-pressed={sel} aria-label={compact ? `${f.name}, branche d'exemple` : undefined}
-            className={"flex items-center gap-1.5 rounded-full border border-dashed border-[var(--sample)] py-1 pr-2.5 pl-2 text-[14px] leading-none font-semibold whitespace-nowrap shadow-[0_1px_2px_var(--shadow)] outline-none hover:bg-[var(--sample-soft)] focus-visible:ring-3 focus-visible:ring-ring/50 " + (sel ? "border-solid bg-[var(--sample-soft)] ring-2 ring-[var(--sample)]" : "bg-card/95")}>
+          <button type="button" onClick={() => onSelect(f.id)} aria-pressed={sel} aria-label={compact ? `${f.name}, branche${f.sample ? " d’exemple" : ""}` : undefined}
+            className={"flex items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-2 text-[14px] leading-none font-semibold whitespace-nowrap shadow-[0_1px_2px_var(--shadow)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 " + border + (sel ? " ring-2 " + selected : " bg-card/95")}>
             {!compact && f.name}
             <StateGlyph s={s} />
           </button>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-[280px]">
-          <div><b>{f.name}</b> · branche d'exemple de {byId[f.parent]?.name ?? f.parent}. {done ? `A remis à ${fmt(f.end)}.` : "Au travail."}</div>
+          <div><b>{f.name}</b> · branche{f.sample ? " d’exemple" : ""} de {holderName(f.parent)}. {done ? `A remis à ${fmt(f.end)}.` : s.k === "bad" ? s.label : "Au travail."}</div>
           <div className="mt-1 opacity-75">Le pont la relie à son parent, à la hauteur du repère d'où elle part. Cliquez pour sa fiche.</div>
         </TooltipContent>
       </Tooltip>
@@ -479,29 +486,31 @@ function ForkTag({ tag, f, t, compact, sel, onSelect }: { tag: { x: number; y: n
   )
 }
 
-/* La halle (exemple) : une ligne par espace partagé, version et remplissage ; les droits en cours au survol. */
+/* La halle : une ligne par espace partagé, version et remplissage ; les droits en cours au survol. */
 function HallCard({ tag, t, compact, sel, onSelect }: { tag: { x: number; y: number }; t: number; compact: boolean; sel: boolean; onSelect: (id: string | null) => void }) {
+  const border = EXAMPLE.spaces ? "border-dashed border-[var(--sample)] hover:bg-[var(--sample-soft)]" : "hover:bg-muted"
+  const selected = EXAMPLE.spaces ? "bg-[var(--sample-soft)] ring-[var(--sample)]" : "bg-card ring-foreground/15"
   if (compact) {
-    const top = SAMPLE.spaces.map((sp) => ({ sp, st: spaceAt(sp, t) })).sort((a, b) => b.st.ratio - a.st.ratio)[0]
+    const top = SPACES.map((sp) => ({ sp, st: spaceAt(sp, t) })).sort((a, b) => b.st.ratio - a.st.ratio)[0]
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" onClick={() => onSelect(HALL_ID)} aria-pressed={sel} className={"absolute flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-dashed border-[var(--sample)] px-2.5 py-1 text-[13px] leading-none whitespace-nowrap outline-none hover:bg-[var(--sample-soft)] focus-visible:ring-3 focus-visible:ring-ring/50 " + (sel ? "bg-[var(--sample-soft)] ring-2 ring-[var(--sample)]" : "bg-card/95")} style={{ left: tag.x, top: tag.y }}>
+          <button type="button" onClick={() => onSelect(HALL_ID)} aria-pressed={sel} className={"absolute flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] leading-none whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50 " + border + (sel ? " ring-2 " + selected : " bg-card/95")} style={{ left: tag.x, top: tag.y }}>
             <span className="font-semibold">Halle</span>
-            <span className={top.st.ratio > 0.6 ? "font-semibold text-[var(--work)]" : "text-muted-foreground"}>{top.sp.name} {top.st.version ? pctOf(top.st.ratio) : "vide"}</span>
+            <span className={top.st.ratio > 0.6 ? "font-semibold text-[var(--work)]" : "text-muted-foreground"}>{top.sp.name} {top.st.version ? top.st.bytes === undefined ? "—" : pctOf(top.st.ratio) : "vide"}</span>
           </button>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-[260px]">
-          <div><b>Halle, exemple.</b> Un étal par espace partagé.</div>
-          {SAMPLE.spaces.map((sp) => { const st = spaceAt(sp, t); return <div key={sp.name} className="opacity-80">{sp.name} · v{st.version} · {st.version ? pctOf(st.ratio) : "vide"}</div> })}
+          <div><b>Halle{EXAMPLE.spaces ? ", exemple" : ""}.</b> Un étal par espace partagé.</div>
+          {SPACES.map((sp) => { const st = spaceAt(sp, t); return <div key={sp.name} className="opacity-80">{sp.name} · v{st.version} · {st.version ? st.bytes === undefined ? "—" : pctOf(st.ratio) : "vide"}</div> })}
         </TooltipContent>
       </Tooltip>
     )
   }
   return (
-    <div onClick={() => onSelect(HALL_ID)} className={"lot absolute w-[190px] -translate-x-1/2 cursor-pointer rounded-xl border border-dashed border-[var(--sample)] px-2.5 py-1.5 text-[13px] leading-tight shadow-[0_1px_2px_var(--shadow)] hover:bg-[var(--sample-soft)] " + (sel ? "bg-[var(--sample-soft)] ring-2 ring-[var(--sample)]" : "bg-card/95")} style={{ left: tag.x, top: tag.y }}>
-      <button type="button" aria-pressed={sel} onClick={(e) => { e.stopPropagation(); onSelect(HALL_ID) }} className="mb-0.5 rounded text-left font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/50">Halle <span className="font-normal text-[var(--sample)]">espaces partagés · exemple</span></button>
-      {SAMPLE.spaces.map((sp) => {
+    <div onClick={() => onSelect(HALL_ID)} className={"lot absolute w-[190px] -translate-x-1/2 cursor-pointer rounded-xl border px-2.5 py-1.5 text-[13px] leading-tight shadow-[0_1px_2px_var(--shadow)] " + border + (sel ? " ring-2 " + selected : " bg-card/95")} style={{ left: tag.x, top: tag.y }}>
+      <button type="button" aria-pressed={sel} onClick={(e) => { e.stopPropagation(); onSelect(HALL_ID) }} className="mb-0.5 rounded text-left font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/50">Halle <span className={"font-normal " + (EXAMPLE.spaces ? "text-[var(--sample)]" : "text-muted-foreground")}>espaces partagés{EXAMPLE.spaces && " · exemple"}</span></button>
+      {SPACES.map((sp) => {
         const st = spaceAt(sp, t), hot = st.ratio > 0.6
         const live = Object.entries(sp.rights as Record<string, Right>).filter(([id]) => rightLive(id, t))
         const by: Record<Right, string[]> = { write: [], append: [], read: [] }
@@ -512,11 +521,11 @@ function HallCard({ tag, t, compact, sel, onSelect }: { tag: { x: number; y: num
               <div tabIndex={0} className="flex items-baseline gap-1.5 rounded py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
                 <span className="font-mono">{sp.name}</span>
                 <span className="ml-auto text-muted-foreground tabular-nums">v{st.version}</span>
-                <span className={"w-12 text-right tabular-nums " + (hot ? "font-semibold text-[var(--work)]" : "text-muted-foreground")}>{st.version ? pctOf(st.ratio) : "vide"}</span>
+                <span className={"w-12 text-right tabular-nums " + (hot ? "font-semibold text-[var(--work)]" : "text-muted-foreground")}>{st.version ? st.bytes === undefined ? "—" : pctOf(st.ratio) : "vide"}</span>
               </div>
             </TooltipTrigger>
             <TooltipContent side="right" className="max-w-[280px]">
-              <div>{st.version ? `${Math.round(st.bytes / 1024)} Kio sur 1 024${st.last ? `, dernier dépôt par ${holderName(st.last.a)} à ${fmt(st.last.t)}` : ""}.` : "Aucun dépôt pour l'instant."}{hot ? " Plus de 60 % de la limite : à surveiller." : ""}</div>
+              <div>{st.version ? `${st.bytes === undefined ? "Taille non journalisée" : EXAMPLE.spaces ? `${Math.round(st.bytes / 1024)} Kio sur 1 024` : `${st.bytes} octets sur 1 Mio`}${st.last ? `, dernier dépôt par ${holderName(st.last.a)} à ${fmt(st.last.t)}` : ""}.` : "Aucun dépôt pour l'instant."}{hot ? " Plus de 60 % de la limite : à surveiller." : ""}</div>
               <div className="mt-1 opacity-75">{live.length ? (["write", "append", "read"] as Right[]).filter((r) => by[r].length).map((r) => `${RIGHT_NAME[r]} : ${by[r].join(", ")}`).join(" · ") : "Aucun droit en cours : ils sont retirés quand l'agent s'arrête."}</div>
             </TooltipContent>
           </Tooltip>

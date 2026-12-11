@@ -1,37 +1,26 @@
-import raw from "./city-data.json"
+import legacy from "./sessions/d98a684f.json"
+import team from "./sessions/e9a22442.json"
+import * as model from "./city-model"
+import type { CityData } from "../../src/city-types.ts"
+import type { AgentState as State, CityAgent, Checkpoint, Message, Space } from "./city-model"
 
-/* ---------- types ---------- */
-export type Cell = { a: string; id: string; s: number; e: number; status: string; label: string; code: string; len: number; vars: [string, "v" | "f"][]; out: number; err: boolean; last: number }
-export type Call = { a: string; s: number; e: number; id: string; stop: string }
+export { DISPLAY, FLOOR_TOK, MAX_FLOORS, SPACE_LIMIT, costAt, harvested, messagesAt, roadAgents, spaceAt } from "./city-model"
+export type { CacheState, Cell, Kind, Right } from "./city-model"
+import type { CacheState, Cell, Kind, Right } from "./city-model"
+
 export type Role = "hall" | "search" | "dev" | "review" | "house"
-export type Usage = {
-  input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number
-  cost?: { total: number; totalFromProvider: boolean }
-}
-type AgentRecord = {
-  id: string; name: string; parent: string | null; objective: string; start: number; end: number | null
-  status: string; result: string; files: string[]; model?: string; objLen?: number
-  kind?: "spawn" | "fork"; base?: string; access?: Record<string, Right>; usage?: Usage
-}
-export type Agent = AgentRecord & {
-  cells: Cell[]; calls: Call[]; kids: string[]; depth: number; role: Role
-}
-export type Kind = "future" | "exec" | "think" | "wait" | "done" | "bad"
-export type AgentState = { k: Kind; label: string; since: number; awaited?: Agent[]; cell?: Cell }
-
-type Raw = {
-  session: string; date: string; model: string; end: number; cancelAt: number | null
-  agents: (AgentRecord & { depth?: number; calls?: number })[]; cells: Cell[]; calls: Call[]
-  convo: { t: number; who: string; text: string; len?: number }[]
-  checkpoints?: { t: number; agent: string; name: string }[]
-  shared?: { t: number; agent: string; spaces: string[]; versions: Record<string, number> }[]
-}
-const D = raw as unknown as Raw
+export type Agent = CityAgent & { kids: string[]; depth: number; role: Role }
+export type AgentState = State<Agent>
+const D = (new URLSearchParams(location.search).get("session") === legacy.session ? legacy : team) as unknown as CityData
 
 export const SESSION = { id: D.session, date: D.date, model: D.model }
+export const LEGACY = D.session === legacy.session
 export const END = D.end
 export const CANCEL = D.cancelAt ?? Infinity
 export const USER_MSG = D.convo[0]
+export const EXAMPLE = model.exampleFlags(D)
+export const WINDOW = model.windowOf(D)
+export const WINDOW_SOURCE = D.windowSource
 
 /* Rôle lu dans le nom : c'est une déduction, marquée comme telle dans la fiche. */
 function roleOf(id: string, name: string): Role {
@@ -44,15 +33,12 @@ function roleOf(id: string, name: string): Role {
 export const ROLE_NAME: Record<Role, string> = { hall: "Principal", search: "Recherche", dev: "Développement", review: "Relecture", house: "Agent" }
 export const BUILDING_NAME: Record<Role, string> = { hall: "la mairie", search: "la bibliothèque", dev: "l'atelier", review: "la tour de guet", house: "une maison" }
 
-export const AGENTS: Agent[] = D.agents.map((a) => ({ ...a, cells: [], calls: [], kids: [], depth: 0, role: roleOf(a.id, a.name) }))
+export const AGENTS: Agent[] = model.sessionAgents(D).map((a) => ({ ...a, kids: [], depth: 0, role: roleOf(a.id, a.name) }))
 export const byId: Record<string, Agent> = Object.fromEntries(AGENTS.map((a) => [a.id, a]))
 for (const a of AGENTS) {
-  a.cells = D.cells.filter((c) => c.a === a.id)
-  a.calls = D.calls.filter((c) => c.a === a.id)
   a.kids = AGENTS.filter((k) => k.parent === a.id).map((k) => k.id)
+  a.depth = a.parent ? byId[a.parent].depth + 1 : 0
 }
-for (const a of AGENTS) a.depth = a.parent ? byId[a.parent].depth + 1 : 0
-byId.main.objective = USER_MSG?.text ?? ""
 
 /* Ordre de lecture : arbre en profondeur, enfants par heure de départ. */
 export const ORDER: Agent[] = []
@@ -62,58 +48,19 @@ export const ORDER: Agent[] = []
 })("main")
 
 /* ---------- état à l'instant t ---------- */
-export function stateAt(a: Agent, t: number): AgentState {
-  if (a.start > t) return { k: "future", label: "", since: 0 }
-  if (a.end != null && a.end <= t)
-    return a.status === "done"
-      ? { k: "done", label: "a remis son travail", since: a.end }
-      : { k: "bad", label: "interrompu par Ctrl+C", since: a.end }
-  const cell = a.cells.find((c) => c.s <= t && t < c.e)
-  const live = a.kids.map((k) => byId[k]).filter((k) => k.start <= t && (k.end == null || k.end > t))
-  if (cell && live.length) return { k: "wait", label: "attend " + live.map((k) => k.name).join(" et "), since: Math.max(cell.s, ...live.map((k) => k.start)), awaited: live, cell }
-  if (cell) return { k: "exec", label: cell.label, since: cell.s, cell }
-  const call = a.calls.find((c) => c.s <= t && t < c.e)
-  if (call) return { k: "think", label: "réfléchit", since: call.s }
-  const prev = [...a.cells, ...a.calls].filter((c) => c.e <= t).reduce((m, c) => Math.max(m, c.e), a.start)
-  return { k: "think", label: "prépare la suite", since: prev }
-}
+export const stateAt = (a: Agent, t: number) => model.stateAt(a, t, AGENTS)
 export const KIND_NAME: Record<Kind, string> = { future: "", exec: "travaille", think: "réfléchit", wait: "attend", done: "a remis", bad: "interrompu" }
 export const KIND_COLOR: Record<Kind, string> = { future: "var(--muted-foreground)", exec: "var(--work)", think: "var(--think)", wait: "var(--wait)", done: "var(--done)", bad: "var(--alert)" }
 
-/* ---------- santé : contexte et jardin ----------
-   Contexte : estimation, en caractères / 4. On compte la mission, le code envoyé et les sorties telles que le modèle
-   les voit (aperçu plafonné à 4 096 caractères par cellule, d'après python-runtime.ts). Le journal ne garde ni le prompt
-   système, ni les schémas d'outils, ni la réflexion du modèle. Aucune compaction n'est réglée pour cette session :
-   la limite est la fenêtre du modèle (1 000 000 jetons d'après le catalogue de pi-ai). */
-export const WINDOW = 1_000_000
-export const DISPLAY = 4096
-export const FLOOR_TOK = 3000
-export const MAX_FLOORS = 6
-export function ctxAt(a: Agent, t: number): number {
-  if (a.start > t) return 0
-  let chars = a.id === "main" ? (USER_MSG?.len ?? USER_MSG?.text.length ?? 0) : (a.objLen ?? a.objective.length)
-  for (const c of a.cells) {
-    if (c.s > t) continue
-    chars += c.len + Math.min(DISPLAY, c.out) * Math.max(0, Math.min(1, (t - c.s) / Math.max(1, c.e - c.s)))
-  }
-  return chars / 4
-}
-export const floorsAt = (a: Agent, t: number) => Math.min(MAX_FLOORS, ctxAt(a, t) / FLOOR_TOK)
-/* Jardin : noms définis au niveau du module par les cellules réussies, lus dans le code par le parseur Python. Déduit, pas observé.
-   Le Python d'un agent lancé est fermé à sa remise (session.ts) : son jardin est alors récolté. Celui du principal reste. */
-export const harvested = (a: Agent, t: number) => a.parent != null && a.end != null && a.end <= t
-export type Name = { n: string; k: "v" | "f"; t: number }
-export function gardenAt(a: Agent, t: number): Name[] {
-  const out: Name[] = [], seen = new Set<string>()
-  for (const c of [...a.cells].sort((p, q) => p.e - q.e)) {
-    if (c.e > t || c.status !== "ok") continue
-    for (const [n, k] of c.vars) if (!seen.has(n)) { seen.add(n); out.push({ n, k, t: c.e }) }
-  }
-  return out
-}
+/* ---------- santé ---------- */
+export const contextAt = model.contextAt
+export const ctxAt = (a: Agent, t: number) => contextAt(a, t).tokens
+export const floorsAt = (a: Agent, t: number) => model.floors(ctxAt(a, t))
+export const gardenSummary = model.gardenAt
+export const gardenAt = (a: Agent, t: number) => gardenSummary(a, t).names
 export const errorsAt = (t: number) => AGENTS.flatMap((a) => a.cells.filter((c) => c.err && c.e <= t && c.e < CANCEL))
 export const tok = (n: number) => (n < 1000 ? "< 1 k" : n < 10000 ? (n / 1000).toFixed(1).replace(".", ",") + " k" : Math.round(n / 1000) + " k")
-export const pct = (n: number) => { const p = (n / WINDOW) * 100; return (p < 0.1 ? "< 0,1" : p.toFixed(p < 10 ? 1 : 0).replace(".", ",")) + " %" }
+export const pct = (n: number) => { const p = model.contextRatio(n, D) * 100; return (p < 0.1 ? "< 0,1" : p.toFixed(p < 10 ? 1 : 0).replace(".", ",")) + " %" }
 /* Pendant la session : seuls les agents encore en vie comptent. Une fois la session finie : le pic, annoncé comme tel. */
 export function healthAt(t: number) {
   const over = t >= Math.min(CANCEL, END)
@@ -121,7 +68,7 @@ export function healthAt(t: number) {
   const heavy = pool.reduce<Agent | null>((m, a) => (!m || ctxAt(a, t) > ctxAt(m, t) ? a : m), null)
   const names = pool.reduce((n, a) => n + gardenAt(a, t).length, 0)
   const errs = errorsAt(t)
-  const ratio = heavy ? ctxAt(heavy, t) / WINDOW : 0
+  const ratio = heavy ? model.contextRatio(ctxAt(heavy, t), D) : 0
   return { over, heavy, ctx: heavy ? ctxAt(heavy, t) : 0, ratio, names, errs, level: ratio > 0.85 ? "alert" : ratio > 0.6 ? "watch" : "ok" } as const
 }
 
@@ -168,7 +115,7 @@ for (const w of WAVES) {
 export const waveOf = (id: string) => WAVES.find((w) => w.agents.some((a) => a.id === id))
 
 /* ---------- couche d'exemple : rien de ceci n'est dans le journal ---------- */
-export const SAMPLE = {
+const SAMPLE = {
   msgs: [
     { t: 205000, from: "child:3", to: "child:4", text: "Je prends la conformité à la spec ; prends la précision numérique." },
     { t: 262000, from: "child:4", to: "child:3", text: "pstdev perd 41 % sur [1e16, 1e16+2]. Je le classe en mineur, avec la preuve." },
@@ -195,64 +142,67 @@ export const SAMPLE = {
     { t: 560500, text: "piste-fsum a remis : math.fsum supprime l'écart sur [1e16, 1e16+2], mais c'est 3 fois plus lent." },
     { t: 700500, text: "piste-echelle a remis : la mise à l'échelle tient sur les 2 000 cas. Je la confie à dev-fix." },
   ],
-  diff: [
-    { a: "child:5", t: 885000, file: "mathkit/stats.py", plus: 21, minus: 7 },
-    { a: "child:5", t: 905000, file: "tests/test_stats.py", plus: 14, minus: 0 },
-  ],
+  diff: {
+    d98a684f: [
+      { a: "child:5", t: 885000, file: "mathkit/stats.py", plus: 21, minus: 7 },
+      { a: "child:5", t: 905000, file: "tests/test_stats.py", plus: 14, minus: 0 },
+    ],
+    e9a22442: [{ a: "child:1", t: 268000, file: "audit-result.json" }],
+  },
 }
 
-export type Right = "read" | "append" | "write"
-export const SPACE_LIMIT = 1_048_576
-export type Fork = (typeof SAMPLE.forks)[number]
-export type Space = (typeof SAMPLE.spaces)[number]
-/* qui détient un droit : un agent réel (byId) ou une branche d'exemple */
-export const holderStart = (id: string) => byId[id]?.start ?? SAMPLE.forks.find((f) => f.id === id)?.start ?? Infinity
-export const holderEnd = (id: string) => (byId[id] ? byId[id].end : SAMPLE.forks.find((f) => f.id === id)?.end) ?? null
-export const holderName = (id: string) => byId[id]?.name ?? SAMPLE.forks.find((f) => f.id === id)?.name ?? id
-export const rightLive = (id: string, t: number) => holderStart(id) <= t && !((holderEnd(id) ?? Infinity) <= t)
-export function spaceAt(sp: Space, t: number) {
-  const done = sp.commits.filter((c) => c.t <= t)
-  const bytes = done.length ? done[done.length - 1].bytes : 0
-  return { version: done.length, bytes, ratio: bytes / SPACE_LIMIT, last: done[done.length - 1] }
-}
-export const HALL_START = Math.min(...SAMPLE.spaces.flatMap((sp) => Object.keys(sp.rights).map(holderStart)))
-/* contexte d'une branche : celui de son parent au départ (au repère, ou à l'instant du fork), hérité et relu en cache, + le sien */
-export const forkBase = (f: Fork) => (f.at === SAMPLE.checkpoint.name ? SAMPLE.checkpoint.t : f.start)
-export const inheritedAt = (f: Fork) => ctxAt(byId[f.parent], forkBase(f))
+export type SampleFork = (typeof SAMPLE.forks)[number] & { sample: true; baseTime: number }
+export type Fork = SampleFork | ReturnType<typeof model.annexesFrom>[number]
+export type CityMessage = (Pick<Message, "t" | "from" | "to" | "text"> & { sample: true }) | (Message & { sample: false })
+export const CHECKPOINTS: (Checkpoint & { sample: boolean })[] = EXAMPLE.checkpoints
+  ? [{ ...SAMPLE.checkpoint, agent: "main", sample: true }]
+  : (D.checkpoints ?? []).map((c) => ({ ...c, sample: false }))
+const sampleCheckpoint = CHECKPOINTS.find((c) => c.sample)
+export const FORKS: Fork[] = EXAMPLE.forks
+  ? SAMPLE.forks.map((f) => ({ ...f, sample: true, baseTime: f.at === sampleCheckpoint?.name ? sampleCheckpoint.t : f.start }))
+  : model.annexesFrom(D, AGENTS)
+export const SPACES: Space[] = EXAMPLE.spaces ? SAMPLE.spaces : model.spacesFrom(D)
+export const MESSAGES: CityMessage[] = EXAMPLE.messages
+  ? SAMPLE.msgs.map((m) => ({ ...m, sample: true }))
+  : (D.messages ?? []).map((m) => ({ ...m, sample: false }))
+type FileExample = { a: string; t: number; file: string; plus?: number; minus?: number }
+export const DIFFS: FileExample[] = EXAMPLE.diff ? (LEGACY ? SAMPLE.diff.d98a684f : SAMPLE.diff.e9a22442) : []
+export const SAMPLE_LABELS = [
+  EXAMPLE.forks && "branches", EXAMPLE.checkpoints && "repères", EXAMPLE.spaces && "halle",
+  EXAMPLE.messages && "messages", EXAMPLE.notes && "notes du principal", EXAMPLE.cache && "cache", EXAMPLE.diff && "fichiers modifiés",
+].filter(Boolean).join(", ")
+
+export const HALL_ID = "hall"
+export const forkById: Record<string, Fork> = Object.fromEntries(FORKS.map((f) => [f.id, f]))
+export const isSampleId = (id: string) => id === HALL_ID ? EXAMPLE.spaces : forkById[id]?.sample === true
+export const holderStart = (id: string) => byId[id]?.start ?? forkById[id]?.start ?? Infinity
+export const holderEnd = (id: string) => byId[id] ? byId[id].end : forkById[id]?.end ?? null
+export const holderName = (id: string) => byId[id]?.name ?? forkById[id]?.name ?? id
+export const rightLive = (id: string, t: number) => model.isLive(holderStart(id), holderEnd(id), t)
+export const HALL_START = Math.min(...SPACES.flatMap((sp) => [...Object.keys(sp.rights).map(holderStart), ...sp.commits.map((c) => c.t)]))
+
+export const inheritedAt = (f: Fork) => f.sample ? ctxAt(byId[f.parent], f.baseTime) : f.inherited
+export const forkState = (f: Fork, t: number): AgentState => !f.sample ? stateAt(byId[f.id], t)
+  : t >= f.end ? { k: "done", label: "", since: f.end } : { k: (t - f.start) % 60000 < 38000 ? "exec" : "think", label: "", since: f.start }
 export function forkCtx(f: Fork, t: number) {
-  if (t < f.start) return { inherited: 0, own: 0 }
-  const inherited = inheritedAt(f)
-  const k = Math.min(1, (t - f.start) / (f.end - f.start))
-  return { inherited, own: f.own * k }
+  if (!f.sample) return Math.max(0, floorsAt(byId[f.id], t) - model.floors(f.inherited))
+  return f.own * Math.max(0, Math.min(1, (t - f.start) / (f.end - f.start))) / model.FLOOR_TOK
 }
 export const RIGHT_NAME: Record<Right, string> = { read: "lecture", append: "ajout", write: "écriture" }
+export const cacheAt = (a: Agent, t: number, sample: boolean) => model.cacheAt(a, t, sample && EXAMPLE.cache)
+export const forkNames = (f: Fork, t: number) => f.sample
+  ? [...gardenAt(byId[f.parent], f.baseTime).map((n) => ({ ...n, t: f.start })),
+    ...f.names.map((n, j) => ({ n, k: "v" as const, t: f.start + ((j + 1) * (f.end - f.start)) / (f.names.length + 1) }))].filter((n) => n.t <= t)
+  : gardenAt(byId[f.id], t)
 
-/* sélection : un agent réel, une branche d'exemple ou la halle */
-export const HALL_ID = "hall"
-export const forkById: Record<string, Fork> = Object.fromEntries(SAMPLE.forks.map((f) => [f.id, f]))
-export const isSampleId = (id: string) => id === HALL_ID || id in forkById
-
-/* Cache (exemple, modèle) : à chaque appel, tout ce qui avait déjà été envoyé est relu depuis le cache du fournisseur ;
-   seul ce qui s'est ajouté depuis l'appel précédent est neuf. Le prompt système et les outils, absents de l'estimation,
-   ne sont pas comptés. Le journal actuel ne mesure rien de ceci (usage absent d'events.jsonl). */
-export type CacheState = { total: number; cached: number; share: number; calls: number }
-const NO_CACHE: CacheState = { total: 0, cached: 0, share: 0, calls: 0 }
-export function cacheAt(a: Agent, t: number): CacheState {
-  const calls = a.calls.filter((c) => c.s <= t)
-  if (!calls.length) return NO_CACHE
-  const last = calls[calls.length - 1], prev = calls[calls.length - 2]
-  const total = ctxAt(a, last.s)
-  const cached = prev ? Math.min(total, ctxAt(a, prev.e)) : 0
-  return { total, cached, share: total ? cached / total : 0, calls: calls.length }
-}
-/* une branche : son premier appel relit déjà la conversation copiée (même session fournisseur), puis un appel toutes les 30 s */
-export const FORK_STEP = 30000
-export function forkCacheAt(f: Fork, t: number): CacheState {
-  if (t < f.start) return NO_CACHE
-  const tt = Math.min(t, f.end), k = (x: number) => Math.max(0, Math.min(1, (x - f.start) / (f.end - f.start)))
-  const n = Math.floor((tt - f.start) / FORK_STEP), at = f.start + n * FORK_STEP, inh = inheritedAt(f)
-  const total = inh + f.own * k(at), cached = n ? inh + f.own * k(at - FORK_STEP) : inh
-  return { total, cached, share: total ? cached / total : 0, calls: n + 1 }
+/* Une branche d'exemple relit la copie héritée, puis fait un appel toutes les 30 s. */
+export function forkCacheAt(f: Fork, t: number, sample: boolean): CacheState | undefined {
+  if (!f.sample) return cacheAt(byId[f.id], t, sample)
+  if (!sample || !EXAMPLE.cache || t < f.start) return
+  const step = 30000, n = Math.floor((Math.min(t, f.end) - f.start) / step), at = f.start + n * step
+  const inh = inheritedAt(f), total = inh + forkCtx(f, at) * model.FLOOR_TOK
+  const cached = inh + (n ? forkCtx(f, at - step) * model.FLOOR_TOK : 0)
+  return { total, cached, share: total ? cached / total : 0, calls: n + 1, sample: true }
 }
 
 /* ---------- fil de conversation ---------- */
@@ -264,6 +214,8 @@ export type FeedItem =
   | { kind: "error"; id: string; t: number; cell: Cell }
   | { kind: "cancel"; id: string; t: number; pending: Agent[] }
   | { kind: "sample"; id: string; t: number; from: Agent; text: string }
+  | { kind: "reply"; id: string; t: number; text: string }
+  | { kind: "message"; id: string; t: number; from: string; text: string; delivered: number | null }
 
 export const FEED: FeedItem[] = (() => {
   const items: FeedItem[] = []
@@ -272,8 +224,14 @@ export const FEED: FeedItem[] = (() => {
   for (const a of AGENTS) if (a.parent === "main" && a.status === "done" && a.end != null) items.push({ kind: "handin", id: "h-" + a.id, t: a.end, agent: a })
   for (const c of byId.main.cells) if (c.err && c.e < CANCEL) items.push({ kind: "error", id: "e-" + c.id, t: c.e, cell: c })
   if (D.cancelAt !== null) items.push({ kind: "cancel", id: "cancel", t: D.cancelAt, pending: AGENTS.filter((a) => a.parent && a.status === "cancelled") })
-  for (const n of SAMPLE.notes) items.push({ kind: "sample", id: "n-" + n.t, t: n.t, from: byId.main, text: n.text })
-  for (const m of SAMPLE.msgs.filter((m) => m.to === "main")) items.push({ kind: "sample", id: "s-" + m.t, t: m.t, from: byId[m.from], text: m.text })
+  if (EXAMPLE.notes) for (const n of SAMPLE.notes) items.push({ kind: "sample", id: "n-" + n.t, t: n.t, from: byId.main, text: n.text })
+  for (const m of MESSAGES.filter((m) => m.to === "main")) {
+    if (m.sample) items.push({ kind: "sample", id: "s-" + m.t, t: m.t, from: byId[m.from], text: m.text })
+    else items.push({ kind: "message", id: "m-" + m.seq, t: m.t, from: m.from, text: m.text, delivered: m.delivered })
+  }
+  if (!EXAMPLE.notes || !LEGACY) for (const [i, m] of D.convo.entries()) {
+    if (m.who === "principal") items.push({ kind: "reply", id: "r-" + i, t: m.t, text: m.text })
+  }
   /* Actions courantes du principal, regroupées entre deux événements. */
   const marks = items.map((i) => i.t).sort((a, b) => a - b)
   const plain = byId.main.cells.filter((c) => !/^délègue|^attend ses/.test(c.label))
@@ -288,7 +246,14 @@ export const FEED: FeedItem[] = (() => {
 })()
 
 /* repères du lecteur */
+export const SAMPLE_MARKS = [
+  ...(EXAMPLE.spaces && SPACES.length ? [HALL_START] : []),
+  ...CHECKPOINTS.filter((c) => c.sample).map((c) => c.t),
+  ...FORKS.flatMap((f) => f.sample ? [f.start, f.end] : []),
+]
+export const FIRST_FORK = FORKS.reduce<Fork | undefined>((first, f) => !first || f.start < first.start ? f : first, undefined)
 export const MARKS = [
+  ...CHECKPOINTS.filter((c) => !c.sample).map((c) => ({ t: c.t, k: "checkpoint" as const })),
   ...AGENTS.filter((a) => a.parent).map((a) => ({ t: a.start, k: "start" as const })),
   ...AGENTS.filter((a) => a.parent && a.end != null && a.status === "done").map((a) => ({ t: a.end as number, k: "done" as const })),
   ...byId.main.cells.filter((c) => c.err && c.e < CANCEL).map((c) => ({ t: c.e, k: "alert" as const })),
@@ -297,10 +262,23 @@ export const MARKS = [
 export const JUMPS = [...new Set(MARKS.map((m) => m.t))].sort((a, b) => a - b)
 
 /* ---------- test des cinq questions ---------- */
-export const QUIZ = [
+const LEGACY_QUIZ = [
   { q: "Qui a lancé quel agent, et dans quel ordre ?", t: 420000, a: "Le principal seul : search, puis dev, puis review-spec et review-robustness ensemble, puis dev-fix." },
   { q: "À 5 min 00, qui attend qui ?", t: 300000, a: "Le principal attend review-spec et review-robustness ; search et dev ont remis." },
-  { q: "Quel agent a échoué ou a été interrompu, et pourquoi ?", t: END, a: "dev-fix, coupé par Ctrl+C après 10 min 25 de travail (27 actions), alors que le principal l'attendait." },
+  { q: "Quel agent a échoué ou a été interrompu, et pourquoi ?", t: legacy.end, a: "dev-fix, coupé par Ctrl+C après 10 min 25 de travail (27 actions), alors que le principal l'attendait." },
   { q: "Qui a modifié quels fichiers ?", t: 420000, a: "dev déclare stats.py et test_stats.py ; les relecteurs se déclarent en lecture seule (l'un a comparé les sha256). Pour dev-fix, on ne sait pas : rien n'est mesuré." },
-  { q: "Où en est le contexte du principal ?", t: 600000, a: "≈ " + tok(ctxAt(byId.main, 600000)) + " jetons (" + pct(ctxAt(byId.main, 600000)) + " de la fenêtre), soit " + (ctxAt(byId.main, 600000) / FLOOR_TOK).toFixed(1).replace(".", ",") + " étage sur la mairie. C'est une estimation tirée du journal ; le vrai chiffre demande l'étape 3 du plan." },
+  { q: "Où en est le contexte du principal ?", t: 600000, a: "≈ " + tok(ctxAt(byId.main, 600000)) + " jetons (" + pct(ctxAt(byId.main, 600000)) + " de la fenêtre), soit " + (ctxAt(byId.main, 600000) / model.FLOOR_TOK).toFixed(1).replace(".", ",") + " étage sur la mairie. C'est une estimation tirée du journal ; le vrai chiffre demande l'étape 3 du plan." },
 ]
+
+const TEAM_CONTEXT_T = team.end
+const QUIZZES = {
+  d98a684f: LEGACY_QUIZ,
+  e9a22442: [
+    { q: "Qui a lancé quel agent, et dans quel ordre ?", t: 305000, a: "Le principal a d’abord travaillé seul. Il a lancé reader et sender ensemble, puis a ouvert la branche verif depuis le repère « apres-equipe »." },
+    { q: "À 3 min 10, qui attend qui ?", t: 190000, a: "Le principal attend reader, qui poursuit son travail. Sender a déjà remis." },
+    { q: "Quel agent a échoué ou a été interrompu, et pourquoi ?", t: team.end, a: "Aucun. Reader, sender et verif ont tous remis leur travail." },
+    { q: "Qui a modifié quels fichiers ?", t: team.end, a: "Le journal n’attribue aucun fichier. La mission confie l’écriture d’audit-result.json au seul reader." },
+    { q: "Où en est le contexte du principal ?", t: TEAM_CONTEXT_T, a: `${ctxAt(byId.main, TEAM_CONTEXT_T).toLocaleString("fr-FR")} jetons, soit ${pct(ctxAt(byId.main, TEAM_CONTEXT_T))} de la fenêtre de ${WINDOW.toLocaleString("fr-FR")} jetons et ${floorsAt(byId.main, TEAM_CONTEXT_T).toFixed(1).replace(".", ",")} étages sur la mairie.` },
+  ],
+}
+export const QUIZ = LEGACY ? QUIZZES.d98a684f : QUIZZES.e9a22442

@@ -56,7 +56,7 @@ const winL = (g: G, x: number, y: number, w: number, d: number, z0: number, h: n
 const winR = (g: G, x: number, y: number, w: number, d: number, z0: number, h: number, a1: number, a2: number, b1: number, b2: number, fill: string) =>
   poly(g, [[x + w, y + a1 * d, z0 + b1 * h], [x + w, y + a2 * d, z0 + b1 * h], [x + w, y + a2 * d, z0 + b2 * h], [x + w, y + a1 * d, z0 + b2 * h]], fill, "none")
 
-export type Look = { lit: boolean; grow: number; dim: boolean; floors?: number; cache?: number }
+export type Look = { lit: boolean; grow: number; dim: boolean; floors?: number; cache?: number; sampleCache?: boolean }
 
 /* Un étage = FLOOR_TOK jetons de contexte estimé. Les étages se posent entre le rez-de-chaussée et le toit. */
 export const FH = 0.42
@@ -77,7 +77,7 @@ function storeys(g: G, x: number, y: number, w: number, d: number, z0: number, e
 /* Niveau de cache (exemple) : le bâtiment se remplit depuis le sol comme une cuve, jusqu'à la part du contexte relue depuis le
    cache au dernier appel. 97 % : presque toute la façade est violette, seule une frange en haut est neuve. La hauteur garde
    son sens (taille du contexte) ; le remplissage dit la part relue. Le chiffre est posé sur l'arête avant, à la ligne de niveau. */
-export function cacheLevel(g: G, x: number, y: number, w: number, d: number, H: number, share = 0): ReactNode[] {
+export function cacheLevel(g: G, x: number, y: number, w: number, d: number, H: number, share = 0, sample = true): ReactNode[] {
   if (!(share > 0.005) || H <= 0.05) return []
   const k = Math.min(1, share), z = H * k
   const faces: [number, number, number][][] = [
@@ -85,11 +85,12 @@ export function cacheLevel(g: G, x: number, y: number, w: number, d: number, H: 
     [[x + w, y, 0], [x + w, y + d, 0], [x + w, y + d, z], [x + w, y, z]],
   ]
   const out: ReactNode[] = []
-  for (const f of faces) out.push(poly(g, f, "var(--sample)", "none", { fillOpacity: 0.3 }), poly(g, f, "url(#hatchO)", "none"))
-  out.push(<polyline points={pts(g, [[x, y + d, z], [x + w, y + d, z], [x + w, y, z]])} fill="none" stroke="var(--sample)" strokeWidth={Math.max(2, g.u * 0.1)} strokeLinejoin="round" />)
+  const tone = sample ? "var(--sample)" : "var(--think)"
+  for (const f of faces) out.push(poly(g, f, tone, "none", { fillOpacity: 0.3 }), poly(g, f, sample ? "url(#hatchO)" : "url(#hatchCache)", "none"))
+  out.push(<polyline points={pts(g, [[x, y + d, z], [x + w, y + d, z], [x + w, y, z]])} fill="none" stroke={tone} strokeWidth={Math.max(2, g.u * 0.1)} strokeLinejoin="round" />)
   const [cx, cy] = P(g, x + w, y + d, z), fs = Math.max(10, Math.min(13, g.u * 0.45)), label = `${Math.round(k * 100)} %`
   const tw = label.length * fs * 0.62 + 8, th = fs + 5
-  out.push(<g pointerEvents="none"><rect x={cx - tw / 2} y={cy - th / 2} width={tw} height={th} rx={th / 2} fill="var(--sample)" /><text x={cx} y={cy + fs * 0.36} textAnchor="middle" fontSize={fs} fontWeight={700} fill="var(--primary-foreground, #fff)" style={{ fontVariantNumeric: "tabular-nums" }}>{label}</text></g>)
+  out.push(<g pointerEvents="none"><rect x={cx - tw / 2} y={cy - th / 2} width={tw} height={th} rx={th / 2} fill={tone} /><text x={cx} y={cy + fs * 0.36} textAnchor="middle" fontSize={fs} fontWeight={700} fill="var(--primary-foreground, #fff)" style={{ fontVariantNumeric: "tabular-nums" }}>{label}</text></g>)
   return out
 }
 
@@ -107,7 +108,7 @@ export function building(g: G, L: Lot, look: Look): ReactNode[] {
     out.push(winR(g, x, y, w, d, 0, h0, 0.84, 0.95, 0.35, 0.78, on))
     out.push(winR(g, x, y, w, d, 0, h0, 0.47, 0.56, 0, 0.55, "var(--roof-r)"))
     for (const a of [0.14, 0.42, 0.7]) out.push(winL(g, x, y, w, d, 0, h0, a, a + 0.14, 0.38, 0.78, on))
-    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache))
+    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache, look.sampleCache))
     const h = h0 + ex
     out.push(...gableY(g, x, y, w, d, h, 0.95 * s))
     const tx = x + w / 2 - 0.55, ty = y + d / 2 - 0.55
@@ -120,7 +121,7 @@ export function building(g: G, L: Lot, look: Look): ReactNode[] {
     out.push(...box(g, x, y, w, d, 0, h0))
     for (const a of [0.1, 0.42, 0.74]) out.push(winL(g, x, y, w, d, 0, h0, a, a + 0.16, 0.25, 0.82, on))
     for (const a of [0.15, 0.6]) out.push(winR(g, x, y, w, d, 0, h0, a, a + 0.24, 0.3, 0.75, on))
-    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache))
+    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache, look.sampleCache))
     const h = h0 + ex
     out.push(poly(g, [[x, y + d, h], [x + w, y + d, h], [x + w, y + d, h - 0.14 * s], [x, y + d, h - 0.14 * s]], "var(--wall-r)", "none"))
     const [cxp, cyp] = P(g, x + w / 2, y + d / 2, h)
@@ -135,7 +136,7 @@ export function building(g: G, L: Lot, look: Look): ReactNode[] {
     for (const b of [0.16, 0.33, 0.5]) out.push(poly(g, [[x + 0.12 * w, y + d, b * h0], [x + 0.52 * w, y + d, b * h0]], "none", "var(--roof-t)"))
     out.push(winL(g, x, y, w, d, 0, h0, 0.64, 0.88, 0.32, 0.72, on))
     out.push(winR(g, x, y, w, d, 0, h0, 0.2, 0.8, 0.4, 0.7, on))
-    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache))
+    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache, look.sampleCache))
     const h = h0 + ex
     /* toit en sheds : deux pans vitrés tournés vers la rue */
     for (const i of [0, 1]) {
@@ -152,7 +153,7 @@ export function building(g: G, L: Lot, look: Look): ReactNode[] {
     out.push(winL(g, bx, by, bw, bw, 0, h0, 0.38, 0.62, 0, 0.26, "var(--roof-r)"))
     out.push(winL(g, bx, by, bw, bw, 0, h0, 0.38, 0.62, 0.5, 0.68, on))
     out.push(winR(g, bx, by, bw, bw, 0, h0, 0.38, 0.62, 0.5, 0.68, on))
-    out.push(...storeys(g, bx, by, bw, bw, h0, ex, on), ...cacheLevel(g, bx, by, bw, bw, h0 + ex, look.cache))
+    out.push(...storeys(g, bx, by, bw, bw, h0, ex, on), ...cacheLevel(g, bx, by, bw, bw, h0 + ex, look.cache, look.sampleCache))
     const h = h0 + ex
     out.push(...box(g, bx - 0.18, by - 0.18, bw + 0.36, bw + 0.36, h, 0.14 * s, { t: "var(--wall-t)", l: "var(--wall-r)", r: "var(--roof-r)" }))
     const ch = 0.62 * s
@@ -166,7 +167,7 @@ export function building(g: G, L: Lot, look: Look): ReactNode[] {
     out.push(winL(g, x, y, w, d, 0, h0, 0.42, 0.58, 0, 0.55, "var(--roof-r)"))
     for (const a of [0.14, 0.7]) out.push(winL(g, x, y, w, d, 0, h0, a, a + 0.16, 0.4, 0.75, on))
     out.push(winR(g, x, y, w, d, 0, h0, 0.38, 0.62, 0.4, 0.75, on))
-    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache))
+    out.push(...storeys(g, x, y, w, d, h0, ex, on), ...cacheLevel(g, x, y, w, d, h0 + ex, look.cache, look.sampleCache))
     out.push(...gableX(g, x, y, w, d, h0 + ex, 0.8 * s))
   }
   return out
@@ -311,15 +312,16 @@ export function Envelope({ x, y, s, back }: { x: number; y: number; s: number; b
   )
 }
 
-/* ---------- couche d'exemple ---------- */
+/* ---------- annexes et halle ---------- */
 const SW = { t: "var(--sample-soft)", l: "var(--sample-soft)", r: "var(--sample-wall)" }
 const sdash = { strokeDasharray: "4 3" }
-function sbox(g: G, x: number, y: number, w: number, d: number, z0: number, h: number, fill?: string): ReactNode[] {
-  const z1 = z0 + h, st = "var(--sample)"
+function sbox(g: G, x: number, y: number, w: number, d: number, z0: number, h: number, sample: boolean, fill?: string): ReactNode[] {
+  const z1 = z0 + h, st = sample ? "var(--sample)" : "var(--wall-line)"
+  const tone = sample ? SW : WALL, dash = sample ? sdash : {}
   return [
-    poly(g, [[x + w, y, z0], [x + w, y + d, z0], [x + w, y + d, z1], [x + w, y, z1]], fill ?? SW.r, st, sdash),
-    poly(g, [[x, y + d, z0], [x + w, y + d, z0], [x + w, y + d, z1], [x, y + d, z1]], fill ?? SW.l, st, sdash),
-    poly(g, [[x, y, z1], [x + w, y, z1], [x + w, y + d, z1], [x, y + d, z1]], SW.t, st, sdash),
+    poly(g, [[x + w, y, z0], [x + w, y + d, z0], [x + w, y + d, z1], [x + w, y, z1]], fill ?? tone.r, st, dash),
+    poly(g, [[x, y + d, z0], [x + w, y + d, z0], [x + w, y + d, z1], [x, y + d, z1]], fill ?? tone.l, st, dash),
+    poly(g, [[x, y, z1], [x + w, y, z1], [x + w, y + d, z1], [x, y + d, z1]], tone.t, st, dash),
   ]
 }
 
@@ -330,17 +332,17 @@ const BRIDGE_H = 0.36
 
 /* Annexe d'une branche : rez-de-chaussée à la hauteur de celui du parent, puis les étages hérités (la conversation copiée au
    départ : hachurés), puis ses propres étages, puis le toit. Le niveau de cache remplit l'annexe comme les autres bâtiments. */
-export function annex(g: G, L: { x: number; y: number; w: number; d: number }, k: number, inherited: number, own: number, lit: boolean, base: number, cacheShare = 0): ReactNode[] {
+export function annex(g: G, L: { x: number; y: number; w: number; d: number }, k: number, inherited: number, own: number, lit: boolean, base: number, sample: boolean, cacheShare = 0, cacheSample = sample): ReactNode[] {
   const { x, y, w, d } = L
   const s = Math.max(0.02, k)
   const h0 = base * s, hi = inherited * FH * s, ho = own * FH
   const on = lit ? "var(--win-on)" : "var(--win-off)"
-  const out: ReactNode[] = [...sbox(g, x, y, w, d, 0, h0)]
-  out.push(winL(g, x, y, w, d, 0, h0, 0.4, 0.6, 0, 0.45, "var(--sample)"))
+  const out: ReactNode[] = [...sbox(g, x, y, w, d, 0, h0, sample)]
+  out.push(winL(g, x, y, w, d, 0, h0, 0.4, 0.6, 0, 0.45, sample ? "var(--sample)" : on))
   out.push(winR(g, x, y, w, d, 0, h0, 0.3, 0.7, 0.4, 0.75, on))
-  if (hi > 0.01) out.push(...sbox(g, x, y, w, d, h0, hi, "url(#hatch)"))
+  if (hi > 0.01) out.push(...sbox(g, x, y, w, d, h0, hi, sample, sample ? "url(#hatch)" : "var(--think-soft)"))
   if (ho > 0.01) {
-    out.push(...sbox(g, x, y, w, d, h0 + hi, ho))
+    out.push(...sbox(g, x, y, w, d, h0 + hi, ho, sample))
     const n = Math.ceil(ho / FH - 0.001)
     for (let i = 0; i < n; i++) {
       const zb = h0 + hi + i * FH, hh = Math.min(FH, ho - i * FH)
@@ -349,8 +351,9 @@ export function annex(g: G, L: { x: number; y: number; w: number; d: number }, k
       out.push(winR(g, x, y, w, d, zb, hh, 0.4, 0.6, 0.28, 0.74, on))
     }
   }
-  out.push(...cacheLevel(g, x, y, w, d, h0 + hi + ho, cacheShare))
+  out.push(...cacheLevel(g, x, y, w, d, h0 + hi + ho, cacheShare, cacheSample))
   const z = h0 + hi + ho, o = 0.12, yc = y + d / 2, rh = 0.6 * s
+  if (!sample) return [...out, ...gableX(g, x, y, w, d, z, rh, o)]
   out.push(poly(g, [[x - o, y - o, z], [x + w + o, y - o, z], [x + w + o, yc, z + rh], [x - o, yc, z + rh]], "var(--sample-soft)", "var(--sample)", sdash))
   out.push(poly(g, [[x + w, y, z], [x + w, y + d, z], [x + w, yc, z + rh]], "var(--sample-wall)", "var(--sample)", sdash))
   out.push(poly(g, [[x - o, y + d + o, z], [x + w + o, y + d + o, z], [x + w + o, yc, z + rh], [x - o, yc, z + rh]], "var(--sample-roof)", "var(--sample)", sdash))
@@ -360,43 +363,43 @@ export const annexTop = (inherited: number, own: number, k: number, base: number
 
 /* Pont d'une branche : passerelle couverte, hachurée comme les étages hérités, du parent (A) vers l'annexe (B).
    Son dessus est à la hauteur du repère : tout ce qui est dessous a été copié au départ. k la fait sortir du parent. */
-export function bridge(g: G, A: [number, number], B: [number, number], zTop: number, k: number): ReactNode[] {
+export function bridge(g: G, A: [number, number], B: [number, number], zTop: number, k: number, sample: boolean): ReactNode[] {
   const E: [number, number] = [A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k]
   const hw = 0.2, n = [hw, hw], z0 = zTop - BRIDGE_H, z1 = zTop
   const a1: V3 = [A[0] + n[0], A[1] + n[1], z1], e1: V3 = [E[0] + n[0], E[1] + n[1], z1], a2: V3 = [A[0] - n[0], A[1] - n[1], z1], e2: V3 = [E[0] - n[0], E[1] - n[1], z1]
-  const st = "var(--sample)"
+  const st = sample ? "var(--sample)" : "var(--roof-r)", dash = sample ? sdash : {}
   return [
-    poly(g, [[a1[0], a1[1], z0], [e1[0], e1[1], z0], e1, a1], "url(#hatch)", st, sdash),
-    poly(g, [a2, e2, e1, a1], "var(--sample-roof)", st, sdash),
+    poly(g, [[a1[0], a1[1], z0], [e1[0], e1[1], z0], e1, a1], sample ? "url(#hatch)" : "var(--wall-l)", st, dash),
+    poly(g, [a2, e2, e1, a1], sample ? "var(--sample-roof)" : "var(--roof-t)", st, dash),
     <polyline points={pts(g, [[a1[0], a1[1], z0], [e1[0], e1[1], z0]])} fill="none" stroke={st} strokeWidth={1.6} />,
   ]
 }
 export const BRIDGE_MID = BRIDGE_H / 2
 
 /* Repère (checkpoint) : un trait pointillé autour du parent, à la hauteur de son contexte au moment du repère. */
-export function mark(g: G, L: { x: number; y: number; w: number; d: number }, z: number): ReactNode[] {
+export function mark(g: G, L: { x: number; y: number; w: number; d: number }, z: number, sample: boolean): ReactNode[] {
   const { x, y, w, d } = L
-  return [<polyline points={pts(g, [[x, y + d, z], [x + w, y + d, z], [x + w, y, z]])} fill="none" stroke="var(--sample)" strokeWidth={2} strokeDasharray="5 3" strokeLinecap="round" />]
+  return [<polyline points={pts(g, [[x, y + d, z], [x + w, y + d, z], [x + w, y, z]])} fill="none" stroke={sample ? "var(--sample)" : "var(--think)"} strokeWidth={2} strokeDasharray={sample ? "5 3" : undefined} strokeLinecap="round" />]
 }
 
 /* Étal de la halle : comptoir sous auvent rayé ; à côté, la pile de cagettes monte avec la taille de l'espace,
    jusqu'au cadre pointillé qui marque la limite (1 Mio). */
 export const STACK_H = 1.5
-export function stall(g: G, S: { x: number; y: number; w: number; d: number; crate: { x: number; y: number; w: number; d: number } }, ratio: number, tone: string, k: number): ReactNode[] {
+export function stall(g: G, S: { x: number; y: number; w: number; d: number; crate: { x: number; y: number; w: number; d: number } }, ratio: number, tone: string, k: number, sample: boolean): ReactNode[] {
   const { x, y, w, d } = S
   const s = Math.max(0.02, k)
-  const out: ReactNode[] = [...sbox(g, x, y, w, d, 0, 0.42 * s)]
+  const out: ReactNode[] = [...sbox(g, x, y, w, d, 0, 0.42 * s, sample)]
   /* montants et auvent */
-  for (const px of [x + 0.04, x + w - 0.1]) out.push(...sbox(g, px, y, 0.06, 0.06, 0, 1.15 * s))
+  for (const px of [x + 0.04, x + w - 0.1]) out.push(...sbox(g, px, y, 0.06, 0.06, 0, 1.15 * s, sample))
   const za = 1.15 * s, zb = 0.82 * s
-  const stripes = 5
+  const stripes = 5, edge = sample ? "var(--sample)" : "var(--done)"
   for (let i = 0; i < stripes; i++) {
     const a0 = x - 0.05 + ((w + 0.1) * i) / stripes, a1 = x - 0.05 + ((w + 0.1) * (i + 1)) / stripes
-    out.push(poly(g, [[a0, y - 0.05, za], [a1, y - 0.05, za], [a1, y + d + 0.15, zb], [a0, y + d + 0.15, zb]], i % 2 ? "var(--card)" : "var(--sample)", "var(--sample)", { strokeWidth: 0.6 }))
+    out.push(poly(g, [[a0, y - 0.05, za], [a1, y - 0.05, za], [a1, y + d + 0.15, zb], [a0, y + d + 0.15, zb]], i % 2 ? "var(--card)" : edge, edge, { strokeWidth: 0.6 }))
   }
   /* cadre de la limite, puis la pile */
   const c = S.crate, hl = STACK_H * s, hc = Math.min(1, ratio) * STACK_H * s
-  const frame = (pts: V3[]) => <polyline points={pts.map(([px, py, pz]) => P(g, px, py, pz).map((n) => n.toFixed(1)).join(",")).join(" ")} fill="none" stroke="var(--sample)" strokeWidth={1} strokeDasharray="3 3" />
+  const frame = (pts: V3[]) => <polyline points={pts.map(([px, py, pz]) => P(g, px, py, pz).map((n) => n.toFixed(1)).join(",")).join(" ")} fill="none" stroke={edge} strokeWidth={1} strokeDasharray="3 3" />
   out.push(frame([[c.x, c.y + c.d, hl], [c.x + c.w, c.y + c.d, hl], [c.x + c.w, c.y, hl], [c.x, c.y, hl], [c.x, c.y + c.d, hl]]))
   out.push(frame([[c.x, c.y + c.d, 0], [c.x, c.y + c.d, hl]]), frame([[c.x + c.w, c.y + c.d, 0], [c.x + c.w, c.y + c.d, hl]]), frame([[c.x + c.w, c.y, 0], [c.x + c.w, c.y, hl]]))
   if (hc > 0.01) {
@@ -408,12 +411,13 @@ export function stall(g: G, S: { x: number; y: number; w: number; d: number; cra
 }
 
 /* Cagette en route vers un étal */
-export function Crate({ x, y, s }: { x: number; y: number; s: number }) {
+export function Crate({ x, y, s, sample }: { x: number; y: number; s: number; sample: boolean }) {
+  const edge = sample ? "var(--sample)" : "var(--done)"
   return (
     <g>
       <ellipse cx={x} cy={y + s * 0.55} rx={s * 0.3} ry={s * 0.09} fill="var(--shadow)" />
-      <rect x={x - s * 0.3} y={y - s * 0.22} width={s * 0.6} height={s * 0.44} rx={s * 0.05} fill="var(--crate-l)" stroke="var(--sample)" strokeWidth={1.2} />
-      <path d={`M${x - s * 0.3},${y} h${s * 0.6}`} stroke="var(--sample)" strokeWidth={1} />
+      <rect x={x - s * 0.3} y={y - s * 0.22} width={s * 0.6} height={s * 0.44} rx={s * 0.05} fill="var(--crate-l)" stroke={edge} strokeWidth={1.2} />
+      <path d={`M${x - s * 0.3},${y} h${s * 0.6}`} stroke={edge} strokeWidth={1} />
     </g>
   )
 }

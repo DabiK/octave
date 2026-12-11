@@ -1,4 +1,4 @@
-import { AGENTS, SAMPLE, HALL_START, type Role } from "../data"
+import { AGENTS, EXAMPLE, FORKS, SPACES, roadAgents, HALL_START, type Role, type Fork } from "../data"
 
 /* Plan de la ville, en unités de sol. La ville est le graphe des lancements :
    - une route relie un agent à chaque sous-agent qu'il lance, et rien d'autre n'est une route ;
@@ -199,7 +199,7 @@ function routeOnGrid(parent: string, R: Rect, m: number, w: number) {
   return null
 }
 
-/* ---- couche d'exemple ---- */
+/* ---- annexes et halle ---- */
 /* Branches : accolées à leur parent, reliées par un pont horizontal à l'écran. Dans le plan il part en diagonale,
    (-1, +1) vers la gauche de l'écran ou (+1, -1) vers la droite : parent et branche sont côte à côte sans se cacher. */
 export type Annex = { id: string; parent: string; x: number; y: number; w: number; d: number; start: number; dir: -1 | 1; A: Pt; B: Pt; door: Pt; bed: Bed; yard: Pt; plot: Plot }
@@ -217,7 +217,7 @@ function candidate(P: Lot, dir: -1 | 1, t: number, L: number, s: number) {
   const x = B[0] - b, y = B[1] - s
   return { A, B, x, y, bed: { x: x + b + 0.3, y: y + s + 0.15, w: 0.8, d: 0.85 }, yard: [x + b + 1.45, y + s + 0.6] as Pt, gap: x - (y + s) - (P.x + P.w - P.y) }
 }
-function placeFork(f: { id: string; parent: string; start: number }) {
+function placeFork(f: Fork) {
   const P = LOTS[f.parent]
   if (!P) return
   const s = Math.min(1.6, P.w * 0.6)
@@ -250,7 +250,7 @@ function placeFork(f: { id: string; parent: string; start: number }) {
   const c = best
   const minX = Math.min(c.x, c.bed.x, c.yard[0] - 0.4) - 0.3, minY = Math.min(c.y, c.bed.y, c.yard[1] - 0.4) - 0.3
   const maxX = Math.max(c.x + s, c.bed.x + c.bed.w, c.yard[0] + 0.4) + 0.3, maxY = Math.max(c.y + s, c.bed.y + c.bed.d, c.yard[1] + 0.4) + 0.3
-  const plot: Plot = { id: "plot-" + f.id, x: minX, y: minY, w: maxX - minX, d: maxY - minY, start: f.start, label: null, sample: true, side: 1 }
+  const plot: Plot = { id: "plot-" + f.id, x: minX, y: minY, w: maxX - minX, d: maxY - minY, start: f.start, label: null, sample: f.sample, side: 1 }
   FOOTS.push({ id: f.id, lot: rect(plot.x, plot.y, plot.w, plot.d, 0.05), rest: [] })
   for (let i = 0; i <= 10; i++) bridgeDots.push([c.A[0] + ((c.B[0] - c.A[0]) * i) / 10, c.A[1] + ((c.B[1] - c.A[1]) * i) / 10])
   const door: Pt = [c.B[0] - 0.3 * c.dir, c.B[1] + 0.3 * c.dir]
@@ -279,17 +279,17 @@ function placeHall() {
 /* ---- une seule passe, dans l'ordre de lancement ---- */
 type Item = { start: number; order: number; run: () => void }
 const items: Item[] = [
-  ...AGENTS.filter((a) => a.parent).map((a) => ({ start: a.start, order: 0, run: () => placeChild(a.id, a.parent as string, a.role, a.start, a.depth) })),
-  ...SAMPLE.forks.map((f) => ({ start: f.start, order: 1, run: () => placeFork(f) })),
-  { start: -1, order: 2, run: placeHall },
+  ...roadAgents(AGENTS).map((a) => ({ start: a.start, order: 0, run: () => placeChild(a.id, a.parent as string, a.role, a.start, a.depth) })),
+  ...FORKS.map((f) => ({ start: f.start, order: 1, run: () => placeFork(f) })),
+  ...(SPACES.length ? [{ start: -1, order: 2, run: placeHall }] : []),
 ]
 for (const it of items.sort((a, b) => a.start - b.start || a.order - b.order)) it.run()
 
-export const STALLS = SAMPLE.spaces.map((sp, i) => {
+export const STALLS = SPACES.map((sp, i) => {
   const x = HALL.x + 0.3, y = HALL.y + 0.3 + i * 1.45
   return { name: sp.name, x, y, w: 1.3, d: 0.65, crate: { x: x + 1.45, y: y + 0.1, w: 0.5, d: 0.5 } }
 })
-export const HALL_PLOT: Plot = { id: "hall-plot", x: HALL.x, y: HALL.y, w: HALL.w, d: HALL.d, start: 0, label: null, sample: true, side: 1 }
+export const HALL_PLOT: Plot = { id: "hall-plot", x: HALL.x, y: HALL.y, w: HALL.w, d: HALL.d, start: 0, label: null, sample: EXAMPLE.spaces, side: 1 }
 
 /* Dépôts et droits : de l'habitant (ou de la porte de la branche) jusqu'au devant de l'étal, en arc, hors des routes. */
 export const doorOf = (id: string): Pt | null => (ANNEXES[id] ? ANNEXES[id].door : LOTS[id] ? LOTS[id].yard : null)
@@ -303,7 +303,7 @@ export const BOXES: Box[] = [
   ...PLOTS.map((p) => ({ x0: p.x, y0: p.y, x1: p.x + p.w, y1: p.y + p.d, start: p.start })),
   ...Object.values(ROADS).flatMap((r) => r.pts.map((p) => ({ x0: p[0], y0: p[1], x1: p[0], y1: p[1], start: r.start }))),
   ...forkPlots.map((p) => ({ x0: p.x, y0: p.y, x1: p.x + p.w, y1: p.y + p.d, start: p.start })),
-  { x0: HALL.x, y0: HALL.y, x1: HALL.x + HALL.w, y1: HALL.y + HALL.d, start: HALL_START },
+  ...(SPACES.length ? [{ x0: HALL.x, y0: HALL.y, x1: HALL.x + HALL.w, y1: HALL.y + HALL.d, start: HALL_START }] : []),
 ]
 export const BOARD_M = 1.3
 export const BOARD = {

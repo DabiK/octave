@@ -218,6 +218,7 @@ export class SessionLog {
       switch (event.type) {
         case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
         case "agent_configured": this.record("agent_configured", { model: event.model,
+          ...(typeof event.contextWindow === "number" && Number.isFinite(event.contextWindow) ? { contextWindow: event.contextWindow } : {}),
           requestedThinkingLevel: event.requestedThinkingLevel, effectiveThinkingLevel: event.effectiveThinkingLevel,
           supportedThinkingLevels: event.supportedThinkingLevels, thinkingLimitation: event.thinkingLimitation }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,

@@ -15,5 +15,5 @@ Fonctionnalité: Une vraie session d'équipe enregistrée (lot D5)
     Étant donné le journal de la session e9a22442
     Quand l'adaptateur le transforme
     Alors la ville compte quatre agents, dont le fork verif basé sur le repère apres-equipe
-    Et chaque agent a un coût réel et un nombre d'appels
+    Et chaque agent a un coût estimé par Pi et un nombre d'appels
     Et le repère et les six dépôts partagés y figurent

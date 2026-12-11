@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { ArrowDown, ChevronRight, OctagonX, Send, CornerDownRight } from "lucide-react"
-import { CANCEL, FEED, byId, dur, fmt, handin, missionLine, short, stateAt, type FeedItem } from "./data"
+import { CANCEL, FEED, byId, dur, fmt, handin, holderName, missionLine, short, stateAt, type FeedItem } from "./data"
 import { useT } from "./store"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -33,7 +33,7 @@ export function Chat({ sample, onSelect, draft, setDraft, inputRef, className = 
       </header>
       <div ref={list} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4" onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; if (atBottom.current) setBehind(false) }}>
         {items.map((i) => <Item key={i.id} i={i} t={t} onSelect={onSelect} />)}
-        {t < CANCEL && main.k !== "future" && <Live label={main.k === "wait" ? main.label : main.k === "exec" ? "travaille : " + main.label : "réfléchit"} kind={main.k} since={t - main.since} />}
+        {t < CANCEL && main.k !== "future" && main.k !== "done" && <Live label={main.k === "wait" ? main.label : main.k === "exec" ? "travaille : " + main.label : "réfléchit"} kind={main.k} since={t - main.since} />}
       </div>
       {behind && (
         <div className="relative h-0">
@@ -155,6 +155,20 @@ function Item({ i, t, onSelect }: { i: FeedItem; t: number; onSelect: (id: strin
         <div className="flex items-center gap-2 text-[15px] font-semibold"><OctagonX className="size-4 text-[var(--alert)]" />Session interrompue par Ctrl+C<span className="ml-auto font-normal"><When t={i.t} /></span></div>
         {i.pending.map((a) => <p key={a.id} className="mt-1 text-[14px] leading-6">{a.name} travaillait depuis {dur(CANCEL - a.start)} et n'avait rien remis.</p>)}
         <p className="text-[14px] leading-6 text-muted-foreground">Le contexte et l'état Python sont perdus.</p>
+      </div>
+    )
+  if (i.kind === "reply" || i.kind === "message")
+    return (
+      <div className="flex gap-2">
+        {i.kind === "reply" && <AgentChip a={byId.main} />}
+        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border bg-card px-3 py-2">
+          <div className="flex items-baseline gap-2 text-[14px]">
+            <b>{i.kind === "reply" ? "principal" : holderName(i.from) + " → principal"}</b>
+            <span className="ml-auto"><When t={i.t} /></span>
+          </div>
+          <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-[15px] leading-6">{i.text}</p>
+          {i.kind === "message" && <p className="text-[13px] text-muted-foreground">{i.delivered !== null && i.delivered <= t ? `Livré à ${fmt(i.delivered)}` : "En attente de livraison"}</p>}
+        </div>
       </div>
     )
   if (i.kind === "sample")

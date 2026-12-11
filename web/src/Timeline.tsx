@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { CANCEL, END, ORDER, SAMPLE, byId, dur, fmt, stateAt } from "./data"
+import { CANCEL, END, ORDER, MESSAGES, byId, dur, fmt, messagesAt, stateAt } from "./data"
 import { useT } from "./store"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { AgentChip } from "./ui-bits"
@@ -90,11 +90,19 @@ export function Timeline({ sel, onSelect, sample, insets }: { sel: string | null
             </g>
           )
         })}
-        {sample && SAMPLE.msgs.filter((m) => m.t <= t).map((m) => (
+        {messagesAt(MESSAGES, t).filter((m) => (sample || !m.sample) && lane[m.from] !== undefined && lane[m.to] !== undefined).map((m) => (
+          m.sample ? (
           <g key={m.t}>
             <path d={`M${x(m.t)},${yMid(lane[m.from])} L${x(m.t)},${yMid(lane[m.to])}`} stroke="var(--sample)" strokeWidth={1.5} strokeDasharray="4 3" />
             <circle cx={x(m.t)} cy={yMid(lane[m.to])} r={3.5} fill="var(--sample)" />
           </g>
+          ) : (
+            <g key={m.seq} stroke="var(--think)" strokeWidth={1.5}>
+              <path d={`M${x(m.t)},${yMid(lane[m.from])} L${x(m.t)},${yMid(lane[m.to])}`} opacity={0.75} />
+              <circle cx={x(m.t)} cy={yMid(lane[m.to])} r={3.5} fill="var(--card)" />
+              {m.delivered !== null && m.delivered <= t && <circle cx={x(m.delivered)} cy={yMid(lane[m.to])} r={3.5} fill="var(--think)" />}
+            </g>
+          )
         ))}
         {t >= CANCEL && <line x1={x(CANCEL)} x2={x(CANCEL)} y1={top - 4} y2={top + n * LH} stroke="var(--alert)" strokeWidth={2} />}
         <line x1={x(t)} x2={x(t)} y1={top - 4} y2={top + n * LH} stroke="var(--foreground)" strokeWidth={1.5} />
