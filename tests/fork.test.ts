@@ -75,7 +75,7 @@ ${finish("secret")}`)]);
     assert.ok(session.agent.state.systemPrompt.includes(FORK_API));
     assert.deepEqual(JSON.parse(await session.runTurn("demande")).artifact.value, [138, 139, 140]);
     const admitted = traces.filter(e => e.type === "child_admitted");
-    assert.deepEqual(admitted.map(e => [e.kind, e.base, e.name]), [["fork", "tip", "a"], ["fork", "tip", "b"], ["fork", "tip", "c"]]);
+    assert.deepEqual(admitted.map(e => [e.kind, e.base, e.name, e.access]), [["fork", "tip", "a", {}], ["fork", "tip", "b", {}], ["fork", "tip", "c", {}]]);
     // Default: branches reuse the parent's provider session.
     assert.deepEqual([...sessions.get("tâche a")!], [session.agent.sessionId]);
     // The branch continues the parent's cell numbering: bootstrap, explore, forks, then its own cell.

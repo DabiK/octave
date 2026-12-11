@@ -311,3 +311,132 @@ test("sortie Python détachée : le tour d'origine reste exact après le message
     assert.ok(!readFileSync(log.path, "utf8").includes('"channel":"stdout","excerpt"'));
   } finally { await session.close(); log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("journal : usage relié à son appel, fork/spawn, droits, repères et commits partagés sans valeurs", async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: { CUSTOM_KEY: "EspaceSecret42" } });
+  const listeners = new Map<string, (event: unknown) => void>();
+  const attach = (id: string) => log.onAgent({ subscribe: (listener: (event: unknown) => void) => { listeners.set(id, listener); return () => listeners.delete(id); } } as unknown as Parameters<SessionLog["onAgent"]>[0], id);
+  const respond = (id: string, usage?: unknown) => listeners.get(id)!({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "réponse" }], stopReason: "stop", ...(usage ? { usage } : {}) } });
+  const usage = (input: number, totalFromProvider?: boolean, reasoning?: number) => ({ input, output: 300, cacheRead: 800, cacheWrite: 40, ...(reasoning === undefined ? {} : { reasoning }),
+    totalTokens: input + 1140, cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 0.5, ...(totalFromProvider === undefined ? {} : { totalFromProvider }) } });
+  try {
+    attach("main"); attach("child:1");
+    log.onTrace({ type: "model_input", agentId: "main", callId: "s:1", purpose: "agent", context: { messages: ["CONTEXTE-PRIVE"] } });
+    respond("main", usage(1200, true, 120));
+    log.onTrace({ type: "model_input", agentId: "main", callId: "s:2", purpose: "compaction" });
+    respond("main", usage(500));
+    respond("main", { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+    respond("main");
+    log.onTrace({ type: "child_admitted", agentId: "child:1", parentAgentId: "main", depth: 2, name: "ajout", model: modelName, objective: "ajouter",
+      access: { notes: "append", rogue: { value: "VALEUR-HORS-DROIT" } } });
+    log.onTrace({ type: "child_admitted", agentId: "child:2", parentAgentId: "main", depth: 1, name: "branche", kind: "fork", base: "base", model: modelName, objective: "explorer", access: { EspaceSecret42: "read" } });
+    log.onTrace({ type: "checkpoint_created", agentId: "main", name: "base", messages: 7, skipped: ["lock"] });
+    log.onTrace({ type: "shared_commit", agentId: "child:1", transaction: "tx-1", sequence: 1, spaces: ["notes"], versions: { notes: 2 }, values: { notes: ["VALEUR-PARTAGEE"] } });
+    log.onTrace({ type: "shared_commit", agentId: "main", transaction: "tx-2", sequence: 2, spaces: ["EspaceSecret42"], versions: { EspaceSecret42: 1 } });
+    log.onTrace({ type: "model_input", agentId: "child:1", callId: "c:1", purpose: "agent" });
+    respond("child:1", usage(10, false));
+    log.onTrace({ type: "agent_settled", agentId: "child:1", durationMs: 5, status: "done", resultStatus: "done" });
+    log.finish("finished");
+    const raw = readFileSync(log.path, "utf8");
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const of = (type: string, agentId?: string) => events.filter(e => e.type === type && (!agentId || e.agentId === agentId)).map(e => e.data);
+    assert.deepEqual(of("model_started", "main"), [{ callId: "s:1", purpose: "agent" }, { callId: "s:2", purpose: "compaction" }]);
+    const answers = of("assistant_message", "main");
+    assert.deepEqual(answers.map(a => a.callId), ["s:1", undefined, undefined, undefined]);
+    assert.deepEqual(answers[0].usage, { input: 1200, output: 300, cacheRead: 800, cacheWrite: 40, reasoning: 120, totalTokens: 2340, cost: { total: 0.5, totalFromProvider: true } });
+    assert.deepEqual(answers[1].usage, { input: 500, output: 300, cacheRead: 800, cacheWrite: 40, totalTokens: 1640, cost: { total: 0.5, totalFromProvider: false } });
+    assert.equal(answers[2].usage.totalTokens, 0);
+    assert.ok(!("usage" in answers[3]));
+    assert.deepEqual(of("assistant_message", "child:1").map(a => [a.callId, a.usage.input]), [["c:1", 10]]);
+    const [spawned, forked] = of("worker_created");
+    assert.deepEqual([spawned.kind, spawned.depth, spawned.access, "base" in spawned], ["spawn", 2, { notes: "append" }, false]);
+    assert.deepEqual([forked.kind, forked.depth, forked.base, forked.access], ["fork", 1, "base", { "[REDACTED]": "read" }]);
+    assert.deepEqual(of("checkpoint_created", "main"), [{ name: "base", messages: 7, skipped: ["lock"] }]);
+    assert.deepEqual(of("shared_commit", "child:1"), [{ transaction: "tx-1", sequence: 1, spaces: ["notes"], versions: { notes: 2 } }]);
+    assert.deepEqual(of("shared_commit", "main"), [{ transaction: "tx-2", sequence: 2, spaces: ["[REDACTED]"], versions: { "[REDACTED]": 1 } }]);
+    assert.doesNotMatch(raw, /VALEUR-PARTAGEE|VALEUR-HORS-DROIT|CONTEXTE-PRIVE|EspaceSecret42/);
+    const inspection = await inspectSession(root, log.identity.sessionId);
+    assert.deepEqual(inspection.workers.main!.usage, { responses: 3, input: 1700, output: 600, cacheRead: 1600, cacheWrite: 80, reasoning: 120, totalTokens: 3980, cost: { total: 1, totalFromProvider: false } });
+    assert.deepEqual([inspection.workers["child:1"]!.kind, inspection.workers["child:1"]!.access, (inspection.workers["child:1"]!.usage as { responses: number }).responses], ["spawn", { notes: "append" }, 1]);
+    assert.deepEqual([inspection.workers["child:2"]!.kind, inspection.workers["child:2"]!.base, inspection.workers["child:2"]!.depth], ["fork", "base", 1]);
+  } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("journal moteur réel : repère, fork et spawn avec droits, commits partagés et usage de chaque appel", { timeout: 30000 }, async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  const usage = { input: 100, output: 20, cacheRead: 300, cacheWrite: 7, reasoning: 5, totalTokens: 427, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.25 } };
+  const finish = (artifact: string) => `await task.finish(dict(status='done', artifact='${artifact}', checks=[], remaining=[]))`;
+  const code: Record<string, string> = {
+    demande: `async with shared('notes') as env:
+    env.notes = [''.join(['valeur', '-', 'cachee'])]
+cp = await task.checkpoint('base')
+branche = await task.wait(await task.fork('branche', at=cp, name='branche', access={'notes': 'read'}))
+assert branche.status == 'done', branche
+ajout = await task.run('ajout', name='ajout', access={'notes': 'append'})
+assert ajout.status == 'done', ajout
+${finish("ok")}`,
+    branche: `async with shared('notes') as env:
+    assert len(env.notes) == 1
+${finish("lu")}`,
+    ajout: `async with shared('notes') as env:
+    env.notes.append('deux')
+${finish("ajouté")}`,
+  };
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const user = context.messages.findLast(m => m.role === "user");
+    const objective = typeof user?.content === "string" ? user.content : (user?.content ?? []).map(block => block.type === "text" ? block.text : "").join("");
+    const message: AssistantMessage = { role: "assistant", content: [{ type: "toolCall", id: `cell-${objective}`, name: "python_repl", arguments: { code: code[objective] ?? "raise AssertionError('objectif inattendu')" } }],
+      stopReason: "toolUse", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), usage: structuredClone(usage) };
+    const stream = createAssistantMessageEventStream();
+    queueMicrotask(() => { stream.push({ type: "done", reason: "toolUse", message }); stream.end(); });
+    return stream;
+  } }, modelName, undefined, { onTrace: log.onTrace, onAgent: log.onAgent });
+  try {
+    assert.equal(JSON.parse(await session.runTurn("demande")).artifact, "ok");
+    await session.close();
+    log.finish("finished");
+    const raw = readFileSync(log.path, "utf8");
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const created = events.filter(e => e.type === "worker_created");
+    assert.deepEqual(created.map(e => [e.agentId, e.data.name, e.data.kind, e.data.base, e.data.depth, e.data.access]),
+      [["child:1", "branche", "fork", "base", 1, { notes: "read" }], ["child:2", "ajout", "spawn", undefined, 1, { notes: "append" }]]);
+    const [checkpoint] = events.filter(e => e.type === "checkpoint_created");
+    assert.equal(checkpoint.agentId, "main");
+    assert.equal(checkpoint.data.name, "base");
+    assert.ok(Number.isSafeInteger(checkpoint.data.messages) && checkpoint.data.messages > 0);
+    assert.ok(checkpoint.data.skipped.every((name: unknown) => typeof name === "string"));
+    assert.deepEqual(events.filter(e => e.type === "shared_commit").map(e => [e.agentId, e.data.sequence, e.data.spaces, e.data.versions]),
+      [["main", 1, ["notes"], { notes: 1 }], ["child:2", 2, ["notes"], { notes: 2 }]]);
+    assert.ok(events.filter(e => e.type === "shared_commit").every(e => typeof e.data.transaction === "string"));
+    const answers = events.filter(e => e.type === "assistant_message");
+    assert.deepEqual(answers.map(e => e.agentId).sort(), ["child:1", "child:2", "main"]);
+    for (const answer of answers) {
+      assert.deepEqual(answer.data.usage, { input: 100, output: 20, cacheRead: 300, cacheWrite: 7, reasoning: 5, totalTokens: 427, cost: { total: 0.25, totalFromProvider: false } });
+      assert.ok(events.some(e => e.type === "model_started" && e.agentId === answer.agentId && e.data.callId === answer.data.callId && e.data.purpose === "agent" && e.seq < answer.seq), JSON.stringify(answer));
+    }
+    assert.doesNotMatch(raw, /valeur-cachee/);
+    const inspection = await inspectSession(root, log.identity.sessionId);
+    assert.deepEqual([inspection.workers["child:1"]!.kind, inspection.workers["child:1"]!.base, inspection.workers["child:1"]!.access], ["fork", "base", { notes: "read" }]);
+    assert.equal((inspection.workers.main!.usage as { input: number }).input, 100);
+  } finally { await session.close(); log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("journal : un échec levé avant l'appel (budget) ne reprend pas le callId de l'appel précédent", { timeout: 10000 }, async () => {
+  const root = directory();
+  const log = new SessionLog({ root, mode: "one-shot", model: modelName });
+  const session = await AgentSession.start({ ...catalog, stream: model => cell(model, "print('un seul appel')", "seul") }, modelName, undefined,
+    { onTrace: log.onTrace, onAgent: log.onAgent, maxModelCalls: 1 });
+  try {
+    await assert.rejects(session.runTurn("budget d'un appel"));
+    await session.close();
+    log.finish("error");
+    const events = readFileSync(log.path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const started = events.filter(e => e.type === "model_started");
+    const answers = events.filter(e => e.type === "assistant_message").map(e => e.data);
+    assert.equal(started.length, 1);
+    assert.deepEqual(answers.map(a => [a.callId, a.stopReason]), [[started[0].data.callId, "toolUse"], [undefined, "error"]]);
+    assert.equal(answers[1].usage.totalTokens, 0);
+  } finally { await session.close(); log.finish("error"); rmSync(root, { recursive: true, force: true }); }
+});

@@ -417,7 +417,7 @@ export class AgentSession {
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
-      model: `${model.provider}/${model.id}`, objective: data.prompt });
+      model: `${model.provider}/${model.id}`, objective: data.prompt, access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     child.done = this.runChild(child, data.prompt);
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${model.provider}/${model.id}` };
@@ -460,7 +460,7 @@ export class AgentSession {
     ++this.admissions;
     this.children.set(child.id, child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
-      base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective });
+      base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective, access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, { base, owned });
     return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", skipped: base.snapshot.skipped };
