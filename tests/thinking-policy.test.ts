@@ -29,6 +29,44 @@ test("MAX demandé utilise le catalogue Pi réel : max Go, high o3, off sans rea
   }
 });
 
+test("modèle/effort au repos : même contexte/Python, réglage transmis au transport et hérité par les workers", async () => {
+  const calls: { model: string; effort: unknown }[] = [];
+  const traces: Record<string, unknown>[] = [];
+  let session: AgentSession;
+  session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
+    calls.push({ model: model.id, effort: options?.reasoning });
+    if (model.id === "o3") assert.throws(() => session.configure({ effort: "max" }), /Attendre la fin/);
+    const last = context.messages.at(-1);
+    if (last?.role === "user" && JSON.stringify(last.content).includes("workers")) return reply(model, [{ type: "toolCall", id: "spawn-effort", name: "python_repl", arguments: { code: "a = await rlm.spawn('inherited', name='inherited')\nb = await rlm.spawn('explicit max', name='explicit', thinking='max')\nrows = await rlm.collect([a,b],timeout_ms=10000)\nassert all(row.status == 'done' for row in rows), rows" } }], "toolUse");
+    if (last?.role === "toolResult") assert.equal(last.isError, false);
+    return reply(model, [{ type: "text", text: "ok" }]);
+  } }, DEFAULT_MODEL, undefined, { onTrace: event => traces.push(event) });
+  try {
+    const pid = session.runtime.process.pid, id = session.agent.sessionId;
+    await session.runtime.execute("marker = 42");
+    await session.runTurn("premier");
+    session.configure({ model: "openai/o3", effort: "low" });
+    assert.equal(session.thinking.requestedThinkingLevel, "low");
+    await session.runTurn("second");
+    assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 2);
+    assert.equal(session.runtime.process.pid, pid); assert.equal(session.agent.sessionId, id);
+    assert.equal((await session.runtime.execute("print(marker)")).stdout.trim(), "42");
+    assert.throws(() => session.configure({ model: "openai/does-not-exist", effort: "max" }), /Modèle inconnu/);
+    assert.throws(() => session.configure({ effort: "wat" }), /Effort invalide/);
+    assert.equal(session.agent.state.model.id, "o3"); assert.equal(session.thinking.requestedThinkingLevel, "low");
+    session.configure({ model: "openai/gpt-4.1-mini" });
+    assert.equal(session.thinking.effectiveThinkingLevel, "off");
+    session.configure({ model: "openai/o3" });
+    assert.equal(session.thinking.effectiveThinkingLevel, "low", "requested effort survives clamping on a non-reasoning model");
+    await session.runTurn("workers");
+    assert.deepEqual(calls.slice(0, 2), [{ model: "deepseek-v4.1-flash", effort: "max" }, { model: "o3", effort: "low" }]);
+    assert.equal(calls.filter(call => call.effort === "high").length, 1);
+    assert.equal(calls.filter(call => call.effort === "low").length, 4);
+    assert.ok(traces.some(e => e.type === "agent_created" && e.agentId !== "main" && e.requestedThinkingLevel === "low"));
+    assert.ok(traces.some(e => e.type === "agent_configured" && e.model === "openai/o3" && e.requestedThinkingLevel === "low"));
+  } finally { await session.close(); }
+});
+
 test("principal et enfants : défaut/explicite max, autre niveau refusé, limite modèle visible partout", { timeout: 15000 }, async () => {
   const observed: Record<string, unknown>[] = [];
   const levels = new Map<string, unknown>();

@@ -4,11 +4,12 @@ import { fileURLToPath } from "node:url";
 import { CompactionService } from "./compaction/service.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
 import { AgentRunError, runPrompt } from "./agent-run.ts";
 import type { ModelAccess } from "./models.ts";
+import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
 import { inspectPythonNames } from "./python-state.ts";
 import { createPythonAgent } from "./repl-tool.ts";
@@ -65,6 +66,7 @@ interface Child {
   name: string;
   teamBrief?: string;
   model: Model<Api>;
+  effort: ModelThinkingLevel;
   status: "running" | "done" | "error" | "cancelled";
   started: number;
   duration?: number;
@@ -88,6 +90,9 @@ async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<
 }
 
 export interface SessionOptions {
+  /** TUI can start without credentials so /login is reachable. No inference bypass. */
+  allowUnconfiguredModel?: boolean;
+  effort?: ModelThinkingLevel;
   /** Internal subagent capabilities; independent of concurrency limits. Enabled by default. */
   subagents?: SubagentPolicy;
   /** Main is depth zero. Spawned workers at the limit cannot delegate. */
@@ -152,7 +157,8 @@ export class AgentSession {
   readonly compaction?: CompactionService;
   readonly resources: AgentResources;
   private readonly access: ModelAccess;
-  private readonly model: Model<Api>;
+  private model: Model<Api>;
+  private effort: ModelThinkingLevel;
   private readonly children = new Map<string, Child>();
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
@@ -180,7 +186,8 @@ export class AgentSession {
     this.runtime = runtime;
     this.access = access;
     this.model = model;
-    this.agent = createPythonAgent(runtime, model, access.stream, { subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+    this.effort = options.effort ?? REQUESTED_THINKING_LEVEL;
+    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
       teamNotice: () => this.mailbox.notice("main"), deferTeamFinish: () => this.deferTeamFinish("main", this.modelCallBudget.used) });
     options.onAgent?.(this.agent, "main", runtime);
   }
@@ -190,7 +197,8 @@ export class AgentSession {
     const mailbox = new TeamMailbox(options.teamReminderEvery);
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
     // Résolution et accès configuré contrôlés avant tout kernel.
-    const model = access.resolve(selector);
+    const model = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
+    if (options.effort !== undefined && !EFFORT_LEVELS.includes(options.effort)) throw new AgentRunError("Effort invalide.");
     signal?.throwIfAborted();
     let session: AgentSession | undefined;
     const secrets = Object.entries(process.env).filter(([name]) => /(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)/i.test(name)).map(([, value]) => value ?? "");
@@ -229,6 +237,24 @@ export class AgentSession {
     }
   }
 
+  get thinking() { return thinkingPolicy(this.model, this.effort); }
+
+  /** Idle changes preserve the transcript, Python namespace and provider session identity. */
+  configure(settings: { model?: string; effort?: string }): void {
+    if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.children.values()].some(child => child.status === "running")) {
+      throw new AgentRunError("Attendre la fin du travail avant de changer le modèle ou l'effort.");
+    }
+    if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session fermée.");
+    if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
+    const model = settings.model ? this.access.resolve(settings.model) : this.model;
+    if (this.compaction && model.contextWindow < this.compaction.options.contextWindow) throw new AgentRunError("Fenêtre du modèle inférieure à la configuration de compaction ; démarrez une nouvelle session.");
+    this.model = model;
+    this.effort = settings.effort as ModelThinkingLevel ?? this.effort;
+    this.agent.state.model = model;
+    this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
+    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, ...this.thinking });
+  }
+
   /** Native Pi history and the main Python namespace survive successful turns. */
   async runTurn(prompt: string, signal?: AbortSignal): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
@@ -238,6 +264,7 @@ export class AgentSession {
       throw new AgentRunError("Python indisponible ; conversation terminée.");
     }
     signal?.throwIfAborted();
+    this.access.resolve(`${this.model.provider}/${this.model.id}`);
     this.active = true;
     this.acceptingChildren = true;
     this.completion.reset();
@@ -452,7 +479,7 @@ export class AgentSession {
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
     const brief = teamBrief(args.team_brief);
-    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name: args.name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     ++this.admissions;
     this.children.set(child.id, child);
@@ -495,7 +522,7 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name: data.name, parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     ++this.admissions;
@@ -537,7 +564,7 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
         teamNotice: () => this.mailbox.notice(child.id), deferTeamFinish: () => this.deferTeamFinish(child.id, modelCallBudget.used),
         ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);

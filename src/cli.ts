@@ -2,26 +2,31 @@ import { parseSubagentsArgs } from "./cli-options.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
-import { DEFAULT_MODEL, createModelAccess, thinkingPolicy } from "./models.ts";
+import { DEFAULT_MODEL, createModelAccess } from "./models.ts";
+import { createModelAuth, modelAuthDirectory } from "./model-auth.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
 
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
-  --chat     /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
+  --chat     /login, /model, /effort, /help, /exit, /quit ; Ctrl-C quitte ; aucun délai global par message ou d'inactivité
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
-  --models   Lister les catalogues OpenAI et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
+  --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
-openai : OPENAI_API_KEY ; opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY.
-Clé requise du fournisseur sélectionné ; .env.local chargé si présent.
+openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
+opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY. Connexions dans HARNESS_AUTH_DIR (défaut ~/.harness).
+Le chat démarre sans clé pour permettre /login ; authentification requise avant tout appel. .env.local chargé si présent.
 Depuis python_repl : await rlm.find_models(), await rlm.spawn('tâche', name='analyse', model='provider/model'), await rlm.collect(handle, timeout_ms=1000).
-Raisonnement : max demandé pour le principal et chaque enfant ; maximum pris en charge par le modèle affiché sur stderr. thinking omis ou 'max' uniquement au spawn.
+Raisonnement : par défaut max demandé pour le principal et chaque enfant ; /effort le règle dans le chat. Niveau effectif adapté au modèle. thinking omis (héritage) ou 'max' uniquement au spawn.
 Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
 
 async function main(): Promise<void> {
@@ -46,7 +51,7 @@ async function main(): Promise<void> {
     } catch (error) { throw new AgentRunError(error instanceof Error ? error.message : "Inspection impossible."); }
     return;
   }
-  const access = createModelAccess(process.env);
+  let access = createModelAccess(process.env);
   if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) { process.stdout.write(`${usage}\n`); return; }
   if (args.length === 1 && args[0] === "--models") {
     process.stdout.write(access.list().map(model => `${model.provider}/${model.id}`).join("\n") + "\n");
@@ -56,8 +61,13 @@ async function main(): Promise<void> {
   const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
   const debug = chat && args.includes("--debug");
   if (!chat && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
-  const selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
-  access.resolve(selector);
+  const authDirectory = modelAuthDirectory();
+  // API-key one-shots need no state directory; an existing OAuth grant still takes precedence.
+  if (chat || existsSync(join(authDirectory, "auth.json"))) access = createModelAccess(process.env, await createModelAuth(authDirectory));
+  await access.initialize();
+  let selector = process.env.PI_MODEL?.trim() || DEFAULT_MODEL;
+  let effort: ModelThinkingLevel = "max";
+  access.resolve(selector, { requireAuth: !chat });
   const controller = new AbortController();
   let signalExitCode = 0;
   let log: SessionLog | undefined;
@@ -69,7 +79,7 @@ async function main(): Promise<void> {
   let session: AgentSession | undefined;
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: interrupt }) : undefined;
+  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: interrupt, models: () => access.list({ configuredOnly: true }) }) : undefined;
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
     // runChat closes the previous conversation before /new invokes this factory.
@@ -82,16 +92,17 @@ async function main(): Promise<void> {
         onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
     } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
     const currentLog = log;
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, allowUnconfiguredModel: chat,
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
-      onTrace(event) { currentLog.onTrace(event); ui?.trace(event); },
+      onTrace(event) {
+        currentLog.onTrace(event); ui?.trace(event);
+        if (event.type === "agent_created" && (!chat || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
+      },
       onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
         ui?.attach(agent, agentId, runtime);
-        const policy = thinkingPolicy(agent.state.model);
-        if (!chat || debug) diagnostic(`[raisonnement] agent=${agentId} model=${agent.state.model.provider}/${agent.state.model.id} requested=${policy.requestedThinkingLevel} effective=${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? ` limite=${policy.thinkingLimitation}` : ""}`);
       } });
     if (!chat || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     if (chat) diagnostic(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
@@ -108,7 +119,8 @@ async function main(): Promise<void> {
   try {
     session = await createSession(controller.signal);
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
-      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession });
+      terminal, signal: controller.signal, onInterrupt: interrupt, ui, createSession, modelAccess: access,
+      onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
     else {
       const answer = await session.run(prompt, controller.signal);
       if (!controller.signal.aborted) process.stdout.write(`${answer}\n`);

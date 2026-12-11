@@ -7,6 +7,8 @@ import type { ChatUI } from "./chat-ui.ts";
 import { CHAT_HELP } from "./chat-commands.ts";
 import { inspectPython, inspectPythonValue } from "./chat-python.ts";
 import { terminalText } from "./chat-cells.ts";
+import { EFFORT_LEVELS } from "./models.ts";
+import type { ManagedModelAccess } from "./models.ts";
 
 const help = CHAT_HELP;
 
@@ -34,6 +36,8 @@ export interface ChatOptions {
   ui?: ChatUI;
   /** Called after the previous session has fully closed. Reattach UI/log observers here. */
   createSession?: (signal: AbortSignal) => Promise<AgentSession>;
+  modelAccess?: ManagedModelAccess;
+  onConfigurationChange?: (session: AgentSession) => void;
 }
 
 /** Sequential terminal input; no steering while a tool/child is running. Owns cleanup. */
@@ -85,6 +89,67 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
       if (command === "/help") view("Aide Harness", help);
+      else if (/^\/(login|model|effort)(?:\s|$)/.test(command)) {
+        const [name, ...args] = command.split(/\s+/);
+        const arg = args.join(" ");
+        try {
+          if (name === "/login") {
+            if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
+            if (!terminal || !options.ui) throw new AgentRunError("/login nécessite la TUI interactive : lancez npm run chat dans un terminal.");
+            const provider = arg || "openai";
+            if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /login [openai|openai-codex]");
+            const login = new AbortController();
+            const signal = AbortSignal.any([options.signal, login.signal]);
+            const ui = options.ui;
+            ui.beginLogin(() => login.abort());
+            try {
+              await options.modelAccess.login(provider, { signal,
+                prompt: prompt => ui.promptLogin(prompt, signal),
+                notify(event) {
+                  if (event.type === "auth_url") ui.showLoginUrl(event.url);
+                  else if (event.type === "device_code") {
+                    ui.showLoginUrl(event.verificationUri);
+                    ui.note(`Code appareil : ${event.userCode}`);
+                  }
+                  else ui.note([event.message, ...(event.type === "info" ? (event.links ?? []).map(link => `${link.label ?? "Lien"} : ${link.url}`) : [])].join("\n"));
+                },
+              });
+              signal.throwIfAborted();
+              note(`ChatGPT connecté (${provider}). /model pour choisir un modèle. L'usage consomme les limites de votre abonnement.`);
+            } catch (error) {
+              options.signal.throwIfAborted();
+              note(login.signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
+                : "Connexion échouée. Vérifiez le réseau, l'autorisation ChatGPT et la disponibilité du port 1455, puis relancez /login.");
+            } finally { ui.endLogin(); }
+          } else if (name === "/model") {
+            if (!options.modelAccess) throw new AgentRunError("Catalogue des modèles indisponible pour ce chat.");
+            let selected = arg;
+            if (!selected) {
+              const models = options.modelAccess.list({ configuredOnly: true });
+              const current = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
+              if (terminal && options.ui && models.length) selected = await options.ui.chooseModel(models, current) ?? "";
+              else view("Modèles connectés", [`Actuel : ${current}`,
+                ...models.map(model => `${model.provider}/${model.id} · ${model.name}`),
+                models.length ? "Choisir : /model provider/modèle." : "Aucun fournisseur connecté. /login openai pour connecter ChatGPT."].join("\n"));
+            }
+            if (selected) {
+              session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
+              const policy = session.thinking;
+              note(`Modèle : ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
+            }
+          } else if (!arg) {
+            const p = session.thinking;
+            view("Effort de raisonnement", `Demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}\nNiveaux du modèle : ${p.supportedThinkingLevels.join(", ")}\nChoisir : /effort ${EFFORT_LEVELS.join("|")}\nLes prochains workers héritent du réglage ; Pi l'adapte à leur modèle.`);
+          } else {
+            session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
+            const p = session.thinking;
+            note(`Effort demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}${p.thinkingLimitation ? `\n${p.thinkingLimitation}` : ""}`);
+          }
+        } catch (error) {
+          options.signal.throwIfAborted();
+          note(error instanceof AgentRunError ? error.message : "Réglage impossible ; configuration actuelle conservée.");
+        }
+      }
       else if (command === "/new") {
         if (!options.createSession) note("/new indisponible : aucune factory de session configurée. Le contexte actuel est conservé.");
         else {
@@ -154,6 +219,10 @@ ${skill.path}`).join("\n\n")
       }
       else if (command.startsWith("/")) { if (options.ui) options.ui.note("Commande inconnue. /help pour l'aide."); else options.diagnostics.write("[chat] Commande inconnue. /help pour l'aide.\n"); }
       else if (command) {
+        if (options.modelAccess) {
+          try { options.modelAccess.resolve(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
+          catch (error) { note(error instanceof AgentRunError ? error.message : "Connexion indisponible. /login puis /model pour choisir un modèle."); continue; }
+        }
         options.ui?.beginTurn(line);
         const deadline = new AbortController();
         const timer = options.requestMs === undefined ? undefined : setTimeout(() => deadline.abort(), options.requestMs);

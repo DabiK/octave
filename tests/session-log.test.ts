@@ -30,6 +30,19 @@ function cell(model: Model<Api>, code: string, id: string) {
   return reply(model, [{ type: "toolCall", id, name: "python_repl", arguments: { code } }], "toolUse");
 }
 function directory() { return mkdtempSync(join(tmpdir(), "harness-session-log-")); }
+
+test("journal : configuration modèle/effort actualisée, identité initiale conservée", async t => {
+  const root = directory(); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  log.onTrace({ type: "agent_created", agentId: "main", sessionId: "fixture", model: modelName });
+  log.onTrace({ type: "agent_configured", agentId: "main", model: "openai/o3", requestedThinkingLevel: "low",
+    effectiveThinkingLevel: "low", supportedThinkingLevels: ["low", "medium", "high"], thinkingLimitation: null });
+  log.finish("finished");
+  const inspection = await inspectSession(root, log.identity.sessionId);
+  assert.equal(inspection.identity.model, modelName);
+  const current = inspection.workers.main;
+  assert.equal(current?.model, "openai/o3"); assert.equal(current?.requestedThinkingLevel, "low");
+});
 function cli(args: string[], root: string) {
   return spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", timeout: 5000,
     env: { ...process.env, HARNESS_SESSION_LOG_DIR: root, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });

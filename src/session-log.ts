@@ -213,6 +213,9 @@ export class SessionLog {
         : this.origins.get(`agent:${agentId}`) ?? null;
       switch (event.type) {
         case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
+        case "agent_configured": this.record("agent_configured", { model: event.model,
+          requestedThinkingLevel: event.requestedThinkingLevel, effectiveThinkingLevel: event.effectiveThinkingLevel,
+          supportedThinkingLevels: event.supportedThinkingLevels, thinkingLimitation: event.thinkingLimitation }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
           objective: this.excerpt(String(event.objective ?? "")), depth: event.depth, kind: typeof event.kind === "string" ? event.kind : "spawn",
           ...(typeof event.base === "string" ? { base: event.base } : {}), access: spaceMap(event.access, sharedRight, this.clean) }, agentId); break;
@@ -313,6 +316,7 @@ export async function inspectSession(root: string, id: string, options: { worker
       if (event.type === "turn_started") worker.turnId = event.turnId;
       if (event.type === "worker_created") Object.assign(worker, event.data, { status: "starting", turnId: event.turnId });
       if (event.type === "agent_created") Object.assign(worker, event.data, { status: "ready" });
+      if (event.type === "agent_configured") Object.assign(worker, event.data);
       if (event.type === "model_started") worker.status = "calling_model";
       if (event.type === "tool_started") { worker.status = "running_tool"; worker.tool = event.data.toolName; worker.toolCallId = event.data.toolCallId; }
       if (event.type === "tool_finished") { worker.status = event.data.isError ? "tool_error" : "tool_finished"; delete worker.tool; }
