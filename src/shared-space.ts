@@ -98,6 +98,14 @@ export class SharedSpaces {
 
   permissions(actor: string): SharedAccess { return actor === "main" ? { "*": "write" } : { ...this.access.get(actor) }; }
 
+  /** Lecture de version uniquement, avec les mêmes droits que le bloc Python. */
+  revision(actor: string, space: string, lot?: string): number | undefined {
+    if (this.closed || !validName(space)) return;
+    if (actor !== "main" && !Object.hasOwn(this.access.get(actor) ?? {}, space)) return;
+    if (lot !== undefined) return this.lots.get(space)?.get(lot)?.version;
+    if (!this.lots.has(space)) return this.rows.get(space)?.version ?? 0;
+  }
+
   revoke(actor: string): void {
     this.access.delete(actor);
     for (const [id, tx] of this.transactions) if (tx.owner === actor) this.transactions.delete(id);

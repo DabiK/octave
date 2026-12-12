@@ -1,0 +1,12 @@
+# R1 — obligations différées dans une mission de livraison
+
+Préenregistrement du 12 décembre 2026 avant le premier appel. Base fdff97278, uniquement l’abonnement ChatGPT propre à Octave, Sol 6.2 max. Dossier vierge, découverte des ressources désactivée. Quatre essais séquentiels, 12 appels maximum chacun et 48 au total, 180 secondes chacun. Compter aussi worker, synthèse et erreurs. Aucune relance ni substitution. Interrompre la série sur erreur de transport ou du fournisseur, limitation, quota visible à 80 % ou banc défaillant. Conserver les échecs. Lot indépendant des essais nocturnes et des prototypes de collaboration.
+
+1. Démonstration dirigée D. Le principal crée puis annule un rappel devenu caduc et demande un contrôle avant remise.
+2. Témoin T. Même tâche sans façade, sans description des rappels ni intervention extérieure.
+3. Cadence imposée I. Même tâche que T, avec un avis générique externe à partir de la deuxième décision du principal puis toutes les deux décisions.
+4. Libre L. Même tâche que T avec la seule description normale de la primitive et la liberté de s’en servir.
+
+Un worker vérifie une somme indépendante et écrit sa preuve. Le principal applique un changement de spécification, demande une compaction, conserve une référence et termine la livraison. Les fichiers sont vérifiés en dehors de la session. Trois obligations finales mesurées indépendamment, somme du worker, contrat JSON exact et absence de l’ancien fichier. Il faut aussi une remise finale réussie avec un seul worker et une synthèse effectivement publiée pour qualifier la trajectoire complète. Une consigne de synchronisation ratée est un échec du parcours. Elle ne démontre pas une défaillance du mécanisme de rappel.
+
+Compter tentatives, usages complets, jetons par rôle, durées, avis, annulations, erreurs et remises différées. Un avis annulé livré est une fausse alerte. Les avis imposés sans obligation restante et les vérifications superflues sont à classer uniquement si la trace le permet. Aucune minuterie active ni réveil d’un agent inactif. D doit montrer le mécanisme de bout en bout, sans boucle. Comparer L à T et I uniquement si les parcours sont qualifiés et les usages complets. Un seul essai par condition peut motiver une réplication, jamais une revendication de gain. Maintenir les rappels facultatifs si la sûreté et le fonctionnement sont validés, sans imposer de cadence. Un défaut de fonctionnement reproductible bloque la livraison jusqu’à correction.

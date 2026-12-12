@@ -1,3 +1,4 @@
+import { Reminders } from "./reminders.ts";
 import { once } from "node:events";
 import { existsSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -37,7 +38,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -110,6 +111,8 @@ async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<
 }
 
 export interface SessionOptions {
+  /** Désactivation explicite pour les comparaisons hors rappels. */
+  reminders?: boolean;
   /** TUI can start without credentials so /login is reachable. No inference bypass. */
   allowUnconfiguredModel?: boolean;
   effort?: ModelThinkingLevel;
@@ -187,6 +190,7 @@ export class AgentSession {
   private readonly workerNames = new Set<string>(["main", "principal"]);
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
+  private readonly reminders?: Reminders;
   private readonly mailbox: TeamMailbox;
   private sequence = 0;
   private admissions = 0;
@@ -212,6 +216,7 @@ export class AgentSession {
     this.options = options;
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
+    this.reminders = this.remindersFor("main");
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
     this.compaction = compaction;
@@ -224,7 +229,7 @@ export class AgentSession {
     const transcript = options.resume?.transcript;
     this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
-      teamNotice: () => this.mailbox.notice("main"), deferTeamFinish: () => this.deferTeamFinish("main", this.modelCallBudget.used) });
+      reminders: this.reminders, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
@@ -268,7 +273,7 @@ export class AgentSession {
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;
       const resumeBootstrap = options.resumeSave ? `\n${forkImport}\ndel _harness_fork` : "";
-      const boot = await runtime.execute(bootstrap(session.subagents) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
+      const boot = await runtime.execute(bootstrap(session.subagents, session.reminders) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
         const loaded = await runtime.execute(compactionBootstrap, signal, options.resume ? resumeCell : undefined);
@@ -424,6 +429,7 @@ export class AgentSession {
         const children = await Promise.allSettled([...this.children.values()].map(child => child.done));
         this.children.clear();
         this.mailbox.clear();
+        this.reminders?.clear();
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
       }
@@ -570,6 +576,9 @@ export class AgentSession {
 
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
     const parentId = owner?.id ?? "main";
+    if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
+      return this.reminderRequest(data, signal, this.reminders, this.runtime.activeCellId);
+    }
     if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
       signal.throwIfAborted();
       if (owner || !this.compaction) throw new AgentRunError("Compaction désactivée.");
@@ -599,7 +608,7 @@ export class AgentSession {
       }
       case "task.finish": {
         if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
-        return this.completion.submit(data, this.runtime.activeCellId, () => this.deferTeamFinish("main", this.modelCallBudget.used));
+        return this.completion.submit(data, this.runtime.activeCellId, () => this.deferFinish("main", this.modelCallBudget.used, this.reminders));
       }
       case "task.collect":
       case "task.wait": {
@@ -647,9 +656,22 @@ export class AgentSession {
     }
   }
 
-  private deferTeamFinish(actor: string, calls: number): number {
-    if (this.options.maxModelCalls !== undefined && calls >= this.options.maxModelCalls) return 0;
-    return this.mailbox.deferFinish(actor);
+  private remindersFor(actor: string) {
+    if (this.options.reminders !== false) return new Reminders((space, lot) => this.shared.revision(actor, space, lot));
+  }
+
+  private reminderRequest(data: Record<string, unknown>, signal: AbortSignal, reminders?: Reminders, cell?: string) {
+    signal.throwIfAborted();
+    if (!reminders || this.stopped || this.turnInterrupted || this.request === undefined) throw new AgentRunError("Rappels indisponibles.");
+    return reminders.handle(data, cell);
+  }
+
+  private deferFinish(actor: string, calls: number, reminders?: Reminders) {
+    if (this.stopped || this.turnInterrupted || this.options.maxModelCalls !== undefined && calls >= this.options.maxModelCalls) return;
+    if (reminders?.reviewRequested) return reminders.reviewPending ? { unread: 0, reminder: true } : undefined;
+    const unread = this.mailbox.deferFinish(actor);
+    const reminder = reminders?.deferFinish(unread > 0) ?? false;
+    if (unread || reminder) return { unread, reminder };
   }
 
   /** Nom tiré de la mission par Python (harness_task._worker_name), rendu unique dans la session. */
@@ -750,13 +772,18 @@ export class AgentSession {
 
   private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.request;
+    const reminders = this.remindersFor(child.id);
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
+        if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
+          if (child.status !== "running") throw new AgentRunError("Agent inactif.");
+          return this.reminderRequest(data, signal, reminders, child.runtime?.activeCellId);
+        }
         if (data.type === "task.request") return prompt;
-        if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferTeamFinish(child.id, modelCallBudget.used));
+        if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferFinish(child.id, modelCallBudget.used, reminders));
         if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team.") || data.type.startsWith("compaction."))) {
           return this.handle(data, signal, child);
         }
@@ -764,7 +791,7 @@ export class AgentSession {
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
-      const childBootstrap = bootstrap(this.subagents, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
+      const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
       const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
@@ -783,7 +810,7 @@ export class AgentSession {
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
-        teamNotice: () => this.mailbox.notice(child.id), deferTeamFinish: () => this.deferTeamFinish(child.id, modelCallBudget.used),
+        reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       const answer = await runPrompt(child.agent, prompt, completion);
@@ -801,6 +828,7 @@ export class AgentSession {
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
       }
     } finally {
+      reminders?.clear();
       this.shared.revoke(child.id);
       const descendants = this.directChildren(child.id);
       for (const descendant of descendants) this.cancel(descendant);
