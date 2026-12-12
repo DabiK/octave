@@ -42,3 +42,7 @@ Fonctionnalité: Journal complet d'une session d'équipe (lot D4)
     Quand la session d'équipe scriptée se termine
     Alors chaque envoi, livraison, avis, dépôt, compaction et fin de worker observé pendant la session a son événement dans events.jsonl
     Et un ancien lecteur du journal (inspectSession) lit toujours la session sans erreur
+
+  Scénario: la fenêtre du modèle est journalisée avec sa configuration
+    Quand l'agent principal est configuré
+    Alors agent_configured porte la fenêtre de contexte du modèle

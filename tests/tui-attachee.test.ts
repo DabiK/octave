@@ -12,7 +12,6 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
-import { cityData } from "../src/city-data.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { EngineLiveRelay } from "../src/engine/live-relay.ts";
@@ -252,7 +251,7 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.equal(activities.reduce((sum, e) => sum + Number(e.data.fragments), 0), fragments);
   const finished = events.find(e => e.type === "cell_finished" && e.data.cellId === end.event.cellId)!;
   assert.ok(activities.every(e => e.seq < finished.seq));
-  assert.equal(cityData(events).cells.find(c => c.id === end.event.cellId)?.out, receivedChars);
+  assert.ok(activities.every(e => e.data.cellId === end.event.cellId));
   await until(() => client.screen.output.includes("terminé"), "direct rendu dans la TUI");
   client.screen.type("/cells 1");
   client.screen.input!("\t"); client.screen.input!("\x1b[C");

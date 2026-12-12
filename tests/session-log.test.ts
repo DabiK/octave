@@ -43,6 +43,25 @@ test("journal : configuration modèle/effort actualisée, identité initiale con
   const current = inspection.workers.main;
   assert.equal(current?.model, "openai/o3"); assert.equal(current?.requestedThinkingLevel, "low");
 });
+
+test("la fenêtre du modèle est journalisée avec sa configuration", { timeout: 20000 }, async t => {
+  const root = directory();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const model = "openai/gpt-6.2-sol";
+  const log = new SessionLog({ root, mode: "one-shot", model });
+  const stream: StreamFn = current => reply(current, [{ type: "text", text: "Terminé." }]);
+  try {
+    const session = await AgentSession.start({ ...catalog, stream }, model, undefined, { onAgent: log.onAgent, onTrace: log.onTrace });
+    try {
+      session.configure({ effort: "low" });
+      assert.equal(await session.run("demande"), "Terminé.");
+    } finally { await session.close(); }
+  } finally { log.finish("finished"); }
+  const { events } = await inspectSession(root, log.identity.sessionId, { tail: 100 });
+  const configured = events.find(e => e.type === "agent_configured" && e.agentId === "main");
+  assert.equal(configured?.data.contextWindow, 272000);
+});
+
 function cli(args: string[], root: string) {
   return spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", timeout: 5000,
     env: { ...process.env, HARNESS_AUTH_DIR: root, HARNESS_SESSION_LOG_DIR: root, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" } });

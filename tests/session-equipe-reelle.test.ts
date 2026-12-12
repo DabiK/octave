@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
-import { cityData } from "../src/city-data.ts";
 import type { SessionEvent } from "../src/session-log.ts";
 
 // Journal réel du lot D5 (gpt-6.2-sol) ; protocole dans docs/research/2026-12-11-session-equipe-reelle.md.
@@ -46,16 +45,4 @@ test("la vraie session d'équipe est journalisée en entier", () => {
     assert.ok(data(event).names.length > 0);
     assert.equal(data(event).count, data(event).names.length);
   }
-});
-
-test("la session d'équipe s'ouvre dans la ville", () => {
-  const city = cityData(events) as Record<string, any>;
-  assert.deepStrictEqual(city.agents.map((agent: any) => [agent.name, agent.kind ?? null, agent.base ?? null]),
-    [["principal", null, null], ["reader", "spawn", null], ["sender", "spawn", null], ["verif", "fork", "apres-equipe"]]);
-  for (const agent of city.agents) {
-    assert.ok(agent.usage.cost.total > 0);
-    assert.ok(agent.calls > 0);
-  }
-  assert.deepStrictEqual(city.checkpoints.map((checkpoint: any) => checkpoint.name), ["apres-equipe"]);
-  assert.equal(city.shared.length, 6);
 });

@@ -1,6 +1,6 @@
 # language: fr
 Fonctionnalité: TUI attachée au moteur détaché (lot T1)
-  La TUI d'Octave peut rejoindre un moteur détaché par le même protocole que la GUI : elle affiche la conversation,
+  La TUI d'Octave peut rejoindre un moteur détaché par WebSocket. Elle affiche la conversation,
   l'état des agents et les cellules, envoie des messages au principal et arrête le tour. Fermer la TUI ne ferme pas
   la session.
 
