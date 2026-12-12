@@ -23,11 +23,11 @@ Date : 2026-12-11. Session `e9a22442-8d47-47e1-8675-ff00844ebce8`, journal dans
   (dont 9 884 de raisonnement). Coût estimé par Pi à partir de sa grille de prix (`totalFromProvider` à faux sur
   les 25 réponses) : 0,244 $ (principal 0,082, reader 0,104, sender 0,039, verif 0,020). Rien n'est facturé à l'appel :
   l'accès passe par l'abonnement ChatGPT ; c'est l'équivalent au tarif de l'API.
-- Le journal contient chaque élément attendu par D4 et la ville : deux spawns et un fork avec base et droits,
+- Le journal contient chaque élément attendu par D4 : deux spawns et un fork avec base et droits,
   le repère, six dépôts avec cellule et taille, le message à l'envoi et à la livraison, trois avis d'équipe,
   l'usage et le coût de chaque réponse, les variables de chaque worker à sa fin. Aucune compaction : la session
   est restée loin du seuil.
-- `npm run city` en tire une ville de 4 agents, 24 cellules et 25 appels.
+- La session compte 4 agents, 24 cellules et 25 appels.
 
 ## Observation
 

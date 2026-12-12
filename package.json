@@ -13,7 +13,6 @@
     "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
     "serve": "node --env-file-if-exists=.env.local src/cli.ts --serve",
-    "city": "node scripts/city-data.ts",
     "bench": "node --env-file-if-exists=.env.local tools/bench/cli.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
