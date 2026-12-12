@@ -559,3 +559,23 @@ test("une longue réponse reprise laisse le bilan Python visible près de la sai
   await until(() => screen(ui).includes("Session reprise · 4 tour(s) · 2 variable(s) restaurée(s)"));
   assert.match(screen(ui), /Variables non restaurées · archive/);
 });
+
+test("La TUI locale corrige le travail sans interrompre la cellule", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream(model, context) {
+    if (++calls === 1) return reply(model, [cell("valeur = 12")]);
+    assert.match(JSON.stringify(context.messages.at(-1)), /conserver douze/);
+    return reply(model, [{ type: "text", text: "douze" }], "stop");
+  } }, selector, undefined, { resourceDiscovery: "none", onTrace(event) {
+    if (event.type === "repl_start") { terminal.input!("/steer conserver douze"); terminal.input!("\r"); }
+  } });
+  t.after(async () => { ui.close(); await session.close(); });
+  ui.setSession(session);
+  ui.start(selector);
+  ui.beginTurn("calculer");
+  assert.equal(await session.runTurn("calculer"), "douze");
+  ui.finishTurn("douze");
+  assert.equal((await session.runtime.execute("print(valeur)")).stdout.trim(), "12");
+});

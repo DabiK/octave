@@ -13,7 +13,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 export class EngineHub {
@@ -94,6 +94,16 @@ export class EngineHub {
       return;
     }
     const session = this.session;
+    if (command.type === "steer") {
+      try {
+        if (!this.pending || !session?.steer) throw new AgentRunError("Aucun tour à réorienter.");
+        session.steer(command.text);
+        this.send(peer, { type: "ack", id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Correction refusée." });
+      }
+      return;
+    }
     const reason = this.activity === "closed" ? "Session fermée."
       : this.pending ? "Une demande est déjà en cours." : this.unavailableReason;
     if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session fermée." }); return; }

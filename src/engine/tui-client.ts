@@ -59,6 +59,9 @@ export async function runEngineTui(info: EngineInfo, options: {
       return true;
     }, onCommand(command) {
       if (command === "/exit" || command === "/quit") finish(0);
+      else if (/^\/steer(?:\s|$)/.test(command)) {
+        if (!live || !connection?.send({ type: "steer", id: "steer-" + ++nextId, text: command.slice(6).trim() })) ui.note("Connexion au moteur indisponible.");
+      }
       else if (command === "/help") ui.showView("Aide Octave · mode attaché", help);
       else {
         const name = command.split(/\s+/, 1)[0]!;
@@ -172,7 +175,10 @@ export async function runEngineTui(info: EngineInfo, options: {
         if (live && activity !== "closed") activity = "idle";
         if (live && activity === "closed") ui.setReadyStatus("Session fermée");
         break;
-      case "ack": if (!message.ok) ui.note(message.reason); break;
+      case "ack":
+        if (!message.ok) ui.note(message.reason);
+        else if (message.id.startsWith("steer-")) ui.note("Correction en attente de la prochaine décision.");
+        break;
       case "error": ui.note(message.reason); break;
       case "closing": ui.note(message.reason); finish(0); break;
     }

@@ -238,7 +238,7 @@ export class SessionLog {
     const unsubscribe = agent.subscribe(event => {
       try {
         if (event.type === "message_start" && event.message.role === "user") {
-          if (agentId === "main") {
+          if (agentId === "main" && this.activity !== "running") {
             this.turnId = `${this.identity.sessionId}:${++this.turn}`;
             this.rememberOrigin("agent:main", this.turnId);
             this.activity = "running";

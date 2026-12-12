@@ -1,3 +1,4 @@
+import { ReplImages } from "./repl-images.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -80,6 +81,8 @@ export class PythonRuntime {
   private readonly onEvent: (event: RuntimeEvent) => void;
   private readonly onCell?: CellObserver;
   readonly displayChars: number;
+  readonly images = new ReplImages();
+  readonly processNotices: string[] = [];
   private readonly outputs = new Map<string, CellResult>();
 
   get activeCellId(): string | undefined { return this.pending?.value.id; }
@@ -207,7 +210,17 @@ export class PythonRuntime {
       try {
         signal.throwIfAborted();
         if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
-        else {
+        else if (event.data.type === "repl.image") {
+          const cell = this.activeCellId;
+          if (!cell || this.pending?.internal || event.data.cell !== cell) throw new Error("Image hors cellule.");
+          data = { status: "ok", result: await this.images.add(event.data.path, cell, signal) };
+        } else if (event.data.type === "process.exit") {
+          const { pid, code } = event.data;
+          if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(code)) throw new Error("Avis de processus invalide.");
+          this.processNotices.push(`[Processus terminé · pid ${pid} · code ${code}]`);
+          if (this.processNotices.length > 32) this.processNotices.shift();
+          data = { status: "ok", result: true };
+        } else {
           if (!this.hostHandler) throw new Error(`Unsupported host_request: ${event.data.type}`);
           data = { status: "ok", result: await this.hostHandler(event.data, signal) };
         }

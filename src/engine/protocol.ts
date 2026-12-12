@@ -5,7 +5,7 @@ import type { TaskResult } from "../task-result.ts";
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
-export type EngineCommand = { type: "send"; id: string; text: string } | { type: "interrupt"; id: string };
+export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string };
 export type EngineResult =
   | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
   | { type: "result"; turnId: string; ok: false; reason: string };
@@ -31,6 +31,6 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (typeof value?.id !== "string") return { type: "error", reason: "Identifiant de commande manquant ou invalide." };
   const { id } = value;
   if (value.type === "interrupt") return { type: "interrupt", id };
-  if (value.type === "send" && typeof value.text === "string") return { type: "send", id, text: value.text };
+  if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   return { type: "ack", id, ok: false, reason: "Commande inconnue ou invalide." };
 }

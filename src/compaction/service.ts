@@ -309,7 +309,7 @@ export class CompactionService {
     return this.view(messages, refs);
   }
 
-  async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize, reserveLastCall = false): Promise<AgentMessage[]> {
+  async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize, reserveLastCall = false, protectLatestTools = false): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -352,6 +352,11 @@ export class CompactionService {
         const group = visible[--suffix]!;
         kept += contextSize(group.messages).estimatedTokens;
         if (newRequest && group.messages[0] === latestUser) break;
+      }
+      // Un /steer peut suivre une cellule dont les images attendent encore leur premier envoi.
+      if (protectLatestTools) {
+        const tools = visible.findLastIndex(group => group.messages.some(message => message.role === "toolResult"));
+        if (tools >= 0) suffix = Math.min(suffix, tools);
       }
       const selected = visible.slice(0, suffix).filter(group => !group.protected && !group.messages.includes(latestUser!));
       if (!selected.length) throw new Error("no_compactable_groups");

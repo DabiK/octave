@@ -82,7 +82,11 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
         case "closing": note(message.reason); finish(0); break;
       }
     }
-    lines.on("line", line => { queued.push(line); idleInterrupt = 0; pump(); });
+    lines.on("line", line => {
+      if (/^\/steer(?:\s|$)/.test(line)) {
+        note("Entrée redirigée séquentielle. Utilisez la TUI ou le protocole moteur pour réorienter un tour.");
+      } else { queued.push(line); idleInterrupt = 0; pump(); }
+    });
     lines.on("close", () => { eof = true; pump(); });
     lines.on("SIGINT", interrupt);
     process.on("SIGINT", interrupt);

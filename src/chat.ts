@@ -42,7 +42,7 @@ export interface ChatOptions {
   onConfigurationChange?: (session: AgentSession) => void;
 }
 
-/** Sequential terminal input; no steering while a tool/child is running. Owns cleanup. */
+/** Entrées redirigées séquentielles. La TUI transmet directement les corrections du tour. */
 export async function runChat(session: AgentSession, options: ChatOptions): Promise<void> {
   const terminal = options.terminal ?? false;
   const lines = options.ui && terminal ? undefined : createInterface({ input: options.input, output: options.output, terminal, prompt: "vous> " });
@@ -104,7 +104,8 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       }
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
-      if (command === "/help") view("Aide Octave", help);
+      if (/^\/steer(?:\s|$)/.test(command)) note("En entrée redirigée les demandes sont séquentielles. Utilisez la TUI ou le protocole moteur pour réorienter un tour.");
+      else if (command === "/help") view("Aide Octave", help);
       else if (/^\/(login|logout|model|effort)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");

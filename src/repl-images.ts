@@ -1,0 +1,66 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import type { ImageContent, TranscriptContext } from "@earendil-works/pi-ai";
+
+// Même frontière que dans agent-resources : éviter les augmentations globales de messages de la CLI Pi.
+interface PiImages {
+  resizeImage(bytes: Uint8Array, mime: string, options: { maxWidth: number; maxHeight: number; maxBytes: number }):
+    Promise<{ data: string; mimeType: string; width: number; height: number; originalWidth: number; originalHeight: number } | null>;
+}
+
+/** Les pixels ne vivent que jusqu'au prochain appel de cet agent. Le transcript garde le reçu texte. */
+export class ReplImages {
+  private pending: { cell: string; image: ImageContent; tool?: string }[] = [];
+  enabled = false;
+  get waiting() { return this.pending.length > 0; }
+
+  async add(path: unknown, cell: string, signal: AbortSignal) {
+    if (!this.enabled) throw new Error("Ce modèle ne prend pas en charge les images.");
+    if (typeof path !== "string" || !path) throw new Error("Chemin d’image requis.");
+    if (this.pending.length >= 4) throw new Error("Quatre images maximum par appel modèle.");
+    const { resizeImage }: PiImages = await import(import.meta.resolve("@earendil-works/pi-coding-agent"));
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 12 * 1024 * 1024) throw new Error("Fichier image de 12 Mio maximum requis.");
+      const bytes = Buffer.alloc(info.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        signal.throwIfAborted();
+        const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
+        if (!bytesRead) throw new Error("Image modifiée pendant la lecture.");
+        offset += bytesRead;
+      }
+      const mime = bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "image/png"
+        : bytes.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : undefined;
+      if (!mime) throw new Error("Format d’image non reconnu. Fournir un PNG ou un JPEG.");
+      const image = await resizeImage(bytes, mime, { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 });
+      signal.throwIfAborted();
+      if (!image) throw new Error("Image illisible ou trop volumineuse.");
+      if (this.pending.length >= 4) throw new Error("Quatre images maximum par appel modèle.");
+      this.pending.push({ cell, image: { type: "image", data: image.data, mimeType: image.mimeType } });
+      return { width: image.width, height: image.height, originalWidth: image.originalWidth, originalHeight: image.originalHeight };
+    } finally { await file.close(); }
+  }
+
+  bind(cell: string, tool: string) {
+    for (const entry of this.pending) if (entry.cell === cell) entry.tool = tool;
+  }
+
+  clear() { this.pending.length = 0; }
+
+  attach(context: TranscriptContext): TranscriptContext {
+    if (!this.pending.length) return context;
+    const pending = this.pending.splice(0);
+    // Un identifiant peut être réutilisé dans un ancien tour.
+    const messages = [...context.messages];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i]!;
+      if (msg.role === "assistant") break;
+      if (msg.role !== "toolResult") continue;
+      const images = pending.filter(p => p.tool === msg.toolCallId).map(p => p.image);
+      if (images.length) messages[i] = { ...msg, content: [...msg.content, ...images] };
+    }
+    return { ...context, messages };
+  }
+}

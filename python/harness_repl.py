@@ -1,8 +1,14 @@
 """Read retained output of this runtime through the existing host bridge."""
+from pathlib import Path
 from rlm import host_request
+from rlm.repl import current_cell_id
 
 
 class Repl:
+    async def image(self, path):
+        """Joindre une image locale au prochain appel du modèle. La relire si nécessaire."""
+        return await host_request("repl.image", dict(path=str(Path(path).absolute()), cell=current_cell_id()))
+
     async def read(self, cell, channel='stdout', offset=0, limit=2000):
         """One retained page (1..4096 UTF-16 units), not another execution.
 
