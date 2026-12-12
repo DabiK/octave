@@ -168,3 +168,44 @@ test("container-only profiles request max and disable only inner Codex sandbox; 
     assert.ok(!original.args.includes('model_reasoning_effort="max"'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("le banc écarte une synthèse tardive sans interrompre la requête suivante", { timeout: 5000 }, async t => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+  const started = deferred<AbortSignal>();
+  const late = deferred<Response>();
+  const released = deferred<void>();
+  const observations: number[] = [];
+  let calls = 0;
+  const server = createServer(gatewayHandler({
+    key: "fixture", model: "fixture", observe: row => observations.push(row.status),
+    transport: async (_, options) => {
+      if (++calls === 1) {
+        started.resolve(options!.signal!);
+        return late.promise;
+      }
+      return new Response("reprise");
+    },
+  }));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const post = (signal?: AbortSignal) => fetch(`http://127.0.0.1:${address.port}/openai/v1/responses`,
+    { method: "POST", body: JSON.stringify({ model: "fixture" }), signal });
+  const local = new AbortController();
+  const first = post(local.signal);
+  const upstream = await started.promise;
+  const cancelled = once(upstream, "abort");
+  local.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  await cancelled;
+  assert.equal(await (await post()).text(), "reprise");
+  late.resolve(new Response(new ReadableStream({ cancel() { released.resolve(); } }), { status: 201 }));
+  await released.promise;
+  assert.deepEqual(observations, [200]);
+});

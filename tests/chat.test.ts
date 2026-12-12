@@ -206,7 +206,7 @@ test("chat commandes locales : /new sans factory, /compact absent, /vars sans ap
   assert.equal(calls, 1);
   assert.match(streams.stdout(), /aucune factory/);
   assert.match(streams.stdout(), /answer · int · 42/);
-  assert.match(streams.stdout(), /Compaction non configurée/);
+  assert.match(streams.stdout(), /Compaction désactivée/);
   assert.match(streams.stdout(), /réponse-1/);
   closed(session);
 });
@@ -238,8 +238,8 @@ test("chat /compact configuré : demande pending vraie, aucun appel de synthèse
     assert.equal(calls, 0);
     assert.equal(session.compaction!.status().status, "pending");
     assert.equal(session.compaction!.status().current, null);
-    assert.match(streams.stdout(), /Aucune synthèse publiée par cette commande/);
-    assert.match(streams.stdout(), /"status":"pending"/);
+    assert.match(streams.stdout(), /Compaction demandée pour la prochaine requête/);
+    assert.match(streams.stdout(), /Compaction · en attente · \d+ %/);
   } finally { await session.close(); await rm(path, { recursive: true, force: true }); }
 });
 
@@ -279,5 +279,40 @@ test("délai explicite invalide refusé sans appel et avec nettoyage", async () 
     await assert.rejects(runChat(session, { ...io(), requestMs }), /requestMs/);
     assert.equal(calls, 0);
     closed(session);
+  }
+});
+
+test("chat /compact status distingue la demande de sortie de l’usage observé et des annulations", async t => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "octave-summary-usage-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const cancelled of [false, true]) {
+    const session = await AgentSession.start({ ...access, stream: textStream() }, selector, undefined, {
+      compaction: { directory: join(root, String(cancelled)), objective: "Contrôle", keepRecentTokens: 1, timeoutMs: 40 },
+    });
+    try {
+      const service = session.compaction!;
+      await service.handle({ type: "compaction.compact" });
+      await service.transform([
+        { role: "user", content: "Bonjour", timestamp: 0 },
+        message(session.agent.state.model, "a".repeat(20000)),
+        { role: "user", content: "Suite", timestamp: 1 },
+      ], undefined, async () => {
+        if (cancelled) return new Promise<AssistantMessage>(() => {});
+        const result = message(session.agent.state.model, "PRIVE-NE-PAS-AFFICHER");
+        result.usage = { ...result.usage, input: 128, output: 6697, reasoning: 4785, totalTokens: 6825 };
+        return result;
+      });
+      const streams = io();
+      const chat = runChat(session, streams);
+      streams.input.end("/compact status\n/exit\n");
+      await chat;
+      assert.match(streams.stdout(), /4096 jetons demandés/);
+      assert.match(streams.stdout(), cancelled ? /sortie inconnue/ : /6697 jetons observés.*dépassement/);
+      assert.doesNotMatch(streams.stdout(), /PRIVE-NE-PAS-AFFICHER/);
+      assert.equal(service.status().status, cancelled ? "refused" : "published");
+    } finally { await session.close(); }
   }
 });

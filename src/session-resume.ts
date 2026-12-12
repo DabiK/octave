@@ -5,6 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentRunError } from "./agent-run.ts";
+import { ArchiveReader } from "./compaction/archive.ts";
+import type { SourceRef } from "./compaction/archive.ts";
+import type { CompactMode } from "./compaction/service.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 import type { RuntimeHistory } from "./python-runtime.ts";
 import { inspectSession, SESSION_ID_PATTERN } from "./session-log.ts";
@@ -18,6 +21,7 @@ export interface ResumeTranscript {
   effort: ModelThinkingLevel;
   subagents: SubagentPolicy;
   maxDepth: 1 | 2;
+  compaction?: CompactMode;
   python: "python" | null;
   turns: number;
   savedAt: string;
@@ -35,6 +39,14 @@ export interface ResumeBase extends ResumeFiles {
 export interface ResumeSaveOptions { directory: string; sessionId: string }
 
 export const PYTHON_RESUME_MISSING = "variables Python non restaurées (la dernière sauvegarde n'a pas pu les copier)";
+export const COMPACTION_ARCHIVE_MISSING = "archive de compaction précédente indisponible";
+
+export function resumeCompaction(saved: ResumeTranscript | undefined, requested?: CompactMode): CompactMode {
+  if (!saved) return requested ?? "on";
+  const mode = saved.compaction ?? "off";
+  if (requested && requested !== mode) throw new AgentRunError(`Reprise refusée : la valeur sauvegardée est --compaction ${mode}.`);
+  return mode;
+}
 
 export function limitResumeNames(names: string[]): string[] {
   return names.length > 64 ? [...names.slice(0, 64), `… et ${names.length - 64} autres`] : names;
@@ -73,6 +85,62 @@ function readJson(path: string, name: string): Record<string, unknown> | null {
   catch { throw new AgentRunError(`Reprise impossible : ${name} est illisible.`); }
 }
 
+function readSessionIdentity(directory: string, id: string) {
+  privateEntry(directory, true);
+  const path = join(directory, "session.json");
+  privateEntry(path, false);
+  const identity = readJson(path, "session.json");
+  if (identity?.schemaVersion !== 1 || identity.sessionId !== id || typeof identity.cwd !== "string"
+    || typeof identity.pid !== "number" || !Number.isSafeInteger(identity.pid) || identity.pid <= 0) {
+    throw new AgentRunError("Reprise impossible : session.json est invalide.");
+  }
+  return identity;
+}
+
+export function readPreviousArchives(base: ResumeBase) {
+  const root = resolve(base.versionDirectory, "../../..");
+  const archives: ArchiveReader[] = [], seen = new Set<string>();
+  let unavailable = false;
+  let next: unknown = base.transcript.sessionId;
+  let cwd: unknown;
+  while (next !== undefined) {
+    if (typeof next !== "string" || !SESSION_ID_PATTERN.test(next) || seen.has(next)) { unavailable = true; break; }
+    const id = next, directory = join(root, id);
+    seen.add(id);
+    try {
+      privateEntry(root, true);
+      const identity = readSessionIdentity(directory, id);
+      cwd ??= identity.cwd;
+      if (identity.cwd !== cwd) throw new Error(COMPACTION_ARCHIVE_MISSING);
+      next = identity.resumedFrom;
+    } catch { unavailable = true; break; }
+    try {
+      const archive = join(directory, "compaction"), owner = join(archive, "owner.json");
+      privateEntry(archive, true);
+      privateEntry(join(archive, "records"), true);
+      privateEntry(owner, false);
+      const row = readJson(owner, "owner.json");
+      if (row?.schemaVersion !== 1 || typeof row.sessionId !== "string" || !SESSION_ID_PATTERN.test(row.sessionId)) {
+        throw new Error(COMPACTION_ARCHIVE_MISSING);
+      }
+      const source = new ArchiveReader(archive, row.sessionId, (path, isDirectory) => {
+        privateEntry(root, true);
+        privateEntry(directory, true);
+        if (!privateEntry(path, isDirectory, true)) throw new Error(COMPACTION_ARCHIVE_MISSING);
+      });
+      const active = join(archive, "active.json");
+      if (privateEntry(active, false, true)) {
+        const pointer = readJson(active, "active.json");
+        if (pointer?.schemaVersion !== 1 || pointer.mode !== "standard" || source.read(pointer.ref as SourceRef).kind !== "summary") {
+          throw new Error(COMPACTION_ARCHIVE_MISSING);
+        }
+      }
+      archives.push(source);
+    } catch { unavailable = true; }
+  }
+  return { archives, unavailable };
+}
+
 function currentVersion(directory: string): string | undefined {
   const path = join(directory, pointerName);
   if (!privateEntry(path, false, true)) return;
@@ -89,6 +157,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
     || typeof row.model !== "string" || !/^[^/]+\/.+$/.test(row.model) || !EFFORT_LEVELS.includes(row.effort as ModelThinkingLevel)
     || (row.subagents !== undefined && row.subagents !== "enabled" && row.subagents !== "disabled")
     || (row.maxDepth !== undefined && row.maxDepth !== 1 && row.maxDepth !== 2)
+    || (row.compaction !== undefined && row.compaction !== "on" && row.compaction !== "off")
     || (row.python !== undefined && row.python !== null && row.python !== "python")
     || typeof row.turns !== "number" || !Number.isSafeInteger(row.turns) || row.turns < 1
     || typeof row.savedAt !== "string" || !Number.isFinite(Date.parse(row.savedAt))
@@ -97,7 +166,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
       && (typeof message.content === "string" || Array.isArray(message.content)))) {
     throw new AgentRunError("Reprise impossible : transcript.json est invalide.");
   }
-  return { subagents: subagents === "disabled" ? "disabled" : "enabled", maxDepth: 2, python: "python", ...row } as ResumeTranscript;
+  return { subagents: subagents === "disabled" ? "disabled" : "enabled", maxDepth: 2, python: "python", compaction: "off", ...row } as ResumeTranscript;
 }
 
 function manifest(directory: string): { saved: number; skipped: string[] } {
@@ -172,14 +241,7 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
       }
     } catch { entry = undefined; }
     try {
-      privateEntry(directory, true);
-      const identityPath = join(directory, "session.json");
-      privateEntry(identityPath, false);
-      const identity = readJson(identityPath, "session.json");
-      if (identity?.schemaVersion !== 1 || identity.sessionId !== match || typeof identity.cwd !== "string"
-        || typeof identity.pid !== "number" || !Number.isSafeInteger(identity.pid) || identity.pid <= 0) {
-        throw new AgentRunError("Reprise impossible : session.json est invalide.");
-      }
+      const identity = readSessionIdentity(directory, match);
       if (identity.cwd !== cwd) {
         if (id !== undefined) throw new AgentRunError(`Reprise refusée : relancez la commande dans le dossier ${identity.cwd}.`);
         continue;

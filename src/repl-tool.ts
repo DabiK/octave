@@ -22,12 +22,15 @@ const parameters = obj({ code: str({ description: "Cellule Python à exécuter d
 /** Host-only observation; never added to tools, messages or the Python namespace. */
 export type ReplObserver = (event: { type: string; [key: string]: unknown }) => void;
 
-function withTeamNotice(context: TranscriptContext, notice: TeamNotice): TranscriptContext {
+function teamNoticeText(notice: TeamNotice): string {
   const { kind, pending, oldestAt, latestAt } = notice;
   const label = kind === "finish" ? "Remise différée une fois. " : kind === "reminder" ? "Rappel. " : "";
   const guidance = kind === "finish" ? "Consulte-les, puis soumets ta remise." : "Consulte-les au moment utile, au plus tard avant ta remise.";
   const timing = pending === 1 ? `Reçu à ${oldestAt}.` : `Premier ${oldestAt}, dernier ${latestAt}.`;
-  const text = `[Boîte d’équipe] ${label}${pending} message(s) à consulter. ${timing} ${guidance} await team.messages(unread=True).`;
+  return `[Boîte d’équipe] ${label}${pending} message(s) à consulter. ${timing} ${guidance} await team.messages(unread=True).`;
+}
+
+function withNotice(context: TranscriptContext, text: string): TranscriptContext {
   const block = { type: "text" as const, text };
   const last = context.messages.at(-1);
   if (last?.role === "toolResult") {
@@ -124,6 +127,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const policy = thinkingPolicy(model, options.getThinkingLevel?.());
   const instanceId = randomUUID();
   const callScope = options.fork?.callScope ?? (options.resume ? instanceId : undefined);
+  let gaugeCallId: string | undefined;
   const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
@@ -131,13 +135,17 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ++budget.used;
     ++calls; // Trace identities span the conversation, independently of request limits.
     const notice = purpose === "agent" ? options.teamNotice?.() : undefined;
-    const context = notice ? withTeamNotice(originalContext, notice) : originalContext;
+    const contextNotice = purpose === "agent" ? options.compaction?.notice() : undefined;
+    let context = notice ? withNotice(originalContext, teamNoticeText(notice)) : originalContext;
+    if (contextNotice) context = withNotice(context, contextNotice.text);
     const currentPolicy = thinkingPolicy(currentModel, options.getThinkingLevel?.());
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
-    if (!observe) return streamFn(currentModel, context, effectiveOptions);
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
+    if (purpose === "agent" && options.compaction) gaugeCallId = callId;
+    if (!observe) return streamFn(currentModel, context, effectiveOptions);
     if (notice) observe({ type: "team_notice", callId, ...notice });
+    if (contextNotice) observe({ type: "context_notice", callId, percent: contextNotice.percent });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
     return streamFn(currentModel, context, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
@@ -158,12 +166,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       thinkingLevel: policy.effectiveThinkingLevel,
       messages: (options.resume ?? options.fork)?.messages,
       systemPrompt: options.fork || options.resume ? undefined : [
-        "Réponds en français. Tu disposes de python_repl, un Python local persistant avec top-level await. Appuie tes conclusions sur les résultats.",
-        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). Variables complètes conservées en Python. await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
+        "Réponds en français. Tu disposes de python_repl, un Python local avec top-level await. Appuie tes conclusions sur les résultats.",
+        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
         EXECUTION_INSTRUCTIONS,
         ENVIRONMENT_API,
         SHARED_API,
-        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, ...(options.compaction ? [] : [FORK_API])]),
+        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, FORK_API]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
         ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le niveau de raisonnement configuré par l'hôte est hérité par les enfants ; Pi l'adapte aux niveaux pris en charge par chaque modèle. Au spawn, thinking peut être omis (héritage) ou valoir 'max'. Le rôle n'est pas une restriction d'accès."] : []),
         ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
@@ -193,9 +201,17 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   });
   if (options.resume) agent.sessionId = options.resume.sessionId;
   if (observe) {
-    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents, ...policy });
+    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,
+      ...(options.compaction ? { compaction: "on" } : {}), ...policy });
     agent.subscribe(event => {
-      if (event.type === "message_end") observe({ type: "message", message: event.message });
+      if (event.type === "message_end") {
+        observe({ type: "message", message: event.message });
+        if (event.message.role === "assistant" && gaugeCallId && options.compaction) {
+          const callId = gaugeCallId;
+          gaugeCallId = undefined;
+          observe({ type: "context_gauge", callId, ...options.compaction.agentCallEnded(event.message) });
+        }
+      }
       if (event.type === "tool_execution_end") observe({ type: "tool_execution_end", toolCallId: event.toolCallId,
         result: event.result, isError: event.isError });
     });

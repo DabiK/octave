@@ -30,57 +30,49 @@ Octave est un agent de travail en ligne de commande qui orchestre des agents et 
 
 ## Démarrage
 
-**Prérequis :** Node.js 24 ou plus récent, npm, `uv` et Bash accessible dans le `PATH`.
+Installez **Node.js 24 ou plus récent**, npm, [uv](https://docs.astral.sh/uv/) et Bash. Dans un terminal macOS ou Linux, vérifiez que `node -v`, `npm -v`, `uv --version` et `bash --version` fonctionnent.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
 cd octave
 npm ci
 npm run setup:python
+npm run chatgpt
 ```
 
-`setup:python` recrée `.venv/` avec CPython 3.14.2 et installe `dill==0.4.1`, utilisé pour copier les variables lors des forks.
+`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état. Réservez ce dossier à Octave.
 
-### Avec une clé API
+### Première connexion ChatGPT
 
-Créez `.env.local` à partir de [`.env.example`](.env.example), puis renseignez l'accès choisi. Par exemple, pour le modèle par défaut :
+1. Dans la TUI, tapez `/login openai` si votre compte n’est pas encore connecté.
+2. **Ctrl+O** ouvre le lien. **Ctrl+Y** le copie. Autorisez la connexion dans le navigateur. Si le retour automatique échoue, collez l’URL de retour dans la saisie dédiée. **Échap** ou `/cancel` annule la connexion.
+3. Une nouvelle conversation avec `npm run chatgpt` démarre sur **Sol 6.2** avec l’effort demandé `max`. Utilisez `/model` pour changer de modèle et `/effort` pour vérifier l’effort effectif. Les droits et quotas de votre compte s’appliquent.
 
-```dotenv
-PI_MODEL=opencode-go/deepseek-v4.1-flash
-OPENCODE_GO_API_KEY=votre_cle
-```
+Ce lancement utilise les connexions ChatGPT d’Octave. Il ignore les clés API enregistrées ou exportées, `PI_MODEL` et le fichier `.env.local`. Il ne lit aucune connexion globale de Pi ou de Codex. L’autre connexion ChatGPT est disponible via `/login openai-codex`. Pour déconnecter un fournisseur, utilisez `/logout openai` ou `/logout openai-codex`.
 
-Lancez le chat ou envoyez une demande unique :
-
-```sh
-npm run chat
-npm --silent start -- "Présente la structure de ce dépôt et ses points d'entrée."
-```
-
-### Avec un abonnement ChatGPT
-
-Le chat peut démarrer sans clé. Dans un terminal interactif :
-
-```sh
-npm run chat
-```
-
-Puis, dans le chat :
+**Premier essai** — envoyez ces deux messages successivement, en attendant la réponse entre les deux.
 
 ```text
-/login openai
-/model
+Sans modifier de fichier, trouve les dix plus gros fichiers TypeScript suivis par Git. Garde le résultat dans une variable Python nommée fichiers.
+À partir de fichiers, donne le total et les trois plus gros chemins, sans refaire le parcours.
 ```
 
-Ouvrez le lien proposé avec **Ctrl+O** ou copiez-le avec **Ctrl+Y**, autorisez la connexion dans le navigateur, puis choisissez un modèle OpenAI dans `/model`. Si le retour automatique ne fonctionne pas, la TUI accepte l'URL de retour dans une saisie dédiée. **Échap** ou `/cancel` annule la connexion. `/login openai-codex` propose l'autre fournisseur Codex.
+Utilisez **Ctrl+O** pour voir le code exécuté, **Échap** pour revenir au fil, puis `/vars fichiers` pour inspecter la variable. **F1** ouvre l’aide. Fermez avec `/exit`, puis reprenez dans le même dossier avec `npm run chatgpt -- --resume`.
 
-Utilisez `/logout` pour retirer la connexion locale au fournisseur `openai`, ou `/logout openai-codex` pour retirer celle de Codex. Si `OPENAI_API_KEY` est définie, elle redevient utilisable dans le chat dès le retrait de la connexion OpenAI.
+> Python et Bash disposent des droits de votre utilisateur. Travaillez dans un dossier de confiance. Les demandes, les workers et les synthèses peuvent consommer le quota du compte.
 
-La connexion utilise les droits et limites de votre compte ; le catalogue local ne garantit pas l'accès à tous les modèles. Les connexions Pi ou Codex déjà présentes sur la machine ne sont pas importées.
+### Autres fournisseurs et clés API
+
+`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT. Pour utiliser une clé, copiez [`.env.example`](.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
+
+```sh
+npm run chat
+npm --silent start -- "Présente la structure de ce dépôt et ses points d’entrée."
+```
 
 ## Modèles et accès
 
-`PI_MODEL` choisit explicitement le fournisseur et le modèle. Le défaut reste **`opencode-go/deepseek-v4.1-flash`**, même si seule une clé OpenAI est présente.
+Avec `npm run chat`, `npm run serve` ou `npm start`, `PI_MODEL` choisit explicitement le fournisseur et le modèle. Le défaut reste **`opencode-go/deepseek-v4.1-flash`**, même si seule une clé OpenAI est présente.
 
 | Sélecteur | Accès utilisé |
 | :--- | :--- |
@@ -96,9 +88,9 @@ npm --silent start -- --models
 PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelques lignes."
 ```
 
-- `.env.local` est chargé par les scripts npm. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
+- Ces trois commandes chargent `.env.local`. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
 - Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
-- Si le dossier de connexion est trop permissif, le chat et les demandes ponctuelles utilisent les clés de l'environnement. `/login` et `/logout` restent indisponibles pendant ce lancement.
+- Si le dossier de connexion est trop permissif, le lancement général peut utiliser les clés de l’environnement. Le mode `npm run chatgpt` les ignore toujours. `/login` et `/logout` restent indisponibles pendant ce lancement.
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
 
@@ -123,6 +115,8 @@ Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez 
 
 ## Dans le terminal
 
+**F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
+
 **Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement.
 
 Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
@@ -136,12 +130,19 @@ L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
 | `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
+| `/session` | Afficher l’identifiant et le chemin du journal local |
+| `/compact status` | Afficher l’occupation, l’état de publication et l’usage de la dernière synthèse |
+| `/compact [consigne]` | Demander une synthèse avant le prochain appel du principal |
 | `/skills` | Voir les skills découverts dans le projet |
 | `/new` | Fermer le contexte et repartir avec un Python neuf |
 | `/settings` | Régler l'affichage pour ce lancement |
 | `/exit` · `/quit` | Fermer les agents et quitter |
 
-Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées. `/compact` existe, mais la compaction n'est pas configurée dans la CLI actuelle.
+Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées.
+
+### Conversations longues
+
+La [compaction](docs/compaction.md) est active dans le chat et le moteur. Par défaut, au-delà de 60 % du contexte, le principal reçoit une invitation. À 85 % au plus tard, Octave tente une synthèse à la prochaine requête éligible. Pour orienter la reprise, tapez par exemple `/compact conserve les décisions et les tests en attente`, puis envoyez la suite de votre demande. Le Python reste vivant. En cas de refus ou d’expiration, Octave conserve le contexte précédent. Pour lancer une nouvelle conversation sans compaction, utilisez `npm run chatgpt -- --compaction off`.
 
 ### Travailler sur un autre projet
 
@@ -150,7 +151,7 @@ Le répertoire courant devient celui du Python et des commandes. Pour lancer Oct
 ```sh
 OCTAVE_DIR=/chemin/vers/octave
 cd /chemin/du/projet
-node --env-file-if-exists="$OCTAVE_DIR/.env.local" "$OCTAVE_DIR/src/cli.ts" --chat
+node "$OCTAVE_DIR/src/cli.ts" --chat --chatgpt
 ```
 
 Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
@@ -161,7 +162,7 @@ Le skill `shared-repl`, livré avec Octave, complète ce catalogue même pour un
 
 ### Inspecter une session
 
-Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. La note `[journal] session=… dossier=…` donne l’identifiant et le dossier dès le démarrage du chat. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
+Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Le chat indique l’identifiant court. `/session` affiche le chemin complet. Le mode `--debug` l’affiche dès le démarrage. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
 
 ```sh
 npm --silent start -- --sessions
@@ -173,13 +174,14 @@ Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces
 ### Reprendre après fermeture
 
 ```sh
+npm run chatgpt -- --resume
 npm run chat -- --resume
 npm run serve -- --resume UUID
 ```
 
 `--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
 
-La reprise applique le modèle, l’effort, `--subagents` et `--max-depth` sauvegardés. `PI_MODEL`, lorsqu’il est défini, a priorité pour le modèle. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
+La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
 
 Après la réponse de chaque tour du chat ou du moteur, y compris en cas d’échec ou d’interruption, Octave sauvegarde le transcript du principal, l’historique des cellules et les variables Python sérialisables. Le dossier `resume` reste sur la machine, lisible par vous seul, sous `.harness-state/sessions/<UUID>/` par défaut. La version désignée par `resume/current.json` contient `transcript.json`, `history.json` et, lorsque la copie Python réussit, le dossier `python/`. Si la copie échoue ou si le kernel s’est arrêté, Octave publie le transcript et l’historique avec `"python": null` dans le transcript. Les échecs sont journalisés et le chat affiche une note au premier échec de chaque série. Octave synchronise les fichiers et les dossiers avant de supprimer l’ancienne version. `/new` crée un autre dossier et laisse l’ancienne sauvegarde disponible.
 
@@ -232,7 +234,7 @@ if remise.status in ("done", "partial", "blocked"):
 
 Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
 
-`task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et sont incompatibles avec la compaction.
+`task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et conservent le préfixe de la conversation active pour favoriser le cache. Après compaction, ils héritent de la vue synthétisée. Seul le principal peut relire les archives.
 
 Les espaces `shared` permettent de mettre en commun des données structurées, indépendamment des variables privées de chaque Python :
 
@@ -275,8 +277,25 @@ npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 nive
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
 | Sorties REPL | Aperçu de 4 096 unités UTF-16 ; capture de 32 768 par cellule ; 64 captures retenues, relisibles par pages avec `repl.read`. Une capture tronquée a déjà perdu des données. |
 | Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
-| Compaction | Service optionnel via `SessionOptions.compaction`, sans activation dans la CLI. |
+| Compaction | Une synthèse peut perdre des détails. La jauge estime les ajouts depuis le dernier usage mesuré. Les archives privées occupent de la place sur disque. |
 | Plateformes | Windows reste non vérifié. |
+
+## Dépannage
+
+| Symptôme | Action |
+|---|---|
+| Le terminal affiche une erreur de lancement Python | Vérifiez `uv --version` et relancez `npm run setup:python` à la racine d’Octave. |
+| Le modèle Go apparaît alors que vous utilisez ChatGPT | Lancez `npm run chatgpt`, puis `/login openai` si nécessaire. |
+| Prêt (accès non vérifié) | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
+| Une réponse semble bloquée | Consultez l’activité et les cellules avec **Ctrl+O**. **Ctrl+C** interrompt le tour. Attendez le retour de l’invite avant de poursuivre. |
+| Une sauvegarde manque | Vérifiez le dossier de travail, la liste `npm --silent start -- --sessions` et les droits des dossiers privés. La sauvegarde suit le premier tour. |
+| Les touches affichent des caractères bruts | Ouvrez un terminal interactif avec entrée et sortie non redirigées. Avec un tube, Octave traite une ligne par message. |
+
+## Version stable et recherche
+
+La version stable expose `python_repl`, la liste simple des noms Python après synthèse, les forks intégraux et les checkpoints. L’inventaire enrichi automatique, le registre `keep/recall/forget` et l’héritage sélectif restent expérimentaux. La règle H3 de report des synthèses n’est pas activée.
+
+[Vision](docs/research/octave/VISION.md) · [Protocole de benchmark](docs/research/octave/BENCHMARK.md) · [Résultats et décisions H1 à H5](docs/research/octave/JOURNAL.md)
 
 ## Développer et explorer
 
@@ -284,8 +303,7 @@ Les contrôles suivants ne lancent aucun fournisseur réel :
 
 ```sh
 npm run check:runtime-source
-npm run typecheck
-npm test
+npm run check
 npm run build
 ```
 

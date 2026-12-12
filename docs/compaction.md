@@ -1,0 +1,95 @@
+# Compaction du contexte
+
+Le chat (`npm run chatgpt` ou `npm run chat`) et le moteur détaché (`--serve`) activent la compaction du
+principal. Pour la désactiver, ajoutez `--compaction off` au lancement. Le mode
+one-shot utilise sa configuration habituelle.
+
+La vue projetée conserve le système, la première demande, la synthèse courante,
+les noms Python utiles et les échanges récents. La dernière demande reste visible
+et chaque lot d’appels d’outil et de résultats forme un ensemble indivisible. La
+publication exige une vue plus petite selon l’estimation de taille. Le principal
+continue avec le même Python et ses variables.
+
+## Jauge et demandes de synthèse
+
+L’occupation additionne les jetons d’entrée, de cache lu, de cache écrit et de
+sortie rapportés par le fournisseur pour le dernier appel du principal. Elle y
+ajoute l’estimation des messages arrivés depuis. Après publication ou en l’absence
+d’usage exploitable, la jauge estime la vue courante. `await compaction.status()`
+renvoie notamment `tokens`, `window`, `percent` et `source`.
+
+Lors du premier appel au-delà du seuil d’invitation, le principal reçoit une ligne
+éphémère qui indique l’occupation, le filet et la commande pour compacter. Elle réapparaît après un retour sous le seuil ou une publication si la pression remonte. À la
+fin d’une étape ou avant un nouveau travail important, l’agent peut écrire
+`await compaction.compact("garde les chemins et les résultats vérifiés")`.
+La demande déclenche une synthèse à la frontière du prochain appel. Une
+consigne facultative de 2 000 caractères au plus aide à choisir les faits à
+conserver. L’archive masque les secrets avant de transmettre et de conserver
+la consigne. Si plusieurs demandes sont en attente, la dernière prévaut.
+
+Dans le chat local, `/compact garde les chemins` demande la même opération au
+nom de l’utilisateur. `/compact status` affiche l’état de la compaction.
+
+| Variable | Réglage |
+| --- | --- |
+| `OCTAVE_COMPACTION_INVITE` | Invitation au-delà de 60 % de la fenêtre par défaut |
+| `OCTAVE_COMPACTION_NET` | Filet à 85 % de la fenêtre par défaut, dans la limite de la réserve |
+| `OCTAVE_CONTEXT_WINDOW` | Fenêtre réduite pour les essais, en jetons entiers, au plus égale à la fenêtre initiale du modèle |
+
+Les seuils sont des entiers de 1 à 100 et l’invitation précède strictement le
+filet. `/model` recalcule les seuils sur la fenêtre du nouveau modèle, bornée
+par `OCTAVE_CONTEXT_WINDOW` si la variable est définie. Le filet utilise le
+nouveau seuil dès l’appel suivant.
+
+Après un refus, la prochaine tentative automatique attend une hausse
+d’occupation d’au moins 5 % de la fenêtre ou trois appels du principal. Une
+demande explicite de l’agent ou de l’utilisateur peut relancer une synthèse
+pendant ce délai. Le moteur évite aussi de répéter une tentative automatique sur une vue inchangée.
+
+La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons, ajustée si le seuil d’invitation est très haut. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
+
+La synthèse est un appel modèle distinct qui utilise le quota de la session. Son délai local est de 60 secondes. Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
+
+La synthèse cite les noms Python utiles. Une liste simple prise au moment de la publication complète ces repères si elle tient dans le budget. Les valeurs et les fonctions restent dans le Python du principal. La liste est un instantané. Le contenu du Python peut évoluer après publication. Vérifiez la validité des calculs si les fichiers ont changé.
+
+## Sources, branches et reprise
+
+Le dossier de session contient une archive `compaction/` privée (0700).
+`await compaction.sources()` liste les références de la session courante.
+`await compaction.read(ref)` lit une page et `await compaction.read_json(ref)`
+reconstitue le contenu dans la limite du budget de lecture. Les références
+combinent l’identifiant d’archive et un digest vérifié à la lecture.
+
+Un fork ou un checkpoint capture la vue en cours, y compris l’appel de la
+cellule qui l’a créé. Une branche rétablit sa copie de Python et reçoit une
+réponse d’outil qui ferme cet appel. Un checkpoint peut encore servir de base
+après publication d’une nouvelle synthèse. Seul le principal a accès au
+service de lecture des archives.
+
+`--resume` restaure la vue sauvegardée et applique le réglage de compaction
+enregistré. Les sauvegardes plus anciennes reprennent avec la compaction
+désactivée. Un réglage explicite contradictoire est refusé avec la valeur
+sauvegardée. La nouvelle session crée sa propre archive et ouvre en lecture
+seule les archives disponibles dans la chaîne de reprise. Si une archive
+précédente est indisponible, le bilan le signale et la conversation continue.
+
+## Mesurer un essai
+
+Le journal `events.jsonl` contient l’occupation après chaque appel du principal
+(`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
+(`compaction_finished`) indique le déclencheur (`agent`, `user` ou `net`),
+l’occupation avant et après avec la source de chaque mesure, la durée et l’usage
+du résumeur, et la présence éventuelle d’une consigne. `compaction_refused`
+indique le déclencheur et le motif d’un refus. En cas de tentative, les deux événements distinguent le nombre de jetons demandé de l’usage effectivement observé. Un usage absent reste inconnu. Le fournisseur peut dépasser la quantité demandée.
+
+En mode interactif, l’archive conserve les messages filtrés, les synthèses, leurs références et des métriques. La consigne peut y figurer. Le contexte fournisseur complet et les invitations éphémères ne sont pas recopiés à chaque appel. Gardez cette archive privée, car elle peut contenir du code et des extraits de résultats. Le journal d’événements diffère de l’archive. Avec compaction, l’extrait d’une cellule du principal est différé à `tool_finished` et omis si elle a demandé une synthèse. Un lecteur qui n’examine que `tool_started` ne verra pas ces extraits.
+
+## Références publiques et choix d’Octave
+
+Relevé du 12 décembre 2026. Ces interfaces publiques inspirent les choix de conception. Les seuils et délais d’Octave sont propres au projet.
+
+- [Codex CLI, configuration du seuil automatique](https://developers.openai.com/codex/config-reference/) expose `model_auto_compact_token_limit`. Octave rapporte le dernier comptage disponible à la fenêtre du modèle et conserve un seuil automatique.
+- [OpenCode, réglages de compaction](https://opencode.ai/docs/config/#compaction) sépare la marge libre et la quantité d’historique récent à préserver. Octave garde une réserve et conserve ensemble les appels d’outil et leurs résultats.
+- [Claude Code, gestion du contexte](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up) documente la consigne facultative de `/compact`, les pertes possibles de détails et l’arrêt des compactions répétées. Octave laisse orienter la synthèse, espace les tentatives et conserve les sources pour relecture.
+
+La [série H3](research/octave/JOURNAL.md) a mis en évidence des synthèses prématurées. La version stable utilise directement la pression mesurée avec estimation de secours. Elle ne reprend pas la stratégie de report conditionnel testée sur H3. Aucun gain de délai sur la version livrée n’est revendiqué.

@@ -17,6 +17,7 @@ const subagents = parseSubagents(process.env.CODEBENCH_SUBAGENTS ?? "enabled");
 const access = benchmarkAccess(base, process.argv[2]!, profile);
 let session: AgentSession | undefined;
 let trace: LocalTrace | undefined;
+let summaryCalls = 0, summaryUsages = 0, pendingSummary: string | undefined;
 const subscriptions: (() => void)[] = [];
 try {
   let prompt = "";
@@ -42,6 +43,17 @@ try {
     cwd: process.cwd(), resourceDiscovery: "none", onTrace: event => {
       trace!.observe(event);
       if (event.type === "model_input" && event.purpose === "agent") emit({ type: "call_start", id: event.callId, agentId: event.agentId });
+      if (event.type === "model_input" && event.purpose === "compaction") {
+        pendingSummary = `compaction:${++summaryCalls}`;
+        emit({ type: "call_start", id: pendingSummary, agentId: "main", purpose: "compaction" });
+      }
+      if (event.type === "compaction_usage" && pendingSummary) {
+        if (event.usage) summaryUsages++;
+        emit({ type: "call", id: pendingSummary, agentId: "main", purpose: "compaction",
+          model: process.argv[2], usage: event.usage ?? null, stopReason: event.stopReason,
+          requestedOutputTokens: event.outputBudgetTokens, durationMs: event.durationMs, aborted: event.aborted });
+        pendingSummary = undefined;
+      }
       if (event.type === "message") {
         const message = event.message as import("@earendil-works/pi-ai").AssistantMessage;
         if (message.role === "assistant") emit({ type: "call", id: event.callId, agentId: event.agentId,
@@ -71,15 +83,10 @@ try {
     catch { emit({ type: "error", message: TRACE_FAILURE_MESSAGE }); process.exitCode = 1; }
     const records = session?.compaction?.archive.list() ?? [];
     const payload = (row: typeof records[number]): Record<string, unknown> => row.payload && typeof row.payload === "object" ? row.payload as Record<string, unknown> : {};
-    const summaries = records.filter(r => r.kind === "compaction_usage");
-    for (const [index, row] of summaries.entries()) {
-      const data = payload(row);
-      emit({ type: "call", id: `compaction:${index + 1}`, agentId: "main", purpose: "compaction", model: process.argv[2], usage: data.usage, stopReason: data.stopReason });
-    }
     const requests = records.filter(r => r.kind === "runtime_event").map(r => payload(r).event)
       .filter((e): e is { event: string; data?: { type?: string } } => !!e && typeof e === "object" && "event" in e);
     emit({ type: "compaction_usage_summary", enabled: process.env.CODEBENCH_COMPACTION === "on",
-      summaryCalls: summaries.length, summaryUsageMissing: summaries.filter(r => !payload(r).usage).length,
+      summaryCalls, summaryUsageMissing: summaryCalls - summaryUsages,
       prepared: records.filter(r => r.kind === "compaction_prepared").length,
       refused: records.filter(r => r.kind === "compaction_refused").length,
       readAttempts: requests.filter(e => e.event === "host_request" && e.data?.type === "compaction.read").length,

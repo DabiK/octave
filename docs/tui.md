@@ -1,6 +1,6 @@
 # TUI Octave — conversation et inspection
 
-`npm run chat` ouvre la conversation persistante avec le Principal. Le fournisseur,
+`npm run chatgpt` ouvre une session ChatGPT sans clé API. La première connexion se fait avec `/login openai`. Le lancement général `npm run chat` ouvre la conversation persistante avec le Principal. Le fournisseur,
 le modèle et l’effort peuvent être réglés au repos avec les commandes ci-dessous.
 Le mode one-shot et l’entrée pipée restent disponibles.
 
@@ -17,7 +17,7 @@ Si la copie Python échoue, la reprise conserve le transcript et l’historique 
 cellules et signale que les variables Python n’ont pas été restaurées. Le chat
 affiche une note au premier échec de chaque série de sauvegardes. La reprise
 rétablit le modèle, l’effort, `--subagents` et `--max-depth`, avec priorité à
-`PI_MODEL` pour le modèle. Un drapeau de délégation contradictoire est refusé avec
+`PI_MODEL` dans le lancement général. `npm run chatgpt -- --resume` garde le modèle OpenAI sauvegardé ou utilise Sol et ignore `PI_MODEL`. Un drapeau de délégation contradictoire est refusé avec
 la valeur sauvegardée. `/model` et `/effort` mettent à jour le point de reprise
 disponible, même après le dernier tour. `/new` ouvre une autre conversation et
 l’ancienne sauvegarde reste disponible.
@@ -44,7 +44,7 @@ Les traces de cellules et le texte en cours perdus pendant la coupure ne sont
 pas récupérés.
 
 `/help` liste les commandes disponibles. `/vars`, `/model`, `/effort`, `/login`,
-`/logout`, `/new`, `/compact` et `/skills` relèvent du chat local.
+`/logout`, `/new`, `/compact`, `/session` et `/skills` relèvent du chat local.
 Utilisez `npm run chat` pour ces commandes ou relancez le moteur pour changer sa
 configuration. Les sections sur les variables, la connexion au fournisseur et
 les réglages de la session décrivent le chat local.
@@ -53,35 +53,41 @@ de reprise que le chat.
 
 ## Disposition
 
-L’arbre d’agents reste visible à gauche dès 55 colonnes. Le fil montre les messages
+Le fil occupe toute la largeur en solo. Dès qu’une deuxième vue est disponible,
+l’arbre d’agents apparaît à gauche à partir de 55 colonnes. Le fil montre les messages
 publics et cellules de l’agent sélectionné. La saisie en bas envoie toujours au
 **Principal**, même lorsqu’on consulte un worker ; son libellé l’indique. Les onglets
 d’agents sont sous la saisie. Chaque agent garde son éditeur natif Pi, son brouillon,
-son curseur et son inspecteur. Les workers terminés restent consultables.
+son curseur et son inspecteur. Le fil du principal signale la fin de chaque worker avec son état et la commande
+qui ouvre sa vue. Les workers terminés restent consultables.
 
 Le fond est celui du terminal, sans fond vert imposé. L’interface utilise Pi TUI
 1.8.0, `TuiAltScreen`, `Editor`, `Markdown` et une composition de panneaux locale.
 Le titre indique « OCTAVE · modèle ».
 Le plein écran donne des coordonnées stables pour le clic et restaure le terminal
 à la fermeture. Le fil défile dans l’application ; ce n’est plus le scrollback du
-buffer principal. Dans le chat local, la note `[journal] session=… dossier=…`
-indique l’identifiant et le dossier du journal privé, y compris sans `--debug`.
+buffer principal. Dans le chat local, `/session` affiche l’identifiant et le dossier du journal privé. Avec `--debug` ou en mode ligne, ils apparaissent au démarrage.
 
 ## Saisie et navigation
 
-- Entrée envoie ; Alt+Entrée insère une ligne. ↑ conserve le rappel natif de l’éditeur.
+- F1 ou `/help` ouvre l’aide. F1 préserve la saisie.
+- Entrée envoie le message. Alt+Entrée insère une ligne.
+- En début de texte, ↑ rappelle la saisie précédente. ↓ revient au brouillon depuis l’historique.
+- Ctrl+L ferme le panneau et revient au direct dans le fil consulté, sans perdre la saisie. Le même effet est disponible avec Ctrl+Fin si le terminal transmet cette touche. Un nouvel envoi au principal ramène au direct.
 - ↓ depuis la dernière ligne visuelle rejoint les onglets ; ←→ change d’agent ; ↑ revient à la saisie.
 - Les flèches naviguent d’abord dans un message sur plusieurs lignes ou dans le menu de complétion ouvert.
-- La molette fait défiler le panneau survolé ; au-dessus de la saisie ou des onglets, elle fait défiler le fil. PgUp/PgDn fonctionnent aussi depuis les onglets et l’arbre. Un menu de complétion ouvert garde sa navigation native.
+- La molette fait défiler le panneau survolé. Au-dessus de la saisie ou des onglets, elle fait défiler le fil.
+- PgUp/PgDn font défiler le panneau ouvert depuis la saisie, sinon le fil. Dans les onglets et l’arbre ces touches visent le fil. Un menu de complétion ouvert garde sa navigation native.
+- En remontant dans le fil, la position reste stable pendant les nouvelles réponses. La barre au-dessus de la saisie indique le nombre de lignes restant à parcourir.
 - Cliquer sur un agent ou son onglet change de contexte. Cliquer sur une cellule la déplie/replie ; Ctrl+T le permet aussi.
-- `/cells` ou `/cells N` ouvre le code et les sorties. Ctrl+O fonctionne également pendant une réponse.
+- `/cells` ou Ctrl+O ouvre la dernière cellule de l’agent, y compris pendant une réponse. `/cells N` ouvre la cellule indiquée. En cas d’échec, le panneau s’ouvre sur le canal Erreur.
 - `/vars` actualise les variables de l’agent sélectionné au repos. `/vars nom` ouvre un détail exact ou filtre les noms.
 - `/chat` ou Échap ferme l’inspecteur sans effacer le brouillon. Tab passe de la saisie à l’inspecteur ; Tab y revient.
 - Dans les cellules, ↑↓ choisit la cellule, ←→ son canal, PgUp/PgDn et la molette défilent.
 - Dans les variables, ↑↓ et Entrée sélectionnent/ouvrent ; ← remonte ; → lit la page suivante. Les éléments et pages sont aussi cliquables.
 - `/agents` donne le focus à l’arbre ; `/agent nom` ou `/agent child:N` ouvre directement un agent.
 - `/copy` copie le canal sélectionné avec le presse-papiers macOS. Pi conserve la sélection de texte sur les zones non cliquables.
-- Ctrl+C arrête le tour en cours. Deux pressions au repos à moins de deux secondes d’intervalle quittent. Ctrl+D avec une saisie vide, `/quit` et `/exit` terminent aussi la conversation. Après l’arrêt du tour ou une erreur fournisseur, l’invite revient avec l’historique et le Python du principal.
+- Ctrl+C annule la connexion ou le choix de modèle quand cette interface est ouverte. Pendant un tour, Ctrl+C arrête le tour en cours. Deux pressions au repos à moins de deux secondes d’intervalle quittent. Ctrl+D avec une saisie vide, `/quit` et `/exit` terminent aussi la conversation. Après l’arrêt du tour ou une erreur fournisseur, l’invite revient avec l’historique et le Python du principal.
 
 Le fil reste visible à côté de l’inspecteur sur un terminal large ; sur un terminal
 étroit l’inspecteur passe sous le fil. Sous 55 colonnes, l’agent reste indiqué dans
@@ -133,10 +139,10 @@ réutiliser les noms déjà attribués dans la session.
 
 Chaque cellule a un numéro global au lancement et une identité
 `génération / agentId / cellId`. Deux `cell-2` de runtimes différents ne sont pas
-confondus. Le fil affiche les cellules dès leur début ; le code peut être déplié
-pendant leur exécution. Le libellé reprend le premier commentaire sur sa propre
+confondus. Le fil affiche une ligne par cellule, mise à jour à la fin avec son état et sa durée.
+Le code peut être déplié pendant l’exécution. Le libellé reprend le premier commentaire sur sa propre
 ligne, ou la première ligne d’instruction, avec une ellipse après un mot entier
-si la place manque. Le bootstrap et les inspections locales restent identifiables.
+si la place manque. Les cellules de préparation et les inspections locales restent consultables dans `/cells` sans encombrer le fil.
 
 La copie hôte retient 128 cellules. Le code est conservé jusqu’à 262144 unités UTF-16 ;
 les captures de chaque canal jusqu’à 32768, correspondant à la limite runtime partagée
@@ -193,10 +199,24 @@ conservés restent disponibles : cliquer ne ressuscite pas le kernel.
 
 `/new` attend la fermeture de l’ancien contexte puis crée un Python neuf et un autre
 journal. Les anciennes vues sont marquées comme archives. `/skills` affiche le
-catalogue de la session. `/compact` et `/compact status` signalent que la compaction
-est indisponible dans la CLI, où le service est désactivé.
-`/settings tools off|on` règle les statuts ; `/settings cells expanded|compact` ouvre
+catalogue de la session.
+`/settings tools off|on` règle l’affichage des durées et des notifications d’outil.
+Les cellules observées restent accessibles. `/settings cells expanded|compact` ouvre
 l’inspecteur ou revient au fil. Les réglages sont locaux au lancement.
+
+La barre d’état du principal affiche par exemple « contexte 64 % ». Le chat et la TUI
+attachée signalent chaque synthèse publiée par son déclencheur et l’occupation avant
+et après. Dans le chat local, `/compact garde les chemins` demande une synthèse pour
+la prochaine requête. `/compact status` affiche l’occupation, la source de l’estimation, l’état de publication et la dernière consommation de synthèse. Le total du tour inclut les synthèses observées et signale une consommation manquante. En mode attaché, seuls les événements reçus sont comptabilisés.
+
+Le chat et le moteur activent la compaction par défaut. `--compaction off` la désactive.
+La carte envoyée au principal à partir du seuil d’invitation lui indique comment
+utiliser `await compaction.compact(consigne)`. `OCTAVE_COMPACTION_INVITE` et
+`OCTAVE_COMPACTION_NET` règlent les deux seuils. `OCTAVE_CONTEXT_WINDOW` permet
+d’essayer une fenêtre plus petite. Un fork ou un checkpoint part de la vue compactée
+courante. À la reprise, seul le principal peut relire les sources dans les archives
+privées précédentes. Le bilan signale une archive indisponible. Voir le [guide de la
+compaction](compaction.md).
 
 Sans terminal interactif, les lignes restent traitées successivement et la sortie
 one-shot reste inchangée. Les commandes de navigation, de clic et `/copy` concernent

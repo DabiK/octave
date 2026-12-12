@@ -92,6 +92,8 @@ export class SessionLog {
   private readonly cleanPatterns = redactor({});
   private readonly unsubscribers = new Map<string, () => void>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
+  private compactingPrincipal = false;
+  private readonly deferredCellCode = new Map<string, ReturnType<SessionLog["excerpt"]>>();
   private readonly heartbeat: ReturnType<typeof setInterval>;
   private readonly origins = new Map<string, string | null>();
   private readonly pythonActivity = new Map<string, PythonActivity>();
@@ -255,10 +257,22 @@ export class SessionLog {
             ...(callId ? { callId } : {}), ...(usage ? { usage } : {}),
             ...(event.message.stopReason === "error" ? { error: "Échec du fournisseur (diagnostic brut omis)." } : {}) }, agentId);
         }
-        if (event.type === "tool_execution_start") this.record("tool_started", { toolCallId: event.toolCallId, toolName: event.toolName,
-          ...(event.toolName === "python_repl" && typeof event.args?.code === "string" ? { code: this.excerpt(event.args.code) } : {}) }, agentId);
-        if (event.type === "tool_execution_end") this.record("tool_finished", { toolCallId: event.toolCallId, toolName: event.toolName,
-          isError: event.isError, outputTextOmitted: true }, agentId);
+        if (event.type === "tool_execution_start") {
+          const code = event.toolName === "python_repl" && typeof event.args?.code === "string" ? event.args.code : undefined;
+          let excerpt = code === undefined ? undefined : this.excerpt(code);
+          if (agentId === "main" && this.compactingPrincipal && code !== undefined) {
+            // Une consigne peut passer par un alias Python. Attendre la fin de la cellule permet d'omettre son extrait.
+            if (!/\bcompact\b/.test(code) && excerpt) this.deferredCellCode.set(event.toolCallId, excerpt);
+            excerpt = undefined;
+          }
+          this.record("tool_started", { toolCallId: event.toolCallId, toolName: event.toolName, ...(excerpt ? { code: excerpt } : {}) }, agentId);
+        }
+        if (event.type === "tool_execution_end") {
+          const code = agentId === "main" ? this.deferredCellCode.get(event.toolCallId) : undefined;
+          if (agentId === "main") this.deferredCellCode.delete(event.toolCallId);
+          this.record("tool_finished", { toolCallId: event.toolCallId, toolName: event.toolName,
+            isError: event.isError, outputTextOmitted: true, ...(code ? { code } : {}) }, agentId);
+        }
       } catch { this.fail(); }
     });
     this.unsubscribers.get(agentId)?.();
@@ -284,6 +298,7 @@ export class SessionLog {
           const first = !this.sequence;
           this.record("session_resumed", { from: event.from, messages: event.messages, turns: event.turns,
             restored: event.restored, failed: names(event.failed).map(name => this.mask(name)), python: event.python, ms: event.ms,
+            ...(typeof event.compactionArchive === "string" ? { compactionArchive: event.compactionArchive } : {}),
             lastUser: this.excerpt(String(event.lastUser ?? "")), lastAssistant: this.excerpt(String(event.lastAssistant ?? "")) });
           if (first) this.recordStarted();
           break;
@@ -292,7 +307,9 @@ export class SessionLog {
           skipped: names(event.skipped).map(name => this.mask(name)), python: event.python, bytes: event.bytes, ms: event.ms }, agentId); break;
         case "resume_save_failed": this.record("resume_save_failed", { reason: this.excerpt(String(event.reason)),
           ...(event.transcriptSaved ? { transcriptSaved: true } : {}) }, agentId); break;
-        case "agent_created": this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
+        case "agent_created":
+          if (agentId === "main") this.compactingPrincipal = event.compaction === "on";
+          this.record("agent_created", { piSessionId: event.sessionId, model: event.model, subagents: event.subagents }, agentId); break;
         case "agent_configured": this.record("agent_configured", { model: event.model,
           ...(typeof event.contextWindow === "number" && Number.isFinite(event.contextWindow) ? { contextWindow: event.contextWindow } : {}),
           requestedThinkingLevel: event.requestedThinkingLevel, effectiveThinkingLevel: event.effectiveThinkingLevel,
@@ -305,8 +322,12 @@ export class SessionLog {
           message: this.excerpt(String(event.message ?? "")) }, agentId); break;
         case "team_message_delivered": this.record("team_message_delivered", { seq: event.seq, to: event.to }, agentId); break;
         case "team_notice": this.record("team_notice", { kind: event.kind, pending: event.pending, callId: event.callId }, agentId); break;
-        case "compaction_usage": this.record("compaction_finished", { durationMs: event.durationMs, usage: usageOf(event.usage) }, agentId); break;
-        case "compaction_refused": this.record("compaction_refused", { reason: this.excerpt(String(event.reason ?? "")) }, agentId); break;
+        case "context_gauge": this.record("context_gauge", { tokens: event.tokens, window: event.window, percent: event.percent, source: event.source }, agentId, origin); break;
+        case "context_notice": this.record("context_notice", { percent: event.percent }, agentId); break;
+        case "compaction_finished": this.record("compaction_finished", { durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage),
+          trigger: event.trigger, before: event.before, after: event.after, instructions: event.instructions === true }, agentId); break;
+        case "compaction_refused": this.record("compaction_refused", { reason: this.excerpt(String(event.reason ?? "")), trigger: event.trigger,
+          durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage) }, agentId); break;
         case "model_input":
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
@@ -319,7 +340,9 @@ export class SessionLog {
           this.flushPythonActivity(agentId, cellId);
           this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
         case "runtime_event": {
-          const runtime = event.event as { event?: string; text?: string } | undefined;
+          const runtime = event.event as { event?: string; text?: string; data?: { type?: string } } | undefined;
+          // Le principal n'exécute qu'un outil à la fois. Les requêtes hôte n'ont pas d'identifiant de cellule fiable.
+          if (agentId === "main" && runtime?.event === "host_request" && runtime.data?.type === "compaction.compact") this.deferredCellCode.clear();
           if ((runtime?.event === "stdout" || runtime?.event === "stderr" || runtime?.event === "result") && typeof runtime.text === "string") {
             // Output arrives in arbitrary fragments and may already be runtime-truncated.
             // Persist activity only: per-fragment masking cannot protect split credentials.
@@ -427,6 +450,10 @@ export async function inspectSession(root: string, id: string, options: { worker
       if (event.type === "tool_finished") { worker.status = event.data.isError ? "tool_error" : "tool_finished"; delete worker.tool; }
       if (event.type === "task_finished") worker.resultStatus = event.data.status;
       if (event.type === "assistant_message") { worker.lastMessage = event.data.excerpt; worker.status = event.data.stopReason === "error" ? "error" : event.data.stopReason === "aborted" ? "cancelled" : "responded"; addUsage(worker, event.data.usage); }
+      if ((event.type === "compaction_finished" || event.type === "compaction_refused") && typeof event.data.durationMs === "number") {
+        if (event.data.usage) addUsage(worker, event.data.usage);
+        else worker.missingSummaryUsage = Number(worker.missingSummaryUsage ?? 0) + 1;
+      }
       if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
       if (event.type === "agent_settled") Object.assign(worker, event.data);
       worker.lastEvent = event.type; worker.updatedAt = event.at;

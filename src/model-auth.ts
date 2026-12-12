@@ -35,8 +35,8 @@ export function hasModelAuth(directory: string): boolean {
 }
 
 const credentialMetadata = new Set(["type", "expires", "scopes", "clientId"]);
-export async function createModelAuth(directory = modelAuthDirectory(), onSecrets?: (values: readonly string[]) => void):
-Promise<{ credentials: CredentialStore; login: LoginOptions }> {
+export async function createModelAuth(directory = modelAuthDirectory(), onSecrets?: (values: readonly string[]) => void, { oauthOnly = false } = {}):
+Promise<{ credentials: CredentialStore; login: LoginOptions; oauthOnly: boolean }> {
   const root = authRoot(directory);
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -111,21 +111,23 @@ Promise<{ credentials: CredentialStore; login: LoginOptions }> {
         return result;
       } finally { await release(); }
     }
+    // Le mode ChatGPT ne présente jamais une clé stockée à Pi, même après /logout.
+    const visible = (value?: Credential) => oauthOnly && value?.type !== "oauth" ? undefined : value;
     const credentials: CredentialStore = {
-      async read(provider, options) { options?.signal?.throwIfAborted(); return read()[provider]; },
-      async list(options) { options?.signal?.throwIfAborted(); return Object.entries(read()).map(([providerId, value]) => ({ providerId, type: value.type })); },
+      async read(provider, options) { options?.signal?.throwIfAborted(); return visible(read()[provider]); },
+      async list(options) { options?.signal?.throwIfAborted(); return Object.entries(read()).filter(([, value]) => visible(value)).map(([providerId, value]) => ({ providerId, type: value.type })); },
       modify(provider, fn, options) { return locked(async check => {
         const data = read();
-        const next = await fn(data[provider]);
+        const next = await fn(visible(data[provider]));
         options?.signal?.throwIfAborted();
         check();
         if (next !== undefined) { data[provider] = next; write(data); }
-        return data[provider];
+        return visible(data[provider]);
       }, options); },
-      delete(provider, options) { return locked(async () => { const data = read(); delete data[provider]; write(data); }, options); },
+      delete(provider, options) { return locked(async () => { const data = read(); if (!visible(data[provider])) return; delete data[provider]; write(data); }, options); },
     };
     await credentials.list();
-    return { credentials, login: { agentName: "Harness", getDeviceId() {
+    return { credentials, oauthOnly, login: { agentName: "Harness", getDeviceId() {
       const path = join(root, "device-id");
       try {
         createPrivateFile(path, randomUUID());
