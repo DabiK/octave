@@ -310,7 +310,7 @@ export class CompactionService {
     return this.view(messages, refs);
   }
 
-  async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize): Promise<AgentMessage[]> {
+  async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize, reserveLastCall = false): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -333,6 +333,7 @@ export class CompactionService {
       const refusal = this.netRefusal;
       if (!pending && (before.tokens < this.ceiling || (refusal
         && before.tokens - refusal.tokens < this.options.contextWindow * 0.05 && this.agentCalls - refusal.calls < 3))) return view;
+      if (reserveLastCall) throw new Error("review_reserved");
       if (this.archiveFailed) throw new Error("archive_failed");
       if (signal?.aborted) throw new Error("aborted");
       const attempt = digest(view);
@@ -447,7 +448,7 @@ export class CompactionService {
           after: this.measure(messages, () => contextSize(this.view(messages, refs)).estimatedTokens), instructions: Boolean(pending?.instructions) });
       });
     } catch (error) {
-      const allowed = /^(archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
+      const allowed = /^(review_reserved|archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
       const reason = error instanceof Error && allowed.test(error.message) ? error.message : "compaction_failed";
       if (this.pending === pending) this.pending = undefined;
       if (metrics || this.configuration.useProviderUsage) {

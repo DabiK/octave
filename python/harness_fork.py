@@ -36,6 +36,8 @@ def _write_snapshot(directory, excluded=()):
 
 def snapshot_for_resume(directory, team, compaction):
     rebound = (*FACADES, 'sys', 'bind_shared', 'SharedConflict', 'SharedPermissionError', 'SharedValueError')
+    if 'harness_reminder' in sys.modules and _namespace().get('reminder') is sys.modules['harness_reminder'].reminder:
+        rebound += ('reminder',)
     if team:
         rebound += ('team',)
     if compaction:

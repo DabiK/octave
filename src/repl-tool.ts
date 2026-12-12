@@ -1,3 +1,5 @@
+import { REMINDER_API } from "./reminders.ts";
+import type { Reminders } from "./reminders.ts";
 import { COMPACTION_INSTRUCTIONS } from "./compaction/service.ts";
 import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
@@ -112,8 +114,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   sourceRequest?: string;
   /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
   teamNotice?: () => TeamNotice | undefined;
-  /** One final checkpoint for plain-text endings with an unread inbox. */
-  deferTeamFinish?: () => number;
+  /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
+  deferFinish?: () => { unread: number; reminder: boolean } | undefined;
+  reminders?: Reminders;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
   resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
@@ -137,6 +140,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const notice = purpose === "agent" ? options.teamNotice?.() : undefined;
     const contextNotice = purpose === "agent" ? options.compaction?.notice() : undefined;
     let context = notice ? withNotice(originalContext, teamNoticeText(notice)) : originalContext;
+    const personal = purpose === "agent" ? options.reminders?.notice() : undefined;
+    if (personal) context = withNotice(context, personal.text);
     if (contextNotice) context = withNotice(context, contextNotice.text);
     const currentPolicy = thinkingPolicy(currentModel, options.getThinkingLevel?.());
     const effectiveOptions = { ...streamOptions,
@@ -144,6 +149,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
     if (!observe) return streamFn(currentModel, context, effectiveOptions);
+    if (personal) observe({ type: "reminder_notice", callId, kinds: personal.kinds });
     if (notice) observe({ type: "team_notice", callId, ...notice });
     if (contextNotice) observe({ type: "context_notice", callId, percent: contextNotice.percent });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
@@ -171,6 +177,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
         EXECUTION_INSTRUCTIONS,
         ENVIRONMENT_API,
         SHARED_API,
+        ...(options.reminders ? [REMINDER_API] : []),
         ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, FORK_API]),
         ...(options.completion ? [TASK_INSTRUCTIONS] : []),
         ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le niveau de raisonnement configuré par l'hôte est hérité par les enfants ; Pi l'adapte aux niveaux pris en charge par chaque modèle. Au spawn, thinking peut être omis (héritage) ou valoir 'max'. Le rôle n'est pas une restriction d'accès."] : []),
@@ -187,14 +194,16 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       transformContext: (messages, signal) => options.compaction!.transform(messages, signal,
         async request => (await callStream("compaction", agent.state.model, request.context, {
           signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`,
-        })).result()),
+        })).result(),
+        // Une remise différée réserve le dernier appel disponible à l’agent.
+        options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls),
     } : {}),
     toolExecution: "sequential",
     ...(options.completion ? { finishTurn: (turn, signal) => {
       const decision = options.completion!.finishTurn(turn, signal);
       if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
       if (!decision && turn.message.stopReason === "stop" && !turn.toolResults.length && !signal?.aborted
-        && options.deferTeamFinish?.()) return { action: "continue" };
+        && options.deferFinish?.()) return { action: "continue" };
       return decision;
     } } : {}),
     streamFn: (...args) => callStream("agent", ...args),

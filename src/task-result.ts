@@ -31,15 +31,17 @@ export class TaskCompletion {
     this.failure = undefined;
   }
 
-  submit(data: Record<string, unknown>, activeCellId?: string, deferFinish?: () => number) {
+  submit(data: Record<string, unknown>, activeCellId?: string, deferFinish?: () => { unread: number; reminder: boolean } | undefined) {
     if (!activeCellId || data.cell !== activeCellId) throw new AgentRunError("task.finish doit provenir de la cellule active.");
     if (this.pending || this.accepted) throw new AgentRunError("task.finish déjà demandé pour ce run.");
     if (!envelope.check(data.result)) throw new AgentRunError("task.finish : status done|partial|blocked, artifact JSON, checks et remaining listes de textes requis.");
     const serialized = JSON.stringify(data.result);
     if (serialized.length > MAX_CELL_CHARS) throw new AgentRunError("Résultat task.finish trop volumineux ; utiliser des références.");
     const copy: TaskResult = JSON.parse(serialized);
-    const unread = deferFinish?.() ?? 0;
-    if (unread) return { pending: false, unread, message: "Consulte les messages avec await team.messages(unread=True), puis remets ton résultat." };
+    const deferred = deferFinish?.();
+    if (deferred) return { pending: false, unread: deferred.unread, message: deferred.unread
+      ? "Consulte les messages avec await team.messages(unread=True), puis remets ton résultat."
+      : "Point de contrôle demandé. Examine le rappel au prochain appel, puis remets ton résultat." };
     freeze(copy);
     this.pending = copy;
     return { pending: true };

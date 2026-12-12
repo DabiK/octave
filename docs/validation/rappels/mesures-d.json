@@ -1,0 +1,113 @@
+{
+  "arm": "D",
+  "status": "échec",
+  "ok": false,
+  "obligations": {
+    "proof": false,
+    "contract": false,
+    "removed": true
+  },
+  "calls": 3,
+  "total": 3,
+  "ms": 54903,
+  "quota": null,
+  "halt": "fournisseur",
+  "missing": 1,
+  "usage": [
+    {
+      "actor": "main",
+      "input": 3310,
+      "output": 1209,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    {
+      "actor": "main",
+      "input": 10220,
+      "output": 353,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    }
+  ],
+  "trace": [
+    {
+      "actor": "main",
+      "type": "appel",
+      "ms": 382
+    },
+    {
+      "actor": "child:1",
+      "type": "child_admitted",
+      "ms": 33628
+    },
+    {
+      "actor": "main",
+      "type": "reminder.after",
+      "ms": 33636
+    },
+    {
+      "actor": "main",
+      "type": "reminder.before",
+      "ms": 33641
+    },
+    {
+      "actor": "main",
+      "type": "appel",
+      "ms": 33680
+    },
+    {
+      "actor": "child:1",
+      "type": "appel",
+      "ms": 33912
+    },
+    {
+      "actor": "child:1",
+      "type": "erreur",
+      "ms": 35751,
+      "detail": "overload"
+    },
+    {
+      "actor": "child:1",
+      "type": "agent_settled",
+      "ms": 35775,
+      "detail": "error"
+    },
+    {
+      "actor": "main",
+      "type": "reminder.cancel",
+      "ms": 54793
+    },
+    {
+      "actor": "main",
+      "type": "task.wait",
+      "ms": 54798
+    },
+    {
+      "actor": "main",
+      "type": "compaction.compact",
+      "ms": 54813
+    },
+    {
+      "actor": "synthèse",
+      "type": "appel",
+      "ms": 54851
+    },
+    {
+      "actor": "main",
+      "type": "compaction_refused",
+      "ms": 54860,
+      "detail": "compaction_failed"
+    },
+    {
+      "actor": "main",
+      "type": "appel",
+      "ms": 54867
+    },
+    {
+      "actor": "main",
+      "type": "erreur",
+      "ms": 54872,
+      "detail": "fournisseur"
+    }
+  ]
+}

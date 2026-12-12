@@ -267,6 +267,25 @@ npm run chat -- --subagents off   # mode solo : délégation refusée côté hô
 npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 niveaux
 ```
 
+## Rappels programmables
+
+Pendant une demande, chaque agent peut se laisser des rappels dans son Python. Aucun rythme personnel n’est imposé. Par exemple, demandez à Octave de programmer un contrôle de compatibilité avant de rendre son travail.
+
+```python
+ci = await reminder.after(minutes=10, message="Vérifier la CI")
+await reminder.after(calls=3, message="Réexaminer le diagnostic")
+await reminder.before("finish", message="Vérifier la compatibilité des sessions")
+print(await reminder.list())
+await reminder.cancel(ci)
+```
+
+- **Délai ou nombre d’appels**. Le modèle reçoit le texte au prochain appel naturel éligible. Avec `calls=1`, c’est sa prochaine décision. Les synthèses et les appels des autres agents ne comptent pas. Une échéance ne réveille pas un agent, ne coupe pas une cellule et ne lance aucune commande.
+- **Répétition bornée**. `await reminder.every(minutes=15, count=4, message="Contrôler la progression")` regroupe les échéances manquées dans un seul avis avec leur nombre.
+- **Données partagées**. `await reminder.on_change("suivi", message="Relire le bilan")` signale une fois le prochain changement de version, même si l’agent en est l’auteur. Pour un tableau de lots, préciser un lot existant avec `lot="T1"`. Les droits de lecture sont contrôlés au départ puis à la livraison. L’avis ne contient pas la valeur.
+- **Avant la fin**. `before("finish")` demande explicitement un point de contrôle qui peut coûter un appel de plus. Octave reporte une seule fois la réponse libre ou la remise `task.finish`, en commun avec la dernière vérification de la boîte d’équipe. Si le plafond d’appels est atteint, la remise reste prioritaire. Après le contrôle, l’agent peut corriger son travail et rendre sa réponse définitive.
+
+Les rappels survivent à la compaction pendant la demande en cours. Ils expirent à la fin de la demande, à son interruption ou à la fermeture de l’agent. Un worker ou un fork démarre avec une liste vide. Les avis sont transitoires. Une erreur de transport peut empêcher leur livraison. Un agent peut conserver au plus 16 rappels de 512 caractères chacun. Évitez les secrets dans les messages, car le code des cellules peut apparaître dans les journaux. [Protocole et résultats des essais](docs/validation/rappels/bilan.md).
+
 ## Limites
 
 | Sujet | Comportement actuel |
