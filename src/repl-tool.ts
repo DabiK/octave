@@ -91,6 +91,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
       observe?.({ type: "repl_start", toolCallId, code });
       try {
         const result = await runtime.execute(code, signal);
+        runtime.images.bind(result.id, toolCallId);
         const preview = cellPreview(result, runtime.displayChars);
         const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
         observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
@@ -141,25 +142,30 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const personal = purpose === "agent" ? options.reminders?.notice() : undefined;
     if (personal) context = withNotice(context, personal.text);
     if (contextNotice) context = withNotice(context, contextNotice.text);
+    if (purpose === "agent") {
+      runtime.images.enabled = currentModel.input.includes("image");
+      if (runtime.processNotices.length) context = withNotice(context, runtime.processNotices.splice(0).join("\n"));
+    }
+    const outgoing = purpose === "agent" ? runtime.images.attach(context) : context;
     const currentPolicy = thinkingPolicy(currentModel, options.getThinkingLevel?.());
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
-    if (!observe) return streamFn(currentModel, context, effectiveOptions);
+    if (!observe) return streamFn(currentModel, outgoing, effectiveOptions);
     if (personal) observe({ type: "reminder_notice", callId, kinds: personal.kinds });
     if (notice) observe({ type: "team_notice", callId, ...notice });
     if (contextNotice) observe({ type: "context_notice", callId, percent: contextNotice.percent });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
-    return streamFn(currentModel, context, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
+    return streamFn(currentModel, outgoing, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
       const replacement = await streamOptions?.onPayload?.(payload, payloadModel);
       const sentPayload = replacement ?? payload;
       const providerThinkingType = sentPayload && typeof sentPayload === "object" && "thinking" in sentPayload
         ? (sentPayload as { thinking?: { type?: unknown } }).thinking?.type : undefined;
       observe({ type: "model_payload", callId, purpose, boundary: "provider-onPayload/post-conversion/pre-send",
         ...currentPolicy, providerThinkingType: typeof providerThinkingType === "string" ? providerThinkingType : null,
-        payload: payloadFields(sentPayload) });
+        payload: outgoing === context ? payloadFields(sentPayload) : { imagesOmitted: true } });
       return replacement;
     } });
   };
@@ -181,10 +187,16 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
           signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`,
         })).result(),
         // Une remise différée réserve le dernier appel disponible à l’agent.
-        options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls),
+        options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls, runtime.images.waiting),
     } : {}),
     toolExecution: "sequential",
+    steeringMode: "all",
     ...(options.completion ? { finishTurn: (turn, signal) => {
+      // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
+      if (agent.hasQueuedMessages() && !signal?.aborted) {
+        options.completion!.reset();
+        return { action: "continue" };
+      }
       const decision = options.completion!.finishTurn(turn, signal);
       if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
       if (!decision && turn.message.stopReason === "stop" && !turn.toolResults.length && !signal?.aborted
@@ -193,6 +205,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } } : {}),
     streamFn: (...args) => callStream("agent", ...args),
   });
+  agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });
   if (options.resume) agent.sessionId = options.resume.sessionId;
   if (observe) {
     observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,

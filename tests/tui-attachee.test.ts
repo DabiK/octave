@@ -585,3 +585,20 @@ test("la TUI attachée affiche le bilan d’une session reprise", timeout, async
   assert.match(client.screen.output, /Variables non restaurées · gen/);
   assert.match(client.screen.output, /Dernier message · dernière question/);
 });
+
+test("La TUI attachée transmet une correction au moteur actif", timeout, async t => {
+  let calls = 0;
+  let correct = () => {};
+  const { hub, tui } = await engine(t, (model, context) => {
+    if (++calls === 1) return response(model, [cell("valeur = 5")], "toolUse");
+    assert.match(JSON.stringify(context.messages.at(-1)), /garder cinq/);
+    return response(model, [text("correction respectée")]);
+  }, event => { if (event.type === "repl_start") correct(); });
+  const client = tui();
+  await client.ready();
+  correct = () => client.screen.type("/steer garder cinq");
+  client.screen.type("total");
+  await until(() => client.screen.output.includes("correction respectée"), "correction prise en compte");
+  await hub.waitForTurn();
+  assert.deepEqual(client.sockets[0]!.socket.commands.map(c => c.type), ["send", "steer"]);
+});

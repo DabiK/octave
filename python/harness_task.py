@@ -77,10 +77,12 @@ class TaskLifecycle:
 
 class Task(TaskLifecycle):
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
-                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None):
+                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False):
         """Démarrer un agent avec un Python neuf et rendre sa poignée sans attendre.
 
         Sans objectif, transmettre la demande exacte. Modèle et effort hérités par défaut.
+        keep=True conserve le worker pour task.follow_up pendant la demande et occupe une place.
+        cwd choisit un dossier existant, relatif au dossier initial du parent ou absolu.
         Choisir team_brief dès le lancement pour rendre la mission visible à l’équipe.
         access={'donnees': 'read'} accorde la lecture d’un espace partagé.
         """
@@ -97,7 +99,7 @@ class Task(TaskLifecycle):
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
-        if name is None or access is not None or team_brief is not None:
+        if name is None or access is not None or team_brief is not None or cwd is not None or keep:
             kwargs = {'name': name} if name is not None else {}
             if access is not None:
                 kwargs['access'] = access
@@ -108,6 +110,10 @@ class Task(TaskLifecycle):
             if thinking is not None:
                 kwargs['thinking'] = thinking
             data = {'prompt': prompt, 'kwargs': kwargs}
+            if keep:
+                data['keep'] = keep
+            if cwd is not None:
+                data['cwd'] = str(cwd)
             if name is None:
                 data['defaultName'] = _worker_name(objective)
             payload = await host_request('rlm.run', data)
@@ -154,6 +160,18 @@ class Task(TaskLifecycle):
                 harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
             raise
         return SimpleNamespace(**payload)
+
+    async def follow_up(self, target, text):
+        """Relancer un enfant déjà attendu avec keep=True. Attendre à nouveau avec task.wait."""
+        return await host_request('task.follow_up', {'target': _selector(target), 'text': text})
+
+    async def steer(self, target, text):
+        """Corriger la mission d'un enfant actif à sa prochaine décision."""
+        return await host_request('task.steer', {'target': _selector(target), 'text': text})
+
+    async def cancel(self, target):
+        """Arrêter cet enfant et ses descendants, garder la remise consultable."""
+        return Remise(await host_request('task.cancel', {'target': _selector(target)}))
 
     async def collect(self, targets=None):
         """Lire les remises disponibles sans attendre. Un enfant actif a le statut running."""

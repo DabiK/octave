@@ -119,7 +119,7 @@ Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez 
 
 **F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
 
-**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Vous pouvez préparer le prochain message pendant une réponse ; les demandes sont traitées successivement.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. Les entrées redirigées restent séquentielles.
 
 Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
 
@@ -128,6 +128,7 @@ L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal
 | Commande | Usage |
 | :--- | :--- |
 | `/help` | Commandes et raccourcis disponibles |
+| `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
 | `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
@@ -221,6 +222,30 @@ resultat = await bash("rg --files src", timeout=30)
 print(resultat.exit_code, resultat.output[:2000])
 ```
 
+### Processus et images
+
+Pour lancer une commande et continuer à travailler, utilisez une poignée dans le Python de l’agent.
+
+```python
+tests = await process.start("npm test")
+await tests.notify_on_exit()
+# Dans une autre cellule, pendant que les tests tournent
+print(await tests.status(), await tests.tail(20))
+# Après la fin ou lorsque la suite du travail en dépend
+resultat = await tests.wait(timeout=30)
+print(resultat.exit_code)
+```
+
+Le délai de `wait` laisse la commande en vie. `await tests.stop()` arrête son groupe. Lancez la commande sans `&`. L’avis facultatif signale le PID et le code de sortie au prochain appel naturel de cet agent, sans réveil automatique. `await process.list()` donne les statuts et `process.get(pid)` retrouve une poignée. Chaque Python retient au plus 32 entrées et écarte une commande terminée pour faire de la place. Les commandes peuvent traverser plusieurs messages du chat tant que le même Python reste actif. Elles sont arrêtées à sa fermeture et ne sont pas restaurées par une reprise ou un fork. Pour arrêter une commande en cours après une interruption de tour, utilisez sa poignée.
+
+Pour inspecter une capture réalisée avec une CLI de navigateur, un graphique ou un autre fichier local, l’agent peut joindre des pixels à sa prochaine décision.
+
+```python
+await repl.image("capture.png")
+```
+
+Le modèle doit accepter les images. PNG et JPEG uniquement, 12 Mio maximum par fichier et quatre images au plus avant le prochain appel. Pi adapte le rendu à 2 000 pixels par côté et à 2 Mio encodés par image. Cette action transmet le contenu au fournisseur. Les pixels joints sont temporaires et restent hors des journaux, de la synthèse et du transcript de reprise. Conservez le fichier si une nouvelle inspection est nécessaire. Un fichier modifié sera relu dans son état courant. Une image encodée manuellement dans du texte ou une variable Python suit les règles ordinaires de ces données.
+
 Pour déléguer une tâche autonome :
 
 ```python
@@ -233,6 +258,20 @@ if remise.status in ("done", "partial", "blocked"):
 ```
 
 `task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
+
+Le paramètre `cwd` de `task.spawn` et `task.run` choisit un dossier existant, absolu ou relatif au dossier de lancement du parent. Le worker y charge les consignes et skills du projet. Préparez vos worktrees avec Git avant de les désigner. Les agents conservent les permissions du compte local. Un fork garde le répertoire de départ du principal.
+
+```python
+h = await task.spawn("Vérifier le contrat public", cwd="../revue", keep=True)
+# Tant qu’il travaille, si la consigne change
+await task.steer(h, "Inclure les clients historiques")
+premiere = await task.wait(h)
+# Une fois la remise obtenue, si un complément est nécessaire
+await task.follow_up(h, "Préciser le cas limite détecté")
+suite = await task.wait(h)
+```
+
+Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
 
 Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
 

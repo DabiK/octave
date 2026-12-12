@@ -1,9 +1,9 @@
 import { Reminders } from "./reminders.ts";
 import { once } from "node:events";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { CompactionService } from "./compaction/service.ts";
@@ -38,7 +38,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -79,7 +79,23 @@ function closeOpenCalls(messages: AgentMessage[], text: string): AgentMessage[] 
   }
   return base;
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function correction(text: unknown): UserMessage {
+  if (typeof text !== "string" || !text.trim() || text.length > MAX_CELL_CHARS) throw new AgentRunError("Correction vide ou trop longue.");
+  return { role: "user", content: text, timestamp: Date.now() };
+}
+
 interface Child {
+  cwd: string;
+  corrections: UserMessage[];
+  /** Pour keep=True uniquement. done reste la fermeture définitive du kernel. */
+  round?: ReturnType<typeof deferred<void>>;
+  resume?: (text?: string) => void;
   parentId: string;
   depth: number;
   id: string;
@@ -100,13 +116,17 @@ interface Child {
 }
 
 /** Foreground wait on existing completion promises; no polling and no extra model turn. */
+function roundDone(child: Child) {
+  return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
+}
+
 async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const cleanup = () => signal.removeEventListener("abort", abort);
     const abort = () => { cleanup(); reject(new AgentRunError("Attente enfants interrompue.")); };
     signal.addEventListener("abort", abort, { once: true });
-    void Promise.all(selected.map(child => child.done)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+    void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
   });
 }
 
@@ -421,6 +441,7 @@ export class AgentSession {
         content: [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] } : undefined;
       try { answer = await runPrompt(this.agent, user ?? prompt, this.completion); }
       finally {
+        this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
         if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
         this.request = undefined;
@@ -462,6 +483,14 @@ export class AgentSession {
     }
   }
 
+  steer(text: string): void {
+    if (this.request === undefined || !this.acceptingChildren || !this.agent.state.isStreaming || this.completion.result || this.turnInterrupted) {
+      throw new AgentRunError("Aucun tour à réorienter. Envoyez un nouveau message.");
+    }
+    this.agent.steer(correction(text));
+    this.request += "\n\nCorrection utilisateur : " + text;
+  }
+
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
   interrupt(): void {
     if (!this.active || this.stopped || this.turnInterrupted) return;
@@ -499,6 +528,12 @@ export class AgentSession {
   }
 
   private cancel(child: Child): void {
+    if (child.resume) {
+      const release = child.resume;
+      child.resume = undefined;
+      release();
+      return;
+    }
     if (child.status !== "running") return;
     child.status = "cancelled";
     this.shared.revoke(child.id);
@@ -535,7 +570,7 @@ export class AgentSession {
 
   private snapshot(child: Child) {
     return {
-      rlm_child_id: child.id, session_name: child.name, session_dir: this.runtime.cwd,
+      rlm_child_id: child.id, session_name: child.name, session_dir: child.cwd,
       status: child.status, settled: child.status !== "running",
       answer_text: child.answer ?? null, answer_preview: child.answer?.slice(0, 256) ?? null,
       result: child.result ?? null,
@@ -597,7 +632,7 @@ export class AgentSession {
       return this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Agent enfant leaf : délégation indisponible.");
-    if (owner && !["task.wait", "task.collect", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
+    if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session fermée.");
     assertSubagentOperation(this.subagents, data.type);
@@ -609,6 +644,33 @@ export class AgentSession {
       case "task.finish": {
         if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
         return this.completion.submit(data, this.runtime.activeCellId, () => this.deferFinish("main", this.modelCallBudget.used, this.reminders));
+      }
+      case "task.follow_up": {
+        const child = this.target(data.target, parentId);
+        if (!child.resume || child.status !== "done") throw new AgentRunError("Relance réservée à un worker terminé avec keep=True.");
+        const message = correction(data.text);
+        const resume = child.resume;
+        child.resume = undefined;
+        child.round = deferred<void>();
+        child.corrections = [];
+        child.answer = child.result = child.duration = undefined;
+        child.status = "running";
+        resume(String(message.content));
+        return true;
+      }
+      case "task.steer": {
+        const child = this.target(data.target, parentId);
+        if (child.status !== "running" || (child.agent && !child.agent.state.isStreaming)) throw new AgentRunError("Worker inactif.");
+        const message = correction(data.text);
+        child.corrections.push(message);
+        child.agent?.steer(message);
+        return true;
+      }
+      case "task.cancel": {
+        const child = this.target(data.target, parentId);
+        this.cancel(child);
+        await child.done;
+        return this.snapshot(child);
       }
       case "task.collect":
       case "task.wait": {
@@ -640,7 +702,7 @@ export class AgentSession {
             const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
             const timer = setTimeout(() => { cleanup(); resolve(); }, Number(data.timeout_ms));
             signal.addEventListener("abort", abort, { once: true });
-            void Promise.all(selected.map(child => child.done)).then(() => { cleanup(); resolve(); });
+            void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); });
           });
         }
         return { results: selected.map(child => this.snapshot(child)) };
@@ -703,14 +765,20 @@ export class AgentSession {
     if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
     if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Nom enfant déjà utilisé (éventuellement attribué d'office à un worker lancé sans name) ; choisir un autre name.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
-    if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Sélecteur modèle vide/invalide ; omettre model pour hériter.");
+    if (data.keep !== undefined && typeof data.keep !== "boolean") throw new AgentRunError("keep doit être un booléen.");
+    const base = owner?.cwd ?? this.runtime.cwd;
+    if (data.cwd !== undefined && (typeof data.cwd !== "string" || !data.cwd.trim())) throw new AgentRunError("Dossier enfant invalide.");
+    const cwd = typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new AgentRunError("Dossier enfant introuvable.");
     const inherited = owner?.model ?? this.model;
     const selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     const model = this.access.resolve(selector);
     // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
     const brief = teamBrief(args.team_brief);
-    const child: Child = { id: `child:${++this.sequence}`, name, parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    if (data.keep) child.round = deferred<void>();
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     this.workerNames.add(child.name);
     ++this.admissions;
@@ -719,7 +787,7 @@ export class AgentSession {
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     child.done = this.runChild(child, data.prompt);
-    return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${model.provider}/${model.id}` };
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}` };
   }
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
@@ -747,7 +815,7 @@ export class AgentSession {
     if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Nom enfant : 1 à 64 lettres ASCII, chiffres, _ ou -.");
     if (this.directChildren("main").some(child => child.name === name)) throw new AgentRunError("Nom enfant déjà utilisé (éventuellement attribué d'office à un worker lancé sans name) ; choisir un autre name.");
     if (this.admissions >= LIMITS.children) throw new AgentRunError(`Limite de ${LIMITS.children} enfants par demande atteinte.`);
-    if (Array.from(this.children.values()).filter(child => child.status === "running").length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Limite de ${LIMITS.concurrent} enfants simultanés atteinte ; collecter avant de relancer.`);
     const brief = teamBrief(data.team_brief);
     let base: ForkBase, owned = false;
     if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }
@@ -756,7 +824,7 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name, parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, cwd: this.runtime.cwd, corrections: [], parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     this.workerNames.add(child.name);
@@ -766,7 +834,7 @@ export class AgentSession {
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, { base, owned });
-    return { rlm_child_id: child.id, name: child.name, session_dir: this.runtime.cwd, model: `${this.model.provider}/${this.model.id}`,
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", skipped: base.snapshot.skipped };
   }
 
@@ -782,14 +850,14 @@ export class AgentSession {
           if (child.status !== "running") throw new AgentRunError("Agent inactif.");
           return this.reminderRequest(data, signal, reminders, child.runtime?.activeCellId);
         }
-        if (data.type === "task.request") return prompt;
+        if (data.type === "task.request") return [prompt, ...child.corrections.map(c => c.content)].join("\n\n");
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferFinish(child.id, modelCallBudget.used, reminders));
         if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team.") || data.type.startsWith("compaction."))) {
           return this.handle(data, signal, child);
         }
         if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
-      }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
+      }, child.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
       const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
       const boot = await child.runtime.execute(childBootstrap);
@@ -809,15 +877,32 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${notice} Variables non copiées : ${missing.join(", ")}.` : notice),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
+      const resources = child.cwd === this.runtime.cwd ? this.resources :
+        await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
+      if (child.status !== "running") return;
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
-        ...(branch ? { fork: branch } : { resourcePrompt: this.resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
+        ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
-      const answer = await runPrompt(child.agent, prompt, completion);
-      if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
-      child.answer = answer;
-      child.result = completion.result;
-      if (this.options.onWorkerClosing && child.status === "running") {
+      for (const message of child.corrections) child.agent.steer(message);
+      while (child.status === "running") {
+        const answer = await runPrompt(child.agent, prompt, completion);
+        if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Réponse enfant trop volumineuse.");
+        child.answer = answer;
+        child.result = completion.result;
+        if (!child.round || child.status !== "running") break;
+        reminders?.clear();
+        child.status = "done";
+        child.duration = Date.now() - child.started;
+        const next = deferred<string | undefined>();
+        child.resume = next.resolve;
+        child.round.resolve();
+        const instruction = await next.promise;
+        if (instruction === undefined) break;
+        prompt = instruction;
+        completion.reset();
+      }
+      if (this.options.onWorkerClosing && (child.status === "running" || child.status === "done")) {
         try { await this.options.onWorkerClosing(child.agent, child.id, child.runtime); }
         catch { this.options.onTrace?.({ type: "worker_inspection_error", agentId: child.id }); }
       }

@@ -336,3 +336,26 @@ test("--attach refuse un moteur dont le pid est mort", t => {
   assert.match(result.stderr, /fichier engine\.json périmé/);
   assert.doesNotMatch(result.stderr, /reconnexion|afafafaf/);
 });
+
+test("Une correction du moteur précède la remise sans ouvrir un deuxième tour", async t => {
+  const peer = new Peer();
+  let calls = 0;
+  const { hub, events } = await engine(t, (model, context) => {
+    if (++calls === 1) {
+      command(hub, peer, { type: "steer", id: "s", text: "Donne le nouveau total" });
+      return cell(model, "await task.finish(dict(status='done', artifact=1, checks=[], remaining=[]))", "old");
+    }
+    assert.equal(calls, 2);
+    assert.match(JSON.stringify(context.messages.at(-1)), /nouveau total/);
+    return cell(model, "await task.finish(dict(status='done', artifact=2, checks=[], remaining=[]))", "new");
+  });
+  hub.attach(peer);
+  send(hub, peer, "1", "total");
+  await hub.waitForTurn();
+  assert.equal(calls, 2);
+  assert.ok(peer.frames.some(f => f.type === "result" && f.ok && f.task?.artifact === 2));
+  assert.equal(events().filter(e => e.type === "turn_started").length, 1);
+  assert.equal(events().filter(e => e.type === "user_message").length, 2);
+  command(hub, peer, { type: "steer", id: "late", text: "trop tard" });
+  assert.ok(peer.frames.some(f => f.type === "ack" && f.id === "late" && !f.ok));
+});

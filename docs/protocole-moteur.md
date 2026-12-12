@@ -11,6 +11,7 @@ Chaque trame texte contient un objet JSON. Les commandes du client portent un `i
 | Client → moteur | Effet |
 | --- | --- |
 | `{"type":"send","id":"a","text":"Bonjour"}` | Lance un tour du principal. Un second envoi pendant le tour reçoit « Une demande est déjà en cours. ». |
+| `{"type":"steer","id":"s","text":"Conserve le contrat"}` | Ajoute une correction au tour actif du principal. L’accusé confirme la mise en attente. Le journal publie ensuite un `user_message` sous le même `turnId`. Un tour absent ou terminé provoque un refus. |
 | `{"type":"interrupt","id":"b"}` | Interrompt le tour en cours et conserve l’historique et Python tant que la session reste utilisable. Au repos, l’interruption est sans effet. |
 
 | Moteur → client | Champs et ordre |

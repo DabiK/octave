@@ -12,7 +12,7 @@ from rlm import file_guard
 from rlm import repl as _repl
 
 # Facades rebound by the child's own bootstrap; never reported as lost variables.
-FACADES = ('task', 'repl', 'environment', 'shared')
+FACADES = ('task', 'repl', 'environment', 'shared', 'process')
 _INITIAL_IMPORT_PATH = tuple(sys.path)
 _INTERNAL_NAMES = {'_', '__name__', '__doc__', '__package__', '__loader__', '__spec__', '__builtins__'}
 
@@ -64,7 +64,7 @@ def snapshot():
     """Copy the public names of the live namespace into a private directory."""
     directory = tempfile.mkdtemp(prefix='harness-fork-')
     try:
-        result = _write_snapshot(directory)
+        result = _write_snapshot(directory, ("process",))
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise

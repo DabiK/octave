@@ -67,6 +67,7 @@ export class ChatUI {
   private pendingInput?: (value: ChatInput | undefined) => void;
   private inputEnded = false;
   private started = false;
+  private session?: AgentSession;
   private turn?: { startedAt: number; lastSignal: number };
   private get running(): boolean { return this.turn !== undefined; }
   private readyStatus = "Prêt";
@@ -171,6 +172,19 @@ export class ChatUI {
     view.editor?.addToHistory(text);
     const command = text.trim();
     if (command.startsWith("/") && this.options.onCommand?.(command)) return;
+    if (/^\/steer(?:\s|$)/.test(command)) {
+      const correction = command.slice(6).trim();
+      try {
+        if (!this.session) throw new Error("Session indisponible.");
+        this.session.steer(correction);
+        this.showUserMessage(correction);
+        this.note("Correction en attente de la prochaine décision.");
+      } catch (error) {
+        view.editor?.setText(text);
+        this.note(error instanceof Error ? error.message : "Correction refusée.");
+      }
+      return;
+    }
     if (this.local(command)) return;
     if (this.running || this.inspecting) {
       if (["/exit", "/quit"].includes(command)) this.options.onInterrupt(130);
@@ -416,6 +430,7 @@ export class ChatUI {
     this.note(`Affichage local · statuts outils ${this.toolStatus ? "on" : "off"}. Aucun modèle, effort ou budget modifié.`);
   }
   setSession(session: AgentSession): void {
+    this.session = session;
     const main = this.view("main"); main.agent = session.agent; main.runtime = session.runtime;
     main.model = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
     main.effort = session.thinking.effectiveThinkingLevel;

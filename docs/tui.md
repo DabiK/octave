@@ -51,6 +51,12 @@ les réglages de la session décrivent le chat local.
 Si le moteur a été lancé avec `--resume`, la TUI attachée affiche le même bilan
 de reprise que le chat.
 
+## Réorienter le travail en cours
+
+Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Elle peut donc attendre la fin d’une commande au premier plan. Elle invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.
+
+Une saisie ordinaire pendant le travail reste un brouillon. En entrée redirigée, les lignes sont traitées successivement. Pour réorienter un tour depuis un programme, utilisez la [commande `steer` du moteur](protocole-moteur.md).
+
 ## Disposition
 
 Le fil occupe toute la largeur en solo. Dès qu’une deuxième vue est disponible,
