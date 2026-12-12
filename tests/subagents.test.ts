@@ -8,6 +8,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { AgentSession } from "../src/session.ts";
+import { loadAgentResources } from "../src/agent-resources.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 import { parseSubagentsArgs } from "../src/cli-options.ts";
@@ -53,6 +54,7 @@ test("solo : façade réduite et tous les imports/dispatchs refusés avant modè
   options.subagents = "enabled"; // caller mutation cannot change a started session's policy
   try {
     assert.equal(session.subagents, "disabled");
+    assert.ok(!session.resources.skills.some(skill => skill.name === "shared-repl"));
     const facade = await session.runtime.execute(`assert 'rlm' not in globals()
 assert {n for n in dir(task) if not n.startswith('_')} == {'request', 'finish'}
 assert callable(bash) and callable(environment) and callable(repl.read)
@@ -98,6 +100,9 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
     assert.ok(system.includes(SOLO_INSTRUCTIONS));
     assert.doesNotMatch(system, /délég|worker|leaf|enfants|task\.(run|spawn|wait|collect)|rlm\./i);
     assert.match(system, /Conserve les lectures, recherches et résultats coûteux/);
+    assert.match(system, /dir\(\).*help\(/);
+    assert.match(system, /await task\.request\(\)/);
+    assert.doesNotMatch(system, /shared-repl|team\.|team_brief|task\.(fork|checkpoint)/);
     assert.equal(tools.length, 1); assert.equal(tools[0]?.name, "python_repl");
     if (calls === 1) return response(model, [cell("denied", "saved=41\nfrom rlm import host_request\nawait host_request('rlm.run')"),
       cell("recovered", "from pathlib import Path\nPath('result.txt').write_text(str(saved+1))\nr=await bash('cat result.txt')\nassert r.exit_code==0 and r.output=='42'\nsaved+=1")]);
@@ -119,6 +124,17 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
   assert.throws(() => process.kill(pid!, 0), { code: "ESRCH" });
 });
 
+test("solo : le projet peut fournir son propre guide shared-repl", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "harness-local-skill-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const dir = join(cwd, ".agents/skills/shared-repl");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), "---\nname: shared-repl\ndescription: Guide du projet\n---\nContenu à la demande");
+  const { prompt } = await loadAgentResources(cwd, "project", false);
+  assert.match(prompt, /Guide du projet/);
+  assert.doesNotMatch(prompt, /Contenu à la demande/);
+});
+
 test("mode par défaut conservé : prompt principal/API, façade normale et politique observée", async () => {
   const traces: Record<string, unknown>[] = [];
   const session = await AgentSession.start({ ...catalog, stream: model => response(model, [{ type: "text", text: "ok" }], "stop") }, selector,
@@ -128,8 +144,18 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
     for (const text of [PRINCIPAL_INSTRUCTIONS, DELEGATION_API]) assert.ok(session.agent.state.systemPrompt.includes(text));
     assert.ok(!session.agent.state.systemPrompt.includes(WORKER_INSTRUCTIONS));
     assert.ok(!session.agent.state.systemPrompt.includes(SOLO_INSTRUCTIONS));
-    const result = await session.runtime.execute("assert all(callable(getattr(task,n)) for n in ['run','spawn','wait','collect','request','finish'])\nassert await rlm.list_subagents()==[]");
+    const prompt = session.agent.state.systemPrompt;
+    assert.match(prompt, /help\(task\.spawn\)/);
+    assert.match(prompt, /team_brief=/);
+    assert.match(prompt, /access=/);
+    assert.ok(prompt.includes("team.send(pair['id']"));
+    const result = await session.runtime.execute(`assert all(callable(getattr(task,n)) for n in ['run','spawn','wait','collect','request','finish'])
+assert await rlm.list_subagents()==[]
+help(task.spawn)
+help(task.wait)`);
     assert.equal(result.status, "ok", result.error?.evalue);
+    assert.match(result.stdout, /team_brief.*visible/s);
+    assert.match(result.stdout, /r\.answer_text/);
     assert.equal(traces.find(e => e.type === "agent_created")?.subagents, "enabled");
   } finally { await session.close(); }
 });

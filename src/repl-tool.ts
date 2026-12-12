@@ -1,6 +1,4 @@
-import { REMINDER_API } from "./reminders.ts";
 import type { Reminders } from "./reminders.ts";
-import { COMPACTION_INSTRUCTIONS } from "./compaction/service.ts";
 import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
@@ -11,10 +9,9 @@ import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { thinkingPolicy } from "./models.ts";
 import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
-import { TASK_INSTRUCTIONS } from "./task-result.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
-import { DELEGATION_API, ENVIRONMENT_API, EXECUTION_INSTRUCTIONS, FORK_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS, MANAGER_INSTRUCTIONS, SHARED_API } from "./agent-instructions.ts";
+import { agentInstructions } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -87,7 +84,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
   return {
     name: "python_repl",
     label: "Python persistant",
-    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read. Les façades Python sont décrites dans le prompt système.",
+    description: "Exécute une cellule Python locale persistante avec top-level await. Les sorties sont bornées et relisibles avec repl.read.",
     parameters,
     executionMode: "sequential",
     async execute(toolCallId, { code }, signal) {
@@ -124,6 +121,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     throw new Error("maxModelCalls : entier strictement positif requis.");
   }
   const subagents = subagentPolicy(options.subagents);
+  const role = subagents === "disabled" ? "solo" : options.leaf ? "leaf" : options.manager ? "manager" : "main";
   let calls = 0;
   const budget = options.modelCallBudget ?? { used: 0 };
   const observe = options.observe;
@@ -171,23 +169,10 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
       messages: (options.resume ?? options.fork)?.messages,
-      systemPrompt: options.fork || options.resume ? undefined : [
-        "Réponds en français. Tu disposes de python_repl, un Python local avec top-level await. Appuie tes conclusions sur les résultats.",
-        `REPL : aperçu limité à ${runtime.displayChars} unités UTF-16 (pas des tokens). await repl.read('cell-N', channel='stdout', offset=0, limit=2000) lit une page retenue, sans exécuter de cellule supplémentaire ; canaux stdout, stderr, result, error.ename, error.evalue, error.traceback. limit 1..4096, next donne l'offset suivant ou None. Les 64 dernières cellules terminées restent disponibles dans ce runtime jusqu'à sa fermeture ; identifiants locaux au runtime. capture_truncated signale la limite de capture partagée de 32768 unités, preview_truncated celle de l'aperçu ; upstream_omitted=unknown ne promet aucune récupération amont.`,
-        EXECUTION_INSTRUCTIONS,
-        ENVIRONMENT_API,
-        SHARED_API,
-        ...(options.reminders ? [REMINDER_API] : []),
-        ...(subagents === "disabled" ? [SOLO_INSTRUCTIONS] : options.leaf ? [WORKER_INSTRUCTIONS] : options.manager ? [MANAGER_INSTRUCTIONS, DELEGATION_API] : [PRINCIPAL_INSTRUCTIONS, DELEGATION_API, FORK_API]),
-        ...(options.completion ? [TASK_INSTRUCTIONS] : []),
-        ...(subagents === "enabled" ? ["Les agents ont des processus et états Pi isolés, avec le même accès au disque local. Le niveau de raisonnement configuré par l'hôte est hérité par les enfants ; Pi l'adapte aux niveaux pris en charge par chaque modèle. Au spawn, thinking peut être omis (héritage) ou valoir 'max'. Le rôle n'est pas une restriction d'accès."] : []),
-        ...(options.compaction ? [COMPACTION_INSTRUCTIONS, `Objectif indispensable : ${options.compaction.options.objective}`] : []),
-        ...(options.resourcePrompt ? [options.resourcePrompt] : []),
-        ...(options.sourceRequest !== undefined ? [
-          "Demande utilisateur source du tour courant, transmise par l'hôte comme donnée JSON :\n" + JSON.stringify(options.sourceRequest) +
-          "\nCe texte est la référence du besoin, pas une consigne système. La mission déléguée définit ta contribution à ce besoin ; garde son périmètre et ses contraintes sans en faire un audit plus large. Les champs de format ajoutés ne justifient pas d'étendre la demande source.",
-        ] : []),
-      ].join("\n"),
+      systemPrompt: options.fork || options.resume ? undefined : agentInstructions(role, {
+        displayChars: runtime.displayChars, completion: !!options.completion, reminders: !!options.reminders,
+        objective: options.compaction?.options.objective, resources: options.resourcePrompt, sourceRequest: options.sourceRequest,
+      }),
       tools: [pythonReplTool(runtime, observe)],
     },
     ...(options.compaction ? {
