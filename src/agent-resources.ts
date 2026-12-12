@@ -17,7 +17,7 @@ interface PiSkill {
   disableModelInvocation: boolean;
 }
 
-// Public subset of pi-coding-agent 1.8.0. Keep CLI-only type declarations, including
+// Public subset of pi-coding-agent. Keep CLI-only type declarations, including
 // its global Pi message augmentations, out of the Harness agent's type graph.
 interface PiResourceLoaders {
   loadProjectContextFiles(options: { cwd: string; agentDir: string }): { path: string; content: string }[];
@@ -52,7 +52,7 @@ function realPath(path: string): string | undefined {
   catch { return undefined; }
 }
 
-export async function loadAgentResources(cwd: string, discovery: ResourceDiscovery): Promise<AgentResources> {
+export async function loadAgentResources(cwd: string, discovery: ResourceDiscovery, team = true): Promise<AgentResources> {
   // Benchmarks select this before any Pi import, filesystem discovery or settings resolution.
   if (discovery === "none") return { prompt: "", skills: [] };
 
@@ -78,6 +78,10 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
     return file?.content.trim() ? [`## ${file.path}\n\n${file.content.trim()}`] : [];
   });
 
+  // Le guide intégré peut aussi être découvert comme ressource locale dans Octave.
+  // Une ressource homonyme fournie par le projet reste prioritaire.
+  const builtin = ["../", "../../"].map(root => realPath(fileURLToPath(
+    new URL(root + ".agents/skills/shared-repl/SKILL.md", import.meta.url)))).find(Boolean);
   const skillByName = new Map<string, PiSkill>();
   const skillPaths = new Set<string>();
   for (const scope of scopes.toReversed()) {
@@ -89,18 +93,14 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
       for (const skill of skills.sort((a, b) => a.filePath.localeCompare(b.filePath, "en"))) {
         const canonical = realPath(skill.filePath);
         if (basename(skill.filePath) !== "SKILL.md" || !canonical || !isWithin(root, canonical)
-          || skillPaths.has(canonical) || skillByName.has(skill.name)) continue;
+          || (!team && canonical === builtin) || skillPaths.has(canonical) || skillByName.has(skill.name)) continue;
         skillPaths.add(canonical);
         skillByName.set(skill.name, skill);
       }
     }
   }
-  // This facade belongs to the Harness even when cwd is another project.
-  // Fixed benchmark discovery='none' returned before reaching any of this work.
-  const builtin = ["../.agents/skills/shared-repl/", "../../.agents/skills/shared-repl/"]
-    .map(path => fileURLToPath(new URL(path, import.meta.url))).find(dir => existsSync(join(dir, "SKILL.md")));
-  if (builtin && !skillByName.has("shared-repl")) {
-    const skill = loadSkillsFromDir({ dir: builtin, source: "project" }).skills.find(skill => skill.name === "shared-repl");
+  if (team && builtin && !skillByName.has("shared-repl")) {
+    const skill = loadSkillsFromDir({ dir: dirname(builtin), source: "project" }).skills.find(skill => skill.name === "shared-repl");
     if (skill) skillByName.set(skill.name, skill);
   }
   const visibleSkills = [...skillByName.values()].filter(skill => !skill.disableModelInvocation)

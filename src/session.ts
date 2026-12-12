@@ -268,7 +268,7 @@ export class AgentSession {
     const resumeStarted = options.resume ? performance.now() : 0;
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
     try {
-      const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project");
+      const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project", options.subagents === "enabled");
       signal?.throwIfAborted();
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;

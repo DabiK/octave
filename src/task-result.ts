@@ -61,5 +61,3 @@ export class TaskCompletion {
   get result(): TaskResult | undefined { return this.accepted; }
   assertSuccess(): void { if (this.failure) throw new AgentRunError(this.failure); }
 }
-
-export const TASK_INSTRUCTIONS = `Remise : await task.finish(dict(status='done', artifact=donnees_ou_references, checks=['vérifications réellement effectuées'], remaining=[])). Les statuts partial et blocked sont aussi terminaux : précise les lacunes/contradictions dans remaining et conserve le travail utile dans artifact. L'hôte contrôle seulement le format et le transfert, jamais la justesse métier. Une remise acceptée est copiée à l'appel ; la fin intervient après réussite de toute la cellule et du lot d'outils, sans réponse assistant supplémentaire. N'imprime pas tout l'artifact pour le recopier. Pour du code complet, utilise artifact={'source': texte_complet} ; pour un texte, artifact={'answer': texte}.`;

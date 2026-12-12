@@ -116,5 +116,3 @@ export class Reminders {
     };
   }
 }
-
-export const REMINDER_API = `Rappels facultatifs pour toi seul, effacés en fin de demande. id = await reminder.after(calls=3, message='…') ou minutes=10. await reminder.every(minutes=15,count=4,message='…'). await reminder.on_change('espace',message='…',lot=None). Avis passifs au prochain appel, sans réveil. await reminder.before('finish',message='…') demande explicitement un seul report de remise (texte ou task.finish) si le budget le permet. await reminder.list() et await reminder.cancel(id).`;

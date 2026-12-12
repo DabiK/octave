@@ -160,7 +160,7 @@ Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AG
 
 Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
 
-Le skill `shared-repl`, livré avec Octave, complète ce catalogue même pour un autre projet cible. Un skill du projet de même nom garde la priorité. Les profils de benchmark sans découverte de ressources restent sans catalogue.
+Quand la délégation est active, Octave ajoute son guide `shared-repl` au catalogue, même pour un autre projet. En solo, il omet ce guide intégré. Un skill du projet de même nom reste disponible dans les deux modes. Les profils sans découverte de ressources gardent un catalogue vide.
 
 ### Inspecter une session
 
@@ -254,7 +254,7 @@ remise = await task.wait(h)
 
 Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, `+=`, affectation, `del`, boucles et filtres. Les changements sont publiés ensemble à la sortie, après contrôle des droits et des versions. `SharedConflict` impose une nouvelle lecture; le bloc n'est jamais rejoué automatiquement. `read` autorise la consultation, `append` les ajouts sans changer l'existant, `write` toutes les modifications de l'espace. Sans `access`, un enfant n'a aucun accès au tableau. `task.fork` accepte les mêmes droits et consulte le tableau courant, même depuis un ancien checkpoint.
 
-Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Il apparaît dans le catalogue même lorsqu'Octave travaille sur un autre projet; les profils `resourceDiscovery='none'` restent sans catalogue. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
+Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
 
 Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot.
 

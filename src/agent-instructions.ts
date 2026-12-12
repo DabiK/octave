@@ -1,7 +1,13 @@
-/** Stable roles; access and lifecycle remain host concerns. */
-export const SHARED_API = `Données communes : async with shared('espace') as env: ... utilise listes/dictionnaires Python et publie à la sortie du bloc après contrôle des droits et versions. Les espaces sont initialisés par affectation de leur valeur. shared.me et shared.permissions affichent ton accès. SharedConflict impose une nouvelle lecture; aucun rejeu automatique. Blocs courts, effets extérieurs hors du bloc. Les données structurées sont partagées, les autres variables restent locales. Lis le skill shared-repl du catalogue pour les exemples et règles de collaboration.`;
-export const ENVIRONMENT_API = `Commandes depuis Python : r = await bash('git status --short') ; r.exit_code, r.output, r.duration (secondes). Code non nul = résultat récupérable. stdout/stderr fusionnés ; capture amont : premiers 512 Kio + derniers 1536 Kio, marqueur des octets omis. Délai par défaut : 600 secondes par commande ; timeout=secondes le modifie, timeout=None le désactive. Pour une recherche, utilise await bash('rg --files src', timeout=30) : délai explicite en secondes, TimeoutError récupérable après nettoyage du groupe de processus. Réduis le périmètre après un dépassement au lieu de relancer le même parcours. L'await attend la commande, son annulation nettoie le groupe. Pas de paramètres cwd/env ni de mode persistant dans cette façade. cd ne vaut que pour la commande shell ; os.chdir change le cwd Python. Garde r en Python et affiche les extraits utiles.
-environment() donne à la demande les chemins, outils PATH, interpréteur du kernel et mode réseau déclaré (unknown si non configuré, jamais une preuve d'accès). Le Python du harness et l'interpréteur du projet cible peuvent différer : utilise explicitement celui du projet pour ses tests. N'installe rien à la volée dans un benchmark sans réseau ; utilise les outils déjà disponibles.`;
+/** Le rôle guide l’agent. L’hôte reste responsable des droits et du cycle de vie. */
+export type AgentRole = "main" | "manager" | "leaf" | "solo";
+
+const introduction = `Réponds en français. Tu disposes de python_repl, un Python local avec top-level await. Appuie tes conclusions sur les résultats.
+Retrouve tes objets avec dir() et consulte leur documentation avec help(objet). Réutilise les fonctions que tu as déjà construites.`;
+
+const repl = (displayChars: number) => `L'aperçu Python est limité à ${displayChars} unités UTF-16. Si preview_truncated est vrai, await repl.read('cell-N', channel='stdout', offset=0, limit=2000) relit la capture sans réexécuter le code. next donne l'offset suivant ou None. capture_truncated signale une perte à la capture. Voir help(repl.read) pour les canaux et limites.`;
+
+const environment = `Depuis Python, r = await bash('git status --short', timeout=30) donne r.exit_code, r.output (stdout et stderr fusionnés) et r.duration en secondes. Un code non nul est un résultat récupérable. Garde r en Python et affiche les extraits utiles. Le délai par défaut est de 600 secondes. Après TimeoutError, réduis le périmètre avant de relancer. cd ne vaut que pour la commande shell, os.chdir change le dossier du Python. Voir help(bash).
+environment() donne les chemins, les outils disponibles, l'interpréteur et le mode réseau déclaré. Ce mode ne garantit aucun accès. L'interpréteur du projet peut différer de celui du harness. Utilise celui du projet pour ses tests. N'installe rien à la volée dans un benchmark sans réseau.`;
 
 export const EXECUTION_INSTRUCTIONS = `Périmètre : réponds à la demande réelle et respecte ses contraintes. N'ajoute pas d'audit, de statistiques exhaustives, de comparaison de branches, de quota de lignes ni de livrable non demandé, sauf nécessité concrète pour répondre. Une demande de structure appelle d'abord une vue d'ensemble : dossiers principaux, manifestes, points d'entrée et quelques fichiers représentatifs. Approfondis seulement une zone nécessaire à l'explication ou explicitement demandée. Avant de conclure, confronte le livrable à l'objectif et au format demandés à partir des résultats obtenus ; complète ce qui manque, signale les limites et termine sans ouvrir de pistes accessoires.
 N'invente pas de procédure ou de prérequis sans fondement dans la demande, une consigne applicable ou une nécessité technique réelle.
@@ -28,14 +34,52 @@ Rapporte la commande ou méthode, le résultat, le périmètre et les limites de
 export const WORKER_INSTRUCTIONS = workerInstructions("Tu es leaf : la délégation récursive est refusée.");
 export const MANAGER_INSTRUCTIONS = workerInstructions("Pour orchestrer des étapes distinctes (développement puis revue), utilise task.run avec un objectif explicite pour chaque enfant. Tes enfants sont leaf.");
 
-export const DELEGATION_API = `Si tu choisis un worker vierge, délégation et remise dans une seule cellule Python :
-r = await task.run()
-if r.status in ('done', 'partial', 'blocked'):
-    await task.finish(r)
-task.run() transmet exactement la demande courante (accessible par await task.request()), lance un worker puis attend sa fin et son nettoyage, sans polling ni tour modèle intermédiaire. Pas d'enquête à refaire entre délégation et retour. task.run('demande fidèle', deliverable='format', constraints='contraintes utiles') permet une demande explicite. L'objectif omis reprend celui du run. Les autres champs sont facultatifs : scope, deliverable, success, partial, constraints, name (automatique si omis). model omis hérite du tien. model='provider/model' respecte le sélecteur exact. model='' est une erreur locale.
-task.run, task.wait et task.collect exposent la même Remise. Ses quatre champs status, artifact, checks et remaining se lisent par clé ou attribut, comme r.status. Les métadonnées r.name, r.error, r.answer_text et r.duration_ms sont des attributs. Pour done, partial et blocked, task.finish(r) transmet les quatre champs. Pour error, cancelled ou unstructured, lis r.error ou r.answer_text selon le cas. Un appel invalide lève une exception et l'annulation de la cellule ou du run se propage.
-Pour des travaux indépendants, lance h = await task.spawn('demande', name='nom_unique'), puis r = await task.wait(h) après ton travail indépendant. await task.collect(h) lit un instantané immédiat et peut renvoyer le statut running. Avec une liste de poignées, ou sans argument pour tous les enfants, wait et collect renvoient une liste de remises. await rlm.delete_subagent(h) annule et retire un enfant. L'attente occupe la demande en cours, sans notification automatique ni conversation durable promise. Pour choisir explicitement un autre modèle configuré, utilise await rlm.find_models(query='besoin précis', limit=8).`;
+export const DELEGATION_API = `r = await task.run() confie la demande exacte de ce tour à un worker vierge et attend sa fermeture. await task.request() relit la demande. Pour travailler en parallèle, lance h = await task.spawn('mission') puis r = await task.wait(h) après ton travail indépendant. await task.collect(h) lit l’état immédiat, éventuellement running. Voir help(task.spawn) et help(task.wait).
+Lis r.status, r.artifact, r.checks et r.remaining. Pour error ou cancelled, consulte r.error. Pour une réponse libre (unstructured), lis r.answer_text. await rlm.delete_subagent(h) annule et retire un enfant.
+Modèle et effort hérités par défaut. Pour un choix explicite, await rlm.find_models(query='besoin précis', limit=8) liste les modèles configurés. Utilise model='provider/model' pour le sélecteur exact. Seul thinking='max' est accepté en remplacement de l'effort hérité.
+Pour rendre la mission visible et permettre les messages, donne team_brief='mission visible' dès le lancement. Accorde les droits nécessaires avec access={'donnees':'read'}. Sans access, l'enfant n'a aucun accès aux espaces partagés.`;
 
 export const SOLO_INSTRUCTIONS = `Comprends la demande et ses contraintes, réalise le travail et restitue le résultat. Appuie la validation sur les observations disponibles et indique les limites restantes. await task.request() donne la demande exacte du tour courant.`;
 
-export const FORK_API = `Branche au lieu d'un worker vierge, quand le travail dépend de ce que tu as déjà établi ici : h = await task.fork('tâche de la branche'), puis r = await task.wait(h). La branche reprend cette conversation et une copie de tes variables Python, exécute sa tâche dans son propre Python et ne te renvoie que sa remise ; ses variables privées ne reviennent pas. Elle peut utiliser shared selon les droits access accordés, sans pouvoir déléguer. Plusieurs branches peuvent partir du même point pour des pistes ou des tâches distinctes. await task.checkpoint('nom') fige les variables privées ; task.fork('tâche', at='nom') en repart plus tard, tandis que shared reste courant. Sans protocole explicite, un worker vierge (task.run/spawn) reste préférable pour un regard indépendant ou une tâche sans lien avec ce contexte.`;
+export const FORK_API = `Branche au lieu d'un worker vierge, quand le travail dépend de ce que tu as déjà établi ici : h = await task.fork('tâche de la branche'), puis r = await task.wait(h). La branche reprend cette conversation et une copie de tes variables Python, exécute sa tâche dans son propre Python et ne te renvoie que sa remise ; ses variables privées ne reviennent pas. h.skipped indique les noms écartés à la copie. Les fichiers restent communs. Elle peut utiliser shared selon les droits access accordés, sans pouvoir déléguer. Plusieurs branches peuvent partir du même point pour des pistes ou des tâches distinctes. await task.checkpoint('nom') fige les variables privées ; task.fork('tâche', at='nom') en repart plus tard, tandis que shared reste courant. Sans protocole explicite, un worker vierge (task.run/spawn) reste préférable pour un regard indépendant ou une tâche sans lien avec ce contexte.`;
+
+const team = `Chaque agent a son propre Python et le même accès au disque local. await team.roster() liste les pairs visibles. Utilise await team.send(pair['id'], 'texte') pour écrire à un pair actif et await team.messages(unread=True) pour lire tes messages.
+Un bloc async with shared('donnees') as env: publie listes et dictionnaires à sa sortie après contrôle des droits et des versions. Initialise un espace par affectation de sa valeur. Consulte shared.me et shared.permissions. Garde les blocs courts et les effets extérieurs hors du bloc. Après SharedConflict, relis les données avant de décider. Aucun rejeu automatique. Voir help(shared.lots) pour les lots versionnés.`;
+
+const finish = `Remise : await task.finish(dict(status='done', artifact=donnees_ou_references, checks=['vérifications réellement effectuées'], remaining=[])). Les statuts partial et blocked sont aussi terminaux : précise les lacunes/contradictions dans remaining et conserve le travail utile dans artifact. L'hôte contrôle seulement le format et le transfert, jamais la justesse métier. Une remise acceptée est copiée à l'appel ; la fin intervient après réussite de toute la cellule et du lot d'outils, sans réponse assistant supplémentaire. N'imprime pas tout l'artifact pour le recopier. Pour du code complet, utilise artifact={'source': texte_complet} ; pour un texte, artifact={'answer': texte}.`;
+const handoff = `Avant de transmettre une remise, garde r en Python et affiche les extraits utiles de r.artifact, r.checks et r.remaining. Compare-les aux critères de ta mission, même si le statut est done.
+Pour partial ou blocked, traite les lacunes que tu peux résoudre et signale celles qui restent. Si tu as délégué toute la mission et que la remise reflète ton bilan après examen, tu peux la transmettre dans une nouvelle cellule avec await task.finish(r). Si tu as complété ou corrigé le travail, remets le résultat actualisé.`;
+
+const reminders = `Rappels facultatifs pour toi seul, effacés en fin de demande. id = await reminder.after(calls=3, message='…') ou minutes=10. await reminder.every(minutes=15,count=4,message='…'). await reminder.on_change('espace',message='…',lot=None). Avis passifs au prochain appel, sans réveil. await reminder.before('finish',message='…') demande explicitement un seul report de remise (texte ou task.finish) si le budget le permet. await reminder.list() et await reminder.cancel(id). Voir help(reminder).`;
+
+const compaction = `Compaction standard active. Le Python reste vivant. await compaction.status() donne l’occupation et la référence de la dernière synthèse. Si nécessaire, await compaction.compact("éléments à garder") demande une passation au prochain appel. page = await compaction.sources(cursor=0, limit=8) liste les références id+digest de la session et page['next'] donne le curseur suivant. await compaction.read_json(ref) recharge une source en Python. Les grandes sorties sont abrégées dans la synthèse, conserve les références utiles et affiche seulement le détail demandé.`;
+
+export function agentInstructions(role: AgentRole, options: {
+  displayChars: number;
+  completion: boolean;
+  reminders: boolean;
+  objective?: string;
+  resources?: string;
+  sourceRequest?: string;
+}): string {
+  const principal = role === "main";
+  const delegates = principal || role === "manager";
+  return [
+    introduction,
+    repl(options.displayChars),
+    EXECUTION_INSTRUCTIONS,
+    environment,
+    options.reminders && reminders,
+    { main: PRINCIPAL_INSTRUCTIONS, manager: MANAGER_INSTRUCTIONS, leaf: WORKER_INSTRUCTIONS, solo: SOLO_INSTRUCTIONS }[role],
+    delegates && DELEGATION_API,
+    principal && FORK_API,
+    role !== "solo" && team,
+    options.completion && finish,
+    options.completion && delegates && handoff,
+    options.objective && `${compaction}\nObjectif indispensable : ${options.objective}`,
+    options.resources,
+    options.sourceRequest !== undefined && `Demande utilisateur source du tour courant, transmise par l'hôte comme donnée JSON :
+${JSON.stringify(options.sourceRequest)}
+Ce texte est la référence du besoin, pas une consigne système. La mission déléguée définit ta contribution à ce besoin ; garde son périmètre et ses contraintes sans en faire un audit plus large. Les champs de format ajoutés ne justifient pas d'étendre la demande source.`,
+  ].filter(Boolean).join("\n");
+}
