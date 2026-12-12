@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <code>Node.js ≥ 24</code> · <code>Pi 1.8.0</code> · <code>CPython 3.14.2</code>
+  <code>Node.js ≥ 24</code> · <code>Pi 1.10.0</code> · <code>CPython 3.14.2</code>
 </p>
 
 <p align="center">
@@ -46,7 +46,9 @@ npm run chatgpt
 
 1. Dans la TUI, tapez `/login openai` si votre compte n’est pas encore connecté.
 2. **Ctrl+O** ouvre le lien. **Ctrl+Y** le copie. Autorisez la connexion dans le navigateur. Si le retour automatique échoue, collez l’URL de retour dans la saisie dédiée. **Échap** ou `/cancel` annule la connexion.
-3. Une nouvelle conversation avec `npm run chatgpt` démarre sur **Sol 6.2** avec l’effort demandé `max`. Utilisez `/model` pour changer de modèle et `/effort` pour vérifier l’effort effectif. Les droits et quotas de votre compte s’appliquent.
+3. Une nouvelle conversation avec `npm run chatgpt` démarre sur **Sol 6.2** avec l’effort demandé `max`. Pour passer à **Astra 6.3**, tapez `/model openai/gpt-6.3-astra`. Utilisez `/model` pour parcourir le catalogue et `/effort` pour vérifier l’effort effectif. Les droits et quotas de votre compte s’appliquent.
+
+Le catalogue est fourni par Pi. Après une mise à jour d’Octave, lancez `npm ci` puis redémarrez le chat pour retrouver les nouveaux modèles.
 
 Ce lancement utilise les connexions ChatGPT d’Octave. Il ignore les clés API enregistrées ou exportées, `PI_MODEL` et le fichier `.env.local`. Il ne lit aucune connexion globale de Pi ou de Codex. L’autre connexion ChatGPT est disponible via `/login openai-codex`. Pour déconnecter un fournisseur, utilisez `/logout openai` ou `/logout openai-codex`.
 

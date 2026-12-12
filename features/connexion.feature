@@ -30,6 +30,11 @@ Fonctionnalité: Connexions ChatGPT sûres (corrections du lot travail-local)
     Quand HARNESS_AUTH_DIR vaut un chemin relatif
     Alors le stockage refuse de s'ouvrir avec un message qui demande un chemin absolu
 
+  Scénario: choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT
+    Étant donné les catalogues OpenAI et Codex et une connexion ChatGPT openai
+    Quand je passe de Sol 6.2 à openai/gpt-6.3-astra avec /model
+    Alors la requête utilise Astra 6.3 en effort max avec la connexion ChatGPT
+
   Scénario: changer pour un modèle à fenêtre trop petite est refusé
     Étant donné une session avec compaction configurée pour une fenêtre plus grande que celle du modèle cible
     Quand l'utilisateur choisit ce modèle avec /model

@@ -263,6 +263,29 @@ await task.finish(dict(status='done', artifact=row.artifact, checks=[], remainin
   assert.match(output, /spawn.*thinking='max'/);
 });
 
+test("choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT", t => {
+  const catalog = createModelAccess();
+  for (const provider of ["openai", "openai-codex"]) {
+    const model = catalog.resolve(`${provider}/gpt-6.3-astra`, { requireAuth: false });
+    assert.ok(catalog.list().some(item => item.provider === provider && item.id === model.id));
+  }
+  const f = fixture(t);
+  writeFileSync(f.authFile, JSON.stringify({ openai: oauth }), { mode: 0o600 });
+  const result = f.cli(["--chat", "--chatgpt"], `
+    globalThis.fetch = async (input, init) => {
+      const request = requestOf(input, init);
+      assert.equal(request.headers.get("authorization"), ${JSON.stringify("Bearer " + oauth.access)});
+      const body = await request.json();
+      assert.equal(body.model, "gpt-6.3-astra");
+      const update = body.input.findLast(item => item.type === "configuration_update");
+      assert.equal((update ?? body).reasoning.effort, "max");
+      return respond("Astra 6.3 confirmé");
+    };
+  `, "/model openai/gpt-6.3-astra\nbonjour\n/exit\n");
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /Astra 6\.3 confirmé/);
+});
+
 test("le lancement ChatGPT ignore les clés API et conserve la connexion après reprise", t => {
   const f = fixture(t);
   f.env.PI_MODEL = go;
