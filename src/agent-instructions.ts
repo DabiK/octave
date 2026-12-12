@@ -47,10 +47,8 @@ const team = `Chaque agent a son propre Python et le même accès au disque loca
 Un bloc async with shared('donnees') as env: publie listes et dictionnaires à sa sortie après contrôle des droits et des versions. Initialise un espace par affectation de sa valeur. Consulte shared.me et shared.permissions. Garde les blocs courts et les effets extérieurs hors du bloc. Après SharedConflict, relis les données avant de décider. Aucun rejeu automatique. Voir help(shared.lots) pour les lots versionnés.`;
 
 const finish = `Remise : await task.finish(dict(status='done', artifact=donnees_ou_references, checks=['vérifications réellement effectuées'], remaining=[])). Les statuts partial et blocked sont aussi terminaux : précise les lacunes/contradictions dans remaining et conserve le travail utile dans artifact. L'hôte contrôle seulement le format et le transfert, jamais la justesse métier. Une remise acceptée est copiée à l'appel ; la fin intervient après réussite de toute la cellule et du lot d'outils, sans réponse assistant supplémentaire. N'imprime pas tout l'artifact pour le recopier. Pour du code complet, utilise artifact={'source': texte_complet} ; pour un texte, artifact={'answer': texte}.`;
-const handoff = `Pour une demande confiée en entier, tu peux transmettre la remise dans la même cellule.
-r = await task.run()
-if r.status in ('done', 'partial', 'blocked'):
-    await task.finish(r)`;
+const handoff = `Avant de transmettre une remise, garde r en Python et affiche les extraits utiles de r.artifact, r.checks et r.remaining. Compare-les aux critères de ta mission, même si le statut est done.
+Pour partial ou blocked, traite les lacunes que tu peux résoudre et signale celles qui restent. Si tu as délégué toute la mission et que la remise reflète ton bilan après examen, tu peux la transmettre dans une nouvelle cellule avec await task.finish(r). Si tu as complété ou corrigé le travail, remets le résultat actualisé.`;
 
 const reminders = `Rappels facultatifs pour toi seul, effacés en fin de demande. id = await reminder.after(calls=3, message='…') ou minutes=10. await reminder.every(minutes=15,count=4,message='…'). await reminder.on_change('espace',message='…',lot=None). Avis passifs au prochain appel, sans réveil. await reminder.before('finish',message='…') demande explicitement un seul report de remise (texte ou task.finish) si le budget le permet. await reminder.list() et await reminder.cancel(id). Voir help(reminder).`;
 

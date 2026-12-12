@@ -47,6 +47,19 @@ test("les quatre rôles conservent les règles de travail et découvrent seuleme
   }
 });
 
+test("le principal et le manager examinent la remise avant de la transmettre", () => {
+  for (const role of ["main", "manager", "leaf", "solo"] as const) {
+    const prompt = agentInstructions(role, { displayChars: 4096, completion: true, reminders: false });
+    const delegates = role === "main" || role === "manager";
+    assert.doesNotMatch(prompt, /if r\.status[^\n]*:\s*await task\.finish\(r\)/, role);
+    assert.equal(prompt.includes("await task.finish(r)"), delegates, role);
+    if (delegates) {
+      assert.match(prompt, /r\.artifact, r\.checks et r\.remaining[^\n]*critères[^\n]*done/, role);
+      assert.match(prompt, /partial ou blocked[^\n]*lacunes[^\n]*nouvelle cellule[^\n]*await task\.finish\(r\)/, role);
+    }
+  }
+});
+
 test("politique unique : CLI, défaut et validation avant toute résolution/runtime", async () => {
   assert.deepEqual(parseSubagentsArgs(["--chat", "--subagents", "off", "--debug"]), { args: ["--chat", "--debug"], subagents: "disabled" });
   assert.deepEqual(parseSubagentsArgs(["--subagents", "on", "travail", "--subagents", "off"]), { args: ["travail", "--subagents", "off"], subagents: "enabled" });
