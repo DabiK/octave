@@ -13,7 +13,7 @@ import type { SessionOptions } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 import { parseSubagentsArgs } from "../src/cli-options.ts";
 import { subagentPolicy } from "../src/subagents.ts";
-import { DELEGATION_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "../src/agent-instructions.ts";
+import { agentInstructions, DELEGATION_API, PRINCIPAL_INSTRUCTIONS, SOLO_INSTRUCTIONS, WORKER_INSTRUCTIONS } from "../src/agent-instructions.ts";
 
 const catalog = createModelAccess({ OPENCODE_GO_API_KEY: "test-only" });
 const selector = "opencode-go/deepseek-v4.1-flash";
@@ -27,6 +27,25 @@ function response(model: Parameters<StreamFn>[0], content: AssistantMessage["con
 function cell(id: string, code: string): AssistantMessage["content"][number] {
   return { type: "toolCall", id, name: "python_repl", arguments: { code } };
 }
+
+test("les quatre rôles conservent les règles de travail et découvrent seulement les capacités actives", () => {
+  for (const role of ["main", "solo", "manager", "leaf"] as const) {
+    const withCompaction = role === "main" || role === "solo";
+    const prompt = agentInstructions(role, { displayChars: 1234, completion: true, reminders: true,
+      objective: withCompaction ? "Conserver le calcul" : undefined });
+    for (const fragment of [
+      "au moment de l'afficher", "asyncio.gather", "décisions conditionnelles séquentielles",
+      "Avant de conclure, confronte le livrable", "reminder.every(", "reminder.on_change(",
+      "1234 unités UTF-16", "task.finish(",
+    ]) assert.ok(prompt.includes(fragment), `${role} · ${fragment}`);
+    assert.equal(prompt.includes("compaction.read_json("), withCompaction, role);
+    assert.equal(prompt.includes("Conserver le calcul"), withCompaction, role);
+    assert.equal(prompt.includes("task.spawn("), role === "main" || role === "manager", role);
+    assert.equal(prompt.includes("task.fork("), role === "main", role);
+    const minimal = agentInstructions(role, { displayChars: 1234, completion: false, reminders: false });
+    assert.doesNotMatch(minimal, /reminder\.|compaction\.|task\.finish\(|shared-repl/, role);
+  }
+});
 
 test("politique unique : CLI, défaut et validation avant toute résolution/runtime", async () => {
   assert.deepEqual(parseSubagentsArgs(["--chat", "--subagents", "off", "--debug"]), { args: ["--chat", "--debug"], subagents: "disabled" });
@@ -114,6 +133,7 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
   } }, selector, undefined, { cwd, subagents: "disabled", onTrace: event => traces.push(event) });
   const pid = session.runtime.process.pid, agent = session.agent;
   try {
+    assert.match(agent.state.systemPrompt, /Appuie la validation sur les observations disponibles/);
     assert.equal(JSON.parse(await session.runTurn("premier")).artifact.value, 42);
     assert.equal(JSON.parse(await session.runTurn("second")).artifact.value, 42);
     assert.equal(readFileSync(join(cwd, "result.txt"), "utf8"), "42");
@@ -145,6 +165,8 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
     assert.ok(!session.agent.state.systemPrompt.includes(WORKER_INSTRUCTIONS));
     assert.ok(!session.agent.state.systemPrompt.includes(SOLO_INSTRUCTIONS));
     const prompt = session.agent.state.systemPrompt;
+    assert.match(prompt, /transmets fidèlement la demande et ses critères/);
+    assert.match(prompt, /regard indépendant ou une tâche sans lien/);
     assert.match(prompt, /help\(task\.spawn\)/);
     assert.match(prompt, /team_brief=/);
     assert.match(prompt, /access=/);

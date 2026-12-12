@@ -84,7 +84,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
   return {
     name: "python_repl",
     label: "Python persistant",
-    description: "Exécute une cellule Python locale persistante avec top-level await. Les sorties sont bornées et relisibles avec repl.read.",
+    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read. Les façades Python sont décrites dans le prompt système.",
     parameters,
     executionMode: "sequential",
     async execute(toolCallId, { code }, signal) {
