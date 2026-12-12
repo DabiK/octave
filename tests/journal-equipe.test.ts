@@ -25,7 +25,7 @@ const usage = { input: 101, output: 22, cacheRead: 7, cacheWrite: 3, totalTokens
 const loggedUsage = { input: 101, output: 22, cacheRead: 7, cacheWrite: 3, totalTokens: 133, cost: { total: 0.25, totalFromProvider: true } };
 const excerpt = (text: string) => ({ text, truncated: false, redactedChars: text.length });
 const finish = "await task.finish(dict(status='done', artifact='ok', checks=[], remaining=[]))";
-const traceTypes = ["team_message_sent", "team_message_delivered", "team_notice", "shared_commit", "compaction_usage",
+const traceTypes = ["team_message_sent", "team_message_delivered", "team_notice", "shared_commit", "compaction_usage", "compaction_finished",
   "compaction_refused", "worker_variables", "agent_settled", "child_admitted"];
 const messageText = (message?: Message) => typeof message?.content === "string" ? message.content
   : (message?.content ?? []).flatMap(block => block.type === "text" ? [block.text] : []).join("");
@@ -92,9 +92,9 @@ _state.emit = lambda *_: _time.sleep(3)
 ` : ""}${finish}`;
   let session: AgentSession | undefined;
   try {
-    session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: secret }), stream(model, context) {
+    session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: secret }), stream(model, context, request) {
       try {
-        if (messageText(context.messages[0]).startsWith("Rédige en français une passation")) {
+        if (request?.sessionId?.endsWith(":compaction")) {
           ++summaryCalls;
           assert.ok(summaryCalls <= 2);
           return response(model, summaryCalls === 1 ? "La session doit encore réunir les résultats." : "x".repeat(513));
@@ -191,8 +191,15 @@ test("la compaction journalise son usage ou son refus", { timeout: 20_000 }, asy
   const measured = traces.filter(event => event.type === "compaction_usage");
   assert.equal(measured.length, 2);
   for (const event of measured) assert.ok(Number.isSafeInteger(event.durationMs) && Number(event.durationMs) >= 0);
-  assert.deepEqual(of("compaction_finished", "main"), measured.map(event => ({ durationMs: event.durationMs, usage: loggedUsage })));
-  assert.deepEqual(of("compaction_refused", "main"), [{ reason: excerpt("summary_size_refused") }]);
+  const [published] = of("compaction_finished", "main");
+  assert.equal(of("compaction_finished", "main").length, 1);
+  assert.equal(published?.durationMs, measured[0]?.durationMs);
+  assert.deepEqual(published?.usage, loggedUsage);
+  assert.equal(published?.requestedOutputTokens, 500);
+  assert.equal(published?.trigger, "agent");
+  assert.equal(published?.instructions, false);
+  assert.deepEqual(of("compaction_refused", "main"), [{ reason: excerpt("summary_size_refused"), trigger: "agent",
+    durationMs: measured[1]?.durationMs, requestedOutputTokens: 500, usage: loggedUsage }]);
 });
 
 test("un worker qui se termine laisse les noms de ses variables", { timeout: 20_000 }, async t => {
@@ -217,8 +224,8 @@ test("une session d'équipe complète a cent pour cent de ses événements au jo
     ["team_message_delivered", "team_message_delivered", 2, ["seq", "to"]],
     ["team_notice", "team_notice", 3, ["kind", "pending", "callId"]],
     ["shared_commit", "shared_commit", 1, ["transaction", "sequence", "cellId", "bytes"]],
-    ["compaction_usage", "compaction_finished", 2, ["durationMs"]],
-    ["compaction_refused", "compaction_refused", 1, []],
+    ["compaction_finished", "compaction_finished", 1, ["durationMs", "trigger", "before", "after", "instructions"]],
+    ["compaction_refused", "compaction_refused", 1, ["durationMs", "trigger"]],
     ["child_admitted", "worker_created", 2, ["name"]],
     ["worker_variables", "worker_variables", 2, ["count", "truncated"]],
     ["agent_settled", "agent_settled", 2, ["status"]],
@@ -235,6 +242,8 @@ test("une session d'équipe complète a cent pour cent de ses événements au jo
   assert.equal(inspection.incompleteTail, false);
   assert.equal(inspection.loggingError, false);
   assert.deepEqual(inspection.events, events);
+  const known = events.filter(e => e.agentId === "main" && e.data.usage && ["assistant_message", "compaction_finished", "compaction_refused"].includes(e.type));
+  assert.equal((inspection.workers.main?.usage as { responses: number }).responses, known.length);
   assert.equal(inspection.workers[alpha]?.status, "done");
   assert.equal(inspection.workers[beta]?.status, "done");
 });

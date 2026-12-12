@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
+import { interactiveCompaction, parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
@@ -8,11 +8,12 @@ import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirect
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
-import { loadResume, resumeDelegation } from "./session-resume.ts";
+import { loadResume, resumeCompaction, resumeDelegation } from "./session-resume.ts";
 import type { EngineHub } from "./engine/hub.ts";
 
 const usage = `Usage : npm --silent start -- "demande"
   npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
+  --chatgpt  Avec --chat, accès ChatGPT uniquement, sans clé API (npm run chatgpt)
   --chat     /login, /logout, /model, /effort, /help, /exit, /quit ; en TUI : Ctrl+C arrête le tour, deux au repos quittent
              Aucun délai global par message ou d'inactivité
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
@@ -20,12 +21,15 @@ const usage = `Usage : npm --silent start -- "demande"
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
   --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
   --resume [id] : reprendre une session fermée avec --chat ou --serve
+  --compaction on|off : compaction du contexte dans le chat et le moteur (défaut on)
   --attach [dossier de session] : rejoindre le moteur (TUI dans un terminal, client ligne sinon)
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
   --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
+OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
+OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
 opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY. Connexions dans HARNESS_AUTH_DIR (défaut ~/.harness).
@@ -71,22 +75,27 @@ async function main(): Promise<void> {
     } catch (error) { throw new AgentRunError(error instanceof Error ? error.message : "Inspection impossible."); }
     return;
   }
-  let access = createModelAccess(process.env);
+  const chatGPT = args.includes("--chatgpt");
+  const environment = chatGPT ? {} : process.env;
+  let access = createModelAccess(environment, { oauthOnly: chatGPT });
   if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) { process.stdout.write(`${usage}\n`); return; }
   if (args.length === 1 && args[0] === "--models") {
     process.stdout.write(access.list().map(model => `${model.provider}/${model.id}`).join("\n") + "\n");
     return;
   }
   const prompt = args.join(" ").trim();
-  const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
+  const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug", "--chatgpt"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
+  if (chatGPT && (!chat || args.filter(arg => arg === "--chatgpt").length !== 1)) throw new AgentRunError("Usage : --chat --chatgpt");
   const debug = chat && args.includes("--debug");
   const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
+  if (parsed.compaction && !chat && !serve) throw new AgentRunError("--compaction s’utilise avec --chat ou --serve.");
   if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const skippedResumes: string[] = [];
   let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
     skippedResumes.push(`Sauvegarde ${id} écartée. ${reason}`);
   }) : undefined;
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
+  const compactionMode = resumeCompaction(resumeBase?.transcript, parsed.compaction);
   const authDirectory = modelAuthDirectory();
   const secrets = new Set<string>();
   let log: SessionLog | undefined;
@@ -94,20 +103,22 @@ async function main(): Promise<void> {
   let authStorageNotice: string | undefined;
   // API-key one-shots need no state directory; an existing OAuth grant still takes precedence.
   try {
-    if (chat || serve || hasModelAuth(authDirectory)) access = createModelAccess(process.env, await createModelAuth(authDirectory, values => {
+    if (chat || serve || hasModelAuth(authDirectory)) access = createModelAccess(environment, await createModelAuth(authDirectory, values => {
       const added = values.filter(value => !secrets.has(value));
       if (!added.length) return;
       for (const value of added) secrets.add(value);
       log?.addSecrets(added);
       session?.compaction?.addSecrets(added);
-    }));
+    }, { oauthOnly: chatGPT }));
   } catch (error) {
     if (!(error instanceof ModelAuthDirectoryError)) throw error;
     authStorageNotice = `${error.message} /login et /logout sont indisponibles tant que HARNESS_AUTH_DIR ne désigne pas un dossier privé (0700).`;
     if (!chat) process.stderr.write(`${authStorageNotice}\n`);
   }
   await access.initialize();
-  let selector = process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || DEFAULT_MODEL;
+  let selector = chatGPT
+    ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : "openai/gpt-6.2-sol")
+    : process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || DEFAULT_MODEL;
   let effort: ModelThinkingLevel = resumeBase?.transcript.effort ?? "max";
   let invalidModel: string | undefined;
   if (serve) {
@@ -155,6 +166,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
+      compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
@@ -169,7 +181,7 @@ async function main(): Promise<void> {
         hub?.onAgent(agent, agentId);
       } });
     if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
-    ui?.note(`[journal] session=${currentLog.identity.sessionId} dossier=${currentLog.directory}`);
+    ui?.showJournal(currentLog.identity.sessionId, currentLog.directory, debug);
     if ((!chat && !serve) || debug) unsubscribe = session.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant") {
         const { usage } = event.message;

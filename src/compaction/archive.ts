@@ -38,23 +38,47 @@ function expurgateValue(value: unknown, secrets: readonly string[], losses: stri
   return value;
 }
 
-/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. */
-export class Archive {
+export class ArchiveReader {
   readonly directory: string;
   readonly sessionId: string;
+  private readonly checkPrivate?: (path: string, directory: boolean) => void;
+
+  constructor(directory: string, sessionId: string, checkPrivate?: (path: string, directory: boolean) => void) {
+    this.directory = directory;
+    this.sessionId = sessionId;
+    this.checkPrivate = checkPrivate;
+  }
+
+  read(ref: SourceRef): ArchiveRecord {
+    if (!ref || typeof ref.id !== "string" || !ref.id.startsWith(`${this.sessionId}:`)) throw new Error("Source inconnue.");
+    const sequence = ref.id.slice(this.sessionId.length + 1);
+    if (!/^[1-9]\d*$/.test(sequence)) throw new Error("Source inconnue.");
+    const records = join(this.directory, "records");
+    const path = join(records, `${sequence}.json`);
+    this.checkPrivate?.(this.directory, true);
+    this.checkPrivate?.(records, true);
+    this.checkPrivate?.(path, false);
+    if (!existsSync(path)) throw new Error("Source absente.");
+    const record = JSON.parse(readFileSync(path, "utf8")) as ArchiveRecord;
+    if (record.id !== ref.id || record.digest !== ref.digest || digest(record.payload) !== ref.digest) throw new Error("Digest source divergent.");
+    return record;
+  }
+}
+
+/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. */
+export class Archive extends ArchiveReader {
   private sequence = 0;
   private readonly records: ArchiveRecord[] = [];
   private secrets: string[] = [];
   constructor(directory: string, secrets: readonly string[] = []) {
-    this.directory = directory;
-    this.sessionId = randomUUID();
+    super(directory, randomUUID());
     this.addSecrets(secrets);
     // Never silently attach a second writer to an existing session directory.
-    mkdirSync(directory, { recursive: true });
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
     const lock = openSync(join(directory, "owner.json"), "wx", 0o600);
     try { writeFileSync(lock, JSON.stringify({ schemaVersion: 1, sessionId: this.sessionId })); fsyncSync(lock); }
     finally { closeSync(lock); }
-    mkdirSync(join(directory, "records"));
+    mkdirSync(join(directory, "records"), { mode: 0o700 });
   }
   addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
 
@@ -87,16 +111,6 @@ export class Archive {
     this.immutable(`records/${this.sequence}.json`, record);
     this.records.push(record);
     return { id, digest: record.digest };
-  }
-  read(ref: SourceRef): ArchiveRecord {
-    if (!ref || typeof ref.id !== "string" || !ref.id.startsWith(`${this.sessionId}:`)) throw new Error("Source inconnue.");
-    const sequence = ref.id.slice(this.sessionId.length + 1);
-    if (!/^[1-9]\d*$/.test(sequence)) throw new Error("Source inconnue.");
-    const path = join(this.directory, "records", `${sequence}.json`);
-    if (!existsSync(path)) throw new Error("Source absente.");
-    const record = JSON.parse(readFileSync(path, "utf8")) as ArchiveRecord;
-    if (record.id !== ref.id || record.digest !== ref.digest || digest(record.payload) !== ref.digest) throw new Error("Digest source divergent.");
-    return record;
   }
   list(): readonly ArchiveRecord[] { return this.records; }
 }

@@ -209,3 +209,148 @@ test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calcu
   assert.ok(observed); assert.equal(f.service.status().status, 'published');
   assert.ok(JSON.stringify(messages).includes(secret)); // active messages were not rewritten
 });
+
+test("une deuxième synthèse expirée laisse le tour et la vue précédente utilisables", async t => {
+  const f = fixture({ timeoutMs: 30 });
+  t.after(f.close);
+  const { service, directory } = f;
+  const global = new AbortController();
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("first", "dernier A")];
+  const first = await service.transform(messages, global.signal, summary);
+  const pointer = readFileSync(join(directory, "active.json"), "utf8");
+  const current = service.status().current;
+  assert.ok(current);
+  messages.push(...batch("next", "B".repeat(22000)), ...batch("second", "dernier B"));
+  const expected = [...first, ...messages.slice(-4)];
+  let local: AbortSignal | undefined;
+  let finish!: (message: AssistantMessage) => void;
+  service.request("user");
+  const result = await service.transform(messages, global.signal, request => {
+    local = request.signal;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  assert.equal(global.signal.aborted, false);
+  assert.equal(local?.aborted, true);
+  assert.equal(service.status().reason, "summary_timeout");
+  assert.deepEqual(result, expected);
+  assert.equal(service.lastSummaryUsage?.observed, null);
+  assert.equal(service.lastSummaryUsage?.requested, 1000);
+
+  finish(assistant([{ type: "text", text: "Réponse tardive à ignorer" }]));
+  await Promise.resolve();
+  messages.push(...batch("next-call", "résultat supplémentaire"));
+  let calls = 0;
+  const retried: Summarize = async () => {
+    calls++;
+    const response = assistant([{ type: "text", text: "Nouvelle passation" }]);
+    response.usage.output = 6697;
+    return response;
+  };
+  assert.deepEqual(await service.transform(messages, global.signal, retried), [...expected, ...messages.slice(-2)]);
+  assert.equal(calls, 0);
+  assert.deepEqual(service.status().current, current);
+  assert.equal(readFileSync(join(directory, "active.json"), "utf8"), pointer);
+  assert.equal(service.archive.list().filter(row => row.kind === "summary").length, 1);
+  service.request("user");
+  const published = await service.transform(messages, global.signal, retried);
+  assert.equal(calls, 1);
+  assert.equal(service.status().lastSummaryUsage?.observed, 6697);
+  assert.match(JSON.stringify(published), /Nouvelle passation/);
+  assert.doesNotMatch(JSON.stringify(published), /Réponse tardive/);
+  assert.notDeepEqual(service.status().current, current);
+});
+
+test("l’arrêt global interrompt aussi une synthèse qui ne répond plus", async t => {
+  const f = fixture({ timeoutMs: 1000, useProviderUsage: true });
+  t.after(f.close);
+  const global = new AbortController();
+  const messages = [...base(), ...batch("old", "C".repeat(22000)), ...batch("latest", "suite")];
+  let child: AbortSignal | undefined;
+  const pending = f.service.transform(messages, global.signal, request => {
+    child = request.signal;
+    global.abort(new Error("ARRÊT GLOBAL"));
+    return new Promise<AssistantMessage>(() => {});
+  });
+  await assert.rejects(pending, /ARRÊT GLOBAL/);
+  assert.equal(child?.aborted, true);
+  assert.equal(f.service.status().reason, "summary_aborted");
+  assert.equal(f.service.lastSummaryUsage?.observed, null);
+  assert.equal(f.service.status().current, null);
+});
+
+test("l'usage mesuré évite une synthèse prématurée et une seule invitation suffit par dépassement", async t => {
+  const f = fixture({ useProviderUsage: true, percentages: { invite: 20, net: 30 } });
+  t.after(f.close);
+  const last = assistant([{ type: "text", text: "suite" }]);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), last];
+  const update = (tokens: number) => {
+    last.usage.input = tokens - last.usage.output;
+    f.service.agentCallEnded(last);
+  };
+  update(4000);
+  let calls = 0;
+  const view = await f.service.transform(messages, undefined, async () => { calls++; return last; });
+  assert.ok(contextSize(view).estimatedTokens > f.service.ceiling);
+  assert.equal(calls, 0);
+  assert.equal(f.service.occupation().source, "usage");
+  assert.equal(f.service.notice()?.percent, 25);
+  assert.equal(f.service.notice(), undefined);
+  update(3000);
+  assert.equal(f.service.notice(), undefined);
+  update(4000);
+  assert.equal(f.service.notice()?.percent, 25);
+});
+
+test("les compteurs vides de Pi après erreur ou interruption ne valent pas une sortie de zéro jeton", async t => {
+  const f = fixture();
+  t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("last", "suite")];
+  for (const reason of ["error", "aborted"] as const) {
+    f.service.request("agent");
+    assert.deepEqual(await f.service.transform(messages, undefined, async () => {
+      const result = assistant([], reason);
+      Object.assign(result.usage, { input: 0, output: 0, totalTokens: 0 });
+      return result;
+    }), messages);
+    assert.equal(f.service.status().lastSummaryUsage?.observed, null);
+    const metric = f.service.archive.list().findLast(row => row.kind === "compaction_usage")!;
+    assert.equal((metric.payload as { usage: unknown }).usage, null);
+  }
+});
+
+test("une requête interrompue en plein appel Python ne bloque pas la synthèse suivante", async t => {
+  for (const reason of ["aborted", "error"] as const) {
+    const f = fixture();
+    t.after(f.close);
+    const partial = assistant([{ type: "toolCall", id: "inachevé", name: "python_repl", arguments: { code: "non_exécuté(" } }], reason);
+    const messages: AgentMessage[] = [...base(), ...batch("old", "A".repeat(22000)), partial,
+      { role: "user", content: "Continuer", timestamp: 2 }, ...batch("recent", "ok")];
+    const view = await f.service.transform(messages, undefined, async request => {
+      assert.doesNotMatch(JSON.stringify(request.context), /non_exécuté/);
+      return summary(request);
+    });
+    assert.equal(f.service.status().status, "published");
+    assert.ok(messages.includes(partial));
+    assert.ok(f.service.archive.list().some(row => row.kind === "message" && JSON.stringify(row.payload).includes("non_exécuté")));
+    assert.ok(!view.includes(partial));
+    assert.deepEqual(f.service.resumeMessages(messages), view);
+  }
+});
+
+test("une consigne concurrente conserve son tour et le coût de la synthèse remplacée", async t => {
+  const f = fixture();
+  t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const view = await f.service.transform(messages, undefined, async request => {
+    f.service.request("user", "Garder les tests");
+    return summary(request);
+  });
+  assert.deepEqual(view, messages);
+  assert.equal(f.service.status().status, "pending");
+  const refusals = f.service.archive.list().filter(row => row.kind === "compaction_refused");
+  assert.equal(refusals.length, 1);
+  assert.equal((refusals[0]!.payload as { reason: string }).reason, "superseded");
+  assert.equal((refusals[0]!.payload as { usage: { output: number } }).usage.output, 22);
+  await f.service.transform(messages, undefined, summary);
+  assert.equal(f.service.status().status, "published");
+});

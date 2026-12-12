@@ -227,12 +227,25 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
         } finally { options.ui?.endInspection(target.key); }
       }
-      else if (command === "/compact" || command === "/compact status") {
-        if (!session.compaction) note("Compaction non configurée pour cette session ; aucune synthèse demandée.");
-        else if (command === "/compact status") note(`Compaction · ${JSON.stringify(session.compaction.status())}`);
+      else if (/^\/compact(?:\s|$)/.test(command)) {
+        if (!session.compaction) note("Compaction désactivée pour cette session.");
+        else if (/^\/compact\s+status$/.test(command)) {
+          const state = session.compaction.status();
+          const label = { idle: "au repos", pending: "en attente", published: "publiée", refused: "refusée" }[state.status];
+          const source = state.source === "usage" ? "usage fournisseur + ajouts estimés" : "estimation";
+          note(`Compaction · ${label} · ${state.percent} % · ${state.tokens} / ${state.window} jetons (${source})${state.reason ? " · " + state.reason : ""}`);
+          const last = session.compaction.lastSummaryUsage;
+          if (last) {
+            const output = last.observed === null ? "sortie inconnue" : `${last.observed} jetons observés`;
+            const excess = last.observed !== null && last.observed > last.requested ? " · dépassement de la demande" : "";
+            note(`Dernière synthèse · ${last.durationMs} ms · ${last.requested} jetons demandés · ${output}${excess}`);
+          }
+        }
         else {
-          const status = await session.compaction.handle({ type: "compaction.compact" }, options.signal);
-          note(`Compaction demandée · pending : synthèse à la prochaine requête normale, dans son budget existant. Aucune synthèse publiée par cette commande.\n${JSON.stringify(status)}`);
+          try {
+            session.compaction.request("user", command.slice("/compact".length).trim() || undefined);
+            note("Compaction demandée pour la prochaine requête.");
+          } catch (error) { note((error as Error).message); }
         }
       }
       else if (command === "/skills") {

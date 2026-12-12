@@ -20,6 +20,7 @@ export interface ChatEntry { component?: Component; cell?: number }
 export interface WorkspaceAgent {
   key: string; id: string; session: number; name: string; model: string;
   effort?: string;
+  contextPercent?: number;
   inputLabel?: string;
   inputActions?: readonly { label: string; run: () => void }[];
   status: string; active: boolean; since: number; archived: boolean;
@@ -31,6 +32,7 @@ export interface WorkspaceAgent {
   variableDetail?: { at: number; data: PythonValue }; selectedVariable?: string; selectedChild?: number;
 }
 interface Options { agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; busy: () => boolean;
+  showTools: () => boolean; supportsVars: boolean;
   turn: () => { startedAt: number; lastSignal: number } | undefined; cells: ChatCells; inspect: (key: string, request: PythonValueRequest) => void }
 interface DisplayRow { text: string; action?: () => void; zone?: "conversation" | "inspecteur"; anchor?: string }
 interface Hit { x: number; y: number; width: number; action: () => void }
@@ -48,6 +50,7 @@ export class ChatLayout implements Component {
   private editorDrag = false;
   private editorLines: readonly string[] = [];
   private variableAnchors: number[] = [];
+  private inspectorPage = 1;
   private readonly options: Options;
 
   constructor(options: Options) { this.options = options; }
@@ -87,10 +90,18 @@ export class ChatLayout implements Component {
     }
     if (cell && this.options.agents().some(a => a.key === cell.runtime)) this.select(cell.runtime);
     const a = this.current;
-    a.panel = { kind: "cells" }; a.selectedCell = number ?? a.selectedCell ?? this.ownCells().at(-1)?.number;
+    const own = this.ownCells();
+    const latest = own.findLast(c => c.phase !== "bootstrap" && !c.phase.startsWith("inspection"));
+    a.panel = { kind: "cells" }; a.selectedCell = number ?? latest?.number ?? own.at(-1)?.number;
+    a.channel = this.cell()?.status === "error" ? channelNames.indexOf("Erreur") : 0;
     a.inspectorScroll = 0;
     if (a.selectedCell !== undefined) this.expanded.add(a.selectedCell);
     this.options.redraw();
+  }
+  follow(): void {
+    this.current.chatAnchor = undefined;
+    this.current.chatScroll = 0;
+    this.closePanel();
   }
   closePanel(): void { this.current.panel = undefined; this.focus("editor"); }
   showAgents(): void { this.focus("tree"); }
@@ -109,6 +120,7 @@ export class ChatLayout implements Component {
   }
   handleInput(data: string): void {
     const a = this.current, editor = a.editor;
+    if (matchesKey(data, "ctrl+l") || matchesKey(data, "ctrl+end")) { this.follow(); return; }
     if (matchesKey(data, "ctrl+t")) { this.toggle(); return; }
     if (matchesKey(data, "escape")) {
       if (this.zone === "editor" && editor?.isShowingAutocomplete()) editor.handleInput(data);
@@ -117,7 +129,10 @@ export class ChatLayout implements Component {
     }
     if ((matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) && !(this.zone === "editor" && editor?.isShowingAutocomplete())) {
       const direction = matchesKey(data, "pageUp") ? -1 : 1;
-      if (this.zone === "inspecteur") a.inspectorScroll = Math.max(0, a.inspectorScroll + direction * 10);
+      if (this.zone === "inspecteur" || (this.zone === "editor" && a.panel)) {
+        const step = Math.max(1, this.inspectorPage - 1);
+        a.inspectorScroll = Math.max(0, a.inspectorScroll + direction * step);
+      }
       else a.chatScroll = Math.max(0, a.chatScroll - direction * 10);
       this.options.redraw(); return;
     }
@@ -128,7 +143,14 @@ export class ChatLayout implements Component {
       const lastLogical = position.line === logicalLines.length - 1;
       const cursorColumn = cursorRow < 0 ? 0 : visibleWidth(this.editorLines[cursorRow]!.split(CURSOR_MARKER)[0]!);
       const remaining = visibleWidth((logicalLines.at(-1) ?? "").slice(position.col));
-      if (matchesKey(data, "down") && !editor.isShowingAutocomplete() && !editor.getText().trimStart().startsWith("/") && lastLogical && remaining <= Math.max(0, this.editorRect.width - editor.getPaddingX() - cursorColumn) && cursorRow >= this.editorLines.length - 2) { this.focus("tabs"); return; }
+      if (matchesKey(data, "down") && !editor.isShowingAutocomplete() && !editor.getText().trimStart().startsWith("/") && lastLogical && remaining <= Math.max(0, this.editorRect.width - editor.getPaddingX() - cursorColumn) && cursorRow >= this.editorLines.length - 2) {
+        // L’éditeur restaure le brouillon en redescendant dans l’historique.
+        const before = editor.getText();
+        editor.handleInput(data);
+        if (editor.getText() === before) this.focus("tabs");
+        else this.options.redraw();
+        return;
+      }
       if (matchesKey(data, "tab") && !editor.isShowingAutocomplete() && !editor.getText().trimStart().startsWith("/")) { this.focus(a.panel ? "inspecteur" : "conversation"); return; }
       editor.handleInput(data);
     } else if (this.zone === "tabs" || this.zone === "tree") {
@@ -205,23 +227,34 @@ export class ChatLayout implements Component {
     }
     return undefined; // Keep Pi's native text selection and copy on ordinary message text.
   }
-  private transcript(width: number): DisplayRow[] {
-    const rows: DisplayRow[] = [];
-    const inspectingCells = this.current.panel?.kind === "cells";
-    for (const [index, entry] of this.current.entries.entries()) {
-      const first = rows.length;
+  private transcript(width: number, height: number): DisplayRow[] {
+    const { entries, panel, chatScroll } = this.current;
+    const groups: DisplayRow[][] = [];
+    let count = 0;
+    // Au direct, ne remettre en page que la fin visible du fil à chaque événement.
+    // En lecture, conserver les ancres absolues malgré les nouvelles réponses.
+    for (let index = entries.length - 1; index >= 0 && (chatScroll > 0 || count < height); --index) {
+      const entry = entries[index]!, rows: DisplayRow[] = [];
       if (entry.cell !== undefined) {
         const c = this.options.cells.get(entry.cell);
-        if (!c) { rows.push({ text: muted(`#${entry.cell} · copie expirée`), anchor: `${index}/0` }); continue; }
-        const open = this.expanded.has(c.number) && !inspectingCells;
-        const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${c.status}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
-        rows.push({ text: muted(inspectingCells ? heading : cellHeading(heading, c, width)), action: () => this.toggle(c.number) });
-        if (open) rows.push(...lines(c.code, width).map(text => ({ text })));
-        rows.push({ text: "" });
-      } else if (entry.component) rows.push(...entry.component.render(width).map(text => ({ text })));
-      for (let i = first; i < rows.length; i++) rows[i]!.anchor = `${index}/${i - first}`;
+        if (!c) rows.push({ text: muted(`#${entry.cell} · copie expirée`) });
+        else {
+          const open = this.expanded.has(c.number) && panel?.kind !== "cells";
+          const duration = this.options.showTools() && c.durationMs !== undefined ? ` · ${c.durationMs} ms` : "";
+          const state = c.status === "error" ? "erreur" : c.status === "interrupted" ? "interrompue" : c.status;
+          const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${state}${duration}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
+          const label = panel?.kind === "cells" ? heading : cellHeading(heading, c, width);
+          rows.push({ text: c.status === "error" ? bold(label) : muted(label), action: () => this.toggle(c.number) });
+          if (open) for (const text of lines(c.code, width)) rows.push({ text });
+        }
+      } else if (entry.component) {
+        for (const text of entry.component.render(width)) rows.push({ text });
+      }
+      if (chatScroll > 0) rows.forEach((row, i) => { row.anchor = `${index}/${i}`; });
+      count += rows.length;
+      groups.push(rows);
     }
-    return rows;
+    return groups.reverse().flat();
   }
   private inspector(width: number, height: number): DisplayRow[] {
     const a = this.current, panel = a.panel!, rows: DisplayRow[] = [];
@@ -276,7 +309,7 @@ export class ChatLayout implements Component {
       body = [...lines(a.variableNote ?? "", width), ...body];
       if (!a.variables && !a.variableNote) body = lines("/vars actualise les variables de cet agent lorsqu’il est au repos.", width);
     } else { rows.push({ text: bold(panel.title ?? "Inspecteur") }); body = lines(panel.text ?? "", width); }
-    const room = Math.max(1, height - rows.length);
+    const room = this.inspectorPage = Math.max(1, height - rows.length);
     a.inspectorScroll = Math.min(a.inspectorScroll, Math.max(0, body.length - room));
     rows.push(...body.slice(a.inspectorScroll, a.inspectorScroll + room).map(value => typeof value === "string" ? { text: value } : value));
     return rows;
@@ -284,14 +317,15 @@ export class ChatLayout implements Component {
   render(width: number): readonly string[] {
     const w = Math.max(1, width), height = Math.max(1, this.options.rows()), a = this.current;
     this.syncFocus(); this.hits = []; this.regions = [];
-    const treeWidth = w >= 85 ? 23 : w >= 55 ? 16 : 0, left = treeWidth ? treeWidth + 2 : 0, right = Math.max(1, w - left);
+    const agents = this.options.agents();
+    const treeWidth = agents.length === 1 ? 0 : w >= 85 ? 23 : w >= 55 ? 16 : 0, left = treeWidth ? treeWidth + 2 : 0, right = Math.max(1, w - left);
     this.editorLines = a.editor?.render(right) ?? [];
     const maxEditor = Math.max(1, height - 8), cursor = this.editorLines.findIndex(s => s.includes(CURSOR_MARKER));
     const editorOffset = this.editorLines.length > maxEditor ? Math.max(0, Math.min(cursor - 1, this.editorLines.length - maxEditor)) : 0;
     const editorRows = this.editorLines.slice(editorOffset, editorOffset + maxEditor);
     const turn = this.options.turn(), now = Date.now();
     const since = a.id === "main" && !a.archived && turn ? turn.startedAt : a.active ? a.since : undefined;
-    const status = `${a.active ? spinner() + " " : ""}${a.status}${a.effort ? ` · effort ${a.effort}` : ""}${since === undefined ? "" : ` · ${Math.floor((now - since) / 1000)} s`}${a.archived ? " · ancienne session" : ""}`;
+    const status = `${a.active ? spinner() + " " : ""}${a.status}${a.contextPercent === undefined ? "" : ` · contexte ${a.contextPercent} %`}${a.effort ? ` · effort ${a.effort}` : ""}${since === undefined ? "" : ` · ${Math.floor((now - since) / 1000)} s`}${a.archived ? " · ancienne session" : ""}`;
     const silence = turn ? Math.floor((now - turn.lastSignal) / 1000) : 0;
     const signal = silence >= 10 ? `dernier signal il y a ${silence} s` : "";
     const header = signal ? `${status} · ${signal}` : status;
@@ -299,7 +333,7 @@ export class ChatLayout implements Component {
     if (visibleWidth(header) > w && signal) output.push(fit(status, w), fit(signal, w));
     else output.push(fit(header, w));
     const bodyHeight = Math.max(0, height - editorRows.length - output.length - 3);
-    const agents = this.options.agents(), treeRows: DisplayRow[] = [{ text: bold("AGENTS") }, { text: "" }];
+    const treeRows: DisplayRow[] = [{ text: bold("AGENTS") }, { text: "" }];
     for (const view of agents) {
       treeRows.push({ text: (view === a ? selected : (s: string) => s)(`${view === a ? "›" : " "} ${view.id === "main" ? "" : "└─ "}${terminalText(view.name)}${view.archived ? " · archive" : ""}`), action: () => this.select(view.key) });
       treeRows.push({ text: muted(`  ${view.active ? spinner() + " " : ""}${view.status}`) });
@@ -332,18 +366,20 @@ export class ChatLayout implements Component {
       return Array.from({ length: Math.max(0, room) }, (_, i) => rows[start + i] ?? { text: "" });
     };
     let body: { row: DisplayRow; width: number }[][];
-    if (!a.panel) body = viewport(this.transcript(right), bodyHeight, a.chatScroll).map(r => [{ row: { ...r, zone: "conversation" }, width: right }]);
+    if (!a.panel) body = viewport(this.transcript(right, bodyHeight), bodyHeight, a.chatScroll).map(r => [{ row: { ...r, zone: "conversation" }, width: right }]);
     else if (right >= 84) {
       const panelWidth = Math.floor(right * 0.56), chatWidth = right - panelWidth - 3;
-      const chat = viewport(this.transcript(chatWidth), bodyHeight, a.chatScroll), pane = this.inspector(panelWidth, bodyHeight);
+      const chat = viewport(this.transcript(chatWidth, bodyHeight), bodyHeight, a.chatScroll), pane = this.inspector(panelWidth, bodyHeight);
       body = chat.map((r, i) => [{ row: { ...r, zone: "conversation" }, width: chatWidth }, { row: { text: muted(" │ ") }, width: 3 }, { row: { ...(pane[i] ?? { text: "" }), zone: "inspecteur" }, width: panelWidth }]);
     } else {
       const chatHeight = Math.max(0, Math.floor((bodyHeight - 1) * 0.4)), paneHeight = Math.max(0, bodyHeight - chatHeight - 1);
-      body = [...viewport(this.transcript(right), chatHeight, a.chatScroll).map(r => ({ ...r, zone: "conversation" as const })), { text: muted("─".repeat(right)) }, ...this.inspector(right, paneHeight).map(r => ({ ...r, zone: "inspecteur" as const }))].slice(0, bodyHeight).map(row => [{ row, width: right }]);
+      body = [...viewport(this.transcript(right, chatHeight), chatHeight, a.chatScroll).map(r => ({ ...r, zone: "conversation" as const })), { text: muted("─".repeat(right)) }, ...this.inspector(right, paneHeight).map(r => ({ ...r, zone: "inspecteur" as const }))].slice(0, bodyHeight).map(row => [{ row, width: right }]);
       while (body.length < bodyHeight) body.push([{ row: { text: "" }, width: right }]);
     }
     body.forEach((parts, i) => append(parts, treeRows[treeTop + i]));
-    append([{ row: { text: muted(a.inputLabel ?? `Message au Principal${a.id !== "main" ? ` · consultation de ${terminalText(a.name)}` : ""} · /cells · /vars`) }, width: right }]);
+    const inputHint = `Message au Principal${a.id !== "main" ? ` · consultation de ${terminalText(a.name)}` : ""} · /cells${this.options.supportsVars ? " · /vars" : ""}`;
+    const scrollHint = a.chatScroll > 0 ? `Ctrl+L direct · ${a.chatScroll} lignes plus bas · ` : "";
+    append([{ row: { text: muted(a.inputLabel ?? (scrollHint + inputHint)) }, width: right }]);
     this.editorRect = { x: left, y: output.length, width: right, height: editorRows.length, offset: editorOffset };
     for (const text of editorRows) append([{ row: { text }, width: right }]);
     const tabs = agents.filter(v => v.session === a.session), tabRows: { row: DisplayRow; width: number }[] = [];
@@ -354,7 +390,8 @@ export class ChatLayout implements Component {
       const size = Math.min(remaining, visibleWidth(label)); remaining -= size;
       tabRows.push({ row: { text: (view === a ? this.zone === "tabs" ? selected : bold : muted)(label), action: () => this.select(view.key, "tabs") }, width: size });
     }
-    if (remaining) tabRows.push({ row: { text: muted(this.zone === "tabs" ? " ←→ agent · ↑ saisir" : " ↓ agents") }, width: remaining });
+    const tabHint = this.zone === "tabs" ? " ←→ agent · ↑ saisir" : agents.length === 1 ? " F1 aide · PgUp/PgDn défiler" : " ↓ agents · F1 aide";
+    if (remaining) tabRows.push({ row: { text: muted(tabHint) }, width: remaining });
     append(tabRows);
     if (a.inputActions?.length) {
       let available = right;
@@ -365,8 +402,14 @@ export class ChatLayout implements Component {
       }).filter(part => part.width > 0));
     } else {
       const interrupt = turn ? "Ctrl+C arrêter le tour" : "Ctrl+C ×2 quitter";
-      append([{ row: { text: muted(a.inputLabel ? `Entrée valider · Échap annuler · ${interrupt}` : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
-        : `${this.options.busy() ? "En cours · brouillon conservé" : "Entrée envoyer"} · Alt+Entrée ligne · ${interrupt}`) }, width: right }]);
+      const hint = a.inputLabel ? "Entrée valider · Échap annuler"
+        : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
+        : this.zone === "tree" ? "↑↓ changer d’agent · Entrée saisir"
+        : this.zone === "conversation" ? "↑↓ défiler · Tab saisir · Ctrl+L direct"
+        : a.panel ? "Échap fermer · PgUp/PgDn défiler · Tab naviguer"
+        : this.options.busy() ? `${interrupt} · brouillon conservé · Ctrl+O cellules`
+        : `Entrée envoyer · Alt+Entrée ligne · ${interrupt}`;
+      append([{ row: { text: muted(hint) }, width: right }]);
     }
     return output.slice(0, height);
   }

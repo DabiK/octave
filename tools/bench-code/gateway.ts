@@ -63,6 +63,12 @@ export function gatewayHandler(options: GatewayOptions) {
       const upstream = await (options.transport ?? fetch)(`https://opencode.ai/inference/go${route}`, {
         method: "POST", headers, body, redirect: "error", signal: controller.signal,
       });
+      // Chaque connexion a son propre signal. Un transport peut se résoudre après
+      // l’expiration de la synthèse, pendant la requête de reprise.
+      if (controller.signal.aborted || res.destroyed) {
+        await upstream.body?.cancel().catch(() => {});
+        return;
+      }
       options.observe?.({ route, status: upstream.status, model: json.model,
         effort: json.reasoning?.effort ?? json.output_config?.effort ?? json.reasoning_effort ?? null,
         maxOutput: json.max_output_tokens ?? json.max_completion_tokens ?? json.max_tokens ?? null });
@@ -82,7 +88,11 @@ export function gatewayHandler(options: GatewayOptions) {
           finally { reader.releaseLock(); }
         })()), res);
       } else res.end();
-    } catch { if (!res.headersSent) reject(502, "Gateway upstream failure", "request-or-upstream"); else res.destroy(); }
+    } catch {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (!res.headersSent) reject(502, "Gateway upstream failure", "request-or-upstream");
+      else res.destroy();
+    }
   };
 }
 

@@ -1,7 +1,7 @@
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
 import { renderChatAnswer } from "../chat.ts";
-import { CHAT_COMMANDS } from "../chat-commands.ts";
+import { CHAT_COMMANDS, CHAT_KEYS } from "../chat-commands.ts";
 import { ChatUI } from "../chat-ui.ts";
 import type { ChatAgent, ChatAgentEvent } from "../chat-ui.ts";
 import type { SessionEvent } from "../session-log.ts";
@@ -10,12 +10,11 @@ import type { EngineSocketFactory } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
 import type { EngineActivity, EngineMessage } from "./protocol.ts";
 
-const localCommands = new Set(["/vars", "/model", "/effort", "/login", "/logout", "/new", "/compact", "/skills"]);
+const localCommands = new Set(["/vars", "/model", "/effort", "/login", "/logout", "/new", "/compact", "/skills", "/session"]);
 const alternative = "Utilisez npm run chat ou relancez le moteur pour changer sa configuration.";
 const commands = CHAT_COMMANDS.filter(({ name }) => !localCommands.has(`/${name}`)).map(command =>
   command.name === "exit" ? { ...command, description: "Quitter la TUI en laissant tourner le moteur" } : command);
-const help = ["Entrée envoie au Principal. Alt+Entrée ajoute une ligne. Ctrl+O ouvre les cellules.",
-  "Ctrl+C arrête le tour. Deux pressions au repos quittent la TUI.",
+const help = [...CHAT_KEYS, "Quitter la TUI laisse le moteur actif.", "",
   ...commands.map(({ name, description }) => `/${name} — ${description}`),
   `${[...localCommands].join(", ")} sont indisponibles en mode attaché. ${alternative}`].join("\n");
 
@@ -115,6 +114,10 @@ export async function runEngineTui(info: EngineInfo, options: {
     if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
     if (type === "session_resumed") { ui.showResume(data); return; }
     if (id !== "main") return;
+    if (type === "context_gauge" || type === "compaction_finished" || type === "compaction_refused") {
+      ui.trace({ ...data, type, agentId: id, reason: journalText(data.reason) ?? data.reason });
+      return;
+    }
     if (type === "turn_started") {
       if (turn?.begun && (live || turn.id === null)) turn.id ??= turnId;
       else if (turn?.id !== turnId) { finishFromJournal(); turn = { id: turnId }; }
@@ -152,6 +155,7 @@ export async function runEngineTui(info: EngineInfo, options: {
         break;
       case "agent": agent(message.agentId).emit(message.event); break;
       case "trace":
+        if (message.event.type === "context_gauge" || message.event.type === "compaction_finished" || message.event.type === "compaction_refused") break;
         if (message.event.omitted === true) break;
         ui.trace(message.event);
         if (message.event.type === "agent_settled" && typeof message.event.agentId === "string" && message.event.agentId !== "main") {

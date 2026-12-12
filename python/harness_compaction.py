@@ -4,9 +4,11 @@ import json
 
 
 class Compaction:
-    async def compact(self):
-        """Queue a summary for the next complete request boundary; returns pending."""
-        return await host_request("compaction.compact")
+    async def compact(self, instructions=None):
+        """Demande une synthèse pour le prochain appel, avec une consigne facultative."""
+        if instructions is not None and (not isinstance(instructions, str) or len(instructions) > 2000):
+            raise ValueError("La consigne de compaction doit être un texte de 2 000 caractères au plus.")
+        return await host_request("compaction.compact", {"instructions": instructions})
 
     async def status(self):
         return await host_request("compaction.status")

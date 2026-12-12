@@ -10,6 +10,7 @@
     "setup:python": "node scripts/setup-python.ts",
     "check:runtime-source": "node scripts/verify-runtime-source.ts",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
+    "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
     "serve": "node --env-file-if-exists=.env.local src/cli.ts --serve",
     "city": "node scripts/city-data.ts",

@@ -262,3 +262,37 @@ await task.finish(dict(status='done', artifact=row.artifact, checks=[], remainin
   for (const request of Object.keys(steps)) assert.deepEqual([...calls.get(request) ?? []], ["low"], request);
   assert.match(output, /spawn.*thinking='max'/);
 });
+
+test("le lancement ChatGPT ignore les clés API et conserve la connexion après reprise", t => {
+  const f = fixture(t);
+  f.env.PI_MODEL = go;
+  f.env.OPENAI_API_KEY = "fixture-env";
+  f.env.OPENCODE_GO_API_KEY = "fixture-go";
+  const stored = { type: "api_key", key: "fixture-stored" };
+  writeFileSync(f.authFile, JSON.stringify({ openai: stored, "opencode-go": stored }), { mode: 0o600 });
+  const denied = f.cli(["--chat", "--chatgpt"], `
+    globalThis.fetch = () => { process.stderr.write("APPEL_INATTENDU"); throw Error(); };
+  `, "/model\nbonjour\n/logout\n/exit\n");
+  assert.equal(denied.status, 0, denied.stderr);
+  assert.match(denied.stdout, /openai\/gpt-6.2-sol/);
+  assert.match(denied.stdout, /Aucun fournisseur connecté/);
+  assert.doesNotMatch(denied.stderr, /APPEL_INATTENDU/);
+  assert.doesNotMatch(denied.stdout, /OPENAI_API_KEY|\.env\.local/);
+  assert.deepEqual(JSON.parse(readFileSync(f.authFile, "utf8")).openai, stored);
+  writeFileSync(f.authFile, JSON.stringify({ openai: oauth, "opencode-go": stored }));
+  const transport = `
+    globalThis.fetch = async (input, init) => {
+      const request = requestOf(input, init);
+      assert.equal(request.headers.get("authorization"), ${JSON.stringify("Bearer " + oauth.access)});
+      assert.equal((await request.json()).model, "gpt-6.2-astra");
+      return respond("Réponse locale Astra");
+    };
+  `;
+  for (const resume of [false, true]) {
+    const result = f.cli(["--chat", "--chatgpt", ...(resume ? ["--resume"] : [])],
+      transport, (resume ? "" : "/model openai/gpt-6.2-astra\n") + "bonjour\n/exit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Réponse locale Astra/);
+    assert.doesNotMatch(result.stdout, /fixture-stored|fixture-env/);
+  }
+});

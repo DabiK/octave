@@ -48,7 +48,7 @@ export interface ManagedModelAccess extends ModelAccess {
 }
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
-export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions } = {}): ManagedModelAccess {
+export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean } = {}): ManagedModelAccess {
   const keys: Record<string, string | undefined> = {
     OPENAI_API_KEY: environment.OPENAI_API_KEY?.trim() || undefined,
     OPENCODE_API_KEY: environment.OPENCODE_GO_API_KEY?.trim() || environment.OPENCODE_API_KEY?.trim() || undefined,
@@ -64,6 +64,9 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   function requireAuth(provider: string): void {
     if (!models.getProvider(provider)) throw new AgentRunError(`Fournisseur non configuré : ${provider}. Fournisseurs pris en charge : openai, openai-codex, opencode-go.`);
     if (configured.has(provider)) return;
+    if (options.oauthOnly) throw new AgentRunError(provider === "opencode-go"
+      ? "Mode ChatGPT. Utilisez /login openai puis /model."
+      : `Accès ChatGPT non configuré. Utilisez /login ${provider}.`);
     const missing = provider === "opencode-go" ? "OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente pour opencode-go."
       : provider === "openai" ? "OPENAI_API_KEY absente et aucune connexion ChatGPT pour openai."
       : "Aucune connexion ChatGPT pour openai-codex.";
@@ -87,7 +90,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const denied = (): ModelAccessCheck => ({ state: "denied", note: `Accès refusé pour ${provider}. ${action}` });
       try {
         const stored = await options.credentials?.read(provider, { signal: probe });
-        if (stored?.type === "oauth" || provider === "openai-codex") action = `Relancez /login ${provider}.`;
+        if (options.oauthOnly || stored?.type === "oauth" || provider === "openai-codex") action = `Relancez /login ${provider}.`;
         const auth = await models.getAuth(provider, { signal: probe });
         if (!auth?.auth.apiKey) return { state: "missing", note: `Accès non configuré pour ${provider}. ${action}` };
         if (auth.source === "OAuth") {

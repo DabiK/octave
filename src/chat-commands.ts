@@ -11,10 +11,25 @@ export const CHAT_COMMANDS = [
   { name: "agent", description: "Ouvrir un agent par son nom ou son ID" },
   { name: "copy", description: "Copier le canal de la cellule sélectionnée (macOS)" },
   { name: "new", description: "Fermer l'ancien contexte et démarrer un Python neuf" },
-  { name: "compact", description: "Demander la compaction standard ; /compact status" },
+  { name: "compact", description: "Demander une synthèse avec une consigne facultative. /compact status affiche l’occupation." },
+  { name: "session", description: "Identifiant et dossier du journal local" },
   { name: "skills", description: "Catalogue des skills accessibles à l’agent" },
   { name: "settings", description: "Affichage : cells compact|expanded, tools on|off" },
   { name: "exit", description: "Fermer les agents et quitter" },
   { name: "quit", description: "Quitter (alias)" },
 ];
-export const CHAT_HELP = `Entrée : envoyer au Principal ; Alt+Entrée : nouvelle ligne. ↓ depuis la dernière ligne rejoint les onglets d’agents ; ←→ change d’agent ; ↑ revient à la saisie. Le clic sélectionne un agent ou déplie une cellule ; Ctrl+T déplie aussi. Tab rejoint l’inspecteur, ↑↓ choisit la cellule, ←→ son canal, PgUp/PgDn défile. Échap ou /chat ferme l’inspecteur sans perdre le brouillon. Ctrl-O ouvre /cells pendant une réponse. /vars inspecte localement un kernel au repos, sans appel modèle. Les workers fermés restent consultables comme copies ; leur kernel n’est plus inspectable. Dans la TUI, Ctrl+C arrête le tour ; deux pressions rapprochées au repos quittent. Messages traités successivement. En entrée pipée : une ligne = un message.\n${CHAT_COMMANDS.map(c => `/${c.name} — ${c.description}`).join("\n")}\n/settings cells expanded ouvre les cellules ; compact revient au fil. /settings tools off|on règle les statuts des outils. Réglages en mémoire pour ce lancement.`;
+export const CHAT_KEYS = [
+  "Entrée : envoyer au Principal · Alt+Entrée : nouvelle ligne",
+  "↑ historique · ↓ en fin de saisie puis ←→ pour changer d’agent",
+  "PgUp/PgDn défiler · Ctrl+L retour au direct · Échap fermer",
+  "Ctrl+O cellules · Ctrl+T déplier · Tab naviguer dans le panneau",
+  "↑↓ cellule · ←→ canal · clic sur une cellule pour la déplier",
+  "Ctrl+C arrêter le tour · deux fois au repos pour quitter",
+];
+export const CHAT_HELP = [...CHAT_KEYS,
+  "",
+  ...CHAT_COMMANDS.map(c => `/${c.name} — ${c.description}`),
+  "",
+  "Les workers fermés restent consultables comme copies. /vars inspecte localement un Python au repos, sans appel modèle.",
+  "Les réglages d’affichage valent pour ce lancement. En entrée pipée, chaque ligne envoie un message.",
+].join("\n");

@@ -406,3 +406,156 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
   } catch (error) { throw new Error(`${error instanceof Error ? error.message : String(error)}\nDernier écran :\n${screen(ui)}`); }
   finally { releaseDetail(); controller.abort(); input.end(); await chat.catch(() => {}); ui.close(); }
 });
+
+test("le retour au direct préserve le brouillon pendant une réponse", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.start(selector);
+  ui.beginTurn("Mission longue");
+  for (let i = 1; i <= 100; i++) ui.note(`ligne-${i}`);
+  await until(() => screen(ui).includes("ligne-100"));
+  terminal.input!("brouillon du tour suivant");
+  terminal.input!("\x1b[5~");
+  await until(() => screen(ui).includes("Ctrl+L direct"));
+  ui.finishTurn("Dernier résultat");
+  await until(() => screen(ui).includes("Prêt"));
+  assert.doesNotMatch(screen(ui), /Dernier résultat/);
+  terminal.input!("\x0c");
+  await until(() => screen(ui).includes("Dernier résultat"));
+  assert.doesNotMatch(screen(ui), /Ctrl\+L direct/);
+  terminal.input!("\r");
+  assert.equal((await ui.messages().next()).value, "brouillon du tour suivant");
+});
+
+test("l’aide défile au clavier sans déplacer le fil", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.start(selector);
+  for (let i = 1; i <= 30; i++) ui.note(`étape-${i}`);
+  terminal.input!("texte préservé");
+  terminal.input!("\x1bOP");
+  await until(() => screen(ui).includes("Aide Octave"));
+  assert.match(screen(ui), /Entrée : envoyer/);
+  assert.match(screen(ui), /étape-30/);
+  terminal.input!("\x1b[6~");
+  await until(() => !screen(ui).includes("Entrée : envoyer"));
+  assert.match(screen(ui), /étape-30/);
+  assert.match(screen(ui), /\/login/);
+  terminal.input!("\x1b");
+  await until(() => !screen(ui).includes("Aide Octave"));
+  terminal.input!("\r");
+  assert.equal((await ui.messages().next()).value, "texte préservé");
+});
+
+test("la flèche bas restaure le brouillon après un rappel", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.start(selector);
+  const messages = ui.messages();
+  terminal.input!("texte précédent"); terminal.input!("\r");
+  assert.equal((await messages.next()).value, "texte précédent");
+  terminal.input!("nouvelle demande"); terminal.input!("\x01"); terminal.input!("\x1b[A");
+  await until(() => screen(ui).includes("texte précédent"));
+  terminal.input!("\x1b[B");
+  await until(() => screen(ui).includes("nouvelle demande"));
+  terminal.input!("\r");
+  assert.equal((await messages.next()).value, "nouvelle demande");
+});
+
+test("le principal voit les actions et la fin des workers", async t => {
+  const terminal = new TestTerminal();
+  terminal.columns = 96; terminal.rows = 32;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  let emit!: (event: import("../src/chat-ui.ts").ChatAgentEvent) => void;
+  ui.attach({ state: { model: { provider: "test", id: "local" } },
+    subscribe(listener: typeof emit) { emit = listener; return () => {}; } }, "main");
+  ui.start(selector);
+  ui.beginTurn("Calculer");
+  emit({ type: "tool_execution_start", toolName: "python_repl" });
+  ui.trace({ type: "cell_start", cellId: "cell-1", code: "n = 10" });
+  ui.trace({ type: "cell_end", cellId: "cell-1", result: { status: "ok", stdout: "capture locale" } });
+  emit({ type: "tool_execution_end", toolName: "python_repl", isError: false });
+  await until(() => screen(ui).includes("n = 10"));
+  assert.doesNotMatch(screen(ui), /AGENTS|cellule en cours|cellule terminée|capture locale/);
+  assert.match(screen(ui), /Python #1 · ok · \d+ ms/);
+  terminal.input!("\x0f"); terminal.input!("\x1b");
+  ui.trace({ type: "child_admitted", agentId: "child:1", name: "calcul", model: selector, objective: "Revoir le calcul" });
+  ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
+  ui.trace({ type: "cell_start", cellId: "cell-2", code: "n / 0" });
+  ui.trace({ type: "cell_end", cellId: "cell-2", result: { status: "error", errorType: "ZeroDivisionError" } });
+  ui.trace({ type: "cell_start", cellId: "cell-3", code: "# Inspection locale TUI /vars" });
+  ui.trace({ type: "cell_end", cellId: "cell-3", result: { status: "ok" } });
+  await until(() => screen(ui).includes("Worker calcul · résultat reçu · /agent calcul"));
+  assert.match(screen(ui), /AGENTS/);
+  assert.doesNotMatch(screen(ui), /ZeroDivisionError/);
+  terminal.input!("\x0f");
+  await until(() => screen(ui).includes("ZeroDivisionError"));
+  assert.match(screen(ui), /CELLULES #2/);
+});
+
+test("Ctrl+C ferme le sélecteur ou la connexion sans armer la sortie du chat", async t => {
+  const terminal = new TestTerminal();
+  let exits = 0, cancelled = false;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() { ++exits; } });
+  t.after(() => ui.close());
+  ui.start(selector);
+  terminal.input!("ma saisie");
+  const picker = ui.chooseModel([{ provider: "test", id: "local", name: "Essai" }], "test/local");
+  terminal.input!("\x03");
+  assert.equal(await picker, undefined);
+  ui.beginLogin(() => { cancelled = true; });
+  terminal.input!("\x03");
+  assert.equal(cancelled, true);
+  ui.endLogin();
+  terminal.input!("\x03");
+  assert.equal(exits, 0);
+  await until(() => screen(ui).includes("Ctrl+C encore pour quitter"));
+  assert.match(screen(ui), /ma saisie/);
+});
+
+test("le fil garde le journal et les préparations hors des actions du modèle", async t => {
+  const terminal = new TestTerminal();
+  terminal.columns = 96; terminal.rows = 30;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.trace({ type: "cell_start", cellId: "boot", phase: "bootstrap", code: "import interne" });
+  ui.trace({ type: "cell_end", cellId: "boot", result: { status: "ok" } });
+  ui.showJournal("12345678-1234", "/dossier/prive");
+  ui.start(selector);
+  await until(() => screen(ui).includes("Session 12345678"));
+  assert.doesNotMatch(screen(ui), /import interne|dossier\/prive/);
+  terminal.input!("/session"); terminal.input!("\r");
+  await until(() => screen(ui).includes("/dossier/prive"));
+  assert.equal(ui.cells.list().length, 1);
+});
+
+test("l’usage du tour inclut la synthèse une fois et signale les expirations", () => {
+  let text = "";
+  const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });
+  ui.beginTurn("travail");
+  const usage = { input: 7, output: 13, cacheRead: 2, cacheWrite: 1 };
+  ui.trace({ type: "compaction_usage", usage, durationMs: 200 });
+  ui.trace({ type: "compaction_finished", usage, durationMs: 200 });
+  ui.trace({ type: "compaction_refused", reason: "summary_timeout", usage: null, durationMs: 60000 });
+  ui.finishTurn("fin");
+  ui.close();
+  assert.match(text, /délai dépassé · contexte précédent conservé/);
+  assert.match(text, /entrée 7 · sortie 13 · cache lu 2 \/ écrit 1 · partiel/);
+});
+
+test("une longue réponse reprise laisse le bilan Python visible près de la saisie", async t => {
+  const terminal = new TestTerminal();
+  terminal.columns = 76; terminal.rows = 20;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.showResume({ turns: 4, restored: 2, failed: ["archive"], python: "python",
+    lastUser: { text: "Revoir le calcul" }, lastAssistant: { text: "résultat\n".repeat(65) } });
+  ui.showJournal("01234567-1234", "/journal");
+  ui.start(selector);
+  await until(() => screen(ui).includes("Session reprise · 4 tour(s) · 2 variable(s) restaurée(s)"));
+  assert.match(screen(ui), /Variables non restaurées · archive/);
+});

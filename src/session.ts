@@ -32,12 +32,13 @@ import type { TeamMember } from "./team-mailbox.ts";
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import { environmentSecrets } from "./secrets.ts";
-import { checkResumeFiles, limitResumeNames, PYTHON_RESUME_MISSING, resumeDelegation, writeResume } from "./session-resume.ts";
+import { checkResumeFiles, COMPACTION_ARCHIVE_MISSING, limitResumeNames, PYTHON_RESUME_MISSING, readPreviousArchives, resumeCompaction, resumeDelegation, writeResume } from "./session-resume.ts";
 import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
 const bootstrap = (subagents: SubagentPolicy, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
 const forkImport = `import sys as _harness_sys\nif ${pythonModules} not in _harness_sys.path:\n    _harness_sys.path.insert(0, ${pythonModules})\ndel _harness_sys\nimport harness_fork as _harness_fork`;
@@ -236,6 +237,7 @@ export class AgentSession {
     if (options.maxDepth !== undefined && ![1, 2].includes(options.maxDepth)) throw new AgentRunError("maxDepth : 1 ou 2 requis.");
     if (options.subagents !== undefined) subagentPolicy(options.subagents);
     options = { ...options, ...resumeDelegation(options.resume?.transcript, options.subagents, options.maxDepth) };
+    if (options.resume) resumeCompaction(options.resume.transcript, options.compaction ? "on" : "off");
     const mailbox = new TeamMailbox(options.teamReminderEvery, options.onTrace && (event => options.onTrace?.(event)));
     // Résolution et accès configuré contrôlés avant tout kernel.
     const model = access.resolve(selector, { requireAuth: !options.allowUnconfiguredModel });
@@ -243,10 +245,15 @@ export class AgentSession {
     signal?.throwIfAborted();
     let session: AgentSession | undefined;
     if (options.compaction?.contextWindow !== undefined && options.compaction.contextWindow > model.contextWindow) throw new AgentRunError("Fenêtre compaction supérieure au modèle.");
+    if (!options.resume && (options.compaction?.percentages?.windowCap ?? 0) > model.contextWindow) {
+      throw new AgentRunError("OCTAVE_CONTEXT_WINDOW doit être inférieure ou égale à la fenêtre du modèle.");
+    }
+    const previous = options.compaction && options.resume ? readPreviousArchives(options.resume) : undefined;
     const compaction = options.compaction ? new CompactionService({ ...options.compaction, contextWindow: options.compaction.contextWindow ?? model.contextWindow },
       [...environmentSecrets(process.env), ...(options.secrets ?? [])],
-      checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal),
-      options.onTrace && (event => options.onTrace?.({ ...event, agentId: "main" }))) : undefined;
+      checkpointSignal => inspectPythonNames(session!.runtime, checkpointSignal, { internal: Boolean(options.compaction?.percentages) }),
+      options.onTrace && (event => options.onTrace?.({ ...event, agentId: "main" })),
+      () => session?.agent.state.messages ?? [], previous?.archives) : undefined;
     let creation: Parameters<ReplObserver>[0] | undefined;
     const hooks = traceHooks(compaction || options.resume && options.onTrace ? { ...options, onTrace(event) {
       if (options.resume && !session && event.type === "agent_created") { creation = event; return; }
@@ -264,9 +271,7 @@ export class AgentSession {
       const boot = await runtime.execute(bootstrap(session.subagents) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
-        const modulePath = fileURLToPath(new URL(existsSync(new URL("../python/harness_compaction.py", import.meta.url))
-          ? "../python/harness_compaction.py" : "../../python/harness_compaction.py", import.meta.url));
-        const loaded = await runtime.execute(`import sys\nsys.path.insert(0, ${JSON.stringify(dirname(modulePath))})\nfrom harness_compaction import compaction`, signal, options.resume ? resumeCell : undefined);
+        const loaded = await runtime.execute(compactionBootstrap, signal, options.resume ? resumeCell : undefined);
         if (loaded.status !== "ok") throw new AgentRunError("Échec du bootstrap compaction.");
       }
       if (restored && options.resume) {
@@ -274,10 +279,12 @@ export class AgentSession {
         const status = options.resume.snapshot
           ? `${count} variables restaurées${failed.length ? ` ; non restaurées : ${failed.join(", ")} (à recalculer si besoin)` : ""}`
           : PYTHON_RESUME_MISSING;
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python relancé, ${status}. Les noms qui commencent par _ ne sont jamais sauvegardés. Les workers, checkpoints et l'espace partagé de la session précédente sont fermés.]`;
+        const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python relancé, ${status}. Les noms qui commencent par _ ne sont jamais sauvegardés. Les workers, checkpoints et l'espace partagé de la session précédente sont fermés.${archiveNote}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python, ms: Math.round(performance.now() - resumeStarted), lastUser: lastMessageText(transcript.messages, "user"),
-          lastAssistant: lastMessageText(transcript.messages, "assistant") });
+          lastAssistant: lastMessageText(transcript.messages, "assistant"),
+          ...(previous?.unavailable ? { compactionArchive: COMPACTION_ARCHIVE_MISSING } : {}) });
       }
       if (creation) { compaction?.observe(creation); options.onTrace?.(creation); }
       return session;
@@ -310,7 +317,8 @@ export class AgentSession {
       const messages = reuse?.transcript.messages ?? [...(this.compaction?.resumeMessages(source) ?? source)];
       const result = await writeResume(save.directory, { schemaVersion: 1, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
         model: configuration?.model ?? `${model.provider}/${model.id}`, effort: configuration?.effort ?? this.effort,
-        subagents: this.subagents, maxDepth: this.options.maxDepth ?? 2, turns: reuse?.transcript.turns ?? this.turns, messages },
+        subagents: this.subagents, maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" : "off",
+        turns: reuse?.transcript.turns ?? this.turns, messages },
       reuse ? { reuse } : { history: this.runtime.captureHistory(), snapshot: async directory => {
         if (!this.runtime.usable) throw new Error("Python indisponible.");
         const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
@@ -351,7 +359,10 @@ export class AgentSession {
     if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session fermée.");
     if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
     const model = settings.model ? this.access.resolve(settings.model) : this.model;
-    if (this.compaction && model.contextWindow < this.compaction.options.contextWindow) throw new AgentRunError("Fenêtre du modèle inférieure à la configuration de compaction ; démarrez une nouvelle session.");
+    if (model !== this.model) {
+      try { this.compaction?.configureModel(model.contextWindow); }
+      catch (error) { throw new AgentRunError((error as Error).message); }
+    }
     const effort = settings.effort as ModelThinkingLevel ?? this.effort;
     const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort;
     this.model = model;
@@ -559,6 +570,12 @@ export class AgentSession {
 
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
     const parentId = owner?.id ?? "main";
+    if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
+      signal.throwIfAborted();
+      if (owner || !this.compaction) throw new AgentRunError("Compaction désactivée.");
+      if (this.stopped) throw new AgentRunError("Session fermée.");
+      return this.compaction.handle(data, signal);
+    }
     if (typeof data.type === "string" && data.type.startsWith("shared.")) {
       signal.throwIfAborted();
       if (this.stopped || (owner && owner.status !== "running")) return { ok: false, error: { kind: "permission", message: "Agent shared inactif ou session fermée." } };
@@ -575,10 +592,6 @@ export class AgentSession {
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session fermée.");
     assertSubagentOperation(this.subagents, data.type);
-    if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
-      if (!this.compaction) throw new AgentRunError("Compaction désactivée.");
-      return this.compaction.handle(data, signal);
-    }
     switch (data.type) {
       case "task.request": {
         if (this.request === undefined) throw new AgentRunError("Aucune demande en cours.");
@@ -689,8 +702,9 @@ export class AgentSession {
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
   private capture(snapshot: unknown): ForkBase {
-    if (this.compaction) throw new AgentRunError("Fork indisponible avec la compaction activée (prototype).");
-    return { messages: structuredClone(this.agent.state.messages), history: this.runtime.captureHistory(), snapshot: parseSnapshot(snapshot) };
+    const messages = this.agent.state.messages;
+    return { messages: structuredClone(this.compaction?.resumeMessages(messages) ?? messages),
+      history: this.runtime.captureHistory(), snapshot: parseSnapshot(snapshot) };
   }
 
   private checkpoint(data: Record<string, unknown>) {
@@ -743,12 +757,15 @@ export class AgentSession {
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (data.type === "task.request") return prompt;
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferTeamFinish(child.id, modelCallBudget.used));
-        if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team."))) return this.handle(data, signal, child);
+        if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team.") || data.type.startsWith("compaction."))) {
+          return this.handle(data, signal, child);
+        }
         if (!fork) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, this.runtime.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
       if (child.status === "cancelled") return;
-      const boot = await child.runtime.execute(bootstrap(this.subagents, child.id, this.shared.permissions(child.id)));
+      const childBootstrap = bootstrap(this.subagents, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
+      const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
       let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
@@ -757,11 +774,12 @@ export class AgentSession {
         const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
         if (restored.status !== "ok") throw new AgentRunError("Échec de la copie Python de la branche.");
         const failed = (JSON.parse(restored.stdout) as { failed: string[] }).failed;
-        if ((await child.runtime.execute(bootstrap(this.subagents, child.id, this.shared.permissions(child.id)))).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
+        if ((await child.runtime.execute(childBootstrap)).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
         if (child.status !== "running") return;
         child.runtime.adoptHistory(fork.base.history);
         const missing = [...new Set([...fork.base.snapshot.skipped, ...failed])];
-        branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${FORK_NOTICE} Variables non copiées : ${missing.join(", ")}.` : FORK_NOTICE),
+        const notice = FORK_NOTICE + (this.compaction ? " Seul le principal peut lire les références d’archive citées par la synthèse." : "");
+        branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${notice} Variables non copiées : ${missing.join(", ")}.` : notice),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
