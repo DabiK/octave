@@ -312,7 +312,7 @@ if remise.status in ("done", "partial", "blocked"):
 
 `await task.list()` liste les enfants directs, leur nom, leur modèle et leur statut de mission, sans charger les livrables. Chaque entrée peut servir de cible à `task.wait` ou `task.collect`. Une réponse libre donne `unstructured` et son texte se lit dans `r.answer_text`. Une mission déclarée `blocked` garde ce statut même après la fin de l’exécution. `await task.models("deepseek", limit=8)` recherche les modèles configurés. Pour en sélectionner un, passez son attribut `selector` à `model=`.
 
-Le paramètre `cwd` de `task.spawn` et `task.run` choisit un dossier existant, absolu ou relatif au dossier de lancement du parent. Le worker y charge les consignes et skills du projet. Préparez vos worktrees avec Git avant de les désigner. Les agents conservent les permissions du compte local. Un fork garde le répertoire de départ du principal.
+Le paramètre `cwd` de `task.spawn` et `task.run` choisit un dossier existant, absolu ou relatif au dossier de lancement du parent. Le worker y charge les consignes et skills du projet. Préparez vos worktrees avec Git avant de les désigner. Les agents conservent les permissions du compte local. Par défaut, un fork garde le répertoire de départ du principal.
 
 ```python
 h = await task.spawn("Vérifier le contrat public", cwd="../revue", keep=True)
@@ -331,6 +331,21 @@ Pour les anciennes cellules, ajoutez `from rlm import rlm` avant le premier appe
 Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
 
 `task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et conservent le préfixe de la conversation active pour favoriser le cache. Après compaction, ils héritent de la vue synthétisée. Seul le principal peut relire les archives.
+
+Pour essayer une modification sans la publier dans le dossier du parent, créez une copie temporaire du projet Git.
+
+```python
+a = await task.fork("Essayer une autre implémentation", workspace="isolated")
+remise = await task.wait(a)
+patch = await task.diff(a)
+print(patch[:3000])
+# Dans une cellule suivante, après examen
+await task.merge(a)  # ou await task.discard(a) pour abandonner
+```
+
+La copie part des fichiers présents au lancement du fork, même avec un checkpoint Python. Elle conserve le sous-dossier courant du projet, les modifications locales indexées ou non et les fichiers non suivis non ignorés. Elle a son propre dépôt Git avec un commit initial local, sans historique ni dépôt distant du parent. Les fichiers ignorés non suivis (notamment les dépendances), le dossier `.harness-state` à la racine et l’index du parent restent hors de la copie. Les sous-modules et les liens symboliques absolus ou sortant du projet ne sont pas pris en charge. Une cible de lien qui remonte après un nom de dossier, comme `dossier/../fichier`, est aussi refusée pour éviter les chemins ambigus. Les permissions locales restent les mêmes. Utilisez des chemins relatifs dans la copie, car les chemins absolus hérités peuvent encore désigner le parent.
+
+Après la fin de la branche, `task.diff` donne son patch Git depuis le lancement, y compris les nouveaux fichiers non ignorés. `task.merge` applique ce patch au dossier du parent sans indexer ni créer de commit dans celui-ci. Si un chemin concerné a changé dans le parent, Octave refuse la fusion et conserve la copie pour examen. Une fusion réussie, `task.discard`, `task.delete` ou la fin du tour supprime la copie. La remise reste lisible après fusion ou abandon jusqu’à la fin du tour.
 
 Les espaces `shared` permettent de mettre en commun des données structurées, indépendamment des variables privées de chaque Python :
 

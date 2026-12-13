@@ -136,17 +136,21 @@ class Task(TaskLifecycle):
             raise
         return SimpleNamespace(**payload)
 
-    async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None):
+    async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None, workspace='shared'):
         """Copier la conversation et le Python du principal, maintenant ou au checkpoint at.
         La branche ne délègue pas. access et team_brief ont le même sens que pour spawn.
+        workspace='isolated' copie le projet Git au moment du fork, même avec at.
+        Après wait, utiliser diff puis merge ou discard avant la fin du tour.
         Les noms non copiés figurent dans la liste skipped de la poignée.
         """
         if not isinstance(objective, str) or not objective.strip():
             raise ValueError('objective: non-empty text required')
+        if workspace not in ('shared', 'isolated'):
+            raise ValueError("workspace doit valoir 'shared' ou 'isolated'")
         if at is not None and not isinstance(at, str):
             at = at.name
         snapshot = harness_fork.snapshot() if at is None else None
-        args = {'objective': objective, 'at': at, 'snapshot': snapshot, 'access': access if access is not None else {}}
+        args = {'objective': objective, 'at': at, 'workspace': workspace, 'snapshot': snapshot, 'access': access if access is not None else {}}
         if name is None:
             args['defaultName'] = _worker_name(objective)
         else:
@@ -160,6 +164,18 @@ class Task(TaskLifecycle):
                 harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
             raise
         return SimpleNamespace(**payload)
+
+    async def diff(self, target):
+        """Lire le patch Git de la branche isolée terminée, depuis sa création."""
+        return await host_request('task.diff', {'target': _selector(target)})
+
+    async def merge(self, target):
+        """Appliquer le patch au parent sans indexer, puis retirer la copie. Un conflit la conserve."""
+        return await host_request('task.merge', {'target': _selector(target)})
+
+    async def discard(self, target):
+        """Supprimer la copie de travail de la branche isolée terminée sans toucher au parent."""
+        return await host_request('task.discard', {'target': _selector(target)})
 
     async def follow_up(self, target, text):
         """Relancer un enfant déjà attendu avec keep=True. Attendre à nouveau avec task.wait."""

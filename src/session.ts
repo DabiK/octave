@@ -1,3 +1,4 @@
+import { ForkWorkspace } from "./fork-workspace.ts";
 import { UserChannel } from "./user-channel.ts";
 import { Reminders } from "./reminders.ts";
 import { once } from "node:events";
@@ -92,6 +93,7 @@ function correction(text: unknown): UserMessage {
 }
 
 interface Child {
+  workspace?: ForkWorkspace;
   cwd: string;
   corrections: UserMessage[];
   /** Pour keep=True uniquement. done reste la fermeture définitive du kernel. */
@@ -208,6 +210,7 @@ export class AgentSession {
   private readonly access: ModelAccess;
   private model: Model<Api>;
   private effort: ModelThinkingLevel;
+  private workspaceQueue = Promise.resolve();
   private readonly children = new Map<string, Child>();
   // « main » et « principal » désignent le principal (/agent, roster) : un nom par défaut ne les prend jamais.
   private readonly workerNames = new Set<string>(["main", "principal"]);
@@ -452,11 +455,13 @@ export class AgentSession {
         this.acceptingChildren = false;
         for (const child of this.children.values()) this.cancel(child);
         const children = await Promise.allSettled([...this.children.values()].map(child => child.done));
+        const cleanup = await this.disposeWorkspaces();
         this.children.clear();
         this.mailbox.clear();
         this.reminders?.clear();
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
+        if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage des branches isolées.");
       }
       signal?.throwIfAborted();
       if (this.closed || this.turnInterrupted) throw new AgentRunError("Exécution interrompue.");
@@ -524,6 +529,7 @@ export class AgentSession {
     if (this.settlingForSave) await this.settlingForSave;
     if (this.resumeSaving) await this.resumeSaving;
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
+    cleanup.push(...await this.disposeWorkspaces());
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();
     this.shared.close();
@@ -614,6 +620,20 @@ export class AgentSession {
     return child;
   }
 
+  // Les appels hôte issus d’une même cellule peuvent arriver en parallèle.
+  private workspaceOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.workspaceQueue.then(operation);
+    this.workspaceQueue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private disposeWorkspaces() {
+    return this.workspaceOperation(() => Promise.allSettled([...this.children.values()].map(async child => {
+      await child.workspace?.dispose();
+      child.workspace = undefined;
+    })));
+  }
+
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
     const parentId = owner?.id ?? "main";
     if (typeof data.type === "string" && data.type.startsWith("user.")) {
@@ -683,7 +703,13 @@ export class AgentSession {
         const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
-        if (data.type !== "task.cancel") this.children.delete(child.id);
+        if (data.type !== "task.cancel") {
+          if (child.workspace) await this.workspaceOperation(async () => {
+            await child.workspace?.dispose();
+            child.workspace = undefined;
+          });
+          this.children.delete(child.id);
+        }
         return data.type === "rlm.delete_subagent" ? { subagent: this.roster(child) } : this.snapshot(child);
       }
       case "rlm.collect":
@@ -709,7 +735,34 @@ export class AgentSession {
           .slice(0, Number(data.limit)).map(model => ({ provider: model.provider, id: model.id, name: model.name, selector: `${model.provider}/${model.id}` })) };
       }
       case "task.checkpoint": return this.checkpoint(data);
-      case "task.fork": return this.fork(data);
+      case "task.fork": {
+        if (data.workspace === undefined || data.workspace === "shared") return this.fork(data);
+        if (data.workspace !== "isolated") throw new AgentRunError("workspace doit valoir shared ou isolated.");
+        return this.workspaceOperation(async () => {
+          signal.throwIfAborted();
+          const workspace = await ForkWorkspace.create(this.runtime.cwd);
+          try {
+            signal.throwIfAborted();
+            return this.fork(data, workspace);
+          } catch (error) { await workspace.dispose(); throw error; }
+        });
+      }
+      case "task.diff":
+      case "task.merge":
+      case "task.discard": {
+        const child = this.target(data.target, parentId);
+        if (child.status === "running") throw new AgentRunError("Attendez la fin de la branche avec task.wait.");
+        await child.done;
+        return this.workspaceOperation(async () => {
+          signal.throwIfAborted();
+          if (!this.acceptingChildren || !child.workspace) throw new AgentRunError("Branche isolée indisponible.");
+          if (data.type === "task.diff") return child.workspace.changes(false, signal);
+          if (data.type === "task.merge") await child.workspace.changes(true, signal);
+          await child.workspace.dispose();
+          child.workspace = undefined;
+          return true;
+        });
+      }
       case "task.spawn":
       case "rlm.run": return this.spawn(data, owner);
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
@@ -810,7 +863,7 @@ export class AgentSession {
     return { name: data.name, skipped: base.snapshot.skipped };
   }
 
-  private fork(data: Record<string, unknown>) {
+  private fork(data: Record<string, unknown>, workspace?: ForkWorkspace) {
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Objectif de branche vide ou trop long.");
     const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
@@ -826,7 +879,7 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Checkpoint inconnu : ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name, cwd: this.runtime.cwd, corrections: [], parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, workspace, cwd: workspace?.cwd ?? this.runtime.cwd, corrections: [], parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     this.workerNames.add(child.name);
@@ -837,7 +890,7 @@ export class AgentSession {
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, { base, owned });
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
-      kind: "fork", skipped: base.snapshot.skipped };
+      kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
   private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
@@ -875,11 +928,11 @@ export class AgentSession {
         if (child.status !== "running") return;
         child.runtime.adoptHistory(fork.base.history);
         const missing = [...new Set([...fork.base.snapshot.skipped, ...failed])];
-        const notice = FORK_NOTICE + (this.compaction ? " Seul le principal peut lire les références d’archive citées par la synthèse." : "");
+        const notice = FORK_NOTICE + (child.workspace ? " Ton dossier courant est une copie Git temporaire. Travaille avec des chemins relatifs à cette copie. Les chemins absolus hérités peuvent encore viser le parent." : "") + (this.compaction ? " Seul le principal peut lire les références d’archive citées par la synthèse." : "");
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${notice} Variables non copiées : ${missing.join(", ")}.` : notice),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
-      const resources = child.cwd === this.runtime.cwd ? this.resources :
+      const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,

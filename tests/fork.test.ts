@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -153,5 +158,138 @@ ${finish("found")}`)]);
   try {
     assert.equal(JSON.parse(await session.runTurn("demande")).artifact.value, "MARQUEUR-1");
     assert.equal(branches, 1);
+  } finally { await session.close(); }
+});
+
+async function isolatedSession(t: TestContext, parent: string, branch: string) {
+  const root = mkdtempSync(join(tmpdir(), "octave-test-projet-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  mkdirSync(join(root, "src"));
+  const file = join(root, "src", "base.txt");
+  writeFileSync(file, "index");
+  writeFileSync(join(root, ".gitignore"), "ignore.txt\n");
+  writeFileSync(join(root, "supprimé"), "avant");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base");
+  writeFileSync(file, "index modifié");
+  git("add", ".");
+  const index = git("ls-files", "--stage");
+  writeFileSync(file, "local");
+  unlinkSync(join(root, "supprimé"));
+  writeFileSync(join(root, "libre.txt"), "libre");
+  writeFileSync(join(root, "ignore.txt"), "privé");
+  const copies: string[] = [];
+  let turns = 0;
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const request = lastUser(context.messages);
+    if (request === "parent") {
+      if (++turns === 1) return response(model, [cell("parent", `from pathlib import Path
+p = Path('base.txt')
+${parent}
+${finish("42")}`)]);
+      return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    }
+    if (context.messages.at(-1)?.role === "toolResult") return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    return response(model, [cell("work", `from pathlib import Path
+assert Path('base.txt').read_text() == 'local'
+assert Path('../libre.txt').read_text() == 'libre'
+assert not Path('../ignore.txt').exists() and not Path('../supprimé').exists()
+p = Path('base.txt')
+${branch}
+${finish("str(Path.cwd())")}`)]);
+  } }, selector, undefined, { cwd: join(root, "src"), resourceDiscovery: "none", onAgent(_agent, id, runtime) {
+    if (id !== "main") copies.push(runtime.cwd);
+  } });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.equal(session.result?.status, "done", answer);
+    assert.equal(git("ls-files", "--stage"), index);
+    assert.ok(copies.length > 0 && copies.every(path => !existsSync(path)));
+    assert.equal(new Set(copies).size, copies.length);
+    return root;
+  } finally { await session.close(); }
+}
+
+test("une branche isolée hérite des fichiers locaux et seule sa différence choisie revient au parent", async t => {
+  const root = await isolatedSession(t, `cp = await task.checkpoint("depart")
+a = await task.fork("a", at=cp, workspace="isolated")
+b = await task.fork("b", workspace="isolated")
+ra, rb = await task.wait([a,b])
+assert ra.status == rb.status == "done", (ra, rb, ra.answer_text, rb.answer_text)
+assert Path(a.session_dir).samefile(ra.artifact["value"])
+assert a.session_dir != b.session_dir and p.read_text() == "local"
+diff = await task.diff(a)
+assert "+version a" in diff and "index modifié" not in diff and "ignore.txt" not in diff, diff
+assert "+version b" in await task.diff(b)
+await task.discard(b)
+assert not Path(b.session_dir).exists() and p.read_text() == "local"
+Path("autre").write_text("parent")
+await task.merge(a)
+assert not Path(a.session_dir).exists()
+assert p.read_text() == "version a" and Path("autre").read_text() == "parent"
+assert not Path("../libre.txt").exists()
+assert Path("fichier spécial").read_bytes() == bytes([0,1,255])`, `p.write_text("version " + await task.request())
+Path("../libre.txt").unlink()
+Path("fichier spécial").write_bytes(bytes([0,1,255]))`);
+  assert.equal(readFileSync(join(root, "src/base.txt"), "utf8"), "version a");
+});
+
+test("un conflit sur un fichier du parent empêche toute application de la branche", async t => {
+  const root = await isolatedSession(t, `a = await task.fork("a", workspace="isolated")
+assert (await task.wait(a)).status == "done"
+p.write_text("autre travail")
+try:
+    await task.merge(a)
+    raise AssertionError("fusion inattendue")
+except Exception as exc:
+    assert "conflit" in str(exc).lower(), exc
+assert "branche" in await task.diff(a)
+assert p.read_text() == "autre travail" and not Path("ajout").exists()`, `p.write_text("branche")
+Path("ajout").write_text('addition')`);
+  assert.equal(readFileSync(join(root, "src/base.txt"), "utf8"), "autre travail");
+});
+
+test("une branche isolée active refuse la fusion puis disparaît après annulation et suppression", async t => {
+  await isolatedSession(t, `a = await task.fork("a", workspace="isolated")
+try:
+    await task.merge(a)
+    raise AssertionError("fusion inattendue")
+except Exception as exc:
+    assert "task.wait" in str(exc), exc
+import asyncio
+for _i in range(300):
+    if Path(a.session_dir, "prêt").exists(): break
+    await asyncio.sleep(0.02)
+assert Path(a.session_dir, "prêt").exists()
+assert (await task.delete(a)).status == "cancelled"
+assert not Path(a.session_dir).exists() and not Path("prêt").exists()
+assert await task.list() == []`, `import asyncio
+Path("prêt").touch()
+await asyncio.sleep(60)`);
+});
+
+test("la fermeture de session attend le nettoyage de la branche isolée en cours", { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-test-fermeture-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q", root]);
+  let started!: (cwd: string) => void;
+  const ready = new Promise<string>(resolve => { started = resolve; });
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const code = lastUser(context.messages) === "parent"
+      ? "a = await task.fork('branche', workspace='isolated')\nawait task.wait(a)"
+      : "import asyncio\nawait asyncio.sleep(60)";
+    return response(model, [cell("travail", code)]);
+  } }, selector, undefined, { cwd: root, resourceDiscovery: "none", onAgent(_agent, id, runtime) {
+    if (id !== "main") started(runtime.cwd);
+  } });
+  try {
+    const turn = session.runTurn("parent").catch(error => error);
+    const directory = await ready;
+    assert.ok(existsSync(directory));
+    await session.close();
+    assert.ok(!existsSync(directory));
+    assert.ok(await turn instanceof Error);
   } finally { await session.close(); }
 });
