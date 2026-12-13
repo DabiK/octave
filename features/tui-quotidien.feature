@@ -21,3 +21,15 @@ Fonctionnalité: Suivre une mission longue en terminal
     Quand la cellule et le worker terminent
     Alors le fil du principal montre une seule ligne pour l’action et l’issue du worker
     Et Ctrl+O ouvre la dernière cellule sur son erreur le cas échéant
+
+  Scénario: le bilan distingue les entrées totales du cache et cumule les tours de la session
+    Étant donné un tour avec plus de tokens lus en cache que de tokens hors cache
+    Quand un deuxième tour avec des sous-agents et une synthèse est interrompu
+    Alors le fil indique les tokens et le coût du tour et leur cumul depuis le début de la session
+    Et les sous-agents sont inclus une seule fois
+    Et une nouvelle session repart de zéro
+
+  Scénario: un usage absent ou incohérent reste visible dans le cumul
+    Étant donné une réponse interrompue sans compteurs exploitables
+    Quand les réponses suivantes fournissent des compteurs
+    Alors le bilan de session signale les données manquantes et distingue le coût connu du coût partiel

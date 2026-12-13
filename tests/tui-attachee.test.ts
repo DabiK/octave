@@ -170,6 +170,9 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse directe"), "direct après historique");
   assert.match(client.screen.output, /nouvelle question/);
+  await until(() => client.screen.output.includes("Session · 72 tokens"), "historique et direct comptés une fois");
+  assert.match(client.screen.output, /Tour · 54 tokens · dont 18 pour les sous-agents/);
+  assert.match(client.screen.output, /Tour · 18 tokens/);
 
   const restarted = new EngineHub(session, log);
   t.after(() => restarted.close("Fin de l’essai."));
@@ -178,6 +181,7 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   await until(() => resumed.screen.output.includes("réponse ancienne"), "secours du journal sans résultat en mémoire");
   assert.ok((resumed.screen.output.match(/Extrait du journal/g) ?? []).length >= 3);
   assert.doesNotMatch(resumed.screen.output, /fin intégrale/);
+  assert.match(resumed.screen.output, /Session · 72 tokens · dont 18 pour les sous-agents/);
 });
 
 test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
@@ -414,6 +418,8 @@ test("la reprise par since dédoublonne les résultats et ne rejoue que le journ
   client.screen.ctrlC();
   await hub.waitForTurn();
   assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
+  await until(() => client.screen.output.includes("Session · 36 tokens"), "tour interrompu inclus après reconnexion");
+  assert.doesNotMatch(client.screen.output, /Session · 54 tokens/);
 });
 
 test("le journal groupe par agent, cellule et canal et vide les cumuls avant les fins", timeout, async t => {
