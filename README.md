@@ -37,6 +37,7 @@ git clone https://github.com/DabiK/octave.git
 cd octave
 npm ci
 npm run setup:python
+npm run setup:browser  # facultatif pour les missions sans navigateur
 npm run chatgpt
 ```
 
@@ -164,6 +165,18 @@ Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AG
 Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
 
 Quand la délégation est active, Octave ajoute son guide `shared-repl` au catalogue, même pour un autre projet. En solo, il omet ce guide intégré. Un skill du projet de même nom reste disponible dans les deux modes. Les profils sans découverte de ressources gardent un catalogue vide.
+
+### Vérifier une interface web
+
+`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. Pour préparer Chromium, lancez `npm run setup:browser` à la racine d’Octave, y compris après un changement de version de Playwright. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
+
+Pour vérifier cette installation, `npm run check:browser` ouvre deux pages `about:blank` indépendantes depuis deux Python et vérifie leur état. Ce contrôle facultatif ne sollicite aucun modèle et reste séparé de `npm run check`.
+
+En solo comme en équipe, le [guide playwright-cli](.agents/skills/playwright-cli/SKILL.md) apparaît dans `/skills` lorsque la découverte est activée. Le guide du projet a priorité s’il porte le même nom. L’agent lit les instructions au besoin et appelle la CLI depuis `bash()` dans `python_repl`. Vous pouvez par exemple adresser cette demande à Octave une fois l’application lancée.
+
+> Vérifie la connexion sur http://localhost:3000 avec le compte de test du projet. Reproduis le problème sur mobile, corrige-le puis contrôle le résultat dans le navigateur.
+
+Chaque Python dispose d’une session nommée distincte. Le navigateur se lance à la demande, sans fenêtre par défaut. Les commandes successives dans le même dossier retrouvent la page ouverte. Le guide prévoit `playwright-cli close` en fin de vérification. À la fermeture du Python, Octave tente aussi de fermer sa session par défaut depuis son dossier de départ. Les sorties automatiques restent dans le répertoire temporaire du Python. Une capture enregistrée explicitement dans le projet y reste. Les sessions de navigation ne sont ni copiées dans un fork ni restaurées par `--resume`.
 
 ### Inspecter une session
 

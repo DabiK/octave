@@ -215,6 +215,8 @@ globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)}
     const system = JSON.stringify(sent.messages.filter((m: { role: string }) => ["system", "developer"].includes(m.role)));
     assert.match(system, /CLI_PROJECT_RULE/);
     assert.match(system, /CLI_PROJECT_SKILL/);
+    assert.match(system, /playwright-cli/);
+    assert.doesNotMatch(system, /playwright-cli snapshot/);
     assert.doesNotMatch(system, /CLI_SKILL_BODY/);
     assert.equal(sent.tools.length, 1); assert.equal(sent.tools[0].function.name, "python_repl");
     if (policy === "off") assert.doesNotMatch(system, /délég|worker|leaf|enfants|task\.(run|spawn|wait|collect)|rlm\./i);

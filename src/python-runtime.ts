@@ -1,5 +1,5 @@
 import { ReplImages } from "./repl-images.ts";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -103,7 +103,8 @@ export class PythonRuntime {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
-    const environment = kernelEnvironment(join(root, "vendor/prime-agent-runtime/src"));
+    const binDir = join(root, "scripts/bin");
+    const environment = kernelEnvironment(join(root, "vendor/prime-agent-runtime/src"), binDir);
     try { this.process = spawn(join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
       ["-P", "-s", "-m", "rlm.repl"], {
         cwd: this.cwd,
@@ -111,7 +112,12 @@ export class PythonRuntime {
         stdio: ["pipe", "pipe", "pipe"],
       }); } catch (error) { environment.dispose(); throw error; }
     this.exited = new Promise(resolve => {
-      this.process.once("close", (code, signal) => {
+      this.process.once("close", async (code, signal) => {
+        // Le daemon de la CLI est détaché de Bash. Fermer uniquement la session de ce Python.
+        if (existsSync(environment.env.OCTAVE_PLAYWRIGHT_HOME!)) {
+          await new Promise<void>(done => execFile(join(binDir, "playwright-cli"), ["close"],
+            { cwd: this.cwd, env: environment.env, timeout: 3000 }, () => done()));
+        }
         try { environment.dispose(this.process.pid); }
         catch (error) { this.cleanupFailure = error instanceof Error ? error : new Error(String(error)); }
         this.fail(new Error(`Python fermé (code=${code}, signal=${signal}).`));

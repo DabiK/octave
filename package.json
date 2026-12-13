@@ -7,7 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
+    "setup:browser": "scripts/bin/playwright-cli install-browser chromium --no-shell",
     "setup:python": "node scripts/setup-python.ts",
+    "check:browser": "node --test tests/browser/playwright.test.ts",
     "check:runtime-source": "node scripts/verify-runtime-source.ts",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
     "chatgpt": "node src/cli.ts --chat --chatgpt",
@@ -28,6 +30,7 @@
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
+    "@playwright/cli": "0.1.26",
     "proper-lockfile": "4.1.2",
     "ws": "8.23.1"
   },
