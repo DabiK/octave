@@ -1,3 +1,4 @@
+import type { UserChannel } from "./user-channel.ts";
 import type { Reminders } from "./reminders.ts";
 import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
@@ -112,6 +113,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   /** Exact current user turn, supplied by the host to fresh delegated agents. */
   sourceRequest?: string;
   /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
+  user?: UserChannel;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
@@ -144,6 +146,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (personal) context = withNotice(context, personal.text);
     if (contextNotice) context = withNotice(context, contextNotice.text);
     if (purpose === "agent") {
+      const userNotice = options.user?.notice();
+      if (userNotice) context = withNotice(context, userNotice);
       runtime.images.enabled = currentModel.input.includes("image");
       if (runtime.processNotices.length) context = withNotice(context, runtime.processNotices.splice(0).join("\n"));
     }
@@ -194,7 +198,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     steeringMode: "all",
     ...(options.completion ? { finishTurn: (turn, signal) => {
       // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
-      if (agent.hasQueuedMessages() && !signal?.aborted) {
+      const lateAnswer = options.user?.hasUnread && (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
+        && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);
+      if ((agent.hasQueuedMessages() || lateAnswer) && !signal?.aborted) {
         options.completion!.reset();
         return { action: "continue" };
       }

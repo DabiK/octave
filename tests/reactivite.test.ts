@@ -192,3 +192,143 @@ await j.stop()
 assert not (await j.status())['running']`);
   assert.equal(result.status, "ok", result.error?.traceback.join(""));
 });
+
+test("Une question reste disponible pendant les autres travaux et les attentes se composent", async t => {
+  let mainId: string | undefined, childCalls = 0;
+  const scripts = [
+    `import asyncio
+q = await user.ask("Quelle version ?", options=["V2", "V3"])
+assert not q.answered and q.answer is None
+job = await process.start("printf terminé")
+h = await task.spawn("vérifier")
+first = asyncio.get_running_loop().create_future()
+first.set_result("prêt")
+assert (await wait_any(first, h, q)).source is first
+event = await wait_any(q, job, timeout=4)
+assert event.source is job and event.result.output == "terminé"
+assert not q.answered
+assert await wait_any(q, timeout=0.01) is None
+pending = asyncio.get_running_loop().create_future()
+assert await wait_any(q, pending, timeout=0.01) is None
+pending.set_result(12)
+assert (await wait_any(pending, q)).result == 12
+assert (await wait_any(h, q, timeout=4)).result.artifact == 42
+await user.notify("Travaux indépendants terminés")`,
+    `assert q.answered and q.answer == "V3"
+assert await q.wait() == "V3"
+q2 = await user.ask("Autre précision ?")
+assert (await asyncio.gather(q2.wait(), q2.wait())) == ["libre", "libre"]`,
+  ];
+  const outputs: string[] = [];
+  const notices: boolean[] = [];
+  const session = await AgentSession.start({ ...catalog, stream(model, context, options) {
+    if (mainId !== options?.sessionId) {
+      childCalls++;
+      return reply(model, "await task.finish(dict(status='done', artifact=42, checks=[], remaining=[]))");
+    }
+    notices.push(JSON.stringify(context.messages).includes("Réponse utilisateur disponible"));
+    return reply(model, scripts.shift());
+  } }, selector, undefined, { cwd: folder(t), maxModelCalls: 4, onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; } });
+  t.after(() => session.close());
+  session.user.connect(event => {
+    if (event.type === "question" && event.id === "q2") setTimeout(() => session.user.answer("q2", "libre"), 10);
+    if (event.type === "notification") {
+      outputs.push(event.text);
+      session.user.answer("q1", "2");
+    }
+  }, true);
+  await session.runTurn("tester");
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+  assert.deepEqual(outputs, ["Travaux indépendants terminés"]);
+  assert.deepEqual(notices, [false, true, false]);
+  assert.equal(childCalls, 1);
+  assert.equal(session.runtime.hasActiveHostRequest, false);
+  assert.throws(() => session.user.answer("q2", "autre"), /expirée/);
+});
+
+test("La recherche web fournit des liens directs et la lecture extrait le texte visible", async t => {
+  const session = await AgentSession.start(catalog, selector, undefined, { cwd: folder(t), subagents: "disabled" });
+  t.after(() => session.close());
+  const result = await session.runtime.execute(`import harness_web as w, os
+from unittest.mock import patch
+with patch.dict(os.environ, {"HARNESS_NETWORK_MODE": "enabled"}):
+    source = '<li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=a1aHR0cHM6Ly9leGVtcGxlLm9yZy9h"><b>Titre</b></a></h2><p>Résumé</p></li>'
+    with patch.object(w, "_fetch", return_value=("https://www.bing.com/search","text/html",source)) as fetch:
+        hit, = await web.search("mot & autre")
+        fetch.assert_called_once_with("https://www.bing.com/search?q=mot+%26+autre")
+        assert (hit.title, hit.url, hit.snippet) == ("Titre","https://exemple.org/a","Résumé")
+    with patch.object(w, "_fetch", return_value=("https://exemple.org/d/a","text/html",'<title>Été</title><script>secret()</script><p>Bonjour &amp; salut</p><a href="../b">Lire</a><a href="javascript:bad()">non</a>')):
+        page = await web.read(hit.url)
+        assert page.title == "Été" and "Bonjour & salut" in page.text and "secret" not in page.text
+        assert page.links == ["https://exemple.org/b"]
+    with patch.object(w, "_fetch", return_value=("https://exemple.org", "text/html", "<title>Accès limité</title>")):
+        try: await web.search("test")
+        except RuntimeError as e: assert "Aucun résultat" in str(e)
+        else: assert False
+    with patch.object(w.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.1", 80))]), patch.object(w.socket, "socket") as sock:
+        try: await web.read("http://exemple.org")
+        except ValueError as e: assert "non publique" in str(e)
+        else: assert False
+        sock.assert_not_called()
+    for url in ["file:///etc/passwd","http://127.0.0.1/", "http://[::1]/", "http://user:pwd@exemple.org/"]:
+        try: await web.read(url)
+        except ValueError: pass
+        else: assert False, url
+with patch.dict(os.environ, {"HARNESS_NETWORK_MODE":"disabled"}):
+    for op in [web.search("x"), web.read("https://exemple.org/")]:
+        try: await op
+        except RuntimeError as e: assert "désactivé" in str(e)
+        else: assert False`);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+});
+
+test("Interrompre une attente ferme la question et laisse le Python réutilisable", { timeout: 12000 }, async t => {
+  const scripts = ['q = await user.ask("Direction ?")\nawait q.wait()', 'print(6 * 7)'];
+  const session = await AgentSession.start({ ...catalog, stream(model) { return reply(model, scripts.shift()); } },
+    selector, undefined, { cwd: folder(t), subagents: "disabled" });
+  t.after(() => session.close());
+  const seen: string[] = [];
+  session.user.connect(event => {
+    seen.push(event.type);
+    if (event.type === "question") setTimeout(() => session.interrupt(), 30);
+  }, true);
+  await assert.rejects(session.runTurn("demander"), /interrompu/);
+  assert.deepEqual(seen, ["question", "expired"]);
+  assert.equal(session.runtime.hasActiveHostRequest, false);
+  assert.throws(() => session.user.answer("q1", "tardive"), /expirée/);
+  assert.equal(await session.runTurn("suivant"), "fini");
+  assert.match(JSON.stringify(session.agent.state.messages.at(-2)), /42/);
+});
+
+test("En entrée séquentielle une notification arrive et une question échoue sans attendre", async t => {
+  const scripts = [`await user.notify("Information")
+try: await user.ask("Question")
+except RuntimeError as e: assert "interactive" in str(e)
+else: assert False`];
+  const session = await AgentSession.start({ ...catalog, stream(model) { return reply(model, scripts.shift()); } },
+    selector, undefined, { cwd: folder(t) });
+  const seen: string[] = [];
+  session.user.connect(event => seen.push(event.type), false);
+  await session.run("tester");
+  assert.deepEqual(seen, ["notification"]);
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+});
+
+test("Une réponse reçue pendant la dernière décision précède la remise", async t => {
+  for (const structured of [false, true]) {
+    let calls = 0;
+    const session: AgentSession = await AgentSession.start({ ...catalog, stream(model, context) {
+      calls++;
+      if (calls === 1) return reply(model, 'q = await user.ask("Choix ?")');
+      if (calls === 2) {
+        session.user.answer("q1", "nouveau");
+        return reply(model, structured ? 'await task.finish(dict(status="done",artifact="ancien",checks=[],remaining=[]))' : undefined);
+      }
+      assert.match(JSON.stringify(context.messages.at(-1)), /Réponse utilisateur disponible/);
+      return reply(model, 'await task.finish(dict(status="done",artifact=q.answer,checks=[],remaining=[]))');
+    } }, selector, undefined, { cwd: folder(t), maxModelCalls: 3 });
+    session.user.connect(() => {}, true);
+    assert.equal(JSON.parse(await session.run("tester")).artifact, "nouveau");
+    assert.equal(calls, 3);
+  }
+});

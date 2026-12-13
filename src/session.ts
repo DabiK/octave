@@ -1,3 +1,4 @@
+import { UserChannel } from "./user-channel.ts";
 import { Reminders } from "./reminders.ts";
 import { once } from "node:events";
 import { existsSync, rmSync, statSync } from "node:fs";
@@ -38,7 +39,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\n${identity === "main" ? "from harness_user import user\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -198,6 +199,7 @@ function traceHooks(options: SessionOptions, agentId: string) {
 
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
+  readonly user = new UserChannel();
   readonly subagents: SubagentPolicy;
   readonly runtime: PythonRuntime;
   readonly agent: Agent;
@@ -250,7 +252,7 @@ export class AgentSession {
     const transcript = options.resume?.transcript;
     this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
-      reminders: this.reminders, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
+      reminders: this.reminders, user: this.user, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
@@ -442,6 +444,7 @@ export class AgentSession {
         content: [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] } : undefined;
       try { answer = await runPrompt(this.agent, user ?? prompt, this.completion); }
       finally {
+        this.user.clear();
         this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
         if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
@@ -506,6 +509,7 @@ export class AgentSession {
 
   private stopTurn(): void {
     this.acceptingChildren = false;
+    this.user.clear();
     this.agent.abort();
     for (const child of this.children.values()) this.cancel(child);
   }
@@ -612,6 +616,10 @@ export class AgentSession {
 
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
     const parentId = owner?.id ?? "main";
+    if (typeof data.type === "string" && data.type.startsWith("user.")) {
+      if (owner || !this.acceptingChildren || this.request === undefined) throw new AgentRunError("Dialogue réservé au principal pendant le tour.");
+      return this.user.handle(data, signal);
+    }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
       return this.reminderRequest(data, signal, this.reminders, this.runtime.activeCellId);
     }

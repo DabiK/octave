@@ -1,4 +1,5 @@
 export const CHAT_COMMANDS = [
+  { name: "answer", description: "Répondre pendant le tour avec /answer q1 texte ou numéro" },
   { name: "steer", description: "Corriger le tour en cours avec /steer consigne" },
   { name: "help", description: "Commandes et raccourcis" },
   { name: "login", description: "Connecter ChatGPT : /login [openai|openai-codex]" },

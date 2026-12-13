@@ -1,0 +1,37 @@
+"""Dialogue du principal avec la personne qui suit le tour."""
+from rlm import host_request, host_request_sync
+from harness_wait import wait_request
+
+
+class Question:
+    def __init__(self, identifier):
+        self.id = identifier
+
+    def __reduce__(self):
+        raise TypeError("Question locale au tour, non transférable")
+
+    @property
+    def answer(self):
+        """Réponse reçue ou None, sans attendre une intervention humaine."""
+        return host_request_sync("user.read", {"id": self.id})
+
+    @property
+    def answered(self):
+        return self.answer is not None
+
+    async def wait(self):
+        """Attendre la réponse. Annuler cette attente laisse la question ouverte."""
+        return await wait_request("user.wait", {"id": self.id})
+
+
+class User:
+    async def ask(self, text, options=None):
+        """Afficher une question et rendre immédiatement sa poignée. Les choix sont facultatifs."""
+        return Question(await host_request("user.ask", {"text": text, "options": [] if options is None else options}))
+
+    async def notify(self, text):
+        """Afficher une information sans interrompre le tour."""
+        await host_request("user.notify", {"text": text})
+
+
+user = User()

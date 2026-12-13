@@ -80,6 +80,14 @@ les réglages de la session décrivent le chat local.
 Si le moteur a été lancé avec `--resume`, la TUI attachée affiche le même bilan
 de reprise que le chat.
 
+## Répondre au principal
+
+Pendant un tour, les informations et questions du principal apparaissent directement dans le fil. Dans la TUI locale ou attachée, gardez le numéro indiqué. Par exemple, à « Question q1 · Version ? » avec les options « 1. V2 » et « 2. V3 », saisissez `/answer q1 2` ou `/answer q1 Les deux`. La réponse arrive dans le Python actif sans ouvrir de tour. La commande est exclue de l’historique de saisie.
+
+Une question reste ouverte pendant le travail indépendant. La première réponse est définitive. Une reconnexion au moteur réaffiche les questions encore ouvertes. En fin de tour ou après interruption, elles expirent. La saisie ordinaire reste un brouillon pendant le travail. Utilisez `/steer` pour une correction générale.
+
+Ne fournissez aucun secret. L’agent peut réutiliser la réponse dans une cellule, l’afficher, la sauvegarder dans une variable ou la transmettre au modèle.
+
 ## Réorienter le travail en cours
 
 Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Elle peut donc attendre la fin d’une commande au premier plan. Elle invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.

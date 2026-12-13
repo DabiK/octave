@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import type { EngineInfo } from "../src/engine/discovery.ts";
+import { UserChannel } from "../src/user-channel.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { startEngineServer } from "../src/engine/server.ts";
@@ -192,3 +193,31 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     assert.equal(readFileSync(join(dirname(path), "events.jsonl"), "utf8").includes(info.token), false);
   });
 }
+
+test("Le client ligne transmet une réponse saisie avant la connexion", timeout, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-reponse-"));
+  const log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
+  const user = new UserChannel();
+  const hub = new EngineHub({ closed: false, user, interrupt() { user.clear(); }, async runTurn() {
+    const id = user.handle({ type: "user.ask", text: "Choix ?", options: [] }, t.signal);
+    const value = await user.handle({ type: "user.wait", id }, t.signal);
+    user.clear();
+    return value === "réponse libre" ? "reçu" : "erreur";
+  } }, log);
+  const server = await startEngineServer(hub, log);
+  t.after(async () => {
+    try { user.clear(); await server.close("fin"); log.finish("finished"); }
+    finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  const first = new Client(t, readInfo(server.path));
+  await first.through("live", t.signal);
+  first.ws.send(JSON.stringify({ type: "send", id: "1", text: "démarrer" }));
+  await first.through("user", t.signal);
+  const child = spawn(process.execPath, ["src/cli.ts", "--attach", log.directory], { signal: t.signal });
+  const exited = once(child, "close", { signal: t.signal });
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+  child.stdin.end("/answer q1 réponse libre\n");
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal(stdout, "reçu\n");
+});

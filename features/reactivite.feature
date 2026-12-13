@@ -48,3 +48,35 @@ Fonctionnalité: Corriger et observer les travaux en cours
   Scénario: La délégation par task conserve le statut de mission dans la liste et la remise
     Quand un worker termine sur un blocage
     Alors le parent voit le blocage dans la liste, la collecte et la remise avant suppression
+
+  Scénario: Une question reste disponible pendant les autres travaux et les attentes se composent
+    Quand le principal attend une question, un processus ou un worker
+    Alors la première réponse disponible est rendue et les autres travaux restent actifs
+
+  Scénario: La TUI locale répond pendant la cellule sans démarrer un nouveau tour
+    Quand je réponds par numéro à une question du principal
+    Alors le Python reçoit le libellé pendant la même cellule
+
+  Scénario: Le moteur redonne la question en attente à la reconnexion et accepte une seule réponse
+    Quand un autre client rejoint un tour avec une question en attente
+    Alors il peut répondre une seule fois et la réponse reste hors du journal de dialogue
+
+  Scénario: Interrompre une attente ferme la question et laisse le Python réutilisable
+    Quand j’interromps un tour qui attend ma réponse
+    Alors une réponse tardive est refusée et le prochain tour peut travailler
+
+  Scénario: En entrée séquentielle une notification arrive et une question échoue sans attendre
+    Quand le principal travaille sans interface de réponse
+    Alors il peut informer et obtient une erreur immédiate s’il pose une question
+
+  Scénario: La recherche web fournit des liens directs et la lecture extrait le texte visible
+    Quand le Python recherche une page et lit son HTML
+    Alors il obtient son titre, son texte et ses liens sans exécuter de script
+
+  Scénario: Une réponse reçue pendant la dernière décision précède la remise
+    Quand je réponds pendant que le principal prépare sa dernière réponse
+    Alors il reçoit un avis avant de terminer si son budget le permet
+
+  Scénario: Le client ligne transmet une réponse saisie avant la connexion
+    Quand le client attaché reçoit une réponse sur son entrée avant le passage en direct
+    Alors il la transmet au moteur dès la connexion pendant le tour actif

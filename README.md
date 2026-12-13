@@ -131,6 +131,7 @@ L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal
 | Commande | Usage |
 | :--- | :--- |
 | `/help` | Commandes et raccourcis disponibles |
+| `/answer q1 texte` | Répondre en cours de tour par un texte libre ou le numéro d’une option, en TUI locale ou attachée |
 | `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
 | `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
@@ -238,6 +239,37 @@ print(titres)
 resultat = await bash("rg --files src", timeout=30)
 print(resultat.exit_code, resultat.output[:2000])
 ```
+
+### Dialoguer et attendre plusieurs travaux
+
+Le principal peut informer et poser une question pendant le tour. Dans le terminal, répondez par exemple avec `/answer q1 2` pour la deuxième option ou `/answer q1 Les deux` pour une réponse libre. [Guide de la TUI](docs/tui.md#répondre-au-principal).
+
+```python
+q = await user.ask("Quelle version vérifier ?", options=["V2", "V3"])
+job = await process.start("git status --short")
+event = await wait_any(q, job, timeout=30)
+if event is not None and event.source is job:
+    await user.notify("État du dépôt disponible")
+choix = q.answer if q.answered else await q.wait()
+print(choix)
+```
+
+- `user.ask` rend la main dès l’affichage. Si la réponse reste non lue, le principal reçoit un avis au prochain appel modèle. Une réponse tardive peut reporter la remise si le budget le permet. Les questions expirent en fin de tour et ne sont ni copiées dans un fork ni restaurées. En mode ponctuel ou en entrée locale redirigée, `user.notify` reste disponible et `user.ask` échoue immédiatement.
+- `wait_any` accepte des poignées de workers, des processus, des questions et des tâches ou futures Python déjà lancées. Le premier résultat expose `source` et `result`. Le délai facultatif en secondes renvoie `None` à expiration. Les autres travaux continuent. Les attentes individuelles se composent aussi avec `asyncio.gather`.
+- Les réponses transitent en mémoire. Les sorties, variables et messages qui les réutilisent suivent les règles habituelles de visibilité et de sauvegarde. Évitez les secrets.
+
+### Rechercher et lire sur le web
+
+```python
+hits = await web.search("python asyncio documentation", limit=3)
+print([(h.title, h.url, h.snippet) for h in hits])
+page = await web.read(hits[0].url)
+print(page.url, page.title, page.text[:800], page.links[:3])
+```
+
+`web.search` transmet les mots recherchés à Bing et extrait jusqu’à dix liens des résultats HTML publics. Ce format peut changer et le service peut limiter les requêtes. Sans résultat exploitable, Python reçoit une erreur explicite. Aucune clé ni installation supplémentaire. Évitez les informations privées dans les requêtes et les URL.
+
+`web.read` lit les pages HTTP(S) publiques et les fichiers texte, avec cinq redirections au maximum et une limite de 4 Mio. Les scripts ne sont pas exécutés. Utilisez Playwright pour les pages dynamiques. Le délai d’attente est de 25 secondes. `HARNESS_NETWORK_MODE=disabled` désactive ces deux opérations. Les agents disposent toujours des droits réseau de leur environnement.
 
 ### Processus et images
 
