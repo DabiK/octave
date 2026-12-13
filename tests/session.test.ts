@@ -216,7 +216,7 @@ await task.finish(dict(status='done', artifact=rows, checks=[], remaining=[]))`,
     assert.equal(children.length, 16);
     assert.equal(new Set(children).size, 16);
     assert.equal(new Set(pids).size, 16);
-    const empty = await session.runtime.execute("assert await rlm.list_subagents() == []");
+    const empty = await session.runtime.execute("assert await task.list() == []");
     assert.equal(empty.status, "ok");
   } finally { await session.close(); }
 });
@@ -263,7 +263,7 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
       });
       return events;
     }
-    return cell(model, "assert saved == 42\nassert await rlm.list_subagents() == []\nawait task.finish(dict(status='done', artifact=saved, checks=[], remaining=[]))");
+    return cell(model, "assert saved == 42\nassert await task.list() == []\nawait task.finish(dict(status='done', artifact=saved, checks=[], remaining=[]))");
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, {
     onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; },
@@ -298,10 +298,10 @@ test("cwd de session propagé au parent et enfants ; observateur passif couvre l
     if (context.messages.some(message => message.role === "toolResult")) return textReply(model, isParent ? "parent done" : "child done");
     return cell(model, isParent ? `from pathlib import Path
 assert Path('README.md').read_text() == 'isolated snapshot'
-h = await rlm.spawn('child-cwd', name='cwd')
-rows = await rlm.collect(h, timeout_ms=10000)
+h = await task.spawn('child-cwd', name='cwd')
+rows = await task.wait([h], timeout=10)
 assert rows[0].answer_text == 'child done'
-assert rows[0].session_dir == str(Path.cwd())
+assert h.session_dir == Path.cwd()
 print('parent read and child collected')` : `from pathlib import Path
 import os
 assert Path('README.md').read_text() == 'isolated snapshot'
@@ -343,21 +343,21 @@ test("deux modèles du catalogue effectivement transmis aux enfants, handle imm�
     const results = context.messages.filter(message => message.role === "toolResult");
     if (isParent) {
       if (++parentCalls === 1) return cell(model, `parent_data = [1, 2, 3]
-h1 = await rlm.spawn('enfant alpha', name='alpha', model='${parentModel}')
-h2 = await rlm.spawn('enfant beta', name='beta', model='${secondModel}')
+h1 = await task.spawn('enfant alpha', name='alpha', model='${parentModel}')
+h2 = await task.spawn('enfant beta', name='beta', model='${secondModel}')
 assert h1.rlm_child_id != h2.rlm_child_id
 assert h1.model == '${parentModel}' and h2.model == '${secondModel}'
-assert all(not row.settled for row in await rlm.collect([h1, h2]))
-assert all(row.status == 'running' for row in await rlm.list_subagents())
+assert all(row.status == 'running' for row in await task.collect([h1, h2]))
+assert all(row.status == 'running' for row in await task.list())
 print('handles admis avant réponses')`);
       if (parentCalls === 2) {
         assert.match(JSON.stringify(results[0]!.content), /handles admis avant réponses/);
         assert.equal(results[0]!.isError, false);
         release();
-        return cell(model, `rows = await rlm.collect([h1, h2], timeout_ms=10000)
-assert all(row.settled and row.status == 'done' for row in rows)
+        return cell(model, `rows = await task.wait([h1, h2], timeout=10)
+assert all(row.status == 'unstructured' for row in rows)
 assert [row.answer_text for row in rows] == ['42', '84']
-assert [row.status for row in await rlm.list_subagents()] == ['completed', 'completed']
+assert [row.status for row in await task.list()] == ['unstructured', 'unstructured']
 assert parent_data == [1, 2, 3]
 print(sum(int(row.answer_text) for row in rows))`, "collect");
       }
@@ -401,14 +401,15 @@ test("contrats upstream : erreurs, modèles configurés, leaf et collecte concur
     const user = JSON.stringify(context.messages.find(message => message.role === "user"));
     if (user.includes("failure")) return reply(model, [], "error");
     const results = context.messages.filter(message => message.role === "toolResult");
-    if (!results.length) return cell(model, "await rlm.spawn('recursion', name='forbidden')");
+    if (!results.length) return cell(model, "from rlm import rlm\nawait rlm.spawn('recursion', name='forbidden')");
     assert.equal(results[0]!.isError, true);
     assert.match(JSON.stringify(results[0]!.content), /leaf/);
     return textReply(model, "récursion refusée");
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, {maxDepth: 1});
   try {
-    const result = await session.runtime.execute(`import asyncio
+    const result = await session.runtime.execute(`from rlm import rlm
+import asyncio
 async def fails(operation, expected):
     try:
         await operation
@@ -440,7 +441,7 @@ print('contrats vérifiés')`);
   gone(session.runtime.process.pid);
 });
 
-test("delete_subagent annule un enfant actif, ferme son Python et retire sa ligne", { timeout: 15_000 }, async () => {
+test("task.delete annule un enfant actif, ferme son Python et retire sa ligne", { timeout: 15_000 }, async () => {
   let running!: () => void;
   const active = new Promise<void>(resolve => { running = resolve; });
   let childPid: number | undefined;
@@ -459,22 +460,22 @@ test("delete_subagent annule un enfant actif, ferme son Python et retire sa lign
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel);
   try {
-    assert.equal((await session.runtime.execute("h = await rlm.spawn('task', name='active')")).status, "ok");
+    assert.equal((await session.runtime.execute("h = await task.spawn('task', name='active')")).status, "ok");
     await active;
-    const result = await session.runtime.execute("snapshot = await rlm.collect(h, timeout_ms=10)\nassert snapshot[0].status == 'running' and not snapshot[0].settled\ndeleted = await rlm.delete_subagent(h)\nassert deleted.status == 'cancelled'\nassert await rlm.list_subagents() == []");
+    const result = await session.runtime.execute("snapshot = await task.wait(h, timeout=0.01)\nassert snapshot.status == 'running'\ndeleted = await task.delete(h)\nassert deleted.status == 'cancelled'\nassert await task.list() == []");
     assert.equal(result.status, "ok", result.error?.traceback.join(""));
     gone(childPid);
   } finally { await session.close(); }
 });
 
-test("annulation de l'orchestrateur pendant collect nettoie enfants et kernels", { timeout: 15_000 }, async () => {
+test("annulation de l'orchestrateur pendant task.wait nettoie enfants et kernels", { timeout: 15_000 }, async () => {
   let childActive!: () => void;
   const active = new Promise<void>(resolve => { childActive = resolve; });
   let childPid: number | undefined;
   const controller = new AbortController();
   const stream: StreamFn = (model, context) => {
     const user = JSON.stringify(context.messages.find(message => message.role === "user"));
-    if (user.includes("parent")) return cell(model, "h = await rlm.spawn('child', name='work')\nawait rlm.collect(h, timeout_ms=30000)");
+    if (user.includes("parent")) return cell(model, "h = await task.spawn('child', name='work')\nawait task.wait(h, timeout=30)");
     const result = context.messages.find(message => message.role === "toolResult");
     if (!result) return cell(model, "import os\nprint(f'pid={os.getpid()}')");
     childPid = Number(JSON.stringify(result.content).match(/pid=(\d+)/)?.[1]);
@@ -501,9 +502,9 @@ test("fermeture immédiatement après admission, bornes enfants et appels modèl
   const maxModelCalls = 32;
   const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { maxModelCalls });
   try {
-    const result = await session.runtime.execute(`handles = [await rlm.spawn('task', name=f'w{i}') for i in range(${LIMITS.concurrent})]
+    const result = await session.runtime.execute(`handles = [await task.spawn('task', name=f'w{i}') for i in range(${LIMITS.concurrent})]
 try:
-    await rlm.spawn('task', name='overflow')
+    await task.spawn('task', name='overflow')
 except RuntimeError as error:
     assert 'simultanés' in str(error)
 else:
@@ -524,14 +525,14 @@ test("la limite totale d'admissions persiste après suppression et les identifia
   try {
     const result = await session.runtime.execute(`ids = set()
 for i in range(${LIMITS.children}):
-    h = await rlm.spawn('task', name='reusable')
+    h = await task.spawn('task', name='reusable')
     assert h.rlm_child_id not in ids
     ids.add(h.rlm_child_id)
-    rows = await rlm.collect(h, timeout_ms=10000)
-    assert rows[0].status == 'done'
-    await rlm.delete_subagent(h)
+    rows = await task.wait([h], timeout=10)
+    assert rows[0].status == 'unstructured'
+    await task.delete(h)
 try:
-    await rlm.spawn('task', name='overflow')
+    await task.spawn('task', name='overflow')
 except RuntimeError as error:
     assert 'par demande' in str(error)
 else:
@@ -555,7 +556,8 @@ test("collect et delete distinguent les noms child-N des identifiants enfants", 
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel);
   try {
-    const result = await session.runtime.execute(`a = await rlm.spawn('task A', name='child-2')
+    const result = await session.runtime.execute(`from rlm import rlm
+a = await rlm.spawn('task A', name='child-2')
 b = await rlm.spawn('task B', name='beta')
 try:
     await rlm.spawn('task collision', name=a.rlm_child_id)
@@ -598,15 +600,15 @@ test("principal Go sans clé OpenAI et enfants Go / OpenAI choisis explicitement
       const results = context.messages.filter(message => message.role === "toolResult");
       if (user.includes("go-orchestrator")) {
         assert.equal(selector, goModel);
-        if (!results.length) return cell(model, `models = await rlm.find_models('', limit=100)
+        if (!results.length) return cell(model, `models = await task.models('', limit=100)
 assert any(m.selector == '${goChildModel}' for m in models)
 assert any(m.provider == 'openai' for m in models) == ${mixed ? "True" : "False"}
-inherited = await rlm.spawn('inherited-${mixed}', name='inherited')
-selected = await rlm.spawn('selected-${mixed}', name='selected', model='${mixed ? parentModel : goChildModel}')
+inherited = await task.spawn('inherited-${mixed}', name='inherited')
+selected = await task.spawn('selected-${mixed}', name='selected', model='${mixed ? parentModel : goChildModel}')
 assert inherited.model == '${goModel}'
 assert selected.model == '${mixed ? parentModel : goChildModel}'
-rows = await rlm.collect([inherited, selected], timeout_ms=10000)
-assert all(row.settled and row.status == 'done' for row in rows)
+rows = await task.wait([inherited, selected], timeout=10)
+assert all(row.status == 'unstructured' for row in rows)
 assert [row.answer_text for row in rows] == ['${goModel}', '${mixed ? parentModel : goChildModel}']`);
         assert.equal(results[0]!.isError, false, JSON.stringify(results[0]!.content));
         return textReply(model, "Go vérifié");
@@ -638,9 +640,9 @@ test("politique d'appels : principal et enfant dépassent 32 par défaut ; borne
       maxModelCalls, onTrace: event => traces.push(event),
     });
     try {
-      const child = await session.runtime.execute(`h = await rlm.spawn('offline-loop', name='loop')
-row, = await rlm.collect(h, timeout_ms=10000)
-assert row.status == '${maxModelCalls === undefined ? "done" : "error"}', row`);
+      const child = await session.runtime.execute(`h = await task.spawn('offline-loop', name='loop')
+row = await task.wait(h, timeout=10)
+assert row.status == '${maxModelCalls === undefined ? "unstructured" : "error"}', row`);
       assert.equal(child.status, "ok", JSON.stringify(child));
       if (maxModelCalls === undefined) assert.equal(await session.run("offline-loop"), "complete");
       else await assert.rejects(session.run("offline-loop"), /Limite d.appels/);

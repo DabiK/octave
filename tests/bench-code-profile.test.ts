@@ -25,7 +25,7 @@ globalThis.fetch=async(input,init)=>{
  const n=(counts.get(session)??0)+1;counts.set(session,n);
  const parent=body.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('parent-loop'));
  console.log(JSON.stringify({type:'fixture_payload',session,parent,n,maxTokens:body.max_tokens}));
- const code=parent&&n===1?"h = await rlm.spawn('child-loop', name='loop')\\nrow, = await rlm.collect(h, timeout_ms=10000)\\nassert row.status == 'done', row":"0";
+ const code=parent&&n===1?"h = await task.spawn('child-loop', name='loop')\\nrow = await task.wait(h, timeout=10)\\nassert row.status == 'unstructured', row":"0";
  const delta=n===36?{role:'assistant',content:'done'}:{role:'assistant',tool_calls:[{index:0,id:'call-'+n,type:'function',function:{name:'python_repl',arguments:JSON.stringify({code})}}]};
  const chunk={id:'offline',object:'chat.completion.chunk',created:0,model:body.model,choices:[{index:0,delta,finish_reason:n===36?'stop':'tool_calls'}]};
  return new Response('data: '+JSON.stringify(chunk)+'\\n\\ndata: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});

@@ -64,7 +64,7 @@ def analyze(campaign, trial):
             declared[agent] = data.get('result')
         if row['type'] == 'runtime_event' and data.get('event', {}).get('event') == 'host_request':
             request = data['event']['data']
-            if request.get('type') in ['task.collect', 'task.wait', 'rlm.collect', 'rlm.list_subagents']:
+            if request.get('type') in ['task.collect', 'task.wait', 'rlm.collect', 'task.list', 'rlm.list_subagents']:
                 controls.append({'type': request['type'], 'agent': agent, 'seq': row['seq'], 'timeoutMs': request.get('timeout_ms')})
     compaction_events = [e for e in events if e['type'] == 'call' and e.get('purpose') == 'compaction']
     for call, event in zip([c for c in calls.values() if c['purpose'] == 'compaction'], compaction_events):

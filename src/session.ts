@@ -38,7 +38,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `${subagents === "enabled" ? "from rlm import rlm\n" : ""}import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\n${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -120,10 +120,11 @@ function roundDone(child: Child) {
   return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
 }
 
-async function waitForChildren(selected: Child[], signal: AbortSignal): Promise<void> {
+async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs?: number): Promise<void> {
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
-    const cleanup = () => signal.removeEventListener("abort", abort);
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
     const abort = () => { cleanup(); reject(new AgentRunError("Attente enfants interrompue.")); };
     signal.addEventListener("abort", abort, { once: true });
     void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
@@ -632,7 +633,9 @@ export class AgentSession {
       return this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Agent enfant leaf : délégation indisponible.");
-    if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up", "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
+    if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up",
+      "task.spawn", "task.models", "task.list", "task.delete",
+      "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("Service indisponible depuis un worker.");
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session fermée.");
     assertSubagentOperation(this.subagents, data.type);
@@ -666,22 +669,32 @@ export class AgentSession {
         child.agent?.steer(message);
         return true;
       }
+      case "rlm.delete_subagent":
+      case "task.delete":
       case "task.cancel": {
         const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
-        return this.snapshot(child);
+        if (data.type !== "task.cancel") this.children.delete(child.id);
+        return data.type === "rlm.delete_subagent" ? { subagent: this.roster(child) } : this.snapshot(child);
       }
+      case "rlm.collect":
       case "task.collect":
       case "task.wait": {
         if (!Array.isArray(data.targets)) throw new AgentRunError("task.wait/collect : targets liste requise.");
+        const timeout = data.type === "task.collect" ? 0 : data.timeout_ms;
+        if ((timeout !== undefined || data.type === "rlm.collect") &&
+            (!Number.isInteger(timeout) || Number(timeout) < 0 || Number(timeout) > LIMITS.collectMs)) {
+          throw new AgentRunError(`timeout_ms entre 0 et ${LIMITS.collectMs} requis.`);
+        }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
-        if (data.type === "task.wait") await waitForChildren(selected, signal);
+        if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
         return { results: selected.map(child => this.snapshot(child)) };
       }
+      case "task.models":
       case "rlm.find_models": {
         if (typeof data.query !== "string" || !Number.isInteger(data.limit) || Number(data.limit) < 1 || Number(data.limit) > 100) {
-          throw new AgentRunError("find_models : query texte, limit entre 1 et 100 requis.");
+          throw new AgentRunError("task.models : query texte, limit entre 1 et 100 requis.");
         }
         const query = data.query.toLowerCase();
         return { models: this.access.list({ configuredOnly: true }).filter(model => `${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(query))
@@ -689,31 +702,13 @@ export class AgentSession {
       }
       case "task.checkpoint": return this.checkpoint(data);
       case "task.fork": return this.fork(data);
+      case "task.spawn":
       case "rlm.run": return this.spawn(data, owner);
+      case "task.list": return { children: this.directChildren(parentId).map(child => ({
+        rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
+        status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,
+      })) };
       case "rlm.list_subagents": return { subagents: this.directChildren(parentId).map(child => this.roster(child)) };
-      case "rlm.collect": {
-        if (!Array.isArray(data.targets) || !Number.isInteger(data.timeout_ms) || Number(data.timeout_ms) < 0 || Number(data.timeout_ms) > LIMITS.collectMs) {
-          throw new AgentRunError(`collect : targets liste, timeout_ms entre 0 et ${LIMITS.collectMs} requis.`);
-        }
-        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
-        if (Number(data.timeout_ms) > 0) {
-          await new Promise<void>((resolve, reject) => {
-            const abort = () => { cleanup(); reject(new AgentRunError("Collecte interrompue.")); };
-            const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
-            const timer = setTimeout(() => { cleanup(); resolve(); }, Number(data.timeout_ms));
-            signal.addEventListener("abort", abort, { once: true });
-            void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); });
-          });
-        }
-        return { results: selected.map(child => this.snapshot(child)) };
-      }
-      case "rlm.delete_subagent": {
-        const child = this.target(data.target, parentId);
-        this.cancel(child);
-        await child.done;
-        this.children.delete(child.id);
-        return { subagent: this.roster(child) };
-      }
       default: throw new AgentRunError(`Unsupported host_request: ${String(data.type)}.`);
     }
   }
@@ -751,7 +746,6 @@ export class AgentSession {
   }
 
   private spawn(data: Record<string, unknown>, owner?: Child) {
-    assertSubagentOperation(this.subagents, "rlm.run");
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");

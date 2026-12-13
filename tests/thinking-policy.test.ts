@@ -37,7 +37,7 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
     calls.push({ model: model.id, effort: options?.reasoning });
     if (model.id === "o3") assert.throws(() => session.configure({ effort: "max" }), /Attendre la fin/);
     const last = context.messages.at(-1);
-    if (last?.role === "user" && JSON.stringify(last.content).includes("workers")) return reply(model, [{ type: "toolCall", id: "spawn-effort", name: "python_repl", arguments: { code: "a = await rlm.spawn('inherited', name='inherited')\nb = await rlm.spawn('explicit max', name='explicit', thinking='max')\nrows = await rlm.collect([a,b],timeout_ms=10000)\nassert all(row.status == 'done' for row in rows), rows" } }], "toolUse");
+    if (last?.role === "user" && JSON.stringify(last.content).includes("workers")) return reply(model, [{ type: "toolCall", id: "spawn-effort", name: "python_repl", arguments: { code: "a = await task.spawn('inherited', name='inherited')\nb = await task.spawn('explicit max', name='explicit', thinking='max')\nrows = await task.wait([a,b],timeout=10)\nassert all(row.status == 'unstructured' for row in rows), rows" } }], "toolUse");
     if (last?.role === "toolResult") assert.equal(last.isError, false);
     return reply(model, [{ type: "text", text: "ok" }]);
   } }, DEFAULT_MODEL, undefined, { onTrace: event => traces.push(event) });
@@ -86,17 +86,17 @@ test("principal et enfants : défaut/explicite max, autre niveau refusé, limite
     const result = await session.runtime.execute(`
 for level in ['off','minimal','low','medium','high','xhigh',42]:
     try:
-        await rlm.spawn('task',name='rejected',thinking=level)
+        await task.spawn('task',name='rejected',thinking=level)
     except RuntimeError as error:
         assert "thinking='max'" in str(error)
     else:
         raise AssertionError('other level accepted')
-a = await rlm.spawn('default',name='default')
-b = await rlm.spawn('explicit',name='explicit',thinking='max')
-c = await rlm.spawn('limited',name='limited',model='openai/o3')
-d = await rlm.spawn('no-reasoning',name='plain',model='openai/gpt-4.1-mini',thinking='max')
-rows = await rlm.collect([a,b,c,d],timeout_ms=10000)
-assert all(row.status == 'done' for row in rows), rows
+a = await task.spawn('default',name='default')
+b = await task.spawn('explicit',name='explicit',thinking='max')
+c = await task.spawn('limited',name='limited',model='openai/o3')
+d = await task.spawn('no-reasoning',name='plain',model='openai/gpt-4.1-mini',thinking='max')
+rows = await task.wait([a,b,c,d],timeout=10)
+assert all(row.status == 'unstructured' for row in rows), rows
 `);
     assert.equal(result.status, "ok", JSON.stringify(result));
     assert.equal(await session.run("parent"), "ok");
@@ -119,7 +119,7 @@ test("sérialiseur fournisseur natif : principal et chaque enfant Go en max, san
     bodies.push(body);
     const parent = body.messages.some((m: any) => m.role === "user" && JSON.stringify(m.content).includes("parent-transport"));
     const spawn = parent && !body.messages.some((m: any) => m.role === "tool");
-    const code = "a = await rlm.spawn('child-default',name='default')\nb = await rlm.spawn('child-explicit',name='explicit',thinking='max')\nrows = await rlm.collect([a,b],timeout_ms=10000)\nassert all(row.answer_text == 'ok' for row in rows), rows";
+    const code = "a = await task.spawn('child-default',name='default')\nb = await task.spawn('child-explicit',name='explicit',thinking='max')\nrows = await task.wait([a,b],timeout=10)\nassert all(row.answer_text == 'ok' for row in rows), rows";
     const delta = spawn ? { role: "assistant", tool_calls: [{ index: 0, id: "spawn", type: "function", function: { name: "python_repl", arguments: JSON.stringify({ code }) } }] }
       : { role: "assistant", content: "ok" };
     const chunk = { id: "test", object: "chat.completion.chunk", created: 0, model: body.model,

@@ -1,11 +1,12 @@
 """Task handoff and foreground completion waits on the existing host bridge."""
 import json
+import math
 import re
 import reprlib
 import unicodedata
 from types import SimpleNamespace
 from pathlib import Path
-from rlm import host_request, rlm, RLMSpawnHandle
+from rlm import host_request, RLMSpawnHandle
 from rlm.repl import current_cell_id
 import harness_fork
 
@@ -99,26 +100,24 @@ class Task(TaskLifecycle):
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
-        if name is None or access is not None or team_brief is not None or cwd is not None or keep:
-            kwargs = {'name': name} if name is not None else {}
-            if access is not None:
-                kwargs['access'] = access
-            if team_brief is not None:
-                kwargs['team_brief'] = team_brief
-            if model is not None:
-                kwargs['model'] = model
-            if thinking is not None:
-                kwargs['thinking'] = thinking
-            data = {'prompt': prompt, 'kwargs': kwargs}
-            if keep:
-                data['keep'] = keep
-            if cwd is not None:
-                data['cwd'] = str(cwd)
-            if name is None:
-                data['defaultName'] = _worker_name(objective)
-            payload = await host_request('rlm.run', data)
-            return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
-        return await rlm.spawn(prompt, name=name, model=model, thinking=thinking)
+        options = dict(name=name, access=access, team_brief=team_brief, model=model, thinking=thinking)
+        data = {'prompt': prompt, 'kwargs': {k: v for k, v in options.items() if v is not None}, 'keep': keep}
+        if cwd is not None:
+            data['cwd'] = str(cwd)
+        if name is None:
+            data['defaultName'] = _worker_name(objective)
+        payload = await host_request('task.spawn', data)
+        return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
+
+    async def models(self, query='', limit=8):
+        """Chercher les modèles configurés. Utiliser model=m.selector au lancement."""
+        payload = await host_request('task.models', {'query': query, 'limit': limit})
+        return [SimpleNamespace(**model) for model in payload['models']]
+
+    async def list(self):
+        """Lister les enfants directs avec leur nom, modèle et statut de mission, sans leurs livrables."""
+        payload = await host_request('task.list')
+        return [SimpleNamespace(**child) for child in payload['children']]
 
     async def run(self, objective=None, **options):
         """Lancer puis attendre un agent. Même signature que spawn, même remise que wait."""
@@ -173,22 +172,31 @@ class Task(TaskLifecycle):
         """Arrêter cet enfant et ses descendants, garder la remise consultable."""
         return Remise(await host_request('task.cancel', {'target': _selector(target)}))
 
+    async def delete(self, target):
+        """Arrêter et retirer un enfant. Rendre sa dernière remise avant de l’oublier."""
+        return Remise(await host_request('task.delete', {'target': _selector(target)}))
+
     async def collect(self, targets=None):
         """Lire les remises disponibles sans attendre. Un enfant actif a le statut running."""
         return await self._remises('task.collect', targets)
 
-    async def wait(self, targets=None):
-        """Attendre la fermeture. Une cible donne une Remise, plusieurs ou aucune donnent une liste.
+    async def wait(self, targets=None, *, timeout=None):
+        """Attendre la remise. timeout (0 à 30 secondes) rend l’état courant sans arrêter les enfants.
+        Une cible donne une Remise, plusieurs ou aucune donnent une liste.
         Lire r.status et r.artifact. Pour une réponse libre (unstructured), lire r.answer_text.
         En cas d’échec, lire r.error.
         """
-        return await self._remises('task.wait', targets)
+        if timeout is None:
+            return await self._remises('task.wait', targets)
+        if type(timeout) not in (int, float) or not 0 <= timeout <= 30:
+            raise ValueError('timeout doit être compris entre 0 et 30 secondes')
+        return await self._remises('task.wait', targets, timeout_ms=math.ceil(timeout * 1000))
 
-    async def _remises(self, operation, targets):
+    async def _remises(self, operation, targets, **options):
         single = targets is not None and not isinstance(targets, (list, tuple))
         selected = [targets] if single else targets
         selectors = [_selector(target) for target in selected] if selected is not None else []
-        payload = await host_request(operation, {'targets': selectors})
+        payload = await host_request(operation, {'targets': selectors, **options})
         results = [Remise(row) for row in payload['results']]
         return results[0] if single else results
 

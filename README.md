@@ -259,6 +259,10 @@ if remise.status in ("done", "partial", "blocked"):
 
 `task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
 
+`await task.wait(h, timeout=2)` attend au plus deux secondes, puis renvoie la remise disponible ou le statut `running`. Le worker continue dans ce dernier cas. Le délai accepte de 0 à 30 secondes. Sans délai, l’attente se poursuit jusqu’à la remise. Avec plusieurs cibles, le délai est commun et chaque cible conserve son propre résultat.
+
+`await task.list()` liste les enfants directs, leur nom, leur modèle et leur statut de mission, sans charger les livrables. Chaque entrée peut servir de cible à `task.wait` ou `task.collect`. Une réponse libre donne `unstructured` et son texte se lit dans `r.answer_text`. Une mission déclarée `blocked` garde ce statut même après la fin de l’exécution. `await task.models("deepseek", limit=8)` recherche les modèles configurés. Pour en sélectionner un, passez son attribut `selector` à `model=`.
+
 Le paramètre `cwd` de `task.spawn` et `task.run` choisit un dossier existant, absolu ou relatif au dossier de lancement du parent. Le worker y charge les consignes et skills du projet. Préparez vos worktrees avec Git avant de les désigner. Les agents conservent les permissions du compte local. Un fork garde le répertoire de départ du principal.
 
 ```python
@@ -271,7 +275,9 @@ await task.follow_up(h, "Préciser le cas limite détecté")
 suite = await task.wait(h)
 ```
 
-Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
+Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
+
+Pour les anciennes cellules, ajoutez `from rlm import rlm` avant le premier appel à `rlm`. Seul `task` est préchargé pour déléguer. L’ancienne collecte indique la fin de l’exécution même si la mission est bloquée.
 
 Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
 
@@ -295,7 +301,7 @@ Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, 
 
 Le [skill shared-repl](.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
 
-Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot.
+Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot. Dans `await team.roster()`, `done` indique que l’agent a terminé son exécution. Pour connaître le résultat de sa mission, son parent consulte `await task.list()` ou `await task.collect(h)`.
 
 Quand un message arrive dans une boîte qui n’a aucun non-lu, un avis horodaté apparaît à l’appel modèle suivant. Tant qu’il reste des messages non lus, le rappel revient tous les cinq appels du destinataire. Les messages qui arrivent entre deux avis rejoignent le prochain rappel. Une dernière vérification intervient avant la remise si le budget le permet. `HARNESS_TEAM_REMINDER_EVERY` règle l’intervalle. La valeur `0` conserve la consultation manuelle.
 

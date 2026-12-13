@@ -237,12 +237,12 @@ test("les workers héritent de l'effort par fork et par spawn imbriqué", { time
   const calls = new Map<string, Set<string | undefined>>();
   const steps: Record<string, string> = {
     racine: `fork = await task.fork("branche", name="branche")
-worker = await rlm.spawn("worker", name="worker")
+worker = await task.spawn("worker", name="worker")
 rows = await task.wait([fork, worker])
 assert [row.artifact for row in rows] == ['branche', 'sous-worker']
 await task.finish(dict(status='done', artifact='héritage vérifié', checks=[], remaining=[]))`,
     branche: "await task.finish(dict(status='done', artifact='branche', checks=[], remaining=[]))",
-    worker: `child = await rlm.spawn("sous-worker", name="imbrique")
+    worker: `child = await task.spawn("sous-worker", name="imbrique")
 row = await task.wait(child)
 assert row.artifact == 'sous-worker'
 await task.finish(dict(status='done', artifact=row.artifact, checks=[], remaining=[]))`,
