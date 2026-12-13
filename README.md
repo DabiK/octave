@@ -157,6 +157,8 @@ cd /chemin/du/projet
 node "$OCTAVE_DIR/src/cli.ts" --chat --chatgpt
 ```
 
+À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
+
 Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
 
 Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.

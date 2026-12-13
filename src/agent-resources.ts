@@ -30,14 +30,14 @@ export interface AgentResources {
   readonly skills: readonly SkillResource[];
 }
 
-function projectScopes(cwd: string): string[] {
+export function projectScopes(cwd: string): { scopes: string[]; git: boolean } {
   const scopes: string[] = [];
   let scope = cwd;
   while (true) {
     scopes.push(scope);
-    if (existsSync(join(scope, ".git"))) return scopes.reverse();
+    if (existsSync(join(scope, ".git"))) return { scopes: scopes.reverse(), git: true };
     const parent = dirname(scope);
-    if (parent === scope) return [cwd];
+    if (parent === scope) return { scopes: [cwd], git: false };
     scope = parent;
   }
 }
@@ -61,7 +61,7 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
   const piModule = import.meta.resolve("@earendil-works/pi-coding-agent");
   const { loadProjectContextFiles, loadSkillsFromDir, formatSkillsForPrompt }: PiResourceLoaders = await import(piModule);
   const directory = realpathSync(cwd);
-  const scopes = projectScopes(directory);
+  const { scopes } = projectScopes(directory);
   const root = scopes[0]!;
   const contextByScope = new Map<string, { path: string; content: string }>();
   const contextPaths = new Set<string>();
