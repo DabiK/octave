@@ -1,15 +1,20 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 
 /** An explicit environment, not a copy of the provider/CLI host's environment. */
-export function kernelEnvironment(vendorPath: string, source: NodeJS.ProcessEnv = process.env) {
+export function kernelEnvironment(vendorPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env) {
   const home = source.HOME || (process.platform === "win32" ? source.USERPROFILE : undefined) || homedir();
   if (!isAbsolute(home)) throw new Error("Python : HOME doit être un chemin absolu.");
   // Creating a private child also verifies that the effective HOME is writable.
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const directory = mkdtempSync(join(home, ".harness-runtime-"));
   const journal = join(directory, "processes.jsonl");
+  let shortDirectory: string | undefined;
+  function removeDirectories() {
+    if (shortDirectory) rmSync(shortDirectory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
+  }
   try {
     for (const name of ["tmp", "cache", "config", "data", "state"])
       mkdirSync(join(directory, name), { mode: 0o700 });
@@ -17,8 +22,13 @@ export function kernelEnvironment(vendorPath: string, source: NodeJS.ProcessEnv 
     if (!["unknown", "disabled", "restricted", "enabled"].includes(network)) throw new Error("HARNESS_NETWORK_MODE invalide.");
     const shell = source.PRIME_AGENT_BASH_SHELL;
     if (shell && !isAbsolute(shell)) throw new Error("Python : le shell configuré doit être un chemin absolu.");
+    // Le socket Unix de la CLI est limité à 103 octets, suffixe de Playwright inclus.
+    if (process.platform !== "win32" && Buffer.byteLength(join(directory, "playwright")) > 60)
+      shortDirectory = mkdtempSync("/tmp/octave-pw-");
     const env: NodeJS.ProcessEnv = {
-      PATH: source.PATH ?? (process.platform === "win32" ? `${source.SYSTEMROOT ?? source.SystemRoot}\\System32` : "/usr/local/bin:/usr/bin:/bin"),
+      PATH: binDir + delimiter + (source.PATH ?? (process.platform === "win32" ? `${source.SYSTEMROOT ?? source.SystemRoot}\\System32` : "/usr/local/bin:/usr/bin:/bin")),
+      OCTAVE_PLAYWRIGHT_HOME: join(shortDirectory ?? directory, "playwright"),
+      PLAYWRIGHT_CLI_SESSION: "octave-" + basename(directory).slice(-6),
       HOME: home,
       ...(process.platform === "win32" ? { USERPROFILE: home, SYSTEMROOT: source.SYSTEMROOT ?? source.SystemRoot } : {}),
       TMPDIR: join(directory, "tmp"), TMP: join(directory, "tmp"), TEMP: join(directory, "tmp"),
@@ -51,10 +61,10 @@ export function kernelEnvironment(vendorPath: string, source: NodeJS.ProcessEnv 
         }
       }
       // Windows containment is the vendor's kill-on-close Job Object.
-      rmSync(directory, { recursive: true, force: true });
+      removeDirectories();
     } };
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
+    removeDirectories();
     throw error;
   }
 }

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Garder le navigateur installé dans Octave, même depuis un autre dépôt.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+export PLAYWRIGHT_BROWSERS_PATH="$root/.harness-state/browsers"
+export NO_UPDATE_NOTIFIER=1
+if [ -n "${OCTAVE_PLAYWRIGHT_HOME:-}" ]; then
+  export HOME="$OCTAVE_PLAYWRIGHT_HOME"
+  export TMPDIR="$HOME"
+  export PLAYWRIGHT_MCP_OUTPUT_DIR="$HOME/output"
+  export PLAYWRIGHT_MCP_BROWSER=chromium
+  mkdir -p "$HOME"
+fi
+exec "$root/node_modules/.bin/playwright-cli" "$@"

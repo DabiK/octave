@@ -79,7 +79,7 @@ def environment() -> dict:
                   "state": os.environ.get("XDG_STATE_HOME")},
         "shell": {"executable": shell, "completion_notifications": False},
         "commands": {name: shutil.which(name) for name in
-                     ("python", "python3", "node", "npm", "git", "rg", "bash", "uv")},
+                     ("python", "python3", "node", "npm", "git", "rg", "bash", "uv", "playwright-cli")},
         "network": {"configured": os.environ.get("HARNESS_NETWORK_MODE", "unknown"),
                     "verified": False},
     }

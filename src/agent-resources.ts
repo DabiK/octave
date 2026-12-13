@@ -78,10 +78,11 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
     return file?.content.trim() ? [`## ${file.path}\n\n${file.content.trim()}`] : [];
   });
 
-  // Le guide intégré peut aussi être découvert comme ressource locale dans Octave.
+  // Les guides intégrés peuvent aussi être découverts comme ressources locales dans Octave.
   // Une ressource homonyme fournie par le projet reste prioritaire.
-  const builtin = ["../", "../../"].map(root => realPath(fileURLToPath(
-    new URL(root + ".agents/skills/shared-repl/SKILL.md", import.meta.url)))).find(Boolean);
+  const builtin = (name: string) => ["../", "../../"].map(root => realPath(fileURLToPath(
+    new URL(root + `.agents/skills/${name}/SKILL.md`, import.meta.url)))).find(Boolean);
+  const guides = new Map(["shared-repl", "playwright-cli"].map(name => [name, builtin(name)]));
   const skillByName = new Map<string, PiSkill>();
   const skillPaths = new Set<string>();
   for (const scope of scopes.toReversed()) {
@@ -93,14 +94,15 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
       for (const skill of skills.sort((a, b) => a.filePath.localeCompare(b.filePath, "en"))) {
         const canonical = realPath(skill.filePath);
         if (basename(skill.filePath) !== "SKILL.md" || !canonical || !isWithin(root, canonical)
-          || (!team && canonical === builtin) || skillPaths.has(canonical) || skillByName.has(skill.name)) continue;
+          || (!team && canonical === guides.get("shared-repl")) || skillPaths.has(canonical) || skillByName.has(skill.name)) continue;
         skillPaths.add(canonical);
         skillByName.set(skill.name, skill);
       }
     }
   }
-  if (team && builtin && !skillByName.has("shared-repl")) {
-    const skill = loadSkillsFromDir({ dir: dirname(builtin), source: "project" }).skills.find(skill => skill.name === "shared-repl");
+  for (const [name, path] of guides) {
+    if (!path || (!team && name === "shared-repl") || skillByName.has(name)) continue;
+    const skill = loadSkillsFromDir({ dir: dirname(path), source: "project" }).skills.find(skill => skill.name === name);
     if (skill) skillByName.set(skill.name, skill);
   }
   const visibleSkills = [...skillByName.values()].filter(skill => !skill.disableModelInvocation)
