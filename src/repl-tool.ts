@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
 import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
-import { obj, str } from "@earendil-works/pi-schema";
+import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { thinkingPolicy } from "./models.ts";
-import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
+import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
@@ -18,7 +18,10 @@ import { agentInstructions } from "./agent-instructions.ts";
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 
-const parameters = obj({ code: str({ description: "Cellule Python à exécuter dans la session persistante" }) });
+const parameters = obj({
+  code: str({ description: "Cellule Python à exécuter dans la session persistante" }),
+  preview_limit: opt(int({ minimum: 1024, maximum: MAX_CELL_CHARS, description: "Taille de l’aperçu pour cette cellule uniquement, en unités UTF-16." })),
+});
 
 /** Host-only observation; never added to tools, messages or the Python namespace. */
 export type ReplObserver = (event: { type: string; [key: string]: unknown }) => void;
@@ -70,7 +73,7 @@ function cellPreview(result: CellResult, displayChars: number) {
     body = sections.map(([channel, text]) => {
       const label = `[${channel}]\n`;
       const room = Math.max(0, share - label.length);
-      return label + (text.length > room ? text.slice(0, Math.max(0, room - 1)) + '…' : text);
+      return label + (text.length > room ? text.slice(0, Math.max(0, room - 1)).replace(/[\uD800-\uDBFF]$/, '') + '…' : text);
     }).join("\n");
   }
   return { text: header(previewTruncated) + body + footer,
@@ -89,12 +92,15 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
     description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read. Les façades Python sont décrites dans le prompt système.",
     parameters,
     executionMode: "sequential",
-    async execute(toolCallId, { code }, signal) {
+    async execute(toolCallId, { code, preview_limit = runtime.displayChars }, signal) {
+      if (!Number.isSafeInteger(preview_limit) || preview_limit < 1024 || preview_limit > MAX_CELL_CHARS) {
+        throw new Error(`preview_limit : entier de 1024 à ${MAX_CELL_CHARS} requis.`);
+      }
       observe?.({ type: "repl_start", toolCallId, code });
       try {
         const result = await runtime.execute(code, signal);
         runtime.images.bind(result.id, toolCallId);
-        const preview = cellPreview(result, runtime.displayChars);
+        const preview = cellPreview(result, preview_limit);
         const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
         observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
         return output;

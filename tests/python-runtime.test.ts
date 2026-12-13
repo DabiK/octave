@@ -60,7 +60,7 @@ assert n == 42
 print('recovered')`);
     assert.equal(read.status, 'ok', read.error?.evalue);
     assert.match(read.stdout, /recovered/);
-    const invalid = await runtime.execute(`await host_request('repl.read', dict(cell='${output.id}', channel='stdout', offset=0, limit=4097))`);
+    const invalid = await runtime.execute(`await host_request('repl.read', dict(cell='${output.id}', channel='stdout', offset=0, limit=32769))`);
     assert.equal(invalid.status, 'error');
     const full = await runtime.execute("print('x'*60000)");
     const clipped = await runtime.execute(`p = await host_request('repl.read', dict(cell='${full.id}', channel='stdout', offset=32000, limit=1000))\nassert p['captureTruncated'] and p['totalChars'] == 32768 and p['next'] is None`);

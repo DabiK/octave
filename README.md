@@ -390,7 +390,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
 | Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
-| Sorties REPL | Aperçu de 4 096 unités UTF-16 ; capture de 32 768 par cellule ; 64 captures retenues, relisibles par pages avec `repl.read`. Une capture tronquée a déjà perdu des données. |
+| Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |
 | Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
 | Compaction | Une synthèse peut perdre des détails. La jauge estime les ajouts depuis le dernier usage mesuré. Les archives privées occupent de la place sur disque. |
 | Plateformes | Windows reste non vérifié. |

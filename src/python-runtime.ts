@@ -50,7 +50,7 @@ export type CellObserver = (event: { type: string; cellId: string; [key: string]
 export const MAX_CELL_CHARS = 32_768;
 export const DEFAULT_DISPLAY_CHARS = 4_096;
 export const OUTPUT_HISTORY_CELLS = 64;
-export const MAX_OUTPUT_PAGE_CHARS = 4_096;
+export const MAX_OUTPUT_PAGE_CHARS = MAX_CELL_CHARS;
 export const TRUNCATION_NOTICE = `[capture tronquée : limite de ${MAX_CELL_CHARS} unités UTF-16 par cellule]`;
 // Vendor owned-bash cancellation can spend 0.5 s TERM grace + 2 s confirming
 // group death. Leave protocol/scheduling room before declaring the kernel lost.

@@ -10,7 +10,7 @@ class Repl:
         return await host_request("repl.image", dict(path=str(Path(path).absolute()), cell=current_cell_id()))
 
     async def read(self, cell, channel='stdout', offset=0, limit=2000):
-        """One retained page (1..4096 UTF-16 units), not another execution.
+        """Relire une page conservée (1 à 32 768 unités UTF-16) sans réexécution.
 
         Channels: stdout, stderr, result, error.ename, error.evalue, error.traceback.
         IDs are runtime-local. Last 64 completed cells survive later executions,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
@@ -130,5 +131,35 @@ test('contenu outil transmis au modèle borné, sans capture brute dans details'
     });
     await agent.prompt('preview payload');
     assert.equal(calls, 2);
+  } finally { await runtime.close(); }
+});
+
+test("le modèle choisit la taille d’un aperçu et relit une grande page sans modifier le défaut", async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    let calls = 0;
+    const modules = fileURLToPath(new URL("../python", import.meta.url));
+    const code = "print('a'*9000 + 'FIN_VISIBLE')";
+    const agent = createPythonAgent(runtime, model, () => {
+      if (++calls === 1) return reply([
+        { type: "toolCall", id: "initial", name: "python_repl", arguments: { code } },
+        { type: "toolCall", id: "large", name: "python_repl", arguments: {
+          code: `import sys
+sys.path.insert(0, ${JSON.stringify(modules)})
+from harness_repl import repl
+print((await repl.read('cell-1', limit=32768))['text'])`, preview_limit: 16000 } },
+        { type: "toolCall", id: "normal", name: "python_repl", arguments: { code } },
+      ], "toolUse");
+      return reply([{ type: "text", text: "fini" }], "stop");
+    });
+    await agent.prompt("Lire la fin");
+    const results = agent.state.messages.filter(m => m.role === "toolResult");
+    assert.deepEqual(results.map(r => JSON.stringify(r.content).includes("FIN_VISIBLE")), [false, true, false]);
+    assert.ok(results.every(r => !r.isError));
+    assert.equal(runtime.displayChars, DEFAULT_DISPLAY_CHARS);
+    for (const preview_limit of [0, 1023, 32769, 4096.5]) {
+      await assert.rejects(pythonReplTool(runtime).execute("bad", { code: "executed = True", preview_limit }), /preview_limit/);
+    }
+    assert.equal((await runtime.execute("'executed' in globals()")).result, "False");
   } finally { await runtime.close(); }
 });
