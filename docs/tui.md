@@ -22,6 +22,35 @@ la valeur sauvegardée. `/model` et `/effort` mettent à jour le point de repris
 disponible, même après le dernier tour. `/new` ouvre une autre conversation et
 l’ancienne sauvegarde reste disponible.
 
+## Lire le bilan des tokens
+
+Au retour de l’invite, le fil du principal affiche le **tour** puis le cumul de la
+**session**, y compris après une interruption. Exemple pour trois appels du modèle
+pendant un tour, après un premier tour de 3 861 tokens.
+
+```text
+Tour · 13 046 tokens · ≈ 0,032342 USD · 22,6 s
+Entrée 12 500 (hors cache 724 · cache lu 11 776 · écrit 0) · sortie 546
+Session · 16 907 tokens · ≈ 0,064606 USD
+Entrée 16 318 (hors cache 4 542 · cache lu 11 776 · écrit 0) · sortie 589
+```
+
+L’entrée additionne les tokens hors cache (`input` dans le journal), lus en cache
+et écrits en cache. La sortie inclut déjà les tokens de raisonnement. Chaque appel
+compte son propre contexte, même si plusieurs appels réutilisent le même début de
+conversation. La jauge de contexte mesure séparément l’occupation du principal.
+
+Le total inclut le principal, tous ses sous-agents et les appels de synthèse,
+même si la synthèse est refusée. La part des sous-agents apparaît après « dont ».
+En mode attaché, le bilan utilise le journal du moteur, y compris les appels
+antérieurs à la connexion. `/new` et `--resume` ouvrent un nouveau journal et
+remettent le cumul à zéro.
+
+« Partiel » indique des compteurs manquants ou incohérents. Le symbole ≈ indique
+que Pi a estimé tout ou partie du coût à partir des tarifs des modèles. Ce montant
+peut différer de la facture ou du décompte d’un abonnement. En l’absence de tarif
+exploitable, le bilan indique « coût inconnu » ou donne le coût partiel disponible.
+
 ## Rejoindre un moteur détaché
 
 Lancez `npm run serve` dans un terminal, puis `node src/cli.ts --attach` dans un

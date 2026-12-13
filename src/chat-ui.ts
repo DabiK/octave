@@ -12,6 +12,7 @@ import type { PythonRuntime } from "./python-runtime.ts";
 import type { PythonVariables, PythonValue, PythonValueRequest } from "./chat-python.ts";
 import { inspectPython } from "./chat-python.ts";
 import { ChatCells, terminalText } from "./chat-cells.ts";
+import { ChatUsage } from "./chat-usage.ts";
 import { ChatLayout } from "./chat-layout.ts";
 import type { WorkspaceAgent } from "./chat-layout.ts";
 import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
@@ -42,6 +43,8 @@ export interface ChatAgent {
   subscribe(listener: (event: ChatAgentEvent) => void): () => void;
 }
 export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: (exitCode: number) => void; terminalAdapter?: Terminal;
+  /** En mode attaché, le journal fournit aussi les réponses antérieures à la connexion. */
+  journalUsage?: ChatUsage;
   commands?: readonly { name: string; description: string }[];
   onCommand?: (command: string) => boolean;
   interruptPendingTurn?: () => boolean;
@@ -62,7 +65,6 @@ export class ChatUI {
   private generation = 1;
   private toolStatus = true;
   private journal?: string;
-  private missingSummaryUsage = false;
   private queue: ChatInput[] = [];
   private pendingInput?: (value: ChatInput | undefined) => void;
   private inputEnded = false;
@@ -76,7 +78,7 @@ export class ChatUI {
   private lastIdleInterrupt = -Infinity;
   private inspecting = false;
   private timer?: ReturnType<typeof setInterval>;
-  private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  private readonly usage: ChatUsage;
   private mainFinalText?: string;
   private cancelLogin?: () => void;
   private loginEditor?: Editor;
@@ -87,6 +89,7 @@ export class ChatUI {
 
   constructor(options: ChatUIOptions) {
     this.options = options;
+    this.usage = options.journalUsage ?? new ChatUsage();
     if (options.terminal) {
       const terminal = options.terminalAdapter ?? new ProcessTerminal();
       this.terminal = terminal;
@@ -475,6 +478,7 @@ export class ChatUI {
   }
   resetSession(): void {
     for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
+    this.usage.reset();
     this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt"; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
   }
@@ -482,9 +486,9 @@ export class ChatUI {
   beginTurn(prompt: string | undefined, interrupt?: () => void): void {
     this.interruptTurn = interrupt; this.lastIdleInterrupt = -Infinity;
     const now = Date.now();
-    this.turn = { startedAt: now, lastSignal: now }; this.cells.beginTurn(); this.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    this.turn = { startedAt: now, lastSignal: now }; this.cells.beginTurn();
+    if (!this.options.journalUsage) this.usage.begin();
     this.mainFinalText = undefined; if (prompt !== undefined) this.showUserMessage(prompt);
-    this.missingSummaryUsage = false;
     if (!this.tui || this.options.onCommand) this.note("Principal · requête en cours");
     this.status(this.view("main"), prompt === undefined ? "Tour en cours" : "Préparation de la requête", true); this.lockEditors(); this.render();
   }
@@ -492,8 +496,6 @@ export class ChatUI {
     if (this.turn && result && artifactText(result) === this.mainFinalText) this.note([`Principal · ${result.status}`,
       ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []), ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
     else if (!this.turn || result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
-    const u = this.usage;
-    if (this.turn) this.note(`Usage du message · entrée ${u.input} · sortie ${u.output} · cache lu ${u.cacheRead} / écrit ${u.cacheWrite}${this.missingSummaryUsage ? " · partiel, usage de synthèse inconnu" : ""} · ${((Date.now() - this.turn.startedAt) / 1000).toFixed(1)} s`);
     this.readyStatus = "Prêt";
     this.endTurn();
   }
@@ -502,6 +504,8 @@ export class ChatUI {
     this.endTurn();
   }
   private endTurn(): void {
+    const summary = this.usage.finish(this.turn && Date.now() - this.turn.startedAt);
+    if (summary) this.note(summary);
     this.interruptTurn = undefined;
     this.turn = undefined; this.status(this.view("main"), this.readyStatus, false); this.lockEditors(); this.render();
   }
@@ -526,8 +530,7 @@ export class ChatUI {
         this.status(view, "Réponse en cours", true);
       }
       if (event.type === "message_end") {
-        const u = event.message.usage;
-        this.usage.input += u.input; this.usage.output += u.output; this.usage.cacheRead += u.cacheRead; this.usage.cacheWrite += u.cacheWrite;
+        if (!this.options.journalUsage) this.usage.add(event.message.usage, id, event.message.stopReason);
         if (text) { view.lastText = text; if (id === "main") this.mainFinalText = text; }
       }
     }
@@ -552,14 +555,7 @@ export class ChatUI {
     const id = String(event.agentId ?? "main"), view = this.view(id);
     if (id === "main" && event.type === "context_gauge" && typeof event.percent === "number") view.contextPercent = event.percent;
     if (id === "main" && (event.type === "compaction_finished" || event.type === "compaction_refused")) {
-      if (this.turn && typeof event.durationMs === "number") {
-        const usage = event.usage as Partial<typeof this.usage> | undefined;
-        for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
-          const value = usage?.[key];
-          if (typeof value === "number" && Number.isFinite(value)) this.usage[key] += value;
-          else this.missingSummaryUsage = true;
-        }
-      }
+      if (typeof event.durationMs === "number") this.usage.add(event.usage, id, event.reason);
       if (event.type === "compaction_refused") {
         const why = event.reason === "summary_timeout" ? "délai dépassé" : event.reason === "no_compactable_groups" ? "historique trop court" : "synthèse non publiée";
         this.note(`Compaction · ${why} · contexte précédent conservé`);

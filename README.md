@@ -122,6 +122,8 @@ Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez 
 
 **Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. Les entrées redirigées restent séquentielles.
 
+À la fin de chaque tour, le [bilan des tokens](docs/tui.md#lire-le-bilan-des-tokens) indique le total du tour et le cumul de session, sous-agents et synthèses compris. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
+
 Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
 
 L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal. Après 10 secondes sans événement, il indique le temps écoulé depuis le dernier signal. Le fil identifie les cellules par leur premier commentaire ou, à défaut, la première ligne d’instruction. Voir le [guide du terminal](docs/tui.md).

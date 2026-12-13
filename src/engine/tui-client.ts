@@ -2,6 +2,7 @@ import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
 import { renderChatAnswer } from "../chat.ts";
 import { CHAT_COMMANDS, CHAT_KEYS } from "../chat-commands.ts";
+import { ChatUsage } from "../chat-usage.ts";
 import { ChatUI } from "../chat-ui.ts";
 import type { ChatAgent, ChatAgentEvent } from "../chat-ui.ts";
 import type { SessionEvent } from "../session-log.ts";
@@ -52,7 +53,10 @@ export async function runEngineTui(info: EngineInfo, options: {
   let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0;
   let connection: ReturnType<typeof openEngineConnection> | undefined;
 
-  const ui = new ChatUI({ output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
+  // Le journal couvre aussi le rattrapage après coupure. Les messages Pi en
+  // direct servent uniquement à afficher le texte, jamais à recompter un appel.
+  const journalUsage = new ChatUsage();
+  const ui = new ChatUI({ journalUsage, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
     commands, onInterrupt: finish, interruptPendingTurn() {
       if (activity !== "turn") return false;
       interrupt();
@@ -116,6 +120,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     }
     if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
     if (type === "session_resumed") { ui.showResume(data); return; }
+    if (type === "assistant_message") journalUsage.add(data.usage, id ?? "main", data.stopReason);
     if (id !== "main") return;
     if (type === "context_gauge" || type === "compaction_finished" || type === "compaction_refused") {
       ui.trace({ ...data, type, agentId: id, reason: journalText(data.reason) ?? data.reason });
@@ -124,6 +129,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     if (type === "turn_started") {
       if (turn?.begun && (live || turn.id === null)) turn.id ??= turnId;
       else if (turn?.id !== turnId) { finishFromJournal(); turn = { id: turnId }; }
+      journalUsage.begin();
       if (live) activity = "turn";
     } else if (type === "user_message") {
       const prompt = journalText(data.excerpt);
@@ -136,7 +142,10 @@ export async function runEngineTui(info: EngineInfo, options: {
       if (turn?.id !== turnId && !turn?.begun) { finishFromJournal(); turn = { id: turnId }; }
       turn ??= { id: turnId };
       turn.failure = journalText(data.reason);
-    } else if (type === "turn_settled" && live && data.reusable === false) activity = "closed";
+    } else if (type === "turn_settled") {
+      if (typeof data.durationMs === "number") journalUsage.durationMs = data.durationMs;
+      if (live && data.reusable === false) activity = "closed";
+    }
   }
   function receive(message: EngineMessage): void {
     switch (message.type) {

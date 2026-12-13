@@ -73,7 +73,7 @@ test("chat CLI offline : SIGINT/SIGTERM ferment Python au repos et pendant un ap
         assert.equal(exitSignal, null);
         assert.equal(code, signal === "SIGINT" ? 130 : 143, stderr);
         assert.match(stdout, /Conversation annulée/);
-        assert.doesNotMatch(stdout, /Usage du message/);
+        assert.doesNotMatch(stdout, /Tour · |Session · /);
         for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
       } finally { clearTimeout(watchdog); child.kill("SIGKILL"); }
     }

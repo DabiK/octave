@@ -7,7 +7,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Agent, StreamFn } from "@earendil-works/pi-agent-core";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
-import { ChatUI } from "../src/chat-ui.ts";
+import { ChatUI, type ChatAgentEvent } from "../src/chat-ui.ts";
 import { runChat } from "../src/chat.ts";
 import { AgentSession } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
@@ -55,7 +55,9 @@ test("projection offline : messages principal/worker, délégation/résultat/usa
   assert.match(output, /Worker lecture · Python : cellule en cours/);
   assert.match(output, /Worker lecture · résultat reçu · partial/);
   assert.match(output, /lacune visible/);
-  assert.match(output, /Usage du message · entrée 30 · sortie 15 · cache lu 6 \/ écrit 3/);
+  assert.match(output, /Tour · 54 tokens · dont 18 pour les sous-agents/);
+  assert.match(output, /Session · 54 tokens · dont 18 pour les sous-agents/);
+  assert.match(output, /Entrée 39 \(hors cache 30 · cache lu 6 · écrit 3\) · sortie 15/);
   assert.doesNotMatch(output, /PRIVATE-|RAW-REPL|toolCallId|requested=|"artifact"/);
   assert.equal((output.match(/Résultat utile/g) ?? []).length, 2, "one body per role, no duplicate handoff body after toolUse text");
   const before = output;
@@ -544,7 +546,8 @@ test("l’usage du tour inclut la synthèse une fois et signale les expirations"
   ui.finishTurn("fin");
   ui.close();
   assert.match(text, /délai dépassé · contexte précédent conservé/);
-  assert.match(text, /entrée 7 · sortie 13 · cache lu 2 \/ écrit 1 · partiel/);
+  assert.match(text, /Tour · 23 tokens · partiel/);
+  assert.match(text, /Entrée 10 \(hors cache 7 · cache lu 2 · écrit 1\) · sortie 13/);
 });
 
 test("une longue réponse reprise laisse le bilan Python visible près de la saisie", async t => {
@@ -578,4 +581,80 @@ test("La TUI locale corrige le travail sans interrompre la cellule", async t => 
   assert.equal(await session.runTurn("calculer"), "douze");
   ui.finishTurn("douze");
   assert.equal((await session.runtime.execute("print(valeur)")).stdout.trim(), "12");
+});
+
+function usageAgent(ui: ChatUI, id: string) {
+  let emit!: (event: ChatAgentEvent) => void;
+  ui.attach({ state: { model: { provider: "test", id } }, subscribe(listener: typeof emit) { emit = listener; return () => {}; } }, id);
+  return emit;
+}
+
+test("le bilan distingue les entrées totales du cache et cumule les tours de la session", () => {
+  let text = "";
+  const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });
+  const main = usageAgent(ui, "main"), worker = usageAgent(ui, "worker"), child = usageAgent(ui, "worker/enfant");
+  const message = { role: "assistant" as const, content: [], stopReason: "stop" as const,
+    usage: { input: 166, cacheRead: 3712, cacheWrite: 0, output: 77, reasoning: 35, totalTokens: 3955,
+      cost: { input: 0.001, output: 0.002, cacheRead: 0.003, cacheWrite: 0, total: 0.006 } } };
+  ui.beginTurn("premier");
+  main({ type: "message_update", message });
+  main({ type: "message_end", message });
+  ui.finishTurn("réponse");
+  assert.match(text, /Tour · 3\s955 tokens · ≈ 0,006 USD/);
+  assert.match(text, /Entrée 3\s878 \(hors cache 166 · cache lu 3\s712 · écrit 0\) · sortie 77/);
+  text = "";
+  ui.beginTurn("deuxième");
+  worker({ type: "message_end", message });
+  child({ type: "message_end", message });
+  ui.trace({ type: "compaction_refused", reason: "superseded", durationMs: 15, usage: message.usage });
+  ui.failTurn("Tour interrompu.");
+  assert.match(text, /Tour · 11\s865 tokens · dont 7\s910 pour les sous-agents · ≈ 0,018 USD/);
+  assert.match(text, /Session · 15\s820 tokens · dont 7\s910 pour les sous-agents · ≈ 0,024 USD/);
+  ui.resetSession();
+  text = "";
+  ui.beginTurn("neuf");
+  usageAgent(ui, "main")({ type: "message_end", message });
+  ui.finishTurn("réponse");
+  assert.match(text, /Session · 3\s955 tokens · ≈ 0,006 USD/);
+  ui.close();
+});
+
+test("un usage absent ou incohérent reste visible dans le cumul", () => {
+  let text = "";
+  const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });
+  const emit = usageAgent(ui, "main");
+  const message = { role: "assistant" as const, content: [], stopReason: "aborted" as const,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  ui.beginTurn("interrompu");
+  emit({ type: "message_end", message });
+  ui.failTurn("Interrompu");
+  assert.match(text, /Tour · usage inconnu/);
+  text = "";
+  ui.beginTurn("incohérent");
+  emit({ type: "message_end", message: { ...message, usage: { ...message.usage, input: 5, output: 2, totalTokens: 9 } } });
+  ui.finishTurn("ok");
+  assert.match(text, /Tour · 7 tokens · partiel · coût inconnu/);
+  text = "";
+  ui.beginTurn("suite");
+  ui.trace({ type: "compaction_finished", durationMs: 1, usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: { total: 0.07, totalFromProvider: true } } });
+  ui.finishTurn("ok");
+  assert.match(text, /Tour · 6 tokens · 0,07 USD/);
+  assert.match(text, /Session · 13 tokens · partiel · coût partiel/);
+  assert.doesNotMatch(text, /NaN|Infinity/);
+  ui.close();
+});
+
+test("une réponse interrompue conserve ses compteurs provisoires et rend le bilan partiel", () => {
+  let text = "";
+  const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });
+  const emit = usageAgent(ui, "worker");
+  ui.beginTurn("travail");
+  emit({ type: "message_end", message: { role: "assistant", content: [], stopReason: "aborted",
+    usage: { input: 7, output: 1, cacheRead: 2, cacheWrite: 0, totalTokens: 10,
+      cost: { input: 0.01, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } } } });
+  ui.finishTurn("fin");
+  assert.match(text, /Tour · 10 tokens · partiel · dont 10 pour les sous-agents · coût partiel ≈ 0,01 USD/);
+  assert.match(text, /Session · 10 tokens · partiel/);
+  ui.close();
 });
