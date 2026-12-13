@@ -115,7 +115,7 @@ buffer principal. Dans le chat local, `/session` affiche l’identifiant et le d
 - PgUp/PgDn font défiler le panneau ouvert depuis la saisie, sinon le fil. Dans les onglets et l’arbre ces touches visent le fil. Un menu de complétion ouvert garde sa navigation native.
 - En remontant dans le fil, la position reste stable pendant les nouvelles réponses. La barre au-dessus de la saisie indique le nombre de lignes restant à parcourir.
 - Cliquer sur un agent ou son onglet change de contexte. Cliquer sur une cellule la déplie/replie ; Ctrl+T le permet aussi.
-- `/cells` ou Ctrl+O ouvre la dernière cellule de l’agent, y compris pendant une réponse. `/cells N` ouvre la cellule indiquée. En cas d’échec, le panneau s’ouvre sur le canal Erreur.
+- `/cells` ou Ctrl+O ouvre la dernière cellule de l’agent, y compris pendant une réponse. `/cells N` ouvre la cellule indiquée. Le panneau s’ouvre sur l’erreur en cas d’échec, sinon sur la valeur renvoyée, puis à défaut sur stdout, stderr ou le code.
 - `/vars` actualise les variables de l’agent sélectionné au repos. `/vars nom` ouvre un détail exact ou filtre les noms.
 - `/chat` ou Échap ferme l’inspecteur sans effacer le brouillon. Tab passe de la saisie à l’inspecteur ; Tab y revient.
 - Dans les cellules, ↑↓ choisit la cellule, ←→ son canal, PgUp/PgDn et la molette défilent.
@@ -174,10 +174,26 @@ réutiliser les noms déjà attribués dans la session.
 
 Chaque cellule a un numéro global au lancement et une identité
 `génération / agentId / cellId`. Deux `cell-2` de runtimes différents ne sont pas
-confondus. Le fil affiche une ligne par cellule, mise à jour à la fin avec son état et sa durée.
+confondus. Le fil affiche un en-tête par cellule avec son état et sa durée.
 Le code peut être déplié pendant l’exécution. Le libellé reprend le premier commentaire sur sa propre
 ligne, ou la première ligne d’instruction, avec une ellipse après un mot entier
 si la place manque. Les cellules de préparation et les inspections locales restent consultables dans `/cells` sans encombrer le fil.
+
+À la fin de l’exécution, le fil affiche jusqu’à trois lignes sous la cellule.
+**Sortie** correspond à `print()`, **stderr** aux diagnostics et **Résultat** à la
+valeur de la dernière expression. Une exception affiche son type et son message.
+Une cellule silencieuse conserve son seul en-tête.
+
+```text
+▸ Python #2 · ok · 1 ms · Vérifier les montants
+  │ Sortie   5 ventes enregistrées
+  │ Résultat 131
+```
+
+Cliquez sur **voir le détail** pour ouvrir le canal abrégé ou la trace d’erreur.
+La mention **capture tronquée** indique que la copie elle-même est incomplète.
+Le code et les sorties que la TUI locale affiche ou copie passent par le filtre
+des secrets connus du journal. Il ne détecte pas toutes les données sensibles.
 
 La copie hôte retient 128 cellules. Le code est conservé jusqu’à 262144 unités UTF-16 ;
 les captures de chaque canal jusqu’à 32768, correspondant à la limite runtime partagée

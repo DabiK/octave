@@ -218,8 +218,8 @@ test("le libellé d'une cellule est tiré de son code", async t => {
   ui.start(selector);
   ui.trace({ type: "cell_start", cellId: "cell-1", code: "\n  # Examiner les index et identifier les doublons éventuels\n# Ignorer ce libellé\npass" });
   ui.trace({ type: "cell_start", cellId: "cell-2", code: "\n\nresultat = calculer(42)\nprint(resultat)" });
-  await until(ui, rows => rows.some(row => row.includes("Python #2 · running · resultat = calculer(42)")));
-  assert.match(screen(ui).join("\n"), /Python #1 · running · Examiner les index et identifier les doublons…/);
+  await until(ui, rows => rows.some(row => row.includes("Python #2 · en cours · resultat = calculer(42)")));
+  assert.match(screen(ui).join("\n"), /Python #1 · en cours · Examiner les index et identifier les doublons…/);
   assert.doesNotMatch(screen(ui).join("\n"), /Ignorer ce libellé|print\(resultat\)/);
 });
 

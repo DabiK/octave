@@ -29,6 +29,7 @@ const selectionTheme = { selectedPrefix: bold, selectedText: bold, description: 
 const theme: MarkdownTheme = { heading: bold, link: bold, linkUrl: muted, code: s => s, codeBlock: s => s, codeBlockBorder: muted,
   quote: muted, quoteBorder: muted, hr: muted, listBullet: muted, bold, italic: style(3), strikethrough: style(9), underline: style(4) };
 interface AgentView extends WorkspaceAgent {
+  toolCell?: number;
   unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
 type ModelChoice = { provider: string; id: string; name: string };
@@ -45,6 +46,7 @@ export interface ChatAgent {
 export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrupt: (exitCode: number) => void; terminalAdapter?: Terminal;
   /** En mode attaché, le journal fournit aussi les réponses antérieures à la connexion. */
   journalUsage?: ChatUsage;
+  maskCellText?: (text: string) => string;
   commands?: readonly { name: string; description: string }[];
   onCommand?: (command: string) => boolean;
   interruptPendingTurn?: () => boolean;
@@ -57,7 +59,7 @@ export type ChatInput = string | { type: "inspect_variable"; target: VariableTar
 
 /** Host projection only. Neither provider payloads nor private thinking enter the workspace. */
 export class ChatUI {
-  readonly cells = new ChatCells();
+  readonly cells: ChatCells;
   private readonly options: ChatUIOptions;
   private readonly tui?: TuiAltScreen;
   private readonly workspace?: ChatLayout;
@@ -89,6 +91,7 @@ export class ChatUI {
 
   constructor(options: ChatUIOptions) {
     this.options = options;
+    this.cells = new ChatCells(options.maskCellText);
     this.usage = options.journalUsage ?? new ChatUsage();
     if (options.terminal) {
       const terminal = options.terminalAdapter ?? new ProcessTerminal();
@@ -534,12 +537,13 @@ export class ChatUI {
         if (text) { view.lastText = text; if (id === "main") this.mainFinalText = text; }
       }
     }
-    // Une ligne par cellule dans le fil interactif. Les sorties en mode ligne restent séquentielles.
+    // Les traces de cellule alimentent le fil interactif. Conserver les avis en mode ligne.
     if (event.type === "tool_execution_start") {
+      view.toolCell = undefined;
       this.status(view, "Exécution Python", true);
       if (!this.tui && this.toolStatus) this.noteFor(view, `${label} · Python : cellule en cours`);
     }
-    if (event.type === "tool_execution_end" && this.toolStatus && (!this.tui || event.isError)) {
+    if (event.type === "tool_execution_end" && this.toolStatus && (!this.tui || (event.isError && this.cells.get(view.toolCell ?? -1)?.status !== "error"))) {
       this.noteFor(view, `${label} · Python : ${event.isError ? "erreur de cellule (transmise à l’agent)" : "cellule terminée"}`);
     }
     this.render();
@@ -575,7 +579,10 @@ export class ChatUI {
     if (event.type === "model_input") this.status(view, "Réflexion en cours", true);
     if (event.type === "cell_start") {
       const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);
-      if (c && this.tui && c.phase !== "bootstrap" && !c.phase.startsWith("inspection")) view.entries.push({ cell: c.number });
+      if (c && this.tui && c.phase !== "bootstrap" && !c.phase.startsWith("inspection")) {
+        view.toolCell = c.number;
+        view.entries.push({ cell: c.number });
+      }
       this.status(view, "Exécution Python", true);
     }
     if (event.type === "runtime_event") {
