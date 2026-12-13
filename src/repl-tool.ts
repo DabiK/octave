@@ -11,6 +11,7 @@ import { DEFAULT_DISPLAY_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
+import { currentDirectory, withEnvironment } from "./agent-environment.ts";
 import { agentInstructions } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
@@ -203,7 +204,10 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
         && options.deferFinish?.()) return { action: "continue" };
       return decision;
     } } : {}),
-    streamFn: (...args) => callStream("agent", ...args),
+    streamFn: async (currentModel, context, streamOptions) => {
+      const cwd = await currentDirectory(runtime, calls === 0 && !options.resume && !options.fork, streamOptions?.signal);
+      return callStream("agent", currentModel, withEnvironment(context, currentModel, cwd), streamOptions);
+    },
   });
   agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });
   if (options.resume) agent.sessionId = options.resume.sessionId;

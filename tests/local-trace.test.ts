@@ -86,6 +86,11 @@ test("offline native transport: persistent cells, raw/captured/tool/payload boun
     assert.deepEqual(noTimes(bodies.slice(0, 3)), noTimes(bodies.slice(3)));
     assert.equal(on.answer, "A");
     assert.equal(bodies.length, 6);
+    for (const body of bodies) {
+      const system = body.messages[0];
+      assert.equal((system.content.match(/<environment_context>/g) ?? []).length, 1);
+      assert.ok(system.content.includes(JSON.stringify(selector)));
+    }
     assert.ok(bodies.every(body => body.max_tokens === createModelAccess({ OPENCODE_GO_API_KEY: "test" }).resolve(selector).maxTokens));
     assert.ok(bodies.every(body => body.reasoning_effort === "max" && body.thinking.type === "enabled"));
     assert.deepEqual(await stat(path).then(s => s.mode & 0o777), 0o600);

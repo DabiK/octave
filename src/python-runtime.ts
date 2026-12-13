@@ -37,6 +37,7 @@ export interface CellResult {
 interface PendingCell {
   value: CellResult;
   internal: boolean;
+  onDisplay?: (data: Record<string, unknown>) => void;
   remaining: number;
   resolve: (value: CellResult) => void;
   reject: (error: Error) => void;
@@ -178,7 +179,8 @@ export class PythonRuntime {
     } else if ("id" in event && event.id === this.pending?.value.id) {
       const pending = this.pending;
       if (!pending) return;
-      if (event.event === "stdout" || event.event === "stderr") pending.value[event.event] += this.capture(pending, event.text, event.event);
+      if (event.event === "display") pending.onDisplay?.(event.data);
+      else if (event.event === "stdout" || event.event === "stderr") pending.value[event.event] += this.capture(pending, event.text, event.event);
       else if (event.event === "result") pending.value.result = this.capture(pending, event.text, "result");
       else if (event.event === "error") {
         pending.value.errorType = event.ename.slice(0, 120);
@@ -287,7 +289,9 @@ export class PythonRuntime {
     }, INTERRUPT_GRACE_MS);
   }
 
-  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true } = {}): Promise<CellResult> {
+  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay }: {
+    internal?: boolean; numbered?: boolean; onDisplay?: PendingCell["onDisplay"];
+  } = {}): Promise<CellResult> {
     if (this.closing) throw new Error("Python est en cours de fermeture.");
     if (this.failure) throw this.failure;
     if (this.pending) throw new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement.");
@@ -303,7 +307,7 @@ export class PythonRuntime {
       const result = new Promise<CellResult>((resolve, reject) => {
         this.pending = {
           value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
-          internal, remaining: MAX_CELL_CHARS, resolve, reject,
+          internal, onDisplay, remaining: MAX_CELL_CHARS, resolve, reject,
           ...(this.onCell && !internal ? { lengths: Object.fromEntries(["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"]
             .map(channel => [channel, { received: 0, retained: 0 }])) } : {}),
         };

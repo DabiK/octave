@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { loadAgentResources } from "../src/agent-resources.ts";
@@ -679,4 +679,43 @@ await task.finish(dict(status="done", artifact="${objective.includes("DEV") ? "d
   await session.run("ROOT");
   assert.equal(session.result?.artifact, "reviewed");
   assert.deepEqual(edges, ["main", "child:1", "child:1"]);
+});
+
+test("chaque agent reçoit le modèle, la date et le dossier de travail effectifs", async t => {
+  const temp = await mkdtemp(join(tmpdir(), "octave-contexte-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const outside = await realpath(temp);
+  const root = join(outside, "projet");
+  const cwd = join(root, "src");
+  await mkdir(cwd, { recursive: true });
+  await writeFile(join(root, ".git"), "gitdir: ../git/worktrees/projet\n");
+  const prompts: string[] = [];
+  const session = await AgentSession.start({ ...catalog, stream(model, context) {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    if (prompts.length === 1) return cell(model, `import io, os, sys
+capture = sys.stdout = io.StringIO()
+os.chdir("..")
+await task.run("inspection", cwd="../..", model="${secondModel}")`);
+    return textReply(model, "ok");
+  } }, parentModel, undefined, { cwd, resourceDiscovery: "none" });
+  t.after(() => session.close());
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 2, 23, 59, 59) });
+  await session.runTurn("délègue");
+  session.configure({ model: secondModel });
+  t.mock.timers.tick(2000);
+  await session.runTurn("reprends");
+  const check = await session.runtime.execute("assert capture.getvalue() == '', capture.getvalue()");
+  assert.equal(check.status, "ok", check.error?.evalue);
+  const contexts = prompts.map(prompt => {
+    const blocks = [...prompt.matchAll(/<environment_context>\n(.+)\n<\/environment_context>/g)];
+    assert.equal(blocks.length, 1);
+    return JSON.parse(blocks[0]![1]!);
+  });
+  assert.deepEqual(contexts, [
+    { model: parentModel, current_date: "2026-01-02", cwd, workspace_root: root, git: true },
+    { model: secondModel, current_date: "2026-01-02", cwd: outside, workspace_root: outside, git: false },
+    { model: parentModel, current_date: "2026-01-02", cwd: root, workspace_root: root, git: true },
+    { model: secondModel, current_date: "2026-01-03", cwd: root, workspace_root: root, git: true },
+  ]);
+  assert.doesNotMatch(session.agent.state.systemPrompt, /<environment_context>/);
 });
