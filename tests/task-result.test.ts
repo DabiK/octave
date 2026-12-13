@@ -97,7 +97,7 @@ assert await task.collect(h) == r
 assert await task.collect([h]) == await task.collect() == [r]
 assert await task.wait('worker') == r
 assert await task.wait([h]) == await task.wait((h,)) == await task.wait() == [r]
-await rlm.delete_subagent(h)
+await task.delete(h)
 assert await task.collect() == await task.wait() == []
 await task.finish(r)`]);
     }
@@ -126,7 +126,7 @@ test('attente au premier plan annulable, aucun appel supplémentaire ni processu
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
     const parent = JSON.stringify(context.messages.find(m => m.role === 'user')).includes('parent-cancel');
     calls.push(parent ? 'main' : 'child');
-    return response(model, [parent ? "h = await rlm.spawn('child-wait', name='waiting')\nawait task.wait(h)" : "import asyncio\nawait asyncio.sleep(100)"]);
+    return response(model, [parent ? "h = await task.spawn('child-wait', name='waiting')\nawait task.wait(h)" : "import asyncio\nawait asyncio.sleep(100)"]);
   } }, selector, undefined, { onAgent: (a, id) => agents.push({ a, id }), onTrace: e => {
     if (e.type === 'runtime_event' && (e.event as any).event === 'host_request' && (e.event as any).data.type === 'task.wait') setTimeout(() => controller.abort(), 150);
   } });
@@ -227,7 +227,7 @@ assert running.status == 'running'
 await assert_not_forwardable(running)
 waiter = asyncio.create_task(task.wait(h))
 await asyncio.sleep(0)
-await rlm.delete_subagent(h)
+await task.delete(h)
 cancelled = await waiter
 assert cancelled.status == 'cancelled'
 await assert_not_forwardable(cancelled)
@@ -317,4 +317,36 @@ test('task.run annulé attend le nettoyage sans remise ni second appel parent', 
   assert.equal(session.result, undefined);
   assert.equal(calls, 1);
   assert.notEqual(session.runtime.process.exitCode ?? session.runtime.process.signalCode, null);
+});
+
+test('La délégation par task conserve le statut de mission dans la liste et la remise', async () => {
+  const session = await AgentSession.start({ ...catalog, stream: model => response(model, [
+    "assert 'rlm' not in globals()\n" + finish('blocked')
+  ]) }, selector);
+  try {
+    assert.doesNotMatch(session.agent.state.systemPrompt, /\brlm\./);
+    const result = await session.runtime.execute(`assert 'rlm' not in globals()
+models = await task.models('deepseek', limit=3)
+assert 0 < len(models) <= 3 and all('deepseek' in m.selector for m in models)
+h = await task.spawn('analyse', name='analyse')
+r = await task.wait(h, timeout=10)
+assert r.status == 'blocked' and r.artifact == {'value':[42]}
+item, = await task.list()
+assert item.name == h.name and item.model == h.model and item.status == r.status
+assert (await task.collect(item)).status == r.status
+assert (await task.delete(h)).status == r.status
+assert await task.list() == []
+for timeout in [True, -1, float('nan'), float('inf'), '2', 31]:
+    try:
+        await task.wait(timeout=timeout)
+    except ValueError:
+        continue
+    raise AssertionError(timeout)
+from rlm import rlm
+old = await rlm.spawn('ancienne cellule', name='ancien')
+assert (await task.wait(old)).status == 'blocked'
+assert (await rlm.collect(old))[0].status == 'done'
+assert (await rlm.delete_subagent(old)).status == 'completed'`);
+    assert.equal(result.status, 'ok', result.error?.traceback.join(''));
+  } finally { await session.close(); }
 });

@@ -44,3 +44,7 @@ Fonctionnalité: Corriger et observer les travaux en cours
   Scénario: L’arrêt attend les descendants qui ignorent le premier signal
     Quand la commande rend la main avec un descendant encore actif
     Alors son arrêt attend aussi la fin du groupe
+
+  Scénario: La délégation par task conserve le statut de mission dans la liste et la remise
+    Quand un worker termine sur un blocage
+    Alors le parent voit le blocage dans la liste, la collecte et la remise avant suppression

@@ -88,7 +88,7 @@ test("journal Pi/Python réel : lecture concurrente depuis un autre processus, w
     if (context.messages.filter(m => m.role === "user").length === 2) {
       return reply(model, [{ type: "thinking", thinking: "private-thought", thinkingSignature: "private-signature" }, { type: "text", text: "réponse publique suivante" }]);
     }
-    if (++turn === 1) return cell(model, "a = await rlm.spawn('objectif alpha exact', name='alpha')\nb = await rlm.spawn('objectif beta exact', name='beta')\nrows = await rlm.collect([a,b], timeout_ms=10000)\nprint('collecte visible')", "main-children");
+    if (++turn === 1) return cell(model, "a = await task.spawn('objectif alpha exact', name='alpha')\nb = await task.spawn('objectif beta exact', name='beta')\nrows = await task.wait([a,b], timeout=10)\nprint('collecte visible')", "main-children");
     return reply(model, [{ type: "text", text: "première réponse publique" }]);
   };
   const session = await AgentSession.start({ ...catalog, stream }, modelName, undefined, { onTrace: log.onTrace,

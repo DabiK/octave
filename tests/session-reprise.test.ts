@@ -219,13 +219,13 @@ test("arrêter un tour pendant qu'un worker travaille annule le worker et garde 
   const observeWorker = onStdout("child:1", "travail en cours", workerReady.resolve);
   let workerPid: number | undefined, workerStatus: unknown, mainId: string | undefined;
   const session = await start(t, (model, _context, options) => options?.sessionId === mainId
-    ? cell(model, "h = await rlm.spawn('attendre', name='long')\nawait rlm.collect(h, timeout_ms=30000)", "collect")
+    ? cell(model, "h = await task.spawn('attendre', name='long')\nawait task.wait(h, timeout=30)", "collect")
     : cell(model, "import asyncio\nprint('travail en cours', flush=True)\nawait asyncio.sleep(60)", "worker"),
   { onAgent(agent, id, runtime) { if (id === "main") mainId = agent.sessionId; else workerPid = runtime.process.pid; },
     onTrace(event) {
       observeWorker(event);
       const runtime = event.event as { event?: string; data?: { type?: string } } | undefined;
-      if (event.agentId === "main" && event.type === "runtime_event" && runtime?.event === "host_request" && runtime.data?.type === "rlm.collect") parentWaiting.resolve();
+      if (event.agentId === "main" && event.type === "runtime_event" && runtime?.event === "host_request" && runtime.data?.type === "task.wait") parentWaiting.resolve();
       if (event.agentId === "child:1" && event.type === "agent_settled") workerStatus = event.status;
     } });
   const pid = await pythonPid(session);

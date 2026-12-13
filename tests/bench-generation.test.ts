@@ -33,7 +33,7 @@ globalThis.fetch=async(input,init)=>{
   const parent=body.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('parent-loop'));
   const hasResources=body.messages.some(m=>/BENCH_RESOURCE_|available_skills/.test(JSON.stringify(m.content)));
   console.log(JSON.stringify({type:'fixture_payload',session,parent,n,hasResources,maxTokens:body.max_tokens,url:String(input)}));
-  const code=parent&&n===1?"h = await rlm.spawn('child-loop', name='loop')\\nrow, = await rlm.collect(h, timeout_ms=10000)\\nassert row.status == 'error', row":"0";
+  const code=parent&&n===1?"h = await task.spawn('child-loop', name='loop')\\nrow = await task.wait(h, timeout=10)\\nassert row.status == 'error', row":"0";
   const chunk={id:'offline',object:'chat.completion.chunk',created:0,model:body.model,choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'call-'+n,type:'function',function:{name:'python_repl',arguments:JSON.stringify({code})}}]},finish_reason:'tool_calls'}]};
   return new Response('data: '+JSON.stringify(chunk)+'\\n\\ndata: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
 };`);

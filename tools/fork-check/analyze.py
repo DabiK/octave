@@ -47,7 +47,7 @@ for trial in data['trials']:
             except ValueError:
                 continue
             text = json.dumps(event)
-            for marker in ('checkpoint_created', 'child_admitted', 'task.fork', 'task.checkpoint', 'rlm.run'):
+            for marker in ('checkpoint_created', 'child_admitted', 'task.fork', 'task.checkpoint', 'task.spawn', 'rlm.run'):
                 if marker in text:
                     kinds[marker] = kinds.get(marker, 0) + 1
         print('  marqueurs de trace:', kinds)

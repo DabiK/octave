@@ -93,7 +93,7 @@ assert callable(bash) and callable(environment) and callable(repl.read)
 from rlm import host_request`);
     assert.equal(facade.status, "ok", facade.error?.evalue);
     for (const operation of ["rlm.run", "rlm.spawn", "rlm.collect", "rlm.list_subagents", "rlm.delete_subagent", "rlm.find_models",
-      "rlm.create_session", "rlm.factory.run", "task.spawn", "task.run", "task.wait", "task.collect"]) {
+      "rlm.create_session", "rlm.factory.run", "task.spawn", "task.run", "task.wait", "task.collect", "task.list", "task.models", "task.delete"]) {
       const denied = await session.runtime.execute(`await host_request(${JSON.stringify(operation)}, {'prompt': 'test', 'kwargs': {'name':'blocked', 'model':'invalid/model'}, 'targets':[], 'timeout_ms':0})`);
       assert.equal(denied.status, "error", operation);
       assert.match(denied.error?.evalue ?? "", /Sous-agents désactivés \(subagents=disabled\)/);
@@ -185,7 +185,7 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
     assert.match(prompt, /access=/);
     assert.ok(prompt.includes("team.send(pair['id']"));
     const result = await session.runtime.execute(`assert all(callable(getattr(task,n)) for n in ['run','spawn','wait','collect','request','finish'])
-assert await rlm.list_subagents()==[]
+assert 'rlm' not in globals() and await task.list()==[]
 help(task.spawn)
 help(task.wait)`);
     assert.equal(result.status, "ok", result.error?.evalue);

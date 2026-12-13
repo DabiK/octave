@@ -34,7 +34,7 @@ PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
 opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY. Connexions dans HARNESS_AUTH_DIR (défaut ~/.harness).
 Le chat démarre sans clé pour permettre /login ; authentification requise avant tout appel. .env.local chargé si présent.
-Depuis python_repl : await rlm.find_models(), await rlm.spawn('tâche', name='analyse', model='provider/model'), await rlm.collect(handle, timeout_ms=1000).
+Depuis python_repl : await task.models(), h = await task.spawn('tâche', name='analyse', model='provider/model'), await task.wait(h, timeout=1).
 Raisonnement : par défaut max demandé pour le principal et chaque enfant ; /effort le règle dans le chat. Niveau effectif adapté au modèle. thinking omis (héritage) ou 'max' uniquement au spawn.
 Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
 
