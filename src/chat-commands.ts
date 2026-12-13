@@ -23,7 +23,7 @@ export const CHAT_KEYS = [
   "Entrée : envoyer au Principal · Alt+Entrée : nouvelle ligne",
   "↑ historique · ↓ en fin de saisie puis ←→ pour changer d’agent",
   "PgUp/PgDn défiler · Ctrl+L retour au direct · Échap fermer",
-  "Ctrl+O cellules · Ctrl+T déplier · Tab naviguer dans le panneau",
+  "Ctrl+O résultat ou erreur · Ctrl+T code · Tab naviguer dans le panneau",
   "↑↓ cellule · ←→ canal · clic sur une cellule pour la déplier",
   "Ctrl+C arrêter le tour · deux fois au repos pour quitter",
 ];

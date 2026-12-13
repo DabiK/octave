@@ -19,8 +19,24 @@ Fonctionnalité: Suivre une mission longue en terminal
   Scénario: le principal voit les actions et la fin des workers
     Étant donné une mission qui exécute du Python et délègue une tâche
     Quand la cellule et le worker terminent
-    Alors le fil du principal montre une seule ligne pour l’action et l’issue du worker
+    Alors le fil du principal montre la sortie de la cellule et l’issue du worker sans répéter les statuts
     Et Ctrl+O ouvre la dernière cellule sur son erreur le cas échéant
+
+  Scénario: le fil affiche les sorties et la valeur de la cellule sans ouvrir le panneau
+    Quand une cellule écrit sur stdout et stderr puis renvoie une valeur
+    Alors je vois les trois sous le libellé de la cellule
+    Et Ctrl+T déplie le code et Ctrl+O ouvre la valeur sans effacer ma saisie
+
+  Scénario: une sortie longue se consulte depuis son aperçu sans déplacer la saisie
+    Étant donné une cellule qui imprime de nombreuses lignes puis une cellule silencieuse
+    Alors le fil montre trois lignes de sortie et un lien vers la première cellule
+    Quand je consulte le détail puis reviens au fil
+    Alors mon brouillon est intact et la cellule reste repliée
+
+  Scénario: une exception reste lisible après une sortie tronquée
+    Quand une cellule échoue après une longue sortie
+    Alors le fil indique le type et le message de l’exception ainsi que la troncature
+    Et Ctrl+O ouvre la trace de cette erreur
 
   Scénario: le bilan distingue les entrées totales du cache et cumule les tours de la session
     Étant donné un tour avec plus de tokens lus en cache que de tokens hors cache

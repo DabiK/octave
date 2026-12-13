@@ -136,7 +136,8 @@ async function main(): Promise<void> {
   const terminate = () => { signalExitCode = 143; log?.cancel("SIGTERM"); controller.abort(); };
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel, models: () => access.list({ configuredOnly: true }) }) : undefined;
+  const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel,
+    maskCellText: text => log?.mask(text) ?? text, models: () => access.list({ configuredOnly: true }) }) : undefined;
   for (const note of skippedResumes) {
     if (ui) ui.note(note);
     else process.stderr.write(`${note}\n`);

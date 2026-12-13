@@ -60,7 +60,7 @@ Sans modifier de fichier, trouve les dix plus gros fichiers TypeScript suivis pa
 À partir de fichiers, donne le total et les trois plus gros chemins, sans refaire le parcours.
 ```
 
-Utilisez **Ctrl+O** pour voir le code exécuté, **Échap** pour revenir au fil, puis `/vars fichiers` pour inspecter la variable. **F1** ouvre l’aide. Fermez avec `/exit`, puis reprenez dans le même dossier avec `npm run chatgpt -- --resume`.
+Le résultat apparaît sous la cellule. **Ctrl+T** déplie le code et **Ctrl+O** ouvre le détail. Revenez au fil avec **Échap**, puis tapez `/vars fichiers` pour inspecter la variable. **F1** ouvre l’aide. Fermez avec `/exit`, puis reprenez dans le même dossier avec `npm run chatgpt -- --resume`.
 
 > Python et Bash disposent des droits de votre utilisateur. Travaillez dans un dossier de confiance. Les demandes, les workers et les synthèses peuvent consommer le quota du compte.
 

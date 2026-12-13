@@ -396,7 +396,12 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
     await until(() => screen(ui).includes("REMISE-WORKER"));
     const worker = ui.cells.list().find(c => c.agent.includes("lecture") && c.outputs.stdout?.includes("SORTIE-WORKER"))!;
     assert.equal(worker.closed, true);
-    ui.showCells(worker.number); await until(() => screen(ui).includes("worker_value"));
+    await until(() => screen(ui).includes("SORTIE-WORKER"));
+    ui.showCells(worker.number); await until(() => screen(ui).includes("[Résultat]"));
+    terminal.input!("\t"); terminal.input!("\x1b[D");
+    await until(() => screen(ui).includes("[stdout]") && screen(ui).includes("SORTIE-WORKER"));
+    terminal.input!("\x1b[D"); terminal.input!("\t");
+    await until(() => screen(ui).includes("[Code]") && screen(ui).includes("worker_value"));
     click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("Cellule repliée"));
     click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("worker_value"));
     terminal.input!("/vars worker_value"); terminal.input!("\r"); await until(() => screen(ui).includes("kernel fermé"));
@@ -482,20 +487,25 @@ test("le principal voit les actions et la fin des workers", async t => {
   ui.trace({ type: "cell_end", cellId: "cell-1", result: { status: "ok", stdout: "capture locale" } });
   emit({ type: "tool_execution_end", toolName: "python_repl", isError: false });
   await until(() => screen(ui).includes("n = 10"));
-  assert.doesNotMatch(screen(ui), /AGENTS|cellule en cours|cellule terminée|capture locale/);
+  assert.doesNotMatch(screen(ui), /AGENTS|cellule en cours|cellule terminée/);
+  assert.match(screen(ui), /Sortie +capture locale/);
   assert.match(screen(ui), /Python #1 · ok · \d+ ms/);
   terminal.input!("\x0f"); terminal.input!("\x1b");
   ui.trace({ type: "child_admitted", agentId: "child:1", name: "calcul", model: selector, objective: "Revoir le calcul" });
   ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
+  emit({ type: "tool_execution_start", toolName: "python_repl" });
   ui.trace({ type: "cell_start", cellId: "cell-2", code: "n / 0" });
+  ui.note("Retour du worker pendant le calcul");
   ui.trace({ type: "cell_end", cellId: "cell-2", result: { status: "error", errorType: "ZeroDivisionError" } });
+  emit({ type: "tool_execution_end", toolName: "python_repl", isError: true });
   ui.trace({ type: "cell_start", cellId: "cell-3", code: "# Inspection locale TUI /vars" });
   ui.trace({ type: "cell_end", cellId: "cell-3", result: { status: "ok" } });
   await until(() => screen(ui).includes("Worker calcul · résultat reçu · /agent calcul"));
   assert.match(screen(ui), /AGENTS/);
-  assert.doesNotMatch(screen(ui), /ZeroDivisionError/);
+  assert.match(screen(ui), /Erreur +ZeroDivisionError/);
+  assert.doesNotMatch(screen(ui), /erreur de cellule/);
   terminal.input!("\x0f");
-  await until(() => screen(ui).includes("ZeroDivisionError"));
+  await until(() => screen(ui).includes("[Erreur]"));
   assert.match(screen(ui), /CELLULES #2/);
 });
 
@@ -657,4 +667,80 @@ test("une réponse interrompue conserve ses compteurs provisoires et rend le bil
   assert.match(text, /Tour · 10 tokens · partiel · dont 10 pour les sous-agents · coût partiel ≈ 0,01 USD/);
   assert.match(text, /Session · 10 tokens · partiel/);
   ui.close();
+});
+
+test("le fil affiche les sorties et la valeur de la cellule sans ouvrir le panneau", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {},
+    maskCellText: text => text.replaceAll("CLE-PRIVEE", "[masqué]") });
+  t.after(() => ui.close());
+  ui.start(selector);
+  ui.beginTurn("Bilan");
+  terminal.input!("mon brouillon");
+  ui.trace({ type: "cell_start", cellId: "1", code: "# Total\ncalculer()" });
+  ui.trace({ type: "cell_end", cellId: "1", result: { status: "ok", stdout: "\x1b[31m3 ventes\x1b[0m\nCLE-PRIVEE\n",
+    stderr: "prix estimé\n", result: "42.50" } });
+  ui.trace({ type: "repl_end", cellId: "1", output: { content: [{ type: "text", text: "MÉTADONNÉES-OUTIL" }] } });
+  await until(() => screen(ui).includes("3 ventes"));
+  assert.match(screen(ui), /Sortie +3 ventes/);
+  assert.match(screen(ui), /stderr +prix estimé/);
+  assert.match(screen(ui), /Résultat +42\.50/);
+  assert.doesNotMatch(screen(ui), /CELLULES|calculer\(\)|MÉTADONNÉES-OUTIL|CLE-PRIVEE|\[31m/);
+  terminal.input!("\x14");
+  await until(() => screen(ui).includes("calculer()"));
+  assert.match(screen(ui), /Résultat +42\.50/);
+  terminal.input!("\x0f");
+  await until(() => screen(ui).includes("[Résultat]"));
+  terminal.input!("\t"); terminal.input!("\x1b[D");
+  await until(() => screen(ui).includes("[masqué]"));
+  assert.doesNotMatch(screen(ui), /CLE-PRIVEE/);
+  terminal.input!("\x1b");
+  await until(() => !screen(ui).includes("CELLULES"));
+  assert.match(screen(ui), /mon brouillon/);
+});
+
+test("une sortie longue se consulte depuis son aperçu sans déplacer la saisie", async t => {
+  const terminal = new TestTerminal();
+  terminal.columns = 38;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.start(selector);
+  ui.beginTurn("Lecture");
+  terminal.input!("brouillon");
+  ui.trace({ type: "cell_start", cellId: "1", code: "# Liste\nliste()" });
+  ui.trace({ type: "cell_end", cellId: "1", result: { status: "ok", stdout: "début\nligne 2\nligne 3\nligne 4\n" + "界".repeat(500) } });
+  ui.trace({ type: "cell_start", cellId: "2", code: "x = 3" });
+  ui.trace({ type: "cell_end", cellId: "2", result: { status: "ok", stdout: "" } });
+  await until(() => screen(ui).includes("x = 3"));
+  assert.match(screen(ui), /Sortie +début/);
+  assert.match(screen(ui), /ligne 3/);
+  assert.doesNotMatch(screen(ui), /ligne 4|Aucune sortie|tronquée/);
+  assert.equal(screen(ui).match(/Sortie/g)?.length, 1);
+  click(ui, terminal, "/cells 1");
+  await until(() => screen(ui).includes("[stdout]"));
+  assert.match(screen(ui), /ligne 4/);
+  terminal.input!("\x1b[6~");
+  await until(() => screen(ui).includes("界"));
+  assert.ok(ui.screenLines().every(line => visibleWidth(line) <= terminal.columns));
+  terminal.input!("\x1b");
+  await until(() => !screen(ui).includes("CELLULES"));
+  assert.match(screen(ui), /brouillon/);
+  assert.doesNotMatch(screen(ui), /liste\(\)|ligne 4/);
+});
+
+test("une exception reste lisible après une sortie tronquée", async t => {
+  const terminal = new TestTerminal();
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  ui.start(selector);
+  ui.trace({ type: "cell_start", cellId: "1", code: "lire()" });
+  ui.trace({ type: "cell_end", cellId: "1", outputTruncated: true, result: { status: "error", stdout: "x".repeat(4000),
+    stderr: "diagnostic\n".repeat(50), errorType: "ValueError", error: { evalue: "format inconnu", traceback: ["trace détaillée"] } } });
+  await until(() => screen(ui).includes("format inconnu"));
+  assert.match(screen(ui), /Erreur +ValueError: format inconnu/);
+  assert.match(screen(ui), /tronquée/);
+  assert.doesNotMatch(screen(ui), /trace détaillée/);
+  terminal.input!("\x0f");
+  await until(() => screen(ui).includes("trace détaillée"));
+  assert.match(screen(ui), /\[Erreur\]/);
 });

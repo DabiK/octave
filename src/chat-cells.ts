@@ -1,4 +1,4 @@
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ReplObserver } from "./repl-tool.ts";
 
 export const CELL_HISTORY_LIMIT = 128;
@@ -46,6 +46,11 @@ export class ChatCells {
   private readonly labels = new Map<string, string>();
   omitted = 0;
 
+  private readonly mask: (text: string) => string;
+  constructor(mask: (text: string) => string = text => text) {
+    this.mask = text => mask(stripTerminalSequences(text));
+  }
+
   beginTurn(): void { ++this.turn; }
   resetSession(): void {
     this.close();
@@ -73,7 +78,7 @@ export class ChatCells {
     if (typeof event.cellId !== "string") return;
     const runtime = `${this.generation}/${id}`, key = `${runtime}/${event.cellId}`;
     if (event.type === "cell_start") {
-      const code = String(event.code ?? "");
+      const code = this.mask(String(event.code ?? ""));
       const comment = code.match(/^[ \t]*#[ \t]*(\S[^\r\n]*)/m)?.[1];
       const instruction = code.split(/\r?\n/).find(line => line.trim() && !line.trimStart().startsWith("#"));
       const label = fitCellLabel(terminalText(comment ?? instruction ?? "").replace(/\s+/g, " ").trim(), 48);
@@ -89,25 +94,26 @@ export class ChatCells {
       const result = event.result as Record<string, unknown>;
       row.status = result.status === "error" ? "error" : "ok";
       row.durationMs = Date.now() - row.started;
-      row.captureTruncated = result.truncated === true;
+      row.captureTruncated = result.truncated === true || event.outputTruncated === true;
       const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};
       const sections = { stdout: result.stdout, stderr: result.stderr, result: result.result,
-        erreur: result.errorType, message: error.evalue,
+        erreur: result.errorType ?? error.ename, message: error.evalue,
         traceback: Array.isArray(error.traceback) ? error.traceback.join("") : undefined };
       row.outputs = Object.fromEntries(Object.entries(sections).filter(([, text]) => typeof text === "string" && text.length)
-        .map(([name, text]) => [name, excerpt(String(text), CELL_CHANNEL_LIMIT)]));
+        .map(([name, text]) => [name, excerpt(this.mask(String(text)), CELL_CHANNEL_LIMIT)]));
       row.channels = Object.entries(row.outputs).map(([name, text]) => `[${name}]\n${text}`).join("\n\n");
     }
     if (event.type === "cell_failure") {
       row.status = "error";
       row.durationMs = Date.now() - row.started;
       const error = event.error as { message?: unknown } | undefined;
-      row.channels = excerpt(String(error?.message ?? "Échec du runtime"), CELL_CHANNEL_LIMIT);
+      row.captureTruncated = event.outputTruncated === true;
+      row.channels = excerpt(this.mask(String(error?.message ?? "Échec du runtime")), CELL_CHANNEL_LIMIT);
       row.outputs = { erreur: row.channels };
     }
     if (event.type === "repl_end") {
       const output = event.output as { content?: { type: string; text?: string }[] } | undefined;
-      row.modelPreview = excerpt(output?.content?.filter(x => x.type === "text").map(x => x.text ?? "").join("\n") ?? "", CELL_CHANNEL_LIMIT);
+      row.modelPreview = excerpt(this.mask(output?.content?.filter(x => x.type === "text").map(x => x.text ?? "").join("\n") ?? ""), CELL_CHANNEL_LIMIT);
     }
   };
 

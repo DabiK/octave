@@ -257,9 +257,9 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.ok(activities.every(e => e.seq < finished.seq));
   assert.ok(activities.every(e => e.data.cellId === end.event.cellId));
   await until(() => client.screen.output.includes("terminé"), "direct rendu dans la TUI");
+  await until(() => client.screen.output.includes(marker), "sortie de la cellule visible dans le fil");
   client.screen.type("/cells 1");
-  client.screen.input!("\t"); client.screen.input!("\x1b[C");
-  await until(() => client.screen.output.includes(marker), "copie de la cellule consultable");
+  await until(() => client.screen.output.includes("[stdout]"), "copie de la cellule consultable");
 
   const cycle: Record<string, unknown> = { error: new Error(secret), process: session.runtime.process, fn: () => {}, [secret]: secret };
   cycle.self = cycle;

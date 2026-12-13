@@ -16,6 +16,49 @@ const cellHeading = (heading: string, cell: ObservedCell, width: number): string
   return label ? `${heading} · ${label}` : heading;
 };
 
+const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "erreur", running: "en cours", interrupted: "interrompue" })[cell.status];
+
+const defaultChannel = (cell?: ObservedCell) => {
+  if (!cell) return 0;
+  if (cell.status === "error") return 3;
+  if (cell.outputs.result) return 2;
+  if (cell.outputs.stdout) return 1;
+  return cell.outputs.stderr ? 3 : 0;
+};
+
+// Trois lignes partagées, en réservant une ligne à chaque canal non vide.
+function cellPreview(cell: ObservedCell, width: number, inspect: (channel: number) => void): DisplayRow[] {
+  const { stdout, stderr, result, erreur, message, traceback } = cell.outputs;
+  const error = [erreur, message].filter(Boolean).join(": ") || traceback?.trimEnd().split("\n").at(-1);
+  const sections = [
+    { label: "Sortie", channel: 1, value: stdout, color: 90 },
+    { label: "stderr", channel: 3, value: stderr, color: 33 },
+    { label: "Résultat", channel: 2, value: result, color: 36 },
+    { label: "Erreur", channel: 3, value: error, color: 31 },
+  ].filter(section => section.value?.trim());
+  const prefix = width < 28 ? "  " : "  │ ";
+  const rows: DisplayRow[] = [];
+  let more: number | undefined;
+  for (const [index, section] of sections.entries()) {
+    const budget = Math.max(1, 3 - rows.length - (sections.length - index - 1));
+    const label = section.label.padEnd(width < 28 ? 0 : 8) + " ";
+    const room = Math.max(1, width - prefix.length - label.length);
+    const parts = terminalText(section.value!).replace(/^(?:[ \t]*\n)+/, "").replaceAll("\t", "    ").trimEnd().split("\n", budget + 1);
+    for (const [i, part] of parts.slice(0, budget).entries()) {
+      const caption = i ? " ".repeat(label.length) : `\x1b[${section.color}m${label}\x1b[0m`;
+      const line = truncateToWidth(part, room, "…");
+      if (part !== line || parts.length > budget) more ??= section.channel;
+      rows.push({ text: muted(prefix) + caption + line });
+    }
+  }
+  if (traceback) more = 3;
+  if (more !== undefined || cell.captureTruncated) {
+    const note = cell.captureTruncated ? "capture tronquée" : "voir le détail";
+    rows.push({ text: muted(`  ↳ /cells ${cell.number} · ${note}`), action: () => inspect(more ?? defaultChannel(cell)) });
+  }
+  return rows;
+}
+
 export interface ChatEntry { component?: Component; cell?: number }
 export interface WorkspaceAgent {
   key: string; id: string; session: number; name: string; model: string;
@@ -25,7 +68,7 @@ export interface WorkspaceAgent {
   inputActions?: readonly { label: string; run: () => void }[];
   status: string; active: boolean; since: number; archived: boolean;
   editor?: Editor; entries: ChatEntry[];
-  panel?: { kind: "cells" | "vars" | "text"; title?: string; text?: string };
+  panel?: { kind: "cells" | "vars" | "text"; title?: string; text?: string; collapsed?: boolean };
   selectedCell?: number; channel: number; inspectorScroll: number; chatScroll: number;
   chatAnchor?: { key: string; scroll: number };
   variables?: { at: number; data: PythonVariables }; variableNote?: string; variableFilter: string;
@@ -69,11 +112,17 @@ export class ChatLayout implements Component {
   private ownCells(): readonly ObservedCell[] { return this.options.cells.list().filter(c => c.runtime === this.current.key); }
   private cell(): ObservedCell | undefined { const c = this.options.cells.get(this.current.selectedCell ?? -1); return c?.runtime === this.current.key ? c : undefined; }
   private toggle(number?: number): void {
-    const n = number ?? this.cell()?.number ?? this.ownCells().findLast(c => c.turn > 0)?.number ?? this.ownCells().at(-1)?.number;
+    const panel = this.current.panel;
+    if (panel?.kind === "cells") {
+      if (number !== undefined && number !== this.current.selectedCell) this.showCells(number);
+      else { panel.collapsed = !panel.collapsed; this.options.redraw(); }
+      return;
+    }
+    const n = number ?? this.current.entries.findLast(entry => entry.cell !== undefined)?.cell;
     if (n !== undefined) {
       const opening = !this.expanded.has(n);
       if (opening) this.expanded.add(n); else this.expanded.delete(n);
-      if (opening && this.current.panel?.kind !== "cells") {
+      if (opening) {
         const index = this.current.entries.findIndex(e => e.cell === n);
         if (index >= 0) {
           this.current.chatScroll = Math.max(1, this.current.chatScroll);
@@ -83,7 +132,7 @@ export class ChatLayout implements Component {
     }
     this.options.redraw();
   }
-  showCells(number?: number): void {
+  showCells(number?: number, channel?: number): void {
     const cell = number === undefined ? undefined : this.options.cells.get(number);
     if (cell && !this.options.agents().some(a => a.key === cell.runtime)) {
       this.current.panel = { kind: "text", title: "Archive de cellule", text: this.options.cells.detail(cell) }; this.options.redraw(); return;
@@ -93,9 +142,8 @@ export class ChatLayout implements Component {
     const own = this.ownCells();
     const latest = own.findLast(c => c.phase !== "bootstrap" && !c.phase.startsWith("inspection"));
     a.panel = { kind: "cells" }; a.selectedCell = number ?? latest?.number ?? own.at(-1)?.number;
-    a.channel = this.cell()?.status === "error" ? channelNames.indexOf("Erreur") : 0;
+    a.channel = channel ?? defaultChannel(this.cell());
     a.inspectorScroll = 0;
-    if (a.selectedCell !== undefined) this.expanded.add(a.selectedCell);
     this.options.redraw();
   }
   follow(): void {
@@ -116,7 +164,7 @@ export class ChatLayout implements Component {
     if (a.channel === 1) return cell.outputs.stdout ?? "";
     if (a.channel === 2) return cell.outputs.result ?? "";
     if (a.channel === 4) return cell.modelPreview ?? "Retour d’outil non observé pour cette cellule locale.";
-    return [cell.outputs.stderr, cell.outputs.erreur, cell.outputs.message, cell.outputs.traceback].filter(Boolean).join("\n");
+    return [cell.outputs.erreur, cell.outputs.message, cell.outputs.traceback, cell.outputs.stderr].filter(Boolean).join("\n");
   }
   handleInput(data: string): void {
     const a = this.current, editor = a.editor;
@@ -166,7 +214,8 @@ export class ChatLayout implements Component {
         const cells = this.ownCells(), index = cells.findIndex(c => c.number === a.selectedCell);
         a.selectedCell = cells[Math.max(0, Math.min(cells.length - 1, index + direction))]?.number;
         a.inspectorScroll = 0;
-        if (a.selectedCell !== undefined) this.expanded.add(a.selectedCell);
+        a.panel.collapsed = false;
+        a.channel = defaultChannel(this.cell());
       } else if (a.panel?.kind === "vars" && this.zone === "inspecteur" && (direction || matchesKey(data, "enter") || matchesKey(data, "left") || matchesKey(data, "right"))) {
         const detail = a.variableDetail?.data;
         if (detail) {
@@ -191,8 +240,10 @@ export class ChatLayout implements Component {
           }
           else if (matchesKey(data, "enter") && vars.length) this.options.inspect(a.key, { name: vars[index]!.name, path: [], offset: 0 });
         }
-      } else if (matchesKey(data, "left") || matchesKey(data, "right")) a.channel = (a.channel + (matchesKey(data, "left") ? 4 : 1)) % 5;
-      else if (matchesKey(data, "enter")) this.toggle();
+      } else if (matchesKey(data, "left") || matchesKey(data, "right")) {
+        a.channel = (a.channel + (matchesKey(data, "left") ? 4 : 1)) % 5;
+        a.inspectorScroll = 0;
+      } else if (matchesKey(data, "enter")) this.toggle();
       else {
         const delta = direction || (matchesKey(data, "pageUp") ? -10 : matchesKey(data, "pageDown") ? 10 : 0);
         if (this.zone === "inspecteur") a.inspectorScroll = Math.max(0, a.inspectorScroll + delta);
@@ -241,11 +292,14 @@ export class ChatLayout implements Component {
         else {
           const open = this.expanded.has(c.number) && panel?.kind !== "cells";
           const duration = this.options.showTools() && c.durationMs !== undefined ? ` · ${c.durationMs} ms` : "";
-          const state = c.status === "error" ? "erreur" : c.status === "interrupted" ? "interrompue" : c.status;
-          const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${state}${duration}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
+          const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${cellStatus(c)}${duration}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
           const label = panel?.kind === "cells" ? heading : cellHeading(heading, c, width);
           rows.push({ text: c.status === "error" ? bold(label) : muted(label), action: () => this.toggle(c.number) });
           if (open) for (const text of lines(c.code, width)) rows.push({ text });
+          const readingOutput = panel?.kind === "cells" && this.current.selectedCell === c.number && this.current.channel !== 0;
+          if (!readingOutput && (c.status === "ok" || c.status === "error")) {
+            rows.push(...cellPreview(c, width, channel => this.showCells(c.number, channel)));
+          }
         }
       } else if (entry.component) {
         for (const text of entry.component.render(width)) rows.push({ text });
@@ -264,16 +318,16 @@ export class ChatLayout implements Component {
       rows.push({ text: bold(`CELLULES${c ? " #" + c.number : ""} · copie${c?.captureTruncated || c?.codeTruncated ? " tronquée" : ""}`), action: c ? () => this.toggle(c.number) : undefined });
       const count = height < 9 ? 0 : Math.max(1, Math.min(4, Math.floor(height / 4))), top = Math.max(0, index - count + 1);
       for (const cell of own.slice(top, top + count)) {
-        const open = this.expanded.has(cell.number), heading = `${c === cell ? "›" : " "} ${open ? "▾" : "▸"} #${cell.number} · ${cell.status}`;
+        const open = c === cell && !panel.collapsed, heading = `${c === cell ? "›" : " "} ${open ? "▾" : "▸"} #${cell.number} · ${cellStatus(cell)}`;
         rows.push({ text: (c === cell ? selected : muted)(c === cell && open && a.channel === 0 ? heading : cellHeading(heading, cell, width)),
-          action: () => { a.selectedCell = cell.number; a.inspectorScroll = 0; this.toggle(cell.number); } });
+          action: () => this.toggle(cell.number) });
       }
       if (height >= 12) rows.push({ text: muted(`${own.length} retenues · ${this.options.cells.omitted} expirées`) });
       if (c) {
-        rows.push({ text: muted(truncateToWidth(height < 9 ? `[${channelNames[a.channel]}] · ←→ canal` : channelNames.map((name, i) => i === a.channel ? `[${name}]` : name).join("  "), width)) });
+        rows.push({ text: muted(truncateToWidth(height < 9 || width < 48 ? `[${channelNames[a.channel]}] · ←→ canal` : channelNames.map((name, i) => i === a.channel ? `[${name}]` : name).join("  "), width)) });
         const note = c.closed ? "Copie · kernel fermé" : c.status === "running" ? "Cellule en cours" : "Copie conservée";
         if (height >= 7) rows.push({ text: muted(truncateToWidth(`${note}${c.captureTruncated ? " · tronquée" : ""}`, width)) });
-        body = lines(this.expanded.has(c.number) ? this.channelText(c) || "Aucune sortie sur ce canal." : "Cellule repliée · cliquer sur son en-tête.", width);
+        body = lines(!panel.collapsed ? this.channelText(c) || "Aucune sortie sur ce canal." : "Cellule repliée · cliquer sur son en-tête.", width);
       } else body = lines(a.selectedCell === undefined ? "Aucune cellule observée." : "Cellule absente ou expirée ; choisir une autre cellule.", width);
     } else if (panel.kind === "vars") {
       this.variableAnchors = [];
@@ -406,7 +460,8 @@ export class ChatLayout implements Component {
         : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
         : this.zone === "tree" ? "↑↓ changer d’agent · Entrée saisir"
         : this.zone === "conversation" ? "↑↓ défiler · Tab saisir · Ctrl+L direct"
-        : a.panel ? "Échap fermer · PgUp/PgDn défiler · Tab naviguer"
+        : a.panel?.kind === "cells" && this.zone === "inspecteur" ? "←→ canal · ↑↓ cellule · Tab saisir · Échap fermer"
+        : a.panel ? "Échap fermer · Tab naviguer · PgUp/PgDn défiler"
         : this.options.busy() ? `${interrupt} · brouillon conservé · Ctrl+O cellules`
         : `Entrée envoyer · Alt+Entrée ligne · ${interrupt}`;
       append([{ row: { text: muted(hint) }, width: right }]);
