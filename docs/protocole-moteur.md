@@ -12,6 +12,7 @@ Chaque trame texte contient un objet JSON. Les commandes du client portent un `i
 | --- | --- |
 | `{"type":"send","id":"a","text":"Bonjour"}` | Lance un tour du principal. Un second envoi pendant le tour reçoit « Une demande est déjà en cours. ». |
 | `{"type":"steer","id":"s","text":"Conserve le contrat"}` | Ajoute une correction au tour actif du principal. L’accusé confirme la mise en attente. Le journal publie ensuite un `user_message` sous le même `turnId`. Un tour absent ou terminé provoque un refus. |
+| `{"type":"answer","id":"r","question":"q1","text":"2"}` | Répond à une question ouverte pendant le tour. Le premier envoi valide gagne. Les autres reçoivent un accusé négatif. |
 | `{"type":"interrupt","id":"b"}` | Interrompt le tour en cours et conserve l’historique et Python tant que la session reste utilisable. Au repos, l’interruption est sans effet. |
 
 | Moteur → client | Champs et ordre |
@@ -23,8 +24,11 @@ Chaque trame texte contient un objet JSON. Les commandes du client portent un `i
 | `error` | `reason` si le JSON ou l’identifiant est illisible ou absent. La connexion reste ouverte. |
 | `result` | `turnId`, `ok` et `text` (réponse complète masquée) ou `reason` (échec). Si le principal a fait une remise structurée, le succès inclut aussi `task` (`status`, `artifact`, `checks`, `remaining`, avec chaînes masquées). Tous les clients reçoivent le résultat. En cas d’échec, le journal contient d’abord un événement `turn_failed` avec un extrait masqué de la raison. |
 | `agent` | `agentId`, `event`. Événement Pi réduit pour la TUI, envoyé en direct après `live`. |
+| `user` | Après `live`, `event` contient une notification (`type: "notification", text`), une question (`type: "question", id, text, options`) ou sa clôture (`type: "answered"` ou `"expired"`, `id`). |
 | `trace` | `event`. Trace de session pour la TUI, envoyée en direct après `live`. |
 | `closing` | `reason`, puis fermeture du WebSocket à l’arrêt normal du moteur. |
+
+Les trames `user` sont éphémères et sans numéro de journal. À chaque connexion, le moteur renvoie les questions encore ouvertes après `live`. Les notifications passées ne sont pas rejouées. Un client peut répondre par un numéro d’option à partir de 1 ou un texte libre. Toutes les interfaces reçoivent la clôture avec l’identifiant. La valeur de la réponse est réservée au Python du principal. Tout contenu que l’agent affiche ou réutilise ensuite suit les règles habituelles du REPL.
 
 Le client ignore les types de trame qu’il ne connaît pas. `event`, `live`, `ack` et `result` ont une forme stable dans la v1. `agent` et `trace` sont une extension additive à la v1. Leur contenu suit les besoins de la TUI et peut évoluer.
 

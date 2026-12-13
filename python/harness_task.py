@@ -9,6 +9,7 @@ from pathlib import Path
 from rlm import host_request, RLMSpawnHandle
 from rlm.repl import current_cell_id
 import harness_fork
+from harness_wait import wait_request
 
 
 _NAME_STOP_WORDS = set('a au aux avec ce ces d dans de des du en et la le les l ou pour sur un une the and of to in for objectif'.split())
@@ -196,7 +197,8 @@ class Task(TaskLifecycle):
         single = targets is not None and not isinstance(targets, (list, tuple))
         selected = [targets] if single else targets
         selectors = [_selector(target) for target in selected] if selected is not None else []
-        payload = await host_request(operation, {'targets': selectors, **options})
+        request = wait_request if operation == 'task.wait' else host_request
+        payload = await request(operation, {'targets': selectors, **options})
         results = [Remise(row) for row in payload['results']]
         return results[0] if single else results
 

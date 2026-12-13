@@ -11,6 +11,7 @@ import type { AgentSession } from "./session.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import type { PythonVariables, PythonValue, PythonValueRequest } from "./chat-python.ts";
 import { inspectPython } from "./chat-python.ts";
+import { parseAnswer, renderUserEvent } from "./user-channel.ts";
 import { ChatCells, terminalText } from "./chat-cells.ts";
 import { ChatUsage } from "./chat-usage.ts";
 import { ChatLayout } from "./chat-layout.ts";
@@ -175,8 +176,20 @@ export class ChatUI {
       else if (["/exit", "/quit"].includes(text.trim())) this.options.onInterrupt(130);
       return;
     }
-    view.editor?.addToHistory(text);
     const command = text.trim();
+    if (/^\/answer(?:\s|$)/.test(command)) {
+      try {
+        if (this.options.onCommand?.(command)) return;
+        const { question, text: value } = parseAnswer(command);
+        if (!this.session) throw new Error("Session indisponible.");
+        this.session.user.answer(question, value);
+      } catch (error) {
+        view.editor?.setText(text);
+        this.note(error instanceof Error ? error.message : "Réponse refusée.");
+      }
+      return;
+    }
+    view.editor?.addToHistory(text);
     if (command.startsWith("/") && this.options.onCommand?.(command)) return;
     if (/^\/steer(?:\s|$)/.test(command)) {
       const correction = command.slice(6).trim();
@@ -437,6 +450,10 @@ export class ChatUI {
   }
   setSession(session: AgentSession): void {
     this.session = session;
+    session.user.connect(event => {
+      const message = renderUserEvent(event);
+      this.note(this.options.maskCellText?.(message) ?? message);
+    }, this.options.terminal);
     const main = this.view("main"); main.agent = session.agent; main.runtime = session.runtime;
     main.model = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
     main.effort = session.thinking.effectiveThinkingLevel;

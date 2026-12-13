@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { terminalText } from "../chat-cells.ts";
+import { parseAnswer, renderUserEvent } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat.ts";
 import { openEngineConnection } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
@@ -10,6 +11,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
   const lines = createInterface({ input: process.stdin, output: process.stdout, terminal });
   const note = (text: string) => process.stderr.write(`${terminalText(text)}\n`);
   const queued: string[] = [];
+  const answers: EngineCommand[] = [];
   let connection: ReturnType<typeof openEngineConnection> | undefined;
   let nextId = 0, idleInterrupt = 0;
   let live = false, eof = false, finished = false, pendingId: string | undefined;
@@ -29,7 +31,9 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
     function send(command: EngineCommand): void { connection?.send(command); }
 
     function pump(): void {
-      if (!live || !connection?.open || pendingId || activity === "turn" || finished) return;
+      if (!live || !connection?.open || finished) return;
+      while (answers.length) send(answers.shift()!);
+      if (pendingId || activity === "turn") return;
       const text = queued.shift();
       if (text !== undefined) {
         pendingId = String(++nextId);
@@ -47,6 +51,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
     }
     function receive(message: EngineMessage): void {
       switch (message.type) {
+        case "user": note(renderUserEvent(message.event)); break;
         case "hello":
           activity = message.activity;
           note(`Session ${message.sessionId} · ${message.model}`);
@@ -83,7 +88,13 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
       }
     }
     lines.on("line", line => {
-      if (/^\/steer(?:\s|$)/.test(line)) {
+      if (/^\/answer(?:\s|$)/.test(line)) {
+        try {
+          const answer = parseAnswer(line);
+          answers.push({ type: "answer", id: String(++nextId), ...answer });
+          pump();
+        } catch (error) { note((error as Error).message); }
+      } else if (/^\/steer(?:\s|$)/.test(line)) {
         note("Entrée redirigée séquentielle. Utilisez la TUI ou le protocole moteur pour réorienter un tour.");
       } else { queued.push(line); idleInterrupt = 0; pump(); }
     });

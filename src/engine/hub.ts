@@ -1,3 +1,4 @@
+import type { UserEvent } from "../user-channel.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
@@ -13,7 +14,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 export class EngineHub {
@@ -32,10 +33,10 @@ export class EngineHub {
   private closing?: string;
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
-    this.session = session;
     this.log = log;
     this.options = options;
-    this.unavailableReason = options.unavailableReason;
+    if (session) this.bindSession(session, options.unavailableReason);
+    else this.unavailableReason = options.unavailableReason;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
     this.relay = new EngineLiveRelay(text => log.mask(text), () => {
       if (!this.peers.size) return;
@@ -51,6 +52,11 @@ export class EngineHub {
   bindSession(session: EngineSession, unavailableReason?: string): void {
     this.session = session;
     this.unavailableReason = unavailableReason;
+    session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
+  }
+
+  private userFrame(event: UserEvent): EngineMessage {
+    return { type: "user", event: wireCopy(event, text => this.log.mask(text)) as UserEvent };
   }
 
   get onAgent(): EngineLiveRelay["onAgent"] { return this.relay.onAgent; }
@@ -77,7 +83,9 @@ export class EngineHub {
       seq = event.seq;
       for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
     }
-    if (this.send(peer, { type: "live", seq })) this.peers.set(peer, ++this.peerGeneration);
+    if (!this.send(peer, { type: "live", seq })) return;
+    this.peers.set(peer, ++this.peerGeneration);
+    for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); }
@@ -94,6 +102,16 @@ export class EngineHub {
       return;
     }
     const session = this.session;
+    if (command.type === "answer") {
+      try {
+        if (!this.pending || !session?.user) throw new AgentRunError("Aucune question en cours.");
+        session.user.answer(command.question, command.text);
+        this.send(peer, { type: "ack", id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Réponse refusée." });
+      }
+      return;
+    }
     if (command.type === "steer") {
       try {
         if (!this.pending || !session?.steer) throw new AgentRunError("Aucun tour à réorienter.");

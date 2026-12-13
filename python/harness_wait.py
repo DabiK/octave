@@ -1,0 +1,49 @@
+"""Les attentes sont annulables indépendamment du travail qu'elles observent."""
+import asyncio
+import math
+import uuid
+from typing import NamedTuple
+from rlm import host_request
+
+
+async def wait_request(operation, data):
+    token = uuid.uuid4().hex
+    try:
+        return await host_request(operation, {**data, "waitId": token})
+    except asyncio.CancelledError:
+        await host_request("wait.cancel", {"waitId": token})
+        raise
+
+
+class Event(NamedTuple):
+    source: object
+    result: object
+
+
+async def _wait(source):
+    if isinstance(source, asyncio.Future):
+        return await asyncio.shield(source)
+    if hasattr(source, "rlm_child_id"):
+        from harness_task import task
+        return await task.wait(source)
+    return await source.wait()
+
+
+async def wait_any(*sources, timeout=None):
+    """Premier worker, processus, question ou Future terminé. None à l'expiration.
+    Les autres opérations restent actives. À égalité, priorité à l'ordre des arguments.
+    """
+    if not sources:
+        raise ValueError("Au moins une source est requise")
+    if timeout is not None and (type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout < 0):
+        raise ValueError("Délai positif ou nul en secondes requis")
+    waits = [asyncio.create_task(_wait(source)) for source in sources]
+    try:
+        done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        for source, future in zip(sources, waits):
+            if future in done:
+                return Event(source, future.result())
+    finally:
+        for future in waits:
+            future.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)

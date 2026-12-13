@@ -1,5 +1,6 @@
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
+import { parseAnswer, renderUserEvent } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat.ts";
 import { CHAT_COMMANDS, CHAT_KEYS } from "../chat-commands.ts";
 import { ChatUsage } from "../chat-usage.ts";
@@ -63,6 +64,10 @@ export async function runEngineTui(info: EngineInfo, options: {
       return true;
     }, onCommand(command) {
       if (command === "/exit" || command === "/quit") finish(0);
+      else if (/^\/answer(?:\s|$)/.test(command)) {
+        const answer = parseAnswer(command);
+        if (!live || !connection?.send({ type: "answer", id: "answer-" + ++nextId, ...answer })) throw new Error("Connexion au moteur indisponible.");
+      }
       else if (/^\/steer(?:\s|$)/.test(command)) {
         if (!live || !connection?.send({ type: "steer", id: "steer-" + ++nextId, text: command.slice(6).trim() })) ui.note("Connexion au moteur indisponible.");
       }
@@ -149,6 +154,7 @@ export async function runEngineTui(info: EngineInfo, options: {
   }
   function receive(message: EngineMessage): void {
     switch (message.type) {
+      case "user": ui.note(renderUserEvent(message.event)); break;
       case "hello":
         initialActivity = message.activity;
         models.set("main", message.model);

@@ -608,3 +608,29 @@ test("La TUI attachée transmet une correction au moteur actif", timeout, async 
   await hub.waitForTurn();
   assert.deepEqual(client.sockets[0]!.socket.commands.map(c => c.type), ["send", "steer"]);
 });
+
+test("Le moteur redonne la question en attente à la reconnexion et accepte une seule réponse", timeout, async t => {
+  let calls = 0;
+  const { hub, log, session, connect, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [cell(`await user.notify("Analyse prête")
+q = await user.ask("Choix de version", options=["A","B"])
+choix = await q.wait()`)], "toolUse")
+    : response(model, [text("terminé")]));
+  const sender = connect();
+  send(hub, sender, "tester le dialogue");
+  await until(() => sender.frames.some(f => f.type === "user" && f.event.type === "question"), "question ouverte");
+  assert.ok(sender.frames.some(f => f.type === "user" && f.event.type === "notification"));
+  const client = tui();
+  await client.ready();
+  await until(() => client.screen.output.includes("/answer q1"), "question en attente à l’attache");
+  assert.ok(!client.sockets[0]!.socket.frames.some(f => f.type === "user" && f.event.type === "notification"));
+  client.screen.type("/answer q1 valeur-confidentielle");
+  hub.handle(sender, JSON.stringify({ type: "answer", id: "double", question: "q1", text: "B" }));
+  await hub.waitForTurn();
+  assert.equal((await session.runtime.execute("print(len(choix))")).stdout.trim(), String("valeur-confidentielle".length));
+  assert.equal(calls, 2);
+  assert.ok(sender.frames.some(f => f.type === "ack" && f.id === "double" && !f.ok));
+  assert.ok(!connect().frames.some(f => f.type === "user"));
+  assert.doesNotMatch(readFileSync(log.path, "utf8"), /valeur-confidentielle/);
+  assert.doesNotMatch(JSON.stringify(sender.frames), /valeur-confidentielle/);
+});

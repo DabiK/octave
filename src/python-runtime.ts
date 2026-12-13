@@ -74,6 +74,7 @@ export class PythonRuntime {
   private pending?: PendingCell;
   private pendingCompletion?: Promise<void>;
   private hostRequests = 0;
+  private readonly waits = new Map<string, AbortController>();
   private sequence = 0;
   private internalSequence = 0;
   private closing?: Promise<void>;
@@ -230,7 +231,17 @@ export class PythonRuntime {
           data = { status: "ok", result: true };
         } else {
           if (!this.hostHandler) throw new Error(`Unsupported host_request: ${event.data.type}`);
-          data = { status: "ok", result: await this.hostHandler(event.data, signal) };
+          const { type, waitId } = event.data;
+          if (type === "wait.cancel" && typeof waitId === "string") {
+            this.waits.get(waitId)?.abort();
+            data = { status: "ok", result: true };
+          } else if ((type === "task.wait" || type === "user.wait") && typeof waitId === "string") {
+            if (this.waits.has(waitId)) throw new Error("Identifiant d’attente déjà utilisé.");
+            const wait = new AbortController();
+            this.waits.set(waitId, wait);
+            try { data = { status: "ok", result: await this.hostHandler(event.data, AbortSignal.any([signal, wait.signal])) }; }
+            finally { this.waits.delete(waitId); }
+          } else data = { status: "ok", result: await this.hostHandler(event.data, signal) };
         }
       } catch (error) {
         data = { status: "error", error: error instanceof Error ? error.message : "Échec de la demande hôte." };

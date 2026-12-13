@@ -1,3 +1,5 @@
+import { renderUserEvent } from "./user-channel.ts";
+import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
 import { interactiveCompaction, parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
 import { AgentRunError } from "./agent-run.ts";
@@ -182,6 +184,9 @@ async function main(): Promise<void> {
         hub?.onAgent(agent, agentId);
       } });
     if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+    if (!chat && !serve) session.user.connect(event => {
+      process.stderr.write(terminalText(currentLog.mask(renderUserEvent(event))) + "\n");
+    }, false);
     ui?.showJournal(currentLog.identity.sessionId, currentLog.directory, debug);
     if ((!chat && !serve) || debug) unsubscribe = session.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant") {

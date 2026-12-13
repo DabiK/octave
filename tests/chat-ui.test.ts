@@ -744,3 +744,27 @@ test("une exception reste lisible après une sortie tronquée", async t => {
   await until(() => screen(ui).includes("trace détaillée"));
   assert.match(screen(ui), /\[Erreur\]/);
 });
+
+test("La TUI locale répond pendant la cellule sans démarrer un nouveau tour", { timeout: 10000 }, async t => {
+  const terminal = new TestTerminal();
+  terminal.rows = 48;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  let calls = 0;
+  const session = await AgentSession.start({ ...access, stream(model) {
+    if (++calls === 1) return reply(model, [cell(`await user.notify("Analyse terminée")
+q = await user.ask("Version ?", options=["V2", "V3"])
+choix = await q.wait()`)]);
+    return reply(model, [{ type: "text", text: "fini" }], "stop");
+  } }, selector, undefined, { subagents: "disabled" });
+  t.after(async () => { ui.close(); await session.close(); });
+  ui.setSession(session);
+  ui.start(selector);
+  ui.beginTurn("choisir");
+  const turn = session.runTurn("choisir");
+  await until(() => screen(ui).includes("/answer q1"));
+  assert.match(screen(ui), /Analyse terminée/);
+  terminal.input!("/answer q1 2"); terminal.input!("\r");
+  assert.equal(await turn, "fini");
+  assert.equal(calls, 2);
+  assert.equal((await session.runtime.execute("print(choix)")).stdout.trim(), "V3");
+});
