@@ -125,7 +125,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             </div>
           )}
           {child ? (
-            <div class="access">
+            <div class="access neutral">
               <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de son agent parent ; écris au principal pour le relancer.</span>
               <button class="btn" onClick={() => setAgentId("")}>Revenir au principal</button>
               <button class="btn" onClick={() => openCells(child.id)}>Ses cellules</button>
