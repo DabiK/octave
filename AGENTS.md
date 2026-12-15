@@ -7,12 +7,13 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 - `npm run setup:python` une fois : crée `.venv/` (CPython 3.14.2 et `dill`, via `uv`).
 - `npm run check` avant chaque commit : typecheck, tests, puis lien scénarios-tests. Les tests lancent de vrais kernels Python mais n'appellent ni réseau ni modèle. Lancez une seule suite à la fois sur la machine : deux suites en parallèle font échouer les tests de délai. Un échec qui se reproduit sur une suite lancée seule est réel.
 - `features/*.feature` décrit les critères d'acceptation en Gherkin français. Chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
-- `npm run chat` (TUI) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
+- `npm run chat` (TUI), `npm run gui` (interface web) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
 
 ## Architecture
 
 - `src/cli.ts` → `AgentSession` (`src/session.ts`) → agent Pi + `python_repl` (`src/repl-tool.ts`) → kernel Python, un par agent.
 - Les interfaces observent sans piloter : `onAgent` (événements Pi) et `onTrace` (événements de l'hôte).
+- `gui/` est l’interface web : `protocol/` (client sans interface) → `store/` (réducteur des trames) → `views/` (Preact, ne lisent que le store). `gui/server/` la sert en local. Voir `docs/interface-web.md`.
 - `SessionLog` (`src/session-log.ts`) écrit `events.jsonl` (`schemaVersion` 1). Un ajout doit rester lisible par les lecteurs existants.
 
 ## Règles

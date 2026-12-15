@@ -1,0 +1,64 @@
+# Interface web · lot 1
+
+L’interface web suit une session d’Octave dans le navigateur : fil de la conversation, agents, cellules, questions. Elle parle au moteur détaché par le [protocole WebSocket v1](protocole-moteur.md) et ne lui ajoute rien.
+
+## Lancer
+
+```bash
+npm run gui
+```
+
+La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête le moteur et l’interface. Dans un terminal, **Entrée** donne un nouveau lien pour un autre onglet.
+
+| Option | Effet |
+| --- | --- |
+| `--port N` | Port local de la page. Par défaut, un port libre. |
+| `--no-open` | Affiche le lien au lieu d’ouvrir le navigateur. |
+| `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2` | Transmises au moteur. |
+
+Exemple : `npm run gui -- --no-open --resume`. Le dossier de travail de la session est celui d’où la commande est lancée. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`).
+
+## Ce que la page montre
+
+- **Barre latérale** : le principal et ses agents, avec leur état. Un clic sur un agent ouvre ses cellules.
+- **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
+- **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Le modèle, l’effort et le contexte affichés viennent du moteur.
+- **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.
+
+Les onglets Variables et Lots, les sessions récentes, les réglages et le lanceur de sessions sont visibles mais désactivés, avec la mention « à venir ». Le protocole v1 ne les sert pas.
+
+## Limites connues
+
+- **Sorties des cellules.** Le journal ne garde aucune sortie Python. La page affiche la sortie des cellules vues en direct. Après un rechargement ou une coupure, une cellule passée indique « sortie non observée » et montre seulement les compteurs du journal.
+- **Code des cellules du principal.** Avec la compaction active, le journal inscrit le code à la fin de la cellule. Une cellule en cours relue après un rechargement n’a donc pas encore de code.
+- **Questions.** Elles sont éphémères. Une question close pendant une coupure est marquée comme telle, sans sa réponse.
+- **Texte.** Les réponses s’affichent en texte brut, sans rendu Markdown.
+- **Une session par moteur.** La page suit la session du moteur lancé avec elle.
+
+## Pannes et reprises
+
+- Après une coupure, le client se reconnecte seul, d’abord après 0,5 s puis jusqu’à 15 s entre deux essais, sans limite. Il reprend au dernier `seq` reçu et ignore les événements et les résultats déjà vus.
+- Un message envoyé hors ligne attend la reconnexion. Une réorientation, une réponse ou un arrêt demandés hors ligne sont refusés tout de suite : ils n’ont de sens que sur l’instant.
+- Un envoi dont l’accusé s’est perdu n’est jamais renvoyé d’office. S’il apparaît dans la relecture, il est tenu pour arrivé. Sinon le texte revient dans la zone de saisie.
+- Le brouillon est gardé par session dans le navigateur.
+- Une trame illisible, inconnue ou mal formée est comptée et ignorée. Une trace réduite par le moteur (`omitted`) est signalée sur sa cellule.
+- Chaque vue a sa barrière d’erreur : une vue en panne affiche « Recharger la vue », le reste continue.
+- Un moteur d’une autre version de protocole et l’arrêt normal du moteur mettent fin aux essais automatiques.
+
+## Sécurité locale
+
+- Le moteur garde ses contrôles `Host`, `Origin` et jeton. Le lanceur lui déclare les deux origines de la page par `--allow-origin`. La page se connecte directement au moteur, sans relais.
+- Le serveur de la page n’écoute que sur `127.0.0.1`, vérifie `Host`, n’envoie aucun en-tête CORS et sert une politique de contenu stricte : scripts, styles et polices du même serveur, connexion au seul moteur.
+- Le jeton du moteur n’est écrit ni dans la page, ni dans une URL de la page, ni dans le terminal. Le lien d’ouverture porte dans son fragment une clé à usage unique, valable dix minutes. La page l’échange contre l’adresse et le jeton, puis l’efface de la barre d’adresse. Les identifiants restent dans le stockage de l’onglet.
+- Les polices Geist sont embarquées. La page ne fait aucune requête hors de la machine.
+
+## Architecture
+
+| Dossier | Rôle |
+| --- | --- |
+| `gui/src/protocol/` | Client du protocole, sans interface : validation des trames, connexion, reprise, file d’envoi, accusés. |
+| `gui/src/store/` | Réducteur pur des trames vers l’état d’affichage, et store qui prévient les vues. |
+| `gui/src/views/` | Vues Preact. Elles ne lisent que le store. |
+| `gui/server/` | Lanceur (`npm run gui`) et serveur local des fichiers construits. |
+
+Le client et le réducteur se testent sans navigateur (`tests/interface-web.test.ts`). Les vues sont typées par `gui/tsconfig.json`, que `npm run check` vérifie. `npm run gui:build` construit `gui/dist/` avec Vite.
