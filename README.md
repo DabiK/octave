@@ -32,16 +32,35 @@
 
 **Harness as code.** The output of one action becomes the input to the next. The agent can turn an entire investigation into a Python function and run it again when the data changes.
 
-### Keep the data in memory. Choose what the model sees.
+### Three buyers. One ticket. Can it sell twice?
 
-> **“Shipping is free on orders of €50 or more before discounts. Why did these two customers pay for shipping?”**
+> **“Is one last availability check enough to prevent double booking?”**
 
-In this example, the agent loads **10,000 fictional orders** into a variable called `orders`. It applies the shipping rule, saves the exceptions in `anomalies`, and prints the count. The model sees the count. All 10,000 rows stay in Python, ready to query again without rereading the file or filling the context window.
+Octave builds all **756,756 ways** three buyers can interleave five checkout steps. The parent tests the original code. Two forks inherit the simulator and its 11.35 MB of data, then each tries a different fix.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/en/octave-context-mobile.svg">
-  <img src="assets/en/octave-context.svg" alt="The agent keeps 10,000 orders in Python and reports two anomalies. Two forks inherit the context, investigate the threshold and the discount, and publish their findings through shared.">
+  <img src="assets/en/octave-context.svg" alt="Of 756,756 simulated schedules, the original checkout oversells in 748,440. A last-minute recheck still oversells in 461,160. An atomic reservation oversells in none.">
 </picture>
+
+**2,270,268 simulations in four REPL calls.** The loops run entirely in Python, with zero model calls inside them. Both forks publish their counts through `shared`. The 11.35 MB dataset stays out of the model’s context.
+
+A last-minute check still leaves time for another buyer to take the seat. Checking and reserving in one indivisible step issues exactly one ticket in every simulated schedule.
+
+<details>
+<summary><strong>Run the demo offline · No API key required</strong></summary>
+
+After [installing the dependencies](#quickstart), run this from the repository root.
+
+```sh
+node --test tests/examples/last-seat.test.ts
+```
+
+The [demo](tests/examples/last-seat.test.ts) scripts the model’s four tool calls and runs real Octave sessions and Python processes. The first cell builds the [simulator](tests/examples/last-seat.py) and measures the baseline. The second launches both forks and collects their results. Each fork uses one cell to evaluate its fix.
+
+Each buyer checks availability, authorizes payment, validates the request, reserves the seat, then issues a ticket if successful. The simulator preserves that order for each buyer and tries every way of interleaving their steps. The counts measure this model of checkout concurrency. They don’t predict production failure rates or API costs.
+
+</details>
 
 ### Build context once. Explore multiple leads.
 
@@ -50,57 +69,9 @@ In this example, the agent loads **10,000 fictional orders** into a variable cal
 | Get an independent perspective | A **worker** with `task.spawn` | Its assignment, the original request, and a fresh Python session. |
 | Follow a lead | A **fork** with `task.fork` | The parent’s active conversation and a copy of the Python variables and functions Octave can transfer. |
 
-Both forks already know the €50 rule and have their own copy of `anomalies`. Each can test a hypothesis without repeating the analysis or changing the other’s variables.
-
-The forks publish their findings through **`shared`**. The parent grants each agent permission to read, append to, or edit each shared space. One fork finds an order worth **exactly €50**. The other finds a **€55 order discounted to €47**. The parent now has two questions to check in the billing code. Does it require an order total strictly above €50? Does it apply the threshold after discounts?
+Assigning a value to a variable keeps it in Python. The agent chooses what to print. Cell code, output, and errors can appear in the model’s context. Each fork has its own copy of the working state. The parent controls which [shared spaces](.agents/skills/shared-repl/SKILL.md) each agent can read, append to, or edit.
 
 **What about context costs?** By default, forks inherit the parent’s conversation and session ID. When requests start with the same sequence of tokens, the provider may reuse that prefix from its cache at a lower rate. Savings depend on the provider and how much of the prefix it actually serves from cache. The [session summary](docs/tui.md#lire-le-bilan-des-tokens) breaks out cached input tokens.
-
-<details>
-<summary><strong>See the code · From orders to two leads</strong></summary>
-
-The `orders.json` file contains a list of orders. Each has an `id` and three amounts in cents, `subtotal`, `net`, and `shipping`. This cell prints only the number of exceptions.
-
-```python
-import json
-from pathlib import Path
-
-orders = json.loads(Path("orders.json").read_text())
-anomalies = [o for o in orders if o["subtotal"] >= 5000 and o["shipping"] > 0]
-print(len(anomalies))
-```
-
-In the next cell, the parent creates two spaces so each fork can publish independently. Each can read the other’s findings and append its own.
-
-```python
-async with shared("threshold", "discounts") as findings:
-    findings.threshold = []
-    findings.discounts = []
-
-a = await task.fork(
-    "Find orders in anomalies with a subtotal of exactly €50. Append their IDs to shared('threshold').",
-    access={"threshold": "append", "discounts": "read"},
-)
-b = await task.fork(
-    "Find orders in anomalies with a net total below €50. Append their IDs to shared('discounts').",
-    access={"threshold": "read", "discounts": "append"},
-)
-reports = await task.wait([a, b])
-
-async with shared("threshold", "discounts") as findings:
-    print(findings.threshold, findings.discounts)
-```
-
-The first fork can publish its findings in this cell.
-
-```python
-async with shared("threshold") as findings:
-    findings.threshold.extend(o["id"] for o in anomalies if o["subtotal"] == 5000)
-```
-
-Assigning a value to a variable keeps it in Python. Octave doesn’t automatically add the value to the model’s context. Cell code, displayed output, and errors can appear there. After [compaction](docs/compaction.md), a fork inherits the summarized conversation. [How shared spaces work](.agents/skills/shared-repl/SKILL.md)
-
-</details>
 
 <details>
 <summary><strong>See the code · Start two workers only if the tests fail</strong></summary>

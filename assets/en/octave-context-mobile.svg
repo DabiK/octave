@@ -1,26 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="446" viewBox="0 0 480 446" role="img" aria-labelledby="title">
-  <title id="title">Ten thousand orders in Python, two anomalies reported to the model, and two forks publishing their findings through shared.</title>
-  <rect width="480" height="446" rx="18" fill="#17182b"/>
-  <path d="M0 58 H480" stroke="#42405b"/>
-  <g font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" fill="#f7f6ff">
-    <text x="240" y="37" font-size="20" fill="#e1def2">Free shipping from €50 before discounts</text>
-    <rect x="23" y="78" width="434" height="104" rx="14" fill="#1b3037" stroke="#538486"/>
-    <text x="240" y="117" fill="#96ead2" font-size="22" font-weight="600">10,000 orders in Python</text>
-    <text x="240" y="153" font-size="20">2 anomalies reported to the model</text>
-    <g fill="none" stroke-width="2.5">
-      <path d="M240 182 C240 213 121 190 121 224 M121 310 C121 342 240 319 240 350" stroke="#c1b2ff"/>
-      <path d="M240 182 C240 213 359 190 359 224 M359 310 C359 342 240 319 240 350" stroke="#ffb996"/>
-    </g>
-    <rect x="20" y="224" width="202" height="86" rx="12" fill="#302b48" stroke="#78699d"/>
-    <rect x="258" y="224" width="202" height="86" rx="12" fill="#392c30" stroke="#986a5d"/>
-    <g font-size="17" font-weight="600" letter-spacing=".5">
-      <text x="121" y="257" fill="#c7baff">FORK · THRESHOLD</text>
-      <text x="359" y="257" fill="#ffb996">FORK · DISCOUNT</text>
-    </g>
-    <text x="121" y="289" font-size="24" font-weight="600">Exactly €50</text>
-    <text x="359" y="289" font-size="24" font-weight="600">€55 → €47</text>
-    <rect x="23" y="350" width="434" height="76" rx="12" fill="#27273e" stroke="#777491"/>
-    <text x="240" y="380" font-size="21" font-family="ui-monospace, monospace" fill="#d0c8ff">shared</text>
-    <text x="240" y="409" font-size="19">Order IDs grouped by hypothesis</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="424" viewBox="0 0 480 424" role="img" aria-labelledby="title desc">
+  <title id="title">Three buyers, one last ticket</title>
+  <desc id="desc">Of 756,756 schedules per strategy, 748,440 oversell the last ticket initially, 461,160 after a final recheck, and none with an atomic reservation.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="424" rx="18" fill="url(#bg)"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#faf9ff">
+    <text x="26" y="42" font-size="26" font-weight="700">Three buyers, one last ticket</text>
+    <text x="26" y="75" font-size="21" fill="#d0cde4">756,756 schedules per strategy</text>
+    <path d="M26 94 H454" stroke="#48475e"/>
+    <text x="26" y="127" font-size="20" font-weight="600" fill="#d0cde4">Schedules that oversell</text>
+    <text x="26" y="176" font-size="22" font-weight="550">Original checkout</text>
+    <text x="454" y="177" font-size="25" font-weight="700" text-anchor="end" fill="#ffb592">748,440</text>
+    <rect x="26" y="184" width="428" height="12" rx="6" fill="#34354e"/>
+    <rect x="26" y="184" width="423.30" height="12" rx="6" fill="#ffb592"/>
+    <text x="26" y="252" font-size="22" font-weight="550">Final recheck</text>
+    <text x="454" y="253" font-size="25" font-weight="700" text-anchor="end" fill="#c1adff">461,160</text>
+    <rect x="26" y="260" width="428" height="12" rx="6" fill="#34354e"/>
+    <rect x="26" y="260" width="260.82" height="12" rx="6" fill="#c1adff"/>
+    <text x="26" y="328" font-size="22" font-weight="550">Atomic reservation</text>
+    <text x="454" y="329" font-size="25" font-weight="700" text-anchor="end" fill="#7fe5c3">0</text>
+    <rect x="26" y="336" width="428" height="12" rx="6" fill="#34354e"/>
+    <path d="M26 359 H454" stroke="#48475e"/>
+    <text x="240" y="400" text-anchor="middle" fill="#93ebd1" font-size="20" font-weight="650">2,270,268 simulations · 4 REPL calls</text>
   </g>
 </svg>
