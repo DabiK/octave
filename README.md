@@ -26,6 +26,81 @@
 
 **Octave est un harnais agentique à outil unique** (*single-tool harness*). Avec `python_repl`, l’agent dispose d’un environnement Python persistant qu’il peut programmer au fil de la mission. Il y écrit ses propres fonctions, enchaîne les actions et orchestre d’autres agents selon les résultats obtenus.
 
+**Harness as code.** Le résultat d’une action devient l’entrée de la suivante. L’agent peut transformer toute une enquête en fonction Python et la réutiliser dès qu’une donnée change.
+
+### Garder les données en mémoire, choisir ce que le modèle voit
+
+> **« La livraison est offerte dès 50 € avant remise. Pourquoi ces deux clients ont-ils payé des frais ? »**
+
+Dans cet exemple fictif, l’agent charge **10 000 commandes** dans la variable `commandes`. Il applique la règle métier, conserve les exceptions dans `anomalies` et affiche leur nombre. Le modèle reçoit le décompte. Les 10 000 lignes restent dans Python, disponibles pour la suite sans relire le fichier ni remplir la fenêtre de contexte.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/octave-contexte-mobile.svg">
+  <img src="assets/octave-contexte.svg" alt="L’agent garde 10 000 commandes dans Python et affiche deux anomalies. Deux forks héritent de son contexte, étudient le seuil et les remises, puis publient leurs constats dans shared.">
+</picture>
+
+### Comprendre une fois, explorer plusieurs pistes
+
+| Pour… | L’agent lance… | Ce que reçoit la branche |
+| :--- | :--- | :--- |
+| Obtenir un regard indépendant | Un **worker** avec `task.spawn` | Sa mission, la demande d’origine et un Python neuf. |
+| Approfondir une piste | Un **fork** avec `task.fork` | La conversation active du parent et une copie des variables et fonctions Python compatibles. |
+
+Les deux forks connaissent déjà la règle des 50 € et retrouvent la variable `anomalies`. Chaque branche peut tester son hypothèse sans refaire l’analyse ni modifier les variables de l’autre.
+
+Les branches publient leurs observations dans **`shared`**, un espace commun où le parent attribue des droits de lecture, d’ajout ou de modification. Une branche repère un panier à **50 € pile**. L’autre trouve un panier de **55 € ramené à 47 €** par une remise. Le parent peut alors vérifier si le code exige strictement plus de 50 € ou applique le seuil après remise.
+
+**Et le coût du contexte ?** Par défaut, les forks reprennent la conversation et l’identifiant de session du parent. Quand le début des requêtes reste identique, le fournisseur peut réutiliser ce préfixe en cache et facturer ces tokens à tarif réduit. Le gain dépend du fournisseur et de la part réellement servie depuis le cache. Le [bilan de session](docs/tui.md#lire-le-bilan-des-tokens) distingue les tokens lus en cache des autres entrées.
+
+<details>
+<summary><strong>Voir le code · Des commandes aux deux pistes</strong></summary>
+
+Le fichier `commandes.json` contient une liste de commandes avec un identifiant `id` et trois montants en centimes, `brut`, `net` et `frais`. Ici, seul le nombre d’anomalies est imprimé.
+
+```python
+import json
+from pathlib import Path
+
+commandes = json.loads(Path("commandes.json").read_text())
+anomalies = [c for c in commandes if c["brut"] >= 5000 and c["frais"] > 0]
+print(len(anomalies))
+```
+
+Dans la cellule suivante, le parent ouvre deux espaces pour que les branches puissent publier indépendamment. Chacune peut lire les observations de l’autre et ajouter les siennes.
+
+```python
+async with shared("seuil", "remises") as bilan:
+    bilan.seuil = []
+    bilan.remises = []
+
+a = await task.fork(
+    "Dans anomalies, relève les paniers à 50 € pile. Ajoute leurs id à shared('seuil').",
+    access={"seuil": "append", "remises": "read"},
+)
+b = await task.fork(
+    "Dans anomalies, relève les paniers dont le net passe sous 50 €. Ajoute leurs id à shared('remises').",
+    access={"seuil": "read", "remises": "append"},
+)
+rapports = await task.wait([a, b])
+
+async with shared("seuil", "remises") as bilan:
+    print(bilan.seuil, bilan.remises)
+```
+
+Par exemple, la première branche peut publier son résultat avec cette cellule.
+
+```python
+async with shared("seuil") as bilan:
+    bilan.seuil.extend(c["id"] for c in anomalies if c["brut"] == 5000)
+```
+
+Les valeurs affectées à des variables ne sont pas automatiquement ajoutées au contexte du modèle. Le code de la cellule, les sorties affichées et les erreurs peuvent y apparaître. Après une [compaction](docs/compaction.md), un fork hérite de la conversation synthétisée. [Fonctionnement des espaces partagés](.agents/skills/shared-repl/SKILL.md)
+
+</details>
+
+<details>
+<summary><strong>Voir le code · Lancer deux workers seulement si les tests échouent</strong></summary>
+
 > **« Pourquoi les tests échouent-ils depuis le dernier commit ? »**
 
 L’agent lance les tests. S’ils échouent, son code transmet un extrait du journal à deux agents qui travaillent en parallèle. L’un examine le dernier commit. L’autre vérifie que les tests correspondent à la documentation. Le tout dans une seule cellule Python.
@@ -34,11 +109,6 @@ L’agent lance les tests. S’ils échouent, son code transmet un extrait du jo
   <source media="(max-width: 600px)" srcset="assets/octave-parcours-mobile.svg">
   <img src="assets/octave-parcours.svg" alt="Dans python_repl, l’agent lance les tests. En cas d’échec, il confie le code et les tests à deux agents en parallèle, puis rassemble leurs analyses.">
 </picture>
-
-**Harness as code.** Le résultat d’une action devient l’entrée de la suivante. Toute l’enquête tient dans une fonction que l’agent vient d’écrire. Après un correctif, il peut la rappeler et comparer les nouveaux résultats aux précédents, toujours en mémoire.
-
-<details>
-<summary><strong>Voir la cellule Python qui orchestre l’enquête</strong></summary>
 
 Voici un exemple de code que l’agent peut écrire dans un projet Node.js.
 
@@ -91,7 +161,7 @@ Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’a
 
 ## Sous le capot
 
-Chaque agent Pi dispose de son propre Python. D’une cellule à l’autre, il retrouve ses fonctions, ses variables et les données qu’il a choisi de conserver. L’agent choisit les extraits à montrer au modèle et les données à partager avec les autres agents.
+Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un processus Python distinct et peut y combiner les capacités suivantes.
 
 | Besoin | Ce que l’agent peut faire |
 | :--- | :--- |
