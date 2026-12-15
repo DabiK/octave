@@ -4,17 +4,18 @@ import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
 import { ChevronDown, ChevronRight, Gear, Plus } from "./icons.tsx";
 import type { Home, Launcher } from "../protocol/launcher.ts";
-import { agentRows, sessionEntries } from "../store/sessions.ts";
+import { agentRows, sessionEntries, sessionRow } from "../store/sessions.ts";
 import type { SessionEntry } from "../store/sessions.ts";
 import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
 
+/** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
   if (connection.phase === "offline") return { text: "reconnexion", tone: "warn" };
   if (connection.phase === "stopped") return { text: "moteur arrêté", tone: "off" };
   if (connection.phase !== "live") return { text: "connexion", tone: "off" };
   const activity = state.session?.activity;
-  return activity === "turn" ? { text: "en cours", tone: "run" } : activity === "closed" ? { text: "fermé", tone: "off" } : { text: "prêt", tone: "done" };
+  return activity === "turn" ? { text: "en cours", tone: "run" } : activity === "closed" ? { text: "fermée", tone: "off" } : { text: "prête", tone: "done" };
 }
 function childLabel(agent: AgentInfo): { text: string; tone: string } {
   if (agent.status === "running") return { text: agent.cells ? plural(agent.cells, "cellule") : "en cours", tone: "run" };
@@ -41,7 +42,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   };
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
-    if (entry.id === pastOpen) { onPastAgent?.("main"); return; }
+    // Session relue : revenir à son fil ; journal en échec ou en lecture : le relire.
+    if (entry.id === pastOpen && pastState) { onPastAgent?.("main"); return; }
     if (!launcher || opening || !entry.session) return;
     setFailure(undefined);
     // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
@@ -52,7 +54,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   // La session parle d'elle-même : sous elle, seulement les agents qu'elle a lancés.
   const agentList = (source: AppState, current: boolean) => {
     const agents = agentRows(source);
-    if (!agents.length) return current ? null : <div class="nav-empty nested">{pastState ? "Aucun agent dans cette session." : "Lecture du journal…"}</div>;
+    if (!agents.length) return null;
     return agents.map(agent => {
       const label = childLabel(agent);
       const on = current ? selected === agent.id : pastSelected === agent.id;
@@ -77,12 +79,11 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
         {entries.length === 0 && <div class="nav-empty">Aucune session pour l’instant.</div>}
         {entries.map(entry => {
           const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
-          // Une flèche seulement s'il y a des agents à montrer, ou à découvrir dans le journal d'une session passée.
-          const foldable = entry.kind === "current" ? agentRows(state).length > 0
-            : entry.kind === "past" && !(entry.id === pastOpen && pastState && agentRows(pastState).length === 0);
+          const { foldable, on } = sessionRow(entry, {
+            agents: entry.kind === "current" ? agentRows(state).length : entry.id === pastOpen && pastState ? agentRows(pastState).length : undefined,
+            selected: entry.kind === "current" ? selected : entry.id === pastOpen ? pastSelected : undefined, folded: !isOpen(entry) });
           const unfolded = foldable && isOpen(entry);
           const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
-          const on = entry.kind === "current" ? selected === "main" : entry.id === pastOpen && pastSelected === "main";
           return (
             <div key={entry.id} class="nav-session">
               <div class={`nav-row session ${on ? "on" : ""}`}>
@@ -99,7 +100,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
                 </button>
               </div>
               {unfolded && entry.kind === "current" && agentList(state, true)}
-              {unfolded && entry.kind === "past" && entry.id === pastOpen && agentList(pastState ?? state, false)}
+              {unfolded && entry.kind === "past" && entry.id === pastOpen && (pastState ? agentList(pastState, false) : <div class="nav-empty nested">Lecture du journal…</div>)}
             </div>
           );
         })}

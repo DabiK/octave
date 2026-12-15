@@ -7,7 +7,7 @@ import test from "node:test";
 import { readJournal, rememberFolder } from "../gui/server/home.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
-import { agentRows, sessionEntries } from "../gui/src/store/sessions.ts";
+import { agentRows, sessionEntries, sessionRow } from "../gui/src/store/sessions.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
@@ -98,4 +98,11 @@ test("la barre latérale range chaque session avec ses sous-agents", () => {
     [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session sans message"], ["a", "past", "Ancienne"]]);
   assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
   assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["lecteur", 1], ["vérificateur", 2]], "la session est la ligne au-dessus de ses agents");
+  const [current, live, past] = sessionEntries(state, home);
+  assert.deepEqual(sessionRow(current!, { agents: 0, selected: "main", folded: false }), { foldable: false, on: true }, "sans sous-agent, pas de flèche");
+  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "child:1", folded: false }), { foldable: true, on: false });
+  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "child:1", folded: true }), { foldable: true, on: true }, "repliée, la session garde la surbrillance");
+  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "", folded: true }), { foldable: true, on: false }, "réglages ouverts : rien de surligné");
+  assert.deepEqual(sessionRow(live!, { folded: true }), { foldable: false, on: false });
+  assert.deepEqual(sessionRow(past!, { folded: true }), { foldable: true, on: false }, "session passée pas encore relue : ses agents restent à découvrir");
 });

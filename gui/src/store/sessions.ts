@@ -30,3 +30,15 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
 export function agentRows(state: AppState): AgentInfo[] {
   return state.agentOrder.filter(id => id !== "main").map(id => state.agents[id]).filter((agent): agent is AgentInfo => Boolean(agent));
 }
+
+/**
+ * Flèche et surbrillance d'une ligne de session. `agents` : nombre de sous-agents connus (inconnu tant qu'une session passée n'est pas relue) ;
+ * `selected` : l'agent lu dans cette session, `main` pour son propre fil, absent si elle n'est pas affichée.
+ */
+export function sessionRow(entry: SessionEntry, { agents, selected, folded }: { agents?: number; selected?: string; folded: boolean }): { foldable: boolean; on: boolean } {
+  // Une flèche seulement s'il y a des agents à montrer, ou à découvrir dans le journal d'une session passée.
+  const foldable = entry.kind === "live" ? false : agents === undefined ? entry.kind === "past" : agents > 0;
+  // Repliée, la session porte la surbrillance de l'agent choisi, devenu invisible.
+  const on = selected === "main" || (Boolean(selected) && (folded || !foldable));
+  return { foldable, on };
+}
