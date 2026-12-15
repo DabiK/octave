@@ -6,6 +6,8 @@ import type { TaskResult } from "../task-result.ts";
 import type { AuthNotice, EngineSettings } from "./control.ts";
 import type { PythonValue, PythonValueRequest } from "../chat-python.ts";
 import type { VariablesSnapshot } from "./pythons.ts";
+import type { AgentSession } from "../session.ts";
+export type Coordination = ReturnType<AgentSession["coordination"]>;
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
@@ -18,6 +20,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
+  | { type: "coordination"; id: string }
   | ({ type: "variable"; id: string; agentId: string } & PythonValueRequest);
 export type EngineResult =
   | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
@@ -39,6 +42,7 @@ export type EngineMessage =
   | { type: "settings"; settings: EngineSettings }
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
+  | { type: "coordination"; request: string; coordination: Coordination }
   | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
   | EngineResult
   | { type: "closing"; reason: string };
@@ -64,6 +68,7 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
   const agentId = field("agentId");
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
+  if (value.type === "coordination") return { type: "coordination", id };
   const name = field("name"), path = fields.path, offset = fields.offset ?? 0;
   if (value.type === "variable" && agentId && name && Array.isArray(path) && path.every(item => Number.isSafeInteger(item)) && Number.isSafeInteger(offset))
     return { type: "variable", id, agentId, name, path: path as number[], offset: offset as number };

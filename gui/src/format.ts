@@ -1,3 +1,4 @@
+import type { Reminder } from "./protocol/frames.ts";
 // Mises en forme partagées par les vues. Fonctions pures.
 
 /** Durée lisible en français : « 0,8 s », « 12 s », « 3 min 40 », « 1 h 05 ». */
@@ -37,3 +38,22 @@ export function sizeOf(type: string, preview: string): string {
 
 /** Le moteur n'ouvre pas les objets (modules, fonctions, classes) : il n'en connaît que le nom. */
 export const OPAQUE_TYPE = "objet personnalisé/module/fonction";
+
+/** Échéance d'un rappel, dite avec les seules données du moteur. */
+export function reminderDue(reminder: Reminder): string {
+  if (reminder.kind === "finish") return "avant la remise";
+  if (reminder.kind === "calls" && reminder.calls !== undefined) return `dans ${reminder.calls} appel${reminder.calls > 1 ? "s" : ""} au modèle`;
+  if (reminder.kind === "change") return `au changement de ${reminder.space ?? "?"}${reminder.lot ? ` · ${reminder.lot}` : ""}`;
+  if (reminder.kind === "minutes" && reminder.minutes !== undefined) {
+    const minutes = Math.ceil(reminder.minutes);
+    return `dans ${minutes} min${reminder.remaining && reminder.remaining > 1 ? ` · ${reminder.remaining} fois` : ""}`;
+  }
+  return reminder.kind;
+}
+
+export function ago(at: string, now: number): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (!Number.isFinite(seconds)) return "";
+  return seconds < 60 ? "à l’instant" : seconds < 3600 ? `il y a ${Math.floor(seconds / 60)} min` : `il y a ${Math.floor(seconds / 3600)} h`;
+}
+

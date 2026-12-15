@@ -45,6 +45,19 @@ export interface PythonValue {
   name: string; path: number[]; offset: number; type: string; preview: string; total: number; omitted: number; next: number | null; text?: string;
   children: { index: number; label: string; type: string; preview: string; expandable: boolean }[];
 }
+export type SharedRight = "read" | "append" | "write";
+export interface SharedLot { id: string; version: number; owner: string | null; state: "available" | "reserved"; title?: string }
+export interface Reminder { id: string; message: string; kind: string; minutes?: number; remaining?: number; calls?: number; space?: string; lot?: string }
+export interface TeamMessage { seq: number; from: string; to: string; text: string; receivedAt: string }
+/** Coordination de l'équipe lue dans le moteur : aucune valeur d'espace, seulement noms, versions, lots, droits, messages et rappels. */
+export interface Coordination {
+  spaces: { name: string; version: number }[];
+  lots: { name: string; lots: SharedLot[] }[];
+  access: Record<string, Record<string, SharedRight>>;
+  messages: TeamMessage[];
+  progress: Record<string, string>;
+  reminders: Record<string, Reminder[]>;
+}
 export type AuthStep =
   | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info"; message: string }
   | { state: "prompt"; message: string; options?: { id: string; label: string }[] }
@@ -54,6 +67,7 @@ export type Frame =
   | { type: "settings"; settings: Settings }
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
+  | { type: "coordination"; request: string; coordination: Coordination }
   | ({ type: "auth"; provider: string } & AuthStep)
   | { type: "hello"; protocol: number; schemaVersion: number; sessionId: string; model: string; activity: Activity }
   | { type: "event"; event: JournalEvent }
@@ -80,7 +94,8 @@ export type ControlCommand =
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
-  | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number };
+  | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
+  | { type: "coordination"; id: string };
 export type ControlRequest = ControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
 
 export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -130,6 +145,28 @@ function pythonValue(value: unknown): PythonValue | undefined {
   return { name: value.name, path: value.path as number[], offset: count(value.offset) ? value.offset : 0, type: value.type, preview: value.preview,
     total: count(value.total) ? value.total : 0, omitted: count(value.omitted) ? value.omitted : 0, next: count(value.next) ? value.next : null,
     ...(typeof value.text === "string" ? { text: value.text } : {}), children };
+}
+const rights = new Set(["read", "append", "write"]);
+const list = <T,>(value: unknown, item: (entry: unknown) => T | undefined): T[] => Array.isArray(value) ? value.map(item).filter((entry): entry is T => entry !== undefined) : [];
+function coordination(value: unknown): Coordination | undefined {
+  if (!isFields(value)) return;
+  const record = <T,>(source: unknown, item: (entry: unknown) => T | undefined): Record<string, T> => isFields(source)
+    ? Object.fromEntries(Object.entries(source).map(([key, entry]) => [key, item(entry)] as const).filter((pair): pair is [string, T] => pair[1] !== undefined)) : {};
+  return {
+    spaces: list(value.spaces, space => isFields(space) && text(space.name) && count(space.version) ? { name: space.name, version: space.version } : undefined),
+    lots: list(value.lots, table => isFields(table) && text(table.name) ? { name: table.name, lots: list(table.lots, lot => isFields(lot) && text(lot.id) && count(lot.version)
+      && (lot.owner === null || text(lot.owner)) && (lot.state === "available" || lot.state === "reserved")
+      ? { id: lot.id, version: lot.version, owner: lot.owner as string | null, state: lot.state, ...(text(lot.title) ? { title: lot.title } : {}) } : undefined) } : undefined),
+    access: record(value.access, access => isFields(access) ? Object.fromEntries(Object.entries(access).filter((pair): pair is [string, SharedRight] => typeof pair[1] === "string" && rights.has(pair[1]))) : undefined),
+    messages: list(value.messages, message => isFields(message) && count(message.seq) && text(message.from) && text(message.to) && text(message.text) && text(message.receivedAt)
+      ? { seq: message.seq, from: message.from, to: message.to, text: message.text, receivedAt: message.receivedAt } : undefined),
+    progress: record(value.progress, entry => text(entry) ? entry : undefined),
+    reminders: record(value.reminders, entries => Array.isArray(entries) ? list(entries, entry => isFields(entry) && text(entry.id) && text(entry.message) && text(entry.kind) ? {
+      id: entry.id, message: entry.message, kind: entry.kind,
+      ...(typeof entry.minutes === "number" && Number.isFinite(entry.minutes) ? { minutes: entry.minutes } : {}),
+      ...(count(entry.remaining) ? { remaining: entry.remaining } : {}), ...(typeof entry.calls === "number" && Number.isSafeInteger(entry.calls) ? { calls: entry.calls } : {}),
+      ...(text(entry.space) ? { space: entry.space } : {}), ...(text(entry.lot) ? { lot: entry.lot } : {}) } : undefined) : undefined),
+  };
 }
 function auth(value: Fields): Frame | undefined {
   if (!text(value.provider)) return;
@@ -197,6 +234,10 @@ export function parseFrame(raw: string): Frame | undefined {
     case "variables": {
       const parsed = snapshot(value.snapshot);
       return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed } : undefined;
+    }
+    case "coordination": {
+      const parsed = coordination(value.coordination);
+      return parsed && text(value.request) ? { type: "coordination", request: value.request, coordination: parsed } : undefined;
     }
     case "variable": {
       const parsed = pythonValue(value.value);

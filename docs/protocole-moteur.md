@@ -76,6 +76,18 @@ Un moteur qui offre l’inspection accepte deux commandes de plus. Chacune exéc
 
 La réponse ne part qu’au client qui a posé la question, suivie de son accusé. Elle passe par le masque du journal. Un moteur sans inspection refuse ces commandes par accusé.
 
+### Coordination de l’équipe (extension additive)
+
+`{ type: "coordination", id }` répond au seul client demandeur `{ type: "coordination", request, coordination }`, masqué, puis l’accusé. La lecture porte sur l’état JavaScript de la session : elle n’exécute pas de Python et reste possible pendant un tour.
+
+- `lots` : tableaux de lots, avec pour chaque lot `id`, `version`, `owner`, `state` (`available` ou `reserved`) et, s’il existe, un titre court tiré de `title` ou `titre` (120 caractères au plus). Aucune autre donnée de lot.
+- `spaces` : noms et versions des espaces partagés classiques, sans leurs valeurs.
+- `access` : droits délégués à chaque worker (`read`, `append`, `write`). Le principal écrit partout.
+- `messages`, `progress` : messages `team` et progressions du tour en cours. La lecture ne marque rien comme lu.
+- `reminders` : rappels en attente par agent, comme `reminder.list`.
+
+Messages, progressions et rappels vivent le temps d’un tour.
+
 ## Exemple abrégé
 
 ```text

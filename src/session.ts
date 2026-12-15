@@ -115,6 +115,7 @@ interface Child {
   runtime?: PythonRuntime;
   agent?: Agent;
   variablesObserved?: true;
+  reminders?: Reminders;
   done: Promise<void>;
 }
 
@@ -597,6 +598,14 @@ export class AgentSession {
     return Array.from(this.children.values()).filter(child => child.parentId === parentId);
   }
 
+  /** Coordination de l'équipe, en lecture seule et sans Python : espaces et lots, droits, messages, progressions, rappels. */
+  coordination() {
+    const reminders: Record<string, ReturnType<Reminders["overview"]>> = {};
+    if (this.reminders?.overview().length) reminders.main = this.reminders.overview();
+    for (const child of this.children.values()) if (child.status === "running" && child.reminders?.overview().length) reminders[child.id] = child.reminders.overview();
+    return { ...this.shared.overview(), ...this.mailbox.overview(), reminders };
+  }
+
   private teamPeers(owner?: Child): TeamMember[] {
     const peers: TeamMember[] = this.directChildren(owner?.id ?? "main")
       .filter(child => child.teamBrief !== undefined)
@@ -895,7 +904,7 @@ export class AgentSession {
 
   private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.request;
-    const reminders = this.remindersFor(child.id);
+    const reminders = child.reminders = this.remindersFor(child.id);
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
