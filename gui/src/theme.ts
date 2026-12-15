@@ -12,6 +12,14 @@ interface Root { dataset: Record<string, string | undefined>; style: { colorSche
 export function readTheme(storage: Storage | undefined): Theme {
   try { const value = storage?.getItem(KEY); return THEMES.includes(value as Theme) ? value as Theme : "system"; } catch { return "system"; }
 }
+/** Préférence du système, si le navigateur sait la suivre. Sans elle, la page reste sombre en « Système ». */
+export function systemMedia(scope: { matchMedia?: unknown }): Media | undefined {
+  try {
+    if (typeof scope.matchMedia !== "function") return undefined;
+    const media = (scope.matchMedia as (query: string) => Partial<Media>)("(prefers-color-scheme: light)");
+    return typeof media?.addEventListener === "function" ? media as Media : undefined;
+  } catch { return undefined; }
+}
 export const resolveTheme = (theme: Theme, prefersLight: boolean): "dark" | "light" => theme === "system" ? (prefersLight ? "light" : "dark") : theme;
 
 /** Applique l'apparence sur la racine du document et suit le système tant que « Système » est choisi. */

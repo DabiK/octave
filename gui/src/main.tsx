@@ -7,12 +7,12 @@ import { createEngineClient } from "./protocol/client.ts";
 import { PENDING, createLauncher } from "./protocol/launcher.ts";
 import { createStore } from "./store/store.ts";
 import { Boundary } from "./views/Boundary.tsx";
-import { createTheme } from "./theme.ts";
+import { createTheme, systemMedia } from "./theme.ts";
 
-// Avant tout rendu, pour que la page ne clignote pas dans l'autre thème.
+// Avant tout rendu. La feuille de style suit déjà le système avant ce script ; seul un choix contraire au système peut clignoter.
 let storage: Storage | undefined;
 try { storage = localStorage; } catch { /* Stockage refusé : thème du système. */ }
-const theme = createTheme(document.documentElement, storage, matchMedia("(prefers-color-scheme: light)"));
+const theme = createTheme(document.documentElement, storage, systemMedia(globalThis));
 
 interface Access { url: string; token: string; launcher?: string }
 const STORAGE = "octave:moteur";

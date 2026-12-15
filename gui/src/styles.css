@@ -9,10 +9,20 @@
 /* Thème clair : mêmes rôles, valeurs de la maquette « Clair ». */
 :root[data-theme="light"] {
   --bg: #FFFFFF; --panel: #F8F8F6; --raised: #EFEFEB; --line: #E7E7E2; --line-strong: #D6D6D0;
-  --text: #1B1B1A; --muted: #6A6A66; --faint: #A3A39E; --off: #C9C9C3;
+  --text: #1B1B1A; --muted: #6A6A66; --faint: #71716C; --off: #A8A8A2;
   --green: #1F7A50; --red: #B3372F; --red-line: #F0CFCB; --amber: #C2410C;
   --hover: #F3F3F0; --hover-soft: #F5F5F2;
   color-scheme: light;
+}
+/* Avant le script : un système en clair ne voit pas d'abord la page sombre. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #FFFFFF; --panel: #F8F8F6; --raised: #EFEFEB; --line: #E7E7E2; --line-strong: #D6D6D0;
+    --text: #1B1B1A; --muted: #6A6A66; --faint: #71716C; --off: #A8A8A2;
+    --green: #1F7A50; --red: #B3372F; --red-line: #F0CFCB; --amber: #C2410C;
+    --hover: #F3F3F0; --hover-soft: #F5F5F2;
+    color-scheme: light;
+  }
 }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; }
