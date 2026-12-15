@@ -22,12 +22,50 @@
 
 ---
 
-**Octave est un harnais d’agents pour le terminal.** Demandez-lui d’explorer un dépôt, de comparer deux correctifs ou de vérifier une interface. L’agent principal garde ses données en Python d’un message à l’autre. Vous pouvez inspecter ses calculs, suivre les agents qu’il lance et réorienter le travail en cours.
+## Un seul outil. L’agent écrit la suite.
+
+**Octave est un harnais agentique à outil unique** (*single-tool harness*). Avec `python_repl`, l’agent dispose d’un environnement Python persistant qu’il peut programmer au fil de la mission. Il y écrit ses propres fonctions, enchaîne les actions et orchestre d’autres agents selon les résultats obtenus.
+
+> **« Pourquoi les tests échouent-ils depuis le dernier commit ? »**
+
+L’agent lance les tests. S’ils échouent, son code transmet un extrait du journal à deux agents qui travaillent en parallèle. L’un examine le dernier commit. L’autre vérifie que les tests correspondent à la documentation. Le tout dans une seule cellule Python.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/octave-parcours-mobile.svg">
-  <img src="assets/octave-parcours.svg" alt="L’agent principal utilise python_repl pour travailler directement, déléguer à un worker ou ouvrir un fork avec une copie de son état.">
+  <img src="assets/octave-parcours.svg" alt="Dans python_repl, l’agent lance les tests. En cas d’échec, il confie le code et les tests à deux agents en parallèle, puis rassemble leurs analyses.">
 </picture>
+
+**Harness as code.** Le résultat d’une action devient l’entrée de la suivante. Toute l’enquête tient dans une fonction que l’agent vient d’écrire. Après un correctif, il peut la rappeler et comparer les nouveaux résultats aux précédents, toujours en mémoire.
+
+<details>
+<summary><strong>Voir la cellule Python qui orchestre l’enquête</strong></summary>
+
+Voici un exemple de code que l’agent peut écrire dans un projet Node.js.
+
+```python
+async def diagnostiquer(commande):
+    tests = await bash(commande)
+    if tests.exit_code == 0:
+        return []
+
+    extrait = tests.output[-2000:]
+    pistes = [
+        "Cherche dans le dernier commit ce qui pourrait expliquer cet échec.",
+        "Vérifie si les attentes des tests correspondent au contrat documenté.",
+    ]
+    agents = [
+        await task.spawn(f"{piste}\n{extrait}", constraints="Lecture seule")
+        for piste in pistes
+    ]
+    return await task.wait(agents)
+
+rapports = await diagnostiquer("npm test")
+print(rapports)
+```
+
+La fonction et les rapports restent disponibles dans le REPL. Après une correction, l’agent peut exécuter `nouveaux = await diagnostiquer("npm test")` et comparer les résultats.
+
+</details>
 
 ## Démarrage
 
@@ -53,7 +91,7 @@ Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’a
 
 ## Sous le capot
 
-Pi dispose d’un seul outil, **`python_repl`**. Chaque agent exécute ses cellules dans son propre processus Python. Il peut y garder une grande quantité de données et n’afficher que les lignes utiles au modèle.
+Chaque agent Pi dispose de son propre Python. D’une cellule à l’autre, il retrouve ses fonctions, ses variables et les données qu’il a choisi de conserver. L’agent choisit les extraits à montrer au modèle et les données à partager avec les autres agents.
 
 | Besoin | Ce que l’agent peut faire |
 | :--- | :--- |
