@@ -45,6 +45,11 @@ export class TeamMailbox {
     this.finishDeferred.clear();
   }
 
+  /** Messages et progressions du tour, en lecture seule, sans rien marquer comme lu. */
+  overview(): { messages: TeamMessage[]; progress: Record<string, string> } {
+    return { messages: this.messages.map(message => ({ ...message })), progress: Object.fromEntries(this.progress) };
+  }
+
   notice(actor: string): TeamNotice | undefined {
     const batch = this.unread.get(actor);
     if (!batch || this.remindEvery === 0) return undefined;

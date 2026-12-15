@@ -12,8 +12,9 @@ import { needsConnection } from "./store/reducer.ts";
 import { Sidebar } from "./views/Sidebar.tsx";
 import { Thread } from "./views/Thread.tsx";
 import { Variables } from "./views/Variables.tsx";
+import { Lots } from "./views/Lots.tsx";
 
-type View = "thread" | "cells" | "variables";
+type View = "thread" | "cells" | "variables" | "lots";
 type Page = "session" | "settings" | "onboarding";
 
 export function App({ store, client }: { store: Store; client: EngineClient }) {
@@ -74,7 +75,7 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             {tab("thread", "Fil")}
             {tab("cells", `Cellules · ${state.cellCount}`)}
             {tab("variables", "Variables")}
-            <button class="tab" disabled title="Lots partagés : à venir">Lots<span class="soon">à venir</span></button>
+            {tab("lots", "Lots")}
           </nav>
         </header>
         <Boundary name="Connexion">
@@ -94,6 +95,13 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             <Composer state={state} connection={connection} client={client} />
           </Boundary>
         </div>
+        {view === "lots" && (
+          <div class="view">
+            <Boundary name="Lots">
+              <Lots state={state} client={client} live={live} />
+            </Boundary>
+          </div>
+        )}
         {view === "variables" && (
           <div class="view">
             <Boundary name="Variables">

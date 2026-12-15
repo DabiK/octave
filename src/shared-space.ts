@@ -96,6 +96,23 @@ export class SharedSpaces {
     return { ...result };
   }
 
+  /**
+   * Vue d'ensemble pour les interfaces : noms et versions des espaces, métadonnées des lots, droits des agents.
+   * Aucune valeur d'espace ; d'un lot, seul son titre (`title`, sinon `titre`) quand il existe.
+   * Le titre n'est pas coupé ici : le masque des secrets doit passer avant toute coupe.
+   */
+  overview() {
+    const title = (lot: Lot) => {
+      const value = [lot.data.title, lot.data.titre].find(item => typeof item === "string" && item.trim());
+      return typeof value === "string" ? value.trim() : undefined;
+    };
+    return {
+      spaces: Array.from(this.rows, ([name, row]) => ({ name, version: row.version })),
+      lots: Array.from(this.lots, ([name, lots]) => ({ name, lots: Array.from(lots, ([id, lot]) => ({ ...lotMetadata(id, lot), ...(title(lot) ? { title: title(lot) } : {}) })) })),
+      access: Object.fromEntries(Array.from(this.access, ([actor, access]) => [actor, { ...access }])),
+    };
+  }
+
   permissions(actor: string): SharedAccess { return actor === "main" ? { "*": "write" } : { ...this.access.get(actor) }; }
 
   /** Lecture de version uniquement, avec les mêmes droits que le bloc Python. */

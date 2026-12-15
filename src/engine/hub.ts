@@ -6,7 +6,7 @@ import type { AgentSession } from "../session.ts";
 import type { SessionEvent, SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
-import type { EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
+import type { Coordination, EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
 import type { EnginePythons } from "./pythons.ts";
@@ -36,6 +36,7 @@ export class EngineHub {
   private closing?: string;
   private control?: EngineControl;
   private pythons?: EnginePythons;
+  private coordination?: () => Coordination;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
 
@@ -66,6 +67,8 @@ export class EngineHub {
   bindControl(control: EngineControl): void { this.control = control; }
   /** Offre l'inspection des variables Python aux clients. */
   bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
+  /** Offre la vue de coordination (espaces, lots, droits, messages, rappels) aux clients. */
+  bindCoordination(read: () => Coordination): void { this.coordination = read; }
 
   /** Lecture des variables : réponse au seul client qui la demande, jamais journalisée ni diffusée. */
   private inspect(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "variables" | "variable" }>): void {
@@ -101,6 +104,19 @@ export class EngineHub {
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
+    if (command.type === "coordination") {
+      // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
+      if (!this.coordination) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Vue de coordination indisponible sur ce moteur." }); return; }
+      let coordination: Coordination;
+      try { coordination = this.coordination(); }
+      catch { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Lecture de la coordination échouée." }); return; }
+      const frame = wireCopy({ type: "coordination", request: command.id, coordination }, text => this.log.mask(text)) as Extract<EngineMessage, { type: "coordination" }>;
+      // Titres coupés après le masque : un secret à cheval sur la coupe ne peut pas en sortir à moitié.
+      for (const table of frame.coordination.lots) for (const lot of table.lots) if (lot.title && lot.title.length > 120) lot.title = lot.title.slice(0, 119) + "…";
+      if (!this.send(peer, frame)) return;
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
     const { id } = command, control = this.control;
     const refuse = (reason: string) => { this.send(peer, { type: "ack", id, ok: false, reason }); };
     const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };

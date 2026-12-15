@@ -34,12 +34,7 @@ export class Reminders {
 
   handle(data: Record<string, unknown>, cell?: string) {
     if (!cell || data.cell !== cell) return fail("Rappel réservé à la cellule active.");
-    if (data.type === "reminder.list") return Array.from(this.entries.values(), entry => {
-      const t = entry.trigger;
-      const due = t.kind === "minutes" ? { minutes: Math.max(0, t.at - this.now()) / 60000, remaining: t.remaining }
-        : t.kind === "calls" ? { calls: t.at - this.calls } : t.kind === "change" ? { space: t.space, lot: t.lot } : {};
-      return { id: entry.id, message: entry.message, kind: t.kind, ...due };
-    });
+    if (data.type === "reminder.list") return this.overview();
     if (data.type === "reminder.cancel") return typeof data.id === "string" && this.entries.delete(data.id);
     if (this.entries.size >= 16) return fail("Au plus 16 rappels en attente par agent.");
     if (typeof data.message !== "string" || !data.message.trim() || data.message.length > 512)
@@ -48,6 +43,16 @@ export class Reminders {
     const id = randomUUID();
     this.entries.set(id, { id, message: data.message.trim(), trigger });
     return id;
+  }
+
+  /** Rappels en attente, en lecture seule : la même vue que `reminder.list`, pour les interfaces. */
+  overview() {
+    return Array.from(this.entries.values(), entry => {
+      const t = entry.trigger;
+      const due = t.kind === "minutes" ? { minutes: Math.max(0, t.at - this.now()) / 60000, remaining: t.remaining }
+        : t.kind === "calls" ? { calls: t.at - this.calls } : t.kind === "change" ? { space: t.space, lot: t.lot } : {};
+      return { id: entry.id, message: entry.message, kind: t.kind, ...due };
+    });
   }
 
   private trigger(data: Record<string, unknown>): Trigger {
