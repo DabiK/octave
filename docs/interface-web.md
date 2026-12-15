@@ -24,7 +24,7 @@ La première session travaille dans le dossier du processus, c’est-à-dire le 
 - le lanceur y démarre un moteur, avec les mêmes options de délégation et de compaction, et le fichier `.env.local` du dossier d’où le lanceur est parti ;
 - la page se recharge sur ce moteur, puis envoie le premier message dès que le moteur l’accepte.
 
-La barre latérale liste les sessions de ces dossiers, comme l’accueil. Un clic sur une session passée ouvre sa conversation dans la page, lue dans son journal sans lancer de moteur, avec un bouton **Reprendre cette session**. Une session déjà ouverte par ce lanceur (pastille verte) s’ouvre dans sa page.
+La barre latérale n’a qu’une liste, **Sessions** : la session de la page d’abord, puis les quinze plus récentes de ces dossiers. Chaque session se replie ou se déplie (flèche) sur son principal et ses sous-agents, indentés selon leur profondeur. Un clic sur une session passée ouvre sa conversation dans la page, lue dans son journal sans lancer de moteur, avec un bouton **Reprendre cette session** ; ses agents se déplient sous elle et chacun s’ouvre en lecture. Une session déjà ouverte par ce lanceur s’ouvre dans sa page.
 
 L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde de reprise (au moins un tour terminé) ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
 
@@ -32,7 +32,7 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 ## Ce que la page montre
 
-- **Barre latérale** : le principal et ses agents, avec leur état. Un clic sur un agent ouvre sa conversation.
+- **Barre latérale** : les sessions, chacune repliable sur son principal et ses agents, avec leur état. Un clic sur un agent ouvre sa conversation.
 - **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
 - **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort du principal entre deux tours.
 - **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de son agent parent. Pendant un tour, « Arrêter le tour » y interrompt le principal et toute son équipe. Les messages viennent des extraits bornés du journal.

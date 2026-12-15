@@ -7,6 +7,7 @@ import test from "node:test";
 import { readJournal, rememberFolder } from "../gui/server/home.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
+import { agentRows, sessionEntries } from "../gui/src/store/sessions.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
@@ -79,4 +80,22 @@ test("une session arrêtée en plein travail se relit sans cellule ni worker en 
   ]);
   assert.deepEqual(Object.values(state.cells).map(cell => cell.status), ["interrupted"]);
   assert.equal(state.agents["child:1"]?.status, "cancelled");
+});
+
+test("la barre latérale range chaque session avec son principal et ses sous-agents", () => {
+  const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
+  const state = replayJournal(id, "openai/gpt-essai", [
+    event("user_message", { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, "main"),
+    event("worker_created", { name: "lecteur", parentAgentId: "main", kind: "spawn", depth: 1 }, "child:1"),
+    event("worker_created", { name: "vérificateur", parentAgentId: "child:1", kind: "spawn", depth: 2 }, "child:2"),
+  ]);
+  const row = (sessionId: string, startedAt: string, title?: string) => ({ id: sessionId, folder: "/p", startedAt, status: "finished", model: "m", ...(title ? { title } : {}) });
+  const home = { folders: [], live: ["b"], currentSession: id, sessions: [row("a", "2026-11-01", "Ancienne"), row(id, "2026-12-01"), row("b", "2026-11-20", "Autre moteur"), row("c", "2026-11-10")] };
+  home.sessions.sort((x, y) => y.startedAt.localeCompare(x.startedAt));
+  assert.deepEqual(sessionEntries(state, home).map(entry => [entry.id, entry.kind, entry.title]),
+    [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session sans message"], ["a", "past", "Ancienne"]]);
+  assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
+  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["principal", 0], ["lecteur", 1], ["vérificateur", 2]]);
 });

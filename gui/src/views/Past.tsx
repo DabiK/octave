@@ -1,12 +1,11 @@
-import { useMemo, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { folderName } from "../format.ts";
 import type { Journal, Launcher } from "../protocol/launcher.ts";
-import { replayJournal } from "../store/journal.ts";
+import type { AppState } from "../store/state.ts";
 import { Thread } from "./Thread.tsx";
 
 /** Session passée, lue dans son journal sans lancer de moteur. « Reprendre » la relance comme `--resume`. */
-export function Past({ journal, launcher, agentId, onClose }: { journal: Journal; launcher: Launcher; agentId: string; onClose(): void }) {
-  const state = useMemo(() => replayJournal(journal.session.id, journal.session.model, journal.events), [journal]);
+export function Past({ journal, state, launcher, agentId, onClose }: { journal: Journal; state: AppState; launcher: Launcher; agentId: string; onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const resume = async () => {

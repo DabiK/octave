@@ -14,3 +14,9 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
     Quand la page relit ce journal
     Alors la cellule est marquée interrompue et le worker annulé
     Et aucun chronomètre ne tourne
+
+  Scénario: la barre latérale range chaque session avec son principal et ses sous-agents
+    Étant donné la session de la page, une session servie par un autre moteur et deux sessions passées
+    Quand la barre latérale les liste
+    Alors une seule liste « Sessions » commence par la session de la page, puis les autres de la plus récente à la plus ancienne
+    Et chaque session déroule son principal puis ses sous-agents avec leur profondeur

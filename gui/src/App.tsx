@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { replayJournal } from "./store/journal.ts";
 import type { EngineClient } from "./protocol/client.ts";
 import { useStore } from "./hooks.ts";
 import type { Store } from "./store/store.ts";
@@ -49,6 +50,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
     launcher.journal(id).then(journal => setPast(now => now?.id === id ? { id, journal } : now),
       cause => setPast(now => now?.id === id ? { id, error: cause instanceof Error ? cause.message : "Journal illisible." } : now));
   };
+  // Relue une fois par journal, partagée par la barre latérale (ses agents) et la vue de lecture.
+  const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
@@ -90,7 +93,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
       <Boundary name="Agents">
         <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
-          pastOpen={page === "past" ? past?.id : undefined} onPast={launcher ? openPast : undefined}
+          pastOpen={page === "past" ? past?.id : undefined} pastState={pastState} pastSelected={page === "past" ? agentId || "main" : undefined}
+          onPast={launcher ? openPast : undefined} onPastAgent={id => setAgentId(id === "main" ? "" : id)}
           onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
       </Boundary>
       {page === "settings" && (
@@ -113,7 +117,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
       {page === "past" && launcher && past && (
         <main class="main">
           <Boundary name="Session passée">
-            {past.journal ? <Past journal={past.journal} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
+            {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
               : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div>
                 {past.error && <button class="btn" onClick={() => setPage("session")}>Fermer</button>}</div>}
           </Boundary>
