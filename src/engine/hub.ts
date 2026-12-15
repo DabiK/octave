@@ -110,7 +110,10 @@ export class EngineHub {
       let coordination: Coordination;
       try { coordination = this.coordination(); }
       catch { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Lecture de la coordination échouée." }); return; }
-      if (!this.send(peer, wireCopy({ type: "coordination", request: command.id, coordination }, text => this.log.mask(text)) as EngineMessage)) return;
+      const frame = wireCopy({ type: "coordination", request: command.id, coordination }, text => this.log.mask(text)) as Extract<EngineMessage, { type: "coordination" }>;
+      // Titres coupés après le masque : un secret à cheval sur la coupe ne peut pas en sortir à moitié.
+      for (const table of frame.coordination.lots) for (const lot of table.lots) if (lot.title && lot.title.length > 120) lot.title = lot.title.slice(0, 119) + "…";
+      if (!this.send(peer, frame)) return;
       this.send(peer, { type: "ack", id: command.id, ok: true });
       return;
     }

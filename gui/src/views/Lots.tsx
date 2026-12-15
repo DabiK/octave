@@ -1,4 +1,4 @@
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { useNow } from "../hooks.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import { ago, reminderDue } from "../format.ts";
@@ -13,12 +13,19 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
   const activity = state.session?.activity;
   const view = state.coordination;
   const now = useNow(Boolean(view?.messages.length));
+  // Une seule lecture en vol : un moteur lent ne voit pas s'empiler les relectures.
+  const inFlight = useRef(false);
+  const refresh = () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    void read.run({ type: "coordination" }).finally(() => { inFlight.current = false; });
+  };
   // Lecture à l'ouverture et à chaque changement d'activité ; pendant un tour, relecture régulière (état JavaScript, sans Python).
   useEffect(() => {
     if (!live) return;
-    void read.run({ type: "coordination" });
+    refresh();
     if (activity !== "turn") return;
-    const timer = setInterval(() => { void read.run({ type: "coordination" }); }, 2000);
+    const timer = setInterval(refresh, 2000);
     return () => clearInterval(timer);
   }, [live, activity]);
   const name = (id: string) => id === "main" ? "principal" : state.agents[id]?.name ?? id;
@@ -29,7 +36,7 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
   return (
     <div class="lots">
       <div class="chips pad-bottom">
-        <button class="chip" disabled={!live || read.busy} onClick={() => read.run({ type: "coordination" })}>{read.busy ? "Lecture…" : "Relire"}</button>
+        <button class="chip" disabled={!live || read.busy} onClick={refresh}>{read.busy ? "Lecture…" : "Relire"}</button>
         <span class="sub">{!live ? "Hors ligne : la dernière lecture reste affichée." : activity === "turn" ? "Relu toutes les 2 s pendant le tour." : "Messages, progressions et rappels ne vivent que le temps d’un tour."}</span>
       </div>
       {read.error && <div class="sub bad-text pad-bottom" role="alert">{read.error}</div>}
@@ -108,7 +115,7 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
         <section class="lots-section" aria-label="Rappels">
           <h2 class="section-title">Rappels</h2>
           {reminders.flatMap(([agent, entries]) => entries.map(reminder => (
-            <div key={reminder.id} class="message-row">
+            <div key={`${agent}-${reminder.id}`} class="message-row">
               <div>{reminder.message}</div>
               <div class="sub">{name(agent)} · {reminderDue(reminder)}</div>
             </div>

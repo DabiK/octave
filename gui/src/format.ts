@@ -43,10 +43,10 @@ export const OPAQUE_TYPE = "objet personnalisé/module/fonction";
 export function reminderDue(reminder: Reminder): string {
   if (reminder.kind === "finish") return "avant la remise";
   if (reminder.kind === "calls" && reminder.calls !== undefined) return `dans ${reminder.calls} appel${reminder.calls > 1 ? "s" : ""} au modèle`;
-  if (reminder.kind === "change") return `au changement de ${reminder.space ?? "?"}${reminder.lot ? ` · ${reminder.lot}` : ""}`;
+  if (reminder.kind === "change") return reminder.space ? `au changement de ${reminder.space}${reminder.lot ? ` · ${reminder.lot}` : ""}` : "au changement d’un espace";
   if (reminder.kind === "minutes" && reminder.minutes !== undefined) {
     const minutes = Math.ceil(reminder.minutes);
-    return `dans ${minutes} min${reminder.remaining && reminder.remaining > 1 ? ` · ${reminder.remaining} fois` : ""}`;
+    return `${minutes ? `dans ${minutes} min` : "imminent"}${reminder.remaining && reminder.remaining > 1 ? ` · ${reminder.remaining} fois` : ""}`;
   }
   return reminder.kind;
 }
