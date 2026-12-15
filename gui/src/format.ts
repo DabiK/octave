@@ -54,7 +54,8 @@ export function reminderDue(reminder: Reminder): string {
 export function ago(at: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
   if (!Number.isFinite(seconds)) return "";
-  return seconds < 60 ? "à l’instant" : seconds < 3600 ? `il y a ${Math.floor(seconds / 60)} min` : `il y a ${Math.floor(seconds / 3600)} h`;
+  return seconds < 60 ? "à l’instant" : seconds < 3600 ? `il y a ${Math.floor(seconds / 60)} min`
+    : seconds < 86_400 ? `il y a ${Math.floor(seconds / 3600)} h` : `il y a ${plural(Math.floor(seconds / 86_400), "jour")}`;
 }
 
 

@@ -8,7 +8,7 @@ L’interface web suit une session d’Octave dans le navigateur : fil de la con
 npm run gui
 ```
 
-La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête le moteur et l’interface. Dans un terminal, **Entrée** donne un nouveau lien pour un autre onglet.
+La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête tous les moteurs et l’interface. Dans un terminal, **Entrée** donne un nouveau lien pour un autre onglet.
 
 | Option | Effet |
 | --- | --- |
@@ -18,7 +18,15 @@ La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout r
 
 Exemple : `npm run gui -- --no-open --resume`. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`).
 
-Le dossier de travail de la session est celui du processus. `npm run` se place toujours dans le dépôt d’Octave : pour travailler dans un autre dossier, placez-vous-y, construisez une fois la page avec `npm run gui:build` depuis le dépôt, puis lancez `node /chemin/vers/octave/gui/server/launch.ts`. Le choix du dossier depuis l’interface viendra avec le lanceur de sessions.
+La première session travaille dans le dossier du processus, c’est-à-dire le dépôt d’Octave avec `npm run gui`. Pour une autre, ouvrez l’accueil par **Nouvelle session** :
+
+- saisissez le chemin absolu d’un dossier, ou un chemin qui commence par `~`, puis un premier message si vous voulez ;
+- le lanceur y démarre un moteur, avec les mêmes options de délégation et de compaction, et le fichier `.env.local` du dossier d’où le lanceur est parti ;
+- la page se recharge sur ce moteur, puis envoie le premier message dès que le moteur l’accepte.
+
+L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde de reprise (au moins un tour terminé) ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
+
+Chaque session écrit son journal dans `.harness-state/sessions` de son dossier, sauf `HARNESS_SESSION_LOG_DIR`. Ce dossier n’est pas exclu de Git dans les autres projets : ajoutez-le à leur `.gitignore` si besoin.
 
 ## Ce que la page montre
 
@@ -32,7 +40,7 @@ Le dossier de travail de la session est celui du processus. `npm run` se place t
 
 - **Réglages** : état de chaque fournisseur, connexion et déconnexion, modèle et effort de la session, modèle et effort par défaut. Chaque ligne dit où sa valeur est enregistrée.
 
-Les sessions récentes, le lanceur de sessions et les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivés, avec la mention « à venir ».
+Les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivées, avec la mention « à venir ».
 
 ## Premier lancement et fournisseurs
 
@@ -50,7 +58,8 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 - **Code des cellules du principal.** Avec la compaction active, le journal inscrit le code à la fin de la cellule. Une cellule en cours relue après un rechargement n’a donc pas encore de code.
 - **Questions.** Elles sont éphémères. Une question close pendant une coupure est marquée comme telle, sans sa réponse.
 - **Texte.** Les réponses s’affichent en texte brut, sans rendu Markdown.
-- **Une session par moteur.** La page suit la session du moteur lancé avec elle.
+- **Une session par moteur et par page.** Chaque page suit la session de son moteur. Changer de session recharge la page.
+- **Arrêt.** Tous les moteurs s’arrêtent avec le lanceur, sur Ctrl+C ou un signal d’arrêt, et quand le premier moteur s’arrête. Un lanceur tué de force (`kill -9`) laisse ses moteurs tourner.
 
 ## Pannes et reprises
 
@@ -68,6 +77,8 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 - Le serveur de la page n’écoute que sur `127.0.0.1`, vérifie `Host`, n’envoie aucun en-tête CORS et sert une politique de contenu stricte : scripts, styles et polices du même serveur, connexion au seul moteur.
 - Le jeton du moteur n’est écrit ni dans la page, ni dans une URL de la page, ni dans le terminal. Le lien d’ouverture porte dans son fragment une clé à usage unique, valable dix minutes. La page l’échange contre l’adresse et le jeton, puis l’efface de la barre d’adresse. Les identifiants restent dans le stockage de l’onglet.
 - Limite sur une machine partagée : la clé de lancement apparaît dans le terminal (avec `--no-open`) ou, un court instant, dans les arguments de la commande qui ouvre le navigateur. Elle ne sert qu’une fois et expire en dix minutes, mais un autre utilisateur de la machine qui la lirait à temps obtiendrait le jeton. Le fichier `engine.json`, lui, n’est lisible que par son propriétaire.
+- L’accueil et le lancement de moteurs (`/api/home`, `/api/start`) demandent, en plus des contrôles `Host`, `Origin` et JSON, un secret propre à la page, remis avec le jeton du moteur et gardé comme lui dans l’onglet. La page n’envoie qu’un chemin et, pour une reprise, un identifiant de session : le lanceur vérifie que le dossier existe, que la session est connue de ce dossier, et bâtit lui-même la commande.
+- Chaque page n’autorise par sa politique de contenu que le moteur qu’elle a reçu : passer à une autre session ouvre une nouvelle page avec une nouvelle clé à usage unique.
 - Les polices Geist sont embarquées. La page ne fait aucune requête hors de la machine.
 
 ## Architecture

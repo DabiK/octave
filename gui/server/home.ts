@@ -1,0 +1,87 @@
+// Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
+// Le seul état propre au lanceur est la liste des dossiers déjà ouverts, gardée dans le dossier privé des réglages.
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { listSessions, sessionLogRoot } from "../../src/session-log.ts";
+
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
+export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[] }
+
+const FOLDERS_FILE = "dossiers.json", MAX_FOLDERS = 24, MAX_SESSIONS = 30, TITLE_SCAN_BYTES = 256 * 1024;
+export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Chemin saisi dans la page → dossier réel. Absolu ou commençant par `~`, existant, et un dossier. */
+export async function resolveFolder(input: unknown): Promise<string> {
+  if (typeof input !== "string" || !input.trim() || input.length > 4096 || input.includes("\0")) throw new Error("Chemin de dossier invalide.");
+  const typed = input.trim();
+  const expanded = typed === "~" ? homedir() : typed.startsWith("~/") ? join(homedir(), typed.slice(2)) : typed;
+  if (!isAbsolute(expanded)) throw new Error("Chemin absolu ou commençant par ~ requis.");
+  let path: string;
+  try { path = await realpath(resolve(expanded)); } catch { throw new Error("Dossier introuvable."); }
+  if (!statSync(path).isDirectory()) throw new Error("Ce chemin n’est pas un dossier.");
+  return path;
+}
+
+function readFolders(directory: string): { path: string; openedAt: string }[] {
+  try {
+    const value = JSON.parse(readFileSync(join(directory, FOLDERS_FILE), "utf8")) as unknown;
+    return Array.isArray(value) ? value.filter((entry): entry is { path: string; openedAt: string } =>
+      typeof entry?.path === "string" && isAbsolute(entry.path) && typeof entry.openedAt === "string") : [];
+  } catch { return []; }
+}
+
+/** Retient un dossier ouvert, en tête de liste. Écriture atomique, fichier 0600 dans un dossier 0700. */
+export function rememberFolder(directory: string, path: string, now = new Date()): void {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const folders = [{ path, openedAt: now.toISOString() }, ...readFolders(directory).filter(entry => entry.path !== path)].slice(0, MAX_FOLDERS);
+  const target = join(directory, FOLDERS_FILE), temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(folders, null, 2) + "\n", { mode: 0o600 });
+  renameSync(temporary, target);
+}
+
+/** Premier message de l'utilisateur, tel que le journal l'a gardé (extrait borné et masqué). */
+export function sessionTitle(root: string, id: string): string | undefined {
+  let descriptor: number | undefined;
+  try {
+    descriptor = openSync(join(root, id, "events.jsonl"), "r");
+    const buffer = Buffer.alloc(TITLE_SCAN_BYTES);
+    const read = readSync(descriptor, buffer, 0, buffer.length, 0);
+    for (const line of buffer.subarray(0, read).toString("utf8").split("\n")) {
+      if (!line.includes("\"user_message\"")) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; agentId?: string; data?: { excerpt?: { text?: unknown } } };
+        if (event.type !== "user_message" || (event.agentId ?? "main") !== "main" || typeof event.data?.excerpt?.text !== "string") continue;
+        const title = event.data.excerpt.text.replace(/\s+/g, " ").trim();
+        if (title) return title.length > 80 ? `${title.slice(0, 79)}…` : title;
+      } catch { /* Ligne incomplète : on cherche la suivante. */ }
+    }
+  } catch { /* Journal illisible : pas de titre. */ }
+  finally { if (descriptor !== undefined) closeSync(descriptor); }
+  return undefined;
+}
+
+/** Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles lancées dans ce dossier. */
+export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env): Promise<{ root: string; sessions: RecentSession[] }> {
+  const root = sessionLogRoot(folder, environment);
+  const listed = await listSessions(root).catch(() => []);
+  return { root, sessions: listed.filter(item => resolve(item.identity.cwd) === folder).map(item => {
+    const title = sessionTitle(root, item.identity.sessionId);
+    return { id: item.identity.sessionId, folder, startedAt: item.identity.startedAt, status: item.status, model: item.identity.model, ...(title ? { title } : {}) };
+  }) };
+}
+
+export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env): Promise<Home> {
+  const folders: RecentFolder[] = [], sessions: RecentSession[] = [];
+  for (const entry of readFolders(directory)) {
+    try { if (!statSync(entry.path).isDirectory()) continue; } catch { continue; }
+    const listed = (await folderSessions(entry.path, environment)).sessions;
+    folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: listed[0].startedAt } : {}),
+      active: listed.filter(item => item.status === "active").length });
+    sessions.push(...listed);
+  }
+  sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return { folders, sessions: sessions.slice(0, MAX_SESSIONS) };
+}

@@ -504,8 +504,8 @@ test("le serveur local ne remet le jeton qu'à la page ouverte par le lanceur", 
   assert.equal((await http(server.port, "/", { headers: { Host: `localhost:${server.port}` } })).status, 200);
   assert.equal((await http(server.port, "/", { method: "DELETE" })).status, 405);
 
-  const link = server.mintLink();
-  const key = new RegExp(`^${origin}/#cle=([0-9a-f]{64})$`).exec(link)?.[1];
+  const link = server.mintLink("principal");
+  const key = new RegExp(`^${origin}/\\?moteur=principal#cle=([0-9a-f]{64})$`).exec(link)?.[1];
   assert.ok(key, "la clé voyage dans le fragment, que le navigateur n'envoie à aucun serveur");
   const ask = (body: unknown, headers: Record<string, string> = {}) => http(server.port, "/api/session",
     { method: "POST", headers: { Origin: origin, "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
@@ -521,7 +521,7 @@ test("le serveur local ne remet le jeton qu'à la page ouverte par le lanceur", 
   assert.deepEqual(JSON.parse(granted.body), access);
   assert.equal(granted.headers["cache-control"], "no-store");
   assert.equal((await ask({ key })).status, 403, "la clé ne sert qu'une fois");
-  const other = /#cle=(.+)$/.exec(server.mintLink())![1];
+  const other = /#cle=(.+)$/.exec(server.mintLink("principal"))![1];
   assert.equal((await ask({ key: other }, { Origin: `http://localhost:${server.port}`, Host: `localhost:${server.port}` })).status, 200);
   for (const response of [page, granted, ...responses]) {
     assert.equal(response.headers["access-control-allow-origin"], undefined);
