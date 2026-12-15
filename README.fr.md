@@ -32,16 +32,35 @@
 
 **Harness as code.** Le résultat d’une action devient l’entrée de la suivante. L’agent peut transformer toute une enquête en fonction Python et la réutiliser dès qu’une donnée change.
 
-### Garder les données en mémoire, choisir ce que le modèle voit
+### Trois acheteurs. Une seule place. Peut-on la vendre deux fois ?
 
-> **« La livraison est offerte dès 50 € avant remise. Pourquoi ces deux clients ont-ils payé des frais ? »**
+> **« Une dernière vérification de disponibilité suffit-elle à éviter la double réservation ? »**
 
-Dans cet exemple fictif, l’agent charge **10 000 commandes** dans la variable `commandes`. Il applique la règle métier, conserve les exceptions dans `anomalies` et affiche leur nombre. Le modèle reçoit le décompte. Les 10 000 lignes restent dans Python, disponibles pour la suite sans relire le fichier ni remplir la fenêtre de contexte.
+Octave génère les **756 756 façons** d’entrelacer les cinq étapes d’achat de trois clients. Le parent teste le code initial. Deux forks héritent du simulateur et de ses 11,35 Mo de données, puis chacun essaie un correctif différent.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/octave-contexte-mobile.svg">
-  <img src="assets/octave-contexte.svg" alt="L’agent garde 10 000 commandes dans Python et affiche deux anomalies. Deux forks héritent de son contexte, étudient le seuil et les remises, puis publient leurs constats dans shared.">
+  <img src="assets/octave-contexte.svg" alt="Sur 756 756 scénarios simulés, le code initial vend la place plusieurs fois dans 748 440 cas. Une dernière vérification laisse 461 160 cas de survente. La réservation atomique n’en laisse aucun.">
 </picture>
+
+**2 270 268 simulations en quatre appels au REPL.** Python exécute les boucles sans aucun appel au modèle. Les deux forks publient leurs compteurs dans `shared`. Les 11,35 Mo de données restent hors du contexte du modèle.
+
+Même après une dernière vérification, un autre acheteur peut prendre la place avant la réservation. Quand le code vérifie et réserve en une seule opération indivisible, chaque scénario simulé produit exactement un billet.
+
+<details>
+<summary><strong>Lancer la démo hors ligne · Aucune clé API requise</strong></summary>
+
+Après [installation des dépendances](#démarrage), lancez cette commande à la racine du dépôt.
+
+```sh
+node --test tests/examples/last-seat.test.ts
+```
+
+La [démo](tests/examples/last-seat.test.ts) simule les quatre appels d’outil du modèle et utilise de vraies sessions Octave et de vrais processus Python. La première cellule construit le [simulateur](tests/examples/last-seat.py) et mesure le comportement initial. La deuxième lance les deux forks et recueille leurs résultats. Chaque fork utilise une cellule pour évaluer son correctif.
+
+Chaque acheteur consulte la disponibilité, autorise le paiement, valide la demande, réserve la place et obtient son billet si la réservation aboutit. Le simulateur conserve cet ordre pour chaque acheteur et essaie tous les entrelacements possibles. Les résultats décrivent ce modèle de concurrence. Ils ne prédisent ni la fréquence des incidents en production ni le coût des appels API.
+
+</details>
 
 ### Comprendre une fois, explorer plusieurs pistes
 
@@ -50,57 +69,9 @@ Dans cet exemple fictif, l’agent charge **10 000 commandes** dans la variable 
 | Obtenir un regard indépendant | Un **worker** avec `task.spawn` | Sa mission, la demande d’origine et un Python neuf. |
 | Approfondir une piste | Un **fork** avec `task.fork` | La conversation active du parent et une copie des variables et fonctions Python compatibles. |
 
-Les deux forks connaissent déjà la règle des 50 € et retrouvent la variable `anomalies`. Chaque branche peut tester son hypothèse sans refaire l’analyse ni modifier les variables de l’autre.
-
-Les branches publient leurs observations dans **`shared`**, un espace commun où le parent attribue des droits de lecture, d’ajout ou de modification. Une branche repère un panier à **50 € pile**. L’autre trouve un panier de **55 € ramené à 47 €** par une remise. Le parent peut alors vérifier si le code exige strictement plus de 50 € ou applique le seuil après remise.
+L’agent choisit les extraits à afficher. Les valeurs des variables restent dans Python tant qu’il ne les expose pas. Le code des cellules, les sorties et les erreurs peuvent apparaître dans le contexte du modèle. Chaque fork travaille sur sa propre copie. Le parent attribue à chaque agent des droits de lecture, d’ajout ou de modification sur les [espaces partagés](.agents/skills/shared-repl/SKILL.md).
 
 **Et le coût du contexte ?** Par défaut, les forks reprennent la conversation et l’identifiant de session du parent. Quand le début des requêtes reste identique, le fournisseur peut réutiliser ce préfixe en cache et facturer ces tokens à tarif réduit. Le gain dépend du fournisseur et de la part réellement servie depuis le cache. Le [bilan de session](docs/tui.md#lire-le-bilan-des-tokens) distingue les tokens lus en cache des autres entrées.
-
-<details>
-<summary><strong>Voir le code · Des commandes aux deux pistes</strong></summary>
-
-Le fichier `commandes.json` contient une liste de commandes avec un identifiant `id` et trois montants en centimes, `brut`, `net` et `frais`. Ici, seul le nombre d’anomalies est imprimé.
-
-```python
-import json
-from pathlib import Path
-
-commandes = json.loads(Path("commandes.json").read_text())
-anomalies = [c for c in commandes if c["brut"] >= 5000 and c["frais"] > 0]
-print(len(anomalies))
-```
-
-Dans la cellule suivante, le parent ouvre deux espaces pour que les branches puissent publier indépendamment. Chacune peut lire les observations de l’autre et ajouter les siennes.
-
-```python
-async with shared("seuil", "remises") as bilan:
-    bilan.seuil = []
-    bilan.remises = []
-
-a = await task.fork(
-    "Dans anomalies, relève les paniers à 50 € pile. Ajoute leurs id à shared('seuil').",
-    access={"seuil": "append", "remises": "read"},
-)
-b = await task.fork(
-    "Dans anomalies, relève les paniers dont le net passe sous 50 €. Ajoute leurs id à shared('remises').",
-    access={"seuil": "read", "remises": "append"},
-)
-rapports = await task.wait([a, b])
-
-async with shared("seuil", "remises") as bilan:
-    print(bilan.seuil, bilan.remises)
-```
-
-Par exemple, la première branche peut publier son résultat avec cette cellule.
-
-```python
-async with shared("seuil") as bilan:
-    bilan.seuil.extend(c["id"] for c in anomalies if c["brut"] == 5000)
-```
-
-Les valeurs affectées à des variables ne sont pas automatiquement ajoutées au contexte du modèle. Le code de la cellule, les sorties affichées et les erreurs peuvent y apparaître. Après une [compaction](docs/compaction.md), un fork hérite de la conversation synthétisée. [Fonctionnement des espaces partagés](.agents/skills/shared-repl/SKILL.md)
-
-</details>
 
 <details>
 <summary><strong>Voir le code · Lancer deux workers seulement si les tests échouent</strong></summary>
