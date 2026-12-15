@@ -141,7 +141,7 @@ await refuse(lambda: task.wait(object()), TypeError, 'task.spawn', 'task.list()'
 await refuse(lambda: task.run(''), ValueError, 'objective : texte non vide requis')
 await refuse(lambda: task.spawn('mission', model=''), ValueError, 'model :', 'task.models()')
 await refuse(lambda: task.spawn('mission', scope=''), ValueError, 'scope', 'texte non vide')
-await refuse(lambda: task.wait('enfant', timeout=99), ValueError, 'timeout : 0 à 30 secondes')
+await refuse(lambda: task.wait('enfant', timeout=-1), ValueError, 'timeout : durée en secondes', 'Sans timeout')
 await refuse(lambda: task.fork('mission', workspace='ailleurs'), ValueError, "workspace : 'shared' ou 'isolated'")
 await refuse(lambda: task.checkpoint(''), ValueError, 'name : texte non vide requis')
 await refuse(lambda: bash('true', timeout=-1), ValueError, 'timeout : durée positive')
@@ -220,4 +220,26 @@ assert "status='unstructured'" in affichage and "answer_text='Rapport libre : co
 assert len(affichage) < 600 and str(len(r.answer_text)) in affichage and 'r.answer_text' in affichage, affichage
 assert 'answer_text' not in repr(await task.run('mission enfant structurée', name='structure'))`], {},
     (model, request) => request.includes("structurée") ? reply(model, [FINISH]) : reply(model, [], report));
+});
+
+test("une attente longue de worker s'écrit sans délai plafonné", { timeout: 20_000 }, async () => {
+  const prompts: string[] = [];
+  await principal([`h = await task.spawn('mission enfant', name='enfant')
+assert (await task.wait(h, timeout=45)).status == 'unstructured'
+assert (await task.wait([h], timeout=3600))[0].status == 'unstructured'
+evenement = await wait_any(h, timeout=120)
+assert evenement.source is h and evenement.result.status == 'unstructured'
+for valeur in (-1, float('nan'), float('inf'), True, '2'):
+    try:
+        await task.wait(h, timeout=valeur)
+    except ValueError as erreur:
+        assert 'Sans timeout' in str(erreur), str(erreur)
+    else:
+        raise AssertionError(valeur)
+assert '30' not in task.wait.__doc__ and 'Sans timeout' in task.wait.__doc__
+assert 'Sans timeout' in wait_any.__doc__`], { onAgent: agent => prompts.push(agent.state.systemPrompt) }, model => reply(model, []));
+  const main = prompts[0]!;
+  assert.doesNotMatch(main, /0 à 30|wait_any\(\*sources, timeout=30\)/);
+  assert.match(main, /e = await wait_any\(\*sources\) attend/);
+  assert.match(main, /r = await task\.wait\(h\) attend la remise sans limite/);
 });

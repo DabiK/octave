@@ -337,7 +337,7 @@ assert item.name == h.name and item.model == h.model and item.status == r.status
 assert (await task.collect(item)).status == r.status
 assert (await task.delete(h)).status == r.status
 assert await task.list() == []
-for timeout in [True, -1, float('nan'), float('inf'), '2', 31]:
+for timeout in [True, -1, float('nan'), float('inf'), '2', 10**7]:
     try:
         await task.wait(timeout=timeout)
     except ValueError:

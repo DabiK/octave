@@ -50,3 +50,9 @@ Fonctionnalité: Façades Python homogènes pour les agents
     Étant donné un worker qui répond en texte libre sans task.finish
     Quand le parent affiche sa remise
     Alors print(r) montre le statut unstructured et un extrait borné de r.answer_text
+
+  Scénario: une attente longue de worker s'écrit sans délai plafonné
+    Étant donné un principal qui attend un worker
+    Quand il donne à task.wait ou à wait_any un délai de plus de trente secondes
+    Alors l'attente rend la remise dès qu'elle arrive
+    Et les consignes montrent l'attente sans délai

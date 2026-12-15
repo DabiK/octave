@@ -12,6 +12,9 @@ from harness_record import Record, record
 from harness_wait import wait_request
 
 
+# Plus grand délai d'une minuterie Node (environ 24 jours), en secondes entières. Au-delà, attendre sans timeout.
+_MAX_WAIT_SECONDS = 2_147_483
+
 _NAME_STOP_WORDS = set('a au aux avec ce ces d dans de des du en et la le les l ou pour sur un une the and of to in for objectif'.split())
 
 
@@ -264,15 +267,17 @@ Détail d'une méthode : help(task.spawn)."""
         return await self._remises('task.collect', targets)
 
     async def wait(self, targets=None, *, timeout=None):
-        """Attendre la remise. timeout (0 à 30 secondes) rend l’état courant sans arrêter les enfants.
+        """Attendre la remise. Sans timeout, task.wait attend la remise sans limite, même pour un worker long.
+        timeout en secondes rend l’état courant à expiration (running si l’enfant travaille encore), sans l’arrêter.
         Une cible donne une Remise, plusieurs ou aucune donnent une liste.
         Lire r.status et r.artifact. Pour une réponse libre (unstructured), lire r.answer_text.
         En cas d’échec, lire r.error.
         """
         if timeout is None:
             return await self._remises('task.wait', targets)
-        if type(timeout) not in (int, float) or not 0 <= timeout <= 30:
-            raise ValueError('timeout : 0 à 30 secondes requis. Sans timeout, task.wait attend la remise.')
+        if type(timeout) not in (int, float) or not 0 <= timeout <= _MAX_WAIT_SECONDS:
+            raise ValueError(f'timeout : durée en secondes de 0 à {_MAX_WAIT_SECONDS} (24 jours) requise. '
+                             'Sans timeout, task.wait attend la remise, même longue.')
         return await self._remises('task.wait', targets, timeout_ms=math.ceil(timeout * 1000))
 
     async def _remises(self, operation, targets, **options):
