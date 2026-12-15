@@ -38,7 +38,7 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
         {shown.length === 0 && (
           <div class="empty left">
             <div>{all.length === 0 ? "Aucune cellule exécutée dans cette session" : "Aucune cellule pour ce filtre"}</div>
-            {all.length === 0 && <div class="sub">Les cellules Python du principal et de ses agents apparaîtront ici.</div>}
+            {all.length === 0 && <div class="sub">Les cellules Python de la session et de ses agents apparaîtront ici.</div>}
           </div>
         )}
         {shown.map(cell => (

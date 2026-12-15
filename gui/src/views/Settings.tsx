@@ -55,7 +55,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
             </div></div>
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><label class="provider-name" for="reglage-effort">Effort de cette session</label>
-                <div class="sub">{settings.effectiveEffort === settings.effort ? "Effort de raisonnement du principal." : `Ce modèle applique « ${effortLabel[settings.effectiveEffort] ?? settings.effectiveEffort} ».`}</div></div>
+                <div class="sub">{settings.effectiveEffort === settings.effort ? "Effort de raisonnement de la session." : `Ce modèle applique « ${effortLabel[settings.effectiveEffort] ?? settings.effectiveEffort} ».`}</div></div>
               <span class="pill plain">Cette session</span>
               <EffortSelect id="reglage-effort" value={settings.effort} levels={settings.efforts} disabled={turn || request.busy || !live} onChange={effort => request.run({ type: "configure", effort })} />
             </div></div>

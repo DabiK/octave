@@ -14,7 +14,7 @@ interface Props {
   waiting?: string;
   onAnswer(question: string, text: string): Promise<Outcome>;
   onOpenCells(agentId: string, cell?: string): void;
-  /** Agent dont on lit la conversation ; le principal par défaut. */
+  /** Agent dont on lit la conversation ; la session elle-même par défaut. */
   agentId?: string;
 }
 
@@ -123,7 +123,7 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   if (!task) return null;
   return (
     <div class="aside column">
-      <span>Remise du principal · {remise[task.status] ?? task.status}</span>
+      <span>Remise · {remise[task.status] ?? task.status}</span>
       {task.checks.length > 0 && <span>Vérifications déclarées : {task.checks.join(" ; ")}</span>}
       {task.remaining.length > 0 && <span>À suivre : {task.remaining.join(" ; ")}</span>}
     </div>
@@ -155,7 +155,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
         {empty && (
           <div class="empty">
             <div>{waiting ?? (main ? "Aucun message pour l’instant" : "Aucun message de cet agent pour l’instant")}</div>
-            {!waiting && main && <div class="sub">Écris au principal ci-dessous pour lancer le premier tour.</div>}
+            {!waiting && main && <div class="sub">Écris ci-dessous pour lancer le premier tour.</div>}
           </div>
         )}
         {items.map(item => {
@@ -187,7 +187,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
               return agent ? <Handoff key={item.key} agent={agent} onOpenCells={() => onOpenCells(agent.id)} /> : null;
             }
             case "question": return <Question key={item.key} item={item} live={live} onAnswer={onAnswer} />;
-            case "notification": return <div key={item.key} class="aside">Principal · {item.text}</div>;
+            case "notification": return <div key={item.key} class="aside">{item.text}</div>;
             case "failure": return (
               <div key={item.key} class="card bad" role="alert">
                 <span class="bad-icon"><Warning /></span>
@@ -203,7 +203,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
           }
         })}
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
-        {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Le principal réfléchit…</div>}
+        {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
         {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
       </div>
     </div>

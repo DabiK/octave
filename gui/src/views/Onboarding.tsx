@@ -42,7 +42,7 @@ export function Onboarding({ state, client, live, onDone }: { state: AppState; c
           <>
             <div>
               <h1 class="wizard-title">Choisis le modèle par défaut</h1>
-              <p class="wizard-lead">Tu pourras en changer à tout moment dans la zone de saisie. Les workers héritent du modèle et de l’effort du principal.</p>
+              <p class="wizard-lead">Tu pourras en changer à tout moment dans la zone de saisie. Les workers héritent du modèle et de l’effort de la session.</p>
             </div>
             <div class="choices" role="radiogroup" aria-label="Modèle par défaut">
               {models.length === 0 && <p class="muted">Aucun modèle disponible : connecte d’abord un fournisseur.</p>}

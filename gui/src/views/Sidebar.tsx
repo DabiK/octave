@@ -41,6 +41,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   };
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
+    if (entry.id === pastOpen) { onPastAgent?.("main"); return; }
     if (!launcher || opening || !entry.session) return;
     setFailure(undefined);
     // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
@@ -48,14 +49,15 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     setOpening(entry.id);
     launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Ouverture impossible."); setOpening(undefined); });
   };
+  // La session parle d'elle-même : sous elle, seulement les agents qu'elle a lancés.
   const agentList = (source: AppState, current: boolean) => {
     const agents = agentRows(source);
-    if (!agents.length) return <div class="nav-empty nested">{current ? "Aucun agent pour l’instant." : "Lecture du journal…"}</div>;
+    if (!agents.length) return current ? null : <div class="nav-empty nested">{pastState ? "Aucun agent dans cette session." : "Lecture du journal…"}</div>;
     return agents.map(agent => {
-      const label = agent.id === "main" ? (current ? mainLabel(source, connection) : { text: "terminé", tone: "off" }) : childLabel(agent);
+      const label = childLabel(agent);
       const on = current ? selected === agent.id : pastSelected === agent.id;
       return (
-        <button key={agent.id} class={`nav-row ${on ? "on" : ""}`} style={{ paddingLeft: `${30 + Math.min(agent.depth, 3) * 14}px` }}
+        <button key={agent.id} class={`nav-row ${on ? "on" : ""}`} style={{ paddingLeft: `${30 + Math.min(agent.depth - 1, 3) * 14}px` }}
           aria-current={on ? "true" : undefined} title={agent.objective || agent.model} onClick={() => current ? onSelect(agent.id) : onPastAgent?.(agent.id)}>
           <span class={`dot ${label.tone}`} aria-hidden="true" />
           <span class="ellipsis">{agent.name}</span>
@@ -74,9 +76,13 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       <div class="nav-list">
         {entries.length === 0 && <div class="nav-empty">Aucune session pour l’instant.</div>}
         {entries.map(entry => {
-          const unfolded = isOpen(entry), foldable = entry.kind !== "live";
-          const tone = entry.kind === "current" ? mainLabel(state, connection).tone : entry.kind === "live" ? "run" : "off";
-          const on = entry.kind === "current" ? selected !== "" && !unfolded : entry.id === pastOpen && !unfolded;
+          const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
+          // Une flèche seulement s'il y a des agents à montrer, ou à découvrir dans le journal d'une session passée.
+          const foldable = entry.kind === "current" ? agentRows(state).length > 0
+            : entry.kind === "past" && !(entry.id === pastOpen && pastState && agentRows(pastState).length === 0);
+          const unfolded = foldable && isOpen(entry);
+          const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
+          const on = entry.kind === "current" ? selected === "main" : entry.id === pastOpen && pastSelected === "main";
           return (
             <div key={entry.id} class="nav-session">
               <div class={`nav-row session ${on ? "on" : ""}`}>
@@ -87,9 +93,9 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
                 ) : <span class={`dot ${tone}`} aria-hidden="true" />}
                 <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
                   title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
-                  aria-current={entry.id === pastOpen || (entry.kind === "current" && selected !== "") ? "page" : undefined} onClick={() => open(entry)}>
+                  aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
                   <span class="ellipsis">{opening === entry.id ? "Ouverture…" : entry.title}</span>
-                  <span class="nav-state">{entry.kind === "current" ? "cette page" : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+                  <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
                 </button>
               </div>
               {unfolded && entry.kind === "current" && agentList(state, true)}

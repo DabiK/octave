@@ -1,4 +1,4 @@
-// Arbre de la barre latérale : une seule liste de sessions, chacune avec son principal et ses sous-agents.
+// Arbre de la barre latérale : une seule liste de sessions, chacune avec les sous-agents qu’elle a lancés.
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
@@ -26,7 +26,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   return out;
 }
 
-/** Principal puis sous-agents, dans l'ordre de création, chacun avec sa profondeur pour l'indentation. */
+/** Agents lancés par la session, dans l'ordre de création, chacun avec sa profondeur pour l'indentation : la session elle-même est la ligne au-dessus. */
 export function agentRows(state: AppState): AgentInfo[] {
-  return state.agentOrder.map(id => state.agents[id]).filter((agent): agent is AgentInfo => Boolean(agent));
+  return state.agentOrder.filter(id => id !== "main").map(id => state.agents[id]).filter((agent): agent is AgentInfo => Boolean(agent));
 }

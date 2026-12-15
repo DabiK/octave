@@ -82,7 +82,7 @@ test("une session arrêtée en plein travail se relit sans cellule ni worker en 
   assert.equal(state.agents["child:1"]?.status, "cancelled");
 });
 
-test("la barre latérale range chaque session avec son principal et ses sous-agents", () => {
+test("la barre latérale range chaque session avec ses sous-agents", () => {
   const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
   let seq = 0;
   const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
@@ -97,5 +97,5 @@ test("la barre latérale range chaque session avec son principal et ses sous-age
   assert.deepEqual(sessionEntries(state, home).map(entry => [entry.id, entry.kind, entry.title]),
     [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session sans message"], ["a", "past", "Ancienne"]]);
   assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
-  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["principal", 0], ["lecteur", 1], ["vérificateur", 2]]);
+  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["lecteur", 1], ["vérificateur", 2]], "la session est la ligne au-dessus de ses agents");
 });

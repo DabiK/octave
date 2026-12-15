@@ -68,7 +68,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
     void client.send(pending).then(outcome => { if (outcome.ok) try { sessionStorage.removeItem(PENDING); } catch { /* Rien à effacer. */ } });
   }, [ready]);
 
-  // Sous-agent dont on lit la conversation : la saisie reste réservée au principal, qui lui donne ses consignes.
+  // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = agentId && agentId !== "main" ? state.agents[agentId] : undefined;
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
@@ -150,11 +150,11 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           )}
           {child ? (
             <div class="access neutral">
-              <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de son agent parent ; écris au principal pour le relancer.</span>
+              <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de l’agent qui l’a lancé ; écris dans la session pour le relancer.</span>
               {state.session?.activity === "turn" && (
                 <button class="btn" onClick={() => { void client.interrupt(); }}>Arrêter le tour</button>
               )}
-              <button class="btn" onClick={() => setAgentId("")}>Revenir au principal</button>
+              <button class="btn" onClick={() => setAgentId("")}>Revenir à la session</button>
               <button class="btn" onClick={() => openCells(child.id)}>Ses cellules</button>
             </div>
           ) : (

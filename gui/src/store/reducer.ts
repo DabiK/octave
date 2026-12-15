@@ -32,7 +32,7 @@ export function cellLabel(code: string | undefined): string {
 function agent(state: AppState, id: string): AgentInfo {
   let info = state.agents[id];
   if (!info) {
-    info = { id, name: id === "main" ? "principal" : id, parentId: id === "main" ? null : "main", kind: id === "main" ? "main" : "spawn",
+    info = { id, name: id === "main" ? "session" : id, parentId: id === "main" ? null : "main", kind: id === "main" ? "main" : "spawn",
       model: "", depth: id === "main" ? 0 : 1, status: "running", objective: "", cells: 0 };
     state.agents[id] = info;
     state.agentOrder.push(id);
