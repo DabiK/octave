@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="426" viewBox="0 0 480 426" role="img" aria-labelledby="title">
+  <title id="title">In one Python cell, a failed test run triggers two parallel investigations and the agent collects the reports.</title>
+  <rect width="480" height="426" rx="18" fill="#17182b"/>
+  <path d="M0 60 H480" stroke="#42405b"/>
+  <path d="M25 22 L34 30 L25 38 M39 38 H49" stroke="#96ead2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif" text-anchor="middle">
+    <text x="61" y="37" text-anchor="start" font-family="ui-monospace, monospace" font-weight="600" font-size="22" fill="#f3f2ff">python_repl</text>
+    <text x="454" y="37" text-anchor="end" font-size="19" fill="#ccc8e2">One cell</text>
+    <g fill="none" stroke-width="2.5">
+      <path d="M240 135 V156" stroke="#96ead2"/>
+      <path d="M175 180 H125 Q120 180 120 190 V218 M120 300 V310 Q120 325 145 325 H225 Q240 325 240 345" stroke="#c1b2ff"/>
+      <path d="M305 180 H355 Q360 180 360 190 V218 M360 300 V310 Q360 325 335 325 H255 Q240 325 240 345" stroke="#ffb996"/>
+    </g>
+    <rect x="62" y="82" width="356" height="54" rx="12" fill="#193337" stroke="#528f89"/>
+    <rect x="14" y="215" width="213" height="85" rx="12" fill="#302b48" stroke="#78699d"/>
+    <rect x="253" y="215" width="213" height="85" rx="12" fill="#392c30" stroke="#986a5d"/>
+    <rect x="62" y="344" width="356" height="56" rx="12" fill="#27273e" stroke="#777491"/>
+    <g font-family="ui-monospace, monospace" font-size="19">
+      <text x="144" y="116" fill="#96ead2">bash()</text>
+      <text x="240" y="186" fill="#f3f2ff">on failure</text>
+      <text x="120" y="247" fill="#c7baff">task.spawn()</text>
+      <text x="360" y="247" fill="#ffb996">task.spawn()</text>
+      <text x="171" y="379" fill="#d0c8ff">task.wait()</text>
+    </g>
+    <g fill="#faf9ff" font-weight="600" font-size="20">
+      <text x="289" y="116">Run tests</text>
+      <text x="120" y="280">Review code</text>
+      <text x="360" y="280">Check tests</text>
+      <text x="316" y="379">Reports</text>
+    </g>
+  </g>
+</svg>
