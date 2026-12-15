@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="310" viewBox="0 0 960 310" role="img" aria-labelledby="title desc">
+  <title id="title">Une enquête programmée dans une cellule Python</title>
+  <desc id="desc">En cas d’échec des tests, deux agents étudient en parallèle les changements du code et les attentes des tests. Leurs rapports reviennent dans le REPL.</desc>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#aaa0f3" opacity=".16"/>
+    </pattern>
+    <linearGradient id="bg" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="310" rx="18" fill="url(#bg)"/>
+  <rect y="64" width="960" height="232" fill="url(#grid)"/>
+  <path d="M0 64 H960" stroke="#42405b"/>
+  <path d="M31 24 L40 32 L31 40 M45 40 H55" stroke="#96ead2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="69" y="39" font-family="ui-monospace, monospace" font-size="21" font-weight="600" fill="#f3f2ff">python_repl</text>
+    <text x="928" y="39" text-anchor="end" font-size="17" fill="#ccc8e2">Une cellule · deux enquêtes en parallèle</text>
+    <g fill="none" stroke-width="2.5">
+      <path d="M200 186 H250" stroke="#91e4ce"/>
+      <path d="M250 186 C380 186 356 133 451 133 H481 M721 133 C772 133 742 186 792 186" stroke="#c1b2ff"/>
+      <path d="M250 186 C380 186 356 239 451 239 H481 M721 239 C772 239 742 186 792 186" stroke="#ffb996"/>
+    </g>
+    <circle cx="250" cy="186" r="6" fill="#f3f2ff"/>
+    <path d="M785 180 L793 186 L785 192" stroke="#f3f2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <rect x="28" y="145" width="174" height="82" rx="14" fill="#193337" stroke="#528f89"/>
+    <rect x="481" y="94" width="240" height="78" rx="14" fill="#302b48" stroke="#78699d"/>
+    <rect x="481" y="200" width="240" height="78" rx="14" fill="#392c30" stroke="#986a5d"/>
+    <rect x="799" y="145" width="133" height="82" rx="14" fill="#27273e" stroke="#777491"/>
+    <g text-anchor="middle" font-family="ui-monospace, monospace" font-size="17">
+      <text x="115" y="176" fill="#96ead2">bash()</text>
+      <text x="382" y="192" fill="#f3f2ff">si échec</text>
+      <text x="601" y="125" fill="#c7baff">task.spawn()</text>
+      <text x="601" y="231" fill="#ffb996">task.spawn()</text>
+      <text x="865" y="176" fill="#d0c8ff">task.wait()</text>
+    </g>
+    <g text-anchor="middle" fill="#faf9ff" font-weight="600" font-size="20">
+      <text x="115" y="207">Lancer les tests</text>
+      <text x="601" y="153">Examiner le code</text>
+      <text x="601" y="259">Vérifier les attentes</text>
+      <text x="865" y="207">Rapports</text>
+    </g>
+  </g>
+</svg>

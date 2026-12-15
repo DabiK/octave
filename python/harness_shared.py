@@ -68,12 +68,30 @@ class _Environment:
         try:
             return object.__getattribute__(self, '_values')[name]
         except KeyError:
-            raise AttributeError(f'Espace shared absent : {name}. Initialisez sa valeur dans un bloc autorisé.') from None
+            pass
+        if not name.startswith('__') and name not in object.__getattribute__(self, '_names'):
+            raise AttributeError(self._unselected(name, write=False)) from None
+        raise AttributeError(f'Espace shared absent : {name}. Initialisez sa valeur dans un bloc autorisé.') from None
 
     def __setattr__(self, name, value):
         if name not in self._names:
-            raise SharedValueError(f'Espace non sélectionné : {name}.')
+            raise SharedValueError(self._unselected(name, write=True))
         self._values[name] = value
+
+    def _unselected(self, name, write):
+        """Nom hors du bloc : souvent un champ d'un espace ouvert. Dire la forme qui s'exécute."""
+        spaces = sorted(self._names)
+        target = next((space for space in spaces if isinstance(self._values.get(space), dict)), spaces[0])
+        ref = f'env.{target}' if target.isidentifier() else f'env[{target!r}]'
+        if isinstance(self._values.get(target), dict):
+            form = f'{ref}[{name!r}]' + (' = …' if write else '')
+        elif target not in self._values:
+            form = f'{ref} = {{{name!r}: …}}'
+        else:
+            form = None
+        hints = ([f'champ de {target} : {form}'] if form else []) + [f'espace {name} : async with shared({name!r}) as env']
+        hint = ' ; '.join(hints)
+        return f"Espace non sélectionné : {name} (ce bloc a ouvert {', '.join(spaces)}). {hint[0].upper()}{hint[1:]}"
 
     def __delattr__(self, name):
         del self._values[name]
