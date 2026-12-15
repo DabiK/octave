@@ -52,10 +52,11 @@ export function Variables({ state, client, live, agentId, onAgent }: {
           <table class="table">
             <thead><tr><th scope="col">Nom</th><th scope="col">Type</th><th scope="col">Taille</th><th scope="col">Aperçu</th></tr></thead>
             <tbody>
-              {rows.map(row => (
-                <tr key={row.name} class={shown?.name === row.name ? "on" : ""}>
-                  <th scope="row">{snapshot!.closed || row.type === OPAQUE_TYPE ? <span class="mono">{row.name}</span>
-                    : <button class="link mono" disabled={!ready} onClick={() => open(row.name)}>{row.name}</button>}</th>
+              {rows.map((row, index) => (
+                <tr key={`${row.name}-${index}`} class={shown?.name === row.name ? "on" : ""}>
+                  {/* Un nom coupé par le moteur (au-delà de 80 caractères) ne désigne plus la variable : pas de détail. */}
+                  <th scope="row">{snapshot!.closed || row.type === OPAQUE_TYPE || (row.name.length > 80 && row.name.endsWith("…")) ? <span class="mono">{row.name}</span>
+                    : <button class="link mono" disabled={!ready || list.busy || detail.busy} onClick={() => open(row.name)}>{row.name}</button>}</th>
                   <td>{row.type}</td>
                   <td class="muted">{sizeOf(row.type, row.preview)}</td>
                   <td class="mono ellipsis preview">{row.preview}</td>
@@ -75,7 +76,7 @@ export function Variables({ state, client, live, agentId, onAgent }: {
               <span class="chip static">{shown.type}{sizeOf(shown.type, shown.preview) ? ` · ${sizeOf(shown.type, shown.preview)}` : shown.total ? ` · ${shown.total} caractères` : ""}</span>
               <div class="grow" />
               {shown.path.length > 0 && <button class="btn" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path.slice(0, -1))}>Remonter</button>}
-              <button class="btn" onClick={() => copy(shown.text ?? shown.preview)}>{copied ? "Copié" : "Copier"}</button>
+              <button class="btn" title={shown.next !== null || shown.offset > 0 ? "Copie la tranche affichée" : undefined} onClick={() => copy(shown.text ?? shown.preview)}>{copied ? "Copié" : "Copier"}</button>
             </div>
             {shown.text !== undefined
               ? <pre class="code">{shown.text}</pre>

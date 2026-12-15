@@ -11,6 +11,13 @@ Fonctionnalité: Variables Python depuis l'interface web (lot G3)
     Et ni le journal ni une trace ne contiennent les valeurs
     Et la lecture est refusée pendant un tour
 
+  Scénario: une lecture de variables attend la sauvegarde de reprise et retient le tour suivant
+    Étant donné un moteur dont la sauvegarde de reprise du tour précédent n'est pas finie
+    Quand un client demande les variables puis envoie un message
+    Alors aucune cellule d'inspection ne part avant la fin de la sauvegarde
+    Et le tour ne démarre qu'après la fin de la lecture
+    Et deux lectures demandées ensemble aboutissent toutes les deux
+
   Scénario: un worker fermé garde l'aperçu de ses variables
     Étant donné un worker dont le Python va se fermer
     Quand le moteur enregistre ses variables avant la fermeture

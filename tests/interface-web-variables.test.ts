@@ -100,6 +100,31 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Inspection des variables indisponible sur ce moteur." });
 });
 
+test("une lecture de variables attend la sauvegarde de reprise et retient le tour suivant", timeout, async t => {
+  const { log, session } = await python(t);
+  let saved = () => {};
+  const saving = new Promise<void>(resolve => { saved = resolve; });
+  const order: string[] = [];
+  const pythons = new EnginePythons(undefined, () => saving.then(() => { order.push("sauvegarde finie"); }));
+  pythons.attach("main", session.agent, session.runtime);
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { order.push("tour"); return "fin"; } }, log);
+  hub.bindPythons(pythons);
+  const peer = new Peer();
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "variables", id: "a", agentId: "main" }));
+  hub.handle(peer, JSON.stringify({ type: "variable", id: "b", agentId: "main", name: "notes", path: [], offset: 0 }));
+  hub.handle(peer, JSON.stringify({ type: "send", id: "s", text: "suite" }));
+  for (let i = 0; i < 20; i++) await tick();
+  assert.equal(session.runtime.activeCellId, undefined, "aucune cellule avant la fin de la sauvegarde");
+  assert.deepEqual(order, [], "ni lecture ni tour");
+  saved();
+  await until(() => peer.ack("b") !== undefined && (order as string[]).includes("tour"));
+  await hub.waitForTurn();
+  assert.deepEqual([peer.ack("a")?.ok, peer.ack("b")?.ok], [true, true], "les deux lectures aboutissent");
+  assert.equal(order.at(-1), "tour", "le tour démarre après les lectures");
+  assert.ok(peer.frames.findIndex(frame => frame.type === "ack" && frame.id === "b") < peer.frames.findIndex(frame => frame.type === "result"));
+});
+
 test("un worker fermé garde l'aperçu de ses variables", timeout, async t => {
   const { session } = await python(t);
   const pythons = new EnginePythons(() => new Date("2026-12-15T10:00:00Z"));

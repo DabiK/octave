@@ -241,7 +241,8 @@ export class EngineHub {
       : this.pending ? "Une demande est déjà en cours." : this.unavailableReason;
     if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session fermée." }); return; }
     this.turnId = undefined;
-    this.pending = Promise.resolve().then(() => this.runTurn(session, command.text));
+    // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
+    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, command.text));
     this.send(peer, { type: "ack", id, ok: true });
   }
 

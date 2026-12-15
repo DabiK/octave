@@ -173,7 +173,8 @@ async function main(): Promise<void> {
       const { EngineHub } = await import("./engine/hub.ts");
       hub = new EngineHub(undefined, currentLog, { signal });
       const { EnginePythons } = await import("./engine/pythons.ts");
-      pythons = new EnginePythons();
+      // La sauvegarde de reprise exécute une cellule dans le Python du principal juste après chaque tour.
+      pythons = new EnginePythons(undefined, () => session?.waitForResumeSave() ?? Promise.resolve());
       hub.bindPythons(pythons);
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
