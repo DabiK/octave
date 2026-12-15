@@ -17,11 +17,12 @@ import { Branches } from "./views/Branches.tsx";
 import { Home } from "./views/Home.tsx";
 import { PENDING } from "./protocol/launcher.ts";
 import type { Home as HomeData, Launcher } from "./protocol/launcher.ts";
+import type { ThemeControl } from "./theme.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
 type Page = "session" | "settings" | "onboarding" | "home";
 
-export function App({ store, client, launcher, pending }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string }) {
+export function App({ store, client, launcher, pending, theme }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl }) {
   useStore(store);
   const { state, connection } = store;
   const [view, setView] = useState<View>("thread");
@@ -85,7 +86,7 @@ export function App({ store, client, launcher, pending }: { store: Store; client
             <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
           </Boundary>
           <Boundary name="Réglages">
-            <Settings state={state} client={client} live={live} />
+            <Settings state={state} client={client} live={live} theme={theme} />
           </Boundary>
         </main>
       )}

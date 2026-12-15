@@ -1,14 +1,18 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { THEMES, THEME_LABEL } from "../theme.ts";
+import type { Theme, ThemeControl } from "../theme.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
 import { EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
 
-const sections = [["providers", "Fournisseurs"], ["model", "Modèle et effort"]] as const;
+const sections = [["providers", "Fournisseurs"], ["model", "Modèle et effort"], ["appearance", "Apparence"]] as const;
 const later = ["Délégation", "Stockage", "Environnement", "Diagnostic"];
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. Seules les rubriques que le moteur sait servir sont ouvertes. */
-export function Settings({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {
+export function Settings({ state, client, live, theme }: { state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
   const [section, setSection] = useState<(typeof sections)[number][0]>("providers");
+  const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
+  useEffect(() => theme?.subscribe(setChosen), [theme]);
   const request = useRequest(client);
   const settings = state.settings;
   const turn = state.session?.activity === "turn";
@@ -21,7 +25,19 @@ export function Settings({ state, client, live }: { state: AppState; client: Eng
       <section class="settings-body">
         <h1 class="settings-title">Réglages</h1>
         <p class="sub">Chaque ligne indique où la valeur est enregistrée.</p>
-        {!settings && <p class="muted pad-top">{live ? "Ce moteur ne publie pas ses réglages." : "Réglages indisponibles hors ligne."}</p>}
+        {section === "appearance" && (
+          <>
+            <h2 class="settings-heading">Apparence</h2>
+            <div class="provider row-like"><div class="provider-head">
+              <div class="grow-wide"><div class="provider-name" id="theme-label">Thème</div><div class="sub">« Système » suit le réglage clair ou sombre de l’ordinateur.</div></div>
+              <span class="pill plain">Ce navigateur</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+                {THEMES.map(id => <button key={id} role="radio" aria-checked={chosen === id} class={chosen === id ? "on" : ""} disabled={!theme} onClick={() => theme?.set(id)}>{THEME_LABEL[id]}</button>)}
+              </div>
+            </div></div>
+          </>
+        )}
+        {!settings && section !== "appearance" && <p class="muted pad-top">{live ? "Ce moteur ne publie pas ses réglages." : "Réglages indisponibles hors ligne."}</p>}
         {settings && section === "providers" && (
           <>
             <h2 class="settings-heading">Fournisseurs</h2>
