@@ -59,7 +59,7 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 - **Sorties des cellules.** Le journal ne garde aucune sortie Python. La page affiche la sortie des cellules vues en direct. Après un rechargement ou une coupure, une cellule passée indique « sortie non observée » et montre seulement les compteurs du journal.
 - **Code des cellules du principal.** Avec la compaction active, le journal inscrit le code à la fin de la cellule. Une cellule en cours relue après un rechargement n’a donc pas encore de code.
 - **Questions.** Elles sont éphémères. Une question close pendant une coupure est marquée comme telle, sans sa réponse.
-- **Texte.** Les réponses s’affichent en texte brut, sans rendu Markdown.
+- **Texte.** Les réponses sont mises en forme en Markdown : titres, listes, gras, italique, barré, code, tableaux, citations et liens. Le HTML d’une réponse reste du texte, et seuls les liens `http`, `https` et `mailto` sont cliquables. Les messages de l’utilisateur restent en texte brut.
 - **Une session par moteur et par page.** Chaque page suit la session de son moteur. Changer de session recharge la page.
 - **Arrêt.** Tous les moteurs s’arrêtent avec le lanceur, sur Ctrl+C ou un signal d’arrêt, et quand le premier moteur s’arrête. Un lanceur tué de force (`kill -9`) laisse ses moteurs tourner.
 
