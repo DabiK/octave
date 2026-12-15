@@ -4,6 +4,7 @@ import { formatDuration, plural } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import type { AgentInfo, AppState, Cell, ThreadItem } from "../store/state.ts";
 import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
 
 interface Props {
@@ -161,7 +162,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
             );
             case "assistant": return (
               <div key={item.key} class="column gap">
-                <p class="message">{item.text}</p>
+                <Markdown text={item.text} />
                 {item.truncated && <div class="muted small">Extrait du journal : la réponse complète arrive avec la fin du tour.</div>}
                 <Remise item={item} />
               </div>
@@ -194,7 +195,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
             case "note": return <div key={item.key} class="aside">{item.text}</div>;
           }
         })}
-        {streaming && <p class="message streaming" aria-live="off">{streaming}</p>}
+        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
         {state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Le principal réfléchit…</div>}
       </div>
     </div>
