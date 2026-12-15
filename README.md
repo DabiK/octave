@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="assets/octave-logo.png" alt="Octave — agents et orchestration" width="300">
+  <strong>English</strong> · <a href="README.fr.md" lang="fr">Français</a>
+</p>
+
+<p align="center">
+  <img src="assets/octave-logo.png" alt="Octave — agents and orchestration" width="300">
 </p>
 
 <h1 align="center">Octave</h1>
 
 <p align="center">
-  <strong>Un agent Pi. Un Python persistant. Des tâches déléguées.</strong>
+  <strong>One Pi agent. A persistent Python session. Delegated tasks.</strong>
 </p>
 
 <p align="center">
@@ -13,133 +17,133 @@
 </p>
 
 <p align="center">
-  <a href="#démarrage">Démarrage</a> ·
-  <a href="#modèles-et-accès">Modèles et accès</a> ·
-  <a href="#dans-le-terminal">Dans le terminal</a> ·
-  <a href="#sous-le-capot">Sous le capot</a> ·
-  <a href="#limites">Limites</a>
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#models-and-access">Models and access</a> ·
+  <a href="#in-the-terminal">In the terminal</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#limits">Limits</a>
 </p>
 
 ---
 
-## Un seul outil. L’agent écrit la suite.
+## One tool. The agent writes what happens next.
 
-**Octave est un harnais agentique à outil unique** (*single-tool harness*). Avec `python_repl`, l’agent dispose d’un environnement Python persistant qu’il peut programmer au fil de la mission. Il y écrit ses propres fonctions, enchaîne les actions et orchestre d’autres agents selon les résultats obtenus.
+**Octave is a single-tool agent harness.** Its one tool, `python_repl`, gives the agent a persistent Python environment it can program as it works. The agent writes functions, chains actions together, and uses the results to decide when to bring in other agents.
 
-**Harness as code.** Le résultat d’une action devient l’entrée de la suivante. L’agent peut transformer toute une enquête en fonction Python et la réutiliser dès qu’une donnée change.
+**Harness as code.** The output of one action becomes the input to the next. The agent can turn an entire investigation into a Python function and run it again when the data changes.
 
-### Garder les données en mémoire, choisir ce que le modèle voit
+### Keep the data in memory. Choose what the model sees.
 
-> **« La livraison est offerte dès 50 € avant remise. Pourquoi ces deux clients ont-ils payé des frais ? »**
+> **“Shipping is free on orders of €50 or more before discounts. Why did these two customers pay for shipping?”**
 
-Dans cet exemple fictif, l’agent charge **10 000 commandes** dans la variable `commandes`. Il applique la règle métier, conserve les exceptions dans `anomalies` et affiche leur nombre. Le modèle reçoit le décompte. Les 10 000 lignes restent dans Python, disponibles pour la suite sans relire le fichier ni remplir la fenêtre de contexte.
+In this example, the agent loads **10,000 fictional orders** into a variable called `orders`. It applies the shipping rule, saves the exceptions in `anomalies`, and prints the count. The model sees the count. All 10,000 rows stay in Python, ready to query again without rereading the file or filling the context window.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/octave-contexte-mobile.svg">
-  <img src="assets/octave-contexte.svg" alt="L’agent garde 10 000 commandes dans Python et affiche deux anomalies. Deux forks héritent de son contexte, étudient le seuil et les remises, puis publient leurs constats dans shared.">
+  <source media="(max-width: 600px)" srcset="assets/en/octave-context-mobile.svg">
+  <img src="assets/en/octave-context.svg" alt="The agent keeps 10,000 orders in Python and reports two anomalies. Two forks inherit the context, investigate the threshold and the discount, and publish their findings through shared.">
 </picture>
 
-### Comprendre une fois, explorer plusieurs pistes
+### Build context once. Explore multiple leads.
 
-| Pour… | L’agent lance… | Ce que reçoit la branche |
+| Goal | The agent starts | What the new agent gets |
 | :--- | :--- | :--- |
-| Obtenir un regard indépendant | Un **worker** avec `task.spawn` | Sa mission, la demande d’origine et un Python neuf. |
-| Approfondir une piste | Un **fork** avec `task.fork` | La conversation active du parent et une copie des variables et fonctions Python compatibles. |
+| Get an independent perspective | A **worker** with `task.spawn` | Its assignment, the original request, and a fresh Python session. |
+| Follow a lead | A **fork** with `task.fork` | The parent’s active conversation and a copy of the Python variables and functions Octave can transfer. |
 
-Les deux forks connaissent déjà la règle des 50 € et retrouvent la variable `anomalies`. Chaque branche peut tester son hypothèse sans refaire l’analyse ni modifier les variables de l’autre.
+Both forks already know the €50 rule and have their own copy of `anomalies`. Each can test a hypothesis without repeating the analysis or changing the other’s variables.
 
-Les branches publient leurs observations dans **`shared`**, un espace commun où le parent attribue des droits de lecture, d’ajout ou de modification. Une branche repère un panier à **50 € pile**. L’autre trouve un panier de **55 € ramené à 47 €** par une remise. Le parent peut alors vérifier si le code exige strictement plus de 50 € ou applique le seuil après remise.
+The forks publish their findings through **`shared`**. The parent grants each agent permission to read, append to, or edit each shared space. One fork finds an order worth **exactly €50**. The other finds a **€55 order discounted to €47**. The parent now has two questions to check in the billing code. Does it require an order total strictly above €50? Does it apply the threshold after discounts?
 
-**Et le coût du contexte ?** Par défaut, les forks reprennent la conversation et l’identifiant de session du parent. Quand le début des requêtes reste identique, le fournisseur peut réutiliser ce préfixe en cache et facturer ces tokens à tarif réduit. Le gain dépend du fournisseur et de la part réellement servie depuis le cache. Le [bilan de session](docs/tui.md#lire-le-bilan-des-tokens) distingue les tokens lus en cache des autres entrées.
+**What about context costs?** By default, forks inherit the parent’s conversation and session ID. When requests start with the same sequence of tokens, the provider may reuse that prefix from its cache at a lower rate. Savings depend on the provider and how much of the prefix it actually serves from cache. The [session summary](docs/tui.md#lire-le-bilan-des-tokens) breaks out cached input tokens.
 
 <details>
-<summary><strong>Voir le code · Des commandes aux deux pistes</strong></summary>
+<summary><strong>See the code · From orders to two leads</strong></summary>
 
-Le fichier `commandes.json` contient une liste de commandes avec un identifiant `id` et trois montants en centimes, `brut`, `net` et `frais`. Ici, seul le nombre d’anomalies est imprimé.
+The `orders.json` file contains a list of orders. Each has an `id` and three amounts in cents, `subtotal`, `net`, and `shipping`. This cell prints only the number of exceptions.
 
 ```python
 import json
 from pathlib import Path
 
-commandes = json.loads(Path("commandes.json").read_text())
-anomalies = [c for c in commandes if c["brut"] >= 5000 and c["frais"] > 0]
+orders = json.loads(Path("orders.json").read_text())
+anomalies = [o for o in orders if o["subtotal"] >= 5000 and o["shipping"] > 0]
 print(len(anomalies))
 ```
 
-Dans la cellule suivante, le parent ouvre deux espaces pour que les branches puissent publier indépendamment. Chacune peut lire les observations de l’autre et ajouter les siennes.
+In the next cell, the parent creates two spaces so each fork can publish independently. Each can read the other’s findings and append its own.
 
 ```python
-async with shared("seuil", "remises") as bilan:
-    bilan.seuil = []
-    bilan.remises = []
+async with shared("threshold", "discounts") as findings:
+    findings.threshold = []
+    findings.discounts = []
 
 a = await task.fork(
-    "Dans anomalies, relève les paniers à 50 € pile. Ajoute leurs id à shared('seuil').",
-    access={"seuil": "append", "remises": "read"},
+    "Find orders in anomalies with a subtotal of exactly €50. Append their IDs to shared('threshold').",
+    access={"threshold": "append", "discounts": "read"},
 )
 b = await task.fork(
-    "Dans anomalies, relève les paniers dont le net passe sous 50 €. Ajoute leurs id à shared('remises').",
-    access={"seuil": "read", "remises": "append"},
+    "Find orders in anomalies with a net total below €50. Append their IDs to shared('discounts').",
+    access={"threshold": "read", "discounts": "append"},
 )
-rapports = await task.wait([a, b])
+reports = await task.wait([a, b])
 
-async with shared("seuil", "remises") as bilan:
-    print(bilan.seuil, bilan.remises)
+async with shared("threshold", "discounts") as findings:
+    print(findings.threshold, findings.discounts)
 ```
 
-Par exemple, la première branche peut publier son résultat avec cette cellule.
+The first fork can publish its findings in this cell.
 
 ```python
-async with shared("seuil") as bilan:
-    bilan.seuil.extend(c["id"] for c in anomalies if c["brut"] == 5000)
+async with shared("threshold") as findings:
+    findings.threshold.extend(o["id"] for o in anomalies if o["subtotal"] == 5000)
 ```
 
-Les valeurs affectées à des variables ne sont pas automatiquement ajoutées au contexte du modèle. Le code de la cellule, les sorties affichées et les erreurs peuvent y apparaître. Après une [compaction](docs/compaction.md), un fork hérite de la conversation synthétisée. [Fonctionnement des espaces partagés](.agents/skills/shared-repl/SKILL.md)
+Assigning a value to a variable keeps it in Python. Octave doesn’t automatically add the value to the model’s context. Cell code, displayed output, and errors can appear there. After [compaction](docs/compaction.md), a fork inherits the summarized conversation. [How shared spaces work](.agents/skills/shared-repl/SKILL.md)
 
 </details>
 
 <details>
-<summary><strong>Voir le code · Lancer deux workers seulement si les tests échouent</strong></summary>
+<summary><strong>See the code · Start two workers only if the tests fail</strong></summary>
 
-> **« Pourquoi les tests échouent-ils depuis le dernier commit ? »**
+> **“Why have the tests been failing since the last commit?”**
 
-L’agent lance les tests. S’ils échouent, son code transmet un extrait du journal à deux agents qui travaillent en parallèle. L’un examine le dernier commit. L’autre vérifie que les tests correspondent à la documentation. Le tout dans une seule cellule Python.
+The agent runs the tests. If they fail, its code sends a log excerpt to two workers in parallel. One reviews the latest commit. The other checks the test expectations against the documentation. It all happens in one Python cell.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/octave-parcours-mobile.svg">
-  <img src="assets/octave-parcours.svg" alt="Dans python_repl, l’agent lance les tests. En cas d’échec, il confie le code et les tests à deux agents en parallèle, puis rassemble leurs analyses.">
+  <source media="(max-width: 600px)" srcset="assets/en/octave-workflow-mobile.svg">
+  <img src="assets/en/octave-workflow.svg" alt="The agent runs tests in python_repl. If they fail, it asks two workers to review the code and the tests in parallel, then collects their reports.">
 </picture>
 
-Voici un exemple de code que l’agent peut écrire dans un projet Node.js.
+Here’s a function the agent could write for a Node.js project.
 
 ```python
-async def diagnostiquer(commande):
-    tests = await bash(commande)
+async def diagnose(command):
+    tests = await bash(command)
     if tests.exit_code == 0:
         return []
 
-    extrait = tests.output[-2000:]
-    pistes = [
-        "Cherche dans le dernier commit ce qui pourrait expliquer cet échec.",
-        "Vérifie si les attentes des tests correspondent au contrat documenté.",
+    excerpt = tests.output[-2000:]
+    leads = [
+        "Look for changes in the latest commit that could explain this failure.",
+        "Check whether the tests match the documented contract.",
     ]
-    agents = [
-        await task.spawn(f"{piste}\n{extrait}", constraints="Lecture seule")
-        for piste in pistes
+    workers = [
+        await task.spawn(f"{lead}\n{excerpt}", constraints="Read only")
+        for lead in leads
     ]
-    return await task.wait(agents)
+    return await task.wait(workers)
 
-rapports = await diagnostiquer("npm test")
-print(rapports)
+reports = await diagnose("npm test")
+print(reports)
 ```
 
-La fonction et les rapports restent disponibles dans le REPL. Après une correction, l’agent peut exécuter `nouveaux = await diagnostiquer("npm test")` et comparer les résultats.
+The function and reports stay in the REPL. After a fix, the agent can run `updated = await diagnose("npm test")` and compare the results.
 
 </details>
 
-## Démarrage
+## Quickstart
 
-Sur macOS ou Linux, installez Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
+On macOS or Linux, install Node.js 24 or later, npm, [uv](https://docs.astral.sh/uv/), and Bash.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
@@ -149,78 +153,80 @@ npm run setup:python
 npm run chatgpt
 ```
 
-Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez Octave depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
+The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [start it from that project](docs/guide.md#travailler-sur-un-autre-projet).
 
-### Essayez en deux messages
+### Try it in two messages
 
-> **1** · Sans modifier de fichier, classe les fichiers TypeScript suivis par Git par taille décroissante. Garde la liste dans une variable Python nommée `fichiers` et montre-moi les trois premiers.
+> **1** · Without changing any files, rank the TypeScript files tracked by Git from largest to smallest. Save the list in a Python variable called `files` and show me the top three.
 
-Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’agent a conservée. Puis demandez-lui de la réutiliser.
+Once the agent replies, type `/vars files` to inspect the list. Then ask it to reuse the data.
 
-> **2** · À partir de `fichiers`, quelle part du volume total représentent ces trois fichiers ? Donne-moi le calcul sans relire le dépôt.
+> **2** · Using `files`, what percentage of the total size do those three files account for? Show me the calculation without scanning the repository again.
 
-## Sous le capot
+## Under the hood
 
-Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un processus Python distinct et peut y combiner les capacités suivantes.
+Octave uses Pi’s agent loop. Each agent runs its own Python process and can combine these capabilities.
 
-| Besoin | Ce que l’agent peut faire |
+| Task | What the agent can do |
 | :--- | :--- |
-| **Explorer un projet** | Lire les consignes et les skills du dépôt, parcourir les fichiers, filtrer des logs et lancer des commandes Bash en arrière-plan. |
-| **Répartir une enquête** | Confier les tests à un worker et l’analyse du code à un autre. Chacun rend son résultat, ses vérifications et les points en suspens. |
-| **Comparer des correctifs** | Créer deux forks isolés à partir du même état, examiner leurs différences et appliquer le patch retenu au dossier de travail. |
-| **Coordonner une équipe** | Partager un tableau de tâches versionné, réserver un lot et prévenir un autre agent quand une information change. |
-| **Vérifier une interface** | Rechercher et lire des pages publiques, piloter Chromium avec [Playwright](docs/guide.md#vérifier-une-interface-web) et examiner une capture avec un modèle compatible. |
-| **Reprendre une session** | Retrouver la conversation, les cellules et les variables Python sauvegardées avec `npm run chatgpt -- --resume`. |
+| **Explore a project** | Read project instructions and skills, browse files, filter logs, and run Bash commands in the background. |
+| **Split an investigation** | Assign the tests to one worker and the code review to another. Each reports its findings, checks, and open questions. |
+| **Compare fixes** | Start two isolated forks from the same state, inspect their diffs, and apply the chosen patch to the working directory. |
+| **Coordinate a team** | Share a versioned task board, claim a task, and notify another agent when information changes. |
+| **Check a user interface** | Search and read public pages, drive Chromium with [Playwright](docs/guide.md#vérifier-une-interface-web), and inspect screenshots with a compatible model. |
+| **Resume a session** | Restore the conversation, cells, and saved Python variables with `npm run chatgpt -- --resume`. |
 
 <details>
-<summary><strong>Exemple · Essayer une modification dans une copie du projet</strong></summary>
+<summary><strong>Example · Try a change in a copy of the project</strong></summary>
 
-Voici les cellules que l’agent peut exécuter pour comparer le résultat à votre version. Le fork hérite de la conversation et des variables copiables. L’option `workspace="isolated"` lui donne aussi une copie temporaire des fichiers du projet Git.
+A fork inherits the conversation and a copy of the Python state that Octave can transfer. With `workspace="isolated"`, it also gets a temporary copy of the Git project. The parent can inspect the resulting patch before applying it.
 
 ```python
-essai = await task.fork(
-    "Simplifie la validation des arguments de la CLI et vérifie les cas limites.",
+trial = await task.fork(
+    "Simplify CLI argument validation and check the edge cases.",
     workspace="isolated",
 )
-remise = await task.wait(essai)
-print(remise.status, remise.checks)
-print(await task.diff(essai))
+report = await task.wait(trial)
+print(report.status, report.checks)
+print(await task.diff(trial))
 ```
 
-Après examen, l’agent peut appliquer le patch avec `await task.merge(essai)` ou supprimer la copie avec `await task.discard(essai)`. Si un fichier concerné a changé entre-temps dans le projet d’origine, Octave refuse la fusion.
+After reviewing the diff, the agent can apply the patch with `await task.merge(trial)` or discard the copy with `await task.discard(trial)`. If an affected file has changed in the original project in the meantime, Octave refuses the merge.
 
-[Primitives Python, délégation et espaces partagés](docs/guide.md#sous-le-capot)
+[Python primitives, delegation, and shared spaces](docs/guide.md#sous-le-capot)
 
 </details>
 
-## Dans le terminal
+## In the terminal
 
-| Pendant le travail | Commande |
+| Action | Command |
 | :--- | :--- |
-| Suivre un agent et parcourir ses cellules | `/agents` · `/cells` |
-| Examiner une variable quand Python est au repos | `/vars nom` |
-| Répondre à une question ou préciser la consigne | `/answer q1 texte` · `/steer consigne` |
-| Vérifier la place disponible dans le contexte | `/compact status` |
-| Afficher l’aide ou interrompre le tour | **F1** · **Ctrl+C** |
+| Follow an agent and browse its cells | `/agents` · `/cells` |
+| Inspect a variable while Python is idle | `/vars name` |
+| Answer a question or steer the current task | `/answer q1 text` · `/steer instruction` |
+| Check how much context is available | `/compact status` |
+| Open help or interrupt the current turn | **F1** · **Ctrl+C** |
 
-Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve` et laissez ce terminal ouvert. Depuis un second terminal, utilisez `node src/cli.ts --attach`. Vous pouvez fermer ce client et le reconnecter sans interrompre le travail.
+Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve` and leave that terminal open. Run `node src/cli.ts --attach` in a second terminal. You can close the client and reconnect without interrupting the work.
 
-## Modèles et accès
+## Models and access
 
-- **Avec ChatGPT**, `npm run chatgpt` utilise la connexion enregistrée par Octave et ignore les clés API. Choisissez le modèle avec `/model` et l’effort de raisonnement avec `/effort`.
-- **Avec une clé API**, copiez [`.env.example`](.env.example) dans `.env.local`, renseignez la clé et sélectionnez le modèle avec `PI_MODEL`. Lancez `npm run chat`. Le modèle par défaut est `opencode-go/deepseek-v4.1-flash`.
+- **With ChatGPT**, `npm run chatgpt` uses the sign-in saved by Octave and ignores API keys. Choose a model with `/model` and adjust reasoning effort with `/effort`.
+- **With an API key**, copy [`.env.example`](.env.example) to `.env.local`, add your key, and select a model with `PI_MODEL`. Run `npm run chat`. The default model is `opencode-go/deepseek-v4.1-flash`.
 
-[Configurer les fournisseurs et les priorités d’accès](docs/guide.md#modèles-et-accès)
+[Configure providers and credential precedence](docs/guide.md#modèles-et-accès)
 
-## Limites
+## Limits
 
 > [!IMPORTANT]
-> Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
+> Python and Bash run with your account’s permissions. A fork’s working copy does not restrict those permissions. Use trusted projects and resume only your own saved sessions.
 
-Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lancements par demande et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
+By default, the entire agent tree can run up to four children at once, start eight per request, and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
 
 ---
 
-[Guide complet](docs/guide.md) · [Interface du terminal](docs/tui.md) · [Dépannage](docs/guide.md#dépannage) · [Développement](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
+Further documentation is in French.
 
-Octave s’appuie sur Pi et sur le [runtime Python de PrimeIntellect](vendor/prime-agent-runtime/PROVENANCE.md).
+[Full guide](docs/guide.md) · [Terminal interface](docs/tui.md) · [Troubleshooting](docs/guide.md#dépannage) · [Development](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
+
+Octave builds on Pi and [PrimeIntellect’s Python runtime](vendor/prime-agent-runtime/PROVENANCE.md).

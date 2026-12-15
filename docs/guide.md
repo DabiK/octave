@@ -1,6 +1,6 @@
 # Guide d’Octave
 
-[Présentation](../README.md) · [Installation](#démarrage) · [Modèles](#modèles-et-accès) · [Moteur détaché](#moteur-détaché) · [Terminal](#dans-le-terminal) · [Python et délégation](#sous-le-capot) · [Rappels](#rappels-programmables) · [Dépannage](#dépannage) · [Développement](#développer-et-explorer)
+[Présentation](../README.fr.md) · [Installation](#démarrage) · [Modèles](#modèles-et-accès) · [Moteur détaché](#moteur-détaché) · [Terminal](#dans-le-terminal) · [Python et délégation](#sous-le-capot) · [Rappels](#rappels-programmables) · [Dépannage](#dépannage) · [Développement](#développer-et-explorer)
 
 Les commandes de lancement s’exécutent à la racine du dépôt Octave, sauf indication contraire.
 
