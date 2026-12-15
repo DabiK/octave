@@ -6,10 +6,14 @@ import { Banner } from "./views/Banner.tsx";
 import { Boundary } from "./views/Boundary.tsx";
 import { Cells } from "./views/Cells.tsx";
 import { Composer } from "./views/Composer.tsx";
+import { Onboarding } from "./views/Onboarding.tsx";
+import { Settings } from "./views/Settings.tsx";
+import { needsConnection } from "./store/reducer.ts";
 import { Sidebar } from "./views/Sidebar.tsx";
 import { Thread } from "./views/Thread.tsx";
 
 type View = "thread" | "cells";
+type Page = "session" | "settings" | "onboarding";
 
 export function App({ store, client }: { store: Store; client: EngineClient }) {
   useStore(store);
@@ -17,9 +21,14 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
   const [view, setView] = useState<View>("thread");
   const [agentId, setAgentId] = useState("");
   const [cell, setCell] = useState<string>();
+  const [page, setPage] = useState<Page>("session");
+  const offered = useRef(false);
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
+  // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
+  const unconnected = needsConnection(state);
+  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setPage("onboarding"); } }, [unconnected]);
   useEffect(() => { document.title = state.title ? `${state.title} · Octave` : "Octave"; }, [state.title]);
 
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
@@ -30,13 +39,33 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
   const tab = (id: View, label: string) => (
     <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>
   );
+  if (page === "onboarding") return (
+    <div class="app column">
+      <Boundary name="Connexion">
+        <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+      </Boundary>
+      <Boundary name="Connexion aux fournisseurs">
+        <Onboarding state={state} client={client} live={live} onDone={() => setPage("session")} />
+      </Boundary>
+    </div>
+  );
   return (
     <div class="app">
       <Boundary name="Agents">
-        <Sidebar state={state} connection={connection} selected={view === "cells" && agentId ? agentId : "main"}
-          onSelect={id => { if (id === "main") setView("thread"); else openCells(id); }} />
+        <Sidebar state={state} connection={connection} selected={page === "settings" ? "" : view === "cells" && agentId ? agentId : "main"} settingsOpen={page === "settings"}
+          onSelect={id => { setPage("session"); if (id === "main") setView("thread"); else openCells(id); }} onSettings={() => setPage("settings")} />
       </Boundary>
-      <main class="main">
+      {page === "settings" && (
+        <main class="main">
+          <Boundary name="Connexion">
+            <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+          </Boundary>
+          <Boundary name="Réglages">
+            <Settings state={state} client={client} live={live} />
+          </Boundary>
+        </main>
+      )}
+      <main class="main" hidden={page === "settings"}>
         <header class="topbar">
           <h1 class="title ellipsis">{state.title || "Nouvelle session"}</h1>
           <div class="grow" />
@@ -54,6 +83,12 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
           <Boundary name="Fil">
             <Thread state={state} live={live} waiting={waiting} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />
           </Boundary>
+          {state.settings && !state.settings.available && (
+            <div class="access" role="alert">
+              <span class="grow-wide">{state.settings.reason ?? "Aucun accès au modèle."}</span>
+              <button class="btn" onClick={() => setPage(unconnected ? "onboarding" : "settings")}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
+            </div>
+          )}
           <Boundary name="Saisie">
             <Composer state={state} connection={connection} client={client} />
           </Boundary>

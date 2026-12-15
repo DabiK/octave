@@ -8,6 +8,8 @@ import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
+import type { EngineControl } from "./control.ts";
+import type { EngineControlCommand } from "./protocol.ts";
 
 export interface EnginePeer {
   send(json: string): void;
@@ -31,6 +33,9 @@ export class EngineHub {
   private pending?: Promise<void>;
   private turnId?: string;
   private closing?: string;
+  private control?: EngineControl;
+  /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
+  private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.log = log;
@@ -53,6 +58,86 @@ export class EngineHub {
     this.session = session;
     this.unavailableReason = unavailableReason;
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
+  }
+
+  /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
+  bindControl(control: EngineControl): void { this.control = control; }
+
+  /** Publie l'état des réglages et aligne dessus le refus des envois quand le modèle n'a pas d'accès. */
+  private async publishSettings(peer?: EnginePeer): Promise<void> {
+    const control = this.control;
+    if (!control) return;
+    const settings = await control.settings();
+    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient.
+    this.unavailableReason = settings.available ? undefined : this.unavailableReason ?? settings.reason;
+    const message = wireCopy({ type: "settings", settings }, text => this.log.mask(text)) as EngineMessage;
+    if (!peer) this.broadcast(message);
+    else if (this.peers.has(peer)) this.send(peer, message);
+  }
+
+  private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
+    const { id } = command, control = this.control;
+    const refuse = (reason: string) => { this.send(peer, { type: "ack", id, ok: false, reason }); };
+    const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };
+    if (!control) { refuse("Réglages indisponibles sur ce moteur."); return; }
+    const settle = (work: Promise<void>, fallback: string, publish = true) => {
+      void work.then(async () => { if (publish) await this.publishSettings(); accept(); })
+        .catch(error => {
+          if (this.peers.has(peer)) refuse(error instanceof AgentRunError ? this.log.mask(error.message) : fallback);
+          // Un refus peut avoir changé l'état quand même : les clients le relisent.
+          if (publish) void this.publishSettings().catch(() => {});
+        });
+    };
+    switch (command.type) {
+      case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
+      case "configure": {
+        if (this.pending) { refuse("Attendre la fin du tour avant de changer le modèle ou l'effort."); return; }
+        const { model, effort } = command;
+        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
+        return;
+      }
+      case "set_default": {
+        const { model, effort } = command;
+        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible.");
+        return;
+      }
+      case "logout": settle(control.logout(command.provider), "Déconnexion impossible."); return;
+      case "set_key": settle(control.setKey(command.provider, command.key), "Clé refusée."); return;
+      case "login_cancel": this.login?.abort.abort(); accept(); return;
+      case "login_input": {
+        const input = this.login?.input;
+        if (!input) { refuse("Aucune saisie attendue."); return; }
+        this.login!.input = undefined;
+        input(command.text);
+        accept();
+        return;
+      }
+      case "login": {
+        if (this.login) { refuse("Une connexion est déjà en cours."); return; }
+        const login: NonNullable<EngineHub["login"]> = this.login = { provider: command.provider, abort: new AbortController(), shown: new Map() };
+        const { provider } = command, signal = login.abort.signal;
+        const notice = (frame: { state: string; [field: string]: unknown }) => {
+          const message = wireCopy({ type: "auth", provider, ...frame }, text => this.log.mask(text)) as EngineMessage;
+          if (frame.state === "url" || frame.state === "code") login.shown.set("lien", message);
+          if (frame.state === "prompt") login.shown.set("saisie", message);
+          this.broadcast(message);
+        };
+        accept();
+        void control.login(provider, { signal, notify: notice,
+          prompt: (message, options) => new Promise<string>((resolve, reject) => {
+            if (signal.aborted) { reject(new AgentRunError("Connexion annulée.")); return; }
+            login.input = text => { login.shown.delete("saisie"); resolve(text); };
+            signal.addEventListener("abort", () => reject(new AgentRunError("Connexion annulée.")), { once: true });
+            notice({ state: "prompt", message, ...(options ? { options } : {}) });
+          }) }).then(() => notice({ state: "done" }), error => {
+          notice({ state: "failed", reason: signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
+            : "Connexion échouée. Vérifiez le réseau et l'autorisation du fournisseur, puis recommencez." });
+        }).catch(() => notice({ state: "failed", reason: "Connexion annulée." }))
+          // Le fournisseur peut encore attendre la saisie après son échec : l'abandonner libère son port de retour.
+          .finally(() => { login.abort.abort(); this.login = undefined; return this.publishSettings().catch(() => {}); });
+        return;
+      }
+    }
   }
 
   private userFrame(event: UserEvent): EngineMessage {
@@ -86,6 +171,10 @@ export class EngineHub {
     if (!this.send(peer, { type: "live", seq })) return;
     this.peers.set(peer, ++this.peerGeneration);
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
+    void this.publishSettings(peer).catch(() => {});
+    // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
+    for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
+    if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); }
@@ -94,6 +183,7 @@ export class EngineHub {
     if (!this.peers.has(peer)) return;
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    if (command.type !== "send" && command.type !== "steer" && command.type !== "answer" && command.type !== "interrupt") { this.controlCommand(peer, command as EngineControlCommand); return; }
     const { id } = command;
     if (command.type === "interrupt") {
       const pending = this.pending;
@@ -136,6 +226,7 @@ export class EngineHub {
     this.closing = reason;
     this.unsubscribe();
     this.relay.close();
+    this.login?.abort.abort();
     for (const peer of this.peers.keys()) {
       this.send(peer, { type: "closing", reason }, false);
       if (this.peers.has(peer)) this.closePeer(peer, 1001, reason);

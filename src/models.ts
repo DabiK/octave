@@ -45,7 +45,25 @@ export interface ManagedModelAccess extends ModelAccess {
   verifyAccess(model: Model<Api>, signal: AbortSignal): Promise<ModelAccessCheck>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string, signal?: AbortSignal): Promise<void>;
+  /** Enregistre une clé API dans le stockage Harness. Seul opencode-go en accepte une : chez openai, elle remplacerait la connexion ChatGPT. */
+  setKey(provider: string, key: string, signal?: AbortSignal): Promise<void>;
+  /** Interroge le fournisseur avec une clé sans rien enregistrer. */
+  probeKey(provider: string, key: string, signal?: AbortSignal): Promise<ModelAccessCheck["state"]>;
+  /** Retire la connexion ou la clé enregistrée d'un fournisseur ; une clé d'environnement reste active. */
+  forget(provider: string, signal?: AbortSignal): Promise<void>;
+  /** D'où vient l'accès de chaque fournisseur, sans jamais rendre de secret. */
+  providers(signal?: AbortSignal): Promise<ProviderAccess[]>;
 }
+
+export interface ProviderAccess {
+  id: string;
+  name: string;
+  /** Moyen proposé pour se connecter depuis une interface. */
+  method: "oauth" | "key";
+  connection: "oauth" | "key" | "environment" | "none";
+}
+const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "openai-codex", name: "ChatGPT pour Codex", method: "oauth" },
+  { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean } = {}): ManagedModelAccess {
@@ -124,6 +142,39 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       await models.logout(provider, { signal });
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
+    },
+    async setKey(provider, key, signal) {
+      if (provider !== "opencode-go") throw new AgentRunError("Seul opencode-go accepte une clé enregistrée.");
+      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      const value = key.trim();
+      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Clé API invalide.");
+      await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
+      configured.add(provider);
+    },
+    async probeKey(provider, key, signal) {
+      if (provider !== "opencode-go") throw new AgentRunError("Seul opencode-go accepte une clé enregistrée.");
+      const value = key.trim();
+      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Clé API invalide.");
+      try {
+        const response = await fetch("https://opencode.ai/inference/go/openai/v1/models", { redirect: "error", headers: { Authorization: `Bearer ${value}` },
+          signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]) });
+        void response.body?.cancel().catch(() => {});
+        return response.status === 401 || response.status === 403 ? "denied" : response.ok ? "verified" : "unverified";
+      } catch { signal?.throwIfAborted(); return "unverified"; }
+    },
+    async forget(provider, signal) {
+      if (!PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Fournisseur inconnu : ${provider}.`);
+      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      await models.logout(provider, { signal });
+      configured.delete(provider);
+      if (await models.checkAuth(provider, { signal })) configured.add(provider);
+    },
+    async providers(signal) {
+      return Promise.all(PROVIDERS.map(async provider => {
+        const stored = await options.credentials?.read(provider.id, { signal });
+        const connection = stored?.type === "oauth" ? "oauth" : stored?.type === "api_key" ? "key" : configured.has(provider.id) ? "environment" : "none";
+        return { ...provider, connection } as ProviderAccess;
+      }));
     },
     resolve(selector, options) {
       const normalized = selector.includes("/") ? selector : `openai/${selector}`;

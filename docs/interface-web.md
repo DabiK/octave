@@ -1,4 +1,4 @@
-# Interface web · lot 1
+# Interface web
 
 L’interface web suit une session d’Octave dans le navigateur : fil de la conversation, agents, cellules, questions. Elle parle au moteur détaché par le [protocole WebSocket v1](protocole-moteur.md) et ne lui ajoute rien.
 
@@ -24,10 +24,22 @@ Le dossier de travail de la session est celui du processus. `npm run` se place t
 
 - **Barre latérale** : le principal et ses agents, avec leur état. Un clic sur un agent ouvre ses cellules.
 - **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
-- **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Le modèle, l’effort et le contexte affichés viennent du moteur.
+- **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort du principal entre deux tours.
 - **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.
 
-Les onglets Variables et Lots, les sessions récentes, les réglages et le lanceur de sessions sont visibles mais désactivés, avec la mention « à venir ». Le protocole v1 ne les sert pas.
+- **Réglages** : état de chaque fournisseur, connexion et déconnexion, modèle et effort de la session, modèle et effort par défaut. Chaque ligne dit où sa valeur est enregistrée.
+
+Les onglets Variables et Lots, les sessions récentes, le lanceur de sessions et les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivés, avec la mention « à venir ».
+
+## Premier lancement et fournisseurs
+
+Quand aucun fournisseur n’est connecté, la page s’ouvre sur deux étapes : connecter un fournisseur, puis choisir le modèle et l’effort par défaut. « Plus tard » ferme ces étapes ; elles restent accessibles par les réglages.
+
+- **ChatGPT et ChatGPT pour Codex** : « Se connecter » demande au moteur de lancer la connexion par navigateur. La page affiche le lien d’autorisation à ouvrir, puis se met à jour seule quand la connexion aboutit. « Annuler » l’interrompt.
+- **OpenCode Go** : colle la clé puis « Vérifier ». Le moteur l’enregistre dans le dossier privé des réglages (`~/.harness` ou `HARNESS_AUTH_DIR`) et vérifie l’accès. La clé ne revient jamais vers la page et n’entre pas dans le journal.
+- **Clé d’environnement** : un fournisseur servi par `OPENAI_API_KEY`, `OPENCODE_GO_API_KEY` ou `OPENCODE_API_KEY` apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page.
+
+Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
 
 ## Limites connues
 

@@ -28,7 +28,24 @@ export type UserEvent =
   | { type: "notification"; text: string }
   | { type: "answered" | "expired"; id: string };
 
+export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
+export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number }
+/** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
+export interface Settings {
+  model: string; effort: string; effectiveEffort: string; efforts: string[];
+  available: boolean; reason?: string;
+  providers: ProviderAccess[]; models: ModelChoice[];
+  defaults: { model?: string; effort?: string };
+  storage: string;
+}
+export type AuthStep =
+  | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info"; message: string }
+  | { state: "prompt"; message: string; options?: { id: string; label: string }[] }
+  | { state: "done" } | { state: "failed"; reason: string };
+
 export type Frame =
+  | { type: "settings"; settings: Settings }
+  | ({ type: "auth"; provider: string } & AuthStep)
   | { type: "hello"; protocol: number; schemaVersion: number; sessionId: string; model: string; activity: Activity }
   | { type: "event"; event: JournalEvent }
   | { type: "live"; seq: number }
@@ -44,7 +61,16 @@ export type Frame =
 export type Command =
   | { type: "send" | "steer"; id: string; text: string }
   | { type: "interrupt"; id: string }
-  | { type: "answer"; id: string; question: string; text: string };
+  | { type: "answer"; id: string; question: string; text: string }
+  | ControlCommand;
+/** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
+export type ControlCommand =
+  | { type: "settings" | "login_cancel"; id: string }
+  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
+  | { type: "login" | "logout"; id: string; provider: string }
+  | { type: "login_input"; id: string; text: string }
+  | { type: "set_key"; id: string; provider: string; key: string };
+export type ControlRequest = ControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
 
 export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string";
@@ -62,6 +88,38 @@ function userEvent(value: unknown): UserEvent | undefined {
   if (value.type === "question" && text(value.id) && text(value.text))
     return { type: "question", id: value.id, text: value.text, options: texts(value.options) ? value.options : [] };
   if ((value.type === "answered" || value.type === "expired") && text(value.id)) return { type: value.type, id: value.id };
+}
+
+const isHttp = (value: unknown): value is string => text(value) && /^https?:\/\//i.test(value);
+function settings(value: unknown): Settings | undefined {
+  if (!isFields(value) || !text(value.model) || typeof value.effort !== "string" || typeof value.available !== "boolean") return;
+  const providers = Array.isArray(value.providers) ? value.providers.filter((item): item is ProviderAccess => isFields(item) && text(item.id) && text(item.name)
+    && (item.method === "oauth" || item.method === "key") && ["oauth", "key", "environment", "none"].includes(item.connection as string)) : [];
+  const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
+    && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
+  const defaults = isFields(value.defaults) ? value.defaults : {};
+  return {
+    model: value.model, effort: value.effort, effectiveEffort: typeof value.effectiveEffort === "string" ? value.effectiveEffort : value.effort,
+    efforts: texts(value.efforts) ? value.efforts : [], available: value.available, ...(text(value.reason) ? { reason: value.reason } : {}),
+    providers, models,
+    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}) },
+    storage: typeof value.storage === "string" ? value.storage : "",
+  };
+}
+function auth(value: Fields): Frame | undefined {
+  if (!text(value.provider)) return;
+  const base = { type: "auth" as const, provider: value.provider };
+  // Seul un lien http(s) est gardé : il sera ouvert par l'utilisateur.
+  if (value.state === "url" && isHttp(value.url)) return { ...base, state: "url", url: value.url };
+  if (value.state === "code" && isHttp(value.url) && text(value.code)) return { ...base, state: "code", url: value.url, code: value.code };
+  if (value.state === "info" && typeof value.message === "string") return { ...base, state: "info", message: value.message };
+  if (value.state === "prompt" && typeof value.message === "string") {
+    const options = Array.isArray(value.options) ? value.options.filter((item): item is { id: string; label: string } => isFields(item) && text(item.id) && typeof item.label === "string")
+      .map(({ id, label }) => ({ id, label })) : [];
+    return { ...base, state: "prompt", message: value.message, ...(options.length ? { options } : {}) };
+  }
+  if (value.state === "done") return { ...base, state: "done" };
+  if (value.state === "failed") return { ...base, state: "failed", reason: text(value.reason) ? value.reason : "Connexion échouée." };
 }
 
 /** Rend la trame si elle est d'un type connu et bien formée, `undefined` sinon. Ne lève jamais. */
@@ -109,6 +167,8 @@ export function parseFrame(raw: string): Frame | undefined {
       if (!isFields(event) || !text(event.type)) return;
       return { type: "trace", event: event as Fields & { type: string } };
     }
+    case "settings": { const parsed = settings(value.settings); return parsed && { type: "settings", settings: parsed }; }
+    case "auth": return auth(value);
     case "closing": return { type: "closing", reason: text(value.reason) ? value.reason : "Arrêt du moteur." };
   }
 }

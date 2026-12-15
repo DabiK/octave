@@ -15,3 +15,4 @@ export const Branch = () => <Icon size={16}><circle cx="6" cy="5" r="2" /><circl
 export const Warning = () => <Icon size={16}><path d="M12 4l9 16H3zM12 10v4M12 17h.01" /></Icon>;
 export const Stop = () => <Icon><rect x="7" y="7" width="10" height="10" rx="1.5" /></Icon>;
 export const Send = () => <Icon size={16}><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;
+export const Check = () => <Icon size={12}><path d="M5 12l5 5 9-10" /></Icon>;

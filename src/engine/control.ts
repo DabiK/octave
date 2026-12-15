@@ -1,0 +1,118 @@
+import { homedir } from "node:os";
+import { AgentRunError } from "../agent-run.ts";
+import { EFFORT_LEVELS } from "../models.ts";
+import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
+import { readPreferences, writePreferences } from "../preferences.ts";
+import type { Preferences } from "../preferences.ts";
+import type { AgentSession } from "../session.ts";
+
+/** État des réglages publié aux interfaces. Aucun secret : des noms, des états et des chemins. */
+export interface EngineSettings {
+  model: string;
+  effort: string;
+  effectiveEffort: string;
+  efforts: readonly string[];
+  /** Faux quand le modèle courant n'a pas d'accès utilisable : les envois sont alors refusés avec `reason`. */
+  available: boolean;
+  reason?: string;
+  providers: ProviderAccess[];
+  models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
+  defaults: Preferences;
+  /** Dossier des réglages, abrégé avec `~`. */
+  storage: string;
+}
+
+export type AuthNotice = { state: "url"; url: string } | { state: "code"; url: string; code: string }
+  | { state: "info"; message: string } | { state: "prompt"; message: string; options?: AuthOption[] };
+/** Choix proposé par le fournisseur : la réponse attendue est son `id`. */
+export interface AuthOption { id: string; label: string }
+export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotice): void; prompt(message: string, options?: AuthOption[]): Promise<string> }
+
+/** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
+export interface EngineControl {
+  settings(): Promise<EngineSettings>;
+  configure(change: { model?: string; effort?: string }): Promise<void>;
+  setDefault(change: Preferences): Promise<void>;
+  login(provider: string, interaction: AuthInteraction): Promise<void>;
+  logout(provider: string): Promise<void>;
+  setKey(provider: string, key: string): Promise<void>;
+}
+
+export function createEngineControl(options: {
+  access: ManagedModelAccess;
+  session(): AgentSession | undefined;
+  authDirectory: string;
+  authStorageNotice?: string;
+  signal: AbortSignal;
+  /** Vérification déjà faite au démarrage : elle évite un second appel réseau à la première lecture. */
+  check?: ModelAccessCheck;
+}): EngineControl {
+  const { access, signal } = options;
+  let check = options.check;
+  // Chaque changement d'accès périme les vérifications en cours : une réponse lente ne doit pas réécrire l'état d'après.
+  let generation = 0;
+  const stale = () => { generation++; check = undefined; };
+  const session = (): AgentSession => {
+    const current = options.session();
+    if (!current) throw new AgentRunError("Session indisponible.");
+    return current;
+  };
+  const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
+  const home = homedir();
+  return {
+    async settings() {
+      const current = session(), model = current.agent.state.model, policy = current.thinking;
+      let verified = check;
+      if (!verified) {
+        const started = generation;
+        verified = await access.verifyAccess(model, signal);
+        if (started === generation) check = verified;
+      }
+      const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
+      const available = verified.state !== "missing" && verified.state !== "denied";
+      return {
+        model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
+        efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Accès au modèle indisponible." }),
+        providers: await access.providers(signal),
+        models: access.list().map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
+        defaults: readPreferences(options.authDirectory),
+        storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
+      };
+    },
+    async configure(change) {
+      const current = session();
+      await current.waitForResumeSave();
+      current.configure(change);
+      stale();
+    },
+    async setDefault(change) {
+      storage();
+      if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
+      if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
+      try { writePreferences(options.authDirectory, change); }
+      catch { throw new AgentRunError("Écriture des réglages impossible. Vérifiez le dossier des réglages."); }
+    },
+    async login(provider, interaction) {
+      storage();
+      try {
+        await access.login(provider, { signal: AbortSignal.any([signal, interaction.signal]), prompt: prompt => interaction.prompt(prompt.message, prompt.type === "select" ? prompt.options.map(({ id, label }) => ({ id, label })) : undefined),
+          notify(event) {
+            if (event.type === "auth_url") interaction.notify({ state: "url", url: event.url });
+            else if (event.type === "device_code") interaction.notify({ state: "code", url: event.verificationUri, code: event.userCode });
+            else interaction.notify({ state: "info", message: event.message });
+          } });
+      } finally { stale(); }
+    },
+    async logout(provider) {
+      storage();
+      try { await access.forget(provider, signal); } finally { stale(); }
+    },
+    async setKey(provider, key) {
+      storage();
+      // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
+      // Sans réseau, la clé est gardée, non vérifiée.
+      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError("Clé refusée par le fournisseur. Elle n’a pas été enregistrée.");
+      try { await access.setKey(provider, key, signal); } finally { stale(); }
+    },
+  };
+}

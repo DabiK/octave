@@ -299,6 +299,8 @@ function apply(state: AppState, frame: Frame): void {
       agent(state, "main").model = frame.model;
       // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.
       for (const item of state.thread) if (item.kind === "question" && item.state === "open") item.state = "lost";
+      // Une connexion par navigateur suivie avant la coupure n'est plus observable : son issue arrivera avec les réglages.
+      state.auth = {};
       break;
     }
     case "event": journal(state, frame.event); break;
@@ -317,6 +319,18 @@ function apply(state: AppState, frame: Frame): void {
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
     case "closing": if (state.session) state.session.activity = "closed"; break;
+    case "settings": {
+      state.settings = frame.settings;
+      if (state.session) { state.session.model = frame.settings.model; state.session.effort = frame.settings.effectiveEffort; }
+      agent(state, "main").model = frame.settings.model;
+      break;
+    }
+    case "auth": {
+      const { type: _type, provider, ...step } = frame;
+      const previous = state.auth[provider], running = previous && previous.state !== "done" && previous.state !== "failed" && step.state !== "done" && step.state !== "failed";
+      state.auth[provider] = { ...(running && previous.url ? { url: previous.url } : {}), ...(running && previous.code ? { code: previous.code } : {}), ...step };
+      break;
+    }
     case "ack": break;
   }
 }
@@ -325,6 +339,12 @@ function apply(state: AppState, frame: Frame): void {
 export function reduce(state: AppState, frame: Frame): AppState {
   try { apply(state, frame); } catch { state.dropped++; }
   return state;
+}
+
+/** Vrai quand le moteur annonce ses réglages et qu'aucun fournisseur n'a d'accès : la page propose alors la connexion. */
+export function needsConnection(state: AppState): boolean {
+  const providers = state.settings?.providers ?? [];
+  return providers.length > 0 && providers.every(provider => provider.connection === "none");
 }
 
 export { initialState };

@@ -16,8 +16,8 @@ function childLabel(agent: AgentInfo): { text: string; tone: string } {
   return { text: agentStatusLabel[agent.status], tone: agent.status === "done" ? "done" : agent.status === "error" ? "bad" : "off" };
 }
 
-export function Sidebar({ state, connection, selected, onSelect }: {
-  state: AppState; connection: ConnectionStatus; selected: string; onSelect(agentId: string): void;
+export function Sidebar({ state, connection, selected, settingsOpen, onSelect, onSettings }: {
+  state: AppState; connection: ConnectionStatus; selected: string; settingsOpen: boolean; onSelect(agentId: string): void; onSettings(): void;
 }) {
   const agents = state.agentOrder.map(id => state.agents[id]!).filter(Boolean);
   const cwd = folderName(state.session?.cwd ?? "");
@@ -42,7 +42,7 @@ export function Sidebar({ state, connection, selected, onSelect }: {
       <div class="nav-empty">Sessions récentes : à venir.</div>
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}
-      <button class="nav-action plain" disabled title="Réglages : à venir"><Gear />Réglages<span class="soon">à venir</span></button>
+      <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Réglages</button>
     </nav>
   );
 }

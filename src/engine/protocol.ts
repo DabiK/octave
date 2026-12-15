@@ -3,11 +3,18 @@ import type { SessionEvent } from "../session-log.ts";
 import type { ChatAgentEvent } from "../chat-ui.ts";
 import type { ReplObserver } from "../repl-tool.ts";
 import type { TaskResult } from "../task-result.ts";
+import type { AuthNotice, EngineSettings } from "./control.ts";
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
 export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string }
-  | { type: "answer"; id: string; question: string; text: string };
+  | { type: "answer"; id: string; question: string; text: string } | EngineControlCommand;
+/** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
+export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
+  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
+  | { type: "login" | "logout"; id: string; provider: string }
+  | { type: "login_input"; id: string; text: string }
+  | { type: "set_key"; id: string; provider: string; key: string };
 export type EngineResult =
   | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
   | { type: "result"; turnId: string; ok: false; reason: string };
@@ -25,6 +32,8 @@ export type EngineMessage =
   | { type: "ack"; id: string; ok: false; reason: string }
   | { type: "error"; reason: string }
   | EngineLiveMessage
+  | { type: "settings"; settings: EngineSettings }
+  | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
   | EngineResult
   | { type: "closing"; reason: string };
 
@@ -37,5 +46,16 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
     return { type: "answer", id, question: value.question, text: value.text };
   if (value.type === "interrupt") return { type: "interrupt", id };
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
+  const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;
+  if (value.type === "settings" || value.type === "login_cancel") return { type: value.type, id };
+  if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort].every(item => item === undefined || typeof item === "string")
+    && (fields.model !== undefined || fields.effort !== undefined)) {
+    const model = field("model"), effort = field("effort");
+    return { type: value.type, id, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+  }
+  const provider = field("provider");
+  if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };
+  if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
+  if (value.type === "set_key" && provider && typeof fields.key === "string") return { type: "set_key", id, provider, key: fields.key };
   return { type: "ack", id, ok: false, reason: "Commande inconnue ou invalide." };
 }

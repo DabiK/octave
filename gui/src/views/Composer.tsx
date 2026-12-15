@@ -4,6 +4,7 @@ import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
 import { useDraft } from "../hooks.ts";
 import type { AppState } from "../store/state.ts";
 import { Send, Stop } from "./icons.tsx";
+import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
 export function Composer({ state, connection, client }: { state: AppState; connection: ConnectionStatus; client: EngineClient }) {
@@ -13,6 +14,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
   const [notice, setNotice] = useState<{ text: string; bad: boolean }>();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
   const stopped = connection.phase === "stopped";
+  const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
   // Une information liée au tour (correction transmise) ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
   useEffect(() => { setNotice(current => current?.bad ? current : undefined); }, [session?.activity]);
@@ -54,6 +56,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
     : turn ? "Réoriente le principal pendant qu’il travaille" : "Écris au principal";
   return (
     <div class="composer-wrap">
+      {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
       <div class="composer">
         <label class="sr-only" for="message">Message au principal</label>
@@ -63,8 +66,19 @@ export function Composer({ state, connection, client }: { state: AppState; conne
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
           }} />
         <div class="composer-bar">
-          <span class="meta" title="Modèle du principal, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
-          {session?.effort && <span class="meta">Effort {session.effort}</span>}
+          {settings ? (
+            <>
+              <label class="sr-only" for="saisie-modele">Modèle du principal</label>
+              <ModelSelect id="saisie-modele" value={settings.model} settings={settings} disabled={!live || turn || changing.busy} onChange={model => changing.run({ type: "configure", model })} />
+              <label class="sr-only" for="saisie-effort">Effort de raisonnement</label>
+              <EffortSelect id="saisie-effort" value={settings.effort} levels={settings.efforts} disabled={!live || turn || changing.busy} onChange={effort => changing.run({ type: "configure", effort })} />
+            </>
+          ) : (
+            <>
+              <span class="meta" title="Modèle du principal, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
+              {session?.effort && <span class="meta">Effort {session.effort}</span>}
+            </>
+          )}
           {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : "Envoi…"}</span>}
           {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
           <span class="meta push">{session?.contextPercent !== undefined ? `Contexte ${Math.round(session.contextPercent)} %` : ""}</span>
