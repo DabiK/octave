@@ -53,7 +53,7 @@ class Remise(Record):
     """Remise d'un enfant. Champs transmissibles : status, artifact, checks, remaining.
 
     r.name, r.error, r.answer_text et r.duration_ms décrivent l'enfant et restent hors de la remise :
-    await task.finish(r) ne transmet que les quatre champs.
+    await task.finish(r) ne transmet que les quatre champs. Ils se lisent aussi par r['error'] ou r.get('error').
     status vaut done, partial ou blocked (déclaré par l'enfant), running, error, cancelled, ou unstructured
     pour une réponse libre lisible dans r.answer_text.
     print(r) montre aussi r.error quand il existe, et le début de r.answer_text pour une réponse libre.
@@ -74,6 +74,19 @@ class Remise(Record):
         # Métadonnées en attributs réels : elles ne voyagent pas avec task.finish(r).
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
             setattr(self, name, row[key])
+
+    def __missing__(self, key):
+        # r['error'] et r.get('error') lisent la métadonnée sans l'ajouter aux champs transmis.
+        if key in self._extra_fields and key in vars(self):
+            return vars(self)[key]
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        """Lire un champ ou une métadonnée (name, error, answer_text, duration_ms), sinon default."""
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
     def __repr__(self):
         extra = ''

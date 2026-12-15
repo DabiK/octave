@@ -193,6 +193,7 @@ assert r.status == 'error', repr(r)
 for fragment in ('task.finish', 'cell-2', 'Fuite'):
     assert fragment in r.error, (fragment, r.error)
 assert '-'.join(['texte', 'prive']) not in r.error, r.error
+assert r['error'] == r.get('error') == r.error and 'error' not in r and sorted(r) == ['artifact', 'checks', 'remaining', 'status']
 affichage = repr(r)
 assert 'error=' in affichage and 'task.finish' in affichage and 'Fuite' in affichage, affichage`], { onTrace: log.onTrace, onAgent: log.onAgent },
     model => reply(model, [`${FINISH}\nraise type('Fuite-${secret}', (Exception,), {})('-'.join(['texte', 'prive', 'de', 'l', 'exception']))`]));
@@ -215,6 +216,7 @@ test("une réponse libre se lit dans l'affichage de la remise", { timeout: 20_00
   const report = "Rapport libre : " + "constat ".repeat(200);
   await principal([`r = await task.run('mission enfant', name='enfant')
 assert r.status == 'unstructured' and r.answer_text == ${JSON.stringify(report)}
+assert r['answer_text'] == r.get('answer_text') == r.answer_text and r.get('absent', 'défaut') == 'défaut'
 affichage = repr(r)
 assert "status='unstructured'" in affichage and "answer_text='Rapport libre : constat" in affichage, affichage
 assert len(affichage) < 600 and str(len(r.answer_text)) in affichage and 'r.answer_text' in affichage, affichage
