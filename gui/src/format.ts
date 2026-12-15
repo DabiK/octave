@@ -21,3 +21,8 @@ export const plural = (count: number, one: string, many = `${one}s`) => `${count
 
 /** Dernier segment d'un chemin, pour nommer le dossier de travail sans l'afficher en entier. */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+
+/** Brouillon rendu après un envoi manqué : le message revient, suivi de ce qui a été écrit pendant l'attente. */
+export function restoredDraft(message: string, typed: string): string {
+  return typed.trim() ? `${message}\n${typed}` : message;
+}

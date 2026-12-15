@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { WebSocket as WsClient } from "ws";
 import { parseGuiArgs } from "../gui/server/launch.ts";
 import { startGuiServer } from "../gui/server/static.ts";
+import { restoredDraft } from "../gui/src/format.ts";
 import { OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
@@ -231,6 +232,19 @@ test("un moteur d'une autre version n'est pas relancé en boucle", async () => {
   assert.deepEqual(h.frames, []);
   assert.deepEqual(await h.client.send("perdu"), { ok: false, reason: OFFLINE });
 
+  // Un message rendu ne remplace pas ce qui a été écrit pendant l'attente.
+  assert.equal(restoredDraft("premier", ""), "premier");
+  assert.equal(restoredDraft("premier", "suite écrite entre-temps"), "premier\nsuite écrite entre-temps");
+
+  // Un message qui attendait la reconnexion est rendu : il ne partira pas vers ce moteur.
+  const held = harness();
+  held.client.start();
+  const waiting = held.client.send("en attente");
+  held.last().open();
+  held.last().frame(hello({ schemaVersion: 2 }));
+  assert.deepEqual(await waiting, { ok: false, reason: OFFLINE });
+  assert.equal(held.client.queued, false);
+
   const closing = harness();
   closing.client.start();
   goLive(closing.last());
@@ -239,7 +253,7 @@ test("un moteur d'une autre version n'est pas relancé en boucle", async () => {
   closing.advance(60000);
   assert.equal(closing.sockets.length, 1);
   closing.client.retryNow();
-  assert.equal(closing.sockets.length, 2, "un nouvel essai reste possible à la demande");
+  assert.equal(closing.sockets.length, 1, "après un arrêt définitif, aucun nouvel essai : le moteur relancé change de port et de jeton");
 
   // Un moteur qui sert une autre session : l'ancien curseur ne vaut plus, l'état est remis à zéro.
   let resets = 0;
@@ -304,10 +318,12 @@ test("le fil se reconstruit depuis le journal puis suit le direct", () => {
   const steered = state.thread.at(-1)!;
   assert.ok(steered.kind === "user" && steered.steer, "un second message du même tour est une réorientation");
   feed(state, [event(16, "assistant_message", { excerpt: excerpt("Voilà."), stopReason: "stop" }, second)]);
+  // Une remise structurée : le moteur rend son JSON dans `text`, la réponse lisible est dans `task`.
+  const handoff = { status: "done", artifact: { answer: "Voilà. En bref : B." }, checks: ["tests passés"], remaining: [] };
   assert.equal(state.streaming.main, undefined);
-  feed(state, [{ type: "result", turnId: "s1:2", ok: true, text: "Voilà.", task: { status: "done", artifact: { answer: "Voilà, en bref." }, checks: ["tests passés"], remaining: [] } }]);
+  feed(state, [{ type: "result", turnId: "s1:2", ok: true, text: JSON.stringify(handoff), task: handoff }]);
   const answer = state.thread.at(-1)!;
-  assert.ok(answer.kind === "assistant" && answer.text === "Voilà, en bref." && answer.task?.checks[0] === "tests passés");
+  assert.ok(answer.kind === "assistant" && answer.text === "Voilà. En bref : B." && answer.task?.checks[0] === "tests passés");
   assert.equal(state.session?.activity, "idle");
   assert.equal(state.thread.filter(item => item.kind === "assistant").length, 3);
   feed(state, [event(17, "turn_settled", { reusable: false }, second)]);
@@ -409,6 +425,15 @@ test("un tour en échec s'affiche une seule fois", () => {
     { type: "result", turnId: "s1:9", ok: false, reason: "Échec sans événement de journal." }, { type: "error", reason: "JSON invalide." }]);
   assert.deepEqual(kinds(state), ["user", "failure", "interrupted", "failure", "note"]);
   assert.equal(state.session?.activity, "idle");
+  // Si l'arrêt a coûté la session (Python tué), l'échec n'est plus masqué.
+  const lost = { turnId: "s1:3" };
+  feed(state, [event(6, "turn_interrupted", { reason: excerpt("Interruption demandée.") }, lost),
+    event(7, "turn_failed", { reason: excerpt("Python indisponible ; conversation terminée.") }, lost),
+    { type: "result", turnId: "s1:3", ok: false, reason: "Python indisponible ; conversation terminée." },
+    event(8, "turn_settled", { reusable: false }, lost)]);
+  assert.deepEqual(kinds(state).slice(-2), ["interrupted", "failure"]);
+  const shown = state.thread.at(-1)!;
+  assert.ok(shown.kind === "failure" && shown.reason === "Python indisponible ; conversation terminée.");
 });
 
 test("la barre latérale suit les agents de la session et leur état", () => {
@@ -420,6 +445,8 @@ test("la barre latérale suit les agents de la session et leur état", () => {
     event(4, "cell_started", { toolCallId: "w1", cellId: "cell-1" }, worker),
     event(5, "worker_created", { parentAgentId: "main", name: "essai-parseur", model: "openai/gpt-essai", objective: excerpt("Réécrire"), depth: 1, kind: "fork" }, branch),
     event(6, "worker_created", { parentAgentId: "child:1", name: "sous-lecture", model: "openai/gpt-mini", objective: excerpt("Lire"), depth: 2, kind: "spawn" }, { agentId: "child:3" }),
+    // Cellule d'amorçage lancée par l'hôte : elle ne compte pas parmi les cellules du worker.
+    event(7, "cell_started", { cellId: "cell-0" }, worker),
   ]);
   assert.deepEqual(state.agentOrder, ["main", "child:1", "child:2", "child:3"]);
   assert.deepEqual([state.agents["child:1"]!.name, state.agents["child:1"]!.model, state.agents["child:1"]!.cells, state.agents["child:1"]!.status], ["revue-contrat", "openai/gpt-mini", 1, "running"]);
@@ -427,9 +454,9 @@ test("la barre latérale suit les agents de la session et leur état", () => {
   assert.equal(state.session?.effort, "max");
   assert.equal(state.thread.filter(item => item.kind === "cell").length, 0, "les cellules d'un worker ne s'affichent pas dans le fil du principal");
   feed(state, [
-    event(7, "task_finished", { status: "done", result: excerpt(JSON.stringify({ status: "done", artifact: "ok", checks: ["pytest : 6 passés", "ruff : aucun défaut"], remaining: ["documenter"] })) }, worker),
-    event(8, "agent_settled", { status: "done", durationMs: 4200, resultStatus: "done" }, worker),
-    event(9, "agent_settled", { status: "error", durationMs: 600000, resultStatus: null }, branch),
+    event(8, "task_finished", { status: "done", result: excerpt(JSON.stringify({ status: "done", artifact: "ok", checks: ["pytest : 6 passés", "ruff : aucun défaut"], remaining: ["documenter"] })) }, worker),
+    event(9, "agent_settled", { status: "done", durationMs: 4200, resultStatus: "done" }, worker),
+    event(10, "agent_settled", { status: "error", durationMs: 600000, resultStatus: null }, branch),
   ]);
   const done = state.agents["child:1"]!, failed = state.agents["child:2"]!;
   assert.deepEqual([done.status, done.resultStatus, done.checks?.length, done.remaining, done.durationMs], ["done", "done", 2, ["documenter"], 4200]);
@@ -518,12 +545,19 @@ test("l'interface web suit un vrai moteur détaché depuis son origine autorisé
   const log = new SessionLog({ root, model: "openai/gpt-essai", mode: "chat", environment: {} });
   const origin = "http://127.0.0.1:4173";
   let turns = 0;
+  // Faux agent Pi : ses événements passent par le vrai `SessionLog.onAgent`, qui écrit le journal que la page relit.
+  let emit: (event: unknown) => void = () => {};
+  log.onAgent({ subscribe(listener: (event: unknown) => void) { emit = listener; return () => {}; } } as never, "main");
   const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn(prompt) {
-    const cellId = `cell-${++turns}`, code = `# tour ${turns}\nprint(${JSON.stringify(prompt)})`;
+    const cellId = `cell-${++turns}`, toolCallId = `outil-${turns}`, code = `# tour ${turns}\nprint(${JSON.stringify(prompt)})`;
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: prompt }] } });
+    emit({ type: "tool_execution_start", toolCallId, toolName: "python_repl", args: { code } });
     // Comme la session réelle : chaque trace passe par le journal puis par le relais du direct.
-    for (const trace of [{ type: "cell_start", agentId: "main", cellId, code },
-      { type: "cell_end", agentId: "main", cellId, result: { status: "ok", stdout: `${prompt}\n` } }]) { log.onTrace(trace); hub.onTrace(trace); }
+    for (const trace of [{ type: "cell_start", agentId: "main", toolCallId, cellId, code },
+      { type: "cell_end", agentId: "main", toolCallId, cellId, result: { status: "ok", stdout: `${prompt}\n` } }]) { log.onTrace(trace); hub.onTrace(trace); }
+    emit({ type: "tool_execution_end", toolCallId, toolName: "python_repl", isError: false });
     if (prompt === "échoue") throw new Error("panne");
+    emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: `Réponse à ${prompt}` }], stopReason: "stop" } });
     return `Réponse à ${prompt}`;
   } }, log);
   const server = await startEngineServer(hub, log, { allowedOrigins: [origin] });
@@ -552,6 +586,9 @@ test("l'interface web suit un vrai moteur détaché depuis son origine autorisé
   assert.ok(answer?.kind === "assistant" && answer.text === "Réponse à bonjour");
   const cell = store.state.cells[store.state.cellOrder[0]!]!;
   assert.deepEqual([cell.status, cell.label, cell.output, cell.outputs], ["ok", "tour 1", "observed", { stdout: "bonjour\n" }]);
+  // Le journal écrit par le vrai `SessionLog` remplit le fil : demande, cellule numérotée, une seule réponse.
+  assert.deepEqual(store.state.thread.map(item => item.kind), ["user", "cell", "assistant"]);
+  assert.deepEqual([cell.host, cell.number, store.state.cellCount, store.state.title], [false, 1, 1, "bonjour"]);
   assert.equal(store.state.session?.activity, "idle");
 
   // Coupure brutale : le client revient seul avec son curseur, sans rien doubler.

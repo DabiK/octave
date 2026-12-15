@@ -144,6 +144,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     pending.clear();
     for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
     unconfirmed = [];
+    // Plus aucun essai automatique : un message en attente ne partirait jamais, il est rendu à l'appelant.
+    queued?.resolve({ ok: false, reason: OFFLINE });
+    queued = undefined;
     setStatus({ phase: "stopped", kind, reason });
   }
 
@@ -271,7 +274,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return next?.text;
     },
     retryNow() {
-      if (finished || !started || (status.phase !== "offline" && status.phase !== "stopped")) return;
+      // Après un arrêt définitif, rien à réessayer : un moteur relancé change de port et de jeton.
+      if (finished || !started || status.phase !== "offline") return;
       connect();
     },
     close() {

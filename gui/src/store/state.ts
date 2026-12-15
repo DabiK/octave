@@ -55,7 +55,7 @@ export type ThreadItem =
   | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
   | { kind: "notification"; key: string; text: string }
   | { kind: "failure"; key: string; turnId: string; reason: string }
-  | { kind: "interrupted"; key: string; turnId: string | null }
+  | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "note"; key: string; text: string };
 
 export interface AppState {
@@ -82,7 +82,8 @@ export interface AppState {
   byCell: Record<string, string>;
   failures: Record<string, number>;
   /** Tours arrêtés à la demande : leur échec n'est pas affiché comme une panne. */
-  interrupted: Record<string, true>;
+  /** Tours arrêtés à la demande, avec la raison d'échec retenue tant que la session y survit. */
+  interrupted: Record<string, string>;
   nextKey: number;
 }
 

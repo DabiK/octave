@@ -14,7 +14,7 @@ export function Banner({ connection, everLive, onRetry }: { connection: Connecti
     text = everLive
       ? `Connexion au moteur perdue. Nouvel essai dans ${seconds} s (essai ${connection.attempt}). Le moteur continue de travailler : le fil reprendra là où il s’est arrêté.`
       : `Moteur injoignable. Nouvel essai dans ${seconds} s (essai ${connection.attempt}). Vérifie que npm run gui tourne toujours.`;
-  } else if (connection.kind === "closing") text = `Le moteur s’est arrêté : ${connection.reason} Relance npm run gui pour reprendre la session.`;
+  } else if (retry = false, connection.kind === "closing") text = `Le moteur s’est arrêté : ${connection.reason} Relance npm run gui pour reprendre la session.`;
   else text = connection.reason;
   return (
     <div class="banner" role="status">

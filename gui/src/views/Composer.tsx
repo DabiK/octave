@@ -31,7 +31,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
         if (mode === "steer") setNotice({ text: "Correction transmise : le principal la lira à sa prochaine décision.", bad: false });
         return;
       }
-      draft.set(message);
+      draft.restore(message);
       if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Ton message est revenu dans la zone de saisie.`, bad: true });
     });
   };

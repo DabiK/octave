@@ -16,7 +16,9 @@ La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout r
 | `--no-open` | Affiche le lien au lieu d’ouvrir le navigateur. |
 | `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2` | Transmises au moteur. |
 
-Exemple : `npm run gui -- --no-open --resume`. Le dossier de travail de la session est celui d’où la commande est lancée. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`).
+Exemple : `npm run gui -- --no-open --resume`. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`).
+
+Le dossier de travail de la session est celui du processus. `npm run` se place toujours dans le dépôt d’Octave : pour travailler dans un autre dossier, placez-vous-y, construisez une fois la page avec `npm run gui:build` depuis le dépôt, puis lancez `node /chemin/vers/octave/gui/server/launch.ts`. Le choix du dossier depuis l’interface viendra avec le lanceur de sessions.
 
 ## Ce que la page montre
 
@@ -50,6 +52,7 @@ Les onglets Variables et Lots, les sessions récentes, les réglages et le lance
 - Le moteur garde ses contrôles `Host`, `Origin` et jeton. Le lanceur lui déclare les deux origines de la page par `--allow-origin`. La page se connecte directement au moteur, sans relais.
 - Le serveur de la page n’écoute que sur `127.0.0.1`, vérifie `Host`, n’envoie aucun en-tête CORS et sert une politique de contenu stricte : scripts, styles et polices du même serveur, connexion au seul moteur.
 - Le jeton du moteur n’est écrit ni dans la page, ni dans une URL de la page, ni dans le terminal. Le lien d’ouverture porte dans son fragment une clé à usage unique, valable dix minutes. La page l’échange contre l’adresse et le jeton, puis l’efface de la barre d’adresse. Les identifiants restent dans le stockage de l’onglet.
+- Limite sur une machine partagée : la clé de lancement apparaît dans le terminal (avec `--no-open`) ou, un court instant, dans les arguments de la commande qui ouvre le navigateur. Elle ne sert qu’une fois et expire en dix minutes, mais un autre utilisateur de la machine qui la lirait à temps obtiendrait le jeton. Le fichier `engine.json`, lui, n’est lisible que par son propriétaire.
 - Les polices Geist sont embarquées. La page ne fait aucune requête hors de la machine.
 
 ## Architecture

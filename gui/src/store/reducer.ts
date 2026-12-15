@@ -47,7 +47,8 @@ function newCell(state: AppState, event: JournalEvent, agentId: string, host = f
     status: "running", startedAt: event.at, output: "unseen", outputs: {}, outputTruncated: false, received: {} };
   state.cells[cell.key] = cell;
   state.cellOrder.push(cell.key);
-  agent(state, agentId).cells++;
+  // Le compteur d'un agent suit le même décompte que l'onglet Cellules : sans les cellules d'amorçage.
+  if (!host) agent(state, agentId).cells++;
   if (agentId === "main" && !host) state.thread.push({ kind: "cell", key: key(state, "t"), cell: cell.key });
   return cell;
 }
@@ -133,10 +134,18 @@ function journal(state: AppState, event: JournalEvent): void {
       if (!main) break;
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main") endCell(state.cells[id], "interrupted", event.at);
       if (session && !state.replaying && data.reusable === false) session.activity = "closed";
+      // Un arrêt qui a coûté la session (Python tué) n'est plus une simple interruption : la raison retenue s'affiche.
+      if (data.reusable === false && turnId !== null && state.interrupted[turnId] !== undefined) {
+        const reason = state.interrupted[turnId]!;
+        const line = state.thread.findLast(item => item.kind === "interrupted" && item.turnId === turnId);
+        if (line?.kind === "interrupted") line.lost = true;
+        delete state.interrupted[turnId];
+        if (reason) failure(state, turnId, reason, true);
+      }
       break;
     case "turn_interrupted":
       if (!main) break;
-      if (turnId !== null) state.interrupted[turnId] = true;
+      if (turnId !== null) state.interrupted[turnId] ??= "";
       state.thread.push({ kind: "interrupted", key: key(state, "t"), turnId });
       break;
     case "turn_failed":
@@ -204,7 +213,8 @@ function journal(state: AppState, event: JournalEvent): void {
 
 function failure(state: AppState, turnId: string, reason: string, complete: boolean): void {
   // Un arrêt demandé n'est pas une panne : le moteur le signale aussi comme échec du tour, la ligne d'interruption suffit.
-  if (state.interrupted[turnId]) return;
+  // La raison est retenue : elle ne s'affiche que si la session n'y survit pas (voir `turn_settled`).
+  if (state.interrupted[turnId] !== undefined) { state.interrupted[turnId] = reason; return; }
   const index = state.failures[turnId];
   const existing = index === undefined ? undefined : state.thread[index];
   if (existing?.kind === "failure") { if (complete) existing.reason = reason; return; }
@@ -224,7 +234,8 @@ function result(state: AppState, frame: Extract<Frame, { type: "result" }>): voi
     const item = state.thread[index]!;
     if (item.kind !== "assistant" || item.turnId !== frame.turnId) continue;
     // Le journal borne ses extraits : le résultat complet remplace le dernier message s'il en est la suite.
-    if (frame.text.startsWith(item.text)) {
+    // Une remise structurée arrive en JSON dans `text` : c'est alors sa réponse lisible qui prolonge le message.
+    if (frame.text.startsWith(item.text) || text.startsWith(item.text)) {
       item.text = text;
       item.truncated = false;
       if (frame.task) item.task = frame.task;

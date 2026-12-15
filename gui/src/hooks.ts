@@ -1,4 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { restoredDraft } from "./format.ts";
 import type { Store } from "./store/store.ts";
 
 /** Redessine le composant à chaque notification du store. Les vues lisent ensuite `store.state`. */
@@ -26,15 +27,21 @@ const write = (key: string, value: string): void => {
 };
 
 /** Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. */
-export function useDraft(sessionId: string | undefined): { value: string; set(value: string): void; forget(): void; show(value: string): void } {
+export function useDraft(sessionId: string | undefined): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
   const key = `octave:brouillon:${sessionId ?? ""}`;
   const [value, setValue] = useState(() => read(key));
-  useEffect(() => { setValue(read(key)); }, [key]);
+  const typed = useRef(value);
+  typed.current = value;
+  // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
+  useEffect(() => { if (typed.current) write(key, typed.current); else setValue(read(key)); }, [key]);
   return {
     value,
     set(next) { setValue(next); write(key, next); },
     /** Vide la zone de saisie sans oublier le texte : il reste gardé tant que le moteur n'a pas accusé réception. */
     show: setValue,
-    forget() { write(key, ""); },
+    /** Le message est arrivé : seul ce qui a été écrit depuis reste gardé. */
+    forget() { write(key, typed.current); },
+    /** Le message n'est pas parti : il revient devant ce qui a été écrit depuis. */
+    restore(message) { const next = restoredDraft(message, typed.current); setValue(next); write(key, next); },
   };
 }

@@ -190,7 +190,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
                 </div>
               </div>
             );
-            case "interrupted": return <div key={item.key} class="aside">Tour interrompu. L’historique et l’état Python sont conservés.</div>;
+            case "interrupted": return <div key={item.key} class="aside">{item.lost ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
             case "note": return <div key={item.key} class="aside">{item.text}</div>;
           }
         })}
