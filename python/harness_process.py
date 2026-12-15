@@ -2,9 +2,12 @@
 import asyncio
 import math
 from rlm import bash as _bash, host_request
+from harness_record import Record
 
 
 class Job:
+    """Commande d'arrière-plan : await j.status(), j.tail(30), j.wait(timeout=30), j.stop(), j.notify_on_exit()."""
+
     def __init__(self, command):
         self._handle = _bash(command)
         self.pid = self._handle.pid  # détacher la durée de vie du processus de celle de l'attente
@@ -17,8 +20,9 @@ class Job:
         return f"Job(pid={self.pid}, running={self._handle.running})"
 
     async def status(self):
+        """État courant : pid, running et exit_code (None tant que la commande tourne)."""
         result = self._handle.poll()
-        return dict(pid=self.pid, running=self._handle.running,
+        return Record(pid=self.pid, running=self._handle.running,
                     exit_code=None if result is None else result.exit_code)
 
     async def tail(self, lines=30):
@@ -59,6 +63,12 @@ class Job:
 
 
 class Processes:
+    """Commandes d'arrière-plan de ce Python. print(process) donne l'aide-mémoire."""
+
+    def __repr__(self):
+        return ("process : j = await process.start('commande') rend la main ; await j.status(), await j.tail(30), "
+                "await j.wait(timeout=30), await j.stop(), await j.notify_on_exit() ; await process.list() ; process.get(pid).")
+
     def __init__(self):
         self._jobs = {}
 
@@ -76,10 +86,15 @@ class Processes:
         return job
 
     async def list(self):
+        """États des commandes retenues (32 au plus), dans l'ordre de lancement."""
         return [await job.status() for job in self._jobs.values()]
 
     def get(self, pid):
-        return self._jobs[pid]
+        """Retrouver la poignée d'une commande par son pid."""
+        try:
+            return self._jobs[pid]
+        except KeyError:
+            raise KeyError(f"Aucune commande retenue pour le pid {pid!r}. await process.list() donne les pids connus.") from None
 
 
 process = Processes()

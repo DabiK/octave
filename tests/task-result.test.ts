@@ -212,7 +212,7 @@ for objective, status in [('classical', 'unstructured'), ('technical', 'error')]
 try:
     await task.wait(object())
 except TypeError as e:
-    assert 'rlm_child_id' in str(e), e
+    assert 'task.spawn' in str(e), e
 else:
     raise AssertionError('invalid selector accepted')
 try:

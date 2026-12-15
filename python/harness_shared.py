@@ -4,6 +4,7 @@ import math
 import reprlib
 from rlm import host_request
 from rlm.repl import current_cell_id
+from harness_record import record
 
 _identity = 'main'
 _permissions = {'*': 'write'}
@@ -201,14 +202,20 @@ class _LotTransaction:
 
 
 class _Lots:
+    """Lots versionnés un par un : await shared.lots.create(espace, {id: données}), await shared.lots.list(espace),
+    puis async with shared.lots(espace, id) as lots: lots.reserve(id) ou lots.release(id).
+    """
+
     def __call__(self, space, *ids):
         return _LotTransaction(space, ids)
 
     async def create(self, space, values):
-        return (await _request('lots.create', space=space, values=_copy(values)))['lots']
+        """Créer un tableau de lots, ou y ajouter des lots : {'T1': {…}, 'T2': {…}} avec un identifiant stable par lot."""
+        return record((await _request('lots.create', space=space, values=_copy(values)))['lots'])
 
     async def list(self, space):
-        return (await _request('lots.list', space=space))['lots']
+        """Lister les lots et leur état (id, state, version…) sans les réserver."""
+        return record((await _request('lots.list', space=space))['lots'])
 
 
 class Shared:
@@ -224,10 +231,10 @@ class Shared:
         return dict(_permissions)
 
     def __call__(self, *spaces):
-        """async with shared('tasks', 'infos') as env: ...; commit on successful exit.
+        """async with shared('tasks', 'infos') as env: … publie les changements à la sortie réussie du bloc.
 
-        Use ordinary lists/dicts. Keep the block short. A concurrent change raises
-        SharedConflict; read again and reconsider. No body or external effect is replayed.
+        Listes et dictionnaires ordinaires. Garde le bloc court. Un changement concurrent lève
+        SharedConflict : relis puis décide à nouveau. Ni le bloc ni ses effets extérieurs ne sont rejoués.
         """
         if not spaces or any(type(name) is not str for name in spaces):
             raise SharedValueError('Sélectionner les noms des espaces shared.')
