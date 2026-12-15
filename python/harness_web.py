@@ -217,7 +217,7 @@ class Web:
     async def search(self, query, limit=5):
         """Rechercher via Bing. Chaque résultat fournit title, url et snippet."""
         if not isinstance(query, str) or not query.strip() or type(limit) is not int or not 1 <= limit <= 10:
-            raise ValueError("Requête non vide et limite de 1 à 10 requises")
+            raise ValueError("query : texte non vide requis ; limit : entier de 1 à 10 requis.")
         rows = await _request(_search, query.strip())
         hits = [Record(title=row["title"].strip(), url=url, snippet=row["body"].strip())
                 for row in rows if (url := _destination(row["href"]))]

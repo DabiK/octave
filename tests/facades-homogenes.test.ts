@@ -63,6 +63,12 @@ for nom, r in retours.items():
         assert getattr(r, champ) == r[champ], (nom, champ)
     assert type(r.to_dict()) is dict, nom
     assert type(r).__name__ + '(' in repr(r), nom
+long_text = 'x' * 500
+assert long_text in repr(Record(text=long_text, rows=list(range(20)))) and '19]' in repr(Record(rows=list(range(20))))
+async with shared('etat') as env:
+    env.etat = retours['commande']
+async with shared('etat') as env:
+    assert env.etat == retours['commande'].to_dict()
 assert retours['enfants'].name == 'enfant' and retours['enfants']['name'] == 'enfant'
 assert 'bonjour façade' in retours['page'].text and retours['page'].next is None
 assert retours['commande'].pid == commande.pid == retours['liste']['pid']`]);
@@ -91,18 +97,25 @@ assert sorted(json.loads(json.dumps(r))) == ['artifact', 'checks', 'remaining', 
 assert r.to_dict() == {'status': 'done', 'artifact': {'ok': True}, 'checks': ['cellules exécutées'], 'remaining': []}
 assert r.name == 'enfant' and r.error is None and r.duration_ms >= 0
 assert r.status == r['status'] == 'done' and r.artifact['ok'] is True
+r.note = 'relu'
+assert r.note == 'relu' and sorted(r) == ['artifact', 'checks', 'remaining', 'status']
+try:
+    r.absent
+except AttributeError as erreur:
+    assert 'answer_text' in str(erreur), erreur
 copie = pickle.loads(pickle.dumps(r))
 assert copie == r and copie.name == 'enfant' and sorted(copie) == sorted(r)`]);
 });
 
 test("chaque façade se présente et documente ses méthodes", { timeout: 20_000 }, async () => {
   await principal([`import inspect
-facades = dict(task=task, team=team, repl=repl, process=process, web=web, user=user, lots=shared.lots)
+facades = dict(task=task, team=team, repl=repl, process=process, web=web, user=user, shared=shared)
 for nom, facade in facades.items():
     assert type(facade).__doc__ and type(facade).__doc__.strip(), nom
     for methode, valeur in inspect.getmembers(type(facade), inspect.isfunction):
         if not methode.startswith('_'):
             assert valeur.__doc__ and valeur.__doc__.strip(), f'{nom}.{methode} sans documentation'
+assert type(shared.lots).__doc__ and repr(shared.lots).startswith('shared.lots') and 'print(shared.lots)' in repr(shared)
 for nom in ('task', 'team', 'repl', 'process', 'web', 'user'):
     fiche = repr(facades[nom])
     assert fiche.startswith(nom) and f'{nom}.' in fiche and len(fiche) < 1200, (nom, fiche)
@@ -130,6 +143,9 @@ await refuse(lambda: task.wait('enfant', timeout=99), ValueError, 'timeout : 0 �
 await refuse(lambda: task.fork('mission', workspace='ailleurs'), ValueError, "workspace : 'shared' ou 'isolated'")
 await refuse(lambda: task.checkpoint(''), ValueError, 'name : texte non vide requis')
 await refuse(lambda: bash('true', timeout=-1), ValueError, 'timeout : durée positive')
+await refuse(lambda: process.start(''), ValueError, 'command : texte non vide')
+await refuse(lambda: wait_any(), ValueError, 'sources :')
+await refuse(lambda: web.search('', limit=3), ValueError, 'query :')
 try:
     process.get(-1)
 except KeyError as erreur:

@@ -42,6 +42,10 @@ class Remise(Record):
     status vaut done, partial ou blocked (déclaré par l'enfant), running, error, cancelled, ou unstructured
     pour une réponse libre lisible dans r.answer_text.
     """
+    _extra_fields = ('name', 'error', 'answer_text', 'duration_ms')
+    # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
+    __setattr__ = object.__setattr__
+    __delattr__ = object.__delattr__
 
     def __init__(self, row):
         status = row['status']
@@ -53,7 +57,7 @@ class Remise(Record):
             super().__init__((field, result[field]) for field in ('status', 'artifact', 'checks', 'remaining'))
         # Métadonnées en attributs réels : elles ne voyagent pas avec task.finish(r).
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
-            object.__setattr__(self, name, row[key])
+            setattr(self, name, row[key])
 
     def __repr__(self):
         artifact = reprlib.repr(self.artifact)

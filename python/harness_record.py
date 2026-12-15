@@ -1,25 +1,21 @@
 """Forme commune des retours des façades : un dictionnaire lisible aussi par attribut."""
-import reprlib
-
-_short = reprlib.Repr()
-_short.maxstring = _short.maxother = 72
-_short.maxlist = _short.maxtuple = _short.maxdict = 4
-_short.maxlevel = 2
 
 
 class Record(dict):
     """Retour d'une façade du harness. r.champ et r['champ'] lisent la même valeur.
 
     r.keys() liste les champs, r.to_dict() rend des dictionnaires ordinaires.
-    Un champ homonyme d'une méthode de dict (items, keys, values…) se lit par r['items'].
+    Un champ homonyme d'une méthode de dict (items, keys, values…) ou d'un mot-clé Python (from…) se lit par r['from'].
+    L'affichage montre les valeurs entières : l'aperçu de la cellule borne ce qui entre dans le contexte.
     """
     __slots__ = ()
+    _extra_fields = ()
 
     def __getattr__(self, name):
         try:
             return self[name]
         except KeyError:
-            fields = ', '.join(str(key) for key in self) or 'aucun'
+            fields = ', '.join(str(key) for key in (*self, *self._extra_fields)) or 'aucun'
             raise AttributeError(f'{type(self).__name__} sans champ {name!r}. Champs disponibles : {fields}.') from None
 
     def __setattr__(self, name, value):
@@ -35,7 +31,7 @@ class Record(dict):
         return [*super().__dir__(), *(key for key in self if isinstance(key, str) and key.isidentifier())]
 
     def __repr__(self):
-        fields = ', '.join(f'{key}={_short.repr(value)}' for key, value in self.items())
+        fields = ', '.join(f'{key}={value!r}' for key, value in self.items())
         return f'{type(self).__name__}({fields})'
 
     def to_dict(self):

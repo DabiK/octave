@@ -28,14 +28,14 @@ class Job:
     async def tail(self, lines=30):
         """Lire les dernières lignes de la sortie fusionnée et bornée."""
         if type(lines) is not int or lines < 1:
-            raise ValueError("Nombre de lignes positif requis")
+            raise ValueError("lines : entier positif requis.")
         return self._handle.tail(lines)
 
     async def wait(self, timeout=None):
         """Attendre le résultat Bash. Un délai dépassé laisse la commande en vie."""
         if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                                     or not math.isfinite(timeout) or timeout <= 0):
-            raise ValueError("Délai positif en secondes ou None requis")
+            raise ValueError("timeout : durée positive en secondes ou None requis.")
         async with asyncio.timeout(timeout):
             result = await self._handle
             if self._notification is not None:
@@ -75,7 +75,7 @@ class Processes:
     async def start(self, command):
         """Démarrer une commande au premier plan du shell, sans &. Retour immédiat."""
         if not isinstance(command, str) or not command.strip():
-            raise ValueError("Commande non vide requise")
+            raise ValueError("command : texte non vide requis.")
         if len(self._jobs) >= 32:
             expired = next((pid for pid, job in self._jobs.items() if not job._handle.running), None)
             if expired is None:

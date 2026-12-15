@@ -31,7 +31,7 @@ class Compaction:
 
     async def read(self, ref, offset=0, limit=4096):
         """Lire une page de texte d'une source par sa référence id et digest. Préférer read_json."""
-        return await host_request("compaction.read", {"ref": ref, "offset": offset, "limit": limit})
+        return record(await host_request("compaction.read", {"ref": ref, "offset": offset, "limit": limit}))
 
     async def read_json(self, ref, max_chars=131072):
         """Recharger en Python le JSON complet d'une source, page par page, avec contrôles stricts.
