@@ -28,89 +28,122 @@
 
 ## One tool. The agent writes what happens next.
 
-**Octave is a single-tool agent harness.** Its one tool, `python_repl`, gives the agent a persistent Python environment it can program as it works. The agent writes functions, chains actions together, and uses the results to decide when to bring in other agents.
+**Octave is a single-tool agent harness.** Its one tool, `python_repl`, gives the agent a persistent Python environment. It can write a function, run it, and use the result to decide which agents to start next.
 
-**Harness as code.** The output of one action becomes the input to the next. The agent can turn an entire investigation into a Python function and run it again when the data changes.
+**Harness as code.** Give [Octave](#quickstart) a goal in plain English. It writes the workflow in Python. Each example pairs a prompt you can try with the code the agent can run.
 
-### Three buyers. One ticket. Can it sell twice?
+### Investigate only when tests fail
 
-> **“Is one last availability check enough to prevent double booking?”**
+> Run the tests. If they fail, check the last commit and the documented behavior in parallel. Leave the files untouched.
 
-Octave builds all **756,756 ways** three buyers can interleave five checkout steps. The parent tests the original code. Two forks inherit the simulator and its 11.35 MB of data, then each tries a different fix.
+```python
+async def diagnose():
+    run = await bash("npm test")
+    if run.exit_code == 0:
+        return []
+    log = run.output[-2000:]
+    code = await task.spawn(
+        f"Review the last commit.\n{log}",
+        constraints="Read only",
+    )
+    spec = await task.spawn(
+        f"Check the docs.\n{log}",
+        constraints="Read only",
+    )
+    return await task.wait([code, spec])
 
-<picture>
-  <source media="(max-width: 600px)" srcset="assets/en/octave-context-mobile.svg">
-  <img src="assets/en/octave-context.svg" alt="Of 756,756 simulated schedules, the original checkout oversells in 748,440. A last-minute recheck still oversells in 461,160. An atomic reservation oversells in none.">
-</picture>
-
-**2,270,268 simulations in four REPL calls.** The loops run entirely in Python, with zero model calls inside them. Both forks publish their counts through `shared`. The 11.35 MB dataset stays out of the model’s context.
-
-A last-minute check still leaves time for another buyer to take the seat. Checking and reserving in one indivisible step issues exactly one ticket in every simulated schedule.
-
-<details>
-<summary><strong>Run the demo offline · No API key required</strong></summary>
-
-After [installing the dependencies](#quickstart), run this from the repository root.
-
-```sh
-node --test tests/examples/last-seat.test.ts
+reports = await diagnose()
+print(reports)
 ```
 
-The [demo](tests/examples/last-seat.test.ts) scripts the model’s four tool calls and runs real Octave sessions and Python processes. The first cell builds the [simulator](tests/examples/last-seat.py) and measures the baseline. The second launches both forks and collects their results. Each fork uses one cell to evaluate its fix.
-
-Each buyer checks availability, authorizes payment, validates the request, reserves the seat, then issues a ticket if successful. The simulator preserves that order for each buyer and tries every way of interleaving their steps. The counts measure this model of checkout concurrency. They don’t predict production failure rates or API costs.
-
-</details>
-
-### Build context once. Explore multiple leads.
-
-| Goal | The agent starts | What the new agent gets |
-| :--- | :--- | :--- |
-| Get an independent perspective | A **worker** with `task.spawn` | Its assignment, the original request, and a fresh Python session. |
-| Follow a lead | A **fork** with `task.fork` | The parent’s active conversation and a copy of the Python variables and functions Octave can transfer. |
-
-Assigning a value to a variable keeps it in Python. The agent chooses what to print. Cell code, output, and errors can appear in the model’s context. Each fork has its own copy of the working state. The parent controls which [shared spaces](.agents/skills/shared-repl/SKILL.md) each agent can read, append to, or edit.
-
-**What about context costs?** By default, forks inherit the parent’s conversation and session ID. When requests start with the same sequence of tokens, the provider may reuse that prefix from its cache at a lower rate. Savings depend on the provider and how much of the prefix it actually serves from cache. The [session summary](docs/tui.md#lire-le-bilan-des-tokens) breaks out cached input tokens.
-
-<details>
-<summary><strong>See the code · Start two workers only if the tests fail</strong></summary>
-
-> **“Why have the tests been failing since the last commit?”**
-
-The agent runs the tests. If they fail, its code sends a log excerpt to two workers in parallel. One reviews the latest commit. The other checks the test expectations against the documentation. It all happens in one Python cell.
+**When tests pass, no workers start.** On failure, both workers get the same short log excerpt. After a fix, the agent can call `await diagnose()` again and compare the new findings with `reports`.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/en/octave-workflow-mobile.svg">
   <img src="assets/en/octave-workflow.svg" alt="The agent runs tests in python_repl. If they fail, it asks two workers to review the code and the tests in parallel, then collects their reports.">
 </picture>
 
-Here’s a function the agent could write for a Node.js project.
+### Three buyers. One ticket. Can it sell twice?
+
+> Compare a last-minute availability check with an atomic reservation. Try every possible ordering of the checkout steps.
+
+The [simulator](tests/examples/last-seat.py) builds **756,756 schedules** from three buyers taking five steps each. The parent runs the original checkout once per schedule. Both forks inherit the same `orders` dataset and `evaluate()` function.
 
 ```python
-async def diagnose(command):
-    tests = await bash(command)
-    if tests.exit_code == 0:
-        return []
+async with shared("recheck", "atomic") as results:
+    results.recheck = {}
+    results.atomic = {}
 
-    excerpt = tests.output[-2000:]
-    leads = [
-        "Look for changes in the latest commit that could explain this failure.",
-        "Check whether the tests match the documented contract.",
-    ]
-    workers = [
-        await task.spawn(f"{lead}\n{excerpt}", constraints="Read only")
-        for lead in leads
-    ]
-    return await task.wait(workers)
-
-reports = await diagnose("npm test")
-print(reports)
+branches = [
+    await task.fork(
+        f"Save evaluate('{policy}') in shared('{policy}').",
+        access={policy: "write"},
+    )
+    for policy in ("recheck", "atomic")
+]
+reports = await task.wait(branches)
+async with shared("recheck", "atomic") as results:
+    print(results.recheck, results.atomic)
 ```
 
-The function and reports stay in the REPL. After a fix, the agent can run `updated = await diagnose("npm test")` and compare the results.
+Each fork writes to its own space. Here’s the atomic reservation branch.
 
-</details>
+```python
+counts = evaluate("atomic")
+async with shared("atomic") as results:
+    results.atomic = counts
+```
+
+**2,270,268 simulations in four REPL calls.** Python runs every loop locally. The parent compares the counts in `shared` while the 11.35 MB dataset stays out of the model’s context.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/en/octave-context-mobile.svg">
+  <img src="assets/en/octave-context.svg" alt="Of 756,756 simulated schedules, the original checkout oversells in 748,440. A last-minute recheck still oversells in 461,160. An atomic reservation oversells in none.">
+</picture>
+
+A buyer can still take the seat between the final check and the reservation. Combining both steps into one atomic operation issues exactly one ticket in every simulated schedule.
+
+**Run the [offline demo](tests/examples/last-seat.test.ts)** after [installing the dependencies](#quickstart). It scripts the four tool calls and runs real Python processes. No API key is required. The counts apply to this simulation. Production failure rates and API costs depend on the workload.
+
+```sh
+node --test tests/examples/last-seat.test.ts
+```
+
+### Keep working while you wait for an answer
+
+> Start the tests and ask me who the release notes are for. If the suite passes, draft the notes for that audience.
+
+```python
+tests = await process.start("npm test")
+question = await user.ask("Audience?", options=["Users", "Developers"])
+audience = await question.wait()
+result = await tests.wait()
+if result.exit_code == 0:
+    draft = await task.run(
+        f"Write release notes for {audience} from the last commit."
+    )
+    print(draft.artifact or draft.answer_text or draft.error)
+else:
+    print(result.output[-1000:])
+```
+
+**The tests run while you decide.** In an interactive session, the agent can use your answer in the same turn. A failed run returns the error excerpt and skips the draft.
+
+### Compare two fixes before touching the working tree
+
+> Try a cache and a single-pass rewrite of the same parser. Show me both patches before applying either.
+
+```python
+cache = await task.fork("Cache repeated parses.", workspace="isolated")
+single = await task.fork("Parse in one pass.", workspace="isolated")
+reports = await task.wait([cache, single])
+
+for branch, report in zip([cache, single], reports):
+    print(report.status, report.checks)
+    print(await task.diff(branch))
+```
+
+**Each fork edits its own copy of the Git project.** The agent can inspect the complete diffs and, within the same turn, apply the chosen patch with `await task.merge(single)` and discard the other with `await task.discard(cache)`. Octave refuses to merge if an affected file has changed in the parent.
 
 ## Quickstart
 
@@ -130,9 +163,29 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 
 > **1** · Without changing any files, rank the TypeScript files tracked by Git from largest to smallest. Save the list in a Python variable called `files` and show me the top three.
 
+```python
+from pathlib import Path
+from subprocess import check_output
+
+paths = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
+files = sorted(
+    ((Path(p).stat().st_size, p) for p in paths if p and Path(p).is_file()),
+    reverse=True,
+)
+print(files[:3])
+```
+
 Once the agent replies, type `/vars files` to inspect the list. Then ask it to reuse the data.
 
 > **2** · Using `files`, what percentage of the total size do those three files account for? Show me the calculation without scanning the repository again.
+
+```python
+top = sum(size for size, _ in files[:3])
+total = sum(size for size, _ in files)
+print(f"{top} / {total} = {top / total:.1%}" if total else "No data")
+```
+
+**The second message needs no file access.** The list stays in the REPL, so the agent can answer follow-up questions from the same snapshot.
 
 ## Under the hood
 
@@ -147,26 +200,18 @@ Octave uses Pi’s agent loop. Each agent runs its own Python process and can co
 | **Check a user interface** | Search and read public pages, drive Chromium with [Playwright](docs/guide.md#vérifier-une-interface-web), and inspect screenshots with a compatible model. |
 | **Resume a session** | Restore the conversation, cells, and saved Python variables with `npm run chatgpt -- --resume`. |
 
-<details>
-<summary><strong>Example · Try a change in a copy of the project</strong></summary>
+### Build context once. Explore multiple leads.
 
-A fork inherits the conversation and a copy of the Python state that Octave can transfer. With `workspace="isolated"`, it also gets a temporary copy of the Git project. The parent can inspect the resulting patch before applying it.
+| Goal | The agent starts | What the new agent gets |
+| :--- | :--- | :--- |
+| Get an independent perspective | A **worker** with `task.spawn` | Its assignment, the original request, and a fresh Python session. |
+| Follow a lead | A **fork** with `task.fork` | The parent’s active conversation and a copy of the Python variables and functions Octave can transfer. |
 
-```python
-trial = await task.fork(
-    "Simplify CLI argument validation and check the edge cases.",
-    workspace="isolated",
-)
-report = await task.wait(trial)
-print(report.status, report.checks)
-print(await task.diff(trial))
-```
+Assigning a value to a variable keeps it in Python. The agent chooses what to print. Cell code, output, and errors can appear in the model’s context. Each fork has its own copy of the working state. The parent controls which [shared spaces](.agents/skills/shared-repl/SKILL.md) each agent can read, append to, or edit.
 
-After reviewing the diff, the agent can apply the patch with `await task.merge(trial)` or discard the copy with `await task.discard(trial)`. If an affected file has changed in the original project in the meantime, Octave refuses the merge.
+**What about context costs?** By default, forks inherit the parent’s conversation and session ID. When requests start with the same sequence of tokens, the provider may reuse that prefix from its cache at a lower rate. Savings depend on the provider and how much of the prefix it actually serves from cache. The [session summary](docs/tui.md#lire-le-bilan-des-tokens) breaks out cached input tokens.
 
 [Python primitives, delegation, and shared spaces](docs/guide.md#sous-le-capot)
-
-</details>
 
 ## In the terminal
 
