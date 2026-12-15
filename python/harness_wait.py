@@ -30,8 +30,10 @@ async def _wait(source):
 
 
 async def wait_any(*sources, timeout=None):
-    """Premier worker, processus, question ou Future terminé. None à l'expiration.
-    Les autres opérations restent actives. À égalité, priorité à l'ordre des arguments.
+    """Premier worker, processus, question ou Future terminé : Event(source, result).
+    Sans timeout, attend sans limite, même un worker de plusieurs minutes : inutile de boucler.
+    Avec timeout en secondes, None à l'expiration. Les autres opérations restent actives.
+    À égalité, priorité à l'ordre des arguments.
     """
     if not sources:
         raise ValueError("sources : au moins une poignée de worker, de processus, de question ou une Future requise.")

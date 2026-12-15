@@ -293,4 +293,4 @@ un transport contrôlé. Ils couvrent le clavier, les clics, le redimensionnemen
 les cellules, les brouillons, les inspections et la fermeture. Les tests de
 finitions interceptent aussi les requêtes de vérification d’accès et simulent
 l’horloge de l’en-tête. Voir les [tests TUI](../tests/chat-ui.test.ts), les
-[tests de finitions](../tests/coeur-finitions.test.ts) et l’[inspection des journaux](../README.md#inspecter-une-session).
+[tests de finitions](../tests/coeur-finitions.test.ts) et l’[inspection des journaux](guide.md#inspecter-une-session).
