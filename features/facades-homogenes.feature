@@ -56,3 +56,8 @@ Fonctionnalité: Façades Python homogènes pour les agents
     Quand il donne à task.wait ou à wait_any un délai de plus de trente secondes
     Alors l'attente rend la remise dès qu'elle arrive
     Et les consignes montrent l'attente sans délai
+
+  Scénario: une écriture hors des espaces ouverts dit quoi écrire
+    Étant donné un bloc shared ouvert sur un espace
+    Quand l'agent écrit ou lit un champ de cet espace comme s'il était un espace
+    Alors l'erreur cite les espaces ouverts et la forme env.espace['champ'] à écrire

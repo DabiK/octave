@@ -243,3 +243,31 @@ assert 'Sans timeout' in wait_any.__doc__`], { onAgent: agent => prompts.push(ag
   assert.match(main, /e = await wait_any\(\*sources\) attend/);
   assert.match(main, /r = await task\.wait\(h\) attend la remise sans limite/);
 });
+
+test("une écriture hors des espaces ouverts dit quoi écrire", { timeout: 20_000 }, async () => {
+  await principal([`from harness_shared import SharedValueError
+async with shared('demo_lot1') as env:
+    env.demo_lot1 = {'objective': 'initial'}
+async def refuse(espaces, ecrire, *fragments):
+    try:
+        async with shared(*espaces) as env:
+            ecrire(env)
+    except SharedValueError as erreur:
+        for fragment in fragments:
+            assert fragment in str(erreur), (fragment, str(erreur))
+    else:
+        raise AssertionError('écriture acceptée')
+def objectif(env):
+    env.objective = 'nouveau'
+await refuse(['demo_lot1'], objectif, 'objective', "env.demo_lot1['objective'] = …", "shared('objective')")
+await refuse(['vide'], objectif, "env.vide = {'objective': …}")
+await refuse(['demo_lot1', 'vide'], objectif, 'ouvert demo_lot1, vide', "env.demo_lot1['objective'] = …")
+async with shared('demo_lot1') as env:
+    try:
+        env.objective
+    except AttributeError as erreur:
+        assert "env.demo_lot1['objective']" in str(erreur), str(erreur)
+    else:
+        raise AssertionError('lecture acceptée')
+    assert env.demo_lot1['objective'] == 'initial'`]);
+});
