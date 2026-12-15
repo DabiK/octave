@@ -15,6 +15,7 @@ import { Variables } from "./views/Variables.tsx";
 import { Lots } from "./views/Lots.tsx";
 import { Branches } from "./views/Branches.tsx";
 import { Home } from "./views/Home.tsx";
+import { PENDING } from "./protocol/launcher.ts";
 import type { Home as HomeData, Launcher } from "./protocol/launcher.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
@@ -50,7 +51,7 @@ export function App({ store, client, launcher, pending }: { store: Store; client
   useEffect(() => {
     if (!ready || sentPending.current || !pending) return;
     sentPending.current = true;
-    void client.send(pending);
+    void client.send(pending).then(outcome => { if (outcome.ok) try { sessionStorage.removeItem(PENDING); } catch { /* Rien à effacer. */ } });
   }, [ready]);
 
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };

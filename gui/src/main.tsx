@@ -61,7 +61,7 @@ else {
   let pending: string | undefined;
   try {
     const saved = JSON.parse(sessionStorage.getItem(PENDING) ?? "null") as { engine?: unknown; text?: unknown } | null;
-    sessionStorage.removeItem(PENDING);
+    // Effacé seulement une fois envoyé : un rechargement avant l'envoi le garde.
     if (typeof saved?.text === "string" && saved.engine === new URLSearchParams(location.search).get("moteur")) pending = saved.text;
   } catch { /* Rien à reprendre. */ }
   render(<Boundary name="Octave"><App store={store} client={client} launcher={launcher} pending={pending} /></Boundary>, root);

@@ -25,5 +25,7 @@ Fonctionnalité: Accueil, choix du dossier et sessions récentes dans l'interfac
     Étant donné un lanceur sans identifiants de modèle
     Quand la page lance une session dans un autre dossier
     Alors un moteur prêt y travaille, et une reprise de sa session rouvre le même moteur
+    Quand deux reprises simultanées d'une session passée arrivent
+    Alors un seul moteur la reprend, et le plafond de moteurs refuse une session de plus
     Quand le lanceur s'arrête
-    Alors aucun moteur ne lui survit
+    Alors aucun moteur ne lui survit, et il n'en lance plus

@@ -53,7 +53,11 @@ function openBrowser(url: string): Promise<boolean> {
   });
 }
 
-interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
+/** `sessionId` : la session que le moteur écrit ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
+interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
+
+/** Au-delà, une nouvelle session demande de relancer le lanceur : chaque moteur garde son Python jusqu'à l'arrêt. */
+export const MAX_ENGINES = 8;
 
 /**
  * Moteurs lancés par l'interface : un par dossier ou reprise demandée. Chaque moteur reçoit les origines de l'interface
@@ -62,9 +66,10 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
 export class Engines implements Supervisor {
   private readonly engines = new Map<string, Engine>();
   private sequence = 0;
+  private stopping = false;
   private readonly cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
   private readonly envFile: string;
-  private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string };
+  private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string; max?: number };
 
   constructor(options: Engines["options"]) {
     this.options = options;
@@ -76,19 +81,28 @@ export class Engines implements Supervisor {
 
   /** Lance un moteur : `principal` pour le premier, qui reprend les options de la ligne de commande. */
   launch(folder: string, flags: string[] = []): Engine {
+    if (this.stopping) throw new Error("Lanceur en cours d’arrêt.");
     const id = this.engines.size ? `m${++this.sequence}` : "principal";
     const child = spawn(process.execPath, [`--env-file-if-exists=${this.envFile}`, this.cli, "--serve",
       ...this.options.origins.flatMap(origin => ["--allow-origin", origin]), ...flags],
-    { cwd: folder, stdio: ["ignore", "pipe", "inherit"], env: this.options.environment ?? process.env });
+    { cwd: folder, stdio: ["ignore", "pipe", "pipe"], env: this.options.environment ?? process.env });
+    // Les erreurs du moteur restent au terminal ; la dernière explique à la page un démarrage refusé.
+    let reason: string | undefined;
+    createInterface({ input: child.stderr! }).on("line", line => {
+      process.stderr.write(`${line}\n`);
+      const error = /^\[erreur\] (.+)$/.exec(line)?.[1];
+      if (error) reason = error.slice(0, 300);
+    });
     const exited = new Promise<number>(done => {
       child.once("error", () => done(1));
       child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 143)));
     });
     let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
     const ready = new Promise<EngineAccess>((ok, fail) => { resolveReady = ok; rejectReady = fail; });
-    const engine: Engine = { id, folder, process: child, ready, exited };
+    const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
+    const engine: Engine = { id, folder, process: child, ready, exited, ...(resumed ? { resumed } : {}) };
     this.engines.set(id, engine);
-    void exited.then(() => { rejectReady(new Error("Le moteur s’est arrêté avant d’être prêt.")); if (id !== "principal") this.engines.delete(id); });
+    void exited.then(() => { rejectReady(new Error(reason ? `Le moteur s’est arrêté : ${reason}` : "Le moteur s’est arrêté avant d’être prêt.")); if (id !== "principal") this.engines.delete(id); });
     createInterface({ input: child.stdout! }).on("line", line => {
       if (id === "principal") this.options.say?.(line);
       const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1];
@@ -116,11 +130,16 @@ export class Engines implements Supervisor {
       // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert jamais de chemin.
       if (!SESSION_ID.test(request.resume) || !(await folderSessions(folder, this.options.environment)).sessions.some(item => item.id === request.resume))
         throw new Error("Session inconnue dans ce dossier.");
-      // Une session déjà servie par un moteur de ce lanceur s'ouvre telle quelle : deux moteurs ne reprennent jamais la même.
-      const running = [...this.engines.values()].find(item => item.sessionId === request.resume && item.access);
-      if (running) return running.id;
+      // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
+      // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
+      const running = [...this.engines.values()].find(item => (item.sessionId === request.resume || item.resumed === request.resume)
+        && item.process.exitCode === null && item.process.signalCode === null);
+      if (running) { await running.ready; return running.id; }
       flags.push("--resume", request.resume);
     }
+    const max = this.options.max ?? MAX_ENGINES;
+    if ([...this.engines.values()].filter(item => item.id !== "principal").length >= max)
+      throw new Error(`${max} sessions déjà ouvertes par ce lanceur : relancez npm run gui pour en ouvrir d’autres.`);
     const engine = this.launch(folder, flags);
     const timeout = setTimeout(() => engine.process.kill("SIGTERM"), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
@@ -130,6 +149,7 @@ export class Engines implements Supervisor {
 
   /** Arrête tous les moteurs et attend leur sortie. */
   async stop(signal: NodeJS.Signals = "SIGTERM"): Promise<void> {
+    this.stopping = true;
     const running = [...this.engines.values()].filter(engine => engine.process.exitCode === null && engine.process.signalCode === null);
     for (const engine of running) engine.process.kill(signal);
     await Promise.all(running.map(engine => engine.exited));

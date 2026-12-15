@@ -24,7 +24,7 @@ La première session travaille dans le dossier du processus, c’est-à-dire le 
 - le lanceur y démarre un moteur, avec les mêmes options de délégation et de compaction, et le fichier `.env.local` du dossier d’où le lanceur est parti ;
 - la page se recharge sur ce moteur, puis envoie le premier message dès que le moteur l’accepte.
 
-L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`. Une session déjà ouverte par ce lanceur se rouvre sans seconde reprise. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
+L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde de reprise (au moins un tour terminé) ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
 
 Chaque session écrit son journal dans `.harness-state/sessions` de son dossier, sauf `HARNESS_SESSION_LOG_DIR`. Ce dossier n’est pas exclu de Git dans les autres projets : ajoutez-le à leur `.gitignore` si besoin.
 

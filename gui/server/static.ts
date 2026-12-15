@@ -30,7 +30,8 @@ export interface GuiServer {
 
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".woff2": "font/woff2", ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
-const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_BODY = 8192, MAX_PAGES = 64;
+// Une clé tient en 1 Kio ; un lancement porte un chemin de 4 096 caractères au plus.
+const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_PAGES = 64;
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export async function startGuiServer(options: { root: string; port?: number; engine(id?: string): EngineAccess | undefined; supervisor?: Supervisor }): Promise<GuiServer> {
@@ -52,7 +53,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   }
 
   /** POST JSON d'une origine de l'interface, au corps borné. `undefined` quand la requête a déjà été refusée. */
-  async function body(request: IncomingMessage, response: ServerResponse): Promise<Record<string, unknown> | undefined> {
+  async function body(request: IncomingMessage, response: ServerResponse, max: number): Promise<Record<string, unknown> | undefined> {
     if (request.method !== "POST") { refuse(response, 405, "Méthode refusée."); return; }
     if (!origins.includes(String(request.headers.origin)) || !/^application\/json\b/.test(String(request.headers["content-type"]))) {
       refuse(response, 403, "Origine interdite."); return;
@@ -60,7 +61,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     let text = "";
     for await (const chunk of request) {
       text += chunk;
-      if (text.length > MAX_BODY) { refuse(response, 413, "Requête trop longue."); return; }
+      if (text.length > max) { refuse(response, 413, "Requête trop longue."); return; }
     }
     try {
       const value = JSON.parse(text) as unknown;
@@ -78,7 +79,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     response.writeHead(200, headers({ "Content-Type": "application/json; charset=utf-8" }, engineId)).end(JSON.stringify(value));
 
   async function session(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const fields = await body(request, response);
+    const fields = await body(request, response, MAX_KEY_BODY);
     if (!fields) return;
     const now = Date.now();
     for (const [key, entry] of keys) if (entry.expires < now) keys.delete(key);
@@ -95,7 +96,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
   async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start"): Promise<void> {
-    const fields = await body(request, response);
+    const fields = await body(request, response, action === "home" ? MAX_KEY_BODY : MAX_START_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
     if (!supervisor || page === undefined) { refuse(response, 403, "Page non autorisée à piloter le lanceur."); return; }
@@ -104,17 +105,17 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       // La page ne donne qu'un dossier et, pour une reprise, un identifiant : le lanceur bâtit lui-même la commande.
       if (typeof fields.folder !== "string" || (fields.resume !== undefined && typeof fields.resume !== "string")) { refuse(response, 400, "Dossier ou session invalide."); return; }
       const engine = await supervisor.start({ folder: fields.folder, ...(fields.resume !== undefined ? { resume: fields.resume as string } : {}) });
-      json(response, { link: mint(engine) });
+      json(response, { link: mint(engine, String(request.headers.origin)) });
     } catch (error) {
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Lancement impossible.");
     }
   }
-  function mint(engine: string): string {
+  function mint(engine: string, origin = origins[0]!): string {
     const key = randomBytes(32).toString("hex");
     keys.set(key, { expires: Date.now() + KEY_TTL_MS, engine });
     if (keys.size > MAX_KEYS) keys.delete(keys.keys().next().value!);
     // Une requête distincte force un vrai chargement : la nouvelle page reçoit la politique de contenu de son moteur.
-    return `${origins[0]}/?moteur=${encodeURIComponent(engine)}#cle=${key}`;
+    return `${origins.includes(origin) ? origin : origins[0]}/?moteur=${encodeURIComponent(engine)}#cle=${key}`;
   }
 
   async function file(request: IncomingMessage, response: ServerResponse, pathname: string, engineId?: string): Promise<void> {
@@ -155,7 +156,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   return {
     port, origins,
-    mintLink: mint,
+    mintLink: engine => mint(engine),
     close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }

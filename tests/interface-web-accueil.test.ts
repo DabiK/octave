@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync }
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { readHome, rememberFolder } from "../gui/server/home.ts";
@@ -32,6 +33,7 @@ function http(port: number, path: string, options: { method?: string; headers?: 
     req.end(options.body);
   });
 }
+async function until(check: () => boolean) { for (let i = 0; i < 200 && !check(); i++) await new Promise(done => setTimeout(done, 20)); assert.ok(check()); }
 const alive = (pid: number | undefined) => { try { return pid !== undefined && process.kill(pid, 0); } catch { return false; } };
 
 test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échangé sa clé", timeout, async t => {
@@ -58,8 +60,9 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
   assert.match(first.launcher, /^[0-9a-f]{64}$/);
   const refused = [await post("/api/home", {}), await post("/api/home", { launcher: "c".repeat(64) }), await post("/api/home", { launcher: first.launcher }, { Origin: "https://ailleurs.test" }),
     await post("/api/home", { launcher: first.launcher }, { "Content-Type": "text/plain" }), await http(server.port, "/api/home"),
-    await post("/api/start", { launcher: first.launcher, folder: 3 }), await post("/api/start", { launcher: "c".repeat(64), folder: base })];
-  assert.deepEqual(refused.map(reply => reply.status), [403, 403, 403, 403, 405, 400, 403]);
+    await post("/api/start", { launcher: first.launcher, folder: 3 }), await post("/api/start", { launcher: "c".repeat(64), folder: base }),
+    await post("/api/start", { launcher: first.launcher, folder: "/".repeat(20_000) })];
+  assert.deepEqual(refused.map(reply => reply.status), [403, 403, 403, 403, 405, 400, 403, 413]);
   assert.deepEqual(started, [], "aucun moteur lancé par une requête refusée");
 
   const home = await post("/api/home", { launcher: first.launcher });
@@ -121,7 +124,7 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   mkdirSync(project);
   const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
     HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
-  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env") });
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env"), max: 2 });
   const pids: (number | undefined)[] = [];
   t.after(async () => { await engines.stop("SIGKILL"); });
   const principal = engines.launch(root);
@@ -138,9 +141,30 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   assert.ok(home.folders.some(folder => folder.path === project), "le dossier lancé est retenu");
   assert.equal(await engines.start({ folder: project, resume: home.currentSession }), id, "une session ouverte n'est pas reprise deux fois");
   await assert.rejects(engines.start({ folder: root, resume: home.currentSession }), /Session inconnue/, "la session appartient à son dossier");
-  const children = (engines as unknown as { engines: Map<string, { process: { pid?: number } }> }).engines;
+  const children = (engines as unknown as { engines: Map<string, { process: ChildProcess; exited: Promise<number> }> }).engines;
+  // La session devient passée : son moteur s'arrête.
+  const first = children.get(id)!;
+  first.process.kill("SIGTERM");
+  await first.exited;
+  // Session sans tour, donc sans sauvegarde : le moteur refuse la reprise. Les deux demandes simultanées partagent un seul moteur et sa raison.
+  const spawned = children.size, launch = engines.launch.bind(engines);
+  let launches = 0;
+  engines.launch = (...args) => { launches++; return launch(...args); };
+  const [again, twice] = await Promise.allSettled([engines.start({ folder: project, resume: home.currentSession }), engines.start({ folder: project, resume: home.currentSession })]);
+  assert.equal(launches, 1, "deux reprises d'une session passée n'ouvrent qu'un moteur");
+  for (const outcome of [again, twice]) {
+    assert.equal(outcome.status, "rejected");
+    assert.match(String((outcome as PromiseRejectedResult).reason), /Aucune sauvegarde de reprise trouvée/, "la page reçoit la raison du moteur");
+  }
+  await until(() => children.size === spawned);
+  await engines.start({ folder: project });
+  await engines.start({ folder: project });
+  await assert.rejects(engines.start({ folder: project }), /2 sessions déjà ouvertes/);
   for (const engine of children.values()) pids.push(engine.process.pid);
-  assert.equal(new Set(pids).size, 2);
+  // Le moteur refusé et le premier sont sortis ; restent le principal et deux sessions.
+  assert.equal(new Set(pids).size, 3);
+  pids.push(first.process.pid);
   await engines.stop();
-  assert.ok(pids.length === 3 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");
+  assert.ok(pids.length === 5 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");
+  await assert.rejects(engines.start({ folder: project }), /arrêt/, "plus aucun lancement après l'arrêt");
 });
