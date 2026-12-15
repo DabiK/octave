@@ -15,11 +15,13 @@
     "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
     "serve": "node --env-file-if-exists=.env.local src/cli.ts --serve",
+    "gui": "npm run --silent gui:build && node gui/server/launch.ts",
+    "gui:build": "vite build --config gui/vite.config.ts --logLevel warn",
     "bench": "node --env-file-if-exists=.env.local tools/bench/cli.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "node --test tests/*.test.ts",
-    "check": "tsc --noEmit && node --test tests/*.test.ts && node scripts/check-features.ts",
+    "check": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && node --test tests/*.test.ts && node scripts/check-features.ts",
     "bench:suite": "node --env-file-if-exists=.env.local tools/bench/evaluate-cli.ts run",
     "bench:score": "node tools/bench/evaluate-cli.ts score",
     "bench:import": "node tools/bench/longbench-import.ts"
@@ -35,9 +37,13 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
     "@types/node": "24.19.4",
     "@types/proper-lockfile": "4.1.4",
     "@types/ws": "8.18.2",
-    "typescript": "7.0.2"
+    "preact": "11.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
   }
 }

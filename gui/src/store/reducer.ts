@@ -1,0 +1,321 @@
+// Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
+// et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
+import { isFields } from "../protocol/frames.ts";
+import type { Fields, Frame, JournalEvent, TaskResult, UserEvent } from "../protocol/frames.ts";
+import { initialState } from "./state.ts";
+import type { AgentInfo, AgentStatus, AppState, Cell, ThreadItem } from "./state.ts";
+
+const str = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
+const excerpt = (value: unknown): { text: string; truncated: boolean } | undefined =>
+  isFields(value) && typeof value.text === "string" ? { text: value.text, truncated: value.truncated === true } : undefined;
+const key = (state: AppState, prefix: string) => `${prefix}${++state.nextKey}`;
+const pair = (agentId: string, id: string) => `${agentId}\u0000${id}`;
+
+/** Corps lisible d'une réponse : celui de la remise structurée quand il y en a une, comme le fait la TUI. */
+export function answerText(text: string, task?: TaskResult): string {
+  if (!task) return text;
+  const artifact = task.artifact;
+  const body = isFields(artifact) ? artifact.answer ?? artifact.source ?? artifact : artifact;
+  if (typeof body === "string") return body;
+  try { return JSON.stringify(body, null, 2) ?? text; } catch { return text; }
+}
+
+/** Étiquette d'une cellule : son premier commentaire, sinon sa première instruction. */
+export function cellLabel(code: string | undefined): string {
+  if (!code) return "";
+  const comment = /^[ \t]*#[ \t]*(\S[^\r\n]*)/m.exec(code)?.[1];
+  const instruction = code.split(/\r?\n/).find(line => line.trim() && !line.trimStart().startsWith("#"));
+  const label = (comment ?? instruction ?? "").replace(/\s+/g, " ").trim();
+  return label.length > 72 ? `${label.slice(0, 71).trimEnd()}…` : label;
+}
+
+function agent(state: AppState, id: string): AgentInfo {
+  let info = state.agents[id];
+  if (!info) {
+    info = { id, name: id === "main" ? "principal" : id, parentId: id === "main" ? null : "main", kind: id === "main" ? "main" : "spawn",
+      model: "", depth: id === "main" ? 0 : 1, status: "running", objective: "", cells: 0 };
+    state.agents[id] = info;
+    state.agentOrder.push(id);
+  }
+  return info;
+}
+
+/** `host` : cellule lancée par l'hôte hors de tout appel d'outil (amorçage du runtime). Elle reste hors du fil. */
+function newCell(state: AppState, event: JournalEvent, agentId: string, host = false): Cell {
+  // Seules les cellules écrites par un agent sont numérotées : le numéro suit ce que l'utilisateur voit dans le fil.
+  const cell: Cell = { key: key(state, "c"), number: host ? 0 : ++state.cellCount, agentId, turnId: event.turnId, host, label: "", codeTruncated: false,
+    status: "running", startedAt: event.at, output: "unseen", outputs: {}, outputTruncated: false, received: {} };
+  state.cells[cell.key] = cell;
+  state.cellOrder.push(cell.key);
+  agent(state, agentId).cells++;
+  if (agentId === "main" && !host) state.thread.push({ kind: "cell", key: key(state, "t"), cell: cell.key });
+  return cell;
+}
+function setCode(cell: Cell, value: unknown): void {
+  const code = excerpt(value);
+  if (!code || cell.code !== undefined) return;
+  cell.code = code.text;
+  cell.codeTruncated = code.truncated;
+  cell.label = cellLabel(code.text);
+}
+function byTool(state: AppState, agentId: string, data: Fields): Cell | undefined {
+  const id = str(data.toolCallId);
+  return id === undefined ? undefined : state.cells[state.byTool[pair(agentId, id)] ?? ""];
+}
+function byCell(state: AppState, agentId: string, cellId: unknown): Cell | undefined {
+  return typeof cellId === "string" ? state.cells[state.byCell[pair(agentId, cellId)] ?? ""] : undefined;
+}
+function endCell(cell: Cell | undefined, status: Cell["status"], at: string): void {
+  if (!cell || cell.status !== "running") return;
+  cell.status = status;
+  cell.endedAt = at;
+}
+
+function journal(state: AppState, event: JournalEvent): void {
+  if (event.seq <= state.lastSeq) return;
+  state.lastSeq = event.seq;
+  const { type, data, turnId } = event, agentId = event.agentId ?? "main", main = agentId === "main";
+  const session = state.session;
+  switch (type) {
+    case "session_started":
+      if (session && typeof data.cwd === "string") session.cwd = data.cwd;
+      break;
+    case "session_resumed":
+      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${Number(data.turns) || 0} tours et ${Number(data.messages) || 0} messages retrouvés.` });
+      break;
+    case "agent_created": case "agent_configured": {
+      const info = agent(state, agentId);
+      if (typeof data.model === "string") info.model = data.model;
+      if (main && session && typeof data.effectiveThinkingLevel === "string") session.effort = data.effectiveThinkingLevel;
+      break;
+    }
+    case "worker_created": {
+      const info = agent(state, agentId);
+      info.name = str(data.name) ?? agentId;
+      info.parentId = str(data.parentAgentId) ?? "main";
+      info.kind = data.kind === "fork" ? "fork" : "spawn";
+      info.model = str(data.model) ?? info.model;
+      info.depth = typeof data.depth === "number" ? data.depth : 1;
+      info.objective = excerpt(data.objective)?.text ?? "";
+      info.status = "running";
+      if (info.parentId === "main") state.thread.push({ kind: "delegation", key: key(state, "t"), agentId });
+      break;
+    }
+    case "task_finished": {
+      const info = agent(state, agentId), result = excerpt(data.result);
+      info.resultStatus = str(data.status);
+      if (result && !result.truncated) {
+        try {
+          const parsed: unknown = JSON.parse(result.text);
+          if (isFields(parsed)) {
+            if (Array.isArray(parsed.checks)) info.checks = parsed.checks.filter(item => typeof item === "string");
+            if (Array.isArray(parsed.remaining)) info.remaining = parsed.remaining.filter(item => typeof item === "string");
+          }
+        } catch { /* Extrait illisible : le statut seul suffit. */ }
+      }
+      break;
+    }
+    case "agent_settled": {
+      for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
+      delete state.streaming[agentId];
+      if (main) break;
+      const info = agent(state, agentId), status = str(data.status);
+      info.status = status === "error" || status === "cancelled" ? status : "done";
+      if (typeof data.durationMs === "number") info.durationMs = data.durationMs;
+      info.resultStatus = str(data.resultStatus) ?? info.resultStatus;
+      if (info.parentId === "main") state.thread.push({ kind: "handoff", key: key(state, "t"), agentId });
+      break;
+    }
+    case "turn_started":
+      if (main && session && !state.replaying && session.activity !== "closed") session.activity = "turn";
+      break;
+    case "turn_settled":
+      if (!main) break;
+      for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main") endCell(state.cells[id], "interrupted", event.at);
+      if (session && !state.replaying && data.reusable === false) session.activity = "closed";
+      break;
+    case "turn_interrupted":
+      if (!main) break;
+      if (turnId !== null) state.interrupted[turnId] = true;
+      state.thread.push({ kind: "interrupted", key: key(state, "t"), turnId });
+      break;
+    case "turn_failed":
+      if (main) failure(state, turnId ?? `seq:${event.seq}`, excerpt(data.reason)?.text ?? "Échec du tour.", false);
+      break;
+    case "session_finished":
+      if (session) session.activity = "closed";
+      break;
+    case "user_message": {
+      const message = excerpt(data.excerpt);
+      if (!main || !message) break;
+      // Un second message sous le même tour est une réorientation (`steer`).
+      const steer = turnId !== null && state.thread.some(item => item.kind === "user" && item.turnId === turnId);
+      state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });
+      if (!state.title) {
+        const line = message.text.split(/\r?\n/).find(entry => entry.trim())?.replace(/\s+/g, " ").trim() ?? "";
+        state.title = line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
+      }
+      break;
+    }
+    case "assistant_message": {
+      delete state.streaming[agentId];
+      const message = excerpt(data.excerpt);
+      if (!main || !message?.text.trim() || (turnId !== null && state.results[turnId])) break;
+      state.thread.push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated });
+      break;
+    }
+    case "context_gauge":
+      if (main && session && typeof data.percent === "number") session.contextPercent = data.percent;
+      break;
+    case "tool_started": {
+      if (data.toolName !== "python_repl") break;
+      const cell = newCell(state, event, agentId), id = str(data.toolCallId);
+      if (id !== undefined) { cell.toolCallId = id; state.byTool[pair(agentId, id)] = cell.key; }
+      setCode(cell, data.code);
+      break;
+    }
+    case "cell_started": {
+      const cellId = str(data.cellId);
+      if (cellId === undefined) break;
+      const cell = byTool(state, agentId, data) ?? newCell(state, event, agentId, true);
+      cell.cellId = cellId;
+      state.byCell[pair(agentId, cellId)] = cell.key;
+      break;
+    }
+    case "cell_finished": endCell(byCell(state, agentId, data.cellId), data.status === "error" ? "error" : "ok", event.at); break;
+    case "cell_error": case "python_error": endCell(byCell(state, agentId, data.cellId), "error", event.at); break;
+    case "tool_error": endCell(byTool(state, agentId, data), "error", event.at); break;
+    case "tool_finished": {
+      const cell = byTool(state, agentId, data);
+      if (!cell) break;
+      setCode(cell, data.code);
+      endCell(cell, data.isError === true ? "error" : "ok", event.at);
+      if (data.isError === true && cell.status === "ok") cell.status = "error";
+      break;
+    }
+    case "python_activity": {
+      const cell = byCell(state, agentId, data.cellId), channel = str(data.channel);
+      if (cell && channel !== undefined && typeof data.receivedChars === "number")
+        cell.received[channel] = (cell.received[channel] ?? 0) + data.receivedChars;
+      break;
+    }
+  }
+}
+
+function failure(state: AppState, turnId: string, reason: string, complete: boolean): void {
+  // Un arrêt demandé n'est pas une panne : le moteur le signale aussi comme échec du tour, la ligne d'interruption suffit.
+  if (state.interrupted[turnId]) return;
+  const index = state.failures[turnId];
+  const existing = index === undefined ? undefined : state.thread[index];
+  if (existing?.kind === "failure") { if (complete) existing.reason = reason; return; }
+  state.failures[turnId] = state.thread.length;
+  state.thread.push({ kind: "failure", key: key(state, "t"), turnId, reason });
+}
+
+function result(state: AppState, frame: Extract<Frame, { type: "result" }>): void {
+  if (state.results[frame.turnId]) return;
+  state.results[frame.turnId] = true;
+  delete state.streaming.main;
+  const session = state.session;
+  if (session && !state.replaying && session.activity !== "closed") session.activity = "idle";
+  if (!frame.ok) { failure(state, frame.turnId, frame.reason, true); return; }
+  const text = answerText(frame.text, frame.task);
+  for (let index = state.thread.length - 1; index >= 0; index--) {
+    const item = state.thread[index]!;
+    if (item.kind !== "assistant" || item.turnId !== frame.turnId) continue;
+    // Le journal borne ses extraits : le résultat complet remplace le dernier message s'il en est la suite.
+    if (frame.text.startsWith(item.text)) {
+      item.text = text;
+      item.truncated = false;
+      if (frame.task) item.task = frame.task;
+      return;
+    }
+    break;
+  }
+  state.thread.push({ kind: "assistant", key: key(state, "t"), turnId: frame.turnId, text, truncated: false, ...(frame.task ? { task: frame.task } : {}) });
+}
+
+function user(state: AppState, event: UserEvent): void {
+  if (event.type === "notification") { state.thread.push({ kind: "notification", key: key(state, "t"), text: event.text }); return; }
+  const item = state.thread.findLast(entry => entry.kind === "question" && entry.id === event.id);
+  if (event.type === "question") {
+    if (item?.kind === "question") { if (item.state === "lost") item.state = "open"; return; }
+    state.thread.push({ kind: "question", key: key(state, "t"), id: event.id, text: event.text, options: event.options, state: "open" });
+  } else if (item?.kind === "question" && (item.state === "open" || item.state === "lost")) item.state = event.type;
+}
+
+/** Texte public d'un message d'assistant relayé en direct. */
+function liveText(message: unknown): string | undefined {
+  if (!isFields(message) || message.role !== "assistant" || !Array.isArray(message.content)) return;
+  return message.content.map(block => isFields(block) && block.type === "text" && typeof block.text === "string" ? block.text : "").join("");
+}
+
+const CHANNELS = ["stdout", "stderr", "result"] as const;
+function trace(state: AppState, event: Fields & { type: string }): void {
+  const agentId = str(event.agentId) ?? "main";
+  const cell = byCell(state, agentId, event.cellId);
+  if (event.omitted === true) {
+    if (cell && cell.output === "unseen") { cell.output = "omitted"; cell.omittedBytes = typeof event.bytes === "number" ? event.bytes : undefined; }
+    return;
+  }
+  if (!cell) return; // Jamais de cellule inventée à partir d'une trace : le journal fait foi.
+  if (event.type === "cell_start" && typeof event.code === "string") {
+    setCode(cell, { text: event.code, truncated: event.code.endsWith("[… code tronqué]") });
+  } else if (event.type === "cell_end" && isFields(event.result)) {
+    const outcome = event.result, error = isFields(outcome.error) ? outcome.error : {};
+    const outputs: Record<string, string> = {};
+    for (const channel of CHANNELS) { const text = outcome[channel]; if (typeof text === "string" && text) outputs[channel] = text; }
+    const failureText = [str(outcome.errorType) ?? str(error.ename), str(error.evalue)].filter(Boolean).join(": ");
+    const traceback = Array.isArray(error.traceback) ? error.traceback.filter(line => typeof line === "string").join("") : "";
+    if (failureText || traceback) outputs.erreur = [failureText, traceback].filter(Boolean).join("\n");
+    cell.outputs = outputs;
+    cell.output = "observed";
+    cell.outputTruncated = outcome.truncated === true || event.outputTruncated === true;
+  } else if (event.type === "cell_failure") {
+    cell.outputs = { erreur: (isFields(event.error) ? str(event.error.message) : undefined) ?? "Échec du runtime Python." };
+    cell.output = "observed";
+    cell.outputTruncated = event.outputTruncated === true;
+  }
+}
+
+function apply(state: AppState, frame: Frame): void {
+  switch (frame.type) {
+    case "hello": {
+      const previous = state.session;
+      state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
+      state.replaying = true;
+      state.streaming = {};
+      agent(state, "main").model = frame.model;
+      // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.
+      for (const item of state.thread) if (item.kind === "question" && item.state === "open") item.state = "lost";
+      break;
+    }
+    case "event": journal(state, frame.event); break;
+    case "live": state.replaying = false; break;
+    case "result": result(state, frame); break;
+    case "user": user(state, frame.event); break;
+    case "agent": {
+      const { event, agentId } = frame;
+      if (event.type === "message_end") delete state.streaming[agentId];
+      else if (event.type === "message_start" || event.type === "message_update") {
+        const text = liveText(event.message);
+        if (text !== undefined) state.streaming[agentId] = text;
+      }
+      break;
+    }
+    case "trace": trace(state, frame.event); break;
+    case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
+    case "closing": if (state.session) state.session.activity = "closed"; break;
+    case "ack": break;
+  }
+}
+
+/** Applique une trame. Une trame qui ferait lever est écartée et comptée : l'état reste utilisable. */
+export function reduce(state: AppState, frame: Frame): AppState {
+  try { apply(state, frame); } catch { state.dropped++; }
+  return state;
+}
+
+export { initialState };
+export type { ThreadItem };
+export const agentStatusLabel: Record<AgentStatus, string> = { running: "en cours", done: "terminé", error: "échec", cancelled: "annulé" };
