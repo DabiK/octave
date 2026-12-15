@@ -14,6 +14,8 @@ interface Props {
   waiting?: string;
   onAnswer(question: string, text: string): Promise<Outcome>;
   onOpenCells(agentId: string, cell?: string): void;
+  /** Agent dont on lit la conversation ; le principal par défaut. */
+  agentId?: string;
 }
 
 function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen(): void }) {
@@ -128,17 +130,22 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   );
 }
 
-export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
+export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = "main" }: Props) {
+  const main = agentId === "main", who = state.agents[agentId];
+  const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
   const now = useNow(running);
-  const streaming = state.streaming.main;
+  const streaming = state.streaming[agentId];
+  // Un autre agent ouvert repart du bas de son fil, quelle que soit la position lue dans le précédent.
+  const shown = useRef(agentId);
   useLayoutEffect(() => {
     const element = scroller.current;
+    if (shown.current !== agentId) { shown.current = agentId; pinned.current = true; }
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
-  const empty = state.thread.length === 0 && !streaming;
+  const empty = items.length === 0 && !streaming;
   return (
     <div class="scroll" ref={scroller} onScroll={event => {
       const element = event.currentTarget;
@@ -147,11 +154,11 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
       <div class="thread">
         {empty && (
           <div class="empty">
-            <div>{waiting ?? "Aucun message pour l’instant"}</div>
-            {!waiting && <div class="sub">Écris au principal ci-dessous pour lancer le premier tour.</div>}
+            <div>{waiting ?? (main ? "Aucun message pour l’instant" : "Aucun message de cet agent pour l’instant")}</div>
+            {!waiting && main && <div class="sub">Écris au principal ci-dessous pour lancer le premier tour.</div>}
           </div>
         )}
-        {state.thread.map(item => {
+        {items.map(item => {
           switch (item.kind) {
             case "user": return (
               <div key={item.key} class="bubble">
@@ -163,13 +170,13 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
             case "assistant": return (
               <div key={item.key} class="column gap">
                 <Markdown text={item.text} />
-                {item.truncated && <div class="muted small">Extrait du journal : la réponse complète arrive avec la fin du tour.</div>}
+                {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
                 <Remise item={item} />
               </div>
             );
             case "cell": {
               const cell = state.cells[item.cell];
-              return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={() => onOpenCells("", cell.key)} /> : null;
+              return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={() => onOpenCells(main ? "" : agentId, cell.key)} /> : null;
             }
             case "delegation": {
               const agent = state.agents[item.agentId];
@@ -196,7 +203,8 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells }: Props) {
           }
         })}
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
-        {state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Le principal réfléchit…</div>}
+        {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Le principal réfléchit…</div>}
+        {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
       </div>
     </div>
   );

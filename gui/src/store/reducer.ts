@@ -40,6 +40,12 @@ function agent(state: AppState, id: string): AgentInfo {
   return info;
 }
 
+/** Fil où écrire pour un agent : celui du principal, ou la conversation du sous-agent. */
+function lineOf(state: AppState, agentId: string): ThreadItem[] {
+  if (agentId === "main") return state.thread;
+  return state.conversations[agentId] ??= [];
+}
+
 /** `host` : cellule lancée par l'hôte hors de tout appel d'outil (amorçage du runtime). Elle reste hors du fil. */
 function newCell(state: AppState, event: JournalEvent, agentId: string, host = false): Cell {
   // Seules les cellules écrites par un agent sont numérotées : le numéro suit ce que l'utilisateur voit dans le fil.
@@ -49,7 +55,7 @@ function newCell(state: AppState, event: JournalEvent, agentId: string, host = f
   state.cellOrder.push(cell.key);
   // Le compteur d'un agent suit le même décompte que l'onglet Cellules : sans les cellules d'amorçage.
   if (!host) agent(state, agentId).cells++;
-  if (agentId === "main" && !host) state.thread.push({ kind: "cell", key: key(state, "t"), cell: cell.key });
+  if (!host) lineOf(state, agentId).push({ kind: "cell", key: key(state, "t"), cell: cell.key });
   return cell;
 }
 function setCode(cell: Cell, value: unknown): void {
@@ -99,7 +105,7 @@ function journal(state: AppState, event: JournalEvent): void {
       info.depth = typeof data.depth === "number" ? data.depth : 1;
       info.objective = excerpt(data.objective)?.text ?? "";
       info.status = "running";
-      if (info.parentId === "main") state.thread.push({ kind: "delegation", key: key(state, "t"), agentId });
+      lineOf(state, info.parentId ?? "main").push({ kind: "delegation", key: key(state, "t"), agentId });
       break;
     }
     case "task_finished": {
@@ -124,7 +130,7 @@ function journal(state: AppState, event: JournalEvent): void {
       info.status = status === "error" || status === "cancelled" ? status : "done";
       if (typeof data.durationMs === "number") info.durationMs = data.durationMs;
       info.resultStatus = str(data.resultStatus) ?? info.resultStatus;
-      if (info.parentId === "main") state.thread.push({ kind: "handoff", key: key(state, "t"), agentId });
+      lineOf(state, info.parentId ?? "main").push({ kind: "handoff", key: key(state, "t"), agentId });
       break;
     }
     case "turn_started":
@@ -156,7 +162,8 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "user_message": {
       const message = excerpt(data.excerpt);
-      if (!main || !message) break;
+      if (!message) break;
+      if (!main) { lineOf(state, agentId).push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false }); break; }
       // Un second message sous le même tour est une réorientation (`steer`).
       const steer = turnId !== null && state.thread.some(item => item.kind === "user" && item.turnId === turnId);
       state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });
@@ -169,7 +176,9 @@ function journal(state: AppState, event: JournalEvent): void {
     case "assistant_message": {
       delete state.streaming[agentId];
       const message = excerpt(data.excerpt);
-      if (!main || !message?.text.trim() || (turnId !== null && state.results[turnId])) break;
+      if (!message?.text.trim()) break;
+      if (!main) { lineOf(state, agentId).push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated }); break; }
+      if (turnId !== null && state.results[turnId]) break;
       state.thread.push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated });
       break;
     }
