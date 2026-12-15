@@ -12,3 +12,9 @@ Fonctionnalité: Réponses en Markdown dans l'interface web
     Étant donné une réponse en cours avec un bloc de code ou un gras non fermé
     Quand la page l'analyse
     Alors le code ouvert s'affiche comme du code et le délimiteur non fermé reste du texte
+
+  Scénario: le fil rend les tournures courantes des modèles et reste rapide sur une entrée hostile
+    Étant donné des titres avec « C# », du gras italique, « *args, **kwargs », des listes de tâches et des URL avec parenthèses
+    Quand la page les analyse
+    Alors chacune garde son texte et sa mise en forme
+    Et une réponse de dizaines de milliers de délimiteurs non fermés s'analyse en moins d'une seconde

@@ -49,3 +49,27 @@ test("le fil garde lisible une réponse coupée en plein flux", () => {
   assert.equal(show(parseInline("un `code non fermé")), "un `code non fermé");
   assert.equal(show(parseInline("\\*pas d'italique\\*")), "*pas d'italique*");
 });
+
+test("le fil rend les tournures courantes des modèles et reste rapide sur une entrée hostile", () => {
+  const first = (source: string) => parseMarkdown(source)[0]!;
+  const text = (block: Block) => "children" in block && block.type !== "quote" ? show(block.children as Inline[]) : "";
+  assert.equal(text(first("# C#")), "C#");
+  assert.equal(text(first("## Étape 1 : C# et F# ##")), "Étape 1 : C# et F#");
+  assert.equal(show(parseInline("***gras italique***")), "<strong><em>gras italique</em></strong>");
+  assert.equal(show(parseInline("**gras *et italique***")), "<strong>gras <em>et italique</em></strong>");
+  assert.equal(show(parseInline("def f(*args, **kwargs):")), "def f(*args, **kwargs):");
+  assert.equal(show(parseInline("voir https://fr.wikipedia.org/wiki/Paris_(France).")), "voir [https://fr.wikipedia.org/wiki/Paris_(France)](https://fr.wikipedia.org/wiki/Paris_(France)).");
+  assert.equal(show(parseInline("[https://a.test](https://b.test)")), "[https://a.test](https://b.test)", "pas de lien dans un lien");
+  assert.equal(show(parseInline("[x](JaVaScRiPt:alert(1))")), "x");
+  const tasks = first("- [ ] à faire\n- [x] fait") as Extract<Block, { type: "list" }>;
+  assert.deepEqual(tasks.items.map(item => text(item[0]!)), ["☐ à faire", "☑ fait"]);
+  assert.deepEqual(parseMarkdown("Version sortie en\n1984. était une bonne année").map(block => block.type), ["paragraph"]);
+  assert.deepEqual(parseMarkdown("a | b\n---").map(block => block.type), ["heading"], "sans barre, pas de tableau : un titre souligné");
+  assert.deepEqual([first("Titre\n===").type, (first("Titre\n===") as { level: number }).level], ["heading", 1]);
+  assert.equal(text(first("fin de ligne\\\nsuite")), "fin de ligne⏎suite");
+  for (const hostile of ["*a ".repeat(40_000), "_a ".repeat(40_000), "**a ".repeat(30_000), `${"~".repeat(5000)}\``, "[".repeat(20_000), `${">".repeat(5000)} x`]) {
+    const started = performance.now();
+    parseMarkdown(hostile);
+    assert.ok(performance.now() - started < 1000, `entrée hostile de ${hostile.length} caractères trop lente`);
+  }
+});
