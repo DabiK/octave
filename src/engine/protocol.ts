@@ -12,7 +12,7 @@ export type Branch = ReturnType<AgentSession["branches"]>[number];
 /** Ce que le moteur offre des branches isolées de la session. */
 export interface EngineBranches {
   branches(): Branch[];
-  branchDiff(id: string, signal: AbortSignal): Promise<{ patch: string; truncated: boolean }>;
+  branchDiff(id: string, signal: AbortSignal): Promise<string>;
   settleBranch(id: string, action: "merge" | "discard", signal: AbortSignal): Promise<void>;
 }
 

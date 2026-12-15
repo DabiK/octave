@@ -61,14 +61,38 @@ export function ago(at: string, now: number): string {
 export interface PatchLine { kind: "add" | "remove" | "context" | "hunk"; text: string }
 export interface PatchFile { path: string; added: number; removed: number; binary: boolean; lines: PatchLine[] }
 
+/** Chemin tel que Git l'écrit : entre guillemets avec échappements C quand il n'est pas en ASCII simple. */
+function gitPath(raw: string): string {
+  if (!raw.startsWith("\"")) return raw;
+  const bytes: number[] = [];
+  for (let index = 1; index < raw.length - 1; index++) {
+    const char = raw[index]!;
+    if (char !== "\\") { bytes.push(...new TextEncoder().encode(char)); continue; }
+    const next = raw[++index]!;
+    if (/[0-7]/.test(next)) { bytes.push(parseInt(raw.slice(index, index + 3), 8)); index += 2; }
+    else bytes.push(({ n: 10, t: 9, r: 13, b: 8, f: 12, v: 11, a: 7 } as Record<string, number>)[next] ?? next.charCodeAt(0));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** Chemin d'un en-tête `diff --git a/X b/X` (sans renommage, X est le même des deux côtés). */
+function headerPath(rest: string): string {
+  if (rest.startsWith("\"")) {
+    const end = rest.indexOf("\" ", 1);
+    return gitPath(rest.slice(0, end + 1)).replace(/^a\//, "");
+  }
+  const length = (rest.length - 5) / 2;
+  return Number.isInteger(length) && length > 0 ? rest.slice(2, 2 + length) : rest.replace(/^a\//, "").split(" b/")[0]!;
+}
+
 /** Découpe un diff Git unifié en fichiers, avec leurs lignes ajoutées et retirées. Rien n'est déduit au-delà du texte. */
 export function parsePatch(patch: string): PatchFile[] {
   const files: PatchFile[] = [];
   let file: PatchFile | undefined, inHunk = false;
   for (const line of patch.split("\n")) {
-    const header = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
-    if (header) { file = { path: header[2]!, added: 0, removed: 0, binary: false, lines: [] }; files.push(file); inHunk = false; continue; }
+    if (line.startsWith("diff --git ")) { file = { path: headerPath(line.slice(11)), added: 0, removed: 0, binary: false, lines: [] }; files.push(file); inHunk = false; continue; }
     if (!file) continue;
+    if (!inHunk && line.startsWith("+++ ") && line !== "+++ /dev/null") { file.path = gitPath(line.slice(4)).replace(/^b\//, ""); continue; }
     if (line.startsWith("@@")) { inHunk = true; file.lines.push({ kind: "hunk", text: line }); continue; }
     if (!inHunk) { if (line.startsWith("GIT binary patch") || line.startsWith("Binary files")) file.binary = true; continue; }
     if (line.startsWith("+")) { file.added++; file.lines.push({ kind: "add", text: line.slice(1) }); }

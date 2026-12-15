@@ -20,6 +20,9 @@ export interface EnginePeer {
 type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
+/** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
+export const BRANCH_DIFF_BYTES = 256 * 1024;
+
 export class EngineHub {
   private readonly peers = new Map<EnginePeer, number>();
   private peerGeneration = 0;
@@ -89,7 +92,16 @@ export class EngineHub {
       return;
     }
     if (command.type === "branch_diff") {
-      void source.branchDiff(command.agentId, signal).then(diff => reply({ type: "branch_diff", request: id, agentId: command.agentId, ...diff }), failed);
+      // Masque d'abord, coupe ensuite : un secret à cheval sur la coupe ne sort pas à moitié. La coupe se mesure en octets,
+      // bien sous le seuil du client lent, pour que la trame et son accusé passent.
+      void source.branchDiff(command.agentId, signal).then(patch => {
+        const masked = mask(patch), bytes = Buffer.from(masked, "utf8");
+        const truncated = bytes.length > BRANCH_DIFF_BYTES;
+        const kept = truncated ? bytes.subarray(0, BRANCH_DIFF_BYTES).toString("utf8").replace(/\uFFFD$/, "") : masked;
+        if (!this.peers.has(peer)) return;
+        if (!this.send(peer, { type: "branch_diff", request: id, agentId: command.agentId, patch: kept, truncated })) return;
+        this.send(peer, { type: "ack", id, ok: true });
+      }, failed);
       return;
     }
     // Les autres clients voient la branche disparaître à leur prochaine lecture.

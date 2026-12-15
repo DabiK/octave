@@ -10,7 +10,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { parsePatch } from "../gui/src/format.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
-import { EngineHub } from "../src/engine/hub.ts";
+import { BRANCH_DIFF_BYTES, EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAccess } from "../src/models.ts";
@@ -58,10 +58,12 @@ test("l'interface intègre une branche et en abandonne une autre pendant le tour
 import asyncio
 a = await task.fork("a", workspace="isolated")
 b = await task.fork("b", workspace="isolated")
+c = await task.fork("c", workspace="isolated")
 assert (await task.wait(a)).status == "done" and (await task.wait(b)).status == "done"
 Path("pret").write_text("oui")
 while not Path("feu-vert").exists():
     await asyncio.sleep(0.02)
+await task.wait(c)
 messages = []
 for branche in (a, b):
     try:
@@ -72,7 +74,9 @@ ${finish("messages")}`)]);
       return response(model, [{ type: "text", text: JSON.stringify(context.messages.at(-1)?.content) }], "stop");
     }
     if (context.messages.at(-1)?.role === "toolResult") return response(model, [{ type: "text", text: "fin" }], "stop");
-    const branch = request === "a" ? `Path("base.txt").write_text("départ\\nbranche a\\n")\nPath("ajout.txt").write_text("contenu-" + "du-diff\\n")` : `Path("base.txt").write_text("branche b\\n")`;
+    const branch = request === "a" ? `Path("base.txt").write_text("départ\\nbranche a\\n")\nPath("ajout.txt").write_text("contenu-" + "du-diff\\n")`
+      : request === "b" ? `Path("base.txt").write_text("branche b\\n")`
+      : `import asyncio\nwhile not Path(${JSON.stringify(join(root, "libere"))}).exists():\n    await asyncio.sleep(0.02)`;
     return response(model, [cell("work", `from pathlib import Path\n${branch}\n${finish("1")}`)]);
   } }, selector, undefined, { cwd: root, resourceDiscovery: "none", onAgent: log.onAgent, onTrace: log.onTrace });
   t.after(async () => {
@@ -92,8 +96,11 @@ ${finish("messages")}`)]);
   hub.handle(peer, JSON.stringify({ type: "branches", id: "l" }));
   const listed = peer.frames.find((frame): frame is Extract<EngineMessage, { type: "branches" }> => frame.type === "branches")!;
   assert.deepEqual(listed.branches.map(({ running, status }) => ({ running, status })),
-    [{ running: false, status: "done" }, { running: false, status: "done" }]);
-  const [a, b] = listed.branches.map(branch => branch.id);
+    [{ running: false, status: "done" }, { running: false, status: "done" }, { running: true, status: "running" }]);
+  const [a, b, c] = listed.branches.map(branch => branch.id);
+  hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "c1", agentId: c, action: "merge" }));
+  await until(() => peer.ack("c1") !== undefined);
+  assert.deepEqual(peer.ack("c1"), { type: "ack", id: "c1", ok: false, reason: "La branche travaille encore : attendez sa remise." });
 
   hub.handle(peer, JSON.stringify({ type: "branch_diff", id: "d", agentId: a }));
   await until(() => peer.ack("d") !== undefined);
@@ -103,9 +110,21 @@ ${finish("messages")}`)]);
     [{ path: "ajout.txt", added: 1, removed: 0 }, { path: "base.txt", added: 1, removed: 0 }]);
 
   hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "m", agentId: a, action: "merge" }));
+  hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "k", agentId: b, action: "merge" }));
+  await until(() => peer.ack("m") !== undefined && peer.ack("k") !== undefined);
+  assert.equal(peer.ack("m")?.ok, true, JSON.stringify(peer.ack("m")));
+  const conflict = peer.ack("k");
+  assert.ok(conflict && !conflict.ok);
+  assert.match(conflict.reason, /Conflit de fusion/, "le conflit refuse la seconde");
+  assert.ok(session.branches().some(branch => branch.id === b), "la branche en conflit est gardée");
   hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "r", agentId: b, action: "discard" }));
-  await until(() => peer.ack("m") !== undefined && peer.ack("r") !== undefined);
-  assert.deepEqual([peer.ack("m")?.ok, peer.ack("r")?.ok], [true, true], JSON.stringify([peer.ack("m"), peer.ack("r")]));
+  await until(() => peer.ack("r") !== undefined);
+  assert.equal(peer.ack("r")?.ok, true);
+  writeFileSync(join(root, "libere"), "");
+  await until(() => session.branches().some(branch => branch.id === c && !branch.running));
+  hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "c2", agentId: c, action: "discard" }));
+  await until(() => peer.ack("c2") !== undefined);
+  assert.equal(peer.ack("c2")?.ok, true, "une fois la remise faite, la branche se règle");
   assert.equal(readFileSync(join(root, "base.txt"), "utf8"), "départ\nbranche a\n");
   assert.equal(readFileSync(join(root, "ajout.txt"), "utf8"), "contenu-du-diff\n");
   assert.deepEqual(session.branches(), []);
@@ -119,9 +138,37 @@ ${finish("messages")}`)]);
     ["Branche déjà intégrée au projet depuis l’interface.", "Branche déjà abandonnée depuis l’interface."]);
   const journal = readFileSync(log.path, "utf8");
   const settled = journal.split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(event => event.type === "branch_settled");
-  assert.deepEqual(settled.map(event => [event.agentId, event.data.action, event.data.source]), [[a, "merge", "interface"], [b, "discard", "interface"]]);
+  assert.deepEqual(settled.map(event => [event.agentId, event.data.action, event.data.source]), [[a, "merge", "interface"], [b, "discard", "interface"], [c, "discard", "interface"]]);
   // Le code des cellules est journalisé en extrait ; le texte assemblé n'apparaît que dans le fichier et le diff.
   assert.ok(diff.patch.includes("contenu-du-diff") && !journal.includes("contenu-du-diff"), "le journal ne garde pas le contenu du diff");
+});
+
+test("le moteur masque puis coupe le diff d'une branche", async () => {
+  const secret = "cle-secrete-de-test-0123456789abcdef";
+  const logs = mkdtempSync(join(tmpdir(), "octave-branches-masque-"));
+  try {
+    const log = new SessionLog({ root: logs, mode: "chat", model: selector, environment: {}, secrets: [secret] });
+    // Le secret commence juste avant la limite d'envoi : une coupe avant le masque en laisserait sortir le début.
+    const patch = "diff --git a/gros.txt b/gros.txt\n@@ -0,0 +1 @@\n+" + "é".repeat((BRANCH_DIFF_BYTES - 60) / 2) + secret + "x".repeat(4096) + "\n";
+    const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log, { maxBufferedBytes: 1024 * 1024 });
+    hub.bindBranches({ branches: () => [], branchDiff: async () => patch, settleBranch: async () => {} });
+    let buffered = 0;
+    const peer = new Peer();
+    peer.buffered = () => buffered;
+    const send = peer.send.bind(peer);
+    peer.send = json => { buffered += Buffer.byteLength(json); send(json); };
+    hub.attach(peer);
+    buffered = 0;
+    hub.handle(peer, JSON.stringify({ type: "branch_diff", id: "g", agentId: "child:1" }));
+    await until(() => peer.ack("g") !== undefined);
+    const frame = peer.frames.find((item): item is Extract<EngineMessage, { type: "branch_diff" }> => item.type === "branch_diff")!;
+    assert.equal(frame.truncated, true);
+    assert.ok(Buffer.byteLength(frame.patch) <= BRANCH_DIFF_BYTES);
+    assert.ok(!frame.patch.includes(secret.slice(0, 8)), "aucune partie du secret");
+    assert.ok(frame.patch.includes("[REDACTED]".slice(0, 4)) || frame.patch.endsWith("é"), "la coupe tombe dans le masque ou avant lui");
+    assert.deepEqual(peer.ack("g"), { type: "ack", id: "g", ok: true }, "la connexion reste ouverte");
+    log.finish("finished");
+  } finally { rmSync(logs, { recursive: true, force: true }); }
 });
 
 test("la page découpe le diff d'une branche en fichiers", () => {
@@ -129,12 +176,17 @@ test("la page découpe le diff d'une branche en fichiers", () => {
     "diff --git a/src/a.py b/src/a.py", "index 1..2 100644", "--- a/src/a.py", "+++ b/src/a.py", "@@ -1,3 +1,3 @@", " def f():", "-    return 1", "+    return 2", "+# fin",
     "diff --git a/neuf.txt b/neuf.txt", "new file mode 100644", "--- /dev/null", "+++ b/neuf.txt", "@@ -0,0 +1 @@", "+bonjour",
     "diff --git a/logo.png b/logo.png", "new file mode 100644", "GIT binary patch", "literal 3", "Kc${N", "",
+    'diff --git "a/r\\303\\251sum\\303\\251.md" "b/r\\303\\251sum\\303\\251.md"', "index 1..2 100644", '--- "a/r\\303\\251sum\\303\\251.md"', '+++ "b/r\\303\\251sum\\303\\251.md"',
+    "@@ -1 +1 @@", "-avant", "\\ No newline at end of file", "+après",
+    "diff --git a/a b/c.txt b/a b/c.txt", "old mode 100644", "new mode 100755",
   ].join("\n");
   const files = parsePatch(patch);
   assert.deepEqual(files.map(({ path, added, removed, binary }) => ({ path, added, removed, binary })), [
     { path: "src/a.py", added: 2, removed: 1, binary: false },
     { path: "neuf.txt", added: 1, removed: 0, binary: false },
-    { path: "logo.png", added: 0, removed: 0, binary: true }]);
+    { path: "logo.png", added: 0, removed: 0, binary: true },
+    { path: "résumé.md", added: 1, removed: 1, binary: false },
+    { path: "a b/c.txt", added: 0, removed: 0, binary: false }]);
   assert.deepEqual(files[0]!.lines.map(line => line.kind), ["hunk", "context", "remove", "add", "add"]);
   const state = initialState();
   reduce(state, parseFrame(JSON.stringify({ type: "branches", request: "1", branches: [{ id: "child:1", name: "a", running: false, status: "done" }, { id: 4 }] }))!);

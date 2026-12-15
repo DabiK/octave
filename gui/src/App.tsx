@@ -77,7 +77,7 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             {tab("cells", `Cellules · ${state.cellCount}`)}
             {tab("variables", "Variables")}
             {tab("lots", "Lots")}
-            {tab("branches", state.branches?.length ? `Branches · ${state.branches.length}` : "Branches")}
+            {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
           </nav>
         </header>
         <Boundary name="Connexion">

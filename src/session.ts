@@ -40,8 +40,6 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-/** Au-delà, le diff d'une branche arrive coupé à l'interface. */
-const BRANCH_DIFF_CHARS = 1_048_576;
 const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\n${identity === "main" ? "from harness_user import user\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
@@ -608,25 +606,30 @@ export class AgentSession {
       status: child.status === "done" ? child.result?.status ?? "done" : child.status }));
   }
 
-  /** Différences d'une branche isolée avec son point de départ, bornées. Possible pendant qu'elle travaille. */
-  async branchDiff(id: string, signal: AbortSignal): Promise<{ patch: string; truncated: boolean }> {
+  /** Différences d'une branche isolée avec son point de départ, entières : l'interface les masque puis les coupe. */
+  async branchDiff(id: string, signal: AbortSignal): Promise<string> {
     const child = this.children.get(id);
     if (!child?.workspace) throw new AgentRunError("Branche isolée indisponible.");
     return this.workspaceOperation(async () => {
       if (!child.workspace) throw new AgentRunError("Branche isolée indisponible.");
-      const patch = await child.workspace.changes(false, signal) as string;
-      return patch.length > BRANCH_DIFF_CHARS ? { patch: patch.slice(0, BRANCH_DIFF_CHARS), truncated: true } : { patch, truncated: false };
+      return await child.workspace.changes(false, signal) as string;
     });
   }
 
-  /** Intègre ou abandonne une branche terminée, comme `task.merge` et `task.discard`, à la demande d'une interface. */
+  /** Intègre ou abandonne une branche terminée, avec les mêmes contrôles que `task.merge` et `task.discard`. */
   async settleBranch(id: string, action: "merge" | "discard", signal: AbortSignal): Promise<void> {
     const child = this.children.get(id);
     if (!child?.workspace) throw new AgentRunError("Branche isolée indisponible.");
-    if (child.status === "running") throw new AgentRunError("La branche travaille encore : attendez sa remise.");
+    const working = () => child.status === "running";
+    if (working()) throw new AgentRunError("La branche travaille encore : attendez sa remise.");
+    // Un worker gardé pour une relance ne se ferme pas : son agent règle lui-même la branche.
+    if (child.resume) throw new AgentRunError("Worker gardé pour une relance : son agent règle lui-même la branche.");
+    // Comme `task.merge` : la copie n'est touchée qu'après la fermeture du Python de la branche.
+    await child.done;
     await this.workspaceOperation(async () => {
       signal.throwIfAborted();
       if (!child.workspace) throw new AgentRunError("Branche isolée indisponible.");
+      if (!this.acceptingChildren || this.stopped || working()) throw new AgentRunError("Tour arrêté ou branche relancée : branche non réglée.");
       if (action === "merge") await child.workspace.changes(true, signal);
       await child.workspace.dispose();
       child.workspace = undefined;

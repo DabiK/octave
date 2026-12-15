@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { parsePatch } from "../format.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
@@ -18,14 +18,22 @@ export function Branches({ state, client, live }: { state: AppState; client: Eng
   const current = files.find(item => item.path === file) ?? files[0];
   const info = branch ? state.agents[branch.id] : undefined;
   // Les branches n'existent que pendant un tour : relecture à l'ouverture, à chaque changement d'activité, et toutes les 2 s pendant le tour.
+  const inFlight = useRef(false);
+  const refresh = () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    void list.run({ type: "branches" }).finally(() => { inFlight.current = false; });
+  };
   useEffect(() => {
     if (!live) return;
-    void list.run({ type: "branches" });
+    refresh();
     if (activity !== "turn") return;
-    const timer = setInterval(() => { if (!list.busy) void list.run({ type: "branches" }); }, 2000);
+    const timer = setInterval(refresh, 2000);
     return () => clearInterval(timer);
   }, [live, activity]);
-  useEffect(() => { setConfirm(undefined); if (live && branch) void diff.run({ type: "branch_diff", agentId: branch.id }); }, [live, branch?.id, branch?.running]);
+  const readDiff = () => { if (branch) void diff.run({ type: "branch_diff", agentId: branch.id }); };
+  // Le diff d'une branche qui travaille occupe la file des copies de l'agent : il ne se lit qu'à la demande.
+  useEffect(() => { setConfirm(undefined); if (live && branch && !branch.running) readDiff(); }, [live, branch?.id, branch?.running]);
   const act = async (action: "merge" | "discard") => {
     if (!branch) return;
     setConfirm(undefined);
@@ -49,7 +57,8 @@ export function Branches({ state, client, live }: { state: AppState; client: Eng
           </div>
         )}
         <div class="sub pad-bottom">Fichiers modifiés</div>
-        {diff.busy && !shown && <div class="sub">Lecture du diff…</div>}
+        {diff.busy && <div class="sub">Lecture du diff…</div>}
+        {branch?.running && <button class="chip" disabled={!live || diff.busy} onClick={readDiff}>{shown ? "Relire le diff provisoire" : "Lire le diff provisoire"}</button>}
         {shown && !files.length && <div class="sub">Aucun changement dans cette branche.</div>}
         {files.map(item => (
           <button key={item.path} class={`cell-row ${item.path === current?.path ? "on" : ""}`} aria-current={item.path === current?.path ? "true" : undefined} onClick={() => setFile(item.path)}>
@@ -85,7 +94,7 @@ export function Branches({ state, client, live }: { state: AppState; client: Eng
         </div>
         {settle.error && <div class="sub bad-text" role="alert">{settle.error}</div>}
         {diff.error && <div class="sub bad-text" role="alert">{diff.error}</div>}
-        {shown?.truncated && <div class="sub">Diff coupé à 1 Mio : la suite n’est pas affichée, mais l’intégration porte sur tout.</div>}
+        {shown?.truncated && <div class="sub">Diff coupé à 256 Kio : la suite n’est pas affichée, mais l’intégration porte sur tout.</div>}
         {current && (current.binary ? <div class="sub">Fichier binaire : pas d’aperçu.</div> : (
           <pre class="code diff" aria-label={`Diff de ${current.path}`}>
             {current.lines.map((line, index) => <div key={index} class={`diff-${line.kind}`}>{line.kind === "add" ? "+ " : line.kind === "remove" ? "− " : line.kind === "hunk" ? "" : "  "}{line.text}</div>)}
