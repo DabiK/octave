@@ -28,89 +28,124 @@
 
 ## Un seul outil. L’agent écrit la suite.
 
-**Octave est un harnais agentique à outil unique** (*single-tool harness*). Avec `python_repl`, l’agent dispose d’un environnement Python persistant qu’il peut programmer au fil de la mission. Il y écrit ses propres fonctions, enchaîne les actions et orchestre d’autres agents selon les résultats obtenus.
+**Octave est un harnais agentique à outil unique** (*single-tool harness*). Son seul outil, `python_repl`, donne à l’agent un environnement Python persistant. Il peut y écrire une fonction, l’exécuter et décider quels agents lancer en fonction du résultat.
 
-**Harness as code.** Le résultat d’une action devient l’entrée de la suivante. L’agent peut transformer toute une enquête en fonction Python et la réutiliser dès qu’une donnée change.
+**Harness as code.** Donnez un objectif à [Octave](#démarrage) en langage naturel. L’agent écrit le déroulement de la tâche en Python. Chaque exemple associe une demande à essayer et le code que l’agent peut exécuter.
 
-### Trois acheteurs. Une seule place. Peut-on la vendre deux fois ?
+### Enquêter uniquement si les tests échouent
 
-> **« Une dernière vérification de disponibilité suffit-elle à éviter la double réservation ? »**
+> Lance les tests. En cas d’échec, examine en parallèle le dernier commit et le comportement documenté. Ne modifie aucun fichier.
 
-Octave génère les **756 756 façons** d’entrelacer les cinq étapes d’achat de trois clients. Le parent teste le code initial. Deux forks héritent du simulateur et de ses 11,35 Mo de données, puis chacun essaie un correctif différent.
+```python
+async def diagnostiquer():
+    test = await bash("npm test")
+    if test.exit_code == 0:
+        return []
+    log = test.output[-2000:]
+    code = await task.spawn(
+        f"Vérifie le commit HEAD.\n{log}",
+        constraints="Lecture seule",
+    )
+    spec = await task.spawn(
+        f"Vérifie la doc.\n{log}",
+        constraints="Lecture seule",
+    )
+    return await task.wait([code, spec])
 
-<picture>
-  <source media="(max-width: 600px)" srcset="assets/octave-contexte-mobile.svg">
-  <img src="assets/octave-contexte.svg" alt="Sur 756 756 scénarios simulés, le code initial vend la place plusieurs fois dans 748 440 cas. Une dernière vérification laisse 461 160 cas de survente. La réservation atomique n’en laisse aucun.">
-</picture>
-
-**2 270 268 simulations en quatre appels au REPL.** Python exécute les boucles sans aucun appel au modèle. Les deux forks publient leurs compteurs dans `shared`. Les 11,35 Mo de données restent hors du contexte du modèle.
-
-Même après une dernière vérification, un autre acheteur peut prendre la place avant la réservation. Quand le code vérifie et réserve en une seule opération indivisible, chaque scénario simulé produit exactement un billet.
-
-<details>
-<summary><strong>Lancer la démo hors ligne · Aucune clé API requise</strong></summary>
-
-Après [installation des dépendances](#démarrage), lancez cette commande à la racine du dépôt.
-
-```sh
-node --test tests/examples/last-seat.test.ts
+rapports = await diagnostiquer()
+print(rapports)
 ```
 
-La [démo](tests/examples/last-seat.test.ts) simule les quatre appels d’outil du modèle et utilise de vraies sessions Octave et de vrais processus Python. La première cellule construit le [simulateur](tests/examples/last-seat.py) et mesure le comportement initial. La deuxième lance les deux forks et recueille leurs résultats. Chaque fork utilise une cellule pour évaluer son correctif.
-
-Chaque acheteur consulte la disponibilité, autorise le paiement, valide la demande, réserve la place et obtient son billet si la réservation aboutit. Le simulateur conserve cet ordre pour chaque acheteur et essaie tous les entrelacements possibles. Les résultats décrivent ce modèle de concurrence. Ils ne prédisent ni la fréquence des incidents en production ni le coût des appels API.
-
-</details>
-
-### Comprendre une fois, explorer plusieurs pistes
-
-| Pour… | L’agent lance… | Ce que reçoit la branche |
-| :--- | :--- | :--- |
-| Obtenir un regard indépendant | Un **worker** avec `task.spawn` | Sa mission, la demande d’origine et un Python neuf. |
-| Approfondir une piste | Un **fork** avec `task.fork` | La conversation active du parent et une copie des variables et fonctions Python compatibles. |
-
-L’agent choisit les extraits à afficher. Les valeurs des variables restent dans Python tant qu’il ne les expose pas. Le code des cellules, les sorties et les erreurs peuvent apparaître dans le contexte du modèle. Chaque fork travaille sur sa propre copie. Le parent attribue à chaque agent des droits de lecture, d’ajout ou de modification sur les [espaces partagés](.agents/skills/shared-repl/SKILL.md).
-
-**Et le coût du contexte ?** Par défaut, les forks reprennent la conversation et l’identifiant de session du parent. Quand le début des requêtes reste identique, le fournisseur peut réutiliser ce préfixe en cache et facturer ces tokens à tarif réduit. Le gain dépend du fournisseur et de la part réellement servie depuis le cache. Le [bilan de session](docs/tui.md#lire-le-bilan-des-tokens) distingue les tokens lus en cache des autres entrées.
-
-<details>
-<summary><strong>Voir le code · Lancer deux workers seulement si les tests échouent</strong></summary>
-
-> **« Pourquoi les tests échouent-ils depuis le dernier commit ? »**
-
-L’agent lance les tests. S’ils échouent, son code transmet un extrait du journal à deux agents qui travaillent en parallèle. L’un examine le dernier commit. L’autre vérifie que les tests correspondent à la documentation. Le tout dans une seule cellule Python.
+**Si les tests passent, aucun worker ne démarre.** En cas d’échec, les deux workers reçoivent le même extrait du journal. Après un correctif, l’agent peut relancer `await diagnostiquer()` et comparer les nouveaux résultats à `rapports`.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/octave-parcours-mobile.svg">
   <img src="assets/octave-parcours.svg" alt="Dans python_repl, l’agent lance les tests. En cas d’échec, il confie le code et les tests à deux agents en parallèle, puis rassemble leurs analyses.">
 </picture>
 
-Voici un exemple de code que l’agent peut écrire dans un projet Node.js.
+### Trois acheteurs. Une seule place. Peut-on la vendre deux fois ?
+
+> Compare une dernière vérification de disponibilité à une réservation atomique. Essaie tous les ordres d’exécution possibles.
+
+Le [simulateur](tests/examples/last-seat.py) génère **756 756 scénarios** en combinant les cinq étapes d’achat de trois clients. Le parent teste le code initial sur chaque scénario. Les deux forks héritent du même jeu de données `orders` et de la même fonction `evaluate()`.
 
 ```python
-async def diagnostiquer(commande):
-    tests = await bash(commande)
-    if tests.exit_code == 0:
-        return []
+async with shared("recheck", "atomic") as bilan:
+    bilan.recheck = {}
+    bilan.atomic = {}
 
-    extrait = tests.output[-2000:]
-    pistes = [
-        "Cherche dans le dernier commit ce qui pourrait expliquer cet échec.",
-        "Vérifie si les attentes des tests correspondent au contrat documenté.",
-    ]
-    agents = [
-        await task.spawn(f"{piste}\n{extrait}", constraints="Lecture seule")
-        for piste in pistes
-    ]
-    return await task.wait(agents)
-
-rapports = await diagnostiquer("npm test")
-print(rapports)
+branches = [
+    await task.fork(
+        f"Publie evaluate('{option}') dans shared('{option}').",
+        access={option: "write"},
+    )
+    for option in ("recheck", "atomic")
+]
+rapports = await task.wait(branches)
+async with shared("recheck", "atomic") as bilan:
+    print(bilan.recheck, bilan.atomic)
 ```
 
-La fonction et les rapports restent disponibles dans le REPL. Après une correction, l’agent peut exécuter `nouveaux = await diagnostiquer("npm test")` et comparer les résultats.
+Chaque fork écrit dans son propre espace. Voici la cellule de la branche qui teste la réservation atomique.
 
-</details>
+```python
+compteurs = evaluate("atomic")
+async with shared("atomic") as bilan:
+    bilan.atomic = compteurs
+```
+
+**2 270 268 simulations en quatre appels au REPL.** Python exécute toutes les boucles localement. Le parent compare les compteurs dans `shared` et les 11,35 Mo de données restent hors du contexte du modèle.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/octave-contexte-mobile.svg">
+  <img src="assets/octave-contexte.svg" alt="Sur 756 756 scénarios simulés, le code initial vend la place plusieurs fois dans 748 440 cas. Une dernière vérification laisse 461 160 cas de survente. La réservation atomique n’en laisse aucun.">
+</picture>
+
+Un autre acheteur peut encore prendre la place entre la dernière vérification et la réservation. Quand le code vérifie et réserve en une seule opération atomique, chaque scénario simulé produit exactement un billet.
+
+**Lancez la [démo hors ligne](tests/examples/last-seat.test.ts)** après [installation des dépendances](#démarrage). Elle simule les quatre appels d’outil et lance de vrais processus Python. Aucune clé API requise. Ces résultats décrivent la simulation. Ils ne prédisent ni la fréquence des incidents en production ni le coût des appels API.
+
+```sh
+node --test tests/examples/last-seat.test.ts
+```
+
+### Continuer à travailler pendant que vous répondez
+
+> Lance les tests et demande-moi à qui s’adressent les notes de version. Si les tests passent, prépare un brouillon pour ce public.
+
+```python
+tests = await process.start("npm test")
+question = await user.ask(
+    "Quel public ?", options=["Utilisateurs", "Développeurs"]
+)
+public = await question.wait()
+resultat = await tests.wait()
+if resultat.exit_code == 0:
+    brouillon = await task.run(
+        f"Rédige les notes de version du dernier commit pour {public}."
+    )
+    print(brouillon.artifact or brouillon.answer_text or brouillon.error)
+else:
+    print(resultat.output[-1000:])
+```
+
+**Les tests tournent pendant que vous choisissez le public.** En session interactive, l’agent utilise votre réponse dans le même tour. Si les tests échouent, il affiche un extrait de l’erreur et laisse la rédaction de côté.
+
+### Comparer deux correctifs avant de modifier le projet
+
+> Essaie un cache et une lecture en une seule passe pour le même parseur. Montre-moi les deux patchs avant d’en appliquer un.
+
+```python
+cache = await task.fork("Ajoute un cache au parseur.", workspace="isolated")
+passe = await task.fork("Lis en une seule passe.", workspace="isolated")
+rapports = await task.wait([cache, passe])
+
+for branche, rapport in zip([cache, passe], rapports):
+    print(rapport.status, rapport.checks)
+    print(await task.diff(branche))
+```
+
+**Chaque fork modifie sa propre copie du projet Git.** Après examen des différences complètes, l’agent peut, dans le même tour, appliquer le patch choisi avec `await task.merge(passe)` et supprimer l’autre copie avec `await task.discard(cache)`. Si un fichier concerné a changé dans le projet d’origine, Octave refuse la fusion.
 
 ## Démarrage
 
@@ -130,9 +165,29 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 
 > **1** · Sans modifier de fichier, classe les fichiers TypeScript suivis par Git par taille décroissante. Garde la liste dans une variable Python nommée `fichiers` et montre-moi les trois premiers.
 
+```python
+from pathlib import Path
+from subprocess import check_output
+
+chemins = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
+fichiers = sorted(
+    ((Path(p).stat().st_size, p) for p in chemins if p and Path(p).is_file()),
+    reverse=True,
+)
+print(fichiers[:3])
+```
+
 Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’agent a conservée. Puis demandez-lui de la réutiliser.
 
 > **2** · À partir de `fichiers`, quelle part du volume total représentent ces trois fichiers ? Donne-moi le calcul sans relire le dépôt.
+
+```python
+top = sum(taille for taille, _ in fichiers[:3])
+total = sum(taille for taille, _ in fichiers)
+print(f"{top} / {total} = {top / total:.1%}" if total else "Aucune donnée")
+```
+
+**La deuxième demande ne nécessite aucune lecture de fichier.** La liste reste dans le REPL. L’agent peut répondre aux questions suivantes à partir du même relevé.
 
 ## Sous le capot
 
@@ -147,26 +202,18 @@ Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un pro
 | **Vérifier une interface** | Rechercher et lire des pages publiques, piloter Chromium avec [Playwright](docs/guide.md#vérifier-une-interface-web) et examiner une capture avec un modèle compatible. |
 | **Reprendre une session** | Retrouver la conversation, les cellules et les variables Python sauvegardées avec `npm run chatgpt -- --resume`. |
 
-<details>
-<summary><strong>Exemple · Essayer une modification dans une copie du projet</strong></summary>
+### Comprendre une fois, explorer plusieurs pistes
 
-Voici les cellules que l’agent peut exécuter pour comparer le résultat à votre version. Le fork hérite de la conversation et des variables copiables. L’option `workspace="isolated"` lui donne aussi une copie temporaire des fichiers du projet Git.
+| Pour… | L’agent lance… | Ce que reçoit la branche |
+| :--- | :--- | :--- |
+| Obtenir un regard indépendant | Un **worker** avec `task.spawn` | Sa mission, la demande d’origine et un Python neuf. |
+| Approfondir une piste | Un **fork** avec `task.fork` | La conversation active du parent et une copie des variables et fonctions Python compatibles. |
 
-```python
-essai = await task.fork(
-    "Simplifie la validation des arguments de la CLI et vérifie les cas limites.",
-    workspace="isolated",
-)
-remise = await task.wait(essai)
-print(remise.status, remise.checks)
-print(await task.diff(essai))
-```
+L’agent choisit les extraits à afficher. Les valeurs des variables restent dans Python tant qu’il ne les expose pas. Le code des cellules, les sorties et les erreurs peuvent apparaître dans le contexte du modèle. Chaque fork travaille sur sa propre copie. Le parent attribue à chaque agent des droits de lecture, d’ajout ou de modification sur les [espaces partagés](.agents/skills/shared-repl/SKILL.md).
 
-Après examen, l’agent peut appliquer le patch avec `await task.merge(essai)` ou supprimer la copie avec `await task.discard(essai)`. Si un fichier concerné a changé entre-temps dans le projet d’origine, Octave refuse la fusion.
+**Et le coût du contexte ?** Par défaut, les forks reprennent la conversation et l’identifiant de session du parent. Quand le début des requêtes reste identique, le fournisseur peut réutiliser ce préfixe en cache et facturer ces tokens à tarif réduit. Le gain dépend du fournisseur et de la part réellement servie depuis le cache. Le [bilan de session](docs/tui.md#lire-le-bilan-des-tokens) distingue les tokens lus en cache des autres entrées.
 
 [Primitives Python, délégation et espaces partagés](docs/guide.md#sous-le-capot)
-
-</details>
 
 ## Dans le terminal
 
