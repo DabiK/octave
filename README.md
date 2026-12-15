@@ -116,6 +116,10 @@ Après une coupure, le client tente jusqu’à trois reconnexions à partir du d
 
 `npm run gui` lance le moteur et ouvre une interface web locale sur la même session : fil, agents, cellules et questions. [Interface web](docs/interface-web.md).
 
+![Interface web : une session relue avec son tableau, sa délégation et sa remise](assets/interface-web/fil.png)
+
+![La même session en thème clair](assets/interface-web/clair.png)
+
 Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](docs/protocole-moteur.md).
 
 ## Dans le terminal
