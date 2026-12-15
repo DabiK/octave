@@ -26,3 +26,14 @@ export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).
 export function restoredDraft(message: string, typed: string): string {
   return typed.trim() ? `${message}\n${typed}` : message;
 }
+
+/** Taille lisible tirée de l'aperçu borné du moteur (« <14 éléments> … »), sinon rien : la page n'invente pas de mesure. */
+export function sizeOf(type: string, preview: string): string {
+  const match = /^<(\d+) éléments/.exec(preview);
+  if (!match) return "";
+  const count = Number(match[1]), plural = count > 1 ? "s" : "";
+  return type === "dict" ? `${count} clé${plural}` : `${count} élément${plural}`;
+}
+
+/** Le moteur n'ouvre pas les objets (modules, fonctions, classes) : il n'en connaît que le nom. */
+export const OPAQUE_TYPE = "objet personnalisé/module/fonction";

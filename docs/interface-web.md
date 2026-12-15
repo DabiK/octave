@@ -26,10 +26,11 @@ Le dossier de travail de la session est celui du processus. `npm run` se place t
 - **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
 - **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort du principal entre deux tours.
 - **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.
+- **Variables** : noms, types, taille et aperçu des variables du Python d’un agent, relus au repos sans appel au modèle. Un clic ouvre le contenu, par tranches, et descend dans les listes et dictionnaires. Un worker fermé garde l’aperçu pris à sa fermeture, sans détail. La colonne Taille ne s’affiche que pour les listes, tuples et dictionnaires : le moteur ne mesure rien d’autre sans risquer d’exécuter du code utilisateur.
 
 - **Réglages** : état de chaque fournisseur, connexion et déconnexion, modèle et effort de la session, modèle et effort par défaut. Chaque ligne dit où sa valeur est enregistrée.
 
-Les onglets Variables et Lots, les sessions récentes, le lanceur de sessions et les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivés, avec la mention « à venir ».
+L’onglet Lots, les sessions récentes, le lanceur de sessions et les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivés, avec la mention « à venir ».
 
 ## Premier lancement et fournisseurs
 

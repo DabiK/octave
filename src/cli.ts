@@ -154,6 +154,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", terminate);
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   let hub: EngineHub | undefined;
+  let pythons: import("./engine/pythons.ts").EnginePythons | undefined;
   const createSession = async (signal: AbortSignal): Promise<AgentSession> => {
     // runChat closes the previous conversation before /new invokes this factory.
     await session?.close();
@@ -171,6 +172,9 @@ async function main(): Promise<void> {
     if (serve) {
       const { EngineHub } = await import("./engine/hub.ts");
       hub = new EngineHub(undefined, currentLog, { signal });
+      const { EnginePythons } = await import("./engine/pythons.ts");
+      pythons = new EnginePythons();
+      hub.bindPythons(pythons);
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
@@ -178,7 +182,8 @@ async function main(): Promise<void> {
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
-        AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
+        AbortSignal.any([signal, AbortSignal.timeout(5000)])) }
+        : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) {
         currentLog.onTrace(event); ui?.trace(event); hub?.onTrace(event);
         if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
@@ -187,6 +192,7 @@ async function main(): Promise<void> {
         currentLog.onAgent(agent, agentId);
         ui?.attach(agent, agentId, runtime);
         hub?.onAgent(agent, agentId);
+        pythons?.attach(agentId, agent, runtime);
       } });
     if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     if (!chat && !serve) session.user.connect(event => {

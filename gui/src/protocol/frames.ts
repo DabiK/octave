@@ -38,6 +38,13 @@ export interface Settings {
   defaults: { model?: string; effort?: string };
   storage: string;
 }
+export interface PythonVariable { name: string; type: string; preview: string }
+/** Variables d'un agent : relues à la demande, ou enregistrées à la fermeture de son Python (`closed`). */
+export interface VariablesSnapshot { variables: PythonVariable[]; omitted: number; closed: boolean; at: string }
+export interface PythonValue {
+  name: string; path: number[]; offset: number; type: string; preview: string; total: number; omitted: number; next: number | null; text?: string;
+  children: { index: number; label: string; type: string; preview: string; expandable: boolean }[];
+}
 export type AuthStep =
   | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info"; message: string }
   | { state: "prompt"; message: string; options?: { id: string; label: string }[] }
@@ -45,6 +52,8 @@ export type AuthStep =
 
 export type Frame =
   | { type: "settings"; settings: Settings }
+  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
+  | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | ({ type: "auth"; provider: string } & AuthStep)
   | { type: "hello"; protocol: number; schemaVersion: number; sessionId: string; model: string; activity: Activity }
   | { type: "event"; event: JournalEvent }
@@ -69,7 +78,9 @@ export type ControlCommand =
   | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
-  | { type: "set_key"; id: string; provider: string; key: string };
+  | { type: "set_key"; id: string; provider: string; key: string }
+  | { type: "variables"; id: string; agentId: string }
+  | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number };
 export type ControlRequest = ControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
 
 export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -105,6 +116,20 @@ function settings(value: unknown): Settings | undefined {
     defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
   };
+}
+function snapshot(value: unknown): VariablesSnapshot | undefined {
+  if (!isFields(value) || !Array.isArray(value.variables)) return;
+  const variables = value.variables.filter((row): row is PythonVariable => isFields(row) && text(row.name) && typeof row.type === "string" && typeof row.preview === "string")
+    .map(({ name, type, preview }) => ({ name, type, preview }));
+  return { variables, omitted: count(value.omitted) ? value.omitted : 0, closed: value.closed === true, at: typeof value.at === "string" ? value.at : "" };
+}
+function pythonValue(value: unknown): PythonValue | undefined {
+  if (!isFields(value) || !text(value.name) || !Array.isArray(value.path) || !value.path.every(count) || typeof value.type !== "string" || typeof value.preview !== "string") return;
+  const children = Array.isArray(value.children) ? value.children.filter((child): child is PythonValue["children"][number] => isFields(child) && count(child.index)
+    && typeof child.label === "string" && typeof child.type === "string" && typeof child.preview === "string" && typeof child.expandable === "boolean") : [];
+  return { name: value.name, path: value.path as number[], offset: count(value.offset) ? value.offset : 0, type: value.type, preview: value.preview,
+    total: count(value.total) ? value.total : 0, omitted: count(value.omitted) ? value.omitted : 0, next: count(value.next) ? value.next : null,
+    ...(typeof value.text === "string" ? { text: value.text } : {}), children };
 }
 function auth(value: Fields): Frame | undefined {
   if (!text(value.provider)) return;
@@ -169,6 +194,14 @@ export function parseFrame(raw: string): Frame | undefined {
     }
     case "settings": { const parsed = settings(value.settings); return parsed && { type: "settings", settings: parsed }; }
     case "auth": return auth(value);
+    case "variables": {
+      const parsed = snapshot(value.snapshot);
+      return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed } : undefined;
+    }
+    case "variable": {
+      const parsed = pythonValue(value.value);
+      return parsed && text(value.request) && text(value.agentId) ? { type: "variable", request: value.request, agentId: value.agentId, value: parsed } : undefined;
+    }
     case "closing": return { type: "closing", reason: text(value.reason) ? value.reason : "Arrêt du moteur." };
   }
 }

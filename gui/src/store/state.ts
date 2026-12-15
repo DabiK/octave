@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Activity, AuthStep, Settings, TaskResult } from "../protocol/frames.ts";
+import type { Activity, AuthStep, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -88,6 +88,10 @@ export interface AppState {
   settings: Settings | undefined;
   /** Connexion par navigateur en cours ou tout juste finie, par fournisseur. */
   auth: Record<string, AuthProgress>;
+  /** Dernières variables lues, par agent. Jamais conservées hors de la page. */
+  variables: Record<string, VariablesSnapshot>;
+  /** Dernier détail de variable lu, avec l'agent qui le porte. */
+  variable: { agentId: string; value: PythonValue } | undefined;
   nextKey: number;
 }
 
@@ -96,5 +100,5 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, nextKey: 0 };
 }

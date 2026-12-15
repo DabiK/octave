@@ -9,6 +9,7 @@ import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
+import type { EnginePythons } from "./pythons.ts";
 import type { EngineControlCommand } from "./protocol.ts";
 
 export interface EnginePeer {
@@ -34,6 +35,7 @@ export class EngineHub {
   private turnId?: string;
   private closing?: string;
   private control?: EngineControl;
+  private pythons?: EnginePythons;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
 
@@ -62,6 +64,28 @@ export class EngineHub {
 
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
   bindControl(control: EngineControl): void { this.control = control; }
+  /** Offre l'inspection des variables Python aux clients. */
+  bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
+
+  /** Lecture des variables : réponse au seul client qui la demande, jamais journalisée ni diffusée. */
+  private inspect(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "variables" | "variable" }>): void {
+    const { id } = command, pythons = this.pythons;
+    const refuse = (reason: string) => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: false, reason }); };
+    if (!pythons) { refuse("Inspection des variables indisponible sur ce moteur."); return; }
+    // Une inspection exécute une cellule : pendant un tour, elle se mettrait en travers des agents.
+    if (this.pending) { refuse("Inspection disponible au repos, après la réponse."); return; }
+    const signal = AbortSignal.any([AbortSignal.timeout(5000), ...(this.options.signal ? [this.options.signal] : [])]);
+    const mask = (text: string) => this.log.mask(text);
+    const work = command.type === "variables"
+      ? pythons.list(command.agentId, signal).then(snapshot => ({ type: "variables", request: id, agentId: command.agentId, snapshot }))
+      : pythons.detail(command.agentId, { name: command.name, path: command.path, offset: command.offset }, signal)
+        .then(value => ({ type: "variable", request: id, agentId: command.agentId, value }));
+    void work.then(frame => {
+      if (!this.peers.has(peer)) return;
+      this.send(peer, wireCopy(frame, mask) as EngineMessage);
+      this.send(peer, { type: "ack", id, ok: true });
+    }, error => refuse(error instanceof Error && error.message ? mask(error.message) : "Inspection échouée."));
+  }
 
   /** Publie l'état des réglages et aligne dessus le refus des envois quand le modèle n'a pas d'accès. */
   private async publishSettings(peer?: EnginePeer): Promise<void> {
@@ -76,6 +100,7 @@ export class EngineHub {
   }
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
+    if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
     const { id } = command, control = this.control;
     const refuse = (reason: string) => { this.send(peer, { type: "ack", id, ok: false, reason }); };
     const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };

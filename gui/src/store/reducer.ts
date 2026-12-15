@@ -331,6 +331,11 @@ function apply(state: AppState, frame: Frame): void {
       state.auth[provider] = { ...(running && previous.url ? { url: previous.url } : {}), ...(running && previous.code ? { code: previous.code } : {}), ...step };
       break;
     }
+    case "variables":
+      state.variables[frame.agentId] = frame.snapshot;
+      if (state.variable?.agentId === frame.agentId) state.variable = undefined;
+      break;
+    case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "ack": break;
   }
 }

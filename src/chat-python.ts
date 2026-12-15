@@ -9,14 +9,19 @@ export interface PythonValue extends PythonValueRequest {
   children: { index: number; label: string; type: string; preview: string; expandable: boolean }[];
 }
 
-export async function inspectPythonValue(session: Pick<AgentSession, "runtime" | "agent">, request: PythonValueRequest, signal: AbortSignal): Promise<PythonValue> {
+/** `internal` : la cellule d'inspection n'est ni numérotée, ni tracée, ni journalisée. Les interfaces détachées s'en servent. */
+export interface InspectOptions { internal?: boolean }
+const run = (session: Pick<AgentSession, "runtime">, code: string, signal: AbortSignal, options: InspectOptions) =>
+  session.runtime.execute(code, signal, options.internal ? { internal: true, numbered: false } : {});
+
+export async function inspectPythonValue(session: Pick<AgentSession, "runtime" | "agent">, request: PythonValueRequest, signal: AbortSignal, options: InspectOptions = {}): Promise<PythonValue> {
   if (!session.runtime.usable) throw new Error("Kernel fermé ; contenu de variable non récupérable.");
   if (session.runtime.activeCellId || session.agent.state.isStreaming) throw new Error("Python occupé ; réessayer après la réponse.");
   if (typeof request.name !== "string" || request.name.length > 1024 || request.name.startsWith("_") || !Array.isArray(request.path) || request.path.length > 8
     || !request.path.every(i => Number.isSafeInteger(i) && i >= 0 && i < 10000) || !Number.isSafeInteger(request.offset) || request.offset < 0 || request.offset > 10000) throw new Error("Demande d’inspection invalide.");
   const alias = `__harness_tui_${randomUUID().replaceAll("-", "")}`;
   const code = `# Inspection locale TUI /vars (détail, aucun appel modèle)\nimport harness_tui as ${alias}\ntry:\n    ${alias}.emit_detail(${JSON.stringify(request.name)}, ${JSON.stringify(JSON.stringify(request.path))}, ${request.offset})\nfinally:\n    del ${alias}`;
-  const cell = await session.runtime.execute(code, signal);
+  const cell = await run(session, code, signal, options);
   if (cell.status !== "ok" || cell.truncated) throw new Error("Inspection de variable échouée ; son contenu a pu changer.");
   let value: unknown;
   try { value = JSON.parse(cell.stdout); } catch { throw new Error("Inspection de variable : réponse non reconnue."); }
@@ -30,12 +35,12 @@ export async function inspectPythonValue(session: Pick<AgentSession, "runtime" |
 }
 
 /** One local inspection cell, at an idle boundary. Never used to read cell history. */
-export async function inspectPython(session: Pick<AgentSession, "runtime" | "agent">, signal: AbortSignal): Promise<PythonVariables> {
+export async function inspectPython(session: Pick<AgentSession, "runtime" | "agent">, signal: AbortSignal, options: InspectOptions = {}): Promise<PythonVariables> {
   if (!session.runtime.usable) throw new Error("Python indisponible ; variables non récupérables.");
   if (session.runtime.activeCellId || session.agent.state.isStreaming) throw new Error("Python occupé ; /vars est disponible après la réponse.");
   const alias = `__harness_tui_${randomUUID().replaceAll("-", "")}`;
   const code = `# Inspection locale TUI /vars (aucun appel modèle)\nimport harness_tui as ${alias}\ntry:\n    ${alias}.emit()\nfinally:\n    del ${alias}`;
-  const cell = await session.runtime.execute(code, signal);
+  const cell = await run(session, code, signal, options);
   if (cell.status !== "ok" || cell.truncated) throw new Error("Inspection Python échouée ou tronquée ; aucune liste fiable disponible.");
   let value: unknown;
   try { value = JSON.parse(cell.stdout); } catch { throw new Error("Inspection Python : réponse non reconnue."); }

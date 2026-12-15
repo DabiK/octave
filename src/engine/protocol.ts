@@ -4,6 +4,8 @@ import type { ChatAgentEvent } from "../chat-ui.ts";
 import type { ReplObserver } from "../repl-tool.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { AuthNotice, EngineSettings } from "./control.ts";
+import type { PythonValue, PythonValueRequest } from "../chat-python.ts";
+import type { VariablesSnapshot } from "./pythons.ts";
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
@@ -14,7 +16,9 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
-  | { type: "set_key"; id: string; provider: string; key: string };
+  | { type: "set_key"; id: string; provider: string; key: string }
+  | { type: "variables"; id: string; agentId: string }
+  | ({ type: "variable"; id: string; agentId: string } & PythonValueRequest);
 export type EngineResult =
   | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
   | { type: "result"; turnId: string; ok: false; reason: string };
@@ -33,6 +37,8 @@ export type EngineMessage =
   | { type: "error"; reason: string }
   | EngineLiveMessage
   | { type: "settings"; settings: EngineSettings }
+  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
+  | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
   | EngineResult
   | { type: "closing"; reason: string };
@@ -56,6 +62,11 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   const provider = field("provider");
   if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };
   if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
+  const agentId = field("agentId");
+  if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
+  const name = field("name"), path = fields.path, offset = fields.offset ?? 0;
+  if (value.type === "variable" && agentId && name && Array.isArray(path) && path.every(item => Number.isSafeInteger(item)) && Number.isSafeInteger(offset))
+    return { type: "variable", id, agentId, name, path: path as number[], offset: offset as number };
   if (value.type === "set_key" && provider && typeof fields.key === "string") return { type: "set_key", id, provider, key: fields.key };
   return { type: "ack", id, ok: false, reason: "Commande inconnue ou invalide." };
 }

@@ -67,6 +67,15 @@ Les trames `result`, avec leur éventuel champ `task`, restent en mémoire penda
 
 Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`kill` du `pid` d’`engine.json`). Le moteur termine le journal, ferme la session et supprime le fichier de connexion. Il quitte avec le code 130 ou 143 respectivement.
 
+### Variables Python (extension additive)
+
+Un moteur qui offre l’inspection accepte deux commandes de plus. Chacune exécute une cellule interne dans le Python de l’agent : elle n’est ni numérotée, ni tracée, ni inscrite au journal, et n’appelle pas le modèle. Pendant un tour, elles sont refusées (« Inspection disponible au repos, après la réponse. »).
+
+- `{ type: "variables", id, agentId }` répond `{ type: "variables", request, agentId, snapshot }` : `snapshot` porte `variables` (au plus 64 `{ name, type, preview }`, noms en `_` exclus, aperçus bornés sans exécuter de code utilisateur), `omitted`, `closed` et `at`. Un worker fermé garde l’instantané pris à sa fermeture, avec `closed: true`.
+- `{ type: "variable", id, agentId, name, path, offset }` répond `{ type: "variable", request, agentId, value }` : texte par tranches de 1 000 caractères, ou listes, tuples et dictionnaires par tranches de 25 éléments (`children`, `next`, `total`, `omitted`). `path` descend dans les éléments, huit niveaux au plus.
+
+La réponse ne part qu’au client qui a posé la question, suivie de son accusé. Elle passe par le masque du journal. Un moteur sans inspection refuse ces commandes par accusé.
+
 ## Exemple abrégé
 
 ```text
