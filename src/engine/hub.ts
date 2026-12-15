@@ -6,7 +6,7 @@ import type { AgentSession } from "../session.ts";
 import type { SessionEvent, SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
-import type { Coordination, EngineActivity, EngineMessage, EngineResult } from "./protocol.ts";
+import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
 import type { EnginePythons } from "./pythons.ts";
@@ -37,6 +37,7 @@ export class EngineHub {
   private control?: EngineControl;
   private pythons?: EnginePythons;
   private coordination?: () => Coordination;
+  private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
 
@@ -69,6 +70,31 @@ export class EngineHub {
   bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
   /** Offre la vue de coordination (espaces, lots, droits, messages, rappels) aux clients. */
   bindCoordination(read: () => Coordination): void { this.coordination = read; }
+  /** Offre aux clients le diff des branches isolées, et leur intégration ou abandon. */
+  bindBranches(branches: EngineBranches): void { this.branchSource = branches; }
+
+  private branchCommand(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "branches" | "branch_diff" | "branch_settle" }>): void {
+    const { id } = command, source = this.branchSource, mask = (text: string) => this.log.mask(text);
+    const refuse = (reason: string) => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: false, reason }); };
+    if (!source) { refuse("Branches indisponibles sur ce moteur."); return; }
+    const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(this.options.signal ? [this.options.signal] : [])]);
+    const reply = (frame?: object) => {
+      if (!this.peers.has(peer)) return;
+      if (frame && !this.send(peer, wireCopy(frame, mask) as EngineMessage)) return;
+      this.send(peer, { type: "ack", id, ok: true });
+    };
+    const failed = (error: unknown) => refuse(error instanceof AgentRunError ? mask(error.message) : "Opération sur la branche échouée.");
+    if (command.type === "branches") {
+      try { reply({ type: "branches", request: id, branches: source.branches() }); } catch (error) { failed(error); }
+      return;
+    }
+    if (command.type === "branch_diff") {
+      void source.branchDiff(command.agentId, signal).then(diff => reply({ type: "branch_diff", request: id, agentId: command.agentId, ...diff }), failed);
+      return;
+    }
+    // Les autres clients voient la branche disparaître à leur prochaine lecture.
+    void source.settleBranch(command.agentId, command.action, signal).then(() => reply(), failed);
+  }
 
   /** Lecture des variables : réponse au seul client qui la demande, jamais journalisée ni diffusée. */
   private inspect(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "variables" | "variable" }>): void {
@@ -104,6 +130,7 @@ export class EngineHub {
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
+    if (command.type === "branches" || command.type === "branch_diff" || command.type === "branch_settle") { this.branchCommand(peer, command); return; }
     if (command.type === "coordination") {
       // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
       if (!this.coordination) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Vue de coordination indisponible sur ce moteur." }); return; }

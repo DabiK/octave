@@ -88,6 +88,16 @@ La réponse ne part qu’au client qui a posé la question, suivie de son accus�
 
 Messages, progressions et rappels vivent le temps d’un tour.
 
+### Branches isolées (extension additive)
+
+Un worker lancé avec `workspace="isolated"` travaille dans une copie Git temporaire. Pendant le tour, trois commandes la rendent visible aux clients :
+
+- `{ type: "branches", id }` répond `{ type: "branches", request, branches }` : pour chaque branche encore ouverte, `id`, `name`, `running` et `status` (statut de la remise quand elle est faite).
+- `{ type: "branch_diff", id, agentId }` répond `{ type: "branch_diff", request, agentId, patch, truncated }` : le diff Git de la branche avec son point de départ, coupé à 1 Mio (`truncated`). Possible pendant que la branche travaille.
+- `{ type: "branch_settle", id, agentId, action }` intègre (`merge`) ou abandonne (`discard`) une branche terminée, comme `task.merge` et `task.discard`. Un conflit refuse l’intégration et garde la branche. L’agent qui demande ensuite la même opération apprend que la branche a été réglée depuis l’interface.
+
+Les réponses ne partent qu’au client demandeur, masquées. Le journal inscrit `branch_settled` (`action`, `source: "interface"`), jamais le diff. Les branches disparaissent à la fin du tour.
+
 ## Exemple abrégé
 
 ```text

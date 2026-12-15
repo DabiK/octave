@@ -58,6 +58,8 @@ export interface Coordination {
   progress: Record<string, string>;
   reminders: Record<string, Reminder[]>;
 }
+/** Branche isolée encore ouverte : copie Git d'un worker, ni intégrée ni abandonnée. */
+export interface Branch { id: string; name: string; running: boolean; status: string }
 export type AuthStep =
   | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info"; message: string }
   | { state: "prompt"; message: string; options?: { id: string; label: string }[] }
@@ -68,6 +70,8 @@ export type Frame =
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
+  | { type: "branches"; request: string; branches: Branch[] }
+  | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & AuthStep)
   | { type: "hello"; protocol: number; schemaVersion: number; sessionId: string; model: string; activity: Activity }
   | { type: "event"; event: JournalEvent }
@@ -95,7 +99,10 @@ export type ControlCommand =
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
-  | { type: "coordination"; id: string };
+  | { type: "coordination"; id: string }
+  | { type: "branches"; id: string }
+  | { type: "branch_diff"; id: string; agentId: string }
+  | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" };
 export type ControlRequest = ControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
 
 export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -235,6 +242,11 @@ export function parseFrame(raw: string): Frame | undefined {
       const parsed = snapshot(value.snapshot);
       return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed } : undefined;
     }
+    case "branches": return text(value.request) && Array.isArray(value.branches) ? { type: "branches", request: value.request,
+      branches: list(value.branches, branch => isFields(branch) && text(branch.id) && text(branch.name) && typeof branch.running === "boolean" && text(branch.status)
+        ? { id: branch.id, name: branch.name, running: branch.running, status: branch.status } : undefined) } : undefined;
+    case "branch_diff": return text(value.request) && text(value.agentId) && text(value.patch) && typeof value.truncated === "boolean"
+      ? { type: "branch_diff", request: value.request, agentId: value.agentId, patch: value.patch, truncated: value.truncated } : undefined;
     case "coordination": {
       const parsed = coordination(value.coordination);
       return parsed && text(value.request) ? { type: "coordination", request: value.request, coordination: parsed } : undefined;

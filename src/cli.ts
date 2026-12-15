@@ -232,6 +232,7 @@ async function main(): Promise<void> {
       const { createEngineControl } = await import("./engine/control.ts");
       const coordinated = session;
       hub!.bindCoordination(() => coordinated.coordination());
+      hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
         check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {

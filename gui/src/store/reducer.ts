@@ -294,7 +294,7 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; state.coordination = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; state.coordination = undefined; state.branches = undefined; state.diff = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -339,6 +339,12 @@ function apply(state: AppState, frame: Frame): void {
       break;
     case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "coordination": state.coordination = frame.coordination; break;
+    case "branches":
+      state.branches = frame.branches;
+      // Le diff d'une branche intégrée ou abandonnée ne décrit plus rien.
+      if (state.diff && !frame.branches.some(branch => branch.id === state.diff!.agentId)) state.diff = undefined;
+      break;
+    case "branch_diff": state.diff = { agentId: frame.agentId, patch: frame.patch, truncated: frame.truncated }; break;
     case "ack": break;
   }
 }

@@ -57,3 +57,24 @@ export function ago(at: string, now: number): string {
   return seconds < 60 ? "à l’instant" : seconds < 3600 ? `il y a ${Math.floor(seconds / 60)} min` : `il y a ${Math.floor(seconds / 3600)} h`;
 }
 
+
+export interface PatchLine { kind: "add" | "remove" | "context" | "hunk"; text: string }
+export interface PatchFile { path: string; added: number; removed: number; binary: boolean; lines: PatchLine[] }
+
+/** Découpe un diff Git unifié en fichiers, avec leurs lignes ajoutées et retirées. Rien n'est déduit au-delà du texte. */
+export function parsePatch(patch: string): PatchFile[] {
+  const files: PatchFile[] = [];
+  let file: PatchFile | undefined, inHunk = false;
+  for (const line of patch.split("\n")) {
+    const header = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
+    if (header) { file = { path: header[2]!, added: 0, removed: 0, binary: false, lines: [] }; files.push(file); inHunk = false; continue; }
+    if (!file) continue;
+    if (line.startsWith("@@")) { inHunk = true; file.lines.push({ kind: "hunk", text: line }); continue; }
+    if (!inHunk) { if (line.startsWith("GIT binary patch") || line.startsWith("Binary files")) file.binary = true; continue; }
+    if (line.startsWith("+")) { file.added++; file.lines.push({ kind: "add", text: line.slice(1) }); }
+    else if (line.startsWith("-")) { file.removed++; file.lines.push({ kind: "remove", text: line.slice(1) }); }
+    else if (line.startsWith(" ")) file.lines.push({ kind: "context", text: line.slice(1) });
+    else if (line.startsWith("GIT binary patch")) { file.binary = true; inHunk = false; }
+  }
+  return files;
+}
