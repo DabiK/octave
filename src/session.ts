@@ -117,6 +117,8 @@ interface Child {
   agent?: Agent;
   variablesObserved?: true;
   reminders?: Reminders;
+  /** Branche intégrée ou abandonnée depuis une interface : l'agent l'apprend à sa prochaine demande. */
+  settledBy?: "merge" | "discard";
   done: Promise<void>;
 }
 
@@ -599,6 +601,44 @@ export class AgentSession {
     return Array.from(this.children.values()).filter(child => child.parentId === parentId);
   }
 
+  /** Branches isolées encore ouvertes : workers dont la copie Git n'a été ni intégrée ni abandonnée. */
+  branches() {
+    return [...this.children.values()].filter(child => child.workspace).map(child => ({ id: child.id, name: child.name, running: child.status === "running",
+      status: child.status === "done" ? child.result?.status ?? "done" : child.status }));
+  }
+
+  /** Différences d'une branche isolée avec son point de départ, entières : l'interface les masque puis les coupe. */
+  async branchDiff(id: string, signal: AbortSignal): Promise<string> {
+    const child = this.children.get(id);
+    if (!child?.workspace) throw new AgentRunError("Branche isolée indisponible.");
+    return this.workspaceOperation(async () => {
+      if (!child.workspace) throw new AgentRunError("Branche isolée indisponible.");
+      return await child.workspace.changes(false, signal) as string;
+    });
+  }
+
+  /** Intègre ou abandonne une branche terminée, avec les mêmes contrôles que `task.merge` et `task.discard`. */
+  async settleBranch(id: string, action: "merge" | "discard", signal: AbortSignal): Promise<void> {
+    const child = this.children.get(id);
+    if (!child?.workspace) throw new AgentRunError("Branche isolée indisponible.");
+    const working = () => child.status === "running";
+    if (working()) throw new AgentRunError("La branche travaille encore : attendez sa remise.");
+    // Un worker gardé pour une relance ne se ferme pas : son agent règle lui-même la branche.
+    if (child.resume) throw new AgentRunError("Worker gardé pour une relance : son agent règle lui-même la branche.");
+    // Comme `task.merge` : la copie n'est touchée qu'après la fermeture du Python de la branche.
+    await child.done;
+    await this.workspaceOperation(async () => {
+      signal.throwIfAborted();
+      if (!child.workspace) throw new AgentRunError("Branche isolée indisponible.");
+      if (!this.acceptingChildren || this.stopped || working()) throw new AgentRunError("Tour arrêté ou branche relancée : branche non réglée.");
+      if (action === "merge") await child.workspace.changes(true, signal);
+      await child.workspace.dispose();
+      child.workspace = undefined;
+      child.settledBy = action;
+      this.options.onTrace?.({ type: "branch_settled", agentId: child.id, action, source: "interface" });
+    });
+  }
+
   /** Coordination de l'équipe, en lecture seule et sans Python : espaces et lots, droits, messages, progressions, rappels. */
   coordination() {
     const reminders: Record<string, ReturnType<Reminders["overview"]>> = {};
@@ -765,6 +805,8 @@ export class AgentSession {
         await child.done;
         return this.workspaceOperation(async () => {
           signal.throwIfAborted();
+          if (!child.workspace && child.settledBy) throw new AgentRunError(child.settledBy === "merge"
+            ? "Branche déjà intégrée au projet depuis l’interface." : "Branche déjà abandonnée depuis l’interface.");
           if (!this.acceptingChildren || !child.workspace) throw new AgentRunError("Branche isolée indisponible.");
           if (data.type === "task.diff") return child.workspace.changes(false, signal);
           if (data.type === "task.merge") await child.workspace.changes(true, signal);

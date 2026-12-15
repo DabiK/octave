@@ -8,6 +8,13 @@ import type { PythonValue, PythonValueRequest } from "../chat-python.ts";
 import type { VariablesSnapshot } from "./pythons.ts";
 import type { AgentSession } from "../session.ts";
 export type Coordination = ReturnType<AgentSession["coordination"]>;
+export type Branch = ReturnType<AgentSession["branches"]>[number];
+/** Ce que le moteur offre des branches isolées de la session. */
+export interface EngineBranches {
+  branches(): Branch[];
+  branchDiff(id: string, signal: AbortSignal): Promise<string>;
+  settleBranch(id: string, action: "merge" | "discard", signal: AbortSignal): Promise<void>;
+}
 
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
@@ -21,6 +28,9 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
   | { type: "coordination"; id: string }
+  | { type: "branches"; id: string }
+  | { type: "branch_diff"; id: string; agentId: string }
+  | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" }
   | ({ type: "variable"; id: string; agentId: string } & PythonValueRequest);
 export type EngineResult =
   | { type: "result"; turnId: string; ok: true; text: string; task?: TaskResult }
@@ -43,6 +53,8 @@ export type EngineMessage =
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
+  | { type: "branches"; request: string; branches: Branch[] }
+  | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
   | EngineResult
   | { type: "closing"; reason: string };
@@ -69,6 +81,9 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   const agentId = field("agentId");
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
   if (value.type === "coordination") return { type: "coordination", id };
+  if (value.type === "branches") return { type: "branches", id };
+  if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };
+  if (value.type === "branch_settle" && agentId && (fields.action === "merge" || fields.action === "discard")) return { type: "branch_settle", id, agentId, action: fields.action };
   const name = field("name"), path = fields.path, offset = fields.offset ?? 0;
   if (value.type === "variable" && agentId && name && Array.isArray(path) && path.every(item => Number.isSafeInteger(item)) && Number.isSafeInteger(offset))
     return { type: "variable", id, agentId, name, path: path as number[], offset: offset as number };

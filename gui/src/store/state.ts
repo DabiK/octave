@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Activity, AuthStep, Coordination, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { Activity, AuthStep, Branch, Coordination, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -94,6 +94,9 @@ export interface AppState {
   variable: { agentId: string; value: PythonValue } | undefined;
   /** Dernière vue de coordination lue dans le moteur. */
   coordination: Coordination | undefined;
+  /** Branches isolées ouvertes, et le dernier diff lu. */
+  branches: Branch[] | undefined;
+  diff: { agentId: string; patch: string; truncated: boolean } | undefined;
   nextKey: number;
 }
 
@@ -102,5 +105,5 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, nextKey: 0 };
 }

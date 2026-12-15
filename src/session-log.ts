@@ -378,6 +378,8 @@ export class SessionLog {
           this.record("turn_settled", { durationMs: event.durationMs, resultStatus: event.resultStatus, reusable: event.reusable }, agentId);
           this.pulse(); break;
         case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
+        case "branch_settled": if (event.action === "merge" || event.action === "discard")
+          this.record("branch_settled", { action: event.action, source: "interface" }, agentId); break;
         case "shared_commit": this.record("shared_commit", { transaction: event.transaction, sequence: event.sequence, spaces: names(event.spaces),
           ...(typeof event.cellId === "string" ? { cellId: event.cellId } : {}),
           versions: spaceMap(event.versions, Number.isSafeInteger, this.clean), bytes: spaceMap(event.bytes, Number.isSafeInteger, this.clean) }, agentId); break;

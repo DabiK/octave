@@ -13,8 +13,9 @@ import { Sidebar } from "./views/Sidebar.tsx";
 import { Thread } from "./views/Thread.tsx";
 import { Variables } from "./views/Variables.tsx";
 import { Lots } from "./views/Lots.tsx";
+import { Branches } from "./views/Branches.tsx";
 
-type View = "thread" | "cells" | "variables" | "lots";
+type View = "thread" | "cells" | "variables" | "lots" | "branches";
 type Page = "session" | "settings" | "onboarding";
 
 export function App({ store, client }: { store: Store; client: EngineClient }) {
@@ -76,6 +77,7 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             {tab("cells", `Cellules · ${state.cellCount}`)}
             {tab("variables", "Variables")}
             {tab("lots", "Lots")}
+            {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
           </nav>
         </header>
         <Boundary name="Connexion">
@@ -95,6 +97,13 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             <Composer state={state} connection={connection} client={client} />
           </Boundary>
         </div>
+        {view === "branches" && (
+          <div class="view">
+            <Boundary name="Branches">
+              <Branches state={state} client={client} live={live} />
+            </Boundary>
+          </div>
+        )}
         {view === "lots" && (
           <div class="view">
             <Boundary name="Lots">
