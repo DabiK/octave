@@ -51,7 +51,8 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
   return content === undefined ? "" : contentText(role === "user" ? withoutResumeNotice(content) : content, "");
 }
 
-export const LIMITS = { children: 8, concurrent: 4, collectMs: 30_000, checkpoints: 8 } as const;
+/** waitMs : plus grand délai d’une minuterie Node, pas une politique. Sans délai, une attente dure jusqu’à la remise. */
+export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8 } as const;
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
 export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. La délégation y est indisponible.";
@@ -767,8 +768,8 @@ export class AgentSession {
         if (!Array.isArray(data.targets)) throw new AgentRunError("task.wait/collect : targets liste requise.");
         const timeout = data.type === "task.collect" ? 0 : data.timeout_ms;
         if ((timeout !== undefined || data.type === "rlm.collect") &&
-            (!Number.isInteger(timeout) || Number(timeout) < 0 || Number(timeout) > LIMITS.collectMs)) {
-          throw new AgentRunError(`timeout_ms entre 0 et ${LIMITS.collectMs} requis.`);
+            (!Number.isInteger(timeout) || Number(timeout) < 0 || Number(timeout) > LIMITS.waitMs)) {
+          throw new AgentRunError(`timeout_ms entre 0 et ${LIMITS.waitMs} requis.`);
         }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
         if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
@@ -1034,7 +1035,8 @@ export class AgentSession {
         }
       }
       child.duration = Date.now() - child.started;
-      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null });
+      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
+        ...(child.error ? { error: child.error } : {}) });
     }
   }
 }

@@ -340,7 +340,7 @@ export class SessionLog {
           this.flushPythonActivity(agentId, cellId);
           this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
         case "runtime_event": {
-          const runtime = event.event as { event?: string; text?: string; data?: { type?: string } } | undefined;
+          const runtime = event.event as { event?: string; text?: string; ename?: unknown; data?: { type?: string } } | undefined;
           // Le principal n'exécute qu'un outil à la fois. Les requêtes hôte n'ont pas d'identifiant de cellule fiable.
           if (agentId === "main" && runtime?.event === "host_request" && runtime.data?.type === "compaction.compact") this.deferredCellCode.clear();
           if ((runtime?.event === "stdout" || runtime?.event === "stderr" || runtime?.event === "result") && typeof runtime.text === "string") {
@@ -349,7 +349,9 @@ export class SessionLog {
             this.collectPythonActivity(agentId, cellId, runtime.event, links, cellId === null ? null : origin, runtime.text.length);
           } else if (runtime?.event === "error") {
             this.flushPythonActivity(agentId, cellId);
-            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis)." }, agentId, cellId === null ? null : origin);
+            // Le type d'exception est un nom : masqué puis borné. Le texte et la trace restent omis.
+            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis).",
+              ...(typeof runtime.ename === "string" && runtime.ename ? { errorType: this.clean(runtime.ename).slice(0, 120) } : {}) }, agentId, cellId === null ? null : origin);
           }
           break;
         }
@@ -365,7 +367,8 @@ export class SessionLog {
         }
         case "agent_settled":
           this.flushPythonActivity(agentId);
-          this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus }, agentId);
+          this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus,
+            ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}) }, agentId);
           this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
           break;
