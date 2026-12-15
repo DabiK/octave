@@ -17,7 +17,7 @@ export function Past({ journal, launcher, agentId, onClose }: { journal: Journal
   return (
     <>
       <header class="topbar">
-        <h1 class="title ellipsis">{journal.session.title ?? state.title ?? "Session sans message"}</h1>
+        <h1 class="title ellipsis">{journal.session.title ?? (state.title || "Session sans message")}</h1>
         <div class="grow" />
         <span class="sub">{folderName(journal.session.folder)}</span>
       </header>

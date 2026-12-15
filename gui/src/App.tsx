@@ -114,7 +114,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
         <main class="main">
           <Boundary name="Session passée">
             {past.journal ? <Past journal={past.journal} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
-              : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div></div>}
+              : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div>
+                {past.error && <button class="btn" onClick={() => setPage("session")}>Fermer</button>}</div>}
           </Boundary>
         </main>
       )}

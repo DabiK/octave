@@ -8,3 +8,9 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
     Quand la page demande son journal au lanceur avec son secret
     Alors elle reçoit les événements de cette session et en refait le fil, fermé
     Et un identifiant inconnu, mal formé ou une page sans secret est refusé
+
+  Scénario: une session arrêtée en plein travail se relit sans cellule ni worker en cours
+    Étant donné le journal d'une session dont le moteur s'est arrêté pendant une cellule et un worker
+    Quand la page relit ce journal
+    Alors la cellule est marquée interrompue et le worker annulé
+    Et aucun chronomètre ne tourne

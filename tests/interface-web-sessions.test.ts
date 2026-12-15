@@ -67,3 +67,16 @@ test("la page relit une session passée depuis son journal sans lancer de moteur
   assert.ok(!reply.body.includes("a".repeat(64)), "aucun jeton dans le journal servi");
   assert.deepEqual(asked, ["../x", id]);
 });
+
+test("une session arrêtée en plein travail se relit sans cellule ni worker en cours", () => {
+  const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
+  const state = replayJournal(id, "openai/gpt-essai", [
+    event("turn_started", {}, "main"),
+    event("tool_started", { toolName: "python_repl", toolCallId: "c1", code: "x = 1" }, "main"),
+    event("worker_created", { name: "testeur", parentAgentId: "main", kind: "spawn", depth: 1 }, "child:1"),
+  ]);
+  assert.deepEqual(Object.values(state.cells).map(cell => cell.status), ["interrupted"]);
+  assert.equal(state.agents["child:1"]?.status, "cancelled");
+});
