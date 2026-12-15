@@ -12,6 +12,9 @@ from harness_record import Record, record
 from harness_wait import wait_request
 
 
+# Plus grand délai d'une minuterie Node (environ 24 jours), en secondes entières. Au-delà, attendre sans timeout.
+_MAX_WAIT_SECONDS = 2_147_483
+
 _NAME_STOP_WORDS = set('a au aux avec ce ces d dans de des du en et la le les l ou pour sur un une the and of to in for objectif'.split())
 
 
@@ -34,13 +37,26 @@ def _selector(target):
     return selector
 
 
+def _short(value, limit=160):
+    text = reprlib.repr(value)
+    return text if len(text) <= limit else text[:limit - 3] + '...'
+
+
+def _excerpt(text, limit, field):
+    """Texte entier s'il est court, sinon son début, sa longueur et le champ à lire en entier."""
+    if len(text) <= limit:
+        return repr(text)
+    return f'{text[:limit]!r}… [{len(text)} caractères : r.{field}]'
+
+
 class Remise(Record):
     """Remise d'un enfant. Champs transmissibles : status, artifact, checks, remaining.
 
     r.name, r.error, r.answer_text et r.duration_ms décrivent l'enfant et restent hors de la remise :
-    await task.finish(r) ne transmet que les quatre champs.
+    await task.finish(r) ne transmet que les quatre champs. Ils se lisent aussi par r['error'] ou r.get('error').
     status vaut done, partial ou blocked (déclaré par l'enfant), running, error, cancelled, ou unstructured
     pour une réponse libre lisible dans r.answer_text.
+    print(r) montre aussi r.error quand il existe, et le début de r.answer_text pour une réponse libre.
     """
     _extra_fields = ('name', 'error', 'answer_text', 'duration_ms')
     # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
@@ -59,26 +75,63 @@ class Remise(Record):
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
             setattr(self, name, row[key])
 
+    def __missing__(self, key):
+        # r['error'] et r.get('error') lisent la métadonnée sans l'ajouter aux champs transmis.
+        if key in self._extra_fields and key in vars(self):
+            return vars(self)[key]
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        """Lire un champ ou une métadonnée (name, error, answer_text, duration_ms), sinon default."""
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
     def __repr__(self):
-        artifact = reprlib.repr(self.artifact)
-        if len(artifact) > 160:
-            artifact = artifact[:157] + '...'
-        return (f'Remise(status={self.status!r}, artifact={artifact}, '
-                f'checks={reprlib.repr(self.checks)}, remaining={reprlib.repr(self.remaining)})')
+        extra = ''
+        if self.error:
+            extra += f', error={_excerpt(self.error, 400, "error")}'
+        if self.status == 'unstructured' and self.answer_text:
+            extra += f', answer_text={_excerpt(self.answer_text, 200, "answer_text")}'
+        return (f'Remise(status={self.status!r}, artifact={_short(self.artifact)}, '
+                f'checks={reprlib.repr(self.checks)}, remaining={reprlib.repr(self.remaining)}{extra})')
+
+
+class Soumission(Record):
+    """Retour de await task.finish(…) : la remise soumise (status, artifact, checks, remaining) et pending.
+
+    pending=True : remise acceptée. Elle part à la fin du lot de cellules si toutes réussissent ;
+    sinon elle est annulée et le parent reçoit status='error' avec la raison dans r.error.
+    pending=False : remise différée (boîte d'équipe ou rappel de fin) : lire message, puis rappeler task.finish.
+    """
+    __slots__ = ()
+
+    def __repr__(self):
+        fields = [f'pending={self.pending!r}', f'status={self.status!r}', f'artifact={_short(self.artifact)}',
+                  f'checks={reprlib.repr(self.checks)}', f'remaining={reprlib.repr(self.remaining)}']
+        fields += [f'{key}={value!r}' for key, value in self.items() if key not in
+                   ('pending', 'status', 'artifact', 'checks', 'remaining')]
+        return f'Soumission({", ".join(fields)})'
 
 
 class TaskLifecycle:
     """Demande et remise de cet agent : await task.request(), await task.finish(dict(status=…, artifact=…, checks=[…], remaining=[…]))."""
 
     def __repr__(self):
-        return "task : await task.request() relit la demande, await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) remet le travail. Détail : help(task)."
+        return ("task : await task.request() relit la demande, await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) "
+                "remet le travail en fin de cellule et rend la Soumission (r.pending). Détail : help(task.finish).")
 
     async def finish(self, result):
         """Remettre un objet JSON avec status (done, partial ou blocked), artifact, checks et remaining.
-        La copie est immédiate. La remise attend la réussite de tout le lot de cellules.
+        La copie est immédiate. Rend une Soumission : r.status, r.artifact… et r.pending.
+        La remise part si tout le lot de cellules réussit : termine la cellule par cet appel.
         """
         copied = json.loads(json.dumps(result, allow_nan=False))
-        return await host_request('task.finish', {'cell': current_cell_id(), 'result': copied})
+        reply = await host_request('task.finish', {'cell': current_cell_id(), 'result': copied})
+        fields = {'pending': reply['pending'], **{key: copied[key] for key in ('status', 'artifact', 'checks', 'remaining')}}
+        fields.update((key, value) for key, value in reply.items() if key != 'pending')
+        return Soumission(fields)
 
     async def request(self):
         """Relire la demande exacte du tour ou la mission de cet agent."""
@@ -103,7 +156,8 @@ class Task(TaskLifecycle):
   await task.list()                              enfants directs et statuts ; task.collect(h) lit sans attendre
   task.steer(h, '…'), task.follow_up(h, '…') avec keep=True, task.cancel(h), task.delete(h)
 Remise : r.status, r.artifact, r.checks, r.remaining ; r.error en cas d'échec, r.answer_text pour une réponse libre.
-Remettre ton propre travail : await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])).
+Remettre ton propre travail : await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) en fin de cellule ;
+il rend la Soumission (r.pending) ; une erreur dans le lot annule la remise.
 Détail d'une méthode : help(task.spawn)."""
 
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
@@ -226,15 +280,17 @@ Détail d'une méthode : help(task.spawn)."""
         return await self._remises('task.collect', targets)
 
     async def wait(self, targets=None, *, timeout=None):
-        """Attendre la remise. timeout (0 à 30 secondes) rend l’état courant sans arrêter les enfants.
+        """Attendre la remise. Sans timeout, task.wait attend la remise sans limite, même pour un worker long.
+        timeout en secondes rend l’état courant à expiration (running si l’enfant travaille encore), sans l’arrêter.
         Une cible donne une Remise, plusieurs ou aucune donnent une liste.
         Lire r.status et r.artifact. Pour une réponse libre (unstructured), lire r.answer_text.
         En cas d’échec, lire r.error.
         """
         if timeout is None:
             return await self._remises('task.wait', targets)
-        if type(timeout) not in (int, float) or not 0 <= timeout <= 30:
-            raise ValueError('timeout : 0 à 30 secondes requis. Sans timeout, task.wait attend la remise.')
+        if type(timeout) not in (int, float) or not 0 <= timeout <= _MAX_WAIT_SECONDS:
+            raise ValueError(f'timeout : durée en secondes de 0 à {_MAX_WAIT_SECONDS} (24 jours) requise. '
+                             'Sans timeout, task.wait attend la remise, même longue.')
         return await self._remises('task.wait', targets, timeout_ms=math.ceil(timeout * 1000))
 
     async def _remises(self, operation, targets, **options):
