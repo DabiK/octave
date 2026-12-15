@@ -228,6 +228,8 @@ Le principal comprend la demande, réalise le travail ou délègue selon le beso
 
 Les primitives suivantes sont préchargées dans `python_repl`. Ce sont des cellules exécutées par l'agent, pas des commandes à saisir dans le chat :
 
+Chaque façade se présente : `print(task)`, `print(repl)` ou `print(process)` affichent une courte fiche d’usage, et `help(task.spawn)` détaille une méthode. Les retours des façades ont une forme commune : `r.champ` et `r['champ']` lisent la même valeur, `print(r)` montre les champs et `r.to_dict()` rend un dictionnaire ordinaire. Le dossier de lancement est ajouté en fin de `sys.path` : les paquets du projet s’importent directement, sans masquer la bibliothèque standard.
+
 ```python
 # Lire et filtrer localement, en conservant les données complètes.
 from pathlib import Path

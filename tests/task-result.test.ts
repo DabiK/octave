@@ -76,6 +76,7 @@ test('contrat naturel au spawn, collecte structurée et attente sans tour modèl
     assert.match(instructions, /Un résultat de test concerne la version du code/);
     if (parent) {
       assert.match(instructions, /réalise toi-même une tâche cohérente quand déléguer n'apporte pas de bénéfice concret/);
+      assert.match(instructions, /Avant de déléguer, lis ce que la tâche touche : si l'enfant a besoin de ce que tu viens d'établir, ouvre une branche ; s'il doit repartir d'un regard neuf, lance un worker vierge\./);
       assert.match(instructions, /Délègue pour un travail indépendant, une compétence distincte ou une isolation utile du contexte/);
       assert.doesNotMatch(instructions, /délègue dès le départ/);
       assert.match(instructions, /protocole de délégation explicitement demandé prime sur les recommandations génériques task.run\/spawn/);
@@ -212,7 +213,7 @@ for objective, status in [('classical', 'unstructured'), ('technical', 'error')]
 try:
     await task.wait(object())
 except TypeError as e:
-    assert 'rlm_child_id' in str(e), e
+    assert 'task.spawn' in str(e), e
 else:
     raise AssertionError('invalid selector accepted')
 try:

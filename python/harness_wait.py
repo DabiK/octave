@@ -34,9 +34,9 @@ async def wait_any(*sources, timeout=None):
     Les autres opérations restent actives. À égalité, priorité à l'ordre des arguments.
     """
     if not sources:
-        raise ValueError("Au moins une source est requise")
+        raise ValueError("sources : au moins une poignée de worker, de processus, de question ou une Future requise.")
     if timeout is not None and (type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout < 0):
-        raise ValueError("Délai positif ou nul en secondes requis")
+        raise ValueError("timeout : durée positive ou nulle en secondes, ou None, requis.")
     waits = [asyncio.create_task(_wait(source)) for source in sources]
     try:
         done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)

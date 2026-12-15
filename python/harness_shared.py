@@ -4,6 +4,7 @@ import math
 import reprlib
 from rlm import host_request
 from rlm.repl import current_cell_id
+from harness_record import Record, record
 
 _identity = 'main'
 _permissions = {'*': 'write'}
@@ -51,7 +52,7 @@ def _copy(value, depth=0):
         return value
     if kind is list:
         return [_copy(item, depth + 1) for item in value]
-    if kind is dict and all(type(key) is str for key in value):
+    if kind in (dict, Record) and all(type(key) is str for key in value):
         return {key: _copy(item, depth + 1) for key, item in value.items()}
     raise SharedValueError('shared : listes, dictionnaires à clés texte et scalaires JSON finis requis (entiers exacts sur 53 bits).')
 
@@ -147,6 +148,7 @@ class _LotView:
         return self._data[lot_id]
 
     def metadata(self, lot_id):
+        """État du lot sélectionné (state, owner, version…), sans ses données."""
         return dict(self._metadata[lot_id])
 
     def _act(self, lot_id, action):
@@ -157,9 +159,11 @@ class _LotView:
         self._actions[lot_id] = action
 
     def reserve(self, lot_id):
+        """Réserver ce lot à la sortie du bloc. SharedConflict si son état a changé."""
         self._act(lot_id, 'reserve')
 
     def release(self, lot_id):
+        """Libérer ce lot à la sortie du bloc."""
         self._act(lot_id, 'release')
 
 
@@ -201,33 +205,46 @@ class _LotTransaction:
 
 
 class _Lots:
+    """Lots versionnés un par un : await shared.lots.create(espace, {id: données}), await shared.lots.list(espace),
+    puis async with shared.lots(espace, id) as lots: lots.reserve(id) ou lots.release(id).
+    """
+
+    def __repr__(self):
+        return ("shared.lots : await shared.lots.create('espace', {'T1': {…}}) ; await shared.lots.list('espace') ; "
+                "async with shared.lots('espace', 'T1') as lots: lots.reserve('T1') ou lots.release('T1') ; lots['T1'] lit ses données.")
+
     def __call__(self, space, *ids):
         return _LotTransaction(space, ids)
 
     async def create(self, space, values):
-        return (await _request('lots.create', space=space, values=_copy(values)))['lots']
+        """Créer un tableau de lots, ou y ajouter des lots : {'T1': {…}, 'T2': {…}} avec un identifiant stable par lot."""
+        return record((await _request('lots.create', space=space, values=_copy(values)))['lots'])
 
     async def list(self, space):
-        return (await _request('lots.list', space=space))['lots']
+        """Lister les lots et leur état (id, state, version…) sans les réserver."""
+        return record((await _request('lots.list', space=space))['lots'])
 
 
 class Shared:
+    """Données communes de la session, selon les droits accordés par access=. print(shared) donne l'aide-mémoire."""
     __slots__ = ()
     lots = _Lots()
 
     @property
     def me(self):
+        """Ton identité dans les espaces partagés."""
         return _identity
 
     @property
     def permissions(self):
+        """Tes droits par espace : read, append ou write."""
         return dict(_permissions)
 
     def __call__(self, *spaces):
-        """async with shared('tasks', 'infos') as env: ...; commit on successful exit.
+        """async with shared('tasks', 'infos') as env: … publie les changements à la sortie réussie du bloc.
 
-        Use ordinary lists/dicts. Keep the block short. A concurrent change raises
-        SharedConflict; read again and reconsider. No body or external effect is replayed.
+        Listes et dictionnaires ordinaires. Garde le bloc court. Un changement concurrent lève
+        SharedConflict : relis puis décide à nouveau. Ni le bloc ni ses effets extérieurs ne sont rejoués.
         """
         if not spaces or any(type(name) is not str for name in spaces):
             raise SharedValueError('Sélectionner les noms des espaces shared.')
@@ -237,14 +254,15 @@ class Shared:
         return (_shared_handle, ())
 
     def __repr__(self):
-        return f'shared(me={_identity!r}, access={_permissions!r}); async with shared("espace") as env: ...'
+        return (f"shared(me={_identity!r}, access={_permissions!r}) : async with shared('espace') as env: … publie listes et "
+                "dictionnaires à la sortie du bloc ; SharedConflict demande de relire. Lots versionnés : print(shared.lots).")
 
 
 shared = Shared()
 
 
 def bind_shared(identity='main', permissions=None):
-    """Bootstrap display metadata only; authorization always comes from the host caller."""
+    """Métadonnées d'affichage posées au démarrage ; l'autorisation vient toujours de l'hôte."""
     global _identity, _permissions
     _identity = identity
     _permissions = dict(permissions if permissions is not None else {'*': 'write'})

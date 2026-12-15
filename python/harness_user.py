@@ -10,6 +10,9 @@ class Question:
     def __reduce__(self):
         raise TypeError("Question locale au tour, non transférable")
 
+    def __repr__(self):
+        return f"Question(id={self.id!r}) : q.answered, q.answer, await q.wait()"
+
     @property
     def answer(self):
         """Réponse reçue ou None, sans attendre une intervention humaine."""
@@ -17,6 +20,7 @@ class Question:
 
     @property
     def answered(self):
+        """Vrai dès qu'une réponse est arrivée."""
         return self.answer is not None
 
     async def wait(self):
@@ -25,6 +29,12 @@ class Question:
 
 
 class User:
+    """Dialogue avec la personne qui suit le tour. print(user) donne l'aide-mémoire."""
+
+    def __repr__(self):
+        return ("user : await user.notify('message') informe sans interrompre ; q = await user.ask('question', options=['A', 'B']) "
+                "rend la main tout de suite, puis q.answered, q.answer ou await q.wait().")
+
     async def ask(self, text, options=None):
         """Afficher une question et rendre immédiatement sa poignée. Les choix sont facultatifs."""
         return Question(await host_request("user.ask", {"text": text, "options": [] if options is None else options}))

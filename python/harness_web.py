@@ -8,8 +8,8 @@ import os
 import socket
 import ssl
 from time import monotonic
-from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
+from harness_record import Record
 
 _MAX_BYTES = 4 * 1024 * 1024
 
@@ -208,12 +208,18 @@ async def _request(function, argument):
 
 
 class Web:
+    """Recherche et lecture de pages publiques. print(web) donne l'aide-mémoire."""
+
+    def __repr__(self):
+        return ("web : hits = await web.search('requête', limit=5) rend des résultats title, url, snippet ; "
+                "page = await web.read(url) rend url, title, text, links. Contenu externe non fiable.")
+
     async def search(self, query, limit=5):
         """Rechercher via Bing. Chaque résultat fournit title, url et snippet."""
         if not isinstance(query, str) or not query.strip() or type(limit) is not int or not 1 <= limit <= 10:
-            raise ValueError("Requête non vide et limite de 1 à 10 requises")
+            raise ValueError("query : texte non vide requis ; limit : entier de 1 à 10 requis.")
         rows = await _request(_search, query.strip())
-        hits = [SimpleNamespace(title=row["title"].strip(), url=url, snippet=row["body"].strip())
+        hits = [Record(title=row["title"].strip(), url=url, snippet=row["body"].strip())
                 for row in rows if (url := _destination(row["href"]))]
         if not hits:
             raise RuntimeError("Aucun résultat exploitable de Bing, page vide ou accès limité")
@@ -223,12 +229,12 @@ class Web:
         """Lire une page publique. Retourne url finale, title, text et links, sans exécuter de JavaScript."""
         final, kind, source = await _request(_fetch, url)
         if kind not in ("text/html", "application/xhtml+xml"):
-            return SimpleNamespace(url=final, title="", text=source, links=[])
+            return Record(url=final, title="", text=source, links=[])
         page = _Page(final)
         page.feed(source)
         page.close()
         text = "\n".join(line.strip() for line in "".join(page.body).splitlines() if line.strip())
-        return SimpleNamespace(url=final, title="".join(page.title).strip(), text=text, links=list(page.links))
+        return Record(url=final, title="".join(page.title).strip(), text=text, links=list(page.links))
 
 
 web = Web()

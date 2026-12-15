@@ -4,11 +4,11 @@ import math
 import re
 import reprlib
 import unicodedata
-from types import SimpleNamespace
 from pathlib import Path
 from rlm import host_request, RLMSpawnHandle
 from rlm.repl import current_cell_id
 import harness_fork
+from harness_record import Record, record
 from harness_wait import wait_request
 
 
@@ -30,12 +30,22 @@ def _worker_name(objective):
 def _selector(target):
     selector = target if isinstance(target, str) else getattr(target, 'rlm_child_id', None)
     if not isinstance(selector, str):
-        raise TypeError('Expected a child name/id or a handle with a string rlm_child_id')
+        raise TypeError("Cible attendue : la poignée rendue par task.spawn ou task.fork, ou le nom d'un enfant listé par task.list().")
     return selector
 
 
-class Remise(dict):
-    """The four transferable fields, with child metadata kept as attributes."""
+class Remise(Record):
+    """Remise d'un enfant. Champs transmissibles : status, artifact, checks, remaining.
+
+    r.name, r.error, r.answer_text et r.duration_ms décrivent l'enfant et restent hors de la remise :
+    await task.finish(r) ne transmet que les quatre champs.
+    status vaut done, partial ou blocked (déclaré par l'enfant), running, error, cancelled, ou unstructured
+    pour une réponse libre lisible dans r.answer_text.
+    """
+    _extra_fields = ('name', 'error', 'answer_text', 'duration_ms')
+    # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
+    __setattr__ = object.__setattr__
+    __delattr__ = object.__delattr__
 
     def __init__(self, row):
         status = row['status']
@@ -45,16 +55,9 @@ class Remise(dict):
                              artifact=None, checks=[], remaining=[])
         else:
             super().__init__((field, result[field]) for field in ('status', 'artifact', 'checks', 'remaining'))
-        self.name = row['session_name']
-        self.error = row['error']
-        self.answer_text = row['answer_text']
-        self.duration_ms = row['duration_ms']
-
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(name) from None
+        # Métadonnées en attributs réels : elles ne voyagent pas avec task.finish(r).
+        for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
+            setattr(self, name, row[key])
 
     def __repr__(self):
         artifact = reprlib.repr(self.artifact)
@@ -65,6 +68,11 @@ class Remise(dict):
 
 
 class TaskLifecycle:
+    """Demande et remise de cet agent : await task.request(), await task.finish(dict(status=…, artifact=…, checks=[…], remaining=[…]))."""
+
+    def __repr__(self):
+        return "task : await task.request() relit la demande, await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) remet le travail. Détail : help(task)."
+
     async def finish(self, result):
         """Remettre un objet JSON avec status (done, partial ou blocked), artifact, checks et remaining.
         La copie est immédiate. La remise attend la réussite de tout le lot de cellules.
@@ -78,6 +86,26 @@ class TaskLifecycle:
 
 
 class Task(TaskLifecycle):
+    """Déléguer depuis Python. print(task) donne l'aide-mémoire, help(task.spawn) le détail d'une méthode.
+
+    Worker vierge (regard neuf, tâche indépendante) : task.run attend, task.spawn rend une poignée.
+    Branche (l'enfant a besoin de ce que tu as déjà établi) : task.fork, réservé au principal.
+    Toute poignée ou tout nom d'enfant sert de cible à wait, collect, steer, follow_up, cancel et delete.
+    Les retours se lisent par r.champ ou r['champ'] ; print(r) montre leurs champs.
+    """
+
+    def __repr__(self):
+        return """task — déléguer :
+  r = await task.run('mission')                  worker vierge, attend sa Remise
+  h = await task.spawn('mission')                worker vierge en parallèle, puis r = await task.wait(h)
+  h = await task.fork('mission')                 branche avec cette conversation et tes variables (principal seul)
+  h = await task.fork('mission', workspace='isolated')   puis task.diff(h), task.merge(h) ou task.discard(h)
+  await task.list()                              enfants directs et statuts ; task.collect(h) lit sans attendre
+  task.steer(h, '…'), task.follow_up(h, '…') avec keep=True, task.cancel(h), task.delete(h)
+Remise : r.status, r.artifact, r.checks, r.remaining ; r.error en cas d'échec, r.answer_text pour une réponse libre.
+Remettre ton propre travail : await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])).
+Détail d'une méthode : help(task.spawn)."""
+
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
                     constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False):
         """Démarrer un agent avec un Python neuf et rendre sa poignée sans attendre.
@@ -91,13 +119,13 @@ class Task(TaskLifecycle):
         if objective is None:
             objective = await self.request()
         if not isinstance(objective, str) or not objective.strip():
-            raise ValueError('objective: non-empty text required')
+            raise ValueError('objective : texte non vide requis.')
         if model is not None and (not isinstance(model, str) or not model.strip()):
-            raise ValueError('model: omit to inherit, or supply a non-empty selector')
+            raise ValueError('model : omettre pour hériter, ou donner un sélecteur listé par task.models().')
         fields = [('Périmètre', scope), ('Livrable / format', deliverable), ('Critères de réussite', success),
                   ('Retour partiel ou bloqué légitime', partial), ('Contraintes', constraints)]
         if any(v is not None and (not isinstance(v, str) or not v.strip()) for _, v in fields):
-            raise ValueError('optional contract fields: omit or supply non-empty text')
+            raise ValueError('scope, deliverable, success, partial, constraints : omettre ou donner un texte non vide.')
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
@@ -113,12 +141,12 @@ class Task(TaskLifecycle):
     async def models(self, query='', limit=8):
         """Chercher les modèles configurés. Utiliser model=m.selector au lancement."""
         payload = await host_request('task.models', {'query': query, 'limit': limit})
-        return [SimpleNamespace(**model) for model in payload['models']]
+        return record(payload['models'])
 
     async def list(self):
         """Lister les enfants directs avec leur nom, modèle et statut de mission, sans leurs livrables."""
         payload = await host_request('task.list')
-        return [SimpleNamespace(**child) for child in payload['children']]
+        return record(payload['children'])
 
     async def run(self, objective=None, **options):
         """Lancer puis attendre un agent. Même signature que spawn, même remise que wait."""
@@ -127,14 +155,14 @@ class Task(TaskLifecycle):
     async def checkpoint(self, name):
         """Figer la conversation et les variables sous un nom pour un prochain fork."""
         if not isinstance(name, str) or not name.strip():
-            raise ValueError('name: non-empty text required')
+            raise ValueError('name : texte non vide requis.')
         snapshot = harness_fork.snapshot()
         try:
             payload = await host_request('task.checkpoint', {'name': name, 'snapshot': snapshot})
         except BaseException:
             harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
             raise
-        return SimpleNamespace(**payload)
+        return record(payload)
 
     async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None, workspace='shared'):
         """Copier la conversation et le Python du principal, maintenant ou au checkpoint at.
@@ -144,9 +172,9 @@ class Task(TaskLifecycle):
         Les noms non copiés figurent dans la liste skipped de la poignée.
         """
         if not isinstance(objective, str) or not objective.strip():
-            raise ValueError('objective: non-empty text required')
+            raise ValueError('objective : texte non vide requis.')
         if workspace not in ('shared', 'isolated'):
-            raise ValueError("workspace doit valoir 'shared' ou 'isolated'")
+            raise ValueError("workspace : 'shared' ou 'isolated' requis.")
         if at is not None and not isinstance(at, str):
             at = at.name
         snapshot = harness_fork.snapshot() if at is None else None
@@ -163,7 +191,7 @@ class Task(TaskLifecycle):
             if snapshot:
                 harness_fork.shutil.rmtree(snapshot['directory'], ignore_errors=True)
             raise
-        return SimpleNamespace(**payload)
+        return record(payload)
 
     async def diff(self, target):
         """Lire le patch Git de la branche isolée terminée, depuis sa création."""
@@ -171,19 +199,19 @@ class Task(TaskLifecycle):
 
     async def merge(self, target):
         """Appliquer le patch au parent sans indexer, puis retirer la copie. Un conflit la conserve."""
-        return await host_request('task.merge', {'target': _selector(target)})
+        return record(await host_request('task.merge', {'target': _selector(target)}))
 
     async def discard(self, target):
         """Supprimer la copie de travail de la branche isolée terminée sans toucher au parent."""
-        return await host_request('task.discard', {'target': _selector(target)})
+        return record(await host_request('task.discard', {'target': _selector(target)}))
 
     async def follow_up(self, target, text):
         """Relancer un enfant déjà attendu avec keep=True. Attendre à nouveau avec task.wait."""
-        return await host_request('task.follow_up', {'target': _selector(target), 'text': text})
+        return record(await host_request('task.follow_up', {'target': _selector(target), 'text': text}))
 
     async def steer(self, target, text):
         """Corriger la mission d'un enfant actif à sa prochaine décision."""
-        return await host_request('task.steer', {'target': _selector(target), 'text': text})
+        return record(await host_request('task.steer', {'target': _selector(target), 'text': text}))
 
     async def cancel(self, target):
         """Arrêter cet enfant et ses descendants, garder la remise consultable."""
@@ -206,7 +234,7 @@ class Task(TaskLifecycle):
         if timeout is None:
             return await self._remises('task.wait', targets)
         if type(timeout) not in (int, float) or not 0 <= timeout <= 30:
-            raise ValueError('timeout doit être compris entre 0 et 30 secondes')
+            raise ValueError('timeout : 0 à 30 secondes requis. Sans timeout, task.wait attend la remise.')
         return await self._remises('task.wait', targets, timeout_ms=math.ceil(timeout * 1000))
 
     async def _remises(self, operation, targets, **options):
@@ -220,25 +248,31 @@ class Task(TaskLifecycle):
 
 
 class Team:
+    """Échanges entre agents visibles de la session. print(team) donne l'aide-mémoire."""
     __slots__ = ()
+
+    def __repr__(self):
+        return ("team : await team.roster() liste les pairs (champ id), await team.send(id, 'texte') écrit à un pair actif, "
+                "await team.messages(unread=True) lit ta boîte, await team.report('progression') publie ton avancement "
+                "si la mission a un team_brief.")
 
     async def roster(self):
         """Lister les agents visibles et leur progression. Utiliser le champ id pour écrire à un pair."""
-        return await host_request('team.roster')
+        return record(await host_request('team.roster'))
 
     async def report(self, text):
         """Publier sa progression si la mission a été lancée avec team_brief."""
-        return await host_request('team.report', {'text': text})
+        return record(await host_request('team.report', {'text': text}))
 
     async def send(self, target, text):
         """Écrire à un agent visible et actif par identifiant ou poignée."""
-        return await host_request('team.send', {'to': _selector(target), 'text': text})
+        return record(await host_request('team.send', {'to': _selector(target), 'text': text}))
 
     async def messages(self, peer=None, *, after=0, unread=False):
         """Lire les échanges, éventuellement avec un pair, après une séquence ou non lus."""
-        return await host_request('team.messages', {
+        return record(await host_request('team.messages', {
             'peer': _selector(peer) if peer is not None else None, 'after': after, 'unread': unread,
-        })
+        }))
 
 
 team = Team()
