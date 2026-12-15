@@ -581,7 +581,8 @@ test("l'interface web suit un vrai moteur détaché depuis son origine autorisé
   await until(() => store.connection.phase === "live", t.signal);
   assert.deepEqual([store.state.session?.id, store.state.session?.model, store.state.session?.activity], [log.identity.sessionId, "openai/gpt-essai", "idle"]);
   assert.deepEqual(await client.send("bonjour"), { ok: true });
-  await until(() => store.state.thread.some(item => item.kind === "assistant"), t.signal);
+  // La réponse et la fin du tour arrivent dans deux trames : on attend la seconde avant de lire l'état au repos.
+  await until(() => store.state.thread.some(item => item.kind === "assistant") && store.state.session?.activity === "idle", t.signal);
   const answer = store.state.thread.find(item => item.kind === "assistant");
   assert.ok(answer?.kind === "assistant" && answer.text === "Réponse à bonjour");
   const cell = store.state.cells[store.state.cellOrder[0]!]!;
