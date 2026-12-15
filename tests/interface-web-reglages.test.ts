@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { OFFLINE, createEngineClient } from "../gui/src/protocol/client.ts";
+import type { SocketLike } from "../gui/src/protocol/client.ts";
+import { parseFrame } from "../gui/src/protocol/frames.ts";
+import type { Frame } from "../gui/src/protocol/frames.ts";
+import { initialState, needsConnection, reduce } from "../gui/src/store/reducer.ts";
+import { AgentRunError } from "../src/agent-run.ts";
+import { createEngineControl } from "../src/engine/control.ts";
+import type { AuthInteraction, EngineControl, EngineSettings } from "../src/engine/control.ts";
+import { EngineHub } from "../src/engine/hub.ts";
+import type { EnginePeer } from "../src/engine/hub.ts";
+import type { EngineMessage } from "../src/engine/protocol.ts";
+import { createModelAuth } from "../src/model-auth.ts";
+import { createModelAccess, thinkingPolicy } from "../src/models.ts";
+import { readPreferences, writePreferences } from "../src/preferences.ts";
+import type { AgentSession } from "../src/session.ts";
+import { SessionLog } from "../src/session-log.ts";
+
+const timeout = { timeout: 30000 };
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+async function until(check: () => boolean): Promise<void> { for (let tries = 0; !check(); tries++) { if (tries > 400) throw new Error("Attente dépassée."); await tick(); } }
+
+class Peer implements EnginePeer {
+  frames: EngineMessage[] = [];
+  raw = "";
+  send(json: string): void { this.raw += json; this.frames.push(JSON.parse(json) as EngineMessage); }
+  close(): void {}
+  buffered(): number { return 0; }
+  of<T extends EngineMessage["type"]>(type: T) { return this.frames.filter((frame): frame is Extract<EngineMessage, { type: T }> => frame.type === type); }
+  ack(id: string) { return this.of("ack").find(frame => frame.id === id); }
+}
+function journal(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "octave-reglages-"));
+  const log = new SessionLog({ root, mode: "chat", model: "opencode-go/deepseek-v4.1-flash", environment: {} });
+  t.after(() => { try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  return { root, log };
+}
+const settingsOf = (extra: Partial<EngineSettings> = {}): EngineSettings => ({ model: "openai/gpt-essai", effort: "max", effectiveEffort: "high", efforts: ["low", "high"],
+  available: true, providers: [{ id: "openai", name: "ChatGPT", method: "oauth", connection: "oauth" }],
+  models: [{ id: "openai/gpt-essai", name: "Essai", provider: "openai", connected: true, contextWindow: 1000 }], defaults: {}, storage: "~/.harness", ...extra });
+function fakeControl(overrides: Partial<EngineControl> = {}): EngineControl & { state: EngineSettings; calls: string[] } {
+  const control: EngineControl & { state: EngineSettings; calls: string[] } = { state: settingsOf(), calls: [] as string[],
+    async settings(): Promise<EngineSettings> { return control.state; },
+    async configure(change: { model?: string; effort?: string }) {
+      control.calls.push(`configure ${JSON.stringify(change)}`);
+      if (change.model === "inconnu") throw new AgentRunError("Modèle inconnu du catalogue Pi : inconnu.");
+      control.state = { ...control.state, ...(change.model ? { model: change.model } : {}), ...(change.effort ? { effort: change.effort } : {}) };
+    },
+    async setDefault(change: { model?: string; effort?: string }) { control.state = { ...control.state, defaults: { ...control.state.defaults, ...change } }; },
+    async login() {}, async logout() {}, async setKey() {}, ...overrides };
+  return control;
+}
+
+test("le moteur publie ses réglages et les met à jour après un changement", timeout, async t => {
+  const { log } = journal(t);
+  let release = () => {};
+  const hub = new EngineHub({ closed: false, interrupt() {}, runTurn: () => new Promise<string>(resolve => { release = () => resolve("fini"); }) }, log);
+  const control = fakeControl();
+  hub.bindControl(control);
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(() => peer.of("settings").length === 1);
+  assert.deepEqual(peer.frames.map(frame => frame.type), ["hello", "event", "live", "settings"], "les réglages suivent le direct");
+  assert.equal(peer.of("settings")[0]!.settings.model, "openai/gpt-essai");
+
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "a", model: "openai/gpt-autre" }));
+  await until(() => peer.ack("a") !== undefined);
+  assert.deepEqual(peer.ack("a"), { type: "ack", id: "a", ok: true });
+  assert.equal(peer.of("settings").at(-1)!.settings.model, "openai/gpt-autre", "le changement est publié avant son accusé");
+  const other = new Peer();
+  hub.attach(other);
+  hub.handle(peer, JSON.stringify({ type: "set_default", id: "d", effort: "high" }));
+  await until(() => peer.ack("d") !== undefined);
+  assert.equal(other.of("settings").at(-1)!.settings.defaults.effort, "high", "tous les clients reçoivent le nouvel état");
+
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "b", model: "inconnu" }));
+  await until(() => peer.ack("b") !== undefined);
+  assert.deepEqual(peer.ack("b"), { type: "ack", id: "b", ok: false, reason: "Modèle inconnu du catalogue Pi : inconnu." });
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "vide" }));
+  assert.equal(peer.ack("vide")?.ok, false, "une commande sans modèle ni effort est invalide");
+
+  hub.handle(peer, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
+  await tick();
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "c", effort: "low" }));
+  assert.deepEqual(peer.ack("c"), { type: "ack", id: "c", ok: false, reason: "Attendre la fin du tour avant de changer le modèle ou l'effort." });
+  assert.equal(control.calls.length, 2);
+  release();
+  await hub.waitForTurn();
+
+  // Des réglages qui annoncent un modèle sans accès ferment les envois, puis les rouvrent.
+  control.state = settingsOf({ available: false, reason: "Accès non configuré pour openai." });
+  hub.handle(peer, JSON.stringify({ type: "settings", id: "e" }));
+  await until(() => peer.ack("e") !== undefined);
+  hub.handle(peer, JSON.stringify({ type: "send", id: "f", text: "encore" }));
+  assert.deepEqual(peer.ack("f"), { type: "ack", id: "f", ok: false, reason: "Accès non configuré pour openai." });
+
+  const bare = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  const old = new Peer();
+  bare.attach(old);
+  bare.handle(old, JSON.stringify({ type: "settings", id: "x" }));
+  assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Réglages indisponibles sur ce moteur." });
+  assert.deepEqual(old.frames.map(frame => frame.type), ["hello", "event", "live", "ack"]);
+});
+
+test("une clé enregistrée débloque les envois sans entrer dans le journal", timeout, async t => {
+  const { root, log } = journal(t);
+  const authDirectory = join(root, "reglages");
+  const key = "cle-d-essai-0123456789abcdef";
+  const real = createModelAccess({}, await createModelAuth(authDirectory, values => log.addSecrets(values)));
+  await real.initialize();
+  // Aucun réseau : la vérification suit seulement la présence d'un accès.
+  let denied = false;
+  const access = { ...real, async verifyAccess() { return denied ? { state: "denied" as const } : real.list({ configuredOnly: true }).some(model => model.provider === "opencode-go")
+    ? { state: "verified" as const } : { state: "missing" as const, note: "Accès non configuré pour opencode-go." }; } };
+  const model = real.resolve("opencode-go/deepseek-v4.1-flash", { requireAuth: false });
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max"), async waitForResumeSave() {}, configure() {},
+    interrupt() {}, async runTurn() { return "ok"; } };
+  const hub = new EngineHub(session, log, { unavailableReason: "Accès au modèle indisponible." });
+  hub.bindControl(createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory, signal: new AbortController().signal }));
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(() => peer.of("settings").length === 1);
+  const before = peer.of("settings")[0]!.settings;
+  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none", "none"]]);
+  assert.equal(before.models.some(item => item.connected), false);
+  hub.handle(peer, JSON.stringify({ type: "send", id: "s0", text: "bonjour" }));
+  assert.equal(peer.ack("s0")?.ok, false);
+
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k0", provider: "openai", key }));
+  await until(() => peer.ack("k0") !== undefined);
+  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Seul opencode-go accepte une clé enregistrée." });
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k1", provider: "opencode-go", key: "trop court" }));
+  await until(() => peer.ack("k1") !== undefined);
+  assert.equal(peer.ack("k1")?.ok, false);
+  // Une clé que le fournisseur refuse n'est pas gardée.
+  denied = true;
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k2", provider: "opencode-go", key: "cle-refusee-0123456789abcdef" }));
+  await until(() => peer.ack("k2") !== undefined);
+  assert.deepEqual(peer.ack("k2"), { type: "ack", id: "k2", ok: false, reason: "Clé refusée par le fournisseur. Elle n’a pas été enregistrée." });
+  assert.equal(JSON.parse(readFileSync(join(authDirectory, "auth.json"), "utf8"))["opencode-go"], undefined);
+  denied = false;
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k", provider: "opencode-go", key }));
+  await until(() => peer.ack("k") !== undefined);
+  assert.deepEqual(peer.ack("k"), { type: "ack", id: "k", ok: true });
+  const stored = join(authDirectory, "auth.json");
+  assert.equal(JSON.parse(readFileSync(stored, "utf8"))["opencode-go"].key, key);
+  if (process.platform !== "win32") assert.deepEqual([statSync(stored).mode & 0o777, statSync(authDirectory).mode & 0o777], [0o600, 0o700]);
+  const after = peer.of("settings").at(-1)!.settings;
+  assert.deepEqual([after.available, after.providers.find(provider => provider.id === "opencode-go")?.connection], [true, "key"]);
+  assert.ok(after.models.some(item => item.id === "opencode-go/deepseek-v4.1-flash" && item.connected));
+  hub.handle(peer, JSON.stringify({ type: "send", id: "s1", text: "bonjour" }));
+  assert.deepEqual(peer.ack("s1"), { type: "ack", id: "s1", ok: true });
+  await hub.waitForTurn();
+  assert.ok(!peer.raw.includes(key), "aucune trame ne rend la clé");
+  assert.ok(!readFileSync(log.path, "utf8").includes(key), "le journal ne contient pas la clé");
+  assert.equal(log.mask(`voici ${key}`).includes(key), false, "la clé est masquée dès son enregistrement");
+
+  hub.handle(peer, JSON.stringify({ type: "logout", id: "o", provider: "opencode-go" }));
+  await until(() => peer.ack("o") !== undefined);
+  const removed = peer.of("settings").at(-1)!.settings;
+  assert.deepEqual([removed.available, removed.providers.find(provider => provider.id === "opencode-go")?.connection], [false, "none"]);
+  assert.equal(JSON.parse(readFileSync(stored, "utf8"))["opencode-go"], undefined);
+});
+
+test("une connexion par navigateur relaie son lien puis aboutit ou s'annule", timeout, async t => {
+  const { log } = journal(t);
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  let interaction: AuthInteraction | undefined, typed: string | undefined;
+  hub.bindControl(fakeControl({ async login(provider, current) {
+    interaction = current;
+    current.notify({ state: "url", url: `https://auth.exemple.test/${provider}` });
+    typed = await current.prompt("Colle l'adresse de retour");
+  } }));
+  const peer = new Peer();
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "login", id: "l", provider: "openai" }));
+  assert.deepEqual(peer.ack("l"), { type: "ack", id: "l", ok: true }, "l'accusé confirme le lancement, pas l'aboutissement");
+  await until(() => peer.of("auth").length === 2);
+  assert.deepEqual(peer.of("auth"), [{ type: "auth", provider: "openai", state: "url", url: "https://auth.exemple.test/openai" },
+    { type: "auth", provider: "openai", state: "prompt", message: "Colle l'adresse de retour" }]);
+  hub.handle(peer, JSON.stringify({ type: "login", id: "l2", provider: "openai-codex" }));
+  assert.deepEqual(peer.ack("l2"), { type: "ack", id: "l2", ok: false, reason: "Une connexion est déjà en cours." });
+  hub.handle(peer, JSON.stringify({ type: "login_input", id: "i", text: "http://localhost:1455/retour" }));
+  assert.equal(peer.ack("i")?.ok, true);
+  await until(() => peer.of("auth").at(-1)?.state === "done");
+  assert.equal(typed, "http://localhost:1455/retour");
+  hub.handle(peer, JSON.stringify({ type: "login_input", id: "i2", text: "trop tard" }));
+  assert.deepEqual(peer.ack("i2"), { type: "ack", id: "i2", ok: false, reason: "Aucune saisie attendue." });
+  await until(() => peer.of("settings").length === 2);
+
+  hub.handle(peer, JSON.stringify({ type: "login", id: "m", provider: "openai" }));
+  await until(() => peer.of("auth").at(-1)?.state === "prompt");
+  hub.handle(peer, JSON.stringify({ type: "login_cancel", id: "c" }));
+  assert.equal(peer.ack("c")?.ok, true);
+  await until(() => peer.of("auth").at(-1)?.state === "failed");
+  assert.deepEqual(peer.of("auth").at(-1), { type: "auth", provider: "openai", state: "failed", reason: "Connexion annulée." });
+  assert.equal(interaction?.signal.aborted, true);
+  hub.handle(peer, JSON.stringify({ type: "login", id: "n", provider: "openai" }));
+  assert.equal(peer.ack("n")?.ok, true, "une nouvelle connexion redevient possible");
+  hub.close("Fin de l’essai.");
+
+  // Une connexion qui échoue pendant que le fournisseur attend encore une saisie : la saisie est abandonnée,
+  // sinon le serveur de retour du fournisseur garderait son port et le moteur ne s'arrêterait pas.
+  let abandoned: unknown;
+  const stuck = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  stuck.bindControl(fakeControl({ async login(_provider, current) {
+    void current.prompt("Colle l'adresse de retour").catch(error => { abandoned = error; });
+    throw new Error("arrêt du moteur");
+  } }));
+  const last = new Peer();
+  stuck.attach(last);
+  stuck.handle(last, JSON.stringify({ type: "login", id: "z", provider: "openai" }));
+  await until(() => last.of("auth").at(-1)?.state === "failed");
+  await until(() => abandoned !== undefined);
+  assert.ok(abandoned instanceof AgentRunError);
+});
+
+test("le modèle préféré vaut pour les sessions suivantes", { timeout: 60000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-preferences-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, "reglages");
+  assert.deepEqual(readPreferences(directory), {});
+  assert.deepEqual(writePreferences(directory, { model: "openai/gpt-4.1-mini", effort: "high" }), { model: "openai/gpt-4.1-mini", effort: "high" });
+  assert.deepEqual(writePreferences(directory, { effort: "" }), { model: "openai/gpt-4.1-mini" }, "une valeur vide retire la préférence");
+  if (process.platform !== "win32") assert.equal(statSync(join(directory, "preferences.json")).mode & 0o777, 0o600);
+  const access = createModelAccess({});
+  const control = createEngineControl({ access, session: () => undefined, authDirectory: directory, signal: new AbortController().signal });
+  await assert.rejects(control.setDefault({ model: "openai/modele-inexistant" }), AgentRunError);
+  await assert.rejects(control.setDefault({ effort: "extrême" }), /Effort invalide/);
+  await control.setDefault({ model: "gpt-4.1", effort: "low" });
+  assert.deepEqual(readPreferences(directory), { model: "openai/gpt-4.1", effort: "low" });
+
+  // Un vrai moteur, sans réseau ni modèle appelé : son journal dit quel modèle la session a retenu.
+  const start = async (prepare: () => void) => {
+    prepare();
+    const cwd = mkdtempSync(join(root, "projet-"));
+    const child = spawn(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "--serve"], { cwd, stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, HARNESS_AUTH_DIR: directory, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", PI_MODEL: "" } });
+    let out = "";
+    child.stdout.on("data", chunk => { out += chunk; });
+    child.stderr.on("data", () => {});
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Moteur muet.")), 40000);
+        child.stdout.on("data", () => { if (/Fichier de connexion : .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
+        child.on("exit", () => { clearTimeout(timer); reject(new Error("Moteur arrêté avant d'écouter.")); });
+      });
+      const path = /Fichier de connexion : (.+)\n/.exec(out)![1]!;
+      return JSON.parse(readFileSync(join(path, "..", "events.jsonl"), "utf8").split("\n")[0]!).data.model as string;
+    } finally {
+      child.kill("SIGTERM");
+      await new Promise(resolve => child.once("exit", resolve));
+    }
+  };
+  assert.equal(await start(() => {}), "openai/gpt-4.1");
+  assert.equal(await start(() => writeFileSync(join(directory, "preferences.json"), JSON.stringify({ model: "openai/modele-disparu" }))), "opencode-go/deepseek-v4.1-flash");
+  assert.equal(await start(() => writeFileSync(join(directory, "preferences.json"), "{illisible")), "opencode-go/deepseek-v4.1-flash");
+  mkdirSync(directory, { recursive: true }); chmodSync(directory, 0o700);
+});
+
+test("l'interface propose la connexion quand aucun fournisseur n'est connecté", () => {
+  const state = initialState();
+  const frame = (settings: unknown) => parseFrame(JSON.stringify({ type: "settings", settings }))!;
+  reduce(state, { type: "hello", protocol: 1, schemaVersion: 1, sessionId: "s1", model: "opencode-go/deepseek-v4.1-flash", activity: "idle" });
+  assert.equal(needsConnection(state), false, "sans réglages publiés, la page ne propose rien");
+  reduce(state, frame(settingsOf({ model: "opencode-go/deepseek-v4.1-flash", available: false, reason: "Accès non configuré.",
+    providers: [{ id: "openai", name: "ChatGPT", method: "oauth", connection: "none" }, { id: "opencode-go", name: "OpenCode Go", method: "key", connection: "none" }] })));
+  assert.equal(needsConnection(state), true);
+  assert.deepEqual([state.settings?.available, state.settings?.reason], [false, "Accès non configuré."]);
+  reduce(state, parseFrame(JSON.stringify({ type: "auth", provider: "openai", state: "url", url: "https://auth.exemple.test/" }))!);
+  assert.deepEqual(state.auth.openai, { state: "url", url: "https://auth.exemple.test/" });
+  reduce(state, parseFrame(JSON.stringify({ type: "auth", provider: "openai", state: "prompt", message: "Paste the URL" }))!);
+  assert.deepEqual(state.auth.openai, { url: "https://auth.exemple.test/", state: "prompt", message: "Paste the URL" }, "le lien reste affichable pendant la saisie");
+  assert.equal(parseFrame(JSON.stringify({ type: "auth", provider: "openai", state: "url", url: "javascript:alert(1)" })), undefined, "seul un lien http(s) est gardé");
+  reduce(state, frame(settingsOf({ model: "openai/gpt-essai", effort: "max", effectiveEffort: "high" })));
+  assert.equal(needsConnection(state), false);
+  assert.deepEqual([state.session?.model, state.session?.effort, state.agents.main?.model], ["openai/gpt-essai", "high", "openai/gpt-essai"]);
+  // Une reconnexion oublie l'étape de connexion suivie, pas les réglages.
+  reduce(state, { type: "hello", protocol: 1, schemaVersion: 1, sessionId: "s1", model: "openai/gpt-essai", activity: "idle" });
+  assert.deepEqual([state.auth, state.settings?.model], [{}, "openai/gpt-essai"]);
+  assert.equal(parseFrame(JSON.stringify({ type: "settings", settings: { model: 3 } })), undefined);
+  assert.equal(state.dropped, 0);
+});
+
+test("l'interface envoie ses réglages seulement en direct", async () => {
+  type Listener = (event: { data?: unknown }) => void;
+  const listeners = new Map<string, Listener[]>(), sent: Record<string, unknown>[] = [];
+  const socket: Omit<SocketLike, "readyState"> & { readyState: number; emit(type: string, data?: unknown): void } = { readyState: 0,
+    addEventListener(type: string, listener: Listener) { listeners.set(type, [...listeners.get(type) ?? [], listener]); },
+    send(data: string) { sent.push(JSON.parse(data)); }, close() { this.readyState = 3; this.emit("close"); },
+    emit(type: string, data?: unknown) { for (const listener of listeners.get(type) ?? []) listener({ data: data === undefined ? undefined : JSON.stringify(data) }); } };
+  const frames: Frame[] = [];
+  const client = createEngineClient({ url: "ws://127.0.0.1:4000/", token: "jeton", createSocket: () => socket, onFrame: frame => { frames.push(frame); }, onStatus() {},
+    setTimer: () => 0, clearTimer() {} });
+  client.start();
+  assert.deepEqual(await client.request({ type: "configure", model: "openai/gpt-essai" }), { ok: false, reason: OFFLINE });
+  socket.readyState = 1; socket.emit("open");
+  socket.emit("message", { type: "hello", protocol: 1, schemaVersion: 1, sessionId: "s1", model: "m", activity: "idle" });
+  socket.emit("message", { type: "live", seq: 0 });
+  const pending = client.request({ type: "configure", model: "openai/gpt-essai" });
+  assert.deepEqual(sent, [{ type: "configure", id: "c1", model: "openai/gpt-essai" }]);
+  socket.emit("message", { type: "settings", settings: settingsOf() });
+  socket.emit("message", { type: "ack", id: "c1", ok: true });
+  assert.deepEqual(await pending, { ok: true });
+  assert.equal(frames.some(frame => frame.type === "settings"), true);
+  const refused = client.request({ type: "set_key", provider: "opencode-go", key: "x" });
+  socket.emit("message", { type: "ack", id: "c2", ok: false, reason: "Clé API invalide." });
+  assert.deepEqual(await refused, { ok: false, reason: "Clé API invalide." });
+  socket.close();
+  assert.deepEqual(await client.request({ type: "logout", provider: "openai" }), { ok: false, reason: OFFLINE });
+  assert.equal(sent.length, 2, "rien n'est mis en attente ni renvoyé");
+  client.close();
+});

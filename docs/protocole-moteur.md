@@ -28,6 +28,28 @@ Chaque trame texte contient un objet JSON. Les commandes du client portent un `i
 | `trace` | `event`. Trace de session pour la TUI, envoyée en direct après `live`. |
 | `closing` | `reason`, puis fermeture du WebSocket à l’arrêt normal du moteur. |
 
+### Réglages (extension additive)
+
+Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un moteur qui ne les offre pas répond « Réglages indisponibles sur ce moteur. » et un client plus ancien ignore les trames qu’il ne connaît pas.
+
+| Client → moteur | Effet |
+| --- | --- |
+| `{"type":"settings","id":"a"}` | Renvoie une trame `settings` à ce client, puis l’accusé. |
+| `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle ou l’effort du principal (`model`, `effort` ou les deux). Refusé pendant un tour. L’historique et Python sont conservés. |
+| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle ou l’effort des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide retire la préférence. `PI_MODEL` et une reprise passent avant elle. |
+| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur (`openai` ou `openai-codex`). L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
+| `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
+| `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
+| `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |
+| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Enregistre une clé API dans le stockage privé d’Octave (`auth.json`, `0600`). Seul `opencode-go` en accepte une. |
+
+| Moteur → client | Champs |
+| --- | --- |
+| `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
+| `auth` | `provider` et `state` : `url` (`url` à ouvrir), `code` (`url`, `code`), `info` ou `prompt` (`message`), `done`, `failed` (`reason`). Envoyée à tous les clients pendant une connexion. |
+
+Quand `settings.available` est faux, `send` est refusé avec `settings.reason`. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
+
 Les trames `user` sont éphémères et sans numéro de journal. À chaque connexion, le moteur renvoie les questions encore ouvertes après `live`. Les notifications passées ne sont pas rejouées. Un client peut répondre par un numéro d’option à partir de 1 ou un texte libre. Toutes les interfaces reçoivent la clôture avec l’identifiant. La valeur de la réponse est réservée au Python du principal. Tout contenu que l’agent affiche ou réutilise ensuite suit les règles habituelles du REPL.
 
 Le client ignore les types de trame qu’il ne connaît pas. `event`, `live`, `ack` et `result` ont une forme stable dans la v1. `agent` et `trace` sont une extension additive à la v1. Leur contenu suit les besoins de la TUI et peut évoluer.

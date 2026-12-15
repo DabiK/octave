@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Activity, TaskResult } from "../protocol/frames.ts";
+import type { Activity, AuthStep, Settings, TaskResult } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -84,10 +84,17 @@ export interface AppState {
   /** Tours arrêtés à la demande : leur échec n'est pas affiché comme une panne. */
   /** Tours arrêtés à la demande, avec la raison d'échec retenue tant que la session y survit. */
   interrupted: Record<string, string>;
+  /** Réglages publiés par le moteur ; absents avec un moteur qui ne les offre pas. */
+  settings: Settings | undefined;
+  /** Connexion par navigateur en cours ou tout juste finie, par fournisseur. */
+  auth: Record<string, AuthProgress>;
   nextKey: number;
 }
 
+/** Dernière étape d'une connexion par navigateur ; le lien et le code restent affichables pendant une demande de saisie. */
+export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string }
+
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, nextKey: 0 };
 }

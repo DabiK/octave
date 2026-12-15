@@ -1,7 +1,7 @@
 // Client du protocole moteur, sans interface : connexion, reprise par `since`, file d'envoi et accusés.
 // Il ne lit ni n'écrit aucun état d'affichage. Socket, horloge et minuteries sont injectables pour les tests.
 import { ENGINE_PROTOCOL, SCHEMA_VERSION, parseFrame } from "./frames.ts";
-import type { Command, Frame } from "./frames.ts";
+import type { Command, ControlRequest, Frame } from "./frames.ts";
 
 export interface SocketLike {
   readonly readyState: number;
@@ -59,6 +59,8 @@ export interface EngineClient {
   steer(text: string): Promise<Outcome>;
   answer(question: string, text: string): Promise<Outcome>;
   interrupt(): Promise<Outcome>;
+  /** Commande de réglage : envoyée seulement en direct, jamais mise en attente ni renvoyée. */
+  request(command: ControlRequest): Promise<Outcome>;
   /** Retire le message en attente de reconnexion et le rend à l'appelant. */
   unqueue(): string | undefined;
   retryNow(): void;
@@ -267,6 +269,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     steer: text => immediate(id => ({ type: "steer", id, text })),
     answer: (question, text) => immediate(id => ({ type: "answer", id, question, text })),
     interrupt: () => immediate(id => ({ type: "interrupt", id })),
+    request: command => immediate(id => ({ ...command, id }) as Command),
     unqueue() {
       const next = queued;
       queued = undefined;

@@ -5,7 +5,8 @@ import { interactiveCompaction, parseServeArgs, parseSubagentsArgs } from "./cli
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
-import { DEFAULT_MODEL, createModelAccess } from "./models.ts";
+import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "./models.ts";
+import { readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentSession, LIMITS } from "./session.ts";
@@ -118,10 +119,14 @@ async function main(): Promise<void> {
     if (!chat) process.stderr.write(`${authStorageNotice}\n`);
   }
   await access.initialize();
+  // Préférences enregistrées depuis une interface : elles ne valent que pour une session neuve en chat ou en moteur.
+  const preferences = chat || serve ? readPreferences(authDirectory) : {};
+  // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
+  try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
   let selector = chatGPT
     ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : "openai/gpt-6.2-sol")
-    : process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || DEFAULT_MODEL;
-  let effort: ModelThinkingLevel = resumeBase?.transcript.effort ?? "max";
+    : process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
+  let effort: ModelThinkingLevel = resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
   let invalidModel: string | undefined;
   if (serve) {
     try { const model = access.resolve(selector, { requireAuth: false }); selector = `${model.provider}/${model.id}`; }
@@ -217,6 +222,9 @@ async function main(): Promise<void> {
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
       hub!.bindSession(session, unavailableReason);
+      const { createEngineControl } = await import("./engine/control.ts");
+      hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
+        ...(invalidModel ? {} : { check }) }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Démarrage du moteur impossible${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);
