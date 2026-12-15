@@ -14,11 +14,13 @@ import { Thread } from "./views/Thread.tsx";
 import { Variables } from "./views/Variables.tsx";
 import { Lots } from "./views/Lots.tsx";
 import { Branches } from "./views/Branches.tsx";
+import { Home } from "./views/Home.tsx";
+import type { Home as HomeData, Launcher } from "./protocol/launcher.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
-type Page = "session" | "settings" | "onboarding";
+type Page = "session" | "settings" | "onboarding" | "home";
 
-export function App({ store, client }: { store: Store; client: EngineClient }) {
+export function App({ store, client, launcher, pending }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string }) {
   useStore(store);
   const { state, connection } = store;
   const [view, setView] = useState<View>("thread");
@@ -26,6 +28,15 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
   const [cell, setCell] = useState<string>();
   const [page, setPage] = useState<Page>("session");
   const offered = useRef(false);
+  const [home, setHome] = useState<HomeData>();
+  const [homeError, setHomeError] = useState<string>();
+  const readHome = () => {
+    if (!launcher) return;
+    setHomeError(undefined);
+    launcher.home().then(setHome, cause => setHomeError(cause instanceof Error ? cause.message : "Lanceur indisponible."));
+  };
+  useEffect(readHome, [launcher]);
+  const openHome = () => { setPage("home"); readHome(); };
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
@@ -33,6 +44,14 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
   const unconnected = needsConnection(state);
   useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setPage("onboarding"); } }, [unconnected]);
   useEffect(() => { document.title = state.title ? `${state.title} · Octave` : "Octave"; }, [state.title]);
+  // Premier message saisi sur l'accueil : envoyé une fois, quand le moteur de cette page peut l'accepter.
+  const sentPending = useRef(!pending?.trim());
+  const ready = live && state.session?.activity === "idle" && state.settings?.available === true;
+  useEffect(() => {
+    if (!ready || sentPending.current || !pending) return;
+    sentPending.current = true;
+    void client.send(pending);
+  }, [ready]);
 
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
@@ -55,7 +74,8 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
   return (
     <div class="app">
       <Boundary name="Agents">
-        <Sidebar state={state} connection={connection} selected={page === "settings" ? "" : view === "cells" && agentId ? agentId : "main"} settingsOpen={page === "settings"}
+        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : view === "cells" && agentId ? agentId : "main"} settingsOpen={page === "settings"}
+          homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
           onSelect={id => { setPage("session"); if (id === "main") setView("thread"); else openCells(id); }} onSettings={() => setPage("settings")} />
       </Boundary>
       {page === "settings" && (
@@ -68,7 +88,14 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
           </Boundary>
         </main>
       )}
-      <main class="main" hidden={page === "settings"}>
+      {page === "home" && launcher && (
+        <main class="main">
+          <Boundary name="Accueil">
+            <Home launcher={launcher} home={home} error={homeError} onRefresh={readHome} onClose={() => setPage("session")} />
+          </Boundary>
+        </main>
+      )}
+      <main class="main" hidden={page === "settings" || page === "home"}>
         <header class="topbar">
           <h1 class="title ellipsis">{state.title || "Nouvelle session"}</h1>
           <div class="grow" />

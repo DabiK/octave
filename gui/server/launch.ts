@@ -1,12 +1,16 @@
 // `npm run gui` : sert l'interface sur 127.0.0.1, lance le moteur détaché avec cette origine autorisée, puis ouvre la page.
 // Le moteur garde tous ses contrôles (Host, Origin, jeton) : la page s'y connecte directement, sans relais.
+// Depuis l'accueil, la page peut demander un moteur dans un autre dossier : le lanceur les supervise tous et les arrête avec lui.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { modelAuthDirectory } from "../../src/model-auth.ts";
+import { SESSION_ID, folderSessions, readHome, rememberFolder, resolveFolder } from "./home.ts";
 import { startGuiServer } from "./static.ts";
-import type { EngineAccess } from "./static.ts";
+import type { EngineAccess, Supervisor } from "./static.ts";
 
 const usage = `Usage : npm run gui -- [--port N] [--no-open] [options du moteur]
   --port N    Port local de l’interface (défaut : un port libre)
@@ -49,46 +53,123 @@ function openBrowser(url: string): Promise<boolean> {
   });
 }
 
-async function main(): Promise<number> {
-  const options = parseGuiArgs(process.argv.slice(2));
-  const dist = fileURLToPath(new URL("../dist/", import.meta.url));
-  if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
-  let access: EngineAccess | undefined, engine: ChildProcess | undefined, stopping = false;
-  const server = await startGuiServer({ root: dist, port: options.port, engine: () => access });
-  const say = (text: string) => process.stdout.write(`${text}\n`);
-  const offer = async () => {
-    const link = server.mintLink();
-    if (options.open && await openBrowser(link)) say(`Interface ouverte dans le navigateur · ${server.origins[0]}/`);
-    else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
-  };
-  try {
-    engine = spawn(process.execPath, ["--env-file-if-exists=.env.local", fileURLToPath(new URL("../../src/cli.ts", import.meta.url)),
-      "--serve", ...server.origins.flatMap(origin => ["--allow-origin", origin]), ...options.engine], { stdio: ["ignore", "pipe", "inherit"] });
-    const child = engine;
-    const stop = (signal: NodeJS.Signals) => { stopping = true; if (child.exitCode === null && child.signalCode === null) child.kill(signal); };
-    process.on("SIGINT", () => stop("SIGINT"));
-    process.on("SIGTERM", () => stop("SIGTERM"));
-    process.on("SIGHUP", () => stop("SIGTERM"));
+interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
+
+/**
+ * Moteurs lancés par l'interface : un par dossier ou reprise demandée. Chaque moteur reçoit les origines de l'interface
+ * et le fichier `.env.local` du dossier d'où le lanceur est parti, jamais celui du projet ouvert.
+ */
+export class Engines implements Supervisor {
+  private readonly engines = new Map<string, Engine>();
+  private sequence = 0;
+  private readonly cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
+  private readonly envFile: string;
+  private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string };
+
+  constructor(options: Engines["options"]) {
+    this.options = options;
+    this.envFile = resolve(options.envFile ?? ".env.local");
+  }
+
+  access(id?: string): EngineAccess | undefined { return this.engines.get(id ?? "principal")?.access ?? (id ? undefined : this.engines.values().next().value?.access); }
+  get first(): Engine | undefined { return this.engines.values().next().value; }
+
+  /** Lance un moteur : `principal` pour le premier, qui reprend les options de la ligne de commande. */
+  launch(folder: string, flags: string[] = []): Engine {
+    const id = this.engines.size ? `m${++this.sequence}` : "principal";
+    const child = spawn(process.execPath, [`--env-file-if-exists=${this.envFile}`, this.cli, "--serve",
+      ...this.options.origins.flatMap(origin => ["--allow-origin", origin]), ...flags],
+    { cwd: folder, stdio: ["ignore", "pipe", "inherit"], env: this.options.environment ?? process.env });
     const exited = new Promise<number>(done => {
       child.once("error", () => done(1));
       child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 143)));
     });
-    const lines = createInterface({ input: child.stdout! });
-    lines.on("line", line => {
-      say(line);
+    let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
+    const ready = new Promise<EngineAccess>((ok, fail) => { resolveReady = ok; rejectReady = fail; });
+    const engine: Engine = { id, folder, process: child, ready, exited };
+    this.engines.set(id, engine);
+    void exited.then(() => { rejectReady(new Error("Le moteur s’est arrêté avant d’être prêt.")); if (id !== "principal") this.engines.delete(id); });
+    createInterface({ input: child.stdout! }).on("line", line => {
+      if (id === "principal") this.options.say?.(line);
       const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1];
-      if (!path || access) return;
-      try { access = readEngineAccess(path); } catch { say("Fichier de connexion du moteur illisible."); stop("SIGTERM"); return; }
+      if (!path || engine.access) return;
+      try {
+        engine.access = readEngineAccess(path);
+        engine.sessionId = /([0-9a-f-]{36})[\\/]engine\.json$/.exec(path)?.[1];
+        resolveReady(engine.access);
+      }
+      catch { rejectReady(new Error("Fichier de connexion du moteur illisible.")); child.kill("SIGTERM"); }
+    });
+    return engine;
+  }
+
+  async home(engine: string): Promise<unknown> {
+    const current = this.engines.get(engine);
+    return { ...await readHome(this.options.settings, this.options.environment), current: current?.folder, currentSession: current?.sessionId,
+      live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId) };
+  }
+
+  async start(request: { folder: string; resume?: string }): Promise<string> {
+    const folder = await resolveFolder(request.folder);
+    const flags = [...(this.options.flags ?? [])];
+    if (request.resume !== undefined) {
+      // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert jamais de chemin.
+      if (!SESSION_ID.test(request.resume) || !(await folderSessions(folder, this.options.environment)).sessions.some(item => item.id === request.resume))
+        throw new Error("Session inconnue dans ce dossier.");
+      // Une session déjà servie par un moteur de ce lanceur s'ouvre telle quelle : deux moteurs ne reprennent jamais la même.
+      const running = [...this.engines.values()].find(item => item.sessionId === request.resume && item.access);
+      if (running) return running.id;
+      flags.push("--resume", request.resume);
+    }
+    const engine = this.launch(folder, flags);
+    const timeout = setTimeout(() => engine.process.kill("SIGTERM"), this.options.startMs ?? 60_000);
+    try { await engine.ready; } finally { clearTimeout(timeout); }
+    try { rememberFolder(this.options.settings, folder); } catch { /* Dossier des réglages indisponible : la session est lancée sans historique. */ }
+    return engine.id;
+  }
+
+  /** Arrête tous les moteurs et attend leur sortie. */
+  async stop(signal: NodeJS.Signals = "SIGTERM"): Promise<void> {
+    const running = [...this.engines.values()].filter(engine => engine.process.exitCode === null && engine.process.signalCode === null);
+    for (const engine of running) engine.process.kill(signal);
+    await Promise.all(running.map(engine => engine.exited));
+  }
+}
+
+async function main(): Promise<number> {
+  const options = parseGuiArgs(process.argv.slice(2));
+  const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+  if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
+  let engines: Engines | undefined, stopping = false;
+  const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id), supervisor: {
+    home: engine => engines!.home(engine), start: request => engines!.start(request) } });
+  const say = (text: string) => process.stdout.write(`${text}\n`);
+  // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
+  const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
+  engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say });
+  const offer = async () => {
+    const link = server.mintLink("principal");
+    if (options.open && await openBrowser(link)) say(`Interface ouverte dans le navigateur · ${server.origins[0]}/`);
+    else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
+  };
+  try {
+    const first = engines.launch(process.cwd(), options.engine);
+    const stop = (signal: NodeJS.Signals) => { stopping = true; void engines!.stop(signal); };
+    process.on("SIGINT", () => stop("SIGINT"));
+    process.on("SIGTERM", () => stop("SIGTERM"));
+    process.on("SIGHUP", () => stop("SIGTERM"));
+    void first.ready.then(() => {
+      try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
       void offer();
       if (process.stdin.isTTY) {
-        say("Entrée : nouveau lien pour un autre onglet · Ctrl+C : arrêter le moteur et l’interface.");
+        say("Entrée : nouveau lien pour un autre onglet · Ctrl+C : arrêter les moteurs et l’interface.");
         createInterface({ input: process.stdin }).on("line", () => { if (!stopping) void offer(); });
       }
-    });
-    const code = await exited;
+    }, error => { say(error instanceof Error ? error.message : "Moteur indisponible."); });
+    const code = await first.exited;
     return stopping && (code === 130 || code === 143) ? 0 : code;
   } finally {
-    if (engine && engine.exitCode === null && engine.signalCode === null) engine.kill("SIGTERM");
+    await engines.stop();
     await server.close();
     process.stdin.pause();
   }
