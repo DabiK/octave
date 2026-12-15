@@ -1,0 +1,93 @@
+// État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
+import type { Activity, TaskResult } from "../protocol/frames.ts";
+
+export type AgentStatus = "running" | "done" | "error" | "cancelled";
+export interface AgentInfo {
+  id: string;
+  name: string;
+  parentId: string | null;
+  kind: "main" | "spawn" | "fork";
+  model: string;
+  depth: number;
+  status: AgentStatus;
+  objective: string;
+  cells: number;
+  /** Statut de la remise structurée (`done`, `partial`, `blocked`), quand il y en a une. */
+  resultStatus?: string;
+  checks?: string[];
+  remaining?: string[];
+  durationMs?: number;
+}
+
+export type CellStatus = "running" | "ok" | "error" | "interrupted";
+export interface Cell {
+  key: string;
+  /** Rang parmi les cellules écrites par les agents ; 0 pour une cellule de l'hôte. */
+  number: number;
+  agentId: string;
+  turnId: string | null;
+  /** Cellule de l'hôte, sans appel d'outil de l'agent. */
+  host: boolean;
+  toolCallId?: string;
+  cellId?: string;
+  label: string;
+  code?: string;
+  codeTruncated: boolean;
+  status: CellStatus;
+  startedAt: string;
+  endedAt?: string;
+  /** Sortie vue en direct seulement : le journal ne garde aucune sortie Python. */
+  output: "unseen" | "observed" | "omitted";
+  outputs: Record<string, string>;
+  outputTruncated: boolean;
+  omittedBytes?: number;
+  /** Compteurs du journal par canal, en unités UTF-16 reçues. */
+  received: Record<string, number>;
+}
+
+export type QuestionState = "open" | "answered" | "expired" | "lost";
+export type ThreadItem =
+  | { kind: "user"; key: string; turnId: string | null; text: string; truncated: boolean; steer: boolean }
+  | { kind: "assistant"; key: string; turnId: string | null; text: string; truncated: boolean; task?: TaskResult }
+  | { kind: "cell"; key: string; cell: string }
+  | { kind: "delegation"; key: string; agentId: string }
+  | { kind: "handoff"; key: string; agentId: string }
+  | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
+  | { kind: "notification"; key: string; text: string }
+  | { kind: "failure"; key: string; turnId: string; reason: string }
+  | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
+  | { kind: "note"; key: string; text: string };
+
+export interface AppState {
+  session: { id: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number } | undefined;
+  /** Vrai entre `hello` et `live` : les événements relus racontent le passé et ne changent pas l'activité. */
+  replaying: boolean;
+  lastSeq: number;
+  title: string;
+  agents: Record<string, AgentInfo>;
+  agentOrder: string[];
+  thread: ThreadItem[];
+  cells: Record<string, Cell>;
+  cellOrder: string[];
+  /** Nombre de cellules écrites par les agents, hors cellules de l'hôte. */
+  cellCount: number;
+  /** Texte en cours d'écriture par agent, éphémère. */
+  streaming: Record<string, string>;
+  /** Tours dont le résultat est déjà affiché. */
+  results: Record<string, true>;
+  /** Trames qui ont fait lever le réducteur et ont été écartées. */
+  dropped: number;
+  /** Index internes : appel d'outil ou cellule du runtime → clé de cellule. */
+  byTool: Record<string, string>;
+  byCell: Record<string, string>;
+  failures: Record<string, number>;
+  /** Tours arrêtés à la demande : leur échec n'est pas affiché comme une panne. */
+  /** Tours arrêtés à la demande, avec la raison d'échec retenue tant que la session y survit. */
+  interrupted: Record<string, string>;
+  nextKey: number;
+}
+
+export function initialState(): AppState {
+  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, nextKey: 0 };
+}

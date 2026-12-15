@@ -1,0 +1,17 @@
+import type { ComponentChildren } from "preact";
+
+function Icon({ size = 14, children }: { size?: number; children: ComponentChildren }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      {children}
+    </svg>
+  );
+}
+export const ChevronRight = () => <Icon><path d="M9 6l6 6-6 6" /></Icon>;
+export const ChevronDown = () => <Icon><path d="M6 9l6 6 6-6" /></Icon>;
+export const Plus = () => <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>;
+export const Gear = () => <Icon size={16}><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></Icon>;
+export const Branch = () => <Icon size={16}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-6 7" /></Icon>;
+export const Warning = () => <Icon size={16}><path d="M12 4l9 16H3zM12 10v4M12 17h.01" /></Icon>;
+export const Stop = () => <Icon><rect x="7" y="7" width="10" height="10" rx="1.5" /></Icon>;
+export const Send = () => <Icon size={16}><path d="M12 19V5M6 11l6-6 6 6" /></Icon>;

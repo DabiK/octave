@@ -1,0 +1,78 @@
+import { useEffect, useState } from "preact/hooks";
+import { CANCELLED } from "../protocol/client.ts";
+import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
+import { useDraft } from "../hooks.ts";
+import type { AppState } from "../store/state.ts";
+import { Send, Stop } from "./icons.tsx";
+
+/** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
+export function Composer({ state, connection, client }: { state: AppState; connection: ConnectionStatus; client: EngineClient }) {
+  const session = state.session;
+  const draft = useDraft(session?.id);
+  const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
+  const [notice, setNotice] = useState<{ text: string; bad: boolean }>();
+  const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
+  const stopped = connection.phase === "stopped";
+  const text = draft.value;
+  // Une information liée au tour (correction transmise) ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
+  useEffect(() => { setNotice(current => current?.bad ? current : undefined); }, [session?.activity]);
+
+  const submit = () => {
+    const message = text.trim();
+    if (!message || waiting || closed || stopped) return;
+    const mode = live ? (turn ? "steer" : "send") : "queued";
+    setNotice(undefined);
+    setWaiting(mode);
+    draft.show("");
+    void (mode === "steer" ? client.steer(message) : client.send(message)).then(outcome => {
+      setWaiting(undefined);
+      if (outcome.ok) {
+        draft.forget();
+        if (mode === "steer") setNotice({ text: "Correction transmise : le principal la lira à sa prochaine décision.", bad: false });
+        return;
+      }
+      draft.restore(message);
+      if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Ton message est revenu dans la zone de saisie.`, bad: true });
+    });
+  };
+  const stop = () => {
+    void client.interrupt().then(outcome => { if (!outcome.ok) setNotice({ text: outcome.reason, bad: true }); });
+  };
+
+  if (waiting === "queued") return (
+    <div class="composer-wrap">
+      <div class="composer held">
+        <span class="grow-wide">Ton message est gardé en brouillon et partira à la reconnexion.</span>
+        <button class="btn" onClick={() => client.unqueue()}>Modifier</button>
+        <span class="chip static warn-text">Hors ligne</span>
+      </div>
+    </div>
+  );
+  const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
+    : stopped ? "Moteur arrêté"
+    : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
+    : turn ? "Réoriente le principal pendant qu’il travaille" : "Écris au principal";
+  return (
+    <div class="composer-wrap">
+      {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
+      <div class="composer">
+        <label class="sr-only" for="message">Message au principal</label>
+        <textarea id="message" rows={2} value={text} placeholder={placeholder} disabled={closed || stopped}
+          onInput={event => draft.set(event.currentTarget.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
+          }} />
+        <div class="composer-bar">
+          <span class="meta" title="Modèle du principal, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
+          {session?.effort && <span class="meta">Effort {session.effort}</span>}
+          {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : "Envoi…"}</span>}
+          {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
+          <span class="meta push">{session?.contextPercent !== undefined ? `Contexte ${Math.round(session.contextPercent)} %` : ""}</span>
+          <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
+          <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
+            disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -180,6 +180,8 @@ Après examen, l’agent peut appliquer le patch avec `await task.merge(essai)` 
 
 Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve` et laissez ce terminal ouvert. Depuis un second terminal, utilisez `node src/cli.ts --attach`. Vous pouvez fermer ce client et le reconnecter sans interrompre le travail.
 
+`npm run gui` lance le moteur et ouvre une interface web locale sur la même session : fil, agents, cellules et questions. [Interface web](docs/interface-web.md).
+
 ## Modèles et accès
 
 - **Avec ChatGPT**, `npm run chatgpt` utilise la connexion enregistrée par Octave et ignore les clés API. Choisissez le modèle avec `/model` et l’effort de raisonnement avec `/effort`.

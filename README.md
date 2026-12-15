@@ -180,6 +180,8 @@ After reviewing the diff, the agent can apply the patch with `await task.merge(t
 
 Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve` and leave that terminal open. Run `node src/cli.ts --attach` in a second terminal. You can close the client and reconnect without interrupting the work.
 
+`npm run gui` starts the engine and opens a local web interface on the same session: thread, agents, cells and questions. [Web interface](docs/interface-web.md).
+
 ## Models and access
 
 - **With ChatGPT**, `npm run chatgpt` uses the sign-in saved by Octave and ignores API keys. Choose a model with `/model` and adjust reasoning effort with `/effort`.

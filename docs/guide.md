@@ -90,6 +90,8 @@ Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run 
 
 Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](tui.md#rejoindre-un-moteur-détaché).
 
+`npm run gui` lance le moteur et ouvre une interface web locale sur la même session : fil, agents, cellules et questions. [Interface web](interface-web.md).
+
 Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](protocole-moteur.md).
 
 ## Dans le terminal

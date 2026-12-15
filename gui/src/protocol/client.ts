@@ -1,0 +1,296 @@
+// Client du protocole moteur, sans interface : connexion, reprise par `since`, file d'envoi et accusés.
+// Il ne lit ni n'écrit aucun état d'affichage. Socket, horloge et minuteries sont injectables pour les tests.
+import { ENGINE_PROTOCOL, SCHEMA_VERSION, parseFrame } from "./frames.ts";
+import type { Command, Frame } from "./frames.ts";
+
+export interface SocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: "open" | "close" | "error" | "message", listener: (event: { data?: unknown }) => void): void;
+}
+
+export type ConnectionStatus =
+  | { phase: "connecting"; attempt: number }
+  | { phase: "replaying" }
+  | { phase: "live" }
+  | { phase: "offline"; attempt: number; retryAt: number }
+  | { phase: "stopped"; kind: "incompatible" | "closing" | "closed"; reason: string };
+
+/** `uncertain` : la commande est peut-être arrivée au moteur. Le client ne la renvoie jamais de lui-même. */
+export type Outcome = { ok: true } | { ok: false; reason: string; uncertain?: boolean };
+
+export interface EngineClientOptions {
+  url: string;
+  token: string;
+  onFrame(frame: Frame): void;
+  onStatus(status: ConnectionStatus): void;
+  /** Le moteur sert une autre session que celle déjà suivie : l'état accumulé ne vaut plus. */
+  onReset?(): void;
+  createSocket?(url: string): SocketLike;
+  now?(): number;
+  setTimer?(run: () => void, ms: number): unknown;
+  clearTimer?(timer: unknown): void;
+  retryDelay?(attempt: number): number;
+  handshakeMs?: number;
+  ackMs?: number;
+}
+
+const OPEN = 1;
+export const RETRY_DELAYS = [500, 1000, 2000, 4000, 8000, 15000];
+export const OFFLINE = "Hors ligne : la commande n’a pas été envoyée.";
+export const LOST = "Connexion perdue avant l’accusé de réception.";
+export const UNCONFIRMED = "Envoi non confirmé par le moteur. Vérifie le fil avant de renvoyer.";
+export const CANCELLED = "Envoi annulé.";
+const EXCERPT_CHARS = 4096;
+
+interface Pending { command: Command; resolve(outcome: Outcome): void; timer: unknown }
+interface Unconfirmed { text: string; resolve(outcome: Outcome): void; seen: boolean }
+
+export interface EngineClient {
+  readonly status: ConnectionStatus;
+  /** Trames reçues puis écartées : JSON illisible, type inconnu, forme invalide. */
+  readonly ignoredFrames: number;
+  /** Un message attend la reconnexion pour partir. */
+  readonly queued: boolean;
+  start(): void;
+  /** Lance un tour. Hors ligne, le message attend la reconnexion (un seul à la fois). */
+  send(text: string): Promise<Outcome>;
+  steer(text: string): Promise<Outcome>;
+  answer(question: string, text: string): Promise<Outcome>;
+  interrupt(): Promise<Outcome>;
+  /** Retire le message en attente de reconnexion et le rend à l'appelant. */
+  unqueue(): string | undefined;
+  retryNow(): void;
+  close(): void;
+}
+
+export function createEngineClient(options: EngineClientOptions): EngineClient {
+  const createSocket = options.createSocket ?? (url => new WebSocket(url) as unknown as SocketLike);
+  const now = options.now ?? (() => Date.now());
+  const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
+  const clearTimer = options.clearTimer ?? (timer => clearTimeout(timer as ReturnType<typeof setTimeout>));
+  const retryDelay = options.retryDelay ?? (attempt => RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length) - 1] ?? 500);
+  const handshakeMs = options.handshakeMs ?? 5000, ackMs = options.ackMs ?? 10000;
+
+  let status: ConnectionStatus = { phase: "connecting", attempt: 0 };
+  let socket: SocketLike | undefined, timer: unknown;
+  let seq = 0, attempt = 0, nextId = 0, ignored = 0;
+  let sessionId: string | undefined, greeted = false, started = false, finished = false;
+  const results = new Set<string>();
+  const pending = new Map<string, Pending>();
+  let queued: { text: string; resolve(outcome: Outcome): void } | undefined;
+  let unconfirmed: Unconfirmed[] = [];
+
+  function setStatus(next: ConnectionStatus): void {
+    status = next;
+    try { options.onStatus(next); } catch { /* Un observateur en panne ne coupe pas la connexion. */ }
+  }
+  function deliver(frame: Frame): void {
+    try { options.onFrame(frame); } catch { ignored++; }
+  }
+
+  function connect(): void {
+    if (finished) return;
+    clearTimer(timer);
+    greeted = false;
+    setStatus({ phase: "connecting", attempt });
+    let url: string;
+    try {
+      const target = new URL(options.url);
+      target.searchParams.set("token", options.token);
+      if (seq) target.searchParams.set("since", String(seq));
+      url = target.toString();
+    } catch { stop("closed", "Adresse du moteur invalide."); return; }
+    let current: SocketLike;
+    try { current = socket = createSocket(url); }
+    catch { socket = undefined; disconnected(); return; }
+    // Le délai couvre l'ouverture et la relecture jusqu'à hello : un moteur muet ne bloque pas l'interface.
+    timer = setTimer(() => { if (socket === current && !greeted) drop(current); }, handshakeMs);
+    current.addEventListener("message", event => { if (socket === current && !finished) receive(current, event.data); });
+    current.addEventListener("close", () => { if (socket === current) { socket = undefined; disconnected(); } });
+    current.addEventListener("error", () => { /* Le navigateur enchaîne toujours avec close. */ });
+  }
+
+  function drop(current: SocketLike): void {
+    if (socket !== current) return;
+    socket = undefined;
+    try { current.close(); } catch { /* Déjà fermé. */ }
+    disconnected();
+  }
+
+  function disconnected(): void {
+    if (finished || status.phase === "stopped") return;
+    clearTimer(timer);
+    for (const [id, entry] of pending) {
+      clearTimer(entry.timer);
+      pending.delete(id);
+      // Un envoi sans accusé a peut-être lancé un tour : la relecture le dira. Les autres commandes n'ont de sens que sur l'instant.
+      if (entry.command.type === "send") unconfirmed.push({ text: entry.command.text, resolve: entry.resolve, seen: false });
+      else entry.resolve({ ok: false, reason: LOST, uncertain: true });
+    }
+    attempt++;
+    const delay = retryDelay(attempt);
+    setStatus({ phase: "offline", attempt, retryAt: now() + delay });
+    timer = setTimer(connect, delay);
+  }
+
+  function stop(kind: "incompatible" | "closing" | "closed", reason: string): void {
+    clearTimer(timer);
+    const current = socket;
+    socket = undefined;
+    try { current?.close(); } catch { /* Déjà fermé. */ }
+    for (const entry of pending.values()) { clearTimer(entry.timer); entry.resolve({ ok: false, reason: LOST, uncertain: true }); }
+    pending.clear();
+    for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
+    unconfirmed = [];
+    // Plus aucun essai automatique : un message en attente ne partirait jamais, il est rendu à l'appelant.
+    queued?.resolve({ ok: false, reason: OFFLINE });
+    queued = undefined;
+    setStatus({ phase: "stopped", kind, reason });
+  }
+
+  function receive(current: SocketLike, data: unknown): void {
+    const frame = typeof data === "string" ? parseFrame(data) : undefined;
+    if (!frame) { ignored++; return; }
+    if (frame.type === "hello") {
+      if (frame.protocol !== ENGINE_PROTOCOL || frame.schemaVersion !== SCHEMA_VERSION) {
+        stop("incompatible", "Version du protocole du moteur incompatible avec cette interface.");
+        return;
+      }
+      if (sessionId !== undefined && sessionId !== frame.sessionId) {
+        // Le curseur envoyé appartenait à l'ancienne session : on repart de zéro sur une connexion neuve.
+        sessionId = frame.sessionId;
+        seq = 0;
+        results.clear();
+        for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
+        unconfirmed = [];
+        try { options.onReset?.(); } catch { /* Voir setStatus. */ }
+        socket = undefined;
+        try { current.close(); } catch { /* Déjà fermé. */ }
+        connect();
+        return;
+      }
+      sessionId = frame.sessionId;
+      greeted = true;
+      clearTimer(timer);
+      setStatus({ phase: "replaying" });
+      deliver(frame);
+      return;
+    }
+    if (!greeted) { ignored++; return; }
+    switch (frame.type) {
+      case "event":
+        if (frame.event.seq <= seq) return;
+        seq = frame.event.seq;
+        if (frame.event.type === "user_message" && frame.event.agentId === "main") confirm(frame.event.data.excerpt);
+        break;
+      case "result":
+        if (results.has(frame.turnId)) return;
+        results.add(frame.turnId);
+        break;
+      case "live":
+        attempt = 0;
+        setStatus({ phase: "live" });
+        deliver(frame);
+        settleUnconfirmed();
+        flush();
+        return;
+      case "ack": {
+        const entry = pending.get(frame.id);
+        if (entry) {
+          pending.delete(frame.id);
+          clearTimer(entry.timer);
+          entry.resolve(frame.ok ? { ok: true } : { ok: false, reason: frame.reason ?? "Commande refusée." });
+        }
+        break;
+      }
+      case "closing":
+        deliver(frame);
+        stop("closing", frame.reason);
+        return;
+    }
+    deliver(frame);
+  }
+
+  /** Un message du principal relu après la coupure et identique à un envoi sans accusé : cet envoi est arrivé. */
+  function confirm(excerpt: unknown): void {
+    const text = (excerpt as { text?: unknown } | undefined)?.text;
+    if (typeof text !== "string") return;
+    const match = unconfirmed.find(entry => !entry.seen && entry.text.slice(0, EXCERPT_CHARS) === text);
+    if (match) match.seen = true;
+  }
+  function settleUnconfirmed(): void {
+    for (const entry of unconfirmed) entry.resolve(entry.seen ? { ok: true } : { ok: false, reason: UNCONFIRMED, uncertain: true });
+    unconfirmed = [];
+  }
+
+  function transmit(command: Command, resolve: (outcome: Outcome) => void): void {
+    const current = socket;
+    try {
+      if (!current || current.readyState !== OPEN) throw new Error("fermé");
+      current.send(JSON.stringify(command));
+    } catch { resolve({ ok: false, reason: OFFLINE }); return; }
+    const entry: Pending = { command, resolve, timer: setTimer(() => {
+      if (pending.get(command.id) !== entry) return;
+      pending.delete(command.id);
+      resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
+    }, ackMs) };
+    pending.set(command.id, entry);
+  }
+  function flush(): void {
+    const next = queued;
+    if (!next || status.phase !== "live") return;
+    queued = undefined;
+    transmit({ type: "send", id: `c${++nextId}`, text: next.text }, next.resolve);
+  }
+  function immediate(build: (id: string) => Command): Promise<Outcome> {
+    if (finished || status.phase !== "live") return Promise.resolve({ ok: false, reason: OFFLINE });
+    return new Promise(resolve => transmit(build(`c${++nextId}`), resolve));
+  }
+
+  return {
+    get status() { return status; },
+    get ignoredFrames() { return ignored; },
+    get queued() { return queued !== undefined; },
+    start() {
+      if (started || finished) return;
+      started = true;
+      connect();
+    },
+    send(text) {
+      if (finished || status.phase === "stopped") return Promise.resolve({ ok: false, reason: OFFLINE });
+      if (status.phase === "live") return immediate(id => ({ type: "send", id, text }));
+      if (queued) return Promise.resolve({ ok: false, reason: "Un message attend déjà la reconnexion." });
+      return new Promise(resolve => { queued = { text, resolve }; });
+    },
+    steer: text => immediate(id => ({ type: "steer", id, text })),
+    answer: (question, text) => immediate(id => ({ type: "answer", id, question, text })),
+    interrupt: () => immediate(id => ({ type: "interrupt", id })),
+    unqueue() {
+      const next = queued;
+      queued = undefined;
+      next?.resolve({ ok: false, reason: CANCELLED });
+      return next?.text;
+    },
+    retryNow() {
+      // Après un arrêt définitif, rien à réessayer : un moteur relancé change de port et de jeton.
+      if (finished || !started || status.phase !== "offline") return;
+      connect();
+    },
+    close() {
+      if (finished) return;
+      finished = true;
+      clearTimer(timer);
+      const current = socket;
+      socket = undefined;
+      try { current?.close(); } catch { /* Déjà fermé. */ }
+      for (const entry of pending.values()) { clearTimer(entry.timer); entry.resolve({ ok: false, reason: OFFLINE }); }
+      pending.clear();
+      for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
+      unconfirmed = [];
+      queued?.resolve({ ok: false, reason: OFFLINE });
+      queued = undefined;
+    },
+  };
+}
