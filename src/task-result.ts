@@ -18,15 +18,26 @@ function freeze(value: unknown): void {
   }
 }
 
+/** Cellules en échec d'un lot : identifiant et type d'exception, jamais le texte ni la trace (ils peuvent porter des données). */
+function failedCells(turn: AgentTurnContext): string[] {
+  return turn.toolResults.filter(result => result.isError).map(result => {
+    const details = result.details as { id?: unknown; errorType?: unknown } | undefined;
+    const id = typeof details?.id === "string" ? details.id : "un appel python_repl";
+    return typeof details?.errorType === "string" && details.errorType ? `${id} a levé ${details.errorType}` : `${id} a échoué`;
+  });
+}
+
 /** Protocol and lifecycle only. No interpretation of the declared checks/artifact. */
 export class TaskCompletion {
   private pending?: TaskResult;
+  private pendingCell?: string;
   private accepted?: TaskResult;
   private failure?: string;
 
   /** Called by the session only between settled requests. */
   reset(): void {
     this.pending = undefined;
+    this.pendingCell = undefined;
     this.accepted = undefined;
     this.failure = undefined;
   }
@@ -44,16 +55,22 @@ export class TaskCompletion {
       : "Point de contrôle demandé. Examine le rappel au prochain appel, puis remets ton résultat." };
     freeze(copy);
     this.pending = copy;
+    this.pendingCell = activeCellId;
     return { pending: true };
   }
 
   finishTurn(turn: AgentTurnContext, signal?: AbortSignal): { action: "end" } | undefined {
     if (!this.pending) return;
-    const candidate = this.pending;
+    const candidate = this.pending, cell = this.pendingCell;
     this.pending = undefined;
-    // The entire tool batch must settle successfully. A later cell error wins.
-    if (signal?.aborted || ["error", "aborted", "length"].includes(turn.message.stopReason) || turn.toolResults.some(r => r.isError)) {
-      this.failure = "Remise interrompue ou erreur dans le lot après task.finish ; aucun résultat final transféré.";
+    this.pendingCell = undefined;
+    // The entire tool batch must settle successfully: the agent never sees a later error, so the remise cannot account for it.
+    const failed = failedCells(turn);
+    if (failed.length) {
+      this.failure = `task.finish accepté dans ${cell}, mais erreur dans le lot : ${failed.join(", ")}. `
+        + "Une remise n'est transmise que si toutes les cellules du lot réussissent ; aucun résultat final transféré.";
+    } else if (signal?.aborted || ["error", "aborted", "length"].includes(turn.message.stopReason)) {
+      this.failure = `task.finish accepté dans ${cell}, mais remise interrompue ou réponse incomplète du modèle ; aucun résultat final transféré.`;
     } else this.accepted = candidate;
     return { action: "end" };
   }
