@@ -67,6 +67,8 @@ export interface AppState {
   agents: Record<string, AgentInfo>;
   agentOrder: string[];
   thread: ThreadItem[];
+  /** Conversation de chaque sous-agent : consignes reçues, réponses, cellules et délégations, comme le fil du principal. */
+  conversations: Record<string, ThreadItem[]>;
   cells: Record<string, Cell>;
   cellOrder: string[];
   /** Nombre de cellules écrites par les agents, hors cellules de l'hôte. */
@@ -104,6 +106,6 @@ export interface AppState {
 export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string; options?: { id: string; label: string }[] }
 
 export function initialState(): AppState {
-  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
+  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
     streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, nextKey: 0 };
 }

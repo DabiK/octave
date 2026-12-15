@@ -55,6 +55,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
     void client.send(pending).then(outcome => { if (outcome.ok) try { sessionStorage.removeItem(PENDING); } catch { /* Rien à effacer. */ } });
   }, [ready]);
 
+  // Sous-agent dont on lit la conversation : la saisie reste réservée au principal, qui lui donne ses consignes.
+  const child = agentId && agentId !== "main" ? state.agents[agentId] : undefined;
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
     : everLive.current ? undefined
@@ -76,9 +78,9 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
   return (
     <div class="app">
       <Boundary name="Agents">
-        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : view === "cells" && agentId ? agentId : "main"} settingsOpen={page === "settings"}
+        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
-          onSelect={id => { setPage("session"); if (id === "main") setView("thread"); else openCells(id); }} onSettings={() => setPage("settings")} />
+          onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
       </Boundary>
       {page === "settings" && (
         <main class="main">
@@ -99,7 +101,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
       )}
       <main class="main" hidden={page === "settings" || page === "home"}>
         <header class="topbar">
-          <h1 class="title ellipsis">{state.title || "Nouvelle session"}</h1>
+          <h1 class="title ellipsis">{child ? <><span class="muted">{state.title || "Nouvelle session"} › </span>{child.name}</> : state.title || "Nouvelle session"}</h1>
           <div class="grow" />
           <nav class="tabs" aria-label="Vues de la session">
             {tab("thread", "Fil")}
@@ -114,7 +116,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
         </Boundary>
         <div class="view" hidden={view !== "thread"}>
           <Boundary name="Fil">
-            <Thread state={state} live={live} waiting={waiting} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />
+            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />
           </Boundary>
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">
@@ -122,9 +124,17 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
               <button class="btn" onClick={() => setPage(unconnected ? "onboarding" : "settings")}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
             </div>
           )}
-          <Boundary name="Saisie">
-            <Composer state={state} connection={connection} client={client} />
-          </Boundary>
+          {child ? (
+            <div class="access">
+              <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de son agent parent ; écris au principal pour le relancer.</span>
+              <button class="btn" onClick={() => setAgentId("")}>Revenir au principal</button>
+              <button class="btn" onClick={() => openCells(child.id)}>Ses cellules</button>
+            </div>
+          ) : (
+            <Boundary name="Saisie">
+              <Composer state={state} connection={connection} client={client} />
+            </Boundary>
+          )}
         </div>
         {view === "branches" && (
           <div class="view">
