@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="338" viewBox="0 0 960 338" role="img" aria-labelledby="title desc">
+  <title id="title">Trois acheteurs, une seule place</title>
+  <desc id="desc">Sur 756 756 scénarios par stratégie, la place est vendue plusieurs fois dans 748 440 cas au départ, 461 160 après une nouvelle vérification et aucun avec la réservation atomique.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="338" rx="18" fill="url(#bg)"/>
+  <g font-family="system-ui, -apple-system, sans-serif" fill="#faf9ff">
+    <text x="32" y="47" font-size="25" font-weight="700">Scénarios avec survente</text>
+    <text x="928" y="46" text-anchor="end" font-size="19" fill="#d0cde4">756 756 scénarios par stratégie</text>
+    <path d="M32 70 H928" stroke="#48475e"/>
+    <text x="32" y="117" fill="#ffb592" font-size="15" font-weight="700" letter-spacing="1.3">PARENT</text>
+    <text x="142" y="118" font-size="20" font-weight="550">Code initial</text>
+    <text x="928" y="119" font-size="25" font-weight="700" text-anchor="end" fill="#ffb592">748 440</text>
+    <rect x="381" y="103" width="418" height="18" rx="6" fill="#34354e"/>
+    <rect x="381" y="103" width="413.41" height="18" rx="6" fill="#ffb592"/>
+    <text x="32" y="179" fill="#c1adff" font-size="15" font-weight="700" letter-spacing="1.3">FORK A</text>
+    <text x="142" y="180" font-size="20" font-weight="550">Dernière vérification</text>
+    <text x="928" y="181" font-size="25" font-weight="700" text-anchor="end" fill="#c1adff">461 160</text>
+    <rect x="381" y="165" width="418" height="18" rx="6" fill="#34354e"/>
+    <rect x="381" y="165" width="254.73" height="18" rx="6" fill="#c1adff"/>
+    <text x="32" y="241" fill="#7fe5c3" font-size="15" font-weight="700" letter-spacing="1.3">FORK B</text>
+    <text x="142" y="242" font-size="20" font-weight="550">Réservation atomique</text>
+    <text x="928" y="243" font-size="25" font-weight="700" text-anchor="end" fill="#7fe5c3">0</text>
+    <rect x="381" y="227" width="418" height="18" rx="6" fill="#34354e"/>
+    <path d="M32 273 H928" stroke="#48475e"/>
+    <text x="480" y="314" text-anchor="middle" fill="#93ebd1" font-size="22" font-weight="650">2 270 268 simulations · 4 appels au REPL</text>
+  </g>
+</svg>
