@@ -23,8 +23,10 @@ export interface EngineSettings {
 }
 
 export type AuthNotice = { state: "url"; url: string } | { state: "code"; url: string; code: string }
-  | { state: "info"; message: string } | { state: "prompt"; message: string };
-export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotice): void; prompt(message: string): Promise<string> }
+  | { state: "info"; message: string } | { state: "prompt"; message: string; options?: AuthOption[] };
+/** Choix proposé par le fournisseur : la réponse attendue est son `id`. */
+export interface AuthOption { id: string; label: string }
+export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotice): void; prompt(message: string, options?: AuthOption[]): Promise<string> }
 
 /** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
 export interface EngineControl {
@@ -47,6 +49,9 @@ export function createEngineControl(options: {
 }): EngineControl {
   const { access, signal } = options;
   let check = options.check;
+  // Chaque changement d'accès périme les vérifications en cours : une réponse lente ne doit pas réécrire l'état d'après.
+  let generation = 0;
+  const stale = () => { generation++; check = undefined; };
   const session = (): AgentSession => {
     const current = options.session();
     if (!current) throw new AgentRunError("Session indisponible.");
@@ -57,12 +62,17 @@ export function createEngineControl(options: {
   return {
     async settings() {
       const current = session(), model = current.agent.state.model, policy = current.thinking;
-      check ??= await access.verifyAccess(model, signal);
+      let verified = check;
+      if (!verified) {
+        const started = generation;
+        verified = await access.verifyAccess(model, signal);
+        if (started === generation) check = verified;
+      }
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
-      const available = check.state !== "missing" && check.state !== "denied";
+      const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
-        efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: check.note ?? "Accès au modèle indisponible." }),
+        efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Accès au modèle indisponible." }),
         providers: await access.providers(signal),
         models: access.list().map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
         defaults: readPreferences(options.authDirectory),
@@ -73,9 +83,10 @@ export function createEngineControl(options: {
       const current = session();
       await current.waitForResumeSave();
       current.configure(change);
-      check = undefined;
+      stale();
     },
     async setDefault(change) {
+      storage();
       if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
       try { writePreferences(options.authDirectory, change); }
@@ -84,29 +95,24 @@ export function createEngineControl(options: {
     async login(provider, interaction) {
       storage();
       try {
-        await access.login(provider, { signal: AbortSignal.any([signal, interaction.signal]), prompt: prompt => interaction.prompt(prompt.message),
+        await access.login(provider, { signal: AbortSignal.any([signal, interaction.signal]), prompt: prompt => interaction.prompt(prompt.message, prompt.type === "select" ? prompt.options.map(({ id, label }) => ({ id, label })) : undefined),
           notify(event) {
             if (event.type === "auth_url") interaction.notify({ state: "url", url: event.url });
             else if (event.type === "device_code") interaction.notify({ state: "code", url: event.verificationUri, code: event.userCode });
             else interaction.notify({ state: "info", message: event.message });
           } });
-      } finally { check = undefined; }
+      } finally { stale(); }
     },
     async logout(provider) {
       storage();
-      try { await access.forget(provider, signal); } finally { check = undefined; }
+      try { await access.forget(provider, signal); } finally { stale(); }
     },
     async setKey(provider, key) {
       storage();
-      try {
-        await access.setKey(provider, key, signal);
-        // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas gardée. Sans réseau, elle reste, non vérifiée.
-        const model = access.list().find(item => item.provider === provider);
-        if (model && (await access.verifyAccess(model, signal)).state === "denied") {
-          await access.forget(provider, signal);
-          throw new AgentRunError("Clé refusée par le fournisseur. Elle n’a pas été enregistrée.");
-        }
-      } finally { check = undefined; }
+      // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
+      // Sans réseau, la clé est gardée, non vérifiée.
+      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError("Clé refusée par le fournisseur. Elle n’a pas été enregistrée.");
+      try { await access.setKey(provider, key, signal); } finally { stale(); }
     },
   };
 }

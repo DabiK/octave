@@ -34,7 +34,8 @@ export class EngineHub {
   private turnId?: string;
   private closing?: string;
   private control?: EngineControl;
-  private login?: { provider: string; abort: AbortController; input?: (text: string) => void };
+  /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
+  private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.log = log;
@@ -81,7 +82,11 @@ export class EngineHub {
     if (!control) { refuse("Réglages indisponibles sur ce moteur."); return; }
     const settle = (work: Promise<void>, fallback: string, publish = true) => {
       void work.then(async () => { if (publish) await this.publishSettings(); accept(); })
-        .catch(error => { if (this.peers.has(peer)) refuse(error instanceof AgentRunError ? this.log.mask(error.message) : fallback); });
+        .catch(error => {
+          if (this.peers.has(peer)) refuse(error instanceof AgentRunError ? this.log.mask(error.message) : fallback);
+          // Un refus peut avoir changé l'état quand même : les clients le relisent.
+          if (publish) void this.publishSettings().catch(() => {});
+        });
     };
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
@@ -109,16 +114,22 @@ export class EngineHub {
       }
       case "login": {
         if (this.login) { refuse("Une connexion est déjà en cours."); return; }
-        const login = this.login = { provider: command.provider, abort: new AbortController() } as NonNullable<EngineHub["login"]>;
+        const login: NonNullable<EngineHub["login"]> = this.login = { provider: command.provider, abort: new AbortController(), shown: new Map() };
         const { provider } = command, signal = login.abort.signal;
-        const notice = (frame: object) => this.broadcast(wireCopy({ type: "auth", provider, ...frame }, text => this.log.mask(text)) as EngineMessage);
+        const notice = (frame: { state: string; [field: string]: unknown }) => {
+          const message = wireCopy({ type: "auth", provider, ...frame }, text => this.log.mask(text)) as EngineMessage;
+          if (frame.state === "url" || frame.state === "code") login.shown.set("lien", message);
+          if (frame.state === "prompt") login.shown.set("saisie", message);
+          this.broadcast(message);
+        };
         accept();
         void control.login(provider, { signal, notify: notice,
-          prompt: message => new Promise<string>((resolve, reject) => {
-            login.input = resolve;
+          prompt: (message, options) => new Promise<string>((resolve, reject) => {
+            if (signal.aborted) { reject(new AgentRunError("Connexion annulée.")); return; }
+            login.input = text => { login.shown.delete("saisie"); resolve(text); };
             signal.addEventListener("abort", () => reject(new AgentRunError("Connexion annulée.")), { once: true });
-            notice({ state: "prompt", message });
-          }) }).then(() => { signal.throwIfAborted(); notice({ state: "done" }); }, error => {
+            notice({ state: "prompt", message, ...(options ? { options } : {}) });
+          }) }).then(() => notice({ state: "done" }), error => {
           notice({ state: "failed", reason: signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
             : "Connexion échouée. Vérifiez le réseau et l'autorisation du fournisseur, puis recommencez." });
         }).catch(() => notice({ state: "failed", reason: "Connexion annulée." }))
@@ -161,6 +172,9 @@ export class EngineHub {
     this.peers.set(peer, ++this.peerGeneration);
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
     void this.publishSettings(peer).catch(() => {});
+    // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
+    for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
+    if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); }

@@ -39,7 +39,8 @@ export interface Settings {
   storage: string;
 }
 export type AuthStep =
-  | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info" | "prompt"; message: string }
+  | { state: "url"; url: string } | { state: "code"; url: string; code: string } | { state: "info"; message: string }
+  | { state: "prompt"; message: string; options?: { id: string; label: string }[] }
   | { state: "done" } | { state: "failed"; reason: string };
 
 export type Frame =
@@ -111,7 +112,12 @@ function auth(value: Fields): Frame | undefined {
   // Seul un lien http(s) est gardé : il sera ouvert par l'utilisateur.
   if (value.state === "url" && isHttp(value.url)) return { ...base, state: "url", url: value.url };
   if (value.state === "code" && isHttp(value.url) && text(value.code)) return { ...base, state: "code", url: value.url, code: value.code };
-  if ((value.state === "info" || value.state === "prompt") && typeof value.message === "string") return { ...base, state: value.state, message: value.message };
+  if (value.state === "info" && typeof value.message === "string") return { ...base, state: "info", message: value.message };
+  if (value.state === "prompt" && typeof value.message === "string") {
+    const options = Array.isArray(value.options) ? value.options.filter((item): item is { id: string; label: string } => isFields(item) && text(item.id) && typeof item.label === "string")
+      .map(({ id, label }) => ({ id, label })) : [];
+    return { ...base, state: "prompt", message: value.message, ...(options.length ? { options } : {}) };
+  }
   if (value.state === "done") return { ...base, state: "done" };
   if (value.state === "failed") return { ...base, state: "failed", reason: text(value.reason) ? value.reason : "Connexion échouée." };
 }

@@ -12,6 +12,7 @@ const about: Record<string, string> = {
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
   oauth: "Connecté", key: "Clé enregistrée", environment: "Clé lue dans l’environnement", none: "Non connecté",
 };
+const methodLabel: Record<string, string> = { browser: "Par le navigateur", device_code: "Par un code à saisir" };
 export const effortLabel: Record<string, string> = {
   off: "Aucun", minimal: "Minimal", low: "Faible", medium: "Moyen", high: "Élevé", xhigh: "Très élevé", max: "Max",
 };
@@ -80,8 +81,14 @@ export function Provider({ provider, step, client, place, card }: {
       )}
       {signingIn && step?.url && !step.code && <div class="sub">Autorise Octave dans ton navigateur : <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">ouvrir la page de connexion</a>. Cette page se met à jour dès que c’est fait.</div>}
       {signingIn && step?.url && step.code && <div class="sub">Saisis le code <code class="strong">{step.code}</code> sur <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">la page de connexion</a>.</div>}
-      {step?.state === "info" && <div class="sub">{step.message}</div>}
-      {step?.state === "prompt" && (
+      {step?.state === "info" && <div class="sub">Connexion en cours…</div>}
+      {step?.state === "prompt" && step.options && (
+        <div class="provider-form">
+          <span class="sub">Comment veux-tu te connecter ?</span>
+          {step.options.map(option => <button key={option.id} class="btn" disabled={request.busy} onClick={() => request.run({ type: "login_input", text: option.id })}>{methodLabel[option.id] ?? option.label}</button>)}
+        </div>
+      )}
+      {step?.state === "prompt" && !step.options && (
         <div class="provider-form">
           <label class="sub" for={`${input}-saisie`} title={step.message}>Si cette page ne se met pas à jour seule, colle ici l’adresse finale affichée par ton navigateur :</label>
           <input id={`${input}-saisie`} class="field grow-wide" value={answer} autocomplete="off" placeholder="http://localhost:1455/…" onInput={event => setAnswer(event.currentTarget.value)} />

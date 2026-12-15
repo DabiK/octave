@@ -116,7 +116,9 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   await real.initialize();
   // Aucun réseau : la vérification suit seulement la présence d'un accès.
   let denied = false;
-  const access = { ...real, async verifyAccess() { return denied ? { state: "denied" as const } : real.list({ configuredOnly: true }).some(model => model.provider === "opencode-go")
+  // Aucun réseau : la sonde de clé et la vérification d'accès sont remplacées.
+  const access = { ...real, async probeKey(provider: string, value: string) { if (provider !== "opencode-go" || value.length < 12) return real.probeKey(provider, value); return denied || value.includes("refusee") ? "denied" as const : "verified" as const; },
+    async verifyAccess() { return real.list({ configuredOnly: true }).some(model => model.provider === "opencode-go")
     ? { state: "verified" as const } : { state: "missing" as const, note: "Accès non configuré pour opencode-go." }; } };
   const model = real.resolve("opencode-go/deepseek-v4.1-flash", { requireAuth: false });
   const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max"), async waitForResumeSave() {}, configure() {},
@@ -161,6 +163,13 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   assert.ok(!readFileSync(log.path, "utf8").includes(key), "le journal ne contient pas la clé");
   assert.equal(log.mask(`voici ${key}`).includes(key), false, "la clé est masquée dès son enregistrement");
 
+  // Remplacer par une clé refusée garde l'ancienne.
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k3", provider: "opencode-go", key: "cle-refusee-0123456789abcdef" }));
+  await until(() => peer.ack("k3") !== undefined);
+  assert.equal(peer.ack("k3")?.ok, false);
+  assert.equal(JSON.parse(readFileSync(stored, "utf8"))["opencode-go"].key, key, "la clé valide n'est pas perdue");
+  await until(() => peer.of("settings").at(-1)!.settings.available);
+
   hub.handle(peer, JSON.stringify({ type: "logout", id: "o", provider: "opencode-go" }));
   await until(() => peer.ack("o") !== undefined);
   const removed = peer.of("settings").at(-1)!.settings;
@@ -175,6 +184,7 @@ test("une connexion par navigateur relaie son lien puis aboutit ou s'annule", ti
   hub.bindControl(fakeControl({ async login(provider, current) {
     interaction = current;
     current.notify({ state: "url", url: `https://auth.exemple.test/${provider}` });
+    if (provider === "openai-codex") { typed = await current.prompt("Select login method", [{ id: "browser", label: "Browser login" }]); return; }
     typed = await current.prompt("Colle l'adresse de retour");
   } }));
   const peer = new Peer();
@@ -186,6 +196,10 @@ test("une connexion par navigateur relaie son lien puis aboutit ou s'annule", ti
     { type: "auth", provider: "openai", state: "prompt", message: "Colle l'adresse de retour" }]);
   hub.handle(peer, JSON.stringify({ type: "login", id: "l2", provider: "openai-codex" }));
   assert.deepEqual(peer.ack("l2"), { type: "ack", id: "l2", ok: false, reason: "Une connexion est déjà en cours." });
+  // Un client qui arrive en cours de connexion revoit le lien et la saisie attendue : il peut suivre ou annuler.
+  const late = new Peer();
+  hub.attach(late);
+  assert.deepEqual(late.of("auth").map(frame => frame.state), ["url", "prompt"]);
   hub.handle(peer, JSON.stringify({ type: "login_input", id: "i", text: "http://localhost:1455/retour" }));
   assert.equal(peer.ack("i")?.ok, true);
   await until(() => peer.of("auth").at(-1)?.state === "done");
@@ -201,9 +215,29 @@ test("une connexion par navigateur relaie son lien puis aboutit ou s'annule", ti
   await until(() => peer.of("auth").at(-1)?.state === "failed");
   assert.deepEqual(peer.of("auth").at(-1), { type: "auth", provider: "openai", state: "failed", reason: "Connexion annulée." });
   assert.equal(interaction?.signal.aborted, true);
-  hub.handle(peer, JSON.stringify({ type: "login", id: "n", provider: "openai" }));
+  // Un fournisseur qui fait choisir la méthode : les options arrivent jusqu'au client, qui répond par leur identifiant.
+  hub.handle(peer, JSON.stringify({ type: "login", id: "n", provider: "openai-codex" }));
   assert.equal(peer.ack("n")?.ok, true, "une nouvelle connexion redevient possible");
+  await until(() => peer.of("auth").at(-1)?.provider === "openai-codex");
+  assert.deepEqual(peer.of("auth").at(-1), { type: "auth", provider: "openai-codex", state: "prompt", message: "Select login method", options: [{ id: "browser", label: "Browser login" }] });
+  assert.deepEqual(parseFrame(JSON.stringify(peer.of("auth").at(-1))), peer.of("auth").at(-1));
+  hub.handle(peer, JSON.stringify({ type: "login_input", id: "i3", text: "browser" }));
+  await until(() => peer.of("auth").at(-1)?.state === "done");
+  assert.equal(typed, "browser");
   hub.close("Fin de l’essai.");
+
+  // La vraie passerelle vers Pi : son lien, son code d'appareil et son choix de méthode sont traduits pour le client.
+  const seen: unknown[] = [];
+  const gateway = createEngineControl({ authDirectory: "/tmp/inutile", signal: new AbortController().signal, session: () => undefined,
+    access: { ...createModelAccess({}), async login(provider, pi) {
+      pi.notify({ type: "auth_url", url: `https://auth.exemple.test/${provider}` });
+      pi.notify({ type: "device_code", verificationUri: "https://auth.exemple.test/code", userCode: "AB-12" } as never);
+      seen.push(await pi.prompt({ type: "select", message: "Méthode", options: [{ id: "browser", label: "Navigateur", description: "ignorée" }] }));
+    } } });
+  await gateway.login("openai-codex", { signal: new AbortController().signal, notify: notice => { seen.push(notice); },
+    prompt: async (message, options) => { seen.push([message, options]); return "browser"; } });
+  assert.deepEqual(seen, [{ state: "url", url: "https://auth.exemple.test/openai-codex" }, { state: "code", url: "https://auth.exemple.test/code", code: "AB-12" },
+    ["Méthode", [{ id: "browser", label: "Navigateur" }]], "browser"]);
 
   // Une connexion qui échoue pendant que le fournisseur attend encore une saisie : la saisie est abandonnée,
   // sinon le serveur de retour du fournisseur garderait son port et le moteur ne s'arrêterait pas.

@@ -41,12 +41,12 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
 | `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |
-| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Enregistre une clé API dans le stockage privé d’Octave (`auth.json`, `0600`). Seul `opencode-go` en accepte une. |
+| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Interroge le fournisseur avec la clé, puis l’enregistre dans le stockage privé d’Octave (`auth.json`, `0600`). Une clé refusée n’est pas enregistrée et ne remplace pas la précédente. Seul `opencode-go` en accepte une. |
 
 | Moteur → client | Champs |
 | --- | --- |
 | `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
-| `auth` | `provider` et `state` : `url` (`url` à ouvrir), `code` (`url`, `code`), `info` ou `prompt` (`message`), `done`, `failed` (`reason`). Envoyée à tous les clients pendant une connexion. |
+| `auth` | `provider` et `state` : `url` (`url` à ouvrir), `code` (`url`, `code`), `info` (`message`), `prompt` (`message` et, pour un choix, `options` : `id`, `label` ; le client répond par `login_input` avec l’`id` choisi ou le texte demandé), `done`, `failed` (`reason`). Envoyée à tous les clients pendant une connexion. Un client qui arrive en cours de connexion reçoit de nouveau le lien et la saisie attendue. |
 
 Quand `settings.available` est faux, `send` est refusé avec `settings.reason`. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
 

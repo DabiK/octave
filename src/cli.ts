@@ -224,7 +224,7 @@ async function main(): Promise<void> {
       hub!.bindSession(session, unavailableReason);
       const { createEngineControl } = await import("./engine/control.ts");
       hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
-        ...(invalidModel ? {} : { check }) }));
+        check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
         throw new AgentRunError(`Démarrage du moteur impossible${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);

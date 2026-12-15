@@ -343,7 +343,8 @@ export function reduce(state: AppState, frame: Frame): AppState {
 
 /** Vrai quand le moteur annonce ses réglages et qu'aucun fournisseur n'a d'accès : la page propose alors la connexion. */
 export function needsConnection(state: AppState): boolean {
-  return state.settings !== undefined && state.settings.providers.every(provider => provider.connection === "none");
+  const providers = state.settings?.providers ?? [];
+  return providers.length > 0 && providers.every(provider => provider.connection === "none");
 }
 
 export { initialState };

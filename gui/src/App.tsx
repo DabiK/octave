@@ -40,7 +40,10 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
     <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>
   );
   if (page === "onboarding") return (
-    <div class="app">
+    <div class="app column">
+      <Boundary name="Connexion">
+        <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+      </Boundary>
       <Boundary name="Connexion aux fournisseurs">
         <Onboarding state={state} client={client} live={live} onDone={() => setPage("session")} />
       </Boundary>

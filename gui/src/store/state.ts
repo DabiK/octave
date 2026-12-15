@@ -92,7 +92,7 @@ export interface AppState {
 }
 
 /** Dernière étape d'une connexion par navigateur ; le lien et le code restent affichables pendant une demande de saisie. */
-export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string }
+export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string; options?: { id: string; label: string }[] }
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], cells: {}, cellOrder: [], cellCount: 0,
