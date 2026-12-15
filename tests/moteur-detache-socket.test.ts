@@ -182,7 +182,8 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     const client = new Client(t, info);
     await client.through("live", t.signal);
     client.ws.send(JSON.stringify({ type: "send", id: "sans-clé", text: "essai" }));
-    const [ack] = await client.through("ack", t.signal);
+    // Les réglages publiés après `live` peuvent précéder l'accusé.
+    const ack = (await client.through("ack", t.signal)).find(frame => frame.type === "ack");
     assert.ok(ack?.type === "ack" && !ack.ok);
     assert.match(ack.reason, /npm run chat.*\/login/);
     assert.equal(child.kill(signal), true);

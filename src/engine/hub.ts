@@ -67,7 +67,8 @@ export class EngineHub {
     const control = this.control;
     if (!control) return;
     const settings = await control.settings();
-    this.unavailableReason = settings.available ? undefined : settings.reason;
+    // Le refus déjà annoncé (avec sa marche à suivre) reste tant que l'accès manque ; il tombe dès qu'il revient.
+    this.unavailableReason = settings.available ? undefined : this.unavailableReason ?? settings.reason;
     const message = wireCopy({ type: "settings", settings }, text => this.log.mask(text)) as EngineMessage;
     if (!peer) this.broadcast(message);
     else if (this.peers.has(peer)) this.send(peer, message);
