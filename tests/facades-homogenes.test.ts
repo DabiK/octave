@@ -271,5 +271,8 @@ async with shared('demo_lot1') as env:
         assert "env.demo_lot1['objective']" in str(erreur), str(erreur)
     else:
         raise AssertionError('lecture acceptée')
-    assert env.demo_lot1['objective'] == 'initial'`]);
+    assert env.demo_lot1['objective'] == 'initial'
+    env.demo_lot1['objective'] = 'nouveau'
+async with shared('demo_lot1') as env:
+    assert env.demo_lot1 == {'objective': 'nouveau'}`]);
 });
