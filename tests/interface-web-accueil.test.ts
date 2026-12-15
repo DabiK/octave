@@ -44,6 +44,7 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
   const started: { folder: string; resume?: string }[] = [];
   const server = await startGuiServer({ root: dist, engine: id => engines[id ?? "principal"], supervisor: {
     async home(engine) { return { folders: [], sessions: [], current: engine, live: [] }; },
+    async journal() { return { events: [] }; },
     async start(request) { started.push(request); engines.m1 = { url: "ws://127.0.0.1:5111/", token: "b".repeat(64) }; return "m1"; },
   } });
   t.after(() => server.close());

@@ -1,10 +1,10 @@
 // Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
 // Le seul état propre au lanceur est la liste des dossiers déjà ouverts, gardée dans le dossier privé des réglages.
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { listSessions, sessionLogRoot } from "../../src/session-log.ts";
+import { inspectSession, listSessions, sessionLogRoot } from "../../src/session-log.ts";
 
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
@@ -84,4 +84,49 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
   }
   sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   return { folders, sessions: sessions.slice(0, MAX_SESSIONS) };
+}
+
+/** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */
+export const JOURNAL_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Événements d'une session passée, retrouvée parmi les dossiers connus : l'identifiant ne sert jamais de chemin.
+ * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
+ */
+export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new Error("Session inconnue.");
+  for (const entry of readFolders(directory)) {
+    // Seule la session demandée est inspectée, et seulement dans un dossier où elle existe : pas de parcours de toutes les sessions.
+    const root = sessionLogRoot(entry.path, environment);
+    if (!existsSync(join(root, sessionId, "session.json"))) continue;
+    let inspection: Awaited<ReturnType<typeof inspectSession>>;
+    try { inspection = await inspectSession(root, sessionId, { tail: 0 }); } catch { continue; }
+    if (resolve(inspection.identity.cwd) !== entry.path) continue;
+    const title = sessionTitle(root, sessionId);
+    const session: RecentSession = { id: sessionId, folder: entry.path, startedAt: inspection.identity.startedAt, status: inspection.status,
+      model: inspection.identity.model, ...(title ? { title } : {}) };
+    const path = join(root, sessionId, "events.jsonl");
+    let text: string, start: number;
+    try {
+      const size = statSync(path).size;
+      start = Math.max(0, size - JOURNAL_BYTES);
+      const descriptor = openSync(path, "r");
+      try {
+        const buffer = Buffer.alloc(size - start);
+        let filled = 0;
+        while (filled < buffer.length) {
+          const read = readSync(descriptor, buffer, filled, buffer.length - filled, start + filled);
+          if (read === 0) break;
+          filled += read;
+        }
+        text = buffer.subarray(0, filled).toString("utf8");
+      } finally { closeSync(descriptor); }
+    } catch { throw new Error("Journal de session illisible."); }
+    const lines = text.split("\n");
+    if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
+    const events: unknown[] = [];
+    for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
+    return { session, events, truncated: start > 0 };
+  }
+  throw new Error("Session inconnue.");
 }

@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { readJournal, rememberFolder } from "../gui/server/home.ts";
+import { startGuiServer } from "../gui/server/static.ts";
+import { replayJournal } from "../gui/src/store/journal.ts";
+import { agentRows, sessionEntries } from "../gui/src/store/sessions.ts";
+import { SessionLog } from "../src/session-log.ts";
+
+function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method: "POST", headers }, response => {
+      let text = "";
+      response.setEncoding("utf8").on("data", chunk => { text += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, body: text }));
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
+test("la page relit une session passée depuis son journal sans lancer de moteur", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-sessions-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const settings = join(root, "reglages"), project = join(root, "projet");
+  mkdirSync(project);
+  const environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const log = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment });
+  let listener: ((event: unknown) => void) | undefined;
+  log.onAgent({ subscribe: (next: (event: unknown) => void) => { listener = next; return () => {}; } } as unknown as Parameters<SessionLog["onAgent"]>[0], "main");
+  listener!({ type: "message_start", message: { role: "user", content: [{ type: "text", text: "Résume le dépôt" }] } });
+  listener!({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "## Résumé\nTrois modules." }], stopReason: "stop" } });
+  log.finish("finished");
+  rememberFolder(settings, project);
+  const id = log.identity.sessionId;
+
+  const journal = await readJournal(settings, id, environment);
+  assert.equal(journal.session.folder, project);
+  assert.equal(journal.truncated, false);
+  const state = replayJournal(id, journal.session.model, journal.events);
+  assert.deepEqual(state.thread.map(item => item.kind), ["user", "assistant"]);
+  assert.equal(state.thread[1]?.kind === "assistant" && state.thread[1].text, "## Résumé\nTrois modules.");
+  assert.equal(state.session?.activity, "closed");
+  for (const bad of ["00000000-0000-4000-8000-000000000000", "../../etc/passwd", 3]) await assert.rejects(readJournal(settings, bad, environment), /Session inconnue/);
+
+  const dist = join(root, "dist");
+  mkdirSync(dist);
+  writeFileSync(join(dist, "index.html"), "<!doctype html>");
+  const asked: string[] = [];
+  const server = await startGuiServer({ root: dist, engine: () => ({ url: "ws://127.0.0.1:4999/", token: "a".repeat(64) }), supervisor: {
+    async home() { return {}; }, async start() { return "principal"; },
+    async journal(sessionId) { asked.push(sessionId); return readJournal(settings, sessionId, environment); },
+  } });
+  t.after(() => server.close());
+  const origin = server.origins[0]!, headers = { Origin: origin, "Content-Type": "application/json" };
+  const key = /#cle=([0-9a-f]{64})$/.exec(server.mintLink("principal"))![1];
+  const { launcher } = JSON.parse((await http(server.port, "/api/session", headers, { key })).body) as { launcher: string };
+  assert.equal((await http(server.port, "/api/journal", headers, { session: id })).status, 403, "sans secret");
+  assert.equal((await http(server.port, "/api/journal", headers, { launcher: "b".repeat(64), session: id })).status, 403);
+  assert.equal((await http(server.port, "/api/journal", headers, { launcher, session: 3 })).status, 400);
+  assert.equal((await http(server.port, "/api/journal", headers, { launcher, session: "../x" })).status, 422);
+  const reply = await http(server.port, "/api/journal", headers, { launcher, session: id });
+  assert.equal(reply.status, 200);
+  assert.equal((JSON.parse(reply.body) as { events: unknown[] }).events.length, journal.events.length);
+  assert.ok(!reply.body.includes("a".repeat(64)), "aucun jeton dans le journal servi");
+  assert.deepEqual(asked, ["../x", id]);
+});
+
+test("une session arrêtée en plein travail se relit sans cellule ni worker en cours", () => {
+  const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
+  const state = replayJournal(id, "openai/gpt-essai", [
+    event("turn_started", {}, "main"),
+    event("tool_started", { toolName: "python_repl", toolCallId: "c1", code: "x = 1" }, "main"),
+    event("worker_created", { name: "testeur", parentAgentId: "main", kind: "spawn", depth: 1 }, "child:1"),
+  ]);
+  assert.deepEqual(Object.values(state.cells).map(cell => cell.status), ["interrupted"]);
+  assert.equal(state.agents["child:1"]?.status, "cancelled");
+});
+
+test("la barre latérale range chaque session avec son principal et ses sous-agents", () => {
+  const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
+  const state = replayJournal(id, "openai/gpt-essai", [
+    event("user_message", { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, "main"),
+    event("worker_created", { name: "lecteur", parentAgentId: "main", kind: "spawn", depth: 1 }, "child:1"),
+    event("worker_created", { name: "vérificateur", parentAgentId: "child:1", kind: "spawn", depth: 2 }, "child:2"),
+  ]);
+  const row = (sessionId: string, startedAt: string, title?: string) => ({ id: sessionId, folder: "/p", startedAt, status: "finished", model: "m", ...(title ? { title } : {}) });
+  const home = { folders: [], live: ["b"], currentSession: id, sessions: [row("a", "2026-11-01", "Ancienne"), row(id, "2026-12-01"), row("b", "2026-11-20", "Autre moteur"), row("c", "2026-11-10")] };
+  home.sessions.sort((x, y) => y.startedAt.localeCompare(x.startedAt));
+  assert.deepEqual(sessionEntries(state, home).map(entry => [entry.id, entry.kind, entry.title]),
+    [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session sans message"], ["a", "past", "Ancienne"]]);
+  assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
+  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["principal", 0], ["lecteur", 1], ["vérificateur", 2]]);
+});

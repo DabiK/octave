@@ -182,6 +182,10 @@ Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve`
 
 `npm run gui` starts the engine and opens a local web interface on the same session: thread, agents, cells and questions. [Web interface](docs/interface-web.md).
 
+![Web interface: a past session with its table, delegation and handoff, and the sessions sidebar with each session's agents](assets/interface-web/fil.png)
+
+![The same session in light theme](assets/interface-web/clair.png)
+
 ## Models and access
 
 - **With ChatGPT**, `npm run chatgpt` uses the sign-in saved by Octave and ignores API keys. Choose a model with `/model` and adjust reasoning effort with `/effort`.

@@ -182,6 +182,10 @@ Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve
 
 `npm run gui` lance le moteur et ouvre une interface web locale sur la même session : fil, agents, cellules et questions. [Interface web](docs/interface-web.md).
 
+![Interface web : une session relue avec son tableau, sa délégation et sa remise, et la liste des sessions avec leurs agents](assets/interface-web/fil.png)
+
+![La même session en thème clair](assets/interface-web/clair.png)
+
 ## Modèles et accès
 
 - **Avec ChatGPT**, `npm run chatgpt` utilise la connexion enregistrée par Octave et ignore les clés API. Choisissez le modèle avec `/model` et l’effort de raisonnement avec `/effort`.
