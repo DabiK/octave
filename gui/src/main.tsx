@@ -7,6 +7,12 @@ import { createEngineClient } from "./protocol/client.ts";
 import { PENDING, createLauncher } from "./protocol/launcher.ts";
 import { createStore } from "./store/store.ts";
 import { Boundary } from "./views/Boundary.tsx";
+import { createTheme } from "./theme.ts";
+
+// Avant tout rendu, pour que la page ne clignote pas dans l'autre thème.
+let storage: Storage | undefined;
+try { storage = localStorage; } catch { /* Stockage refusé : thème du système. */ }
+const theme = createTheme(document.documentElement, storage, matchMedia("(prefers-color-scheme: light)"));
 
 interface Access { url: string; token: string; launcher?: string }
 const STORAGE = "octave:moteur";
@@ -64,6 +70,6 @@ else {
     // Effacé seulement une fois envoyé : un rechargement avant l'envoi le garde.
     if (typeof saved?.text === "string" && saved.engine === new URLSearchParams(location.search).get("moteur")) pending = saved.text;
   } catch { /* Rien à reprendre. */ }
-  render(<Boundary name="Octave"><App store={store} client={client} launcher={launcher} pending={pending} /></Boundary>, root);
+  render(<Boundary name="Octave"><App store={store} client={client} launcher={launcher} pending={pending} theme={theme} /></Boundary>, root);
   client.start();
 }

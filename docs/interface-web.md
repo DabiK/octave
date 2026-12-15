@@ -42,6 +42,8 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 Les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivées, avec la mention « à venir ».
 
+La rubrique Apparence des réglages choisit le thème : Système (par défaut, suit le réglage clair ou sombre de l’ordinateur), Sombre ou Clair. Le choix reste dans ce navigateur.
+
 ## Premier lancement et fournisseurs
 
 Quand aucun fournisseur n’est connecté, la page s’ouvre sur deux étapes : connecter un fournisseur, puis choisir le modèle et l’effort par défaut. « Plus tard » ferme ces étapes ; elles restent accessibles par les réglages.
