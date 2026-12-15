@@ -983,7 +983,8 @@ export class AgentSession {
         }
       }
       child.duration = Date.now() - child.started;
-      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null });
+      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
+        ...(child.error ? { error: child.error } : {}) });
     }
   }
 }

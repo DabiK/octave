@@ -33,3 +33,20 @@ Fonctionnalité: Façades Python homogènes pour les agents
     Quand l'agent importe ce module et un module de la bibliothèque standard de même nom qu'un fichier du projet
     Alors le module du projet s'importe directement
     Et la bibliothèque standard garde la priorité
+
+  Scénario: le retour de task.finish se lit comme la remise soumise
+    Étant donné un worker qui remet son travail avec task.finish
+    Quand il lit r.status, r.pending et l'affichage du retour dans la même cellule
+    Alors la cellule réussit et l'affichage reste borné
+    Et le parent reçoit la remise
+
+  Scénario: une remise annulée par une erreur du lot en donne la raison
+    Étant donné un worker dont la cellule lève une exception après un task.finish accepté
+    Quand le parent lit sa remise en erreur
+    Alors r.error et print(r) citent task.finish, la cellule et le type de l'exception, sans son texte
+    Et le journal garde ce type et cette raison, masqués
+
+  Scénario: une réponse libre se lit dans l'affichage de la remise
+    Étant donné un worker qui répond en texte libre sans task.finish
+    Quand le parent affiche sa remise
+    Alors print(r) montre le statut unstructured et un extrait borné de r.answer_text

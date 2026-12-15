@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,15 +9,16 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
+import { SessionLog } from "../src/session-log.ts";
 
 const catalog = createModelAccess({ OPENCODE_GO_API_KEY: "test-only" });
 const selector = "opencode-go/deepseek-v4.1-flash";
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
-function reply(model: Model<Api>, codes: string[]) {
+function reply(model: Model<Api>, codes: string[], text = "fini") {
   const stopReason = codes.length ? "toolUse" : "stop";
   const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(), usage,
-    content: codes.length ? codes.map((code, i) => ({ type: "toolCall", id: `c${i}`, name: "python_repl", arguments: { code } })) : [{ type: "text", text: "fini" }] };
+    content: codes.length ? codes.map((code, i) => ({ type: "toolCall", id: `c${i}`, name: "python_repl", arguments: { code } })) : [{ type: "text", text }] };
   const events = createAssistantMessageEventStream();
   queueMicrotask(() => { events.push({ type: "done", reason: stopReason, message }); events.end(); });
   return events;
@@ -24,11 +26,11 @@ function reply(model: Model<Api>, codes: string[]) {
 
 const FINISH = "await task.finish(dict(status='done', artifact={'ok': True}, checks=['cellules exécutées'], remaining=[]))";
 
-/** Exécute les cellules du principal dans un vrai Python. Les workers remettent aussitôt. Une cellule en erreur fait échouer le test. */
-async function principal(cells: string[], options: SessionOptions = {}) {
+/** Exécute les cellules du principal dans un vrai Python. Les workers jouent `worker` (par défaut, remettent aussitôt). Une cellule du principal en erreur fait échouer le test. */
+async function principal(cells: string[], options: SessionOptions = {}, worker: (model: Model<Api>, request: string) => ReturnType<typeof reply> = model => reply(model, [FINISH])) {
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
     const request = JSON.stringify(context.messages.find(message => message.role === "user"));
-    if (!request.includes("principal-facades")) return reply(model, [FINISH]);
+    if (!request.includes("principal-facades")) return worker(model, request);
     return reply(model, context.messages.some(message => message.role === "toolResult") ? [] : [...cells, FINISH]);
   } }, selector, undefined, options);
   try {
@@ -167,4 +169,55 @@ assert sys.path[-1] == os.getcwd() and sys.path.count(os.getcwd()) == 1`], { cwd
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+test("le retour de task.finish se lit comme la remise soumise", { timeout: 20_000 }, async () => {
+  await principal([`r = await task.run('mission enfant', name='enfant')
+assert r.status == 'done', (repr(r), r.error)
+assert r.artifact['ok'] is True and len(r.artifact['texte']) == 5000 and r.checks == ['relu']`], {}, model => reply(model, [`soumis = await task.finish(dict(status='done', artifact={'ok': True, 'texte': 'x' * 5000}, checks=['relu'], remaining=[]))
+print('status:', soumis.status, soumis.pending)
+assert soumis.pending is True and soumis['status'] == 'done' and soumis.checks == ['relu'] and soumis.remaining == []
+assert soumis.artifact['ok'] is True and len(soumis.artifact['texte']) == 5000
+affichage = repr(soumis)
+assert 'pending=True' in affichage and "status='done'" in affichage and len(affichage) < 400, affichage
+assert 'pending' in type(soumis).__doc__ and 'lot' in type(soumis).__doc__`]));
+});
+
+test("une remise annulée par une erreur du lot en donne la raison", { timeout: 20_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "harness-facades-journal-"));
+  const secret = "jeton-tres-prive-8191";
+  const log = new SessionLog({ root, mode: "one-shot", model: selector, secrets: [secret] });
+  try {
+    await principal([`r = await task.run('mission enfant', name='enfant')
+assert r.status == 'error', repr(r)
+for fragment in ('task.finish', 'cell-2', 'Fuite'):
+    assert fragment in r.error, (fragment, r.error)
+assert '-'.join(['texte', 'prive']) not in r.error, r.error
+affichage = repr(r)
+assert 'error=' in affichage and 'task.finish' in affichage and 'Fuite' in affichage, affichage`], { onTrace: log.onTrace, onAgent: log.onAgent },
+    model => reply(model, [`${FINISH}\nraise type('Fuite-${secret}', (Exception,), {})('-'.join(['texte', 'prive', 'de', 'l', 'exception']))`]));
+    log.finish("finished");
+    const raw = readFileSync(log.path, "utf8");
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    for (const fragment of [secret, "texte-prive"]) assert.ok(!raw.includes(fragment), fragment + " : " + raw.split("\n").find(line => line.includes(fragment)));
+    const python = events.find(event => event.type === "python_error" && event.agentId === "child:1");
+    assert.match(python?.data.errorType, /^Fuite-\[REDACTED\]$/);
+    const settled = events.find(event => event.type === "agent_settled" && event.agentId === "child:1");
+    assert.equal(settled?.data.status, "error");
+    assert.match(settled?.data.error.text, /task\.finish.*cell-2.*Fuite-\[REDACTED\]/s);
+  } finally {
+    log.finish("finished");
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("une réponse libre se lit dans l'affichage de la remise", { timeout: 20_000 }, async () => {
+  const report = "Rapport libre : " + "constat ".repeat(200);
+  await principal([`r = await task.run('mission enfant', name='enfant')
+assert r.status == 'unstructured' and r.answer_text == ${JSON.stringify(report)}
+affichage = repr(r)
+assert "status='unstructured'" in affichage and "answer_text='Rapport libre : constat" in affichage, affichage
+assert len(affichage) < 600 and str(len(r.answer_text)) in affichage and 'r.answer_text' in affichage, affichage
+assert 'answer_text' not in repr(await task.run('mission enfant structurée', name='structure'))`], {},
+    (model, request) => request.includes("structurée") ? reply(model, [FINISH]) : reply(model, [], report));
 });
