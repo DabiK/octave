@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="336" viewBox="0 0 960 336" role="img" aria-labelledby="title desc">
+  <title id="title">Trois façons de travailler dans Octave</title>
+  <desc id="desc">Avec python_repl, l’agent principal peut travailler dans son Python persistant, confier une mission à un worker indépendant ou créer un fork qui reprend sa conversation et ses variables copiables.</desc>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#aaa0f3" opacity=".16"/>
+    </pattern>
+    <linearGradient id="bg" x2="1" y2=".5">
+      <stop stop-color="#23223d"/>
+      <stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="336" rx="18" fill="url(#bg)"/>
+  <rect width="465" height="336" rx="18" fill="url(#grid)"/>
+  <g fill="none" stroke-width="2.5">
+    <path d="M288 168 C365 168 333 65 412 65 H439" stroke="#90e4cb"/>
+    <path d="M288 168 H439" stroke="#c1b2ff"/>
+    <path d="M288 168 C365 168 333 271 412 271 H439" stroke="#ffb996"/>
+  </g>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <rect x="36" y="106" width="254" height="124" rx="16" fill="#2c2a48" stroke="#766e9d"/>
+    <text x="163" y="153" text-anchor="middle" fill="#fff" font-weight="650" font-size="24">Agent principal</text>
+    <text x="163" y="193" text-anchor="middle" fill="#c1b2ff" font-family="ui-monospace, monospace" font-size="20">python_repl</text>
+    <circle cx="290" cy="168" r="6" fill="#e1dcff"/>
+    <g fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <g stroke="#90e4cb" transform="translate(465 65)">
+        <circle r="26" fill="#1b3537" stroke-width="1.5"/>
+        <path d="M-11 -7 L-4 0 L-11 7 M1 7 H11"/>
+      </g>
+      <g stroke="#c1b2ff" transform="translate(465 168)">
+        <circle r="26" fill="#302b48" stroke-width="1.5"/>
+        <circle cx="-7" cy="-7" r="4"/><circle cx="7" cy="7" r="4"/>
+        <path d="M2 -7 H11 M-11 7 H-2"/>
+      </g>
+      <g stroke="#ffb996" transform="translate(465 271)">
+        <circle r="26" fill="#392c30" stroke-width="1.5"/>
+        <path d="M0 10 V6 C0 -2 -10 3 -10 -6 M0 6 C0 -2 10 3 10 -6"/>
+        <circle cy="11" r="2"/><circle cx="-10" cy="-9" r="2"/><circle cx="10" cy="-9" r="2"/>
+      </g>
+    </g>
+    <g font-size="24" font-weight="650">
+      <text x="516" y="59" fill="#90e4cb">Travail direct</text>
+      <text x="516" y="162" fill="#c1b2ff">Worker</text>
+      <text x="516" y="265" fill="#ffb996">Fork</text>
+    </g>
+    <g font-size="19" fill="#e3e3ed">
+      <text x="516" y="87">Réutiliser les données en mémoire</text>
+      <text x="516" y="190">Déléguer avec un Python indépendant</text>
+      <text x="516" y="293">Explorer une piste à partir de l’état copié</text>
+    </g>
+  </g>
+</svg>

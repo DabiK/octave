@@ -1,0 +1,430 @@
+# Guide d’Octave
+
+[Présentation](../README.md) · [Installation](#démarrage) · [Modèles](#modèles-et-accès) · [Moteur détaché](#moteur-détaché) · [Terminal](#dans-le-terminal) · [Python et délégation](#sous-le-capot) · [Rappels](#rappels-programmables) · [Dépannage](#dépannage) · [Développement](#développer-et-explorer)
+
+Les commandes de lancement s’exécutent à la racine du dépôt Octave, sauf indication contraire.
+
+## Démarrage
+
+Installez **Node.js 24 ou plus récent**, npm, [uv](https://docs.astral.sh/uv/) et Bash. Dans un terminal macOS ou Linux, vérifiez que `node -v`, `npm -v`, `uv --version` et `bash --version` fonctionnent.
+
+```sh
+git clone https://github.com/DabiK/octave.git
+cd octave
+npm ci
+npm run setup:python
+npm run setup:browser  # facultatif pour les missions sans navigateur
+npm run chatgpt
+```
+
+`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état. Réservez ce dossier à Octave.
+
+### Première connexion ChatGPT
+
+1. Dans la TUI, tapez `/login openai` si votre compte n’est pas encore connecté.
+2. **Ctrl+O** ouvre le lien. **Ctrl+Y** le copie. Autorisez la connexion dans le navigateur. Si le retour automatique échoue, collez l’URL de retour dans la saisie dédiée. **Échap** ou `/cancel` annule la connexion.
+3. Une nouvelle conversation avec `npm run chatgpt` démarre sur **Sol 6.2** avec l’effort demandé `max`. Pour passer à **Astra 6.3**, tapez `/model openai/gpt-6.3-astra`. Utilisez `/model` pour parcourir le catalogue et `/effort` pour vérifier l’effort effectif. Les droits et quotas de votre compte s’appliquent.
+
+Le catalogue est fourni par Pi. Après une mise à jour d’Octave, lancez `npm ci` puis redémarrez le chat pour retrouver les nouveaux modèles.
+
+Ce lancement utilise les connexions ChatGPT d’Octave. Il ignore les clés API enregistrées ou exportées, `PI_MODEL` et le fichier `.env.local`. Il ne lit aucune connexion globale de Pi ou de Codex. L’autre connexion ChatGPT est disponible via `/login openai-codex`. Pour déconnecter un fournisseur, utilisez `/logout openai` ou `/logout openai-codex`.
+
+**Premier essai** — envoyez ces deux messages successivement, en attendant la réponse entre les deux.
+
+```text
+Sans modifier de fichier, trouve les dix plus gros fichiers TypeScript suivis par Git. Garde le résultat dans une variable Python nommée fichiers.
+À partir de fichiers, donne le total et les trois plus gros chemins, sans refaire le parcours.
+```
+
+Le résultat apparaît sous la cellule. **Ctrl+T** déplie le code et **Ctrl+O** ouvre le détail. Revenez au fil avec **Échap**, puis tapez `/vars fichiers` pour inspecter la variable. **F1** ouvre l’aide. Fermez avec `/exit`, puis reprenez dans le même dossier avec `npm run chatgpt -- --resume`.
+
+> Python et Bash disposent des droits de votre utilisateur. Travaillez dans un dossier de confiance. Les demandes, les workers et les synthèses peuvent consommer le quota du compte.
+
+### Autres fournisseurs et clés API
+
+`npm run chat` conserve le lancement général. Il accepte aussi les connexions ChatGPT. Pour utiliser une clé, copiez [`.env.example`](../.env.example) dans `.env.local` et renseignez le fournisseur choisi. Après `/logout`, une clé d’environnement peut redevenir active dans ce mode.
+
+```sh
+npm run chat
+npm --silent start -- "Présente la structure de ce dépôt et ses points d’entrée."
+```
+
+## Modèles et accès
+
+Avec `npm run chat`, `npm run serve` ou `npm start`, `PI_MODEL` choisit explicitement le fournisseur et le modèle. Le défaut reste **`opencode-go/deepseek-v4.1-flash`**, même si seule une clé OpenAI est présente.
+
+| Sélecteur | Accès utilisé |
+| :--- | :--- |
+| `opencode-go/<modèle>` | `OPENCODE_GO_API_KEY`, sinon `OPENCODE_API_KEY` |
+| `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
+| `openai-codex/<modèle>` | Connexion `/login openai-codex` |
+
+```sh
+# Catalogue local, sans appel fournisseur
+npm --silent start -- --models
+
+# Exemple de sélection explicite avec une clé OpenAI configurée
+PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelques lignes."
+```
+
+- Ces trois commandes chargent `.env.local`. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
+- Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
+- Si le dossier de connexion est trop permissif, le lancement général peut utiliser les clés de l’environnement. Le mode `npm run chatgpt` les ignore toujours. `/login` et `/logout` restent indisponibles pendant ce lancement.
+- Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
+- Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
+
+Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
+
+## Moteur détaché
+
+Lancez le moteur dans un terminal et rejoignez-le depuis un autre.
+
+```sh
+npm run serve
+node src/cli.ts --attach
+```
+
+Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run serve -- --port 49152 --allow-origin http://localhost:5173` fixe le port et ajoute une origine autorisée. La commande directe est `node src/cli.ts --serve`. Le moteur affiche son adresse et le chemin du fichier privé `engine.json`, qui contient le jeton de connexion.
+
+`--attach` choisit la session la plus récemment démarrée parmi celles qui possèdent un `engine.json`. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Avec une entrée et une sortie dans un terminal, le client ouvre la TUI plein écran. Elle affiche l’historique de la conversation, puis les messages, agents et cellules en direct, y compris les tours lancés par un autre client. Avec une entrée ou une sortie redirigée, le client ligne envoie les lignes saisies et affiche les réponses complètes et les remises structurées du principal.
+
+Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](tui.md#rejoindre-un-moteur-détaché).
+
+Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](protocole-moteur.md).
+
+## Dans le terminal
+
+**F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
+
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. Les entrées redirigées restent séquentielles.
+
+À la fin de chaque tour, le [bilan des tokens](tui.md#lire-le-bilan-des-tokens) indique le total du tour et le cumul de session, sous-agents et synthèses compris. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
+
+Dans la TUI, **Ctrl+C** arrête le tour en cours et deux pressions au repos à moins de deux secondes d’intervalle quittent le chat. Une erreur fournisseur s’affiche en note et rend l’invite avec le même historique et les mêmes variables Python.
+
+L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal. Après 10 secondes sans événement, il indique le temps écoulé depuis le dernier signal. Le fil identifie les cellules par leur premier commentaire ou, à défaut, la première ligne d’instruction. Voir le [guide du terminal](tui.md).
+
+| Commande | Usage |
+| :--- | :--- |
+| `/help` | Commandes et raccourcis disponibles |
+| `/answer q1 texte` | Répondre en cours de tour par un texte libre ou le numéro d’une option, en TUI locale ou attachée |
+| `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
+| `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
+| `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
+| `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
+| `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
+| `/session` | Afficher l’identifiant et le chemin du journal local |
+| `/compact status` | Afficher l’occupation, l’état de publication et l’usage de la dernière synthèse |
+| `/compact [consigne]` | Demander une synthèse avant le prochain appel du principal |
+| `/skills` | Voir les skills découverts dans le projet |
+| `/new` | Fermer le contexte et repartir avec un Python neuf |
+| `/settings` | Régler l'affichage pour ce lancement |
+| `/exit` · `/quit` | Fermer les agents et quitter |
+
+Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées.
+
+### Conversations longues
+
+La [compaction](compaction.md) est active dans le chat et le moteur. Par défaut, au-delà de 60 % du contexte, le principal reçoit une invitation. À 85 % au plus tard, Octave tente une synthèse à la prochaine requête éligible. Pour orienter la reprise, tapez par exemple `/compact conserve les décisions et les tests en attente`, puis envoyez la suite de votre demande. Le Python reste vivant. En cas de refus ou d’expiration, Octave conserve le contexte précédent. Pour lancer une nouvelle conversation sans compaction, utilisez `npm run chatgpt -- --compaction off`.
+
+### Travailler sur un autre projet
+
+Le répertoire courant devient celui du Python et des commandes. Pour lancer Octave depuis le projet cible :
+
+```sh
+OCTAVE_DIR=/chemin/vers/octave
+cd /chemin/du/projet
+node "$OCTAVE_DIR/src/cli.ts" --chat --chatgpt
+```
+
+À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
+
+Au démarrage, Octave charge les consignes `AGENTS.md` — avec priorité à `AGENTS.override.md` — de la racine Git jusqu'au répertoire courant. La consigne la plus proche prévaut. Hors dépôt Git, seul le répertoire courant est consulté.
+
+Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/skills/` aux mêmes niveaux. Leur nom, description et chemin sont présentés à l'agent, qui lit le `SKILL.md` au besoin. Les ressources globales du home, plugins, extensions et serveurs MCP ne sont pas chargés par cette découverte.
+
+Quand la délégation est active, Octave ajoute son guide `shared-repl` au catalogue, même pour un autre projet. En solo, il omet ce guide intégré. Un skill du projet de même nom reste disponible dans les deux modes. Les profils sans découverte de ressources gardent un catalogue vide.
+
+### Vérifier une interface web
+
+`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. Pour préparer Chromium, lancez `npm run setup:browser` à la racine d’Octave, y compris après un changement de version de Playwright. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
+
+Pour vérifier cette installation, `npm run check:browser` ouvre deux pages `about:blank` indépendantes depuis deux Python et vérifie leur état. Ce contrôle facultatif ne sollicite aucun modèle et reste séparé de `npm run check`.
+
+En solo comme en équipe, le [guide playwright-cli](../.agents/skills/playwright-cli/SKILL.md) apparaît dans `/skills` lorsque la découverte est activée. Le guide du projet a priorité s’il porte le même nom. L’agent lit les instructions au besoin et appelle la CLI depuis `bash()` dans `python_repl`. Vous pouvez par exemple adresser cette demande à Octave une fois l’application lancée.
+
+> Vérifie la connexion sur http://localhost:3000 avec le compte de test du projet. Reproduis le problème sur mobile, corrige-le puis contrôle le résultat dans le navigateur.
+
+Chaque Python dispose d’une session nommée distincte. Le navigateur se lance à la demande, sans fenêtre par défaut. Les commandes successives dans le même dossier retrouvent la page ouverte. Le guide prévoit `playwright-cli close` en fin de vérification. À la fermeture du Python, Octave tente aussi de fermer sa session par défaut depuis son dossier de départ. Les sorties automatiques restent dans le répertoire temporaire du Python. Une capture enregistrée explicitement dans le projet y reste. Les sessions de navigation ne sont ni copiées dans un fork ni restaurées par `--resume`.
+
+### Inspecter une session
+
+Chaque conversation CLI écrit un journal privé sous `.harness-state/sessions/<UUID>/`, dans le projet courant. Le chat indique l’identifiant court. `/session` affiche le chemin complet. Le mode `--debug` l’affiche dès le démarrage. Pour une session démarrée dans le dépôt Octave, ouvrez un autre terminal dans ce même dépôt :
+
+```sh
+npm --silent start -- --sessions
+npm --silent start -- --session UUID --worker analyse --tail 50
+```
+
+Remplacez `UUID` par l'identifiant listé et `analyse` par le nom du worker. Ces commandes n'utilisent ni fournisseur ni Python. `HARNESS_SESSION_LOG_DIR` permet de choisir un dossier commun explicite. Les journaux conservent des extraits de messages, de code et de remises, ainsi que des compteurs de sortie Python regroupés par agent, cellule et canal sur des fenêtres de 100 ms. Ils restent sur disque après la sortie, sans rotation automatique. Le filtrage des secrets connus ne couvre pas toute donnée sensible.
+
+### Reprendre après fermeture
+
+```sh
+npm run chatgpt -- --resume
+npm run chat -- --resume
+npm run serve -- --resume UUID
+```
+
+`--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
+
+La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
+
+Après la réponse de chaque tour du chat ou du moteur, y compris en cas d’échec ou d’interruption, Octave sauvegarde le transcript du principal, l’historique des cellules et les variables Python sérialisables. Le dossier `resume` reste sur la machine, lisible par vous seul, sous `.harness-state/sessions/<UUID>/` par défaut. La version désignée par `resume/current.json` contient `transcript.json`, `history.json` et, lorsque la copie Python réussit, le dossier `python/`. Si la copie échoue ou si le kernel s’est arrêté, Octave publie le transcript et l’historique avec `"python": null` dans le transcript. Les échecs sont journalisés et le chat affiche une note au premier échec de chaque série. Octave synchronise les fichiers et les dossiers avant de supprimer l’ancienne version. `/new` crée un autre dossier et laisse l’ancienne sauvegarde disponible.
+
+Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
+
+## Sous le capot
+
+```mermaid
+flowchart LR
+    U[Demande] --> A[Agent principal · Pi]
+    A -->|python_repl| P[Python persistant]
+    P --> F[Fichiers · Bash · données]
+    P -->|task.run / task.spawn| H[Hôte TypeScript]
+    H --> W[Worker Pi + Python séparé]
+    W -->|remise| H
+    H -->|résultat| P
+```
+
+Le principal comprend la demande, réalise le travail ou délègue selon le besoin, puis restitue. Son prompt recommande la délégation pour une contribution indépendante, une compétence distincte ou une isolation utile du contexte ; un protocole explicitement demandé reste prioritaire. Les lectures, calculs et résultats peuvent rester dans Python : seuls les extraits affichés ou explicitement transmis entrent dans le contexte du modèle.
+
+<details>
+<summary><strong>Primitives Python et délégation</strong></summary>
+
+Les primitives suivantes sont préchargées dans `python_repl`. Ce sont des cellules exécutées par l'agent, pas des commandes à saisir dans le chat :
+
+Chaque façade se présente : `print(task)`, `print(repl)` ou `print(process)` affichent une courte fiche d’usage, et `help(task.spawn)` détaille une méthode. Les retours des façades ont une forme commune : `r.champ` et `r['champ']` lisent la même valeur, `print(r)` montre les champs et `r.to_dict()` rend un dictionnaire ordinaire. Le dossier de lancement est ajouté en fin de `sys.path` : les paquets du projet s’importent directement, sans masquer la bibliothèque standard.
+
+```python
+# Lire et filtrer localement, en conservant les données complètes.
+from pathlib import Path
+readme = Path("README.md").read_text(encoding="utf-8")
+titres = [ligne for ligne in readme.splitlines() if ligne.startswith("#")]
+print(titres)
+
+# Lancer une commande avec un délai explicite en secondes.
+resultat = await bash("rg --files src", timeout=30)
+print(resultat.exit_code, resultat.output[:2000])
+```
+
+### Dialoguer et attendre plusieurs travaux
+
+Le principal peut informer et poser une question pendant le tour. Dans le terminal, répondez par exemple avec `/answer q1 2` pour la deuxième option ou `/answer q1 Les deux` pour une réponse libre. [Guide de la TUI](tui.md#répondre-au-principal).
+
+```python
+q = await user.ask("Quelle version vérifier ?", options=["V2", "V3"])
+job = await process.start("git status --short")
+event = await wait_any(q, job, timeout=30)
+if event is not None and event.source is job:
+    await user.notify("État du dépôt disponible")
+choix = q.answer if q.answered else await q.wait()
+print(choix)
+```
+
+- `user.ask` rend la main dès l’affichage. Si la réponse reste non lue, le principal reçoit un avis au prochain appel modèle. Une réponse tardive peut reporter la remise si le budget le permet. Les questions expirent en fin de tour et ne sont ni copiées dans un fork ni restaurées. En mode ponctuel ou en entrée locale redirigée, `user.notify` reste disponible et `user.ask` échoue immédiatement.
+- `wait_any` accepte des poignées de workers, des processus, des questions et des tâches ou futures Python déjà lancées. Le premier résultat expose `source` et `result`. Le délai facultatif en secondes renvoie `None` à expiration. Les autres travaux continuent. Les attentes individuelles se composent aussi avec `asyncio.gather`.
+- Les réponses transitent en mémoire. Les sorties, variables et messages qui les réutilisent suivent les règles habituelles de visibilité et de sauvegarde. Évitez les secrets.
+
+### Rechercher et lire sur le web
+
+```python
+hits = await web.search("python asyncio documentation", limit=3)
+print([(h.title, h.url, h.snippet) for h in hits])
+page = await web.read(hits[0].url)
+print(page.url, page.title, page.text[:800], page.links[:3])
+```
+
+`web.search` transmet les mots recherchés à Bing et extrait jusqu’à dix liens des résultats HTML publics. Ce format peut changer et le service peut limiter les requêtes. Sans résultat exploitable, Python reçoit une erreur explicite. Aucune clé ni installation supplémentaire. Évitez les informations privées dans les requêtes et les URL.
+
+`web.read` lit les pages HTTP(S) publiques et les fichiers texte, avec cinq redirections au maximum et une limite de 4 Mio. Les scripts ne sont pas exécutés. Utilisez Playwright pour les pages dynamiques. Le délai d’attente est de 25 secondes. `HARNESS_NETWORK_MODE=disabled` désactive ces deux opérations. Les agents disposent toujours des droits réseau de leur environnement.
+
+### Processus et images
+
+Pour lancer une commande et continuer à travailler, utilisez une poignée dans le Python de l’agent.
+
+```python
+tests = await process.start("npm test")
+await tests.notify_on_exit()
+# Dans une autre cellule, pendant que les tests tournent
+print(await tests.status(), await tests.tail(20))
+# Après la fin ou lorsque la suite du travail en dépend
+resultat = await tests.wait(timeout=30)
+print(resultat.exit_code)
+```
+
+Le délai de `wait` laisse la commande en vie. `await tests.stop()` arrête son groupe. Lancez la commande sans `&`. L’avis facultatif signale le PID et le code de sortie au prochain appel naturel de cet agent, sans réveil automatique. `await process.list()` donne les statuts et `process.get(pid)` retrouve une poignée. Chaque Python retient au plus 32 entrées et écarte une commande terminée pour faire de la place. Les commandes peuvent traverser plusieurs messages du chat tant que le même Python reste actif. Elles sont arrêtées à sa fermeture et ne sont pas restaurées par une reprise ou un fork. Pour arrêter une commande en cours après une interruption de tour, utilisez sa poignée.
+
+Pour inspecter une capture réalisée avec une CLI de navigateur, un graphique ou un autre fichier local, l’agent peut joindre des pixels à sa prochaine décision.
+
+```python
+await repl.image("capture.png")
+```
+
+Le modèle doit accepter les images. PNG et JPEG uniquement, 12 Mio maximum par fichier et quatre images au plus avant le prochain appel. Pi adapte le rendu à 2 000 pixels par côté et à 2 Mio encodés par image. Cette action transmet le contenu au fournisseur. Les pixels joints sont temporaires et restent hors des journaux, de la synthèse et du transcript de reprise. Conservez le fichier si une nouvelle inspection est nécessaire. Un fichier modifié sera relu dans son état courant. Une image encodée manuellement dans du texte ou une variable Python suit les règles ordinaires de ces données.
+
+Pour déléguer une tâche autonome :
+
+```python
+remise = await task.run(
+    "Lire README.md et relever les commandes de démarrage",
+    constraints="Ne modifier aucun fichier",
+)
+if remise.status in ("done", "partial", "blocked"):
+    await task.finish(remise)
+```
+
+`task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
+
+`await task.wait(h, timeout=2)` attend au plus deux secondes, puis renvoie la remise disponible ou le statut `running`. Le worker continue dans ce dernier cas. Le délai accepte de 0 à 30 secondes. Sans délai, l’attente se poursuit jusqu’à la remise. Avec plusieurs cibles, le délai est commun et chaque cible conserve son propre résultat.
+
+`await task.list()` liste les enfants directs, leur nom, leur modèle et leur statut de mission, sans charger les livrables. Chaque entrée peut servir de cible à `task.wait` ou `task.collect`. Une réponse libre donne `unstructured` et son texte se lit dans `r.answer_text`. Une mission déclarée `blocked` garde ce statut même après la fin de l’exécution. `await task.models("deepseek", limit=8)` recherche les modèles configurés. Pour en sélectionner un, passez son attribut `selector` à `model=`.
+
+Le paramètre `cwd` de `task.spawn` et `task.run` choisit un dossier existant, absolu ou relatif au dossier de lancement du parent. Le worker y charge les consignes et skills du projet. Préparez vos worktrees avec Git avant de les désigner. Les agents conservent les permissions du compte local. Par défaut, un fork garde le répertoire de départ du principal.
+
+```python
+h = await task.spawn("Vérifier le contrat public", cwd="../revue", keep=True)
+# Tant qu’il travaille, si la consigne change
+await task.steer(h, "Inclure les clients historiques")
+premiere = await task.wait(h)
+# Une fois la remise obtenue, si un complément est nécessaire
+await task.follow_up(h, "Préciser le cas limite détecté")
+suite = await task.wait(h)
+```
+
+Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
+
+Pour les anciennes cellules, ajoutez `from rlm import rlm` avant le premier appel à `rlm`. Seul `task` est préchargé pour déléguer. L’ancienne collecte indique la fin de l’exécution même si la mission est bloquée.
+
+Sans `name`, `task.spawn` et `task.run` tirent le nom de quelques mots de la mission, en minuscules ASCII séparées par des tirets, sur 24 caractères au plus. Si aucun mot ne convient, le nom de départ est `tache`. Si le nom a déjà été utilisé dans la session, Octave ajoute `-2`, `-3` et ainsi de suite.
+
+`task.fork` ouvre plutôt une branche avec la conversation et une copie des variables Python du principal. `task.checkpoint` permet de conserver un point de départ nommé. Les changements de variables de la branche ne reviennent pas au parent ; les objets non copiables sont signalés. Les forks sont réservés au principal, restent terminaux et conservent le préfixe de la conversation active pour favoriser le cache. Après compaction, ils héritent de la vue synthétisée. Seul le principal peut relire les archives.
+
+Pour essayer une modification sans la publier dans le dossier du parent, créez une copie temporaire du projet Git.
+
+```python
+a = await task.fork("Essayer une autre implémentation", workspace="isolated")
+remise = await task.wait(a)
+patch = await task.diff(a)
+print(patch[:3000])
+# Dans une cellule suivante, après examen
+await task.merge(a)  # ou await task.discard(a) pour abandonner
+```
+
+La copie part des fichiers présents au lancement du fork, même avec un checkpoint Python. Elle conserve le sous-dossier courant du projet, les modifications locales indexées ou non et les fichiers non suivis non ignorés. Elle a son propre dépôt Git avec un commit initial local, sans historique ni dépôt distant du parent. Les fichiers ignorés non suivis (notamment les dépendances), le dossier `.harness-state` à la racine et l’index du parent restent hors de la copie. Les sous-modules et les liens symboliques absolus ou sortant du projet ne sont pas pris en charge. Une cible de lien qui remonte après un nom de dossier, comme `dossier/../fichier`, est aussi refusée pour éviter les chemins ambigus. Les permissions locales restent les mêmes. Utilisez des chemins relatifs dans la copie, car les chemins absolus hérités peuvent encore désigner le parent.
+
+Après la fin de la branche, `task.diff` donne son patch Git depuis le lancement, y compris les nouveaux fichiers non ignorés. `task.merge` applique ce patch au dossier du parent sans indexer ni créer de commit dans celui-ci. Si un chemin concerné a changé dans le parent, Octave refuse la fusion et conserve la copie pour examen. Une fusion réussie, `task.discard`, `task.delete` ou la fin du tour supprime la copie. La remise reste lisible après fusion ou abandon jusqu’à la fin du tour.
+
+Les espaces `shared` permettent de mettre en commun des données structurées, indépendamment des variables privées de chaque Python :
+
+```python
+async with shared('tasks', 'infos') as env:
+    env.tasks = [{'title': 'Vérifier les index', 'state': 'todo'}]
+    env.infos = {}
+
+h = await task.spawn(
+    'Choisir une tâche et publier les observations utiles',
+    access={'tasks': 'write', 'infos': 'append'},
+)
+remise = await task.wait(h)
+```
+
+Dans un bloc, les listes et dictionnaires se manipulent normalement : `append`, `+=`, affectation, `del`, boucles et filtres. Les changements sont publiés ensemble à la sortie, après contrôle des droits et des versions. `SharedConflict` impose une nouvelle lecture; le bloc n'est jamais rejoué automatiquement. `read` autorise la consultation, `append` les ajouts sans changer l'existant, `write` toutes les modifications de l'espace. Sans `access`, un enfant n'a aucun accès au tableau. `task.fork` accepte les mêmes droits et consulte le tableau courant, même depuis un ancien checkpoint.
+
+Le [skill shared-repl](../.agents/skills/shared-repl/SKILL.md) détaille les règles et les limites. Les droits concernent le tableau, sans constituer une sandbox du Python. Fonctions, générateurs et connexions ne sont pas partagés par cette interface.
+
+Pour répartir des tâches, `shared.lots` crée un tableau de lots identifiés et versionnés individuellement. Les agents peuvent réserver un lot libre et obtenir un conflit détaillé si son état a changé. Avec `team_brief` à l’admission, ils peuvent partager une progression et adresser un message au propriétaire d’un lot. Dans `await team.roster()`, `done` indique que l’agent a terminé son exécution. Pour connaître le résultat de sa mission, son parent consulte `await task.list()` ou `await task.collect(h)`.
+
+Quand un message arrive dans une boîte qui n’a aucun non-lu, un avis horodaté apparaît à l’appel modèle suivant. Tant qu’il reste des messages non lus, le rappel revient tous les cinq appels du destinataire. Les messages qui arrivent entre deux avis rejoignent le prochain rappel. Une dernière vérification intervient avant la remise si le budget le permet. `HARNESS_TEAM_REMINDER_EVERY` règle l’intervalle. La valeur `0` conserve la consultation manuelle.
+
+</details>
+
+Pour choisir le mode de délégation :
+
+```sh
+npm run chat -- --subagents off   # mode solo : délégation refusée côté hôte
+npm run chat -- --max-depth 1     # enfants directs seulement, au lieu de 2 niveaux
+```
+
+## Rappels programmables
+
+Pendant une demande, chaque agent peut se laisser des rappels dans son Python. Aucun rythme personnel n’est imposé. Par exemple, demandez à Octave de programmer un contrôle de compatibilité avant de rendre son travail.
+
+```python
+ci = await reminder.after(minutes=10, message="Vérifier la CI")
+await reminder.after(calls=3, message="Réexaminer le diagnostic")
+await reminder.before("finish", message="Vérifier la compatibilité des sessions")
+print(await reminder.list())
+await reminder.cancel(ci)
+```
+
+- **Délai ou nombre d’appels**. Le modèle reçoit le texte au prochain appel naturel éligible. Avec `calls=1`, c’est sa prochaine décision. Les synthèses et les appels des autres agents ne comptent pas. Une échéance ne réveille pas un agent, ne coupe pas une cellule et ne lance aucune commande.
+- **Répétition bornée**. `await reminder.every(minutes=15, count=4, message="Contrôler la progression")` regroupe les échéances manquées dans un seul avis avec leur nombre.
+- **Données partagées**. `await reminder.on_change("suivi", message="Relire le bilan")` signale une fois le prochain changement de version, même si l’agent en est l’auteur. Pour un tableau de lots, préciser un lot existant avec `lot="T1"`. Les droits de lecture sont contrôlés au départ puis à la livraison. L’avis ne contient pas la valeur.
+- **Avant la fin**. `before("finish")` demande explicitement un point de contrôle qui peut coûter un appel de plus. Octave reporte une seule fois la réponse libre ou la remise `task.finish`, en commun avec la dernière vérification de la boîte d’équipe. Si le plafond d’appels est atteint, la remise reste prioritaire. Après le contrôle, l’agent peut corriger son travail et rendre sa réponse définitive.
+
+Les rappels survivent à la compaction pendant la demande en cours. Ils expirent à la fin de la demande, à son interruption ou à la fermeture de l’agent. Un worker ou un fork démarre avec une liste vide. Les avis sont transitoires. Une erreur de transport peut empêcher leur livraison. Un agent peut conserver au plus 16 rappels de 512 caractères chacun. Évitez les secrets dans les messages, car le code des cellules peut apparaître dans les journaux. [Protocole et résultats des essais](validation/rappels/bilan.md).
+
+## Limites
+
+| Sujet | Comportement actuel |
+| :--- | :--- |
+| Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
+| Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
+| Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
+| Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
+| Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |
+| Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
+| Compaction | Une synthèse peut perdre des détails. La jauge estime les ajouts depuis le dernier usage mesuré. Les archives privées occupent de la place sur disque. |
+| Plateformes | Windows reste non vérifié. |
+
+## Dépannage
+
+| Symptôme | Action |
+|---|---|
+| Le terminal affiche une erreur de lancement Python | Vérifiez `uv --version` et relancez `npm run setup:python` à la racine d’Octave. |
+| Le modèle Go apparaît alors que vous utilisez ChatGPT | Lancez `npm run chatgpt`, puis `/login openai` si nécessaire. |
+| Prêt (accès non vérifié) | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
+| Une réponse semble bloquée | Consultez l’activité et les cellules avec **Ctrl+O**. **Ctrl+C** interrompt le tour. Attendez le retour de l’invite avant de poursuivre. |
+| Une sauvegarde manque | Vérifiez le dossier de travail, la liste `npm --silent start -- --sessions` et les droits des dossiers privés. La sauvegarde suit le premier tour. |
+| Les touches affichent des caractères bruts | Ouvrez un terminal interactif avec entrée et sortie non redirigées. Avec un tube, Octave traite une ligne par message. |
+
+## Version stable et recherche
+
+La version stable expose `python_repl`, la liste simple des noms Python après synthèse, les forks intégraux et les checkpoints. L’inventaire enrichi automatique, le registre `keep/recall/forget` et l’héritage sélectif restent expérimentaux. La règle H3 de report des synthèses n’est pas activée.
+
+[Vision](research/octave/VISION.md) · [Protocole de benchmark](research/octave/BENCHMARK.md) · [Résultats et décisions H1 à H5](research/octave/JOURNAL.md)
+
+## Développer et explorer
+
+Les contrôles suivants ne lancent aucun fournisseur réel :
+
+```sh
+npm run check:runtime-source
+npm run check
+npm run build
+```
+
+Les tests utilisent des transports modèle contrôlés avec la boucle Pi et de vrais processus Python. Pour afficher l'aide de la CLI : `npm --silent start -- --help` ; pour les diagnostics du chat : `npm run chat -- --debug`.
+
+| Point d'entrée | Rôle |
+| :--- | :--- |
+| [`src/cli.ts`](../src/cli.ts) · [`src/chat.ts`](../src/chat.ts) | Lancement, conversation et commandes |
+| [`src/session.ts`](../src/session.ts) · [`python/harness_task.py`](../python/harness_task.py) | Agents, délégation, forks et remises |
+| [`src/repl-tool.ts`](../src/repl-tool.ts) · [`src/python-runtime.ts`](../src/python-runtime.ts) | Outil Pi et transport vers le Python persistant |
+| [`src/agent-resources.ts`](../src/agent-resources.ts) | Découverte des consignes et skills |
+| [`tools/bench/`](../tools/bench/) · [`tools/bench-code/`](../tools/bench-code/) | Comparateurs documentaires et de code, séparés du lancement ordinaire |
+
+Les benchmarks peuvent lancer de vrais fournisseurs et générer des frais ; ils ne font pas partie de `npm test`. Leur présence ne constitue pas une garantie de performance.
+
+Le runtime Python embarqué provient de **PrimeIntellect/prime-agent** ; ses sources sont conservées sans modification, avec leurs [notices et leur provenance](../vendor/prime-agent-runtime/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.
