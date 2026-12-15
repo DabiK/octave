@@ -138,8 +138,11 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
   const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
   const now = useNow(running);
   const streaming = state.streaming[agentId];
+  // Un autre agent ouvert repart du bas de son fil, quelle que soit la position lue dans le précédent.
+  const shown = useRef(agentId);
   useLayoutEffect(() => {
     const element = scroller.current;
+    if (shown.current !== agentId) { shown.current = agentId; pinned.current = true; }
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
   const empty = items.length === 0 && !streaming;
@@ -167,13 +170,13 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
             case "assistant": return (
               <div key={item.key} class="column gap">
                 <Markdown text={item.text} />
-                {item.truncated && <div class="muted small">Extrait du journal : la réponse complète arrive avec la fin du tour.</div>}
+                {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
                 <Remise item={item} />
               </div>
             );
             case "cell": {
               const cell = state.cells[item.cell];
-              return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={() => onOpenCells("", cell.key)} /> : null;
+              return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={() => onOpenCells(main ? "" : agentId, cell.key)} /> : null;
             }
             case "delegation": {
               const agent = state.agents[item.agentId];

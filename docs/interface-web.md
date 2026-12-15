@@ -30,10 +30,10 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 ## Ce que la page montre
 
-- **Barre latérale** : le principal et ses agents, avec leur état. Un clic sur un agent ouvre ses cellules.
+- **Barre latérale** : le principal et ses agents, avec leur état. Un clic sur un agent ouvre sa conversation.
 - **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
 - **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort du principal entre deux tours.
-- **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de son agent parent. Les messages viennent des extraits bornés du journal.
+- **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de son agent parent. Pendant un tour, « Arrêter le tour » y interrompt le principal et toute son équipe. Les messages viennent des extraits bornés du journal.
 - **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.
 - **Lots** : tableaux de lots partagés (état, propriétaire, version, titre), noms et versions des espaces, droits délégués à chaque worker, messages et progressions de l’équipe, rappels en attente. Relu à l’ouverture, à chaque changement d’activité et toutes les 2 s pendant un tour. Aucune valeur d’espace n’arrive dans la page.
 - **Branches** : pendant un tour, les branches isolées des workers, leurs fichiers modifiés et le diff de chacun avec le point de départ. Une branche terminée s’intègre au projet ou s’abandonne, après confirmation, tant que le tour dure : à la fin du tour, le moteur supprime les branches non réglées. Le diff d’une branche qui travaille encore se lit à la demande. Ses vérifications et ce qui reste à faire viennent de sa remise.
