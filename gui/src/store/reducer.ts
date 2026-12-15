@@ -293,6 +293,8 @@ function apply(state: AppState, frame: Frame): void {
   switch (frame.type) {
     case "hello": {
       const previous = state.session;
+      // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
+      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -331,6 +333,11 @@ function apply(state: AppState, frame: Frame): void {
       state.auth[provider] = { ...(running && previous.url ? { url: previous.url } : {}), ...(running && previous.code ? { code: previous.code } : {}), ...step };
       break;
     }
+    case "variables":
+      state.variables[frame.agentId] = frame.snapshot;
+      if (state.variable?.agentId === frame.agentId) state.variable = undefined;
+      break;
+    case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "ack": break;
   }
 }

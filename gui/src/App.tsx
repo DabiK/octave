@@ -11,8 +11,9 @@ import { Settings } from "./views/Settings.tsx";
 import { needsConnection } from "./store/reducer.ts";
 import { Sidebar } from "./views/Sidebar.tsx";
 import { Thread } from "./views/Thread.tsx";
+import { Variables } from "./views/Variables.tsx";
 
-type View = "thread" | "cells";
+type View = "thread" | "cells" | "variables";
 type Page = "session" | "settings" | "onboarding";
 
 export function App({ store, client }: { store: Store; client: EngineClient }) {
@@ -72,7 +73,7 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
           <nav class="tabs" aria-label="Vues de la session">
             {tab("thread", "Fil")}
             {tab("cells", `Cellules · ${state.cellCount}`)}
-            <button class="tab" disabled title="Variables Python : à venir">Variables<span class="soon">à venir</span></button>
+            {tab("variables", "Variables")}
             <button class="tab" disabled title="Lots partagés : à venir">Lots<span class="soon">à venir</span></button>
           </nav>
         </header>
@@ -93,6 +94,13 @@ export function App({ store, client }: { store: Store; client: EngineClient }) {
             <Composer state={state} connection={connection} client={client} />
           </Boundary>
         </div>
+        {view === "variables" && (
+          <div class="view">
+            <Boundary name="Variables">
+              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} />
+            </Boundary>
+          </div>
+        )}
         {view === "cells" && (
           <div class="view">
             <Boundary name="Cellules">
