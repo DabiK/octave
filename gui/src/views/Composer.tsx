@@ -30,7 +30,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
       setWaiting(undefined);
       if (outcome.ok) {
         draft.forget();
-        if (mode === "steer") setNotice({ text: "Correction transmise : le principal la lira à sa prochaine décision.", bad: false });
+        if (mode === "steer") setNotice({ text: "Correction transmise : elle sera lue à la prochaine décision.", bad: false });
         return;
       }
       draft.restore(message);
@@ -53,13 +53,13 @@ export function Composer({ state, connection, client }: { state: AppState; conne
   const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
     : stopped ? "Moteur arrêté"
     : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
-    : turn ? "Réoriente le principal pendant qu’il travaille" : "Écris au principal";
+    : turn ? "Réoriente le travail en cours" : "Écris un message";
   return (
     <div class="composer-wrap">
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
       <div class="composer">
-        <label class="sr-only" for="message">Message au principal</label>
+        <label class="sr-only" for="message">Message</label>
         <textarea id="message" rows={2} value={text} placeholder={placeholder} disabled={closed || stopped}
           onInput={event => draft.set(event.currentTarget.value)}
           onKeyDown={event => {
@@ -68,14 +68,14 @@ export function Composer({ state, connection, client }: { state: AppState; conne
         <div class="composer-bar">
           {settings ? (
             <>
-              <label class="sr-only" for="saisie-modele">Modèle du principal</label>
+              <label class="sr-only" for="saisie-modele">Modèle de la session</label>
               <ModelSelect id="saisie-modele" value={settings.model} settings={settings} disabled={!live || turn || changing.busy} onChange={model => changing.run({ type: "configure", model })} />
               <label class="sr-only" for="saisie-effort">Effort de raisonnement</label>
               <EffortSelect id="saisie-effort" value={settings.effort} levels={settings.efforts} disabled={!live || turn || changing.busy} onChange={effort => changing.run({ type: "configure", effort })} />
             </>
           ) : (
             <>
-              <span class="meta" title="Modèle du principal, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
+              <span class="meta" title="Modèle de la session, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
               {session?.effort && <span class="meta">Effort {session.effort}</span>}
             </>
           )}

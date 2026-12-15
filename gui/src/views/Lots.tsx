@@ -28,7 +28,7 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
     const timer = setInterval(refresh, 2000);
     return () => clearInterval(timer);
   }, [live, activity]);
-  const name = (id: string) => id === "main" ? "principal" : state.agents[id]?.name ?? id;
+  const name = (id: string) => id === "main" ? "session" : state.agents[id]?.name ?? id;
   const agents = Object.entries(view?.access ?? {});
   const reminders = Object.entries(view?.reminders ?? {});
   const progress = Object.entries(view?.progress ?? {});
@@ -43,7 +43,7 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
       {empty && (
         <div class="empty left">
           <div>Aucune coordination dans cette session</div>
-          <div class="sub">Les lots apparaissent quand le principal crée un tableau avec <span class="mono">shared.lots</span>, les droits quand il délègue un accès à un espace partagé.</div>
+          <div class="sub">Les lots apparaissent quand la session crée un tableau avec <span class="mono">shared.lots</span>, les droits quand elle délègue un accès à un espace partagé.</div>
         </div>
       )}
       {view?.lots.map(table => {
@@ -91,7 +91,7 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
               })}
             </tbody>
           </table>
-          <div class="sub pad-top">Le principal écrit dans tous les espaces.</div>
+          <div class="sub pad-top">La session écrit dans tous les espaces.</div>
         </section>
       )}
       {(view?.messages.length || progress.length) ? (

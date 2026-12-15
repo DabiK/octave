@@ -4,17 +4,18 @@ import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
 import { ChevronDown, ChevronRight, Gear, Plus } from "./icons.tsx";
 import type { Home, Launcher } from "../protocol/launcher.ts";
-import { agentRows, sessionEntries } from "../store/sessions.ts";
+import { agentRows, sessionEntries, sessionRow } from "../store/sessions.ts";
 import type { SessionEntry } from "../store/sessions.ts";
 import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
 
+/** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
   if (connection.phase === "offline") return { text: "reconnexion", tone: "warn" };
   if (connection.phase === "stopped") return { text: "moteur arrêté", tone: "off" };
   if (connection.phase !== "live") return { text: "connexion", tone: "off" };
   const activity = state.session?.activity;
-  return activity === "turn" ? { text: "en cours", tone: "run" } : activity === "closed" ? { text: "fermé", tone: "off" } : { text: "prêt", tone: "done" };
+  return activity === "turn" ? { text: "en cours", tone: "run" } : activity === "closed" ? { text: "fermée", tone: "off" } : { text: "prête", tone: "done" };
 }
 function childLabel(agent: AgentInfo): { text: string; tone: string } {
   if (agent.status === "running") return { text: agent.cells ? plural(agent.cells, "cellule") : "en cours", tone: "run" };
@@ -41,6 +42,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   };
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
+    // Session relue : revenir à son fil ; journal en échec ou en lecture : le relire.
+    if (entry.id === pastOpen && pastState) { onPastAgent?.("main"); return; }
     if (!launcher || opening || !entry.session) return;
     setFailure(undefined);
     // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
@@ -48,14 +51,15 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     setOpening(entry.id);
     launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Ouverture impossible."); setOpening(undefined); });
   };
+  // La session parle d'elle-même : sous elle, seulement les agents qu'elle a lancés.
   const agentList = (source: AppState, current: boolean) => {
     const agents = agentRows(source);
-    if (!agents.length) return <div class="nav-empty nested">{current ? "Aucun agent pour l’instant." : "Lecture du journal…"}</div>;
+    if (!agents.length) return null;
     return agents.map(agent => {
-      const label = agent.id === "main" ? (current ? mainLabel(source, connection) : { text: "terminé", tone: "off" }) : childLabel(agent);
+      const label = childLabel(agent);
       const on = current ? selected === agent.id : pastSelected === agent.id;
       return (
-        <button key={agent.id} class={`nav-row ${on ? "on" : ""}`} style={{ paddingLeft: `${30 + Math.min(agent.depth, 3) * 14}px` }}
+        <button key={agent.id} class={`nav-row ${on ? "on" : ""}`} style={{ paddingLeft: `${30 + Math.min(agent.depth - 1, 3) * 14}px` }}
           aria-current={on ? "true" : undefined} title={agent.objective || agent.model} onClick={() => current ? onSelect(agent.id) : onPastAgent?.(agent.id)}>
           <span class={`dot ${label.tone}`} aria-hidden="true" />
           <span class="ellipsis">{agent.name}</span>
@@ -74,9 +78,12 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       <div class="nav-list">
         {entries.length === 0 && <div class="nav-empty">Aucune session pour l’instant.</div>}
         {entries.map(entry => {
-          const unfolded = isOpen(entry), foldable = entry.kind !== "live";
-          const tone = entry.kind === "current" ? mainLabel(state, connection).tone : entry.kind === "live" ? "run" : "off";
-          const on = entry.kind === "current" ? selected !== "" && !unfolded : entry.id === pastOpen && !unfolded;
+          const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
+          const { foldable, on } = sessionRow(entry, {
+            agents: entry.kind === "current" ? agentRows(state).length : entry.id === pastOpen && pastState ? agentRows(pastState).length : undefined,
+            selected: entry.kind === "current" ? selected : entry.id === pastOpen ? pastSelected : undefined, folded: !isOpen(entry) });
+          const unfolded = foldable && isOpen(entry);
+          const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
           return (
             <div key={entry.id} class="nav-session">
               <div class={`nav-row session ${on ? "on" : ""}`}>
@@ -87,13 +94,13 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
                 ) : <span class={`dot ${tone}`} aria-hidden="true" />}
                 <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
                   title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
-                  aria-current={entry.id === pastOpen || (entry.kind === "current" && selected !== "") ? "page" : undefined} onClick={() => open(entry)}>
+                  aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
                   <span class="ellipsis">{opening === entry.id ? "Ouverture…" : entry.title}</span>
-                  <span class="nav-state">{entry.kind === "current" ? "cette page" : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+                  <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
                 </button>
               </div>
               {unfolded && entry.kind === "current" && agentList(state, true)}
-              {unfolded && entry.kind === "past" && entry.id === pastOpen && agentList(pastState ?? state, false)}
+              {unfolded && entry.kind === "past" && entry.id === pastOpen && (pastState ? agentList(pastState, false) : <div class="nav-empty nested">Lecture du journal…</div>)}
             </div>
           );
         })}

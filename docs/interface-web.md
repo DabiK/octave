@@ -24,7 +24,7 @@ La première session travaille dans le dossier du processus, c’est-à-dire le 
 - le lanceur y démarre un moteur, avec les mêmes options de délégation et de compaction, et le fichier `.env.local` du dossier d’où le lanceur est parti ;
 - la page se recharge sur ce moteur, puis envoie le premier message dès que le moteur l’accepte.
 
-La barre latérale n’a qu’une liste, **Sessions** : la session de la page d’abord, puis les quinze plus récentes de ces dossiers. Chaque session se replie ou se déplie (flèche) sur son principal et ses sous-agents, indentés selon leur profondeur. Un clic sur une session passée ouvre sa conversation dans la page, lue dans son journal sans lancer de moteur, avec un bouton **Reprendre cette session** ; ses agents se déplient sous elle et chacun s’ouvre en lecture. Une session déjà ouverte par ce lanceur s’ouvre dans sa page.
+La barre latérale n’a qu’une liste, **Sessions** : la session de la page d’abord, puis les quinze plus récentes de ces dossiers. On parle à la session elle-même : un clic sur la session de la page ouvre son fil. Une session qui a lancé des sous-agents se replie ou se déplie (flèche) sur eux, indentés selon leur profondeur. Un clic sur une session passée la relit dans la page, lue dans son journal sans lancer de moteur, avec un bouton **Reprendre cette session** ; ses agents se déplient sous elle et chacun s’ouvre en lecture. Une session déjà ouverte par ce lanceur s’ouvre dans sa page.
 
 L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde de reprise (au moins un tour terminé) ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
 
@@ -32,10 +32,10 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 ## Ce que la page montre
 
-- **Barre latérale** : les sessions, chacune repliable sur son principal et ses agents, avec leur état. Un clic sur un agent ouvre sa conversation.
-- **Fil** : messages, cellules du principal (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
-- **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort du principal entre deux tours.
-- **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de son agent parent. Pendant un tour, « Arrêter le tour » y interrompt le principal et toute son équipe. Les messages viennent des extraits bornés du journal.
+- **Barre latérale** : les sessions avec leur état ; celles qui ont des sous-agents se replient sur eux. Un clic sur un agent ouvre sa conversation.
+- **Fil** : messages, cellules de la session (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
+- **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort de la session entre deux tours.
+- **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de l’agent qui l’a lancé. Pendant un tour, « Arrêter le tour » y interrompt la session et toute son équipe. Les messages viennent des extraits bornés du journal.
 - **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.
 - **Lots** : tableaux de lots partagés (état, propriétaire, version, titre), noms et versions des espaces, droits délégués à chaque worker, messages et progressions de l’équipe, rappels en attente. Relu à l’ouverture, à chaque changement d’activité et toutes les 2 s pendant un tour. Aucune valeur d’espace n’arrive dans la page.
 - **Branches** : pendant un tour, les branches isolées des workers, leurs fichiers modifiés et le diff de chacun avec le point de départ. Une branche terminée s’intègre au projet ou s’abandonne, après confirmation, tant que le tour dure : à la fin du tour, le moteur supprime les branches non réglées. Le diff d’une branche qui travaille encore se lit à la demande. Ses vérifications et ce qui reste à faire viennent de sa remise.
@@ -60,7 +60,7 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 ## Limites connues
 
 - **Sorties des cellules.** Le journal ne garde aucune sortie Python. La page affiche la sortie des cellules vues en direct. Après un rechargement ou une coupure, une cellule passée indique « sortie non observée » et montre seulement les compteurs du journal.
-- **Code des cellules du principal.** Avec la compaction active, le journal inscrit le code à la fin de la cellule. Une cellule en cours relue après un rechargement n’a donc pas encore de code.
+- **Code des cellules de la session.** Avec la compaction active, le journal inscrit le code à la fin de la cellule. Une cellule en cours relue après un rechargement n’a donc pas encore de code.
 - **Questions.** Elles sont éphémères. Une question close pendant une coupure est marquée comme telle, sans sa réponse.
 - **Texte.** Les réponses sont mises en forme en Markdown : titres, listes, gras, italique, barré, code, tableaux, citations et liens. Le HTML d’une réponse reste du texte, et seuls les liens `http`, `https` et `mailto` sont cliquables. Les messages de l’utilisateur restent en texte brut.
 - **Une session par moteur et par page.** Chaque page suit la session de son moteur. Changer de session recharge la page.
