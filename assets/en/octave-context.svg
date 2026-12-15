@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="356" viewBox="0 0 960 356" role="img" aria-labelledby="title description">
+  <title id="title">One context, two leads, shared findings</title>
+  <desc id="description">The parent keeps all 10,000 orders in Python and prints only the number of anomalies. Two forks inherit the rule and the data, then publish their findings in shared spaces.</desc>
+  <defs>
+    <linearGradient id="fond" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+    <pattern id="points" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#aaa0f3" opacity=".2"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="356" rx="18" fill="url(#fond)"/>
+  <rect y="64" width="960" height="280" fill="url(#points)"/>
+  <path d="M0 64 H960" stroke="#42405b"/>
+  <path d="M31 24 L40 32 L31 40 M45 40 H55" stroke="#96ead2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="69" y="39" font-family="ui-monospace, monospace" font-size="21" font-weight="600" fill="#f3f2ff">python_repl</text>
+    <text x="928" y="39" text-anchor="end" font-size="18" fill="#e1def2">Inherited rule · Free shipping from €50 before discounts</text>
+    <g fill="none" stroke-width="2.5">
+      <path d="M285 210 C343 210 327 146 389 146 M641 146 C692 146 681 210 730 210" stroke="#c1b2ff"/>
+      <path d="M285 210 C343 210 327 274 389 274 M641 274 C692 274 681 210 730 210" stroke="#ffb996"/>
+    </g>
+    <rect x="28" y="102" width="257" height="216" rx="15" fill="#1b3037" stroke="#538486"/>
+    <path d="M49 222 H264" stroke="#41606a"/>
+    <rect x="389" y="94" width="252" height="104" rx="14" fill="#302b48" stroke="#78699d"/>
+    <rect x="389" y="222" width="252" height="104" rx="14" fill="#392c30" stroke="#986a5d"/>
+    <rect x="730" y="126" width="202" height="168" rx="15" fill="#27273e" stroke="#777491"/>
+    <circle cx="285" cy="210" r="6" fill="#96ead2"/>
+    <circle cx="730" cy="210" r="6" fill="#edeaff"/>
+    <g text-anchor="middle" fill="#f7f6ff">
+      <g font-size="17" font-weight="600" letter-spacing="1.2">
+        <text x="156" y="136" fill="#96ead2">IN PYTHON</text>
+        <text x="515" y="134" fill="#c7baff">FORK · THRESHOLD</text>
+        <text x="515" y="262" fill="#ffb996">FORK · DISCOUNT</text>
+      </g>
+      <text x="156" y="177" font-size="34" font-weight="700">10,000</text>
+      <text x="156" y="204" font-size="20">orders</text>
+      <text x="156" y="253" fill="#b3d5d9" font-size="18">Shown to the model</text>
+      <text x="156" y="291" font-size="24" font-weight="600">2 anomalies</text>
+      <text x="515" y="170" font-size="24" font-weight="600">Exactly €50</text>
+      <text x="515" y="298" font-size="24" font-weight="600">€55 → €47</text>
+      <text x="831" y="173" font-size="23" font-family="ui-monospace, monospace" fill="#d0c8ff">shared</text>
+      <text x="831" y="212" font-size="21" font-weight="600">Shared findings</text>
+      <text x="831" y="247" font-size="17" fill="#d5d3e6">Order IDs grouped</text>
+      <text x="831" y="270" font-size="17" fill="#d5d3e6">by hypothesis</text>
+    </g>
+  </g>
+</svg>
