@@ -85,3 +85,35 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
   sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   return { folders, sessions: sessions.slice(0, MAX_SESSIONS) };
 }
+
+/** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */
+export const JOURNAL_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Événements d'une session passée, retrouvée parmi les dossiers connus : l'identifiant ne sert jamais de chemin.
+ * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
+ */
+export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new Error("Session inconnue.");
+  for (const entry of readFolders(directory)) {
+    let found: { root: string; sessions: RecentSession[] };
+    try { found = await folderSessions(entry.path, environment); } catch { continue; }
+    const session = found.sessions.find(item => item.id === sessionId);
+    if (!session) continue;
+    const path = join(found.root, sessionId, "events.jsonl");
+    const size = statSync(path).size, start = Math.max(0, size - JOURNAL_BYTES);
+    const descriptor = openSync(path, "r");
+    let text: string;
+    try {
+      const buffer = Buffer.alloc(size - start);
+      readSync(descriptor, buffer, 0, buffer.length, start);
+      text = buffer.toString("utf8");
+    } finally { closeSync(descriptor); }
+    const lines = text.split("\n");
+    if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
+    const events: unknown[] = [];
+    for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
+    return { session, events, truncated: start > 0 };
+  }
+  throw new Error("Session inconnue.");
+}

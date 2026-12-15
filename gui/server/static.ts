@@ -14,6 +14,8 @@ export interface Supervisor {
   home(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
   start(request: { folder: string; resume?: string }): Promise<string>;
+  /** Événements du journal d'une session connue, pour la relire sans moteur. */
+  journal(sessionId: string): Promise<unknown>;
 }
 export interface GuiServer {
   port: number;
@@ -95,13 +97,18 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start"): Promise<void> {
-    const fields = await body(request, response, action === "home" ? MAX_KEY_BODY : MAX_START_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal"): Promise<void> {
+    const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
     if (!supervisor || page === undefined) { refuse(response, 403, "Page non autorisée à piloter le lanceur."); return; }
     try {
       if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
+      if (action === "journal") {
+        if (typeof fields.session !== "string") { refuse(response, 400, "Session invalide."); return; }
+        json(response, await supervisor.journal(fields.session));
+        return;
+      }
       // La page ne donne qu'un dossier et, pour une reprise, un identifiant : le lanceur bâtit lui-même la commande.
       if (typeof fields.folder !== "string" || (fields.resume !== undefined && typeof fields.resume !== "string")) { refuse(response, 400, "Dossier ou session invalide."); return; }
       const engine = await supervisor.start({ folder: fields.folder, ...(fields.resume !== undefined ? { resume: fields.resume as string } : {}) });
@@ -146,6 +153,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       if (pathname === "/api/session") await session(request, response);
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
+      else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else await file(request, response, pathname, engineId);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });
   });

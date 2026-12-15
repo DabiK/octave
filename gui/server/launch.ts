@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
-import { SESSION_ID, folderSessions, readHome, rememberFolder, resolveFolder } from "./home.ts";
+import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder } from "./home.ts";
 import { startGuiServer } from "./static.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
@@ -123,6 +123,8 @@ export class Engines implements Supervisor {
       live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId) };
   }
 
+  journal(sessionId: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.options.environment); }
+
   async start(request: { folder: string; resume?: string }): Promise<string> {
     const folder = await resolveFolder(request.folder);
     const flags = [...(this.options.flags ?? [])];
@@ -162,7 +164,7 @@ async function main(): Promise<number> {
   if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id), supervisor: {
-    home: engine => engines!.home(engine), start: request => engines!.start(request) } });
+    home: engine => engines!.home(engine), start: request => engines!.start(request), journal: id => engines!.journal(id) } });
   const say = (text: string) => process.stdout.write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));

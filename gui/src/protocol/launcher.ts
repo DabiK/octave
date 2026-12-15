@@ -26,8 +26,12 @@ export function parseHome(value: unknown): Home | undefined {
 /** Message saisi sur l'accueil, à envoyer une fois la nouvelle page connectée à son moteur. */
 export const PENDING = "octave:premier-message";
 
+/** Journal d'une session passée, relu sans moteur. */
+export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean }
+
 export interface Launcher {
   home(): Promise<Home>;
+  journal(sessionId: string): Promise<Journal>;
   /** Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur. */
   open(folder: string, options?: { resume?: string; message?: string }): Promise<void>;
 }
@@ -43,6 +47,12 @@ export function createLauncher(secret: string, navigate = (link: string) => loca
       const home = parseHome(await post("api/home", {}));
       if (!home) throw new Error("Réponse du lanceur illisible.");
       return home;
+    },
+    async journal(sessionId) {
+      const reply = await post("api/journal", { session: sessionId });
+      const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
+      if (!fields(reply) || !session || !Array.isArray(reply.events)) throw new Error("Réponse du lanceur illisible.");
+      return { session, events: reply.events, truncated: reply.truncated === true };
     },
     async open(folder, options = {}) {
       const reply = await post("api/start", { folder, ...(options.resume ? { resume: options.resume } : {}) });

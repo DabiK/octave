@@ -16,11 +16,12 @@ import { Lots } from "./views/Lots.tsx";
 import { Branches } from "./views/Branches.tsx";
 import { Home } from "./views/Home.tsx";
 import { PENDING } from "./protocol/launcher.ts";
-import type { Home as HomeData, Launcher } from "./protocol/launcher.ts";
+import type { Home as HomeData, Journal, Launcher } from "./protocol/launcher.ts";
+import { Past } from "./views/Past.tsx";
 import type { ThemeControl } from "./theme.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
-type Page = "session" | "settings" | "onboarding" | "home";
+type Page = "session" | "settings" | "onboarding" | "home" | "past";
 
 export function App({ store, client, launcher, pending, theme }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl }) {
   useStore(store);
@@ -37,8 +38,17 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
     setHomeError(undefined);
     launcher.home().then(setHome, cause => setHomeError(cause instanceof Error ? cause.message : "Lanceur indisponible."));
   };
-  useEffect(readHome, [launcher]);
+  // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
+  useEffect(readHome, [launcher, state.session?.activity === "turn"]);
   const openHome = () => { setPage("home"); readHome(); };
+  // Session passée lue dans son journal, sans moteur.
+  const [past, setPast] = useState<{ id: string; journal?: Journal; error?: string }>();
+  const openPast = (id: string) => {
+    if (!launcher) return;
+    setPast({ id }); setPage("past"); setAgentId("");
+    launcher.journal(id).then(journal => setPast(now => now?.id === id ? { id, journal } : now),
+      cause => setPast(now => now?.id === id ? { id, error: cause instanceof Error ? cause.message : "Journal illisible." } : now));
+  };
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
@@ -80,6 +90,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
       <Boundary name="Agents">
         <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
+          pastOpen={page === "past" ? past?.id : undefined} onPast={launcher ? openPast : undefined}
           onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
       </Boundary>
       {page === "settings" && (
@@ -99,7 +110,15 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           </Boundary>
         </main>
       )}
-      <main class="main" hidden={page === "settings" || page === "home"}>
+      {page === "past" && launcher && past && (
+        <main class="main">
+          <Boundary name="Session passée">
+            {past.journal ? <Past journal={past.journal} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
+              : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div></div>}
+          </Boundary>
+        </main>
+      )}
+      <main class="main" hidden={page === "settings" || page === "home" || page === "past"}>
         <header class="topbar">
           <h1 class="title ellipsis">{child ? <><span class="muted">{state.title || "Nouvelle session"} › </span>{child.name}</> : state.title || "Nouvelle session"}</h1>
           <div class="grow" />

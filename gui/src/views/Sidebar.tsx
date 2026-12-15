@@ -1,9 +1,10 @@
 import type { ConnectionStatus } from "../protocol/client.ts";
-import { folderName, plural } from "../format.ts";
+import { ago, folderName, plural } from "../format.ts";
 import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
 import { Gear, Plus } from "./icons.tsx";
-import type { Home, Launcher } from "../protocol/launcher.ts";
+import type { Home, Launcher, RecentSession as RecentSessionRow } from "../protocol/launcher.ts";
+import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
 
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
@@ -18,11 +19,23 @@ function childLabel(agent: AgentInfo): { text: string; tone: string } {
   return { text: agentStatusLabel[agent.status], tone: agent.status === "done" ? "done" : agent.status === "error" ? "bad" : "off" };
 }
 
-export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, recent, launcher, onHome, onSelect, onSettings }: {
+export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, recent, launcher, onHome, onSelect, onSettings, pastOpen, onPast }: {
   state: AppState; connection: ConnectionStatus; selected: string; settingsOpen: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher;
   onHome?(): void; onSelect(agentId: string): void; onSettings(): void;
+  /** Session passée ouverte en lecture, et son ouverture. */
+  pastOpen?: string; onPast?(sessionId: string): void;
 }) {
-  const others = recent?.sessions.filter(session => session.id !== recent.currentSession).slice(0, 6) ?? [];
+  const others = recent?.sessions.filter(session => session.id !== recent.currentSession).slice(0, 15) ?? [];
+  const [opening, setOpening] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const open = (session: RecentSessionRow) => {
+    if (!launcher || opening) return;
+    setFailure(undefined);
+    // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
+    if (!recent?.live.includes(session.id) && onPast) { onPast(session.id); return; }
+    setOpening(session.id);
+    launcher.open(session.folder, { resume: session.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Ouverture impossible."); setOpening(undefined); });
+  };
   const agents = state.agentOrder.map(id => state.agents[id]!).filter(Boolean);
   const cwd = folderName(state.session?.cwd ?? "");
   return (
@@ -43,17 +56,19 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
           </button>
         );
       })}
-      <div class="nav-title">Récentes</div>
+      <div class="nav-title">Sessions</div>
       {!launcher && <div class="nav-empty">Disponibles depuis npm run gui.</div>}
       {launcher && recent && !others.length && <div class="nav-empty">Aucune autre session.</div>}
       {launcher && others.map(session => (
-        <button key={session.id} class="nav-row" title={`${session.folder} · ${SESSION_STATUS[session.status] ?? session.status}`}
-          onClick={() => void launcher.open(session.folder, { resume: session.id }).catch(() => onHome?.())}>
+        <button key={session.id} class={`nav-row ${pastOpen === session.id ? "on" : ""}`} aria-current={pastOpen === session.id ? "page" : undefined}
+          disabled={opening !== undefined} title={`${session.title ?? "Session sans message"}\n${session.folder} · ${SESSION_STATUS[session.status] ?? session.status}`}
+          onClick={() => open(session)}>
           <span class={`dot ${recent?.live.includes(session.id) ? "run" : "off"}`} aria-hidden="true" />
-          <span class="ellipsis">{session.title ?? "Session sans message"}</span>
-          <span class="nav-state">{folderName(session.folder)}</span>
+          <span class="ellipsis">{opening === session.id ? "Ouverture…" : session.title ?? "Session sans message"}</span>
+          <span class="nav-state">{session.startedAt ? ago(session.startedAt, Date.now()) : ""}</span>
         </button>
       ))}
+      {failure && <div class="nav-empty bad-text" role="alert">{failure}</div>}
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}
       <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Réglages</button>
