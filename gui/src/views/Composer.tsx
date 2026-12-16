@@ -4,6 +4,7 @@ import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
 import { useDraft } from "../hooks.ts";
 import type { AppState } from "../store/state.ts";
 import { ContextGauge } from "./ContextPanel.tsx";
+import { ProviderGauge } from "./ProviderUsage.tsx";
 import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
@@ -14,6 +15,8 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
   const [notice, setNotice] = useState<{ text: string; bad: boolean }>();
+  // Un seul panneau à la fois : contexte et fournisseur s'ouvrent au même endroit.
+  const [panel, setPanel] = useState<"context" | "provider">();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
   const stopped = connection.phase === "stopped";
   const settings = state.settings, changing = useRequest(client);
@@ -93,7 +96,8 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
           )}
           {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : "Envoi…"}</span>}
           {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
-          <ContextGauge state={state} client={client} live={live} />
+          <ContextGauge state={state} client={client} live={live} shown={panel === "context"} setShown={shown => setPanel(shown ? "context" : undefined)} />
+          <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
           <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
           <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
             disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>

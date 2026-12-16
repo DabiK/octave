@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { PART_UNIT, compactionChoices, contextRows, formatPercent, formatTokens, gaugeLabel } from "../context.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
@@ -19,8 +19,7 @@ export function CompactSelect({ id, value, automatic, origin, disabled, onChange
 }
 
 /** Indicateur de contexte de la zone de saisie. Un clic ouvre la répartition du contexte du principal et le seuil du compactage automatique. */
-export function ContextGauge({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {
-  const [shown, setShown] = useState(false);
+export function ContextGauge({ state, client, live, shown, setShown }: { state: AppState; client: EngineClient; live: boolean; shown: boolean; setShown(shown: boolean): void }) {
   const read = useRequest(client), change = useRequest(client);
   const session = state.session, gauge = session?.gauge, context = state.context, policy = state.settings?.compaction;
   const turn = session?.activity === "turn";

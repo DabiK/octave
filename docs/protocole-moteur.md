@@ -104,6 +104,19 @@ Messages, progressions et rappels vivent le temps d’un tour.
 
 La mesure porte sur ce qui est renvoyé au modèle : la projection de compaction, pas l’historique entier. Ce que l’hôte ajoute à chaque appel (environnement, avis, images jointes) n’y figure pas.
 
+### Analytique du fournisseur (extension additive)
+
+`{ type: "provider_usage", id }` répond au seul client demandeur `{ type: "provider_usage", request, usage }`, masqué, puis l’accusé. La lecture porte sur la mémoire du moteur : elle n’appelle ni le fournisseur ni le modèle, n’exécute pas de Python et reste possible pendant un tour. Un moteur qui ne l’offre pas refuse par accusé (« Analytique du fournisseur indisponible sur ce moteur. ») ; un moteur plus ancien la refuse comme une commande inconnue. Rien n’entre dans le journal.
+
+`usage.providers` a une entrée par fournisseur dont le moteur a reçu une réponse ou terminé un appel depuis son lancement : `id`, `models` et, si une réponse portait des en-têtes de limite, `limits`.
+
+- `limits` : `at` (heure de la réponse), `status` (son statut HTTP, refus compris), `windows` et `other`. Une réponse sans fenêtre reconnue garde les fenêtres précédentes, leur `at` et leur `status`, et ne remplace que `other`.
+- `windows` : une entrée par fenêtre reconnue, avec `id`, `label`, `unit` (`requests`, `tokens` ou `percent`) et, seulement s’ils sont annoncés et lisibles, `limit`, `remaining`, `usedPercent`, `windowMinutes`, `resetsAt` (heure ISO). Deux familles sont reconnues :
+  - `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, `x-ratelimit-reset-*` pour `requests`, `tokens` et `project-tokens` ([limites de débit d’OpenAI](https://developers.openai.com/api/docs/guides/rate-limits)). Le délai de remise à zéro (`1s`, `6m0s`) est ajouté à l’heure de la réponse.
+  - `x-<famille>-primary-*` et `x-<famille>-secondary-*`, suffixes `used-percent`, `window-minutes`, `reset-at` (secondes Unix), et `x-<famille>-limit-name`, tels que les lit le client Codex d’OpenAI (`codex-rs/codex-api/src/rate_limits.rs`). Le libellé vient de `window-minutes` ; sans lui, la fenêtre s’appelle « Fenêtre principale » ou « Fenêtre secondaire ».
+- `other` : au plus 16 en-têtes de limite non rangés (`name` en minuscules, 64 caractères au plus ; `value`, 80 caractères au plus), triés par nom. Y entrent les noms qui parlent d’une limite (`ratelimit`, `rate-limit`, `quota`, `retry-after`, `credits`, `allowance`…) et les en-têtes reconnus dont la valeur est illisible. Tout autre en-tête est jeté à la réception. Un nom d’autorisation, de cookie, de clé, de session, d’identifiant de requête, de compte, d’organisation ou de personne n’est jamais gardé, même s’il parle d’une limite.
+- `models` : par modèle, `model`, `calls` et les jetons `input` (hors cache), `output`, `cacheRead`, `cacheWrite`, tirés de l’usage que le fournisseur rend à la fin de chaque appel. Le principal, les sous-agents et la compaction y sont comptés. Un usage absent ou illisible compte l’appel sans jeton.
+
 ### Branches isolées (extension additive)
 
 Un worker lancé avec `workspace="isolated"` travaille dans une copie Git temporaire. Pendant le tour, trois commandes la rendent visible aux clients :

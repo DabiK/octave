@@ -233,6 +233,7 @@ async function main(): Promise<void> {
       const coordinated = session;
       hub!.bindCoordination(() => coordinated.coordination());
       hub!.bindContext(() => coordinated.context());
+      hub!.bindProviderUsage(() => access.providerUsage());
       hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
         check }));

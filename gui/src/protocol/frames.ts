@@ -50,6 +50,15 @@ export interface ContextBreakdown extends ContextGauge {
   parts: { id: ContextPartId; tokens: number; count: number }[];
   compaction: { enabled: boolean; compactAt?: number; compacted?: number };
 }
+/** Fenêtre de quota lue dans les en-têtes d'une réponse du fournisseur. Rien n'y est déduit : un champ absent n'a pas été annoncé. */
+export interface QuotaWindow {
+  id: string; label: string; unit: "requests" | "tokens" | "percent";
+  limit?: number; remaining?: number; usedPercent?: number; windowMinutes?: number; resetsAt?: string;
+}
+export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: { name: string; value: string }[] }
+export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
+/** Analytique des fournisseurs : limites vues et consommation par modèle depuis le lancement du moteur. */
+export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; models: ModelConsumption[] }[] }
 export interface PythonVariable { name: string; type: string; preview: string }
 /** Variables d'un agent : relues à la demande, ou enregistrées à la fermeture de son Python (`closed`). */
 export interface VariablesSnapshot { variables: PythonVariable[]; omitted: number; closed: boolean; at: string }
@@ -83,6 +92,7 @@ export type Frame =
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
+  | { type: "provider_usage"; request: string; usage: ProviderUsage }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & AuthStep)
@@ -113,7 +123,7 @@ export type ControlCommand =
   | { type: "variables"; id: string; agentId: string }
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
-  | { type: "coordination" | "context"; id: string }
+  | { type: "coordination" | "context" | "provider_usage"; id: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" };
@@ -174,6 +184,28 @@ function contextBreakdown(value: unknown): ContextBreakdown | undefined {
   const policy = isFields(value.compaction) ? value.compaction : {};
   return { ...gauge, parts, compaction: { enabled: policy.enabled === true, ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}),
     ...(count(policy.compacted) ? { compacted: policy.compacted } : {}) } };
+}
+/** Une fenêtre sans identifiant, sans libellé ou au compteur illisible est écartée ; un champ illisible d'une fenêtre lisible est omis. */
+function quotaWindow(value: unknown): QuotaWindow | undefined {
+  if (!isFields(value) || !text(value.id) || !text(value.label) || !["requests", "tokens", "percent"].includes(value.unit as string)) return;
+  const numbers = [value.limit, value.remaining, value.usedPercent, value.windowMinutes];
+  if (numbers.some(item => item !== undefined && (typeof item !== "number" || !Number.isFinite(item) || item < 0))) return;
+  const [limit, remaining, usedPercent, windowMinutes] = numbers as (number | undefined)[];
+  return { id: value.id, label: value.label, unit: value.unit as QuotaWindow["unit"], ...(limit !== undefined ? { limit } : {}), ...(remaining !== undefined ? { remaining } : {}),
+    ...(usedPercent !== undefined ? { usedPercent } : {}), ...(windowMinutes !== undefined ? { windowMinutes } : {}),
+    ...(text(value.resetsAt) && Number.isFinite(Date.parse(value.resetsAt)) ? { resetsAt: value.resetsAt } : {}) };
+}
+function providerUsage(value: unknown): ProviderUsage | undefined {
+  if (!isFields(value) || !Array.isArray(value.providers)) return;
+  return { providers: list(value.providers, provider => {
+    if (!isFields(provider) || !text(provider.id)) return;
+    const limits = provider.limits;
+    return { id: provider.id,
+      ...(isFields(limits) && text(limits.at) && typeof limits.status === "number" ? { limits: { at: limits.at, status: limits.status, windows: list(limits.windows, quotaWindow),
+        other: list(limits.other, header => isFields(header) && text(header.name) && text(header.value) ? { name: header.name, value: header.value } : undefined) } } : {}),
+      models: list(provider.models, model => isFields(model) && text(model.model) && [model.calls, model.input, model.output, model.cacheRead, model.cacheWrite].every(count)
+        ? { model: model.model, calls: model.calls as number, input: model.input as number, output: model.output as number, cacheRead: model.cacheRead as number, cacheWrite: model.cacheWrite as number } : undefined) };
+  }) };
 }
 function snapshot(value: unknown): VariablesSnapshot | undefined {
   if (!isFields(value) || !Array.isArray(value.variables)) return;
@@ -290,6 +322,10 @@ export function parseFrame(raw: string): Frame | undefined {
     case "context": {
       const parsed = contextBreakdown(value.context);
       return parsed && text(value.request) ? { type: "context", request: value.request, context: parsed } : undefined;
+    }
+    case "provider_usage": {
+      const parsed = providerUsage(value.usage);
+      return parsed && text(value.request) ? { type: "provider_usage", request: value.request, usage: parsed } : undefined;
     }
     case "variable": {
       const parsed = pythonValue(value.value);

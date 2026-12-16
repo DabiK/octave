@@ -5,6 +5,8 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { AgentRunError } from "./agent-run.ts";
+import { ProviderUsageMeter, meterStream } from "./provider-usage.ts";
+import type { ProviderUsage } from "./provider-usage.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 export const REQUESTED_THINKING_LEVEL = "max";
@@ -53,6 +55,8 @@ export interface ManagedModelAccess extends ModelAccess {
   forget(provider: string, signal?: AbortSignal): Promise<void>;
   /** D'où vient l'accès de chaque fournisseur, sans jamais rendre de secret. */
   providers(signal?: AbortSignal): Promise<ProviderAccess[]>;
+  /** Limites vues dans les en-têtes des réponses et consommation par modèle, depuis la création de cet accès. Aucun appel réseau. */
+  providerUsage(): ProviderUsage;
 }
 
 export interface ProviderAccess {
@@ -76,6 +80,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(openaiProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(opencodeGoProvider());
+  const meter = new ProviderUsageMeter();
   const configured = new Set<string>([
     ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []),
   ]);
@@ -187,9 +192,10 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       return model;
     },
     list: (options) => models.getModels().filter(model => !options?.configuredOnly || configured.has(model.provider)),
-    stream: (model, context, options) => models.streamSimple(model, context, {
+    stream: meterStream((model, context, options) => models.streamSimple(model, context, {
       // Pi still fits this native output capacity into the remaining context window.
       ...options, apiKey: undefined, maxTokens: options?.maxTokens ?? model.maxTokens,
-    }),
+    }), meter),
+    providerUsage: () => meter.snapshot(),
   };
 }

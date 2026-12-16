@@ -6,6 +6,7 @@ import type { AppState } from "../store/state.ts";
 import { formatTokens } from "../context.ts";
 import { CompactSelect } from "./ContextPanel.tsx";
 import { EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
+import { ProviderAnalytics, useProviderUsage } from "./ProviderUsage.tsx";
 
 const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["appearance", "Apparence"]] as const;
 
@@ -17,6 +18,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
   const request = useRequest(client);
   const settings = state.settings, compaction = settings?.compaction;
   const turn = state.session?.activity === "turn";
+  const usage = useProviderUsage(state, client, live && section === "providers");
   return (
     <div class="settings">
       <nav class="settings-nav" aria-label="Rubriques">
@@ -41,7 +43,17 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
         {settings && section === "providers" && (
           <>
             <h2 class="settings-heading">Fournisseurs</h2>
-            {settings.providers.map(provider => <Provider key={provider.id} provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />)}
+            {settings.providers.map(provider => (
+              <div key={provider.id}>
+                <Provider provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />
+                {provider.connection !== "none" && (
+                  <details class="usage-fold">
+                    <summary class="sub">Quotas et consommation de {provider.name}</summary>
+                    <ProviderAnalytics usage={state.providerUsage} providerId={provider.id} error={usage.error} live={live} />
+                  </details>
+                )}
+              </div>
+            ))}
             {!settings.available && <p class="sub bad-text pad-top" role="alert">{settings.reason}</p>}
           </>
         )}

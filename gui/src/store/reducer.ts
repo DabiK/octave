@@ -315,7 +315,7 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.branches = undefined; state.diff = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -374,6 +374,7 @@ function apply(state: AppState, frame: Frame): void {
     case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "coordination": state.coordination = frame.coordination; break;
     case "context": state.context = frame.context; break;
+    case "provider_usage": state.providerUsage = frame.usage; break;
     case "branches":
       state.branches = frame.branches;
       // Le diff d'une branche intégrée ou abandonnée ne décrit plus rien.

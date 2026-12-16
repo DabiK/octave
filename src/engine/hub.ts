@@ -10,6 +10,7 @@ import type { Coordination, EngineActivity, EngineBranches, EngineMessage, Engin
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
+import type { ProviderUsage } from "../provider-usage.ts";
 import type { EnginePythons } from "./pythons.ts";
 import type { EngineControlCommand } from "./protocol.ts";
 
@@ -44,6 +45,7 @@ export class EngineHub {
   private readonly watchers = new Map<EnginePeer, Map<string, string>>();
   private coordination?: () => Coordination;
   private context?: () => ContextBreakdown;
+  private providerUsage?: () => ProviderUsage;
   private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
@@ -91,6 +93,8 @@ export class EngineHub {
   bindCoordination(read: () => Coordination): void { this.coordination = read; }
   /** Offre la répartition du contexte du principal : des compteurs, jamais de contenu. */
   bindContext(read: () => ContextBreakdown): void { this.context = read; }
+  /** Offre l'analytique du fournisseur : limites vues dans les en-têtes des réponses et consommation par modèle. */
+  bindProviderUsage(read: () => ProviderUsage): void { this.providerUsage = read; }
   /** Offre aux clients le diff des branches isolées, et leur intégration ou abandon. */
   bindBranches(branches: EngineBranches): void { this.branchSource = branches; }
 
@@ -190,6 +194,16 @@ export class EngineHub {
       let context: ContextBreakdown;
       try { context = this.context(); } catch { refused("Lecture du contexte échouée."); return; }
       if (!this.send(peer, wireCopy({ type: "context", request: command.id, context }, text => this.log.mask(text)) as EngineMessage)) return;
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
+    if (command.type === "provider_usage") {
+      // Mémoire du moteur, sans appel au fournisseur : possible pendant un tour, au seul client demandeur, masquée.
+      const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
+      if (!this.providerUsage) { refused("Analytique du fournisseur indisponible sur ce moteur."); return; }
+      let usage: ProviderUsage;
+      try { usage = this.providerUsage(); } catch { refused("Lecture de l’analytique du fournisseur échouée."); return; }
+      if (!this.send(peer, wireCopy({ type: "provider_usage", request: command.id, usage }, text => this.log.mask(text)) as EngineMessage)) return;
       this.send(peer, { type: "ack", id: command.id, ok: true });
       return;
     }
