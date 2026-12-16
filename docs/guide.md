@@ -446,7 +446,6 @@ La version stable expose `python_repl`, la liste simple des noms Python après s
 Les contrôles suivants ne lancent aucun fournisseur réel :
 
 ```sh
-npm run check:runtime-source
 npm run check
 npm run build
 ```
@@ -463,4 +462,4 @@ Les tests utilisent des transports modèle contrôlés avec la boucle Pi et de v
 
 Les benchmarks peuvent lancer de vrais fournisseurs et générer des frais ; ils ne font pas partie de `npm test`. Leur présence ne constitue pas une garantie de performance.
 
-Le runtime Python embarqué provient de **PrimeIntellect/prime-agent** ; ses sources sont conservées sans modification, avec leurs [notices et leur provenance](../python/rlm/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.
+Le runtime Python `rlm` provient de **PrimeIntellect/prime-agent** ; il est repris dans `python/rlm/` et élagué de ce qu’Octave n’utilise pas, avec ses [notices et sa provenance](../python/rlm/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.

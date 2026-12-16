@@ -34,7 +34,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from . import file_guard
-from .factory import schedule_activity
 from .bash import _kill_live_handles, _rehydrate_persistent_shells
 
 PROTOCOL_VERSION = 3
@@ -102,13 +101,6 @@ _host_sync_closed = False
 # Set on the loop thread once stdin hits EOF or a shutdown request arrives; no
 # host reply can arrive after that, so waiting (and future) host_request calls fail.
 _host_closed = False
-
-# In-flight dedicated-lane MCP status requests (the eager settle and the
-# connections view ride this lane): the serve loop hands them off instead of
-# awaiting them inline, so a hanging server bounds its own request while the
-# execution queue stays free for the user's cells. Shutdown cancels the set
-# before closing the MCP registry.
-_mcp_status_tasks: "set[asyncio.Task[None]]" = set()
 
 # Interrupt bookkeeping shared between the reader thread and the loop thread.
 _interrupt_lock = threading.Lock()
@@ -842,22 +834,8 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
 
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     global _cell_counter
-    # The runtime's OWN bootstrap execute never counts as the host's
-    # release: the provisioner sends it after every restore attempt
-    # (a refused restore included), so arming on it would collect
-    # persisted runs before the host's gates permitted any command.
+    # The runtime's OWN bootstrap execute runs with the file guard suppressed.
     runtime_bootstrap = bool(req.get("runtime_bootstrap"))
-    if not runtime_bootstrap:
-        # The first executed command the host dispatches is the
-        # factory arm's release: no restore ran (a fresh namespace)
-        # or the restore already proved itself, and the host only
-        # dispatches past the gates it owns — the persisted runs may
-        # arm now that execution is permitted. This replaces the
-        # boot-time arm (a reader boot that never executes must never
-        # collect runs).
-        from .factory import boot_arm_persisted_runs
-
-        boot_arm_persisted_runs()
     cell_id = req["id"]
     _cell_counter += 1
     filename = f"<cell-{_cell_counter}>"
@@ -1501,17 +1479,6 @@ async def _handle_state(req: dict[str, Any], ns: dict[str, Any]) -> None:
             "max_bytes": req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
             "max_variable_bytes": req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
         }
-    elif not result.get("failed"):
-        # A clean restore completion is the factory arm's FIRST release:
-        # every saved name revived, so the persisted runs may arm. A
-        # partial restore (lost names) leaves them frozen — the resumed
-        # namespace is degraded and the runs wait for an explicit
-        # command. This replaces the boot-time arm (a kernel booted to
-        # read a payload must never collect runs before the read is
-        # proven; the first execute below is the other release).
-        from .factory import boot_arm_persisted_runs
-
-        boot_arm_persisted_runs()
     _send({"event": "done", "id": rid, "status": "ok", **result})
 
 
@@ -1555,19 +1522,6 @@ async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
     _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
 
 
-async def _handle_mcp_status(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    from . import mcp as mcp_mod
-
-    servers = req.get("servers")
-    if not isinstance(servers, list) or not all(isinstance(name, str) for name in servers):
-        raise ValueError("mcp_status requires a list of server names")
-    timeout_ms = req.get("timeout_ms", 10_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        raise ValueError("mcp_status timeout_ms must be a positive number")
-    connections = await mcp_mod.status(servers, float(timeout_ms))
-    _send({"event": "done", "id": req["id"], "status": "ok", "connections": connections})
-
-
 async def _handle_request(
     handler: Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]],
     req: dict[str, Any],
@@ -1589,46 +1543,6 @@ async def _handle_request(
         _send({"event": "done", "id": rid, "status": "error"})
 
 
-async def _mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    """One dedicated-lane `mcp_status` request.
-
-    The failure shape mirrors `_handle_request`'s backstop (one broken
-    request fails alone, never the lane, never the serve loop); a
-    shutdown cancellation is silent by design — the host is already
-    tearing the kernel down and owns the deadline.
-    """
-    try:
-        await _handle_mcp_status(req, ns)
-    except asyncio.CancelledError:
-        raise
-    except BaseException as exc:  # noqa: BLE001 - one broken lane request fails alone
-        rid = req["id"]
-        try:
-            _send(_error_event(rid, exc))
-            _send({"event": "done", "id": rid, "status": "error"})
-        except BaseException:
-            pass
-
-
-def _spawn_mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    """Hand one `mcp_status` request to the dedicated lane.
-
-    `mcp_status` opens and lists the configured generic servers (the eager
-    background settle and the connections view both ride it), and a slow or
-    unreachable server can hold it for the whole per-server timeout. Awaiting
-    it inline on the execution queue would park the user's first python cell
-    behind a server handshake that no cell asked for (finding: the eager
-    settle must never contend with the user's first-turn path; the join point
-    stays at first use through the registry's per-server locks). The lane task
-    runs on the same loop (the registry dispatch joins concurrent listings
-    and an early user call onto the same in-flight open), so ordering between
-    cells is untouched — only status work stops occupying the cell queue.
-    """
-    task = asyncio.get_running_loop().create_task(_mcp_status_lane(req, ns))
-    _mcp_status_tasks.add(task)
-    task.add_done_callback(_mcp_status_tasks.discard)
-
-
 async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     while True:
         req = await queue.get()
@@ -1646,15 +1560,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
                 # Host stdin closed without a shutdown request: the host
                 # process is gone, so this is the last chance to persist.
                 _flush_final_snapshot(ns)
-            # The dedicated MCP status lane goes first: a still-listing
-            # server is cancelled (bounded, silent) so the registry close
-            # below cannot race an in-flight open under the host's 5s
-            # shutdown deadline.
-            if _mcp_status_tasks:
-                for task in list(_mcp_status_tasks):
-                    task.cancel()
-                await asyncio.wait(set(_mcp_status_tasks), timeout=1.0)
-                _mcp_status_tasks.clear()
             # A cell still running at shutdown gets a short grace (a cell
             # whose host request just failed finishes with that error), then
             # its handler reports the cancellation as its error and done.
@@ -1669,13 +1574,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
                     # first because the owner watchdog may exit at any moment.
                     # Persist the settled cells' last writes too.
                     _flush_final_snapshot(ns)
-            # MCP children must close before the loop dies; close() is internally bounded under the host's 5s deadline.
-            mcp_mod = sys.modules.get("rlm.mcp")
-            if mcp_mod is not None:
-                try:
-                    await mcp_mod.close()
-                except BaseException as exc:
-                    print(f"MCP shutdown failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             # Kill live bash children now; atexit would wait on parked executor threads.
             _kill_live_handles()
             if isinstance(rid, str):
@@ -1692,10 +1590,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
             await _handle_request(_handle_state, req, ns)
         elif rtype == "list_names":
             await _handle_request(_handle_list_names, req, ns)
-        elif rtype == "mcp_status":
-            # The dedicated lane (see `_spawn_mcp_status_lane`): status/open
-            # work never occupies the execution queue.
-            _spawn_mcp_status_lane(req, ns)
 
 
 def _handle_bash_activity(req: dict[str, Any]) -> None:
@@ -1737,11 +1631,7 @@ _REQUIRED_FIELDS = {
     "snapshot": ("id", "path", "manifest_path"),
     "restore": ("id", "path"),
     "list_names": ("id",),
-    # mcp_status's server list is a JSON array, so only its id is a
-    # string-required field; the handler validates the list itself.
-    "mcp_status": ("id",),
     "bash_activity": ("id", "action"),
-    "factory_activity": ("id", "action"),
     "shutdown": (),
 }
 
@@ -1794,34 +1684,6 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         # Like host_reply, this bypasses the cell FIFO. Handles remain owned
         # by the runtime, not by an arbitrary PID supplied by the client.
         _handle_bash_activity(req)
-        return
-    if rtype == "factory_activity":
-        from .factory import ACTIVITY_ACTIONS, ACTIVITY_TIMEOUT_MS_CAP
-
-        if req["action"] not in ACTIVITY_ACTIONS:
-            _protocol_error(f"unknown factory activity action: {req['action']!r}")
-            return
-        for field in ("runId", "specId"):
-            value = req.get(field)
-            if value is not None and not isinstance(value, str):
-                _protocol_error(f"factory activity {field} must be a string when provided")
-                return
-        timeout_ms = req.get("timeoutMs")
-        if timeout_ms is not None and (
-            not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool)
-            or not 0 <= timeout_ms <= ACTIVITY_TIMEOUT_MS_CAP
-        ):
-            _protocol_error(
-                f"factory activity timeoutMs must be an integer between 0 and {ACTIVITY_TIMEOUT_MS_CAP}"
-            )
-            return
-        if len(req["id"]) > 256:
-            _protocol_error("factory activity ids must stay under 256 characters")
-            return
-        # Like bash_activity, this bypasses the cell FIFO: the factory view
-        # must answer while a cell runs. The handler schedules the async
-        # activity on this loop and replies when it settles.
-        _loop.call_soon_threadsafe(schedule_activity, req)
         return
     if rtype in ("execute", "snapshot", "restore"):
         with _interrupt_lock:

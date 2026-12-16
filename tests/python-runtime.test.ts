@@ -96,6 +96,34 @@ test("le kernel charge le paquet rlm depuis python/rlm du dépôt", { timeout: 1
   assertGone(runtime);
 });
 
+test("le kernel ne charge ni factory ni harness du runtime upstream", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const cell = await runtime.execute(`import importlib, sys, rlm
+assert 'rlm.factory' not in sys.modules and 'rlm.harness' not in sys.modules, sorted(n for n in sys.modules if n.startswith('rlm.'))
+for name in ('rlm.factory', 'rlm.harness', 'rlm.mcp', 'rlm.mcp_base'):
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError:
+        pass
+    else:
+        raise AssertionError(name + ' importable')
+for name in ('factory', 'harness', 'get_harness_state'):
+    assert not hasattr(rlm, name) and not hasattr(rlm.rlm, name), name`);
+    assert.equal(cell.status, "ok", cell.error?.evalue);
+  } finally { await runtime.close(); }
+  assertGone(runtime);
+});
+
+test("chaque nom exporté par rlm se résout dans le kernel", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const cell = await runtime.execute("import rlm\nmissing = []\nfor name in rlm.__all__:\n    try:\n        getattr(rlm, name)\n    except Exception as error:\n        missing.append(f'{name}: {type(error).__name__}')\nassert not missing, missing");
+    assert.equal(cell.status, "ok", cell.error?.evalue);
+  } finally { await runtime.close(); }
+  assertGone(runtime);
+});
+
 test("host_request reçoit une erreur explicite et ne bloque pas la session", { timeout: 10_000 }, async () => {
   const runtime = await PythonRuntime.start();
   try {

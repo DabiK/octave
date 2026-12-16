@@ -10,7 +10,6 @@
     "setup:browser": "scripts/bin/playwright-cli install-browser chromium --no-shell",
     "setup:python": "node scripts/setup-python.ts",
     "check:browser": "node --test tests/browser/playwright.test.ts",
-    "check:runtime-source": "node scripts/verify-runtime-source.ts",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
     "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
