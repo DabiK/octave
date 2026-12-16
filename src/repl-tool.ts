@@ -8,7 +8,7 @@ import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendi
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { DEFAULT_MODEL_RETRY, withModelRetry } from "./model-retry.ts";
-import type { RetryPolicy } from "@earendil-works/pi-ai";
+import type { ModelRetryPolicy, RetryCoordinator } from "./model-retry.ts";
 import { thinkingPolicy } from "./models.ts";
 import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
@@ -87,7 +87,9 @@ export function formatCell(result: CellResult, displayChars = DEFAULT_DISPLAY_CH
   return cellPreview(result, displayChars).text;
 }
 
-export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): AgentTool<typeof parameters, ReturnType<typeof cellPreview>["metadata"]> {
+type BeginOperation = (call: string, code: string) => ((cell: string, failed: boolean) => void) | undefined;
+
+export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, begin?: BeginOperation): AgentTool<typeof parameters, ReturnType<typeof cellPreview>["metadata"]> {
   return {
     name: "python_repl",
     label: "Python persistant",
@@ -100,7 +102,9 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
       }
       observe?.({ type: "repl_start", toolCallId, code });
       try {
+        const done = begin?.(toolCallId, code);
         const result = await runtime.execute(code, signal);
+        done?.(result.id, result.status !== "ok");
         runtime.images.bind(result.id, toolCallId);
         const preview = cellPreview(result, preview_limit);
         const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
@@ -119,8 +123,11 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   resourcePrompt?: string;
+  begin?: BeginOperation;
+  afterBatch?: () => Promise<void>;
   /** Nouveaux essais d'un appel revenu en erreur passagère ; par défaut `DEFAULT_MODEL_RETRY`. Un essai ne compte pas dans `maxModelCalls`. */
-  modelRetry?: RetryPolicy;
+  modelRetry?: ModelRetryPolicy;
+  retries?: RetryCoordinator;
   getThinkingLevel?: () => ModelThinkingLevel;
   /** Exact current user turn, supplied by the host to fresh delegated agents. */
   sourceRequest?: string;
@@ -170,7 +177,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
     // Les nouveaux essais restent sous cet appel : un seul `model_input`, une seule unité du plafond d'appels.
-    const send = withModelRetry(streamFn, options.modelRetry ?? DEFAULT_MODEL_RETRY, retry => observe?.({ type: "model_retry", callId, purpose, ...retry }));
+    const send = withModelRetry(streamFn, options.modelRetry ?? DEFAULT_MODEL_RETRY, retry => observe?.({ type: "model_retry", callId, purpose, ...retry }),
+      options.retries, rank => observe?.({ type: "model_attempt", callId, purpose, rank, provider: currentModel.provider }));
     if (!observe) return send(currentModel, outgoing, effectiveOptions);
     if (personal) observe({ type: "reminder_notice", callId, kinds: personal.kinds });
     if (notice) observe({ type: "team_notice", callId, ...notice });
@@ -194,11 +202,11 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
       messages: (options.resume ?? options.fork)?.messages,
-      systemPrompt: options.fork || options.resume ? undefined : agentInstructions(role, {
+      systemPrompt: options.fork || options.resume?.messages.length ? undefined : agentInstructions(role, {
         displayChars: runtime.displayChars, completion: !!options.completion, reminders: !!options.reminders,
         objective: options.compaction?.options.objective, resources: options.resourcePrompt, sourceRequest: options.sourceRequest,
       }),
-      tools: [pythonReplTool(runtime, observe)],
+      tools: [pythonReplTool(runtime, observe, options.begin)],
     },
     ...(options.compaction ? {
       transformContext: (messages, signal) => options.compaction!.transform(messages, signal,
@@ -210,7 +218,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } : {}),
     toolExecution: "sequential",
     steeringMode: "all",
-    ...(options.completion ? { finishTurn: (turn, signal) => {
+    ...(options.completion ? { finishTurn: async (turn, signal) => {
+      if (turn.toolResults.length && !signal?.aborted) await options.afterBatch?.();
       // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
       const lateAnswer = options.user?.hasUnread && (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
         && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);

@@ -42,10 +42,9 @@ export const OFFLINE = "Hors ligne : la commande n’a pas été envoyée.";
 export const LOST = "Connexion perdue avant l’accusé de réception.";
 export const UNCONFIRMED = "Envoi non confirmé par le moteur. Vérifie le fil avant de renvoyer.";
 export const CANCELLED = "Envoi annulé.";
-const EXCERPT_CHARS = 4096;
 
 interface Pending { command: Command; resolve(outcome: Outcome): void; timer: unknown }
-interface Unconfirmed { text: string; resolve(outcome: Outcome): void; seen: boolean }
+interface Unconfirmed { id: string; resolve(outcome: Outcome): void; seen: boolean }
 
 export interface EngineClient {
   readonly status: ConnectionStatus;
@@ -83,6 +82,30 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const pending = new Map<string, Pending>();
   let queued: { text: string; resolve(outcome: Outcome): void } | undefined;
   let unconfirmed: Unconfirmed[] = [];
+  // Même onglet après rechargement ou reprise. Le brouillon incertain ne part que sur envoi explicite.
+  const drafts = new Map<string, Map<string, string>>();
+  let lineageId: string | undefined;
+  function draftsFor(lineage: string) {
+    const key = "octave:envois:" + lineage;
+    let items = drafts.get(lineage);
+    if (!items) {
+      items = new Map();
+      drafts.set(lineage, items);
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+        if (Array.isArray(saved)) for (const pair of saved) {
+          if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string") items.set(pair[0], pair[1]);
+        }
+      } catch { /* Stockage facultatif. */ }
+    }
+    const save = () => {
+      try {
+        if (items.size) sessionStorage.setItem(key, JSON.stringify([...items]));
+        else sessionStorage.removeItem(key);
+      } catch { /* Reste en mémoire. */ }
+    };
+    return { items, save };
+  }
 
   function setStatus(next: ConnectionStatus): void {
     status = next;
@@ -128,7 +151,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       clearTimer(entry.timer);
       pending.delete(id);
       // Un envoi sans accusé a peut-être lancé un tour : la relecture le dira. Les autres commandes n'ont de sens que sur l'instant.
-      if (entry.command.type === "send") unconfirmed.push({ text: entry.command.text, resolve: entry.resolve, seen: false });
+      if (entry.command.type === "send") unconfirmed.push({ id: entry.command.id, resolve: entry.resolve, seen: false });
       else entry.resolve({ ok: false, reason: LOST, uncertain: true });
     }
     attempt++;
@@ -163,6 +186,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (sessionId !== undefined && sessionId !== frame.sessionId) {
         // Le curseur envoyé appartenait à l'ancienne session : on repart de zéro sur une connexion neuve.
         sessionId = frame.sessionId;
+        lineageId = undefined;
         seq = 0;
         results.clear();
         for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
@@ -185,7 +209,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "event":
         if (frame.event.seq <= seq) return;
         seq = frame.event.seq;
-        if (frame.event.type === "user_message" && frame.event.agentId === "main") confirm(frame.event.data.excerpt);
+        if (frame.event.type === "session_resumed") {
+          const root = frame.event.data.lineageId ?? frame.event.data.from;
+          if (typeof root === "string") lineageId = root;
+        }
+        if (frame.event.type === "request_accepted") {
+          const id = frame.event.data.requestId;
+          const match = unconfirmed.find(entry => entry.id === id);
+          if (match) match.seen = true;
+          if (typeof id === "string") {
+            const entry = pending.get(id);
+            if (entry?.command.type === "send") {
+              clearTimer(entry.timer);
+              pending.delete(id);
+              entry.resolve({ ok: true });
+            }
+          }
+        }
         break;
       case "result":
         if (results.has(frame.turnId)) return;
@@ -215,13 +255,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     deliver(frame);
   }
 
-  /** Un message du principal relu après la coupure et identique à un envoi sans accusé : cet envoi est arrivé. */
-  function confirm(excerpt: unknown): void {
-    const text = (excerpt as { text?: unknown } | undefined)?.text;
-    if (typeof text !== "string") return;
-    const match = unconfirmed.find(entry => !entry.seen && entry.text.slice(0, EXCERPT_CHARS) === text);
-    if (match) match.seen = true;
-  }
   function settleUnconfirmed(): void {
     for (const entry of unconfirmed) entry.resolve(entry.seen ? { ok: true } : { ok: false, reason: UNCONFIRMED, uncertain: true });
     unconfirmed = [];
@@ -240,11 +273,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }, ackMs) };
     pending.set(command.id, entry);
   }
+  function submit(text: string, resolve: (outcome: Outcome) => void) {
+    const { items, save } = draftsFor(lineageId ?? sessionId!);
+    const id = items.get(text) ?? crypto.randomUUID();
+    if (pending.has(id)) { resolve({ ok: false, reason: "Envoi en cours." }); return; }
+    items.set(text, id);
+    save();
+    transmit({ type: "send", id, text }, outcome => {
+      if (items.get(text) === id && outcome.ok) {
+        items.delete(text);
+        save();
+      }
+      resolve(outcome);
+    });
+  }
+
   function flush(): void {
     const next = queued;
     if (!next || status.phase !== "live") return;
     queued = undefined;
-    transmit({ type: "send", id: `c${++nextId}`, text: next.text }, next.resolve);
+    submit(next.text, next.resolve);
   }
   function immediate(build: (id: string) => Command): Promise<Outcome> {
     if (finished || status.phase !== "live") return Promise.resolve({ ok: false, reason: OFFLINE });
@@ -262,7 +310,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     send(text) {
       if (finished || status.phase === "stopped") return Promise.resolve({ ok: false, reason: OFFLINE });
-      if (status.phase === "live") return immediate(id => ({ type: "send", id, text }));
+      if (status.phase === "live") return new Promise(resolve => submit(text, resolve));
       if (queued) return Promise.resolve({ ok: false, reason: "Un message attend déjà la reconnexion." });
       return new Promise(resolve => { queued = { text, resolve }; });
     },

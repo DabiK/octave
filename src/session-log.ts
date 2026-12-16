@@ -43,7 +43,7 @@ export function sessionLogRoot(cwd = process.cwd(), environment = process.env): 
 }
 
 // A PID alone is not an identity. A failed/unsupported probe never proves activity.
-function processStarted(pid: number): string | null {
+export function processStarted(pid: number): string | null {
   try { return execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim() || null; }
   catch { return null; }
 }
@@ -81,10 +81,10 @@ function spaceMap(value: unknown, keep: (item: unknown) => boolean, clean: (text
   return Object.fromEntries(Object.entries(value).filter(([, item]) => keep(item)).map(([name, item]) => [clean(name), item]));
 }
 /** Catégorie sûre et statut HTTP d'un échec du fournisseur ; rien de son message. */
-function failureFields(value: unknown): { category?: string; httpStatus?: number } {
-  const { category, status } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+function failureFields(value: unknown): { category?: string; httpStatus?: number; retryAt?: number } {
+  const { category, status, retryAt } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   if (typeof category !== "string" || !(category in FAILURE_LABELS)) return {};
-  return { category, ...(typeof status === "number" && Number.isSafeInteger(status) ? { httpStatus: status } : {}) };
+  return { category, ...(typeof retryAt === "number" && Number.isSafeInteger(retryAt) ? { retryAt } : {}), ...(typeof status === "number" && Number.isSafeInteger(status) ? { httpStatus: status } : {}) };
 }
 const names = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
 const sharedRight = (item: unknown) => item === "read" || item === "append" || item === "write";
@@ -129,7 +129,7 @@ export class SessionLog {
     this.identity = { schemaVersion: 1, sessionId, pid: process.pid, processStarted: processStarted(process.pid), cwd: this.clean(cwd),
       startedAt: new Date().toISOString(), mode: options.mode, model: this.clean(options.model), subagents: subagentPolicy(options.subagents),
       ...(options.resumedFrom === undefined ? {} : { resumedFrom: options.resumedFrom }) };
-    writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    writeFileSync(join(this.directory, "session.json"), JSON.stringify(this.identity, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });
     this.fd = openSync(this.path, "wx", 0o600);
     if (!this.identity.resumedFrom) this.recordStarted();
     this.pulse();
@@ -304,16 +304,18 @@ export class SessionLog {
       switch (event.type) {
         case "session_resumed": {
           const first = !this.sequence;
-          this.record("session_resumed", { from: event.from, messages: event.messages, turns: event.turns,
+          this.record("session_resumed", { from: event.from, lineageId: event.lineageId, messages: event.messages, turns: event.turns,
             restored: event.restored, failed: names(event.failed).map(name => this.mask(name)), python: event.python, ms: event.ms,
+            ...(typeof event.warning === "string" ? { warning: this.clean(event.warning).slice(0, 512) } : {}),
             ...(typeof event.compactionArchive === "string" ? { compactionArchive: event.compactionArchive } : {}),
             lastUser: this.excerpt(String(event.lastUser ?? "")), lastAssistant: this.excerpt(String(event.lastAssistant ?? "")) });
           if (first) this.recordStarted();
           break;
         }
-        case "resume_saved": this.record("resume_saved", { messages: event.messages, saved: event.saved,
+        case "resume_checkpoint":
+        case "resume_saved": this.record(event.type, { state: event.state, turns: event.turns, generation: event.generation, messages: event.messages, saved: event.saved,
           skipped: names(event.skipped).map(name => this.mask(name)), python: event.python, bytes: event.bytes, ms: event.ms }, agentId); break;
-        case "resume_save_failed": this.record("resume_save_failed", { reason: this.excerpt(String(event.reason)),
+        case "resume_save_failed": this.record("resume_save_failed", { state: event.state, turns: event.turns, reason: this.excerpt(String(event.reason)),
           ...(event.transcriptSaved ? { transcriptSaved: true } : {}) }, agentId); break;
         case "agent_created":
           if (agentId === "main") this.compactingPrincipal = event.compaction === "on";
@@ -340,6 +342,8 @@ export class SessionLog {
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
           this.record("model_started", { callId: event.callId, purpose: event.purpose }, agentId); break;
+        case "model_attempt":
+          this.record("model_attempt", { callId: event.callId, purpose: event.purpose, rank: event.rank, provider: event.provider }, agentId, origin); break;
         case "model_retry":
           this.record("model_retry", { callId: event.callId, purpose: event.purpose, attempt: event.attempt, maxRetries: event.maxRetries, delayMs: event.delayMs,
             ...failureFields(event) }, agentId, origin); break;
@@ -397,6 +401,10 @@ export class SessionLog {
       }
     } catch { this.fail(); }
   };
+
+  accept(id: string): void {
+    if (SESSION_ID_PATTERN.test(id)) this.record("request_accepted", { requestId: id }, "main", null);
+  }
 
   cancel(reason: string): void { this.activity = "cancelling"; this.record("session_cancelled", { reason: this.excerpt(reason) }); this.pulse(); }
   error(message: string): void { this.record("session_error", { error: this.excerpt(message) }); }

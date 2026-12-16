@@ -87,7 +87,18 @@ function journal(state: AppState, event: JournalEvent): void {
     case "session_started":
       if (session && typeof data.cwd === "string") session.cwd = data.cwd;
       break;
+    case "resume_checkpoint":
+    case "resume_saved":
+      if (session) session.save = `Sauvegarde ${data.state === "complete" ? "complète" : "partielle"} · tour ${Number(data.turns) || 0}`;
+      break;
+    case "resume_save_failed":
+      if (session && !data.transcriptSaved) session.save = `Sauvegarde en échec · dernier tour enregistré ${Number(data.turns) || 0}`;
+      state.thread.push({ kind: "note", key: key(state, "t"), text: data.transcriptSaved
+        ? "Conversation sauvegardée. Copie Python indisponible."
+        : `Sauvegarde en échec. Dernier tour enregistré · ${Number(data.turns) || 0}.` });
+      break;
     case "session_resumed":
+      if (typeof data.warning === "string") state.thread.push({ kind: "note", key: key(state, "t"), text: data.warning });
       state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${Number(data.turns) || 0} tours et ${Number(data.messages) || 0} messages retrouvés.` });
       break;
     case "agent_created": case "agent_configured": {

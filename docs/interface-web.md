@@ -26,7 +26,7 @@ La première session travaille dans le dossier du processus, c’est-à-dire le 
 
 La barre latérale n’a qu’une liste, **Sessions** : la session de la page d’abord, puis les quinze plus récentes de ces dossiers. On parle à la session elle-même : un clic sur la session de la page ouvre son fil. Une session qui a lancé des sous-agents se replie ou se déplie (flèche) sur eux, indentés selon leur profondeur. Un clic sur une session passée la relit dans la page, lue dans son journal sans lancer de moteur, avec un bouton **Reprendre cette session** ; ses agents se déplient sous elle et chacun s’ouvre en lecture. Une session déjà ouverte par ce lanceur s’ouvre dans sa page.
 
-L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde de reprise (au moins un tour terminé) ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
+L’accueil liste les dossiers déjà ouverts et les sessions de leurs journaux, titrées par leur premier message, tel que le journal l’a gardé (extrait borné et masqué). Une session passée se reprend comme avec `--resume`, si elle a une sauvegarde ou une demande admise sur disque ; sinon la page affiche le refus du moteur. Une session ouverte ou reprise par un moteur vivant de ce lanceur se rouvre sans seconde reprise. Un lanceur ouvre au plus huit sessions en plus de la première. Les autres moteurs restent disponibles si le premier disparaît. Pour rouvrir le moteur perdu, sélectionnez sa session depuis l’accueil. Si tous les moteurs sont arrêtés, relancez `npm run gui -- --resume UUID` depuis le dossier concerné. La liste des dossiers est dans `dossiers.json`, dans le dossier privé des réglages (`HARNESS_AUTH_DIR`, `~/.harness` par défaut). Aucun point d’accès ne liste le contenu d’un dossier.
 
 Chaque session écrit son journal dans `.harness-state/sessions` de son dossier, sauf `HARNESS_SESSION_LOG_DIR`. Ce dossier n’est pas exclu de Git dans les autres projets : ajoutez-le à leur `.gitignore` si besoin.
 
@@ -77,8 +77,8 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 
 - Après une coupure, le client se reconnecte seul, d’abord après 0,5 s puis jusqu’à 15 s entre deux essais, sans limite. Il reprend au dernier `seq` reçu et ignore les événements et les résultats déjà vus.
 - Un message envoyé hors ligne attend la reconnexion. Une réorientation, une réponse ou un arrêt demandés hors ligne sont refusés tout de suite : ils n’ont de sens que sur l’instant.
-- Un envoi dont l’accusé s’est perdu n’est jamais renvoyé d’office. S’il apparaît dans la relecture, il est tenu pour arrivé. Sinon le texte revient dans la zone de saisie.
-- Le brouillon est gardé par session dans le navigateur.
+- Un envoi dont l’accusé s’est perdu n’est jamais renvoyé d’office. La relecture le confirme par son UUID. Sinon le texte revient dans la zone de saisie.
+- Le brouillon est gardé par session dans le navigateur. L’onglet conserve aussi les envois incertains et leurs UUID dans `sessionStorage` si le navigateur l’autorise. Un renvoi explicite inchangé utilise le même UUID dans la session ou ses reprises successives.
 - Une trame illisible, inconnue ou mal formée est comptée et ignorée. Une trace réduite par le moteur (`omitted`) est signalée sur sa cellule.
 - Chaque vue a sa barrière d’erreur : une vue en panne affiche « Recharger la vue », le reste continue.
 - Un moteur d’une autre version de protocole et l’arrêt normal du moteur mettent fin aux essais automatiques.

@@ -1,0 +1,197 @@
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import lockfile from "proper-lockfile";
+import { AgentRunError } from "./agent-run.ts";
+import { SESSION_ID_PATTERN, processStarted } from "./session-log.ts";
+import { privateEntry } from "./private-entry.ts";
+import type { ResumeBase, ResumeTranscript } from "./session-resume.ts";
+import type { TaskResult } from "./task-result.ts";
+
+type Settings = Omit<ResumeTranscript, "messages" | "turns" | "python" | "savedAt">;
+interface Operation {
+  agent: string; call: string; codeHash: string;
+  state: "unknown" | "completed" | "error";
+  cell?: string;
+}
+export interface Receipt {
+  key: string; prompt: string; acceptedAt: string; settings: Settings; turn: number;
+  turnId?: string;
+  operations: Operation[];
+  result?: { ok: true; text: string; task?: TaskResult } | { ok: false; reason: string };
+  generation?: string;
+  prepared?: true;
+  origin?: { sessionId: string; version: string; textOnly?: true };
+  previous?: string;
+}
+
+function read(path: string) {
+  privateEntry(path, false);
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+function syncDirectory(directory: string) {
+  const fd = openSync(directory, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function publish(path: string, value: unknown) {
+  const temp = join(dirname(path), randomUUID() + ".tmp");
+  try {
+    writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
+    renameSync(temp, path);
+    syncDirectory(dirname(path));
+  } finally { rmSync(temp, { force: true }); }
+}
+
+function registry(directory: string) {
+  privateEntry(dirname(directory), true);
+  const root = dirname(directory), seen = new Set<string>();
+  let id = basename(directory), cwd: string | undefined;
+  for (;;) {
+    if (!SESSION_ID_PATTERN.test(id) || seen.has(id)) throw new AgentRunError("Lignée de reprise invalide.");
+    seen.add(id);
+    const dir = join(root, id);
+    privateEntry(dir, true);
+    const identity = read(join(dir, "session.json"));
+    cwd ??= identity.cwd;
+    if (identity.sessionId !== id || identity.cwd !== cwd) throw new AgentRunError("Lignée de reprise incohérente.");
+    if (!identity.resumedFrom) return join(dir, "requests");
+    id = identity.resumedFrom;
+  }
+}
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+function receipt(path: string, key: string): Receipt {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Identifiant de reçu invalide.");
+  const row = read(join(path, key + ".json"));
+  if (row?.key !== key || typeof row.prompt !== "string" || !Array.isArray(row.operations)
+    || !Number.isSafeInteger(row.turn) || row.turn < 1 || !Number.isFinite(Date.parse(row.acceptedAt))) {
+    throw new AgentRunError("Reçu de demande illisible.");
+  }
+  return row;
+}
+
+/** Le curseur est local à chaque session. Les reçus sont partagés par toute la lignée. */
+export function latestReceipt(directory: string): Receipt | undefined {
+  const head = join(directory, "request.json");
+  if (!privateEntry(head, false, true)) return;
+  const { key, priorLocal } = read(head);
+  if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Identifiant de reçu invalide.");
+  const path = registry(directory);
+  privateEntry(path, true);
+  let row = receipt(path, key);
+  // Un arrêt entre la publication du curseur et la confirmation du reçu laisse le tour précédent actif.
+  if (row.prepared || row.settings?.sessionId !== basename(directory)) {
+    if (!priorLocal) return;
+    row = receipt(path, priorLocal);
+    if (row.prepared || row.settings?.sessionId !== basename(directory)) throw new AgentRunError("Reçu étranger à la session.");
+  }
+  return row;
+}
+
+/** Demandes antérieures interrompues avant le premier point de reprise de leur session. */
+export function priorRequests(directory: string, row: Receipt, through?: string) {
+  const prior: Receipt[] = [], seen = new Set([row.key]);
+  if (!row.previous || row.key === through) return prior;
+  const path = registry(directory);
+  privateEntry(path, true);
+  while (row.previous) {
+    if (seen.has(row.previous)) throw new AgentRunError("Chaîne de demandes invalide.");
+    seen.add(row.previous);
+    row = receipt(path, row.previous);
+    prior.push(row);
+    if (row.key === through) break;
+  }
+  return prior.reverse();
+}
+
+/** Un seul moteur écrit les reçus privés d'une lignée. Aucun code ni résultat brut dans events.jsonl. */
+export class ExecutionStore {
+  private path: string;
+  private directory: string;
+  private readonly token = randomUUID();
+  get lineageId() { return basename(dirname(this.path)); }
+  private get owner() { return join(this.path, "owner.json"); }
+  private constructor(directory: string) {
+    this.directory = directory;
+    this.path = registry(directory);
+    mkdirSync(this.path, { mode: 0o700, recursive: true });
+    privateEntry(this.path, true);
+    syncDirectory(dirname(this.path));
+    syncDirectory(dirname(directory));
+  }
+
+  static async open(directory: string) {
+    const store = new ExecutionStore(directory);
+    try {
+      // La fraîcheur du verrou protège seulement cette courte section. Un gros snapshot peut
+      // bloquer la boucle de Node sans que le moteur vivant perde la propriété de la lignée.
+      const release = await lockfile.lock(store.path, { stale: 3000, update: 1000,
+        retries: { retries: 17, minTimeout: 250, maxTimeout: 250, factor: 1 } });
+      try {
+        if (privateEntry(store.owner, false, true)) {
+          const owner = read(store.owner);
+          if (!Number.isSafeInteger(owner.pid) || owner.pid < 1) throw new Error();
+          let alive = true;
+          try { process.kill(owner.pid, 0); }
+          catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+          const start = alive && processStarted(owner.pid);
+          if (alive && (!start || !owner.start || owner.start === start)) throw new Error();
+        }
+        publish(store.owner, { pid: process.pid, start: processStarted(process.pid), token: store.token });
+      } finally { await release(); }
+    } catch { throw new AgentRunError("Lignée déjà occupée ou registre de reprise inaccessible."); }
+    return store;
+  }
+
+  async close() {
+    if (privateEntry(this.owner, false, true) && read(this.owner).token === this.token) rmSync(this.owner);
+  }
+
+  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false) {
+    // Les anciens clients utilisaient un compteur local. Seuls les UUID sont stables entre deux sessions.
+    const key = digest(SESSION_ID_PATTERN.test(id) ? id : settings.sessionId + "/" + id);
+    const path = join(this.path, key + ".json");
+    if (privateEntry(path, false, true)) {
+      const row = receipt(this.path, key);
+      if (row.prompt !== prompt) throw new AgentRunError("Identifiant déjà associé à une autre demande.");
+      if (!row.prepared) return { duplicate: true, row };
+    }
+    if (lookupOnly) return;
+    const priorLocal = latestReceipt(this.directory)?.key;
+    const previous = priorLocal ?? base?.pending?.key ?? base?.transcript.requestKey;
+    const row: Receipt = { key, prompt, acceptedAt: new Date().toISOString(), settings, turn, operations: [], previous };
+    if (base) {
+      const version = basename(base.versionDirectory);
+      if (version !== "0") row.origin = { sessionId: basename(dirname(dirname(base.versionDirectory))), version, ...(!base.snapshot ? { textOnly: true } : {}) };
+    }
+    this.save({ ...row, prepared: true });
+    publish(join(this.directory, "request.json"), { key, priorLocal });
+    try { this.save(row); }
+    catch (error) {
+      // Un fsync peut échouer après le renommage. Aucun outil n’a démarré à ce stade.
+      try { this.save({ ...row, prepared: true }); }
+      catch { throw new AgentRunError("Admission incertaine sur disque. Vérifiez le registre avant toute relance."); }
+      throw error;
+    }
+    return { duplicate: false, row };
+  }
+
+  save(row: Receipt) {
+    privateEntry(this.path, true);
+    if (read(this.owner).token !== this.token) throw new AgentRunError("Verrou de reprise perdu.");
+    publish(join(this.path, row.key + ".json"), row);
+  }
+
+  begin(row: Receipt, agent: string, call: string, code: string) {
+    const operation: Operation = { agent, call, codeHash: digest(code), state: "unknown" };
+    row.operations.push(operation);
+    this.save(row);
+    return (cell: string, failed: boolean) => {
+      operation.cell = cell;
+      operation.state = failed ? "error" : "completed";
+      this.save(row);
+    };
+  }
+}

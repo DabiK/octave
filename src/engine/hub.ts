@@ -2,7 +2,9 @@ import type { UserEvent } from "../user-channel.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
+import type { Receipt } from "../execution-store.ts";
 import type { AgentSession } from "../session.ts";
+import { SESSION_ID_PATTERN } from "../session-log.ts";
 import type { SessionEvent, SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
@@ -19,7 +21,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
@@ -37,6 +39,7 @@ export class EngineHub {
   private unavailableReason?: string;
   private readonly relay: EngineLiveRelay;
   private pending?: Promise<void>;
+  private command?: { id: string; text: string; receipt?: Receipt };
   private turnId?: string;
   private closing?: string;
   private control?: EngineControl;
@@ -62,7 +65,10 @@ export class EngineHub {
       return message => this.broadcast(message, generation);
     });
     this.unsubscribe = log.subscribe(event => {
-      if (this.pending && this.turnId === undefined && event.type === "turn_started" && event.agentId === "main" && event.turnId) this.turnId = event.turnId;
+      if (this.pending && this.turnId === undefined && event.type === "turn_started" && event.agentId === "main" && event.turnId) {
+        this.turnId = event.turnId;
+        if (this.command?.receipt) this.command.receipt.turnId = event.turnId;
+      }
       this.broadcast({ type: "event", event });
     });
   }
@@ -352,12 +358,37 @@ export class EngineHub {
       }
       return;
     }
+    // Les compteurs des anciens clients ne sont uniques que sur leur propre connexion.
+    const requestId = SESSION_ID_PATTERN.test(id) ? id : `${this.peers.get(peer)}/${id}`;
+    if (this.pending && this.command?.id === requestId && this.command.text === command.text) {
+      this.send(peer, { type: "ack", id, ok: true });
+      return;
+    }
     const reason = this.activity === "closed" ? "Session fermée."
-      : this.pending ? "Une demande est déjà en cours." : this.unavailableReason;
+      : this.pending ? "Une demande est déjà en cours." : undefined;
     if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session fermée." }); return; }
+    let admission: ReturnType<AgentSession["admit"]>;
+    try { admission = session.admit?.(requestId, command.text, !!this.unavailableReason); }
+    catch (error) {
+      this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Demande non enregistrée." });
+      return;
+    }
+    if (admission?.duplicate) {
+      const { result, key, turnId } = admission.row;
+      this.send(peer, { type: "ack", id, ok: true });
+      const outcome = result ?? { ok: false as const, reason: "Issue inconnue. Vérifiez les effets avant toute nouvelle demande." };
+      this.send(peer, { type: "result", turnId: turnId ?? key, ...wireCopy(outcome, value => this.log.mask(value)) as typeof outcome });
+      return;
+    }
+    if (this.unavailableReason) {
+      this.send(peer, { type: "ack", id, ok: false, reason: this.unavailableReason });
+      return;
+    }
+    this.command = { id: requestId, text: command.text, receipt: admission?.row };
+    if (admission) this.log.accept(id);
     this.turnId = undefined;
     // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
-    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, command.text));
+    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, command.text, admission?.row));
     this.send(peer, { type: "ack", id, ok: true });
   }
 
@@ -374,10 +405,10 @@ export class EngineHub {
     }
   }
 
-  private async runTurn(session: EngineSession, text: string): Promise<void> {
+  private async runTurn(session: EngineSession, text: string, receipt?: Receipt): Promise<void> {
     let result: EngineResult;
     try {
-      const answer = await session.runTurn(text, this.options.signal);
+      const answer = await session.runTurn(text, this.options.signal, receipt);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
@@ -391,6 +422,7 @@ export class EngineHub {
     if (previous) previous.push(result);
     else this.results.set(seq, [result]);
     this.pending = undefined;
+    this.command = undefined;
     this.broadcast(result);
   }
 

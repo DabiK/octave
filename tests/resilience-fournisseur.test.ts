@@ -272,3 +272,88 @@ test("les nouveaux essais se règlent par option, variable d'environnement et pr
     assert.deepEqual(readPreferences(directory), { modelRetries: 0, modelRetryMaxWait: 15 });
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("un statut transitoire et une exception réseau partagent le même budget", timeout, async t => {
+  let calls = 0;
+  const { session: main } = await session(t, (model, _, options) => {
+    assert.equal(options?.maxRetries, 0);
+    if (++calls === 1) return failure(model, options, 408, "délai");
+    if (calls === 2) throw new Error("ECONNRESET");
+    return reply(model, text("repris"));
+  });
+  assert.equal(await main.runTurn("test"), "repris");
+  assert.equal(calls, 3);
+});
+
+test("le délai serveur trop long suspend aussi les appels suivants", timeout, async t => {
+  let calls = 0;
+  const { session: main } = await session(t, (model, _, options) => {
+    calls++;
+    void options?.onResponse?.({ status: 429, headers: { "Retry-After": "120" } }, model);
+    return failure(model, options, undefined, "patientez");
+  });
+  await assert.rejects(main.runTurn("une fois"), /Prochain essai possible/);
+  await assert.rejects(main.runTurn("encore"), /Prochain essai possible/);
+  assert.equal(calls, 1);
+});
+
+test("un fournisseur silencieux libère le tour sans attendre sa réponse tardive", timeout, async t => {
+  let calls = 0;
+  const { session: main } = await session(t, model => ++calls === 1 ? createAssistantMessageEventStream() : reply(model, text("ok")),
+    { modelRetry: { ...fast, maxRetries: 0, idleMs: 30, timeoutMs: 1000 } });
+  await assert.rejects(main.runTurn("premier"), /délai dépassé/);
+  assert.equal(await main.runTurn("suivant"), "ok");
+});
+
+test("les appels simultanés partagent les essais supplémentaires du fournisseur", timeout, async () => {
+  const { withModelRetry } = await import("../src/model-retry.ts");
+  let calls = 0;
+  const send = withModelRetry((model, _, options) => {
+    calls++;
+    return failure(model, options, 503, "occupé");
+  }, fast);
+  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  await Promise.all(Array.from({ length: 5 }, async () => (await send(access.resolve(selector), context, {})).result()));
+  assert.equal(calls, 8);
+});
+
+test("le délai fournisseur est partagé dès la réception des en-têtes", timeout, async () => {
+  const { withModelRetry } = await import("../src/model-retry.ts");
+  let calls = 0;
+  const send = withModelRetry((model, _, options) => {
+    calls++;
+    void options?.onResponse?.({ status: 429, headers: { "Retry-After": "120" } }, model);
+    return createAssistantMessageEventStream();
+  }, { ...fast, maxRetries: 0, idleMs: 40 });
+  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  await Promise.all([1, 2].map(async () => (await send(access.resolve(selector), context, {})).result()));
+  assert.equal(calls, 1);
+});
+
+test("une limite de quota structurée arrête les essais au premier refus", timeout, async t => {
+  let calls = 0;
+  const { session: main, events } = await session(t, () => {
+    calls++;
+    throw Object.assign(new Error("service unavailable"), { status: 429, code: "insufficient_quota" });
+  });
+  await assert.rejects(main.runTurn("essai"), /quota/);
+  assert.equal(events("assistant_message")[0]?.data.category, "quota");
+  assert.equal(calls, 1);
+});
+
+test("après des pannes répétées un seul appel vérifie le retour du fournisseur", timeout, async () => {
+  const { withModelRetry } = await import("../src/model-retry.ts");
+  let calls = 0;
+  const send = withModelRetry((model, _, options) => {
+    if (++calls <= 4) return failure(model, options, 503, "occupé");
+    return reply(model, text("ok"));
+  }, { ...fast, baseDelayMs: 5 });
+  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  const issue = async () => (await send(access.resolve(selector), context, {})).result();
+  await issue();
+  assert.equal(calls, 4);
+  const responses = await Promise.all([issue(), issue(), issue()]);
+  assert.equal(calls, 5);
+  assert.equal(responses.filter(r => r.stopReason === "stop").length, 1);
+  assert.equal((await issue()).stopReason, "stop");
+});

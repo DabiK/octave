@@ -64,7 +64,7 @@ export type ThreadItem =
   | { kind: "note"; key: string; text: string };
 
 export interface AppState {
-  session: { id: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;
+  session: { id: string; save?: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;
     /** Dernière jauge du contexte du principal lue dans le journal : jetons utilisés, fenêtre, origine de la mesure. */
     gauge?: ContextGauge } | undefined;
   /** Vrai entre `hello` et `live` : les événements relus racontent le passé et ne changent pas l'activité. */

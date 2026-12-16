@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
 import { parseAnswer, renderUserEvent } from "../user-channel.ts";
@@ -53,6 +54,7 @@ export async function runEngineTui(info: EngineInfo, options: {
   let activity: EngineActivity = "idle", initialActivity: EngineActivity = "idle";
   let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0;
   let connection: ReturnType<typeof openEngineConnection> | undefined;
+  let unconfirmed: { id: string; text: string } | undefined;
 
   // Le journal couvre aussi le rattrapage après coupure. Les messages Pi en
   // direct servent uniquement à afficher le texte, jamais à recompter un appel.
@@ -124,6 +126,11 @@ export async function runEngineTui(info: EngineInfo, options: {
       ui.note(`Délégation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
     }
     if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
+    if (type === "resume_saved" || type === "resume_checkpoint" || type === "resume_save_failed") {
+      ui.trace({ ...data, type });
+      return;
+    }
+    if (type === "request_accepted" && unconfirmed && data.requestId === unconfirmed.id) unconfirmed = undefined;
     if (type === "session_resumed") { ui.showResume(data); return; }
     if (type === "assistant_message") journalUsage.add(data.usage, id ?? "main", data.stopReason);
     if (id !== "main") return;
@@ -191,6 +198,7 @@ export async function runEngineTui(info: EngineInfo, options: {
         if (live && activity === "closed") ui.setReadyStatus("Session fermée");
         break;
       case "ack":
+        if (unconfirmed?.id === message.id) unconfirmed = undefined;
         if (!message.ok) ui.note(message.reason);
         else if (message.id.startsWith("steer-")) ui.note("Correction en attente de la prochaine décision.");
         break;
@@ -209,12 +217,21 @@ export async function runEngineTui(info: EngineInfo, options: {
   if (input.readableEnded || input.destroyed) endInput();
   try {
     connection = openEngineConnection(info, { receive, note: text => ui.note(text), createSocket: options.createSocket,
-      disconnected() { live = false; rejoining = true; ui.resetAgentStreams(); }, failed: () => finish(1) });
+      disconnected() {
+        live = false;
+        rejoining = true;
+        if (unconfirmed) ui.note(`Envoi non confirmé · ${unconfirmed.id}. Un renvoi identique gardera cette clé.`);
+        ui.resetAgentStreams();
+      }, failed: () => finish(1) });
     for await (const line of ui.messages()) {
       if (finished) break;
       if (typeof line !== "string" || !line.trim()) continue;
       if (line.trimStart().startsWith("/")) ui.note("Commande inconnue. /help pour l'aide.");
-      else if (!live || !connection.send({ type: "send", text: line, id: String(++nextId) })) ui.note("Connexion au moteur indisponible.");
+      else if (!live) ui.note("Connexion au moteur indisponible.");
+      else {
+        if (unconfirmed?.text !== line) unconfirmed = { id: randomUUID(), text: line };
+        if (!connection.send({ type: "send", ...unconfirmed })) ui.note("Connexion au moteur indisponible.");
+      }
     }
   } finally {
     connection?.close();

@@ -102,7 +102,7 @@ export class Engines implements Supervisor {
     const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
     const engine: Engine = { id, folder, process: child, ready, exited, ...(resumed ? { resumed } : {}) };
     this.engines.set(id, engine);
-    void exited.then(() => { rejectReady(new Error(reason ? `Le moteur s’est arrêté : ${reason}` : "Le moteur s’est arrêté avant d’être prêt.")); if (id !== "principal") this.engines.delete(id); });
+    void exited.then(() => { rejectReady(new Error(reason ? `Le moteur s’est arrêté : ${reason}` : "Le moteur s’est arrêté avant d’être prêt.")); if (this.engines.get(id) === engine) this.engines.delete(id); });
     createInterface({ input: child.stdout! }).on("line", line => {
       if (id === "principal") this.options.say?.(line);
       const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1];
@@ -170,7 +170,7 @@ async function main(): Promise<number> {
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
   engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say });
   const offer = async () => {
-    const link = server.mintLink("principal");
+    const link = server.mintLink(engines!.first?.id ?? "principal");
     if (options.open && await openBrowser(link)) say(`Interface ouverte dans le navigateur · ${server.origins[0]}/`);
     else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
   };
@@ -188,7 +188,9 @@ async function main(): Promise<number> {
         createInterface({ input: process.stdin }).on("line", () => { if (!stopping) void offer(); });
       }
     }, error => { say(error instanceof Error ? error.message : "Moteur indisponible."); });
-    const code = await first.exited;
+    // Chaque moteur a sa propre durée de vie. Le serveur reste joignable tant qu’il en reste un.
+    let code = await first.exited;
+    while (engines.first) code = await engines.first.exited;
     return stopping && (code === 130 || code === 143) ? 0 : code;
   } finally {
     await engines.stop();

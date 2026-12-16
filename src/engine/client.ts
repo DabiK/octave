@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { terminalText } from "../chat-cells.ts";
 import { parseAnswer, renderUserEvent } from "../user-channel.ts";
@@ -17,6 +18,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
   let live = false, eof = false, finished = false, pendingId: string | undefined;
   let activity: EngineActivity = "idle";
   const shown = new Set<string>();
+  let unconfirmed: { id: string; text: string } | undefined;
 
   return new Promise(resolve => {
     function finish(code: number): void {
@@ -36,7 +38,8 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
       if (pendingId || activity === "turn") return;
       const text = queued.shift();
       if (text !== undefined) {
-        pendingId = String(++nextId);
+        if (unconfirmed?.text !== text) unconfirmed = { id: randomUUID(), text };
+        pendingId = unconfirmed.id;
         send({ type: "send", id: pendingId, text });
       } else if (eof) finish(0);
     }
@@ -57,6 +60,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
           note(`Session ${message.sessionId} · ${message.model}`);
           break;
         case "event":
+          if (message.event.type === "request_accepted" && unconfirmed?.id === message.event.data.requestId) unconfirmed = undefined;
           if (live && message.event.type === "turn_started") activity = "turn";
           if (live && message.event.type === "turn_settled" && message.event.data.reusable === false) activity = "closed";
           break;
@@ -65,6 +69,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
           pump();
           break;
         case "ack":
+          if (message.id === unconfirmed?.id) unconfirmed = undefined;
           if (!message.ok) {
             note(message.reason);
             if (message.id === pendingId) { pendingId = undefined; pump(); }
@@ -102,6 +107,10 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
     lines.on("SIGINT", interrupt);
     process.on("SIGINT", interrupt);
     connection = openEngineConnection(info, { receive, note, failed: () => finish(1),
-      disconnected() { live = false; pendingId = undefined; } });
+      disconnected() {
+        live = false;
+        if (pendingId) note(`Connexion interrompue. Vérifiez le résultat de la demande ${pendingId} avant de la renvoyer.`);
+        pendingId = undefined;
+      } });
   });
 }

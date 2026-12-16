@@ -65,3 +65,31 @@ Fonctionnalité: Résilience face aux erreurs du fournisseur
     Alors l'option l'emporte sur la variable, qui l'emporte sur la préférence
     Et sans réglage les valeurs sont celles de Pi
     Et zéro désactive les nouveaux essais
+
+  Scénario: un statut transitoire et une exception réseau partagent le même budget
+    Quand une requête reçoit un statut 408 puis une coupure de connexion
+    Alors les deux échecs consomment les essais du même appel
+
+  Scénario: le délai serveur trop long suspend aussi les appels suivants
+    Quand le fournisseur demande une attente supérieure au budget
+    Alors la date possible est indiquée et les appels précoces restent suspendus
+
+  Scénario: le délai fournisseur est partagé dès la réception des en-têtes
+    Quand une réponse 429 annonce un délai et garde son flux ouvert
+    Alors les autres agents respectent immédiatement cette attente
+
+  Scénario: un fournisseur silencieux libère le tour sans attendre sa réponse tardive
+    Quand le flux reste silencieux au-delà du délai configuré
+    Alors le tour suivant peut commencer
+
+  Scénario: les appels simultanés partagent les essais supplémentaires du fournisseur
+    Quand cinq appels simultanés échouent avec trois nouveaux essais autorisés
+    Alors le fournisseur reçoit huit tentatives au total
+
+  Scénario: une limite de quota structurée arrête les essais au premier refus
+    Quand le code signale un quota épuisé malgré un texte ambigu
+    Alors le fournisseur reçoit une seule tentative
+
+  Scénario: après des pannes répétées un seul appel vérifie le retour du fournisseur
+    Quand le budget est épuisé puis plusieurs demandes arrivent ensemble
+    Alors un seul appel de récupération part et son succès rétablit les appels normaux

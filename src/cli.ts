@@ -34,7 +34,7 @@ const usage = `Usage : npm --silent start -- "demande"
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
-OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_PROVIDER_RETRIES=2 : essais du transport (défaut 0), qui suit retry-after.
+OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_MODEL_TIMEOUT et OCTAVE_MODEL_IDLE_TIMEOUT : durées totale et sans activité par appel en secondes.
 OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
@@ -126,8 +126,18 @@ async function main(): Promise<void> {
   await access.initialize();
   // Préférences enregistrées depuis une interface : elles ne valent que pour une session neuve en chat ou en moteur.
   const preferences = chat || serve ? readPreferences(authDirectory) : {};
+  const interval = (name: string, fallback: number) => {
+    const raw = process.env[name]?.trim();
+    if (!raw) return fallback;
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " attend un entier de 1 à 86400.");
+    return Number(raw);
+  };
+  const checkpointEvery = interval("OCTAVE_CHECKPOINT_EVERY", 1), timeoutMs = 1000 * interval("OCTAVE_SNAPSHOT_TIMEOUT", 30);
   const retrySettings = modelRetrySettings(parsed, process.env, preferences);
   Object.assign(providerRetry, retrySettings.provider);
+  if (Number(process.env.OCTAVE_PROVIDER_RETRIES) > 0) {
+    process.stderr.write("OCTAVE_PROVIDER_RETRIES est ignoré pour les appels des agents. Utilisez OCTAVE_MODEL_RETRIES.\n");
+  }
   // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
   let selector = chatGPT
@@ -187,7 +197,7 @@ async function main(): Promise<void> {
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
-      ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
+      ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) }

@@ -77,13 +77,16 @@ Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du pri
 
 ### Erreurs du fournisseur et nouveaux essais
 
-Un appel au modèle revenu en erreur passagère est relancé avant d’abandonner. La règle vaut pour le principal, les workers, les branches et la compaction. Octave n’écrit aucune logique de nouvel essai : il active les deux mécanismes de Pi, avec les valeurs par défaut de son agent de code.
+Octave coordonne les essais du principal, des workers, des branches et de la compaction pour chaque fournisseur dans une session. Un appel logique peut comporter plusieurs tentatives. Chaque tentative envoyée au transport produit un événement `model_attempt`. Les essais internes du transport sont désactivés dans cette boucle. L’ancien réglage `OCTAVE_PROVIDER_RETRIES` y est ignoré.
 
-| Niveau | Ce qui est relancé | Réglage |
-| :--- | :--- | :--- |
-| Appel (`retryAssistantCall`) | Toute réponse en erreur que Pi reconnaît comme passagère, avant ou pendant la réponse : 429 de débit, 5xx, surcharge, coupure réseau, délai, flux interrompu. 3 nouveaux essais, après 2 s, 4 s puis 8 s. | `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` (0 à 10 ; 0 désactive tout nouvel essai) |
-| Transport (`retryProviderRequest`) | Une requête refusée avant toute réponse (408, 409, 429, 5xx, connexion), à l’intérieur de chaque appel. C’est le seul niveau qui suit `retry-after`. Désactivé par défaut, comme chez Pi : ses essais se multiplient avec ceux de l’appel, ne s’affichent nulle part et relancent aussi un 429 de quota. | `OCTAVE_PROVIDER_RETRIES` (0 à 10, défaut 0) |
-| Attente maximale | 60 s entre deux essais. Un `retry-after` plus long n’est pas attendu : le transport rend l’erreur à l’appel, qui applique ses propres attentes. Sans essai du transport, `retry-after` n’est pas lu : l’appel attend 2 s, 4 s puis 8 s. | `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` (secondes) |
+| Réglage | Comportement par défaut |
+| --- | --- |
+| `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` | 3 nouveaux essais pour les erreurs passagères. Les appels simultanés se partagent ce budget supplémentaire. Valeurs de 0 à 10. |
+| `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` | 60 s au maximum entre deux essais. Attentes progressives de 2, 4 et 8 s, réduites aléatoirement de 0 à 20 %. |
+| `OCTAVE_MODEL_TIMEOUT` | 1 800 s au total par appel logique, attentes comprises. |
+| `OCTAVE_MODEL_IDLE_TIMEOUT` | 900 s sans événement pendant une tentative. |
+
+Octave respecte la date ou le délai annoncé par `Retry-After` dès les en-têtes d’une réponse transitoire. Si ce délai dépasse le budget, l’appel échoue et indique quand réessayer. Les autres agents de la session respectent aussi cette date. Après plusieurs essais infructueux, un seul appel vérifie le retour du service. Il n’y a aucun changement automatique de fournisseur. Ces délais et compteurs restent en mémoire et repartent à zéro au redémarrage du moteur.
 
 L’option l’emporte sur la variable d’environnement, qui l’emporte sur la préférence de `preferences.json` (lue par le chat et le moteur). Les deux options se placent avant la demande.
 
@@ -200,7 +203,17 @@ npm run serve -- --resume UUID
 
 La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
 
-Après la réponse de chaque tour du chat ou du moteur, y compris en cas d’échec ou d’interruption, Octave sauvegarde le transcript du principal, l’historique des cellules et les variables Python sérialisables. Le dossier `resume` reste sur la machine, lisible par vous seul, sous `.harness-state/sessions/<UUID>/` par défaut. La version désignée par `resume/current.json` contient `transcript.json`, `history.json` et, lorsque la copie Python réussit, le dossier `python/`. Si la copie échoue ou si le kernel s’est arrêté, Octave publie le transcript et l’historique avec `"python": null` dans le transcript. Les échecs sont journalisés et le chat affiche une note au premier échec de chaque série. Octave synchronise les fichiers et les dossiers avant de supprimer l’ancienne version. `/new` crée un autre dossier et laisse l’ancienne sauvegarde disponible.
+Le chat et le moteur détaché enregistrent chaque demande du principal sur disque avant de confirmer son acceptation. Le dossier privé se trouve sous `.harness-state/sessions/<UUID>/` par défaut. Le registre `requests/` de la session d’origine contient les demandes et les résultats complets, y compris les remises structurées. Ces fichiers peuvent contenir des données sensibles en clair. Conservez les dossiers de la lignée ensemble. Une seule instance à la fois peut y écrire. Les commandes ponctuelles et les benchmarks ne créent pas ces points de reprise.
+
+Octave publie une sauvegarde après chaque lot d’outils terminé et à la fin de chaque tour, y compris après un échec. La réponse finale du moteur attend cette tentative de publication. `OCTAVE_CHECKPOINT_EVERY` règle le nombre de lots entre deux copies, par défaut 1. `OCTAVE_SNAPSHOT_TIMEOUT` limite chaque opération Python de copie ou de restauration à 30 s par défaut, hors délai d’interruption du noyau et entrées-sorties disque. Augmenter l’intervalle entre deux copies réduit le coût et expose davantage de travail à une coupure.
+
+Le dernier tour enregistré et l’état de la sauvegarde sont indiqués dans l’interface. Une copie complète couvre le transcript, l’historique des cellules et les variables Python éligibles sans omission déclarée. Une copie partielle conserve la conversation et signale les variables ignorées ou l’absence de Python. Un échec de publication laisse le dernier point disponible. Les reçus peuvent être plus récents que celui-ci.
+
+- `npm run chat -- --resume UUID` reprend la dernière génération exploitable. Le moteur vérifie les tailles et les empreintes SHA-256 avant de charger les fichiers. Si la dernière génération est corrompue, il essaie la précédente. Si seule la copie Python est perdue, une conversation dont les empreintes restent valides peut être reprise seule.
+- `npm run chat -- --resume UUID@complete` sélectionne la dernière génération complète conservée dans ce dossier. Le transcript et Python proviennent toujours du même point. Les modifications du projet sur disque ne sont jamais annulées par cette commande.
+- Après une coupure, examinez les opérations signalées avant de poursuivre. Une cellule commencée sans retour peut avoir écrit un fichier ou envoyé une requête. Vérifiez la destination ou sa clé d’idempotence. Octave ne relance aucune cellule automatiquement. Une nouvelle demande explicite peut ensuite terminer le travail.
+
+Dans `resume/`, `current.json` indique la dernière publication et `previous.json` la copie complète de secours si elle existe. Chaque nouvelle génération contient `transcript.json`, `history.json`, `integrity.json` et, si la copie a réussi, `python/`. Les fichiers et les dossiers sont synchronisés avant nettoyage. Les anciennes sauvegardes sans empreinte restent lisibles. Ces copies locales ne protègent pas contre la perte du disque.
 
 Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
 
@@ -403,7 +416,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | :--- | :--- |
 | Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
 | Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
-| Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. Une erreur passagère du fournisseur est relancée 3 fois par défaut. |
+| Durée et appels | La CLI laisse la durée et le nombre d’appels du tour libres. Chaque appel a ses propres délais. Les limites réseau, fournisseur et de contexte restent applicables. Une erreur passagère du fournisseur est relancée 3 fois par défaut. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
 | Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |
 | Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
@@ -417,7 +430,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | Le terminal affiche une erreur de lancement Python | Vérifiez `uv --version` et relancez `npm run setup:python` à la racine d’Octave. |
 | Le modèle Go apparaît alors que vous utilisez ChatGPT | Lancez `npm run chatgpt`, puis `/login openai` si nécessaire. |
 | Prêt (accès non vérifié) | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
-| « Échec du fournisseur » | Le message dit la catégorie et le statut HTTP. Débit, serveur, réseau et délai ont déjà été relancés : attendez ou augmentez `--model-retries`. Accès, quota, requête et contexte ne se relancent pas : corrigez la clé, l’abonnement, le modèle ou compactez. |
+| « Échec du fournisseur » | Le message dit la catégorie et le statut HTTP. En cas de panne transitoire, respectez la prochaine date indiquée avant de réessayer. Accès, quota, requête et contexte ne se relancent pas : corrigez la clé, l’abonnement, le modèle ou compactez. |
 | Une réponse semble bloquée | Consultez l’activité et les cellules avec **Ctrl+O**. **Ctrl+C** interrompt le tour. Attendez le retour de l’invite avant de poursuivre. |
 | Une sauvegarde manque | Vérifiez le dossier de travail, la liste `npm --silent start -- --sessions` et les droits des dossiers privés. La sauvegarde suit le premier tour. |
 | Les touches affichent des caractères bruts | Ouvrez un terminal interactif avec entrée et sortie non redirigées. Avec un tube, Octave traite une ligne par message. |

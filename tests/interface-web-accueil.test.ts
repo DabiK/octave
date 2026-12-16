@@ -164,6 +164,11 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   for (const engine of children.values()) pids.push(engine.process.pid);
   // Le moteur refusé et le premier sont sortis ; restent le principal et deux sessions.
   assert.equal(new Set(pids).size, 3);
+  principal.process.kill("SIGKILL");
+  await principal.exited;
+  assert.notEqual(engines.first?.id, "principal");
+  assert.ok(engines.first && alive(engines.first.process.pid));
+  assert.deepEqual(engines.access(), engines.first.access);
   pids.push(first.process.pid);
   await engines.stop();
   assert.ok(pids.length === 5 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");

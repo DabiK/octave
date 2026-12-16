@@ -1,3 +1,4 @@
+import syncFs from "node:fs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -99,6 +100,7 @@ test("fermer, relancer, retrouver un fait ancien et une variable Python", limit,
   assert.match(seen, /Reprise de session.*Quel était le code/);
   assert.equal(JSON.stringify(next.session.agent.state.messages).split("Reprise de session").length - 1, 1);
   assert.equal(next.session.runtime.captureHistory().sequence, history.sequence + 1);
+  await next.close();
   const command = cli("--chat", [old.id]);
   assert.equal(command.status, 0, command.stderr);
   assert.match(command.stdout, /Session reprise.*1 tour.*1 variable\(s\) restaurée\(s\)/);
@@ -127,7 +129,7 @@ test("un échec de sauvegarde ne casse pas le tour", limit, async t => {
   const { session, events, resumeDir, id, close } = await start(model => reply(model, "Réponse normale"));
   writeFileSync(resumeDir, "Obstacle", { mode: 0o600 });
   assert.equal(await session.runTurn("Premier tour"), "Réponse normale");
-  assert.equal(events().some(event => event.type === "resume_save_failed"), false);
+  assert.equal(session.lastSave?.state, "failed");
   await session.waitForResumeSave();
   assert.match(String((events().find(event => event.type === "resume_save_failed")?.data.reason as { text: string })?.text), /privé/);
   assert.equal(session.closed, false);
@@ -191,7 +193,7 @@ test("le moteur détaché reprend une session", limit, async t => {
   first.send("Ancienne consigne");
   await first.hub.waitForTurn();
   assert.equal(first.frames.at(-1)?.type, "result");
-  assert.equal(old.events().some(event => event.type === "resume_saved"), false);
+  assert.equal(old.events().some(event => event.type === "resume_saved"), true);
   await old.close();
   const sourceIds = new Set(old.events().map(event => event.sessionId));
   let calls = 0;
@@ -213,12 +215,13 @@ test("le moteur détaché reprend une session", limit, async t => {
   next.session.runtime.execute = async (code, ...args) => { if (code.includes("_harness_fork.snapshot_for_resume")) await gate; return execute(code, ...args); };
   try {
     second.send("Continue");
-    await second.hub.waitForTurn();
-    assert.deepEqual(second.frames.at(-1), { type: "result", turnId: `${next.id}:1`, ok: true, text: "Le moteur s'en souvient" });
-    second.send("Tour suivant", "2");
-    await setImmediate();
+    while (calls === 0) await setImmediate();
+    assert.equal(second.frames.some(frame => frame.type === "result"), false);
     assert.equal(calls, 1);
   } finally { release(); }
+  await second.hub.waitForTurn();
+  assert.deepEqual(second.frames.at(-1), { type: "result", turnId: `${next.id}:1`, ok: true, text: "Le moteur s'en souvient" });
+  second.send("Tour suivant", "2");
   await second.hub.waitForTurn();
   assert.equal(calls, 2);
   await next.close();
@@ -251,7 +254,7 @@ test("la version publiée survit à une sauvegarde interrompue et les orphelins 
   assert.match(readFileSync(join(resumeDir, "1/transcript.json"), "utf8"), /Version publiée/);
   await session.runTurn("Publication suivante");
   await close();
-  assert.deepEqual(readdirSync(resumeDir).sort(), ["2", "current.json"]);
+  assert.deepEqual(readdirSync(resumeDir).sort(), ["1", "2", "current.json", "previous.json"]);
   assert.equal(existsSync(temp), false);
   mkdirSync(join(resumeDir, "3"), { mode: 0o700 });
   writeFileSync(join(resumeDir, "3/transcript.json"), "{", { mode: 0o600 });
@@ -349,6 +352,9 @@ test("la sélection prend savedAt et refuse les sources non privées, incompatib
   await second.close();
   assert.equal((await load()).transcript.sessionId, second.id);
   const transcript = join(base.versionDirectory, "transcript.json");
+  // Ancien format, sans empreinte. Les nouvelles générations refusent toute modification du transcript.
+  rmSync(join(base.versionDirectory, "integrity.json"));
+  delete base.transcript.integrity;
   writeFileSync(transcript, JSON.stringify({ ...base.transcript, savedAt: "2099-01-01T00:00:00.000Z" }));
   assert.equal((await load()).transcript.sessionId, first.id);
   await assert.rejects(load("pas-un-id"), /inconnu/);
@@ -486,6 +492,7 @@ test("une copie Python en échec publie le transcript et le chat signale une foi
     return reply(model, "Repris");
   }, { resume });
   assert.equal(await next.session.runTurn("Continue"), "Repris");
+  await next.close();
   const command = cli("--chat", [old.id]);
   assert.equal(command.status, 0, command.stderr);
   assert.match(command.stdout, /variables Python non restaurées/);
@@ -521,6 +528,7 @@ test("la reprise applique les réglages de délégation et refuse les drapeaux c
     : reply(model, JSON.stringify(context.messages.at(-1)).includes("SOLO") ? "Façades solo" : "Façades incohérentes"), { resume });
   assert.equal(next.session.subagents, "disabled");
   assert.equal(await next.session.runTurn("Vérifie les façades"), "Façades solo");
+  await next.close();
   assert.equal(cli("--chat", [old.id]).status, 0);
   assert.equal(cli("--chat", [old.id, "--subagents", "off", "--max-depth", "1"]).status, 0);
   for (const [args, saved] of [[["--subagents", "on"], "--subagents off"], [["--max-depth", "2"], "--max-depth 1"]] as const) {
@@ -559,7 +567,7 @@ test("les réglages du modèle et de l'effort republient le point de reprise san
   const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\nprint('VALEUR')") : reply(model, "Prêt"));
   await old.session.runTurn("Tour avec données");
   await old.session.waitForResumeSave();
-  const previous = join(old.resumeDir, "1");
+  const previous = join(old.resumeDir, "2");
   const transcript = JSON.parse(readFileSync(join(previous, "transcript.json"), "utf8"));
   const content = ["history.json", "python/state.bin", "python/manifest.json"].map(path => [path, readFileSync(join(previous, path))] as const);
   old.session.runtime.execute = async () => { throw new Error("Aucune cellule attendue après le dernier tour"); };
@@ -567,7 +575,7 @@ test("les réglages du modèle et de l'effort republient le point de reprise san
   old.session.configure({ effort: "low" });
   await old.close();
   const resume = await load(old.id);
-  assert.deepEqual(readdirSync(old.resumeDir).sort(), ["3", "current.json"]);
+  assert.deepEqual(readdirSync(old.resumeDir).sort(), ["3", "4", "current.json", "previous.json"]);
   assert.equal(resume.transcript.model, otherModel);
   assert.equal(resume.transcript.effort, "low");
   assert.equal(resume.transcript.turns, transcript.turns);
@@ -633,7 +641,10 @@ test("les synchronisations précèdent le nettoyage et une erreur conserve l'anc
       "sync " + join(next, "python"),
       "write " + join(next, "history.json"),
       "write " + join(next, "transcript.json"),
+      "write " + join(next, "integrity.json"),
       "sync " + next,
+      "write pointer",
+      "sync " + resume,
       "write pointer",
       "rename " + pointer,
       "sync " + resume,
@@ -646,7 +657,7 @@ test("les synchronisations précèdent le nettoyage et une erreur conserve l'anc
   }
   await old.session.runTurn("Nouvelle publication");
   await old.close();
-  assert.deepEqual(readdirSync(resume).sort(), ["3", "current.json"]);
+  assert.deepEqual(readdirSync(resume).sort(), ["2", "3", "current.json", "previous.json"]);
 });
 
 test("les droits et liens de la sauvegarde sont revérifiés juste avant de charger Python", limit, async t => {
@@ -719,4 +730,224 @@ test("le journal d'une session reprise garde le message tapé sans l'avis de rep
   assert.equal((user?.data.excerpt as { text: string }).text, "Question après reprise");
   const sent = next.session.agent.state.messages.findLast(message => message.role === "user");
   assert.match(JSON.stringify(sent?.content), /Reprise de session/, "le modèle a bien reçu l'avis");
+});
+
+test("une copie Python corrompue revient à une génération cohérente", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "OK"));
+  await old.session.runTurn("Un");
+  await old.session.runTurn("Deux");
+  await old.close();
+  const base = await load(old.id);
+  writeFileSync(join(base.snapshot!, "state.bin"), "corruption");
+  const fallback = await load(old.id);
+  assert.equal(fallback.transcript.turns, 1);
+  assert.match(JSON.stringify(fallback.transcript.messages), /Un/);
+  assert.doesNotMatch(JSON.stringify(fallback.transcript.messages), /Deux/);
+  writeFileSync(join(old.resumeDir, "current.json"), "{");
+  assert.equal((await load(old.id)).transcript.turns, 1);
+});
+
+test("une même demande durable ne réexécute pas la cellule après reprise", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const stream: StreamFn = model => ++calls === 1 ? cell(model, "valeur = 42") : reply(model, "terminé");
+  const old = await start(stream);
+  const send = async (target: typeof old, text: string, unavailableReason?: string) => {
+    const hub = new EngineHub(target.session, target.log, { unavailableReason });
+    const frames: EngineMessage[] = [];
+    const peer = { send: (raw: string) => frames.push(JSON.parse(raw)), close() {}, buffered: () => 0 };
+    hub.attach(peer);
+    hub.handle(peer, JSON.stringify({ type: "send", id: "efea52cc-6944-4f34-8898-8672d3323faa", text }));
+    await hub.waitForTurn();
+    hub.close("fin");
+    return frames;
+  };
+  await send(old, "Calcul");
+  await old.close();
+  const next = await start(stream, { resume: await load(old.id) });
+  const result = await send(next, "Calcul", "accès refusé");
+  assert.equal(calls, 2);
+  assert.ok(result.some(f => f.type === "result" && f.ok && f.text === "terminé"));
+  assert.ok((await send(next, "Différent")).some(f => f.type === "ack" && !f.ok));
+  assert.equal(calls, 2);
+});
+
+test("deux publications partielles préservent la dernière copie complète", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 2 ? cell(model, "flux = (i for i in range(3))") : reply(model, "fin"));
+  await old.session.runTurn("complet");
+  await old.session.runTurn("partiel");
+  await old.close();
+  assert.deepEqual((await load(old.id)).skipped, ["flux"]);
+  const safe = await load(old.id + "@complete");
+  assert.equal(safe.transcript.turns, 1);
+  assert.deepEqual(safe.skipped, []);
+});
+
+test("une demande acceptée reste consultable si la publication du tour échoue", limit, async t => {
+  const { start } = setup(t);
+  const old = await start(model => reply(model, "résultat conservé"));
+  writeFileSync(old.resumeDir, "Obstacle", { mode: 0o600 });
+  const hub = new EngineHub(old.session, old.log);
+  const frames: EngineMessage[] = [];
+  const peer = { send: (raw: string) => frames.push(JSON.parse(raw)), close() {}, buffered: () => 0 };
+  hub.attach(peer);
+  for (let i = 0; i < 2; i++) {
+    hub.handle(peer, JSON.stringify({ type: "send", id: "essai", text: "calcul" }));
+    await hub.waitForTurn();
+  }
+  hub.close("fin");
+  assert.equal(frames.filter(f => f.type === "result" && f.ok && f.text === "résultat conservé").length, 2);
+});
+
+test("deux interruptions après admission conservent la génération choisie et les demandes", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 2 ? cell(model, "flux = (i for i in range(3))") : reply(model, "fin"));
+  await old.session.runTurn("complet");
+  await old.session.runTurn("partiel");
+  await old.close();
+  const safe = await load(old.id + "@complete");
+  const second = await start(model => reply(model, "fin"), { resume: safe });
+  second.session.admit("a", "demande B interrompue");
+  await second.close();
+  const again = await load(second.id);
+  assert.equal(again.versionDirectory, safe.versionDirectory);
+  const third = await start(model => reply(model, "fin"), { resume: again });
+  third.session.admit("b", "demande C interrompue");
+  await third.close();
+  const base = await load(third.id);
+  assert.equal(base.snapshot, safe.snapshot);
+  assert.match(JSON.stringify(base.transcript.messages), /demande B interrompue/);
+  assert.equal(base.pending?.prompt, "demande C interrompue");
+});
+
+test("une copie Python unique endommagée laisse la conversation vérifiée accessible", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "fin"));
+  await old.session.runTurn("à conserver");
+  await old.close();
+  const first = await load(old.id);
+  writeFileSync(join(first.snapshot!, "state.bin"), "endommagé");
+  const recovered = await load(old.id);
+  assert.equal(recovered.snapshot, null);
+  assert.match(JSON.stringify(recovered.transcript.messages), /à conserver/);
+  assert.match(recovered.warning!, /Python/);
+  writeFileSync(join(first.versionDirectory, "history.json"), '{"sequence":1,"outputs":[]}');
+  await assert.rejects(load(old.id), /Empreinte/);
+});
+
+test("une lignée refuse deux moteurs même après une pause du premier", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "fin"));
+  await old.session.runTurn("complet");
+  await old.close();
+  const resume = await load(old.id);
+  const next = await start(model => reply(model, "fin"), { resume });
+  const path = join(old.log.directory, "requests.lock");
+  if (existsSync(path)) await fs.utimes(path, new Date(0), new Date(0));
+  await assert.rejects(start(model => reply(model, "autre"), { resume }), /occupée/);
+  await next.close();
+  await start(model => reply(model, "fin"), { resume });
+});
+
+test("une écriture interrompue en pleine cellule reste incertaine sans rejeu", limit, async t => {
+  const { root, load, start } = setup(t);
+  const id = "13d99067-d14a-4f90-bd7f-53e7b2387ce9";
+  const child = spawnSync(process.execPath, [resolve("tests/fixtures/interruption-cellule.ts"), root, id],
+    { timeout: 8000, encoding: "utf8" });
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  const base = await load();
+  assert.match(base.warning!, /issue inconnue/);
+  assert.equal(base.pending?.operations[0]?.call, "action-unique");
+  assert.equal(base.pending?.operations[0]?.state, "unknown");
+  const next = await start(() => { throw new Error("Aucun appel attendu."); }, { resume: base });
+  for (let i = 0; i < 100; ++i) assert.equal(next.session.admit(id, "Écrire une fois")?.duplicate, true);
+  assert.equal(readFileSync(join(root, "effet.txt"), "utf8"), "X");
+  assert.equal(next.events().filter(e => e.type === "model_attempt").length, 0);
+});
+
+test("une admission refusée sur disque peut être retentée avec le même identifiant", limit, async t => {
+  const { start } = setup(t);
+  const old = await start(model => reply(model, "fin"));
+  const head = join(old.log.directory, "request.json");
+  mkdirSync(head, { mode: 0o700 });
+  assert.throws(() => old.session.admit("refus", "calcul"));
+  rmSync(head, { recursive: true });
+  assert.equal(old.session.admit("refus", "calcul")?.duplicate, false);
+  assert.equal(old.session.admit("refus", "calcul")?.duplicate, true);
+});
+
+test("une demande entre deux sauvegardes manquées reste récupérable", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "réponse durable"));
+  await old.session.runTurn("début");
+  chmodSync(old.resumeDir, 0o755);
+  try { await old.session.runTurn("message intermédiaire"); }
+  finally { chmodSync(old.resumeDir, 0o700); }
+  old.session.admit("suite", "dernier message");
+  await old.close();
+  const base = await load(old.id);
+  assert.match(JSON.stringify(base.transcript.messages), /message intermédiaire/);
+  assert.equal(base.pending?.prompt, "dernier message");
+});
+
+test("le reçu retrouve la seule génération publiée si son pointeur est illisible", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "conversation conservée"));
+  await old.session.runTurn("début");
+  await old.close();
+  const base = await load(old.id);
+  writeFileSync(join(old.resumeDir, "current.json"), "{");
+  assert.equal((await load(old.id)).versionDirectory, base.versionDirectory);
+  rmSync(join(old.resumeDir, "current.json"));
+  assert.equal((await load(old.id)).snapshot, base.snapshot);
+});
+
+test("une erreur de lecture du curseur des demandes préserve le point vérifié", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "conversation conservée"));
+  await old.session.runTurn("début");
+  await old.close();
+  const original = await load(old.id);
+  writeFileSync(join(old.log.directory, "request.json"), "{");
+  const base = await load(old.id);
+  assert.match(base.warning!, /reçu/i);
+  assert.equal(base.snapshot, original.snapshot);
+  const next = await start(model => reply(model, "suite"), { resume: base });
+  assert.equal(await next.session.runTurn("continuer"), "suite");
+});
+
+test("les compteurs locaux de deux clients restent indépendants", limit, async t => {
+  const { start } = setup(t);
+  let calls = 0;
+  const old = await start(model => reply(model, String(++calls)));
+  const hub = new EngineHub(old.session, old.log);
+  for (const text of ["premier", "second"]) {
+    const peer = { send() {}, close() {}, buffered: () => 0 };
+    hub.attach(peer);
+    hub.handle(peer, JSON.stringify({ type: "send", id: "c1", text }));
+    await hub.waitForTurn();
+  }
+  hub.close("fin");
+  assert.equal(calls, 2);
+});
+
+test("un échec de synchronisation après renommage ne confirme pas une admission refusée", limit, async t => {
+  const { start } = setup(t);
+  const old = await start(model => reply(model, "fin"));
+  const sync = syncFs.fsyncSync;
+  let count = 0;
+  t.mock.method(syncFs, "fsyncSync", (fd: number) => {
+    if (syncFs.fstatSync(fd).isDirectory() && ++count === 3) throw new Error("synchronisation refusée");
+    sync(fd);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => old.session.admit("refus", "calcul"));
+    assert.equal(old.session.admit("refus", "calcul")?.duplicate, false);
+    assert.equal(old.session.admit("refus", "calcul")?.duplicate, true);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });

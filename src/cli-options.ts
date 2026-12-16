@@ -3,7 +3,7 @@ import { AgentRunError } from "./agent-run.ts";
 import { compactionPercentages } from "./compaction/service.ts";
 import type { CompactionOptions, CompactMode } from "./compaction/service.ts";
 import type { SubagentPolicy } from "./subagents.ts";
-import type { RetryPolicy } from "@earendil-works/pi-ai";
+import type { ModelRetryPolicy } from "./model-retry.ts";
 import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
 import { MAX_MODEL_RETRIES, MAX_MODEL_RETRY_WAIT } from "./preferences.ts";
@@ -67,16 +67,23 @@ function retryNumber(name: string, raw: string | undefined, key: "modelRetries" 
 /**
  * Réglage des nouveaux essais : l'option de la ligne de commande, puis la variable d'environnement, puis la préférence, puis les valeurs de Pi.
  * `modelRetries` vaut pour chaque appel modèle (0 : aucun nouvel essai) ; `modelRetryMaxWait`, en secondes, borne l'attente entre deux essais
- * et celle qu'un `retry-after` peut demander au transport ; `OCTAVE_PROVIDER_RETRIES` règle les essais du transport.
+ * et celle demandée par le fournisseur. Les agents désactivent les essais internes du transport.
  */
 export function modelRetrySettings(options: { modelRetries?: number; modelRetryMaxWait?: number }, env: NodeJS.ProcessEnv,
-  preferences: { modelRetries?: number; modelRetryMaxWait?: number } = {}): { policy: RetryPolicy; provider: ProviderRetry } {
+  preferences: { modelRetries?: number; modelRetryMaxWait?: number } = {}): { policy: ModelRetryPolicy; provider: ProviderRetry } {
   const fromEnv = (name: string, key: "modelRetries" | "modelRetryMaxWait") => env[name]?.trim() ? retryNumber(name, env[name], key) : undefined;
   const retries = options.modelRetries ?? fromEnv("OCTAVE_MODEL_RETRIES", "modelRetries") ?? preferences.modelRetries ?? DEFAULT_MODEL_RETRY.maxRetries;
   const wait = options.modelRetryMaxWait ?? fromEnv("OCTAVE_MODEL_RETRY_MAX_WAIT", "modelRetryMaxWait") ?? preferences.modelRetryMaxWait;
+  const seconds = (name: string) => {
+    const raw = env[name]?.trim();
+    if (!raw) return;
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " attend un entier de 1 à 86400 secondes.");
+    return Number(raw) * 1000;
+  };
+  const timeoutMs = seconds("OCTAVE_MODEL_TIMEOUT"), idleMs = seconds("OCTAVE_MODEL_IDLE_TIMEOUT");
   const maxDelayMs = wait === undefined ? undefined : wait * 1000;
   return {
-    policy: { ...DEFAULT_MODEL_RETRY, enabled: retries > 0, maxRetries: retries, ...(maxDelayMs ? { maxAgentDelayMs: maxDelayMs } : {}) },
+    policy: { ...DEFAULT_MODEL_RETRY, ...(timeoutMs ? { timeoutMs } : {}), ...(idleMs ? { idleMs } : {}), enabled: retries > 0, maxRetries: retries, ...(maxDelayMs ? { maxAgentDelayMs: maxDelayMs } : {}) },
     provider: { maxRetries: retries === 0 ? 0 : fromEnv("OCTAVE_PROVIDER_RETRIES", "modelRetries") ?? DEFAULT_PROVIDER_RETRY.maxRetries,
       maxRetryDelayMs: maxDelayMs ?? DEFAULT_PROVIDER_RETRY.maxRetryDelayMs },
   };
