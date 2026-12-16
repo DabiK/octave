@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { MAX_CELL_CHARS, OUTPUT_HISTORY_CELLS, PythonRuntime } from "../src/python-runtime.ts";
 import type { RuntimeEvent } from "../src/python-runtime.ts";
 
@@ -81,6 +83,17 @@ test('relecture isolée et expiration explicite des 64 captures, variables Pytho
     assert.match(expired.error?.evalue ?? '', /inconnue ou expirée/);
     assert.equal((await first.execute('saved')).result, "'durable'");
   } finally { await first.close(); await other.close(); }
+});
+
+test("le kernel charge le paquet rlm depuis python/rlm du dépôt", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const expected = realpathSync(fileURLToPath(new URL("../python/rlm", import.meta.url)));
+    const located = await runtime.execute("import os, rlm\nprint(os.path.realpath(os.path.dirname(rlm.__file__)))");
+    assert.equal(located.status, "ok");
+    assert.equal(located.stdout, expected + "\n");
+  } finally { await runtime.close(); }
+  assertGone(runtime);
 });
 
 test("host_request reçoit une erreur explicite et ne bloque pas la session", { timeout: 10_000 }, async () => {

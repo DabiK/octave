@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 
 /** An explicit environment, not a copy of the provider/CLI host's environment. */
-export function kernelEnvironment(vendorPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env) {
+export function kernelEnvironment(pythonPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env) {
   const home = source.HOME || (process.platform === "win32" ? source.USERPROFILE : undefined) || homedir();
   if (!isAbsolute(home)) throw new Error("Python : HOME doit être un chemin absolu.");
   // Creating a private child also verifies that the effective HOME is writable.
@@ -34,7 +34,7 @@ export function kernelEnvironment(vendorPath: string, binDir: string, source: No
       TMPDIR: join(directory, "tmp"), TMP: join(directory, "tmp"), TEMP: join(directory, "tmp"),
       XDG_CACHE_HOME: join(directory, "cache"), XDG_CONFIG_HOME: join(directory, "config"),
       XDG_DATA_HOME: join(directory, "data"), XDG_STATE_HOME: join(directory, "state"),
-      PYTHONPATH: vendorPath, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
+      PYTHONPATH: pythonPath, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
       PIP_NO_INPUT: "1", PIP_DISABLE_PIP_VERSION_CHECK: "1",
       HARNESS_NETWORK_MODE: network,
       ...(shell ? { PRIME_AGENT_BASH_SHELL: shell } : {}),

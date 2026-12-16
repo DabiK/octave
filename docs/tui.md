@@ -286,7 +286,7 @@ ni nouveau framework agent n’est ajouté.
 
 [Pi TUI](https://github.com/earendil-works/pi/tree/main/packages/tui) fournit le
 plein écran, la souris, l’édition et le Markdown. Le runtime Python embarqué a ses
-[notices et sa provenance](../vendor/prime-agent-runtime/PROVENANCE.md).
+[notices et sa provenance](../python/rlm/PROVENANCE.md).
 
 Les tests hors réseau utilisent des agents Pi et des processus Python réels avec
 un transport contrôlé. Ils couvrent le clavier, les clics, le redimensionnement,

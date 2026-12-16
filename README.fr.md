@@ -251,4 +251,4 @@ Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lance
 
 [Guide complet](docs/guide.md) · [Interface du terminal](docs/tui.md) · [Dépannage](docs/guide.md#dépannage) · [Développement](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
 
-Octave s’appuie sur Pi et sur le [runtime Python de PrimeIntellect](vendor/prime-agent-runtime/PROVENANCE.md).
+Octave s’appuie sur Pi et sur le [runtime Python de PrimeIntellect](python/rlm/PROVENANCE.md).

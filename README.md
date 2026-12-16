@@ -251,4 +251,4 @@ Further documentation is in French.
 
 [Full guide](docs/guide.md) · [Terminal interface](docs/tui.md) · [Troubleshooting](docs/guide.md#dépannage) · [Development](docs/guide.md#développer-et-explorer) · [Benchmarks](docs/code-benchmark.md)
 
-Octave builds on Pi and [PrimeIntellect’s Python runtime](vendor/prime-agent-runtime/PROVENANCE.md).
+Octave builds on Pi and [PrimeIntellect’s Python runtime](python/rlm/PROVENANCE.md).
