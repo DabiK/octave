@@ -10,19 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from .bash import BashHandle, BashResult, BashSnapshot, bash, persistent_shells, _set_completion_notices_wired
-from .factory import (
-    FACTORY_HELP,
-    FactoryEmitError,
-    emit_factory_outputs,
-    factory_inputs,
-    graph_factory,
-    resume_factory,
-    run_factory,
-    status_factory,
-    stop_factory,
-    watch_factory,
-)
-from .harness import HarnessEntry, HarnessScope, HarnessState, RefinementEvent, get_harness_state
 
 _NOT_CALLABLE_MESSAGE = "'rlm' is not callable; spawn a child with: handle = await rlm.spawn('sub-task', name='worker')"
 _RENAMED_RUN_MESSAGE = "rlm.run was renamed; spawn a child with: handle = await rlm.spawn('sub-task', name='worker')"
@@ -281,24 +268,6 @@ async def spawn(
     ``kind`` selects a dedicated child kind; ``"decision"`` spawns the Decision API
     child (the model comes from the ``decisionModel`` setting).
     """
-    return await _spawn(prompt, name=name, model=model, thinking=thinking, cwd=cwd, kind=kind)
-
-
-async def _spawn(
-    prompt: str,
-    *,
-    name: str,
-    model: str | None = None,
-    thinking: str | None = None,
-    cwd: str | None = None,
-    factory: dict[str, str] | None = None,
-    factory_contract: dict[str, Any] | None = None,
-    kind: str | None = None,
-) -> RLMSpawnHandle:
-    """``spawn`` plus the factory executor's run tag (``{runId, specId,
-    stateId}``), which the host records on the child's ledger spawn edge,
-    and the state's output contract, which the child's ``factory.emit``
-    checks against."""
     if not isinstance(prompt, str):
         raise TypeError(f"prompt must be str, got {type(prompt).__name__}")
     kwargs: dict[str, Any] = {"name": name}
@@ -308,10 +277,6 @@ async def _spawn(
         kwargs["thinking"] = thinking
     if cwd is not None:
         kwargs["cwd"] = cwd
-    if factory is not None:
-        kwargs["factory"] = factory
-    if factory_contract is not None:
-        kwargs["factoryContract"] = factory_contract
     if kind is not None:
         kwargs["kind"] = kind
     # Wire type stays "rlm.run" so kernels and hosts of different versions stay compatible.
@@ -750,58 +715,6 @@ async def rename(new_name: str, *, session_id: str | RLMSpawnHandle | RLMSubagen
     return name
 
 
-class _HarnessProxy:
-    """Resolve the harness state against the current environment on every access.
-
-    Session env vars may be applied after import, so a state bound at import
-    time could freeze an env-less resolution. Resolution must never raise (a
-    failure inside the kernel namespace would take down the kernel). When the
-    local store is genuinely unconfigured (no session env, e.g. --no-session)
-    reads see an empty view but local writes raise instructively instead of
-    vanishing on kernel exit; any other resolution failure degrades to a shared
-    in-memory store until local resolution starts succeeding.
-    """
-
-    _fallback: HarnessState | None = None
-    _unpersisted: HarnessState | None = None
-
-    def _resolve(self) -> HarnessState:
-        try:
-            return get_harness_state()
-        except RuntimeError as exc:
-            if "Local harness state requires" in str(exc):
-                if _HarnessProxy._unpersisted is None:
-                    _HarnessProxy._unpersisted = HarnessState(
-                        in_memory=True,
-                        local_write_error=(
-                            f"{exc} This session has no persistent local harness store; "
-                            "pass global_=True to persist across sessions."
-                        ),
-                    )
-                return _HarnessProxy._unpersisted
-            return self._degraded()
-        except Exception:  # pragma: no cover - harness access must never raise
-            return self._degraded()
-
-    @staticmethod
-    def _degraded() -> HarnessState:
-        if _HarnessProxy._fallback is None:
-            _HarnessProxy._fallback = HarnessState(in_memory=True)
-        return _HarnessProxy._fallback
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._resolve(), name)
-
-    def __dir__(self) -> list[str]:
-        return sorted({*super().__dir__(), *(name for name in dir(self._resolve()) if not name.startswith("_"))})
-
-    def __repr__(self) -> str:
-        return repr(self._resolve())
-
-
-_harness_state = _HarnessProxy()
-
-
 class _RLMInboxNamespace:
     """The session inbox of machine-generated notices:
     ``msgs = await rlm.inbox.read()`` drains and returns the waiting messages
@@ -826,80 +739,6 @@ class _RLMInboxNamespace:
 
     async def count(self) -> RLMInboxCount:
         return await inbox_count()
-
-
-class _RLMFactoryNamespace:
-    """Run stored state-machine factories: rlm.factory.run/status/stop/resume,
-    plus graph/watch for live monitoring.
-
-    ``run('<spec_id>')`` validates a stored factory entry (machine form, or
-    dag sugar that compiles to one), enters the entry states up to the
-    spec's max_parallel, and returns immediately; a kernel asyncio task
-    continues the run (nonblocking control loop). Runs live in kernel
-    memory only; children stay supervisor-owned. Every call is async, so
-    always await it: ``await rlm.factory.run('<id>')``.
-
-    When no stored entry carries the id, ``run`` falls back to the machine
-    library: the bundled seeds ship inside the runtime (the personal
-    library lives under the agent dir), and the template runs directly
-    without creating a harness entry:
-    ``await rlm.factory.run('review-sweep')``.
-    ``prime-agent factory list | import | export`` manages the library (a
-    broken machine names its exact errors; a missing one lists what the
-    library has).
-
-    ``graph()`` returns the machine structure fused with live runtime state
-    (``status()``'s data plus the static graph): pass a live run id for one
-    run's snapshot, a stored spec id for the static structure, or nothing
-    for every live run. ``watch('<run_id>', timeout)`` blocks until the
-    run's state/instance shape changes or the timeout elapses (bounded),
-    then returns the same snapshot with ``changed`` — an agent can stream
-    progress and drive orchestration programmatically, and the emitted
-    graph model renders as ASCII or genuine Mermaid from one shape.
-
-    The factory is opt-in: while the ``factory.enabled`` setting is off (the
-    default; the user turns it on with ``/factory on``), every call above
-    refuses with one clean message and only ``help()`` answers, so the
-    guide stays readable before opting in.
-
-    ``help()`` returns the full embedded authoring reference and API guide
-    (states, ports, guards, joins, foreach, budgets, the machine library,
-    and the API with worked examples): ``rlm.factory.help()``.
-    """
-
-    async def run(
-        self, spec_id: str, *, name: str | None = None, params: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
-        return await run_factory(spec_id, name=name, params=params)
-
-    async def status(self, run_id: str) -> dict[str, Any]:
-        return await status_factory(run_id)
-
-    async def stop(self, run_id: str) -> dict[str, Any]:
-        return await stop_factory(run_id)
-
-    async def resume(self, run_id: str) -> dict[str, Any]:
-        return await resume_factory(run_id)
-
-    async def graph(self, ref: str | None = None) -> dict[str, Any]:
-        return graph_factory(ref)
-
-    async def watch(self, run_id: str, timeout: float = 0.0) -> dict[str, Any]:
-        return await watch_factory(run_id, timeout)
-
-    async def emit(self, /, **outputs: Any) -> dict[str, Any]:
-        """Hand this factory child's outputs back: ``await
-        rlm.factory.emit(verdict={...})``. A wrong value raises
-        ``FactoryEmitError`` naming the field; fix it and call again."""
-        return await emit_factory_outputs(outputs)
-
-    async def inputs(self) -> dict[str, Any]:
-        """This factory child's bound inputs (and the machine's params) as values."""
-        return await factory_inputs()
-
-    def help(self) -> str:
-        """Return the embedded factory authoring reference and API guide."""
-        return FACTORY_HELP
 
 
 # Display MIME the host collects into the cell card's transcript row: one per read.
@@ -995,9 +834,7 @@ async def _read_transcript(
 
 
 class _RLMNamespace:
-    harness = _harness_state
     session = _RLMSessionNamespace()
-    get_harness_state = staticmethod(get_harness_state)
 
     async def spawn(
         self,
@@ -1047,7 +884,6 @@ class _RLMNamespace:
     async def end_turn(self) -> dict[str, Any]:
         return await end_turn()
 
-    factory = _RLMFactoryNamespace()
     inbox = _RLMInboxNamespace()
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
@@ -1061,8 +897,6 @@ class _RLMNamespace:
 
 
 rlm = _RLMNamespace()
-harness = _harness_state
-factory = rlm.factory
 
 
 class _NotCallableModule(types.ModuleType):
@@ -1075,9 +909,6 @@ sys.modules[__name__].__class__ = _NotCallableModule
 __all__ = [
     "BashHandle",
     "BashResult",
-    "HarnessEntry",
-    "HarnessScope",
-    "HarnessState",
     "McpIntegration",
     "McpToolError",
     "NotEnabled",
@@ -1091,14 +922,11 @@ __all__ = [
     "RLMSubagent",
     "RLMSubagentActivity",
     "create_session",
-    "RefinementEvent",
     "bash",
     "delete_subagent",
     "emit",
     "end_turn",
     "find_models",
-    "get_harness_state",
-    "harness",
     "host_request",
     "inbox_count",
     "inbox_read",

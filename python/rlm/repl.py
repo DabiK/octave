@@ -34,7 +34,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from . import file_guard
-from .factory import schedule_activity
 from .bash import _kill_live_handles, _rehydrate_persistent_shells
 
 PROTOCOL_VERSION = 3
@@ -842,22 +841,8 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
 
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     global _cell_counter
-    # The runtime's OWN bootstrap execute never counts as the host's
-    # release: the provisioner sends it after every restore attempt
-    # (a refused restore included), so arming on it would collect
-    # persisted runs before the host's gates permitted any command.
+    # The runtime's OWN bootstrap execute runs with the file guard suppressed.
     runtime_bootstrap = bool(req.get("runtime_bootstrap"))
-    if not runtime_bootstrap:
-        # The first executed command the host dispatches is the
-        # factory arm's release: no restore ran (a fresh namespace)
-        # or the restore already proved itself, and the host only
-        # dispatches past the gates it owns — the persisted runs may
-        # arm now that execution is permitted. This replaces the
-        # boot-time arm (a reader boot that never executes must never
-        # collect runs).
-        from .factory import boot_arm_persisted_runs
-
-        boot_arm_persisted_runs()
     cell_id = req["id"]
     _cell_counter += 1
     filename = f"<cell-{_cell_counter}>"
@@ -1501,17 +1486,6 @@ async def _handle_state(req: dict[str, Any], ns: dict[str, Any]) -> None:
             "max_bytes": req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
             "max_variable_bytes": req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
         }
-    elif not result.get("failed"):
-        # A clean restore completion is the factory arm's FIRST release:
-        # every saved name revived, so the persisted runs may arm. A
-        # partial restore (lost names) leaves them frozen — the resumed
-        # namespace is degraded and the runs wait for an explicit
-        # command. This replaces the boot-time arm (a kernel booted to
-        # read a payload must never collect runs before the read is
-        # proven; the first execute below is the other release).
-        from .factory import boot_arm_persisted_runs
-
-        boot_arm_persisted_runs()
     _send({"event": "done", "id": rid, "status": "ok", **result})
 
 
@@ -1741,7 +1715,6 @@ _REQUIRED_FIELDS = {
     # string-required field; the handler validates the list itself.
     "mcp_status": ("id",),
     "bash_activity": ("id", "action"),
-    "factory_activity": ("id", "action"),
     "shutdown": (),
 }
 
@@ -1794,34 +1767,6 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         # Like host_reply, this bypasses the cell FIFO. Handles remain owned
         # by the runtime, not by an arbitrary PID supplied by the client.
         _handle_bash_activity(req)
-        return
-    if rtype == "factory_activity":
-        from .factory import ACTIVITY_ACTIONS, ACTIVITY_TIMEOUT_MS_CAP
-
-        if req["action"] not in ACTIVITY_ACTIONS:
-            _protocol_error(f"unknown factory activity action: {req['action']!r}")
-            return
-        for field in ("runId", "specId"):
-            value = req.get(field)
-            if value is not None and not isinstance(value, str):
-                _protocol_error(f"factory activity {field} must be a string when provided")
-                return
-        timeout_ms = req.get("timeoutMs")
-        if timeout_ms is not None and (
-            not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool)
-            or not 0 <= timeout_ms <= ACTIVITY_TIMEOUT_MS_CAP
-        ):
-            _protocol_error(
-                f"factory activity timeoutMs must be an integer between 0 and {ACTIVITY_TIMEOUT_MS_CAP}"
-            )
-            return
-        if len(req["id"]) > 256:
-            _protocol_error("factory activity ids must stay under 256 characters")
-            return
-        # Like bash_activity, this bypasses the cell FIFO: the factory view
-        # must answer while a cell runs. The handler schedules the async
-        # activity on this loop and replies when it settles.
-        _loop.call_soon_threadsafe(schedule_activity, req)
         return
     if rtype in ("execute", "snapshot", "restore"):
         with _interrupt_lock:
