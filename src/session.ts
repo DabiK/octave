@@ -333,6 +333,7 @@ export class AgentSession {
       }
       if (restored && options.resume) {
         const { transcript } = options.resume, { restored: count, failed } = restored;
+        if (compaction) session.agent.state.messages = await compaction.restore(session.agent.state.messages, signal);
         const status = options.resume.snapshot
           ? `${count} variables restaurées${failed.length ? ` ; non restaurées : ${failed.join(", ")} (à recalculer si besoin)` : ""}`
           : PYTHON_RESUME_MISSING;

@@ -107,7 +107,7 @@ globalThis.fetch = async (input, init) => {
   assert.equal(request.url, "https://api.openai.com/v1/responses");
   assert.equal(request.headers.get("authorization"), ${JSON.stringify("Bearer " + access)});
   const body = await request.text();
-  if (body.includes("previousSummary")) {
+  if (body.includes("<conversation>")) {
     writeFileSync(${JSON.stringify(summary)}, body);
     return respond("Synthèse publiée", "summary");
   }

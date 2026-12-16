@@ -237,7 +237,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           note(`Compaction · ${label} · ${state.percent} % · ${state.tokens} / ${state.window} jetons (${source})${state.reason ? " · " + state.reason : ""}`);
           const last = session.compaction.lastSummaryUsage;
           if (last) {
-            const output = last.observed === null ? "sortie inconnue" : `${last.observed} jetons observés`;
+            const output = last.observed === null ? "sortie inconnue" : `${last.observed} jetons observés${last.partial ? " (partiel)" : ""}`;
             const excess = last.observed !== null && last.observed > last.requested ? " · dépassement de la demande" : "";
             note(`Dernière synthèse · ${last.durationMs} ms · ${last.requested} jetons demandés · ${output}${excess}`);
           }

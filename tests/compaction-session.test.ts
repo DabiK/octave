@@ -1,3 +1,4 @@
+import { summaryInput } from "./fixtures/pi-summary.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -30,7 +31,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
       assert.equal(options.maxTokens, 1000);
       assert.ok(!JSON.stringify(context).includes('"toolsAdded"'));
       assert.ok(!JSON.stringify(context).includes("[python-state snapshot"));
-      const body = JSON.parse(String(context.messages.at(-1)!.content));
+      const body = summaryInput(context);
       assert.equal(body.previousSummary, summaries === 1 ? null : `Passation ${summaries - 1} : continuer la tâche et vérifier la sentinelle.`);
       return response(model, [{ type: "text", text: `Passation ${summaries} : continuer la tâche et vérifier la sentinelle.` }], "stop");
     }

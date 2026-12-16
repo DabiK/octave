@@ -1,3 +1,4 @@
+import { summaryInput } from "./fixtures/pi-summary.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -22,7 +23,7 @@ import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAccess } from "../src/models.ts";
 import type { ReplObserver } from "../src/repl-tool.ts";
 import { AgentSession } from "../src/session.ts";
-import { SessionLog } from "../src/session-log.ts";
+import { inspectSession, SessionLog } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
 import { loadResume, resumeCompaction } from "../src/session-resume.ts";
 import type { ResumeBase } from "../src/session-resume.ts";
@@ -34,7 +35,6 @@ const limits = { timeout: 15_000 };
 const window = 12_000;
 const longCell = "print('ENTRÉE-ANCIENNE-' + 'x'*14000)";
 const isSummary = (options: Parameters<StreamFn>[2]) => options?.sessionId?.endsWith(":compaction");
-const summaryInput = (context: Parameters<StreamFn>[1]) => JSON.parse(String(context.messages.at(-1)?.content));
 
 function reply(model: Parameters<StreamFn>[0], text: string, tokens = 100, stopReason: "stop" | "length" = "stop") {
   return respond(model, [{ type: "text", text }], tokens, stopReason);
@@ -368,7 +368,7 @@ test("la reprise retrouve l'archive des synthèses", limits, async t => {
   calls = 0;
   const next = await f.start((model, context, options) => {
     if (isSummary(options)) {
-      assert.match(JSON.stringify(summaryInput(context).conversation), /Synthèse à la fermeture/);
+      assert.match(summaryInput(context).previousSummary, /Synthèse à la fermeture/);
       return reply(model, "Nouvelle synthèse après la reprise.");
     }
     if (++calls === 1) {
@@ -463,4 +463,227 @@ test("la TUI montre l'occupation du principal", limits, async t => {
     assert.match(attached.output, /délai dépassé · contexte précédent conservé/);
   }
   finally { input.destroy(); await done; }
+});
+
+function overflow(model: Parameters<StreamFn>[0], fragment?: string) {
+  const events = createAssistantMessageEventStream();
+  const error: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+    stopReason: "error", timestamp: Date.now(), errorMessage: "400 This model's maximum context length is 12000 tokens. However, your messages resulted in 15000 tokens",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  if (fragment) {
+    const partial = { ...error, errorMessage: undefined, stopReason: "stop" as const, content: [{ type: "text" as const, text: fragment }] };
+    events.push({ type: "start", partial: { ...partial, content: [] } });
+    events.push({ type: "text_start", contentIndex: 0, partial });
+    events.push({ type: "text_delta", contentIndex: 0, delta: fragment, partial });
+  }
+  events.push({ type: "error", reason: "error", error });
+  events.end();
+  return events;
+}
+
+test("un dépassement après une cellule compacte avec Pi et reprend sans rejouer la cellule", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, context, options) => {
+    if (isSummary(options)) {
+      summaries++;
+      assert.match(JSON.stringify(context), /<conversation>/);
+      assert.doesNotMatch(JSON.stringify(context), /python-state snapshot/);
+      return reply(model, "Le compteur est initialisé.");
+    }
+    if (++agents === 1) return cell(model, "une-fois", "compteur = globals().get('compteur', 0) + 1\n" + longCell);
+    if (agents === 2) return overflow(model);
+    assert.match(JSON.stringify(context), /python-state snapshot.*compteur/);
+    assert.doesNotMatch(JSON.stringify(context), /ENTRÉE-ANCIENNE/);
+    return reply(model, "Repris");
+  });
+  assert.equal(await h.session.runTurn("Initialise."), "Repris");
+  assert.deepEqual([agents, summaries], [3, 1]);
+  assert.equal((await h.session.runtime.execute("print(compteur)")).stdout.trim(), "1");
+  assert.equal(h.events().find(e => e.type === "compaction_finished")?.data.trigger, "overflow");
+});
+
+test("un dépassement persistant ne relance le modèle qu’une fois après réduction", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, _context, options) => {
+    if (isSummary(options)) { summaries++; return reply(model, "Synthèse de secours."); }
+    if (++agents === 1) return cell(model, "une-fois", longCell);
+    return overflow(model);
+  });
+  await assert.rejects(h.session.runTurn("Initialise."), /contexte trop long/);
+  assert.deepEqual([agents, summaries], [3, 1]);
+  assert.equal(h.session.runtime.usable, true);
+});
+
+test("la reprise actualise les noms Python et réutilise la synthèse Pi sans ancien inventaire", limits, async t => {
+  const f = fixture(t);
+  let calls = 0;
+  const old = await f.start((model, _context, options) => {
+    if (isSummary(options)) return reply(model, "Le premier calcul a réussi.");
+    switch (++calls) {
+      case 1: return cell(model, "a", "ancien_nom = 42\n" + longCell);
+      case 2: return cell(model, "b", "await compaction.compact()");
+      case 3: return cell(model, "c", "nouveau_nom = ancien_nom\ndel ancien_nom\n" + longCell);
+      default: return reply(model, "Prêt");
+    }
+  });
+  await old.session.runTurn("Calcul.");
+  const ref = old.session.compaction!.status().current;
+  assert.ok(ref);
+  await old.close();
+  const resume = await f.load(old.log.identity.sessionId);
+  let checked = false;
+  const next = await f.start((model, context, options) => {
+    if (isSummary(options)) {
+      assert.match(JSON.stringify(context), /<previous-summary>.*Le premier calcul a réussi/);
+      assert.doesNotMatch(JSON.stringify(context), /python-state snapshot/);
+      checked = true;
+      return reply(model, "La suite est prête.");
+    }
+    const names = context.messages.filter(m => JSON.stringify(m).includes("[python-state snapshot"));
+    assert.equal(names.length, 1);
+    assert.match(JSON.stringify(names), /nouveau_nom/);
+    assert.doesNotMatch(JSON.stringify(names), /ancien_nom/);
+    return reply(model, "Suite");
+  }, { resume });
+  assert.deepEqual(next.session.compaction!.status().current, ref);
+  await next.session.runTurn("Vérifie.");
+  next.session.compaction!.request("user");
+  await next.session.runTurn("Encore.");
+  assert.ok(checked);
+});
+
+test("le seuil interactif réduit un premier lot qui dépasse le filet avec le système", limits, async t => {
+  const f = fixture(t);
+  let agents = 0;
+  const h = await f.start((model, context, options) => {
+    if (isSummary(options)) {
+      assert.match(JSON.stringify(context), /DÉBUT-LOT/);
+      return reply(model, "Le lot de validation est passé.");
+    }
+    if (++agents === 1) return cell(model, "gros", "print('DÉBUT-LOT' + 'x'*32000)", 2700);
+    assert.match(JSON.stringify(context), /Le lot de validation est passé/);
+    assert.doesNotMatch(JSON.stringify(context), /DÉBUT-LOT/);
+    return reply(model, "Fin");
+  });
+  assert.equal(await h.session.runTurn("Vérifie le lot."), "Fin");
+  assert.equal(h.events().find(e => e.type === "compaction_finished")?.data.trigger, "net");
+});
+
+test("Pi sépare l’historique du tour en cours et compte les deux synthèses", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, context, options) => {
+    const text = JSON.stringify(context.messages);
+    if (isSummary(options)) {
+      assert.match(text, /Premier tour.*Deuxième tour/);
+      if (++summaries === 1) {
+        assert.match(text, /HISTORIQUE-PI/);
+        assert.doesNotMatch(text, /ENTRÉE-ANCIENNE/);
+        return reply(model, "Passé vérifié", 160);
+      }
+      assert.match(text, /# Conversation.*ENTRÉE-ANCIENNE/);
+      assert.doesNotMatch(text, /HISTORIQUE-PI/);
+      return reply(model, "Étape en cours", 240);
+    }
+    if (++agents === 1) return reply(model, "HISTORIQUE-PI " + "x".repeat(2000));
+    if (agents === 2) return cell(model, "ancienne", longCell);
+    if (agents === 3) return cell(model, "récente", "await compaction.compact()\nprint('RÉCENT-' + 'r'*1000)");
+    assert.match(text, /Passé vérifié.*Étape en cours.*RÉCENT-/);
+    assert.doesNotMatch(text, /HISTORIQUE-PI|ENTRÉE-ANCIENNE/);
+    return reply(model, "Suite");
+  });
+  await h.session.runTurn("Premier tour.");
+  assert.equal(await h.session.runTurn("Deuxième tour."), "Suite");
+  assert.equal(summaries, 2);
+  assert.equal(h.session.compaction!.lastSummaryUsage?.observed, 100);
+  const inspection = await inspectSession(f.root, h.log.identity.sessionId);
+  assert.equal((inspection.workers.main!.usage as { responses: number }).responses, agents + summaries);
+  assert.equal(h.events().filter(e => e.type === "compaction_finished").length, 1);
+});
+
+test("une seconde synthèse tronquée conserve les deux usages et la vue précédente", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, context, options) => {
+    if (isSummary(options)) return ++summaries === 1 ? reply(model, "Passé vérifié", 160) : reply(model, "Tronqué", 240, "length");
+    if (++agents === 1) return reply(model, "HISTORIQUE-PI " + "x".repeat(2000));
+    if (agents === 2) return cell(model, "ancienne", longCell);
+    if (agents === 3) return cell(model, "récente", "await compaction.compact()\nprint('RÉCENT-' + 'r'*1000)");
+    assert.match(JSON.stringify(context.messages), /HISTORIQUE-PI.*ENTRÉE-ANCIENNE.*RÉCENT-/);
+    return reply(model, "Suite");
+  });
+  await h.session.runTurn("Premier tour.");
+  assert.equal(await h.session.runTurn("Deuxième tour."), "Suite");
+  assert.equal(summaries, 2);
+  assert.equal(h.session.compaction!.status().current, null);
+  assert.equal(h.session.compaction!.lastSummaryUsage?.observed, 100);
+  const inspection = await inspectSession(f.root, h.log.identity.sessionId);
+  assert.equal((inspection.workers.main!.usage as { responses: number }).responses, agents + summaries);
+  const event = h.events().find(e => e.type === "compaction_refused");
+  assert.equal((event?.data.usage as { output: number }).output, 100);
+});
+
+test("une synthèse de secours refusée ne renvoie pas le contexte trop long", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, _context, options) => {
+    if (isSummary(options)) { summaries++; return reply(model, "Incomplet", 100, "length"); }
+    return ++agents === 1 ? cell(model, "source", longCell) : overflow(model);
+  });
+  await assert.rejects(h.session.runTurn("Calcule."), /contexte trop long/);
+  assert.deepEqual([agents, summaries], [2, 1]);
+  assert.equal(h.session.compaction!.status().current, null);
+  assert.match(JSON.stringify(h.session.agent.state.messages), /ENTRÉE-ANCIENNE/);
+  assert.equal(h.session.compaction!.status().reason, "summary_incomplete");
+});
+
+test("une demande seule trop grande est préservée sans synthèse ni réessai inutile", limits, async t => {
+  const f = fixture(t);
+  let calls = 0;
+  const h = await f.start(model => { calls++; return overflow(model); });
+  const prompt = "Entrée protégée " + "v".repeat(52000);
+  await assert.rejects(h.session.runTurn(prompt), /contexte trop long/);
+  assert.equal(calls, 1);
+  assert.equal(h.session.compaction!.status().current, null);
+  await h.close();
+  assert.ok(JSON.stringify((await f.load(h.log.identity.sessionId)).transcript.messages).includes(prompt));
+});
+
+test("un refus de contexte après le premier fragment ne relance pas le modèle", limits, async t => {
+  const f = fixture(t);
+  let agents = 0, summaries = 0;
+  const h = await f.start((model, _context, options) => {
+    if (isSummary(options)) { summaries++; return reply(model, "Synthèse inattendue"); }
+    return ++agents === 1 ? cell(model, "source", longCell) : overflow(model, "Réponse commencée");
+  });
+  await assert.rejects(h.session.runTurn("Vérifie."), /contexte trop long/);
+  assert.deepEqual([agents, summaries], [2, 0]);
+  assert.equal(h.session.compaction!.status().current, null);
+});
+
+test("une image refusée avec le contexte accompagne la reprise puis disparaît", limits, async t => {
+  const f = fixture(t);
+  const seen: string[] = [];
+  let summaries = 0;
+  const h = await f.start((model, context, options) => {
+    const images = context.messages.flatMap(m => m.role === "toolResult" ? m.content.filter(p => p.type === "image") : []);
+    if (isSummary(options)) {
+      summaries++;
+      assert.equal(images.length, 0);
+      assert.match(JSON.stringify(context), /ENTRÉE-ANCIENNE/);
+      return reply(model, "Lot initial traité.");
+    }
+    seen.push(images.map(i => i.mimeType).join());
+    if (seen.length === 1) return cell(model, "source", longCell);
+    if (seen.length === 2) return cell(model, "image", `await repl.image(${JSON.stringify(resolve("assets/octave-logo.png"))})`);
+    if (seen.length === 3) return overflow(model);
+    if (seen.length === 4) return cell(model, "suite", "print('ok')");
+    return reply(model, "Terminé");
+  });
+  assert.equal(await h.session.runTurn("Observe."), "Terminé");
+  assert.deepEqual(seen, ["", "", "image/png", "image/png", ""]);
+  assert.equal(summaries, 1);
+  assert.doesNotMatch(JSON.stringify(h.session.agent.state.messages), /"type":"image"/);
 });

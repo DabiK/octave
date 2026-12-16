@@ -10,6 +10,22 @@ et chaque lot d’appels d’outil et de résultats forme un ensemble indivisibl
 publication exige une vue plus petite selon l’estimation de taille. Le principal
 continue avec le même Python et ses variables.
 
+## Répartition entre Pi et Octave
+
+Octave utilise les fonctions publiques `findCutPoint` et `compact` de
+`@earendil-works/pi-coding-agent`. Pi choisit la coupure, actualise la synthèse
+précédente et, si la coupure traverse un tour, peut résumer séparément le début
+de ce tour. Octave ajuste la coupure pour préserver les demandes protégées,
+les lots d’outils et les images en attente. Un lot clos trop volumineux peut
+passer dans l’archive dès le premier dépassement du seuil interactif.
+
+Le résumeur reçoit les messages filtrés avec leurs références. Pour une longue
+sortie d’outil, il voit le début et la fin (2 000 caractères au total). Les
+demandes protégées restent entières pour l’agent. Au-delà de 2 048 jetons
+estimés ou de 10 % de la fenêtre, seule leur référence est dupliquée pour le
+résumeur. Une synthèse peut omettre des détails. Les sources restent lisibles
+avec `compaction.read_json`.
+
 ## Jauge et demandes de synthèse
 
 L’occupation additionne les jetons d’entrée, de cache lu, de cache écrit et de
@@ -54,7 +70,14 @@ pendant ce délai. Le moteur évite aussi de répéter une tentative automatique
 
 La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons, ajustée si le seuil d’invitation est très haut. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
 
-La synthèse est un appel modèle distinct qui utilise le quota de la session. Son délai local est de 60 secondes. Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
+Chaque synthèse utilise un ou deux appels du modèle courant, décomptés du quota de la session. Les deux appels partagent un délai de 60 secondes et une seule publication. Si le quota ne permet pas deux synthèses suivies d’un appel agent, Octave demande une synthèse unique. Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
+
+Si le fournisseur refuse le contexte avant le premier fragment de réponse,
+Octave peut forcer une compaction malgré le délai entre deux tentatives.
+Après publication d’une vue plus petite, il renvoie une seule fois la requête
+du modèle, sans rejouer les cellules déjà exécutées. Un refus répété, une
+demande protégée trop grande, un budget insuffisant ou l’échec du résumé
+laissent remonter l’erreur. La dernière vue publiée reste disponible.
 
 La synthèse cite les noms Python utiles. Une liste simple prise au moment de la publication complète ces repères si elle tient dans le budget. Les valeurs et les fonctions restent dans le Python du principal. La liste est un instantané. Le contenu du Python peut évoluer après publication. Vérifiez la validité des calculs si les fichiers ont changé.
 
@@ -78,17 +101,37 @@ désactivée. Un réglage explicite contradictoire est refusé avec la valeur
 sauvegardée. La nouvelle session crée sa propre archive et ouvre en lecture
 seule les archives disponibles dans la chaîne de reprise. Si une archive
 précédente est indisponible, le bilan le signale et la conversation continue.
+Octave rétablit la référence de la synthèse courante et remplace l’ancien
+inventaire par les noms présents dans le Python restauré. L’inventaire contient
+au plus 64 noms et 4 096 caractères de JSON, sans valeurs. Si l’inspection
+échoue ou si la liste ne tient pas, une notice indique son indisponibilité.
+Seul le snapshot Python permet de restaurer les valeurs sérialisées.
 
 ## Mesurer un essai
 
 Le journal `events.jsonl` contient l’occupation après chaque appel du principal
 (`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
-(`compaction_finished`) indique le déclencheur (`agent`, `user` ou `net`),
+(`compaction_finished`) indique le déclencheur (`agent`, `user`, `net` ou `overflow`),
 l’occupation avant et après avec la source de chaque mesure, la durée et l’usage
 du résumeur, et la présence éventuelle d’une consigne. `compaction_refused`
 indique le déclencheur et le motif d’un refus. En cas de tentative, les deux événements distinguent le nombre de jetons demandé de l’usage effectivement observé. Un usage absent reste inconnu. Le fournisseur peut dépasser la quantité demandée.
 
 En mode interactif, l’archive conserve les messages filtrés, les synthèses, leurs références et des métriques. La consigne peut y figurer. Le contexte fournisseur complet et les invitations éphémères ne sont pas recopiés à chaque appel. Gardez cette archive privée, car elle peut contenir du code et des extraits de résultats. Le journal d’événements diffère de l’archive. Avec compaction, l’extrait d’une cellule du principal est différé à `tool_finished` et omis si elle a demandé une synthèse. Un lecteur qui n’examine que `tool_started` ne verra pas ces extraits.
+
+Pour reproduire les essais payants avec un compte Octave déjà connecté,
+choisissez un modèle disponible et lancez chaque scénario séparément.
+
+```sh
+node tools/compaction-live.ts --live openai/gpt-6.2-sol seuil
+node tools/compaction-live.ts --live openai/gpt-6.3-astra refus
+```
+
+Le scénario `seuil` abaisse le filet à 10 000 jetons. Le scénario `refus`
+injecte un seul refus de contexte local avant envoi. Les réponses et synthèses
+proviennent du fournisseur. Les deux essais ferment la session, relisent la
+sauvegarde, vérifient l’accès à l’archive et demandent un nouveau calcul sur les
+variables restaurées. Le script émet des compteurs JSON puis efface ses
+dossiers temporaires.
 
 ## Références publiques et choix d’Octave
 

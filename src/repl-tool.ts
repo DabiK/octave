@@ -4,6 +4,7 @@ import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
+import { normalizeContext } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
@@ -152,33 +153,47 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const instanceId = randomUUID();
   const callScope = options.fork?.callScope ?? (options.resume ? instanceId : undefined);
   let gaugeCallId: string | undefined;
-  const callStream = (purpose: "agent" | "compaction", ...args: Parameters<StreamFn>): ReturnType<StreamFn> => {
+  type Extras = { notices: string[]; images?: (context: TranscriptContext) => TranscriptContext };
+  const callStream = (purpose: "agent" | "compaction", args: Parameters<StreamFn>, extras?: Extras, cwd?: string | null): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
     if (options.maxModelCalls !== undefined && budget.used >= options.maxModelCalls) throw new Error(MODEL_CALL_LIMIT_MESSAGE);
     ++budget.used;
     ++calls; // Trace identities span the conversation, independently of request limits.
-    const notice = purpose === "agent" ? options.teamNotice?.() : undefined;
-    const contextNotice = purpose === "agent" ? options.compaction?.notice() : undefined;
-    let context = notice ? withNotice(originalContext, teamNoticeText(notice)) : originalContext;
-    const personal = purpose === "agent" ? options.reminders?.notice() : undefined;
-    if (personal) context = withNotice(context, personal.text);
-    if (contextNotice) context = withNotice(context, contextNotice.text);
-    if (purpose === "agent") {
+    const initial = purpose === "agent" && !extras;
+    const notice = initial ? options.teamNotice?.() : undefined;
+    const contextNotice = initial ? options.compaction?.notice() : undefined;
+    const personal = initial ? options.reminders?.notice() : undefined;
+    const notices = extras?.notices ?? [];
+    if (notice) notices.push(teamNoticeText(notice));
+    if (personal) notices.push(personal.text);
+    if (initial) {
       const userNotice = options.user?.notice();
-      if (userNotice) context = withNotice(context, userNotice);
+      if (userNotice) notices.push(userNotice);
       runtime.images.enabled = currentModel.input.includes("image");
-      if (runtime.processNotices.length) context = withNotice(context, runtime.processNotices.splice(0).join("\n"));
+      if (runtime.processNotices.length) notices.push(runtime.processNotices.splice(0).join("\n"));
     }
-    const outgoing = purpose === "agent" ? runtime.images.attach(context) : context;
+    const images = initial ? runtime.images.take() : extras?.images;
+    let context = notices.reduce(withNotice, originalContext);
+    if (contextNotice) context = withNotice(context, contextNotice.text);
+    const outgoing = images ? images(context) : context;
     const currentPolicy = thinkingPolicy(currentModel, options.getThinkingLevel?.());
     const effectiveOptions = { ...streamOptions,
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
+    const recover = initial && options.compaction ? async () => {
+      if (options.maxModelCalls !== undefined && budget.used + 2 > options.maxModelCalls) return;
+      const previous = options.compaction!.status().current;
+      const messages = await transform(agent.state.messages, streamOptions?.signal, true, !!images);
+      const publication = options.compaction!.status();
+      if (publication.status !== "published" || publication.current === previous) return;
+      const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null);
+      return callStream("agent", [currentModel, reduced, streamOptions], { notices, images });
+    } : undefined;
     // Les nouveaux essais restent sous cet appel : un seul `model_input`, une seule unité du plafond d'appels.
     const send = withModelRetry(streamFn, options.modelRetry ?? DEFAULT_MODEL_RETRY, retry => observe?.({ type: "model_retry", callId, purpose, ...retry }),
-      options.retries, rank => observe?.({ type: "model_attempt", callId, purpose, rank, provider: currentModel.provider }));
+      options.retries, rank => observe?.({ type: "model_attempt", callId, purpose, rank, provider: currentModel.provider }), recover);
     if (!observe) return send(currentModel, outgoing, effectiveOptions);
     if (personal) observe({ type: "reminder_notice", callId, kinds: personal.kinds });
     if (notice) observe({ type: "team_notice", callId, ...notice });
@@ -196,6 +211,15 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       return replacement;
     } });
   };
+  function transform(messages: AgentMessage[], signal?: AbortSignal, recovery = false, images = runtime.images.waiting): Promise<AgentMessage[]> {
+    return options.compaction!.transform(messages, signal,
+      async request => (await callStream("compaction", [agent.state.model, request.context, {
+        signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`, cacheRetention: "none",
+      }])).result(),
+      { reserveLastCall: options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls,
+        protectLatestTools: images, recovery, model: agent.state.model,
+        remainingCalls: options.maxModelCalls === undefined ? undefined : options.maxModelCalls - budget.used });
+  }
   const agent = new Agent({
     sessionId: options.fork?.sessionId ?? instanceId,
     initialState: {
@@ -208,14 +232,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       }),
       tools: [pythonReplTool(runtime, observe, options.begin)],
     },
-    ...(options.compaction ? {
-      transformContext: (messages, signal) => options.compaction!.transform(messages, signal,
-        async request => (await callStream("compaction", agent.state.model, request.context, {
-          signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`,
-        })).result(),
-        // Une remise différée réserve le dernier appel disponible à l’agent.
-        options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls, runtime.images.waiting),
-    } : {}),
+    ...(options.compaction ? { transformContext: transform } : {}),
     toolExecution: "sequential",
     steeringMode: "all",
     ...(options.completion ? { finishTurn: async (turn, signal) => {
@@ -235,7 +252,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } } : {}),
     streamFn: async (currentModel, context, streamOptions) => {
       const cwd = await currentDirectory(runtime, calls === 0 && !options.resume && !options.fork, streamOptions?.signal);
-      return callStream("agent", currentModel, withEnvironment(context, currentModel, cwd), streamOptions);
+      return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd), streamOptions], undefined, cwd);
     },
   });
   agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });

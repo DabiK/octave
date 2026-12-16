@@ -1,3 +1,4 @@
+import { summaryInput } from "./fixtures/pi-summary.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -35,7 +36,7 @@ test("trois compactions automatiques : résumé remplacé, suffixe verbatim et l
   for (let cycle = 1; cycle <= 3; cycle++) {
     messages.push(...batch(`large-${cycle}`, `DOCUMENT-${cycle}-` + "x".repeat(20000), 2), ...batch(`recent-${cycle}`, `RECENT-${cycle}`, 2));
     const view = await f.service.transform(messages, undefined, async request => {
-      const input = JSON.parse(String(request.context.messages.at(-1)!.content));
+      const input = summaryInput(request.context);
       assert.equal(input.previousSummary, cycle === 1 ? null : `SYNTHÈSE ${cycle - 1}`);
       assert.equal(request.maxTokens, 1000);
       return assistant([{ type: "text", text: `SYNTHÈSE ${cycle}` }]);
@@ -158,7 +159,7 @@ test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupl
   result.details = { stdout: output, stderr: '', id: 'cell-4', status: 'ok' };
   const exact = structuredClone(messages);
   const view = await f.service.transform(messages, undefined, async request => {
-    const body = JSON.parse(String(request.context.messages.at(-1)!.content));
+    const body = summaryInput(request.context);
     const text = JSON.stringify(body);
     assert.ok(text.length < 8000, `summary input unexpectedly large: ${text.length}`);
     assert.ok(!text.includes('"details"'));
@@ -190,7 +191,7 @@ test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calcu
   const messages = [...base(), ...batch('secret', output), ...batch('recent', 'Continue')];
   let observed = false;
   await f.service.transform(messages, undefined, async request => {
-    const body = JSON.parse(String(request.context.messages.at(-1)!.content));
+    const body = summaryInput(request.context);
     const rows = body.conversation.flat();
     const captured = rows.map((row: { ref: { id: string; digest: string } }) =>
       (f.service.archive.read(row.ref).payload as { message: AgentMessage }).message);

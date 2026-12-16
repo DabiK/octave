@@ -87,7 +87,8 @@ function retryAfter(headers: Record<string, string>) {
 /** Le transport reçoit zéro essai interne. Une seule horloge couvre les requêtes et les attentes.
  * Même si le flux ignore le signal, le consommateur est libéré et les événements tardifs sont écartés. */
 export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRetry?: (retry: ModelRetry) => void,
-  coordinator = new RetryCoordinator(), onAttempt?: (rank: number) => void): StreamFn {
+  coordinator = new RetryCoordinator(), onAttempt?: (rank: number) => void,
+  recoverOverflow?: () => Promise<Awaited<ReturnType<StreamFn>> | undefined>): StreamFn {
   return (model, context, options) => {
     const events = createAssistantMessageEventStream();
     const max = policy.enabled ? policy.maxRetries : 0;
@@ -98,7 +99,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
     const lifetime = new AbortController();
     const timer = setTimeout(() => lifetime.abort(), total);
     const signal = options?.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
-    let started = false, retries = 0, status: number | undefined, hint = 0;
+    let started = false, streamed = false, retries = 0, status: number | undefined, hint = 0;
     let category: FailureCategory = "unknown";
     let probe = false, attempted = false;
     const recovery = window.recovery;
@@ -135,6 +136,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
           reset();
           if (event.type === "done" || event.type === "error") continue;
           if (event.type === "start") { if (started) continue; started = true; }
+          else streamed = true;
           events.push(event);
         }
         return await response.result();
@@ -197,7 +199,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
     void run().catch(() => {
       category = lifetime.signal.aborted ? "timeout" : "unknown";
       return failure("Appel interrompu.", !!options?.signal?.aborted);
-    }).then(final => {
+    }).then(async final => {
       clearTimeout(timer);
       window.active--;
       if (probe && recovery) recovery.probing = false;
@@ -213,6 +215,23 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
         const retryAt = Math.max(window.until, attempted ? 0 : recovery?.at ?? 0);
         appendAssistantMessageDiagnostic(final, { type: DIAGNOSTIC, timestamp: Date.now(),
           details: { category, retries, ...(status ? { status } : {}), ...(retryAt > Date.now() ? { retryAt } : {}) } });
+      }
+      // Un refus avant le premier fragment peut être récupéré en changeant la
+      // projection. La requête reconstruite a son propre budget, sans récursion.
+      if (recoverOverflow && !streamed && !final.content.length && !signal.aborted &&
+        final.stopReason === "error" && category === "context_overflow") {
+        try {
+          const replacement = await recoverOverflow();
+          if (replacement) {
+            for await (const event of replacement) {
+              if (started && event.type === "start") continue;
+              events.push(event);
+            }
+            events.end();
+            return;
+          }
+        } catch { /* En cas de refus, rendre l'erreur initiale sans exposer de détail. */ }
+        if (signal.aborted) final = failure("Appel interrompu.", true);
       }
       if (final.stopReason === "error" || final.stopReason === "aborted") events.push({ type: "error", reason: final.stopReason, error: final });
       else events.push({ type: "done", reason: final.stopReason as "stop" | "length" | "toolUse", message: final });

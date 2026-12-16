@@ -586,7 +586,7 @@ export class ChatUI {
     const id = String(event.agentId ?? "main"), view = this.view(id);
     if (id === "main" && event.type === "context_gauge" && typeof event.percent === "number") view.contextPercent = event.percent;
     if (id === "main" && (event.type === "compaction_finished" || event.type === "compaction_refused")) {
-      if (typeof event.durationMs === "number") this.usage.add(event.usage, id, event.reason);
+      if (typeof event.durationMs === "number") this.usage.add(event.usage, id, event.usagePartial ? "error" : event.reason);
       if (event.type === "compaction_refused") {
         const why = event.reason === "summary_timeout" ? "délai dépassé" : event.reason === "no_compactable_groups" ? "historique trop court" : "synthèse non publiée";
         this.note(`Compaction · ${why} · contexte précédent conservé`);
@@ -594,7 +594,7 @@ export class ChatUI {
     }
     if (id === "main" && event.type === "compaction_finished") {
       const { before, after } = event as { before?: { percent: number }; after?: { percent: number } };
-      const trigger = event.trigger === "agent" ? "agent" : event.trigger === "user" ? "utilisateur" : "filet";
+      const trigger = event.trigger === "agent" ? "agent" : event.trigger === "user" ? "utilisateur" : event.trigger === "overflow" ? "dépassement" : "filet";
       if (before && after) {
         view.contextPercent = after.percent;
         this.note(`Compaction · ${trigger} · ${before.percent} % → ${after.percent} %`);
