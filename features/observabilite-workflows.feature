@@ -32,3 +32,19 @@ Fonctionnalité: Suivi des workflows à côté du chat
   Scénario: Le correcteur de composition distingue plusieurs modules des appels répétés
     Quand je rejoue les témoins de préparation de colis et d’alerte de froid
     Alors le correcteur écarte les imports seuls et les répétitions d’un même module
+
+  Scénario: Les 62 appels du suivi de pipelines se lisent en deux étapes dépliables
+    Quand les revues alimentent deux surveillances
+    Alors le bilan distingue les contrôles des incidents et conserve le détail de chaque appel
+
+  Scénario: Le suivi distingue les passages successifs et les échecs imbriqués
+    Quand deux branches se chevauchent et qu’une étape reprend plus tard
+    Alors la synthèse conserve la chronologie, les erreurs internes et les étapes encore actives
+
+  Scénario: Le compte rendu du tour reste distinct des résultats d’une exécution
+    Quand plusieurs observations coïncident avec la même cellule
+    Alors seul le compte rendu du tour correspondant est disponible et les rapprochements ambigus sont écartés
+
+  Scénario: Les grandes étapes se mettent à jour avant la fin du workflow
+    Quand une fonction reste active entre deux relevés
+    Alors la vue distingue la première étape terminée, la deuxième en cours puis la fin

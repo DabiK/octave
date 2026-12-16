@@ -14,7 +14,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
   const [panel, setPanel] = useState<"cells" | "workflows">();
   const shown = panel === "cells";
   const tracking = panel === "workflows";
-  const workflows = useWorkflows(visible ? launcher : undefined, tracking);
+  const workflows = useWorkflows(visible ? launcher : undefined, tracking, state.session?.activity === "turn");
   const count = workflows.data?.runs.length;
   const active = workflows.data?.runs.filter(run => run.status === "running").length ?? 0;
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -40,7 +40,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
         {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
       </button>
       </div>
-      {tracking && <WorkflowPanel {...workflows} onClose={() => setPanel(undefined)} />}
+      {tracking && <WorkflowPanel state={state} {...workflows} onClose={() => setPanel(undefined)} />}
       {shown && (
         <section class="peek-panel" aria-label="Cellules de l’agent">
           <div class="peek-bar">

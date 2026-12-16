@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { groupStatus, summarize, turnReport } from "../gui/src/store/workflow-summary.ts";
+import { initialState } from "../gui/src/store/state.ts";
+import type { Workflow } from "../gui/src/protocol/workflows.ts";
 import { readWorkflows } from "../gui/server/workflows.ts";
 import { parseWorkflows } from "../gui/src/protocol/workflows.ts";
 import { loadAgentResources } from "../src/agent-resources.ts";
@@ -170,4 +173,99 @@ def run(data):
 
 test("Le correcteur de composition distingue plusieurs modules des appels répétés", () => {
   execFileSync(python, ["-SB", join(lab, "experiments/composition/check.py")], { env: {}, timeout: 15000 });
+});
+
+test("Les 62 appels du suivi de pipelines se lisent en deux étapes dépliables", async t => {
+  const { run, list } = setup(t);
+  run(`
+from observe import observe
+from templates.review import review
+from templates.pipeline_monitor import monitor
+@observe(kind="workflow")
+def pipelines():
+    for _ in range(14):
+        review(1, {"tests":bool,"couverture":bool,"latence":bool})
+    monitor([False, True, False], str)
+    monitor([False], str)
+pipelines()
+`);
+  const result = (await list()).runs[0]!;
+  const { stages, metrics } = summarize(result);
+  assert.equal(result.steps.length, 62);
+  assert.deepEqual(stages.map(s => [s.name, s.calls.length]), [["Revue par critères",14],["Surveillance des incidents",2]]);
+  assert.deepEqual(metrics.map(m => [m.label, m.count]), [["revues",14],["critères vérifiés",42],["incidents traités",3]]);
+  assert.deepEqual(stages.flatMap(s => s.calls.flatMap(c => c.steps.map(step => step.id))), result.steps.slice(1).map(s => s.id));
+  assert.equal(stages[0]?.calls[0]?.steps.length, 4);
+  assert.equal(stages[1]?.calls[1]?.steps.length, 2);
+});
+
+test("Le suivi distingue les passages successifs et les échecs imbriqués", () => {
+  const run: Workflow = { id:"x", name:"Lot", origin:"python", status:"running", started:10, truncated:false, steps:[
+    { id:1, name:"Lot", kind:"workflow", depth:0, status:"running" },
+    { id:2, name:"Lire", kind:"step", depth:1, parent:1, status:"done" },
+    { id:3, name:"Lire", kind:"step", depth:1, parent:1, status:"running" },
+    { id:4, name:"Vérifier", kind:"step", depth:2, parent:2, status:"failed" },
+    { id:5, name:"Préparer", kind:"step", depth:1, parent:1, status:"done" },
+    { id:6, name:"Lire", kind:"step", depth:1, parent:1, status:"running" },
+  ] };
+  const { stages } = summarize(run);
+  assert.deepEqual(stages.map(g => g.name), ["Lire","Préparer","Lire"]);
+  assert.deepEqual(stages[0]?.calls[0]?.steps.map(s => s.id), [2,4]);
+  assert.equal(stages[0]?.issues, 1);
+  assert.equal(groupStatus([run.steps[2]!,run.steps[3]!]), "running");
+  assert.equal(groupStatus([run.steps[1]!,run.steps[3]!]), "failed");
+  assert.equal(stages[0]?.status, "running");
+  assert.equal(summarize({...run, steps:run.steps.slice(0,1)}).stages.length, 0);
+});
+
+test("Le compte rendu du tour reste distinct des résultats d’une exécution", () => {
+  const state = initialState();
+  const cell = { key:"c", number:5, turnId:"t", host:false, label:"", agentId:"main", status:"ok",
+    startedAt:new Date(1000).toISOString(), endedAt:new Date(2000).toISOString(),
+    codeTruncated:false, output:"omitted", outputs:{}, outputTruncated:false, received:{} } as const;
+  state.cells.c = cell;
+  state.results.t = true;
+  state.thread.push({kind:"assistant", key:"a", turnId:"t", text:"Bilan", truncated:false},
+    {kind:"assistant", key:"b", turnId:"autre", text:"Autre", truncated:false});
+  assert.equal(turnReport(state, 1.1)?.message.text, "Bilan");
+  assert.equal(turnReport(state, 1.5)?.cell, 5);
+  assert.equal(turnReport(state, 2.2), undefined);
+  state.failures.t = 0;
+  assert.equal(turnReport(state, 1.1), undefined);
+  delete state.failures.t;
+  state.interrupted.t = "";
+  assert.equal(turnReport(state, 1.1), undefined);
+  delete state.interrupted.t;
+  state.cells.other = {...cell, key:"other", agentId:"sous-agent"};
+  assert.equal(turnReport(state, 1.5), undefined);
+});
+
+test("Les grandes étapes se mettent à jour avant la fin du workflow", { timeout: 15000 }, async t => {
+  const { cwd, env, list } = setup(t);
+  const child = spawn(python, ["-c", `
+from observe import observe
+@observe()
+def lire(): pass
+@observe()
+def produire():
+    print("ok",flush=True)
+    input()
+@observe(kind="workflow")
+def main():
+    lire()
+    produire()
+main()
+`], { cwd, env });
+  const exit = once(child, "exit");
+  try {
+    await once(child.stdout, "data");
+    const running = (await list()).runs[0]!;
+    assert.equal(running.status, "running");
+    assert.deepEqual(summarize(running).stages.map(s => s.status), ["done", "running"]);
+    child.stdin.end("\n");
+    await exit;
+    const done = (await list()).runs[0]!;
+    assert.equal(done.id, running.id);
+    assert.deepEqual(summarize(done).stages.map(s => s.status), ["done", "done"]);
+  } finally { if (child.exitCode === null) child.kill(); }
 });

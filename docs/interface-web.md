@@ -50,6 +50,14 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 La rubrique Apparence des réglages choisit le thème : Système (par défaut, suit le réglage clair ou sombre de l’ordinateur), Sombre ou Clair. Le choix reste dans ce navigateur.
 
+### Suivre un workflow
+
+Dans le fil, ouvrez **Workflows** à côté de **Cellules**. Les exécutions sont celles du dossier, toutes sessions confondues. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
+
+Les compteurs de la Factory proviennent des appels terminés des fonctions de revue, de contrôle et de traitement d’incident. Un critère vérifié peut être faux. Un incident traité ne prouve aucun envoi. Les exercices sur disque donnent aussi accès au candidat, aux vérifications et au diff de livraison. Les traces Python ne conservent ni arguments ni résultats. Quand le début d’une exécution coïncide avec une seule cellule terminée de l’agent principal, le panneau propose le compte rendu du tour ouvert dans le chat. Ce rapprochement par horaire donne du contexte. Il ne permet pas d’attribuer un fichier à une exécution précise.
+
+Le suivi commence au premier appel annoté, après l’écriture du code. Dans un onglet visible, le panneau ouvert relit les traces environ chaque seconde, puis toutes les 500 ms pendant une exécution détectée. Un appel plus court peut apparaître déjà terminé. Seules les étapes commencées sont connues en Python. La Factory sur disque connaît aussi les étapes à venir.
+
 ## Premier lancement et fournisseurs
 
 Quand aucun fournisseur n’est connecté, la page s’ouvre sur deux étapes : connecter un fournisseur, puis choisir le modèle et l’effort par défaut. « Plus tard » ferme ces étapes ; elles restent accessibles par les réglages.

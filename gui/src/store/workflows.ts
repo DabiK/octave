@@ -3,7 +3,7 @@ import type { Launcher } from "../protocol/launcher.ts";
 import type { Workflows } from "../protocol/workflows.ts";
 
 /** Pas de chevauchement de lectures, arrêt de la surveillance dans un onglet masqué. */
-export function useWorkflows(launcher: Launcher | undefined, open: boolean) {
+export function useWorkflows(launcher: Launcher | undefined, open: boolean, turn: boolean) {
   const [data, setData] = useState<Workflows>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -21,12 +21,12 @@ export function useWorkflows(launcher: Launcher | undefined, open: boolean) {
       } catch { if (!disposed) setError(true); }
       finally {
         busy = false;
-        if (!disposed) timer = setTimeout(refresh, open ? (active ? 1500 : 3500) : 12000);
+        if (!disposed) timer = setTimeout(refresh, open ? (active ? 500 : 1000) : active || turn ? 2000 : 12000);
       }
     };
     void refresh();
     document.addEventListener("visibilitychange", refresh);
     return () => { disposed = true; clearTimeout(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [launcher, open]);
+  }, [launcher, open, turn]);
   return { data, error };
 }
