@@ -303,6 +303,17 @@ test("La page n'accepte d'un widget qu'un brouillon qui suit un geste, sans écr
   assert.ok(withinRate(times, 2001, 5), "une seconde plus tard : accepté");
 });
 
+test("Un widget épinglé garde sa hauteur : c'est le panneau des épinglés qui défile", () => {
+  // Le panneau est une colonne flex de hauteur bornée. Un enfant en overflow: hidden y a une hauteur minimale nulle :
+  // sans flex: none, chaque widget rétrécit à la place restante, son cadre est coupé et la liste n'a rien à faire défiler.
+  const css = readFileSync(new URL("../gui/src/styles.css", import.meta.url), "utf8");
+  const rule = (selector: string) => new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
+  assert.match(rule(".peek-panel"), /max-height:/);
+  assert.match(rule(".peek-list"), /overflow-y:\s*auto/);
+  assert.match(rule(".widget"), /overflow:\s*hidden/);
+  assert.match(rule(".peek-list > .widget"), /flex:\s*none|flex-shrink:\s*0/, "un widget épinglé ne rétrécit pas");
+});
+
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
