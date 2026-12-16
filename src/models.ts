@@ -62,8 +62,8 @@ export interface ProviderAccess {
   method: "oauth" | "key";
   connection: "oauth" | "key" | "environment" | "none";
 }
-const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "openai-codex", name: "ChatGPT pour Codex", method: "oauth" },
-  { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
+/** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment. */
+export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean } = {}): ManagedModelAccess {

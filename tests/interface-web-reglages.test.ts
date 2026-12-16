@@ -129,7 +129,7 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   hub.attach(peer);
   await until(() => peer.of("settings").length === 1);
   const before = peer.of("settings")[0]!.settings;
-  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none", "none"]]);
+  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none"]]);
   assert.equal(before.models.some(item => item.connected), false);
   hub.handle(peer, JSON.stringify({ type: "send", id: "s0", text: "bonjour" }));
   assert.equal(peer.ack("s0")?.ok, false);
@@ -350,4 +350,20 @@ test("l'interface envoie ses réglages seulement en direct", async () => {
   assert.deepEqual(await client.request({ type: "logout", provider: "openai" }), { ok: false, reason: OFFLINE });
   assert.equal(sent.length, 2, "rien n'est mis en attente ni renvoyé");
   client.close();
+});
+
+test("ChatGPT se connecte par une seule entrée", timeout, async t => {
+  const { root } = journal(t);
+  const authDirectory = join(root, "reglages");
+  const real = createModelAccess({}, await createModelAuth(authDirectory));
+  await real.initialize();
+  const access = { ...real, async verifyAccess() { return { state: "verified" as const }; } };
+  const model = real.resolve("opencode-go/deepseek-v4.1-flash", { requireAuth: false });
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max") };
+  const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory, signal: new AbortController().signal });
+  const settings = await control.settings();
+  assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["opencode-go", "OpenCode Go", "key"]]);
+  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["openai", "opencode-go"]);
+  // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
+  assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });

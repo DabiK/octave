@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { AgentRunError } from "../agent-run.ts";
-import { EFFORT_LEVELS } from "../models.ts";
+import { EFFORT_LEVELS, PROVIDERS } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
 import type { Preferences } from "../preferences.ts";
@@ -69,12 +69,13 @@ export function createEngineControl(options: {
         if (started === generation) check = verified;
       }
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
+      const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Accès au modèle indisponible." }),
         providers: await access.providers(signal),
-        models: access.list().map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
+        models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
         defaults: readPreferences(options.authDirectory),
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
       };

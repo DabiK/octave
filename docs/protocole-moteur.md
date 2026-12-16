@@ -37,7 +37,7 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | `{"type":"settings","id":"a"}` | Renvoie une trame `settings` à ce client, puis l’accusé. |
 | `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle ou l’effort du principal (`model`, `effort` ou les deux). Refusé pendant un tour. L’historique et Python sont conservés. |
 | `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle ou l’effort des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide retire la préférence. `PI_MODEL` et une reprise passent avant elle. |
-| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur (`openai` ou `openai-codex`). L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
+| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces ne proposent que `openai` (ChatGPT) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
 | `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |

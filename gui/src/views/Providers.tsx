@@ -5,8 +5,7 @@ import type { AuthProgress } from "../store/state.ts";
 import { Check } from "./icons.tsx";
 
 const about: Record<string, string> = {
-  openai: "Connexion par navigateur. Utilise les droits et quotas de ton compte.",
-  "openai-codex": "Seconde connexion par navigateur, pour les modèles openai-codex.",
+  openai: "Connexion par navigateur, avec ton abonnement ChatGPT. Utilise les droits et quotas de ton compte.",
   "opencode-go": "Clé API. Modèles DeepSeek, facturés à l’usage.",
 };
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
