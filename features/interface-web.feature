@@ -79,3 +79,10 @@ Fonctionnalité: Interface web d'Octave (lot G1)
     Quand la page ouvre l'accès rapide aux cellules depuis le fil d'un agent
     Alors seules les cellules de cet agent sont listées, la plus récente d'abord
     Et les cellules de l'hôte n'y figurent pas
+
+  Scénario: une réorientation reste visible jusqu'à sa lecture ou revient dans la saisie
+    Étant donné un tour en cours dans la page
+    Quand l'utilisateur envoie deux réorientations acceptées par le moteur
+    Alors chacune reste affichée en attente tant que le journal ne l'a pas publiée
+    Et celle que le journal publie quitte l'attente
+    Et celle que le tour n'a pas lue avant de finir revient dans la zone de saisie

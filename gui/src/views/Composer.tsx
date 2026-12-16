@@ -7,7 +7,8 @@ import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
-export function Composer({ state, connection, client }: { state: AppState; connection: ConnectionStatus; client: EngineClient }) {
+export function Composer({ state, connection, client, onSteered, takeReturnedSteers }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
+  onSteered?(text: string): void; takeReturnedSteers?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
@@ -16,8 +17,18 @@ export function Composer({ state, connection, client }: { state: AppState; conne
   const stopped = connection.phase === "stopped";
   const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
-  // Une information liée au tour (correction transmise) ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
+  // Une information liée au tour ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
   useEffect(() => { setNotice(current => current?.bad ? current : undefined); }, [session?.activity]);
+
+  // Une réorientation acceptée que le tour a fini sans lire revient ici : elle n'est jamais perdue en silence.
+  const returned = state.returnedSteers.length;
+  useEffect(() => {
+    if (!returned) return;
+    const texts = takeReturnedSteers?.() ?? [];
+    if (!texts.length) return;
+    draft.restore(texts.join("\n"));
+    setNotice({ text: "Le tour s’est terminé avant de lire ta réorientation. Elle est revenue dans la zone de saisie : envoie-la pour lancer un nouveau tour.", bad: true });
+  }, [returned]);
 
   const submit = () => {
     const message = text.trim();
@@ -30,7 +41,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
       setWaiting(undefined);
       if (outcome.ok) {
         draft.forget();
-        if (mode === "steer") setNotice({ text: "Correction transmise : elle sera lue à la prochaine décision.", bad: false });
+        if (mode === "steer") onSteered?.(message);
         return;
       }
       draft.restore(message);
@@ -53,7 +64,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
   const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
     : stopped ? "Moteur arrêté"
     : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
-    : turn ? "Réoriente le travail en cours" : "Écris un message";
+    : turn ? "Réoriente le tour en cours : l’agent lira ton message à sa prochaine décision" : "Écris un message";
   return (
     <div class="composer-wrap">
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}

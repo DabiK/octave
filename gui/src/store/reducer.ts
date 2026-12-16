@@ -166,6 +166,8 @@ function journal(state: AppState, event: JournalEvent): void {
       if (!main) { lineOf(state, agentId).push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false }); break; }
       // Un second message sous le même tour est une réorientation (`steer`).
       const steer = turnId !== null && state.thread.some(item => item.kind === "user" && item.turnId === turnId);
+      // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
+      if (steer && !state.replaying) state.pendingSteers.shift();
       state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });
       if (!state.title) {
         const line = message.text.split(/\r?\n/).find(entry => entry.trim())?.replace(/\s+/g, " ").trim() ?? "";
@@ -237,6 +239,10 @@ function result(state: AppState, frame: Extract<Frame, { type: "result" }>): voi
   delete state.streaming.main;
   const session = state.session;
   if (session && !state.replaying && session.activity !== "closed") session.activity = "idle";
+  if (!state.replaying && state.pendingSteers.length) {
+    state.returnedSteers.push(...state.pendingSteers.map(item => item.text));
+    state.pendingSteers = [];
+  }
   if (!frame.ok) { failure(state, frame.turnId, frame.reason, true); return; }
   const text = answerText(frame.text, frame.task);
   for (let index = state.thread.length - 1; index >= 0; index--) {
@@ -373,3 +379,16 @@ export function needsConnection(state: AppState): boolean {
 export { initialState };
 export type { ThreadItem };
 export const agentStatusLabel: Record<AgentStatus, string> = { running: "en cours", done: "terminé", error: "échec", cancelled: "annulé" };
+
+/** Réorientation que le moteur vient d'accepter : affichée en attente jusqu'à sa publication par le journal. */
+export function queueSteer(state: AppState, text: string): void {
+  if (state.session?.activity !== "turn") return;
+  state.pendingSteers.push({ key: `p${state.nextKey++}`, text });
+}
+
+/** Rend, une seule fois, les réorientations qu'un tour a fini sans lire. */
+export function takeReturnedSteers(state: AppState): string[] {
+  const texts = state.returnedSteers;
+  state.returnedSteers = [];
+  return texts;
+}

@@ -326,3 +326,4 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .peek-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .peek-bar .link { align-self: center; }
 .peek-list { display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow-y: auto; }
+.bubble.pending { border: 1px dashed var(--line-strong); background: transparent; }

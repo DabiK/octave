@@ -99,6 +99,10 @@ export interface AppState {
   /** Branches isolées ouvertes, et le dernier diff lu. */
   branches: Branch[] | undefined;
   diff: { agentId: string; patch: string; truncated: boolean } | undefined;
+  /** Réorientations acceptées par le moteur que le journal n'a pas encore publiées : l'agent les lira à sa prochaine décision. */
+  pendingSteers: { key: string; text: string }[];
+  /** Réorientations qu'un tour a fini sans lire : la zone de saisie les reprend. */
+  returnedSteers: string[];
   nextKey: number;
 }
 
@@ -107,7 +111,7 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
 }
 
 /** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */

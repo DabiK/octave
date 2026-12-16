@@ -163,7 +163,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             </div>
           ) : (
             <Boundary name="Saisie">
-              <Composer state={state} connection={connection} client={client} />
+              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()} />
             </Boundary>
           )}
         </div>
