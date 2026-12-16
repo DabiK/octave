@@ -24,7 +24,7 @@ export interface WidgetEvent { name: string; value: unknown; at: string }
 /** Trace journalisée à l'affichage : des noms et des tailles, jamais le contenu. */
 export interface WidgetShown { type: "widget_shown"; widgetId: string; cellId: string | null; title: string; htmlChars: number; dataChars: number }
 
-// Une trame tient sous 256 Kio, comme le diff d'une branche : bien sous le seuil du client lent (1 Mio).
+// 240 000 caractères, soit au plus ~940 Kio en UTF-8 : une trame reste sous le seuil du client lent (1 Mio).
 export const WIDGET_CONTENT_CHARS = 240_000;
 export const WIDGET_EVENT_CHARS = 16_384;
 export const MAX_WIDGETS = 32;
@@ -120,7 +120,7 @@ export class WidgetBoard {
     switch (data.type) {
       case "ui.show": {
         if (!this.emit) throw new AgentRunError("Aucune interface web connectée : les widgets s'affichent dans la GUI (npm run gui).");
-        if (this.entries.size >= MAX_WIDGETS) throw new AgentRunError(`${MAX_WIDGETS} widgets ouverts au plus : fermez-en un avec await w.close().`);
+        if (this.entries.size >= MAX_WIDGETS) throw new AgentRunError(`${MAX_WIDGETS} widgets ouverts au plus : fermez-en un avec await w.close() ou await ui.close(id) (ids : await ui.list()).`);
         const html = data.html, title = data.title ?? "Widget";
         if (typeof html !== "string" || !html.trim()) throw new AgentRunError("HTML non vide requis.");
         if (typeof title !== "string" || !title.trim() || title.length > 120) throw new AgentRunError("Titre de 120 caractères au plus requis.");

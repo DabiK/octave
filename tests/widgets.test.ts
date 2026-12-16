@@ -12,10 +12,11 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import vm from "node:vm";
 import { startGuiServer } from "../gui/server/static.ts";
 import { WIDGET_FRAME_HTML } from "../gui/server/widget-frame.ts";
-import { FLOW_RUNTIME, flowDirection, flowLayout } from "../gui/server/widget-flow.ts";
+import { FLOW_RUNTIME, flowDirection, flowLayout, flowStepRequest } from "../gui/server/widget-flow.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
+import { draftRefusal, emitRefusal, placeProposal, withinRate } from "../gui/src/store/widget-guard.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
@@ -48,7 +49,7 @@ function folder(t: TestContext) {
 class Peer implements EnginePeer {
   frames: EngineMessage[] = [];
   send(json: string): void { this.frames.push(JSON.parse(json) as EngineMessage); }
-  close(): void {}
+  close(_code?: number, _reason?: string): void {}
   buffered(): number { return 0; }
 }
 
@@ -161,6 +162,20 @@ test("Le moteur renvoie les widgets ouverts à chaque page et remet leurs évén
   assert.ok(!readFileSync(log.path, "utf8").includes("choix"), "les événements n'entrent pas au journal");
 });
 
+test("Une page qui revient reçoit ses widgets même quand son tampon dépasse le plafond du client lent", t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-widgets-slow-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  t.after(() => { try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const widgets = new WidgetBoard();
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; }, widgets }, log);
+  widgets.handle({ type: "ui.show", html: "<p>" + "é".repeat(200_000) + "</p>", title: "Gros", data: null, cell: null }, new AbortController().signal);
+  const closed: number[] = [];
+  const slow = new class extends Peer { override buffered() { return 2 << 20; } override close(code: number) { closed.push(code); } }();
+  hub.attach(slow);
+  assert.deepEqual(closed, [], "pas de « Client trop lent » pendant la reprise");
+  assert.ok(slow.frames.some(frame => frame.type === "widget" && frame.op === "open"), "le widget est rejoué");
+});
+
 test("La page place le widget sous sa cellule, quel que soit l'ordre du journal et de la trame, et le marque perdu à la reconnexion", () => {
   const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
   const event = (n: number, type: string, data: Record<string, unknown>) => ({ type: "event", event: { schemaVersion: 1, sessionId: "s", seq: n, at: at(n), turnId: "s:1", type, agentId: "main", data } });
@@ -218,6 +233,7 @@ test("Le cadre des widgets a sa propre politique : scripts en ligne, aucune conn
   assert.match(scripts[0]!, /flow\(target, spec\) \{ return createFlow\(target, spec\); \}/);
   assert.match(frame.body, /font-family: "Geist Variable"; [^}]*src: url\(data:font\/woff2;base64,/, "police de l'app intégrée");
   assert.match(frame.csp, /font-src data:/);
+  assert.match(frame.csp, /^sandbox allow-scripts; /, "isolé même ouvert sans l'attribut sandbox");
 });
 
 test("Le placement d'un schéma suit le flux, écarte les liens retour et reste identique une fois recopié dans le cadre", () => {
@@ -252,6 +268,41 @@ test("Un flux en ligne trop large pour le widget passe de haut en bas, comme dan
   assert.deepEqual([frame(long, 690), frame(long, 2400)], ["TB", "LR"], "le cadre fait le même choix");
 });
 
+test("Une marque d'état ou une nouvelle spec ne ramène pas la personne à l'étape de l'agent", () => {
+  const runtime = FLOW_RUNTIME.slice(0, FLOW_RUNTIME.indexOf("const FLOW_COLORS"));
+  const frame = vm.runInNewContext(runtime + ";flowStepRequestOf") as typeof flowStepRequest;
+  for (const raw of [flowStepRequest, frame]) {
+    const request = (...args: Parameters<typeof flowStepRequest>) => JSON.parse(JSON.stringify(raw(...args))) as ReturnType<typeof flowStepRequest>;
+    const first = request({ step: 1 }, null, 5);
+    assert.deepEqual(first, { key: "s1", goTo: 1 }, "première donnée : l'étape demandée s'applique");
+    assert.deepEqual(request({ step: 1, status: { api: "done" } }, first.key, 5).goTo, null, "même étape répétée : rien ne bouge");
+    assert.deepEqual(request({ step: 1, stepRev: 1 }, "r1", 5).goTo, null, "même révision : rien ne bouge");
+    assert.deepEqual(request({ step: 2, stepRev: 2 }, "r1", 5), { key: "r2", goTo: 2 }, "goto de l'agent : l'étape s'applique");
+    assert.deepEqual(request({ step: 2, stepRev: 3 }, "r2", 5).goTo, 2, "le même goto redemandé s'applique encore");
+    assert.deepEqual(request({ step: 9, stepRev: 4 }, "r3", 5).goTo, 5, "borné au nombre d'étapes");
+    assert.deepEqual(request({}, "r3", 5), { key: null, goTo: null });
+  }
+});
+
+test("La page n'accepte d'un widget qu'un brouillon qui suit un geste, sans écraser la saisie, et borne ses messages", () => {
+  assert.match(draftRefusal("Oui, supprime tout", false, 0, 10_000) ?? "", /clic ou une touche/, "sans geste : refusé");
+  assert.match(draftRefusal("Je choisis A", true, 9_000, 10_000) ?? "", /2 secondes/, "deux brouillons rapprochés : refusé");
+  assert.equal(draftRefusal("Je choisis A", true, 0, 10_000), undefined);
+  assert.match(draftRefusal("  ", true, 0, 10_000) ?? "", /vide/);
+  assert.deepEqual(placeProposal("", "Je choisis A"), { fill: "Je choisis A" });
+  assert.deepEqual(placeProposal("non", "Je choisis A"), { offer: "Je choisis A" }, "une saisie en cours n'est pas touchée");
+  assert.equal(emitRefusal({ a: 1 }), undefined);
+  assert.match(emitRefusal("x".repeat(20_000)) ?? "", /16 Kio/);
+  assert.match(emitRefusal(10n) ?? "", /non JSON/);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  assert.match(emitRefusal(cyclic) ?? "", /non JSON/);
+  let times: number[] = [];
+  for (let i = 0; i < 5; i++) times = withinRate(times, 1000 + i, 5)!;
+  assert.equal(withinRate(times, 1005, 5), undefined, "sixième message dans la seconde : refusé");
+  assert.ok(withinRate(times, 2001, 5), "une seconde plus tard : accepté");
+});
+
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
@@ -272,11 +323,19 @@ except ValueError as error:
 for expected in ["steps[0] « Début »", "« app->api » ne peut pas apparaître", "« zzz »", "highlight « api »"]:
     assert expected in message, message
 assert check_flow({"nodes": []}) == ["nodes : liste de blocs requise"]
+assert any("show cite des ids inconnus" in p for p in check_flow({**spec, "steps": [{"show": [["app"]]}]})), "liste imbriquée : refus, pas TypeError"
+assert any("bout inconnu" in p for p in check_flow({**spec, "edges": [{"from": ["app"], "to": "api"}]}))
+assert any("id invalide 5" in p for p in check_flow({**spec, "edges": [{"id": 5, "from": "app", "to": "api"}]}))
+assert any("bloc inconnu" in p for p in check_flow({**spec, "steps": [{"show": "all", "flows": [{"from": {"x": 1}, "to": "api"}]}]}))
 w = await ui.flow(spec, step=1)
 assert type(w).__name__ == "FlowWidget" and w.title == "Connexion"
 assert await w.goto(2) == 2
 await w.status("api", "running")
 assert await w.update({"step": 1}) == 4
+await w.status("api", None)
+other = await ui.show("<p>autre</p>", title="Autre")
+await ui.close(other.id)
+assert [item["id"] for item in await ui.list()] == [w.id]
 try:
     await w.status("api", "perdu")
     raise AssertionError("état accepté")
@@ -288,9 +347,14 @@ print(repr(w))`);
   assert.match(cell.stdout, /await w\.goto\(n\)/);
   const open = frames.find(frame => frame.op === "open");
   assert.ok(open?.op === "open" && open.widget.html.includes("octave.flow") && open.widget.title === "Connexion");
-  assert.deepEqual(open.op === "open" && (open.widget.data as { step?: number }).step, 1);
+  const first = open.op === "open" ? open.widget.data as { step?: number; stepRev?: number } : {};
+  assert.deepEqual([first.step, first.stepRev], [1, 0], "la première donnée porte déjà sa révision d'étape");
+  const marks = frames.filter(frame => frame.op === "data").map(frame => frame.op === "data" ? (frame.data as { stepRev?: number }).stepRev : undefined);
+  assert.ok(marks.every(rev => rev !== undefined), "chaque donnée porte sa révision d'étape");
   const last = frames.filter(frame => frame.op === "data").at(-1);
   assert.ok(last?.op === "data");
-  assert.deepEqual([(last.data as { step?: number }).step, (last.data as { status?: unknown }).status], [1, { api: "running" }]);
+  const lastData = last.data as { step?: number; stepRev?: number; status?: unknown };
+  assert.deepEqual([lastData.step, lastData.stepRev, lastData.status], [1, 2, {}], "statut vidé envoyé ; la marque ne change pas la révision d'étape");
+  assert.ok(frames.some(frame => frame.op === "close"), "ui.close(id) ferme sans la poignée");
   assert.equal((last.data as { nodes?: unknown[] }).nodes?.length, 2, "update fusionne au lieu d'effacer la spec");
 });

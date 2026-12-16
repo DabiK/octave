@@ -18,9 +18,9 @@ const FONTS = embeddedFont("Geist Variable", "@fontsource-variable/geist/files/g
 // La page l'ouvre en `sandbox="allow-scripts"` (origine opaque) : aucun sous-fichier ne passerait
 // `Cross-Origin-Resource-Policy: same-origin`, d'où le kit `octave` écrit en ligne.
 
-/** Politique du cadre : scripts et styles en ligne permis, aucune connexion, aucun cadre imbriqué. */
+/** Politique du cadre : isolé même ouvert seul, scripts et styles en ligne permis, aucune connexion, aucun cadre imbriqué. */
 export function widgetFrameCsp(origins: string[]): string {
-  return ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data: blob:", "font-src data:",
+  return ["sandbox allow-scripts", "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src data: blob:", "font-src data:",
     "media-src data: blob:", "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "base-uri 'none'", "form-action 'none'",
     `frame-ancestors ${origins.join(" ") || "'none'"}`].join("; ");
 }

@@ -8,6 +8,7 @@ import type { Launcher } from "../protocol/launcher.ts";
 import type { AppState, WidgetInfo } from "../store/state.ts";
 import { isWidgetTopic, widgetTopic } from "../store/widget-topics.ts";
 import type { WidgetTopic } from "../store/widget-topics.ts";
+import { draftRefusal, emitRefusal, WIDGET_SUBSCRIPTIONS, withinRate } from "../store/widget-guard.ts";
 import { useWorkflows } from "../store/workflows.ts";
 
 export interface WidgetHost {
@@ -22,6 +23,7 @@ export const WidgetHostContext = createContext<WidgetHost | undefined>(undefined
 
 const THEME_VARS = ["--bg", "--panel", "--raised", "--line", "--line-strong", "--text", "--muted", "--faint", "--green", "--red", "--amber"];
 const EMITS_PER_SECOND = 20;
+const REPORTS_PER_SECOND = 5;
 
 function currentTheme() {
   const root = document.documentElement, css = getComputedStyle(root);
@@ -34,13 +36,20 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
   const [errors, setErrors] = useState<string[]>([]);
   const [topics, setTopics] = useState<Record<number, WidgetTopic>>({});
   const ready = useRef(false), shownVersion = useRef(0), sent = useRef(new Map<number, string>()), emits = useRef<number[]>([]);
+  const reports = useRef<number[]>([]), lastDraft = useRef(0), subscriptions = useRef(new Set<number>());
   const current = useRef(widget);
   current.current = widget;
   const wanted = new Set(Object.values(topics));
   const activity = state.session?.activity;
   const workflows = useWorkflows(wanted.has("workflows") ? host.launcher : undefined, wanted.has("workflows"), activity === "turn");
   const post = (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ octave: 1, ...message }, "*");
-  const report = (message: string) => setErrors(list => [...list.slice(-3), message.slice(0, 300)]);
+  // Les erreurs aussi ont un débit : un cadre qui en inonde la page ne la fige pas.
+  const report = (message: string) => {
+    const kept = withinRate(reports.current, Date.now(), REPORTS_PER_SECOND);
+    if (!kept) return;
+    reports.current = kept;
+    setErrors(list => [...list.slice(-3), message.slice(0, 300)]);
+  };
 
   // Branché dans le même passage que l'insertion de l'iframe : son « ready » ne peut pas arriver avant l'écouteur.
   useLayoutEffect(() => {
@@ -59,24 +68,32 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
           if (typeof message.value === "number" && Number.isFinite(message.value)) setHeight(Math.max(24, Math.min(2400, Math.ceil(message.value))));
           break;
         case "subscribe":
-          if (typeof message.id === "number" && isWidgetTopic(message.topic)) { const id = message.id, topic = message.topic; setTopics(list => ({ ...list, [id]: topic })); }
+          if (typeof message.id === "number" && !subscriptions.current.has(message.id) && subscriptions.current.size >= WIDGET_SUBSCRIPTIONS) report(`Abonnement refusé : ${WIDGET_SUBSCRIPTIONS} au plus par widget.`);
+          else if (typeof message.id === "number" && isWidgetTopic(message.topic)) { const id = message.id, topic = message.topic; subscriptions.current.add(id); setTopics(list => ({ ...list, [id]: topic })); }
           else report(`Sujet inconnu : ${String(message.topic)}. Sujets : session, agents, cells, workflows, lots.`);
           break;
         case "unsubscribe":
-          if (typeof message.id === "number") { const id = message.id; sent.current.delete(id); setTopics(list => { const next = { ...list }; delete next[id]; return next; }); }
+          if (typeof message.id === "number") { const id = message.id; sent.current.delete(id); subscriptions.current.delete(id); setTopics(list => { const next = { ...list }; delete next[id]; return next; }); }
           break;
         case "emit": {
           const now = Date.now();
           emits.current = emits.current.filter(at => now - at < 1000);
           if (emits.current.length >= EMITS_PER_SECOND) { report(`Événement ignoré : ${EMITS_PER_SECOND} par seconde au plus.`); break; }
           emits.current.push(now);
+          const refusal = emitRefusal(message.value);
+          if (refusal) { report(refusal); break; }
           void host.client.widgetEvent(current.current.id, String(message.name).slice(0, 64), message.value ?? null)
             .then(outcome => { if (!outcome.ok) report(outcome.reason); });
           break;
         }
-        case "draft":
-          if (typeof message.text === "string" && message.text.trim()) host.draft(message.text.slice(0, 4096));
+        case "draft": {
+          // Le clic dans le cadre active aussi la page : sans geste récent, c'est le script qui écrit, pas la personne.
+          const now = Date.now(), refusal = draftRefusal(message.text, navigator.userActivation?.isActive === true, lastDraft.current, now);
+          if (refusal) { report(refusal); break; }
+          lastDraft.current = now;
+          host.draft(String(message.text).slice(0, 4096));
           break;
+        }
         case "error":
           if (typeof message.message === "string") report(message.message);
           break;
@@ -126,6 +143,18 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
   );
 }
 
+/** Contenu d'un widget, que la personne peut masquer : le cadre est alors démonté et son script s'arrête. */
+function WidgetSection({ widget, state, host }: { widget: WidgetInfo; state: AppState; host: WidgetHost }) {
+  const [hidden, setHidden] = useState(false);
+  return (
+    <section class="widget" aria-label={`Widget ${widget.title}`}>
+      <header class="widget-head"><span class="ellipsis">{widget.title}</span><span class="grow" />
+        <button class="link" onClick={() => setHidden(!hidden)}>{hidden ? "Afficher" : "Masquer"}</button><Pin host={host} widget={widget} /></header>
+      {!hidden && <WidgetFrame widget={widget} state={state} host={host} />}
+    </section>
+  );
+}
+
 function Pin({ host, widget }: { host: WidgetHost; widget: WidgetInfo }) {
   return <button class="link" onClick={() => host.pin(widget.id, !widget.pinned)}>{widget.pinned ? "Ramener dans le fil" : "Épingler"}</button>;
 }
@@ -139,12 +168,7 @@ export function WidgetCard({ state, id }: { state: AppState; id: string }) {
     <div class="aside">Widget « {widget.title} » · {widget.phase === "closed" ? "fermé par l’agent" : "contenu non conservé : il ne vit que dans le moteur qui l’a créé"}</div>
   );
   if (widget.pinned) return <div class="aside">Widget « {widget.title} » épinglé, à droite du fil · <Pin host={host} widget={widget} /></div>;
-  return (
-    <section class="widget" aria-label={`Widget ${widget.title}`}>
-      <header class="widget-head"><span class="ellipsis">{widget.title}</span><span class="grow" /><Pin host={host} widget={widget} /></header>
-      <WidgetFrame widget={widget} state={state} host={host} />
-    </section>
-  );
+  return <WidgetSection widget={widget} state={state} host={host} />;
 }
 
 export function pinnedWidgets(state: AppState): WidgetInfo[] {
@@ -160,12 +184,7 @@ export function PinnedWidgets({ state, onClose }: { state: AppState; onClose(): 
       <div class="peek-bar"><span class="muted small">Widgets épinglés</span><span class="grow" /><button class="link" onClick={onClose}>Fermer</button></div>
       <div class="peek-list">
         {(!host || pinned.length === 0) && <p class="muted small">Aucun widget épinglé.</p>}
-        {host && pinned.map(widget => (
-          <section key={widget.id} class="widget" aria-label={`Widget ${widget.title}`}>
-            <header class="widget-head"><span class="ellipsis">{widget.title}</span><span class="grow" /><Pin host={host} widget={widget} /></header>
-            <WidgetFrame widget={widget} state={state} host={host} />
-          </section>
-        ))}
+        {host && pinned.map(widget => <WidgetSection key={widget.id} widget={widget} state={state} host={host} />)}
       </div>
     </section>
   );

@@ -324,7 +324,8 @@ export class EngineHub {
     if (!this.send(peer, { type: "live", seq })) return;
     this.peers.set(peer, ++this.peerGeneration);
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
-    for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }))) return;
+    // Rejoués comme le journal, hors plafond du client lent : jusqu'à 32 widgets ouverts dépassent vite 1 Mio.
+    for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }), false)) return;
     void this.publishSettings(peer).catch(() => {});
     // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
     for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;

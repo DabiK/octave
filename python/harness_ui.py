@@ -115,7 +115,7 @@ def check_flow(spec):
         raw_edges = []
     for i, edge in enumerate(raw_edges):
         start, end = (edge.get("from"), edge.get("to")) if isinstance(edge, dict) else (None, None)
-        unknown = [str(x) for x in (start, end) if x not in nodes]
+        unknown = [repr(x) for x in (start, end) if not isinstance(x, str) or x not in nodes]
         if unknown:
             problems.append(f"edges[{i}] : bout inconnu {', '.join(unknown)}")
             continue
@@ -123,6 +123,9 @@ def check_flow(spec):
             problems.append(f"edges[{i}] : un lien relie deux blocs différents")
             continue
         edge_id = edge.get("id") or f"{start}->{end}"
+        if "id" in edge and (not isinstance(edge_id, str) or not _ID.match(edge_id)):
+            problems.append(f"edges[{i}] : id invalide {edge.get('id')!r} (lettres, chiffres, - _ .)")
+            continue
         if edge_id in ids:
             problems.append(f"edges[{i}] : id « {edge_id} » en double (donne un id au second lien)")
             continue
@@ -147,10 +150,10 @@ def check_flow(spec):
             if not isinstance(value, list):
                 problems.append(f"{where} : {field} doit être une liste d'ids")
                 return []
-            missing = [str(x) for x in value if x not in ids]
+            missing = [repr(x) if not isinstance(x, str) else x for x in value if not isinstance(x, str) or x not in ids]
             if missing:
                 problems.append(f"{where} : {field} cite des ids inconnus : {', '.join(missing)}")
-            return [x for x in value if x in ids]
+            return [x for x in value if isinstance(x, str) and x in ids]
 
         for item in known("hide") or []:
             visible.discard(item)
@@ -174,7 +177,7 @@ def check_flow(spec):
         for flow in flows if isinstance(flows, list) else []:
             start, end = (flow.get("from"), flow.get("to")) if isinstance(flow, dict) else (None, None)
             for item in (start, end):
-                if item not in nodes:
+                if not isinstance(item, str) or item not in nodes:
                     problems.append(f"{where} : le paquet {start}→{end} cite un bloc inconnu « {item} »")
                 elif item not in visible:
                     problems.append(f"{where} : le paquet {start}→{end} touche « {item} », pas visible à cette étape")
@@ -186,8 +189,9 @@ class FlowWidget(Widget):
 
     def __init__(self, info, spec):
         super().__init__(info)
-        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status")}
+        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status", "stepRev")}
         self._step = spec.get("step")
+        self._step_rev = 0
         self._status = dict(spec.get("status") or {})
 
     def __repr__(self):
@@ -195,11 +199,12 @@ class FlowWidget(Widget):
                 "await w.redraw(spec), await w.next_event(), await w.pin(True), await w.close()")
 
     def _data(self):
-        data = dict(self._spec)
+        # status part toujours, même vide, pour effacer la dernière marque ; stepRev ne change qu'à une demande d'étape,
+        # pour qu'une marque ou une nouvelle spec ne ramène pas la personne à l'étape de l'agent.
+        data = {**self._spec, "status": dict(self._status)}
         if self._step is not None:
             data["step"] = self._step
-        if self._status:
-            data["status"] = self._status
+            data["stepRev"] = self._step_rev
         return data
 
     async def _send(self):
@@ -209,13 +214,14 @@ class FlowWidget(Widget):
         """Fusionner : 'step' et 'status' pilotent le schéma, les autres clés complètent la spec (contrôlée)."""
         if not isinstance(data, dict):
             raise TypeError("FlowWidget.update attend un dict ; await w.redraw(spec) remplace tout le schéma")
-        spec = {**self._spec, **{key: value for key, value in data.items() if key not in ("step", "status")}}
+        spec = {**self._spec, **{key: value for key, value in data.items() if key not in ("step", "status", "stepRev")}}
         problems = check_flow(spec)
         if problems:
             raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
         self._spec = spec
         if "step" in data:
             self._step = None if data["step"] is None else int(data["step"])
+            self._step_rev += 1
         if "status" in data:
             self._status = dict(data["status"] or {})
         return await self._send()
@@ -223,6 +229,7 @@ class FlowWidget(Widget):
     async def goto(self, step):
         """Afficher l'étape n (à partir de 1) ; la personne peut toujours naviguer elle-même."""
         self._step = int(step)
+        self._step_rev += 1
         return await self._send()
 
     async def status(self, node_id, state=None):
@@ -240,7 +247,7 @@ class FlowWidget(Widget):
         problems = check_flow(spec)
         if problems:
             raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
-        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status")}
+        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status", "stepRev")}
         return await self._send()
 
 
@@ -249,7 +256,7 @@ class UI:
 
     def __repr__(self):
         return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
-                "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(). "
+                "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
                 "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
                 "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
 
@@ -263,9 +270,11 @@ class UI:
         problems = check_flow(spec)
         if problems:
             raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
-        data = dict(spec)
+        data = {key: value for key, value in spec.items() if key != "stepRev"}
         if step is not None:
             data["step"] = int(step)
+        if data.get("step") is not None:
+            data["stepRev"] = 0  # même clé que les données suivantes : une marque d'état ne passe pas pour une demande d'étape
         info = await host_request("ui.show", {"html": _FLOW_HTML, "title": title or spec.get("title") or "Schéma", "data": data,
                                               "pin": bool(pin), "cell": current_cell_id()})
         return FlowWidget(info, data)
@@ -277,6 +286,10 @@ class UI:
     async def list(self):
         """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus)."""
         return await host_request("ui.list", {})
+
+    async def close(self, widget_id):
+        """Fermer un widget par son id (voir ui.list()), même sans sa poignée."""
+        return await host_request("ui.close", {"id": str(widget_id)})
 
 
 ui = UI()

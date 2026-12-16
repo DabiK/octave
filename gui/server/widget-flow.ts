@@ -140,6 +140,15 @@ export function flowDirection(spec: unknown, width: number): "LR" | "TB" {
   return flowLayout(fields).box.w * 0.82 > width ? "TB" : "LR";
 }
 
+/** Étape qu'une donnée demande : une donnée qui répète la dernière demande (même `stepRev`, ou même `step` sans lui)
+ * n'en est pas une nouvelle, et ne ramène pas la personne qui a navigué. */
+export function flowStepRequest(next: Record<string, unknown>, applied: string | null, count: number): { key: string | null; goTo: number | null } {
+  const step = next.step;
+  if (step === undefined || step === null) return { key: null, goTo: null };
+  const key = next.stepRev !== undefined ? "r" + String(next.stepRev) : "s" + String(step);
+  return { key, goTo: key === applied ? null : Math.max(1, Math.min(count, Math.round(Number(step) || 1))) };
+}
+
 /** Styles du kit, sur les variables de thème que la page transmet au cadre. */
 export const KIT_CSS = `
   :root { --o-surface: var(--panel); --o-orange: #E39A62; --o-blue: #7FA8E6; --o-green: var(--green); --o-violet: #AA96E6;
@@ -246,6 +255,8 @@ const renderer = String.raw`
     const title = htmlNode("div", "o-flow-title", panel), body = htmlNode("div", "o-flow-text", panel);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let spec = {}, layout = null, steps = [], index = 0, detail = null, shape = "", view = null, packets = [], frame = 0, cameraFrame = 0, packetLayer = null, vertical = false;
+    // Dernière étape demandée : une donnée qui la répète (marque d'état, nouvelle spec) ne ramène pas la personne en arrière.
+    let appliedStep = null;
     const statuses = new Map(), nodeEls = new Map(), edgeEls = new Map(), edgeOf = new Map();
     const nodesById = new Map();
     function colorOf(node) {
@@ -477,8 +488,9 @@ const renderer = String.raw`
         index = Math.min(index, Math.max(0, steps.length - 1));
         build(); size();
       }
-      const wanted = next.step === undefined || next.step === null ? null : Math.max(1, Math.min(steps.length, Math.round(Number(next.step) || 1)));
-      if (wanted !== null && (rebuilt || wanted !== index + 1)) goTo(wanted, rebuilt && !view);
+      const request = flowStepRequestOf(next, appliedStep, steps.length);
+      appliedStep = request.key;
+      if (request.goTo !== null) goTo(request.goTo, rebuilt && !view);
       else if (rebuilt) paint(!view);
       else paintStatus();
     }
@@ -509,4 +521,5 @@ const renderer = String.raw`
 
 /** Code du cadre : le placement recopié de `flowLayout`, puis le rendu ; définit `createFlow(cible, spec)`. */
 export const FLOW_RUNTIME = "const flowLayoutOf = " + flowLayout.toString() + ";\n"
-  + "const flowDirectionOf = " + flowDirection.toString().replace("flowLayout(", "flowLayoutOf(") + ";\n" + renderer;
+  + "const flowDirectionOf = " + flowDirection.toString().replace("flowLayout(", "flowLayoutOf(") + ";\n"
+  + "const flowStepRequestOf = " + flowStepRequest.toString() + ";\n" + renderer;
