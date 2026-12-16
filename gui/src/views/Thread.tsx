@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Outcome } from "../protocol/client.ts";
 import { formatDuration, plural, retryNotice } from "../format.ts";
 import { useNow } from "../hooks.ts";
-import type { AgentInfo, AppState, Cell, ThreadItem } from "../store/state.ts";
+import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../store/state.ts";
 import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
@@ -12,7 +11,6 @@ interface Props {
   live: boolean;
   /** Phrase d'attente quand le fil est vide. */
   waiting?: string;
-  onAnswer(question: string, text: string): Promise<Outcome>;
   onOpenCells(agentId: string, cell?: string): void;
   /** Agent dont on lit la conversation ; la session elle-même par défaut. */
   agentId?: string;
@@ -80,43 +78,10 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
   );
 }
 
-function Question({ item, live, onAnswer }: { item: Extract<ThreadItem, { kind: "question" }>; live: boolean; onAnswer: Props["onAnswer"] }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState("");
-  if (item.state !== "open") {
-    const label = item.state === "answered" ? "Réponse transmise" : item.state === "expired" ? "Question expirée sans réponse" : "Question close pendant la coupure";
-    return <div class="aside"><span class="chevron"><ChevronRight /></span>{label} : « {item.text} »</div>;
-  }
-  const answer = (value: string) => {
-    if (busy || !value.trim()) return;
-    setBusy(true);
-    setRefusal("");
-    void onAnswer(item.id, value.trim()).then(result => {
-      setBusy(false);
-      if (!result.ok) setRefusal(result.reason);
-    });
-  };
-  return (
-    <div class="question">
-      <p class="message">{item.text}</p>
-      {item.options.length > 0 && (
-        <div class="options">
-          {item.options.map((option, index) => (
-            <button key={index} class="btn" disabled={!live || busy} onClick={() => answer(String(index + 1))}>{option}</button>
-          ))}
-        </div>
-      )}
-      <form class="answer" onSubmit={event => { event.preventDefault(); answer(text); }}>
-        <label class="sr-only" for={`reponse-${item.id}`}>Réponse libre</label>
-        <input id={`reponse-${item.id}`} class="field" value={text} placeholder={item.options.length ? "Ou réponds librement" : "Ta réponse"}
-          disabled={!live || busy} onInput={event => setText(event.currentTarget.value)} />
-        <button class="btn" type="submit" disabled={!live || busy || !text.trim()}>Répondre</button>
-      </form>
-      {!live && <div class="muted small">Hors ligne : tu pourras répondre une fois la connexion rétablie, si la question est encore ouverte.</div>}
-      {refusal && <div class="bad-text small" role="alert">{refusal}</div>}
-    </div>
-  );
+function QuestionHistory({ item }: { item: QuestionItem }) {
+  if (item.state === "open") return null;
+  const label = item.state === "answered" ? "Réponse transmise" : item.state === "expired" ? "Question expirée sans réponse" : "Question close pendant la coupure";
+  return <div class="aside"><span class="chevron"><ChevronRight /></span>{label} : « {item.text} »</div>;
 }
 
 function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) {
@@ -131,7 +96,7 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   );
 }
 
-export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = "main" }: Props) {
+export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -187,7 +152,7 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
               const agent = state.agents[item.agentId];
               return agent ? <Handoff key={item.key} agent={agent} onOpenCells={() => onOpenCells(agent.id)} /> : null;
             }
-            case "question": return <Question key={item.key} item={item} live={live} onAnswer={onAnswer} />;
+            case "question": return <QuestionHistory key={item.key} item={item} />;
             case "notification": return <div key={item.key} class="aside">{item.text}</div>;
             case "failure": return (
               <div key={item.key} class="card bad" role="alert">

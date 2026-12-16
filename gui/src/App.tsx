@@ -12,6 +12,7 @@ import { Onboarding } from "./views/Onboarding.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { needsConnection } from "./store/reducer.ts";
 import { Sidebar } from "./views/Sidebar.tsx";
+import { Questions } from "./views/Questions.tsx";
 import { Thread } from "./views/Thread.tsx";
 import { Variables } from "./views/Variables.tsx";
 import { Lots } from "./views/Lots.tsx";
@@ -144,7 +145,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
           <Boundary name="Fil">
-            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />
+            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">
@@ -152,6 +153,9 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
               <button class="btn" onClick={() => setPage(unconnected ? "onboarding" : "settings")}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
             </div>
           )}
+          <Boundary name="Questions">
+            <Questions key={state.session?.id} state={state} live={live} onAnswer={client.answer} />
+          </Boundary>
           {child ? (
             <div class="access neutral">
               <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de l’agent qui l’a lancé ; écris dans la session pour le relancer.</span>

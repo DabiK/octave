@@ -12,7 +12,7 @@ import { restoredDraft } from "../gui/src/format.ts";
 import { OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
-import { peekCells } from "../gui/src/store/state.ts";
+import { peekCells, pendingQuestions } from "../gui/src/store/state.ts";
 import { initialState, queueSteer, reduce, takeReturnedSteers } from "../gui/src/store/reducer.ts";
 import type { AppState, Cell } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
@@ -407,6 +407,33 @@ test("une question s'affiche avec ses options puis se clôt", () => {
   feed(state, [{ type: "user", event: { type: "expired", id: "q2" } }]);
   assert.equal(question("q2").state, "expired");
   assert.equal(state.thread.filter(item => item.kind === "question").length, 3);
+});
+
+test("les questions restent accessibles au-dessus de la saisie quand le fil avance", () => {
+  const first = { type: "user", event: { type: "question", id: "q1", text: "Version ?", options: ["V2", "V3"] } };
+  const second = { type: "user", event: { type: "question", id: "q2", text: "Dossier ?", options: [] } };
+  const state = feed(initialState(), [hello({ activity: "turn" }), { type: "live", seq: 0 }, first, second,
+    ...Array.from({ length: 50 }, (_, i) => ({ type: "user", event: { type: "notification", text: "Étape " + i } }))]);
+  const panel = (selected?: string) => {
+    const { questions, index } = pendingQuestions(state, selected);
+    return [questions.map(item => item.id), questions[index]?.id];
+  };
+  assert.deepEqual(panel(), [["q1", "q2"], "q1"]);
+  assert.deepEqual(panel("q2"), [["q1", "q2"], "q2"]);
+  feed(state, [{ type: "user", event: { type: "answered", id: "q2" } }]);
+  assert.deepEqual(panel("q2"), [["q1"], "q1"]);
+  const form = pendingQuestions(state).forms[0];
+  assert.equal(form?.id, "q1");
+  feed(state, [hello({ activity: "turn" }), { type: "live", seq: 0 }]);
+  assert.deepEqual(panel(), [[], undefined]);
+  assert.equal(pendingQuestions(state).forms[0], form, "le brouillon reste monté pendant la relecture");
+  feed(state, [first, first]);
+  assert.equal(pendingQuestions(state).forms[0], form);
+  assert.deepEqual(panel(), [["q1"], "q1"]);
+  feed(state, [{ type: "user", event: { type: "expired", id: "q1" } }]);
+  assert.deepEqual(panel(), [[], undefined]);
+  assert.deepEqual(pendingQuestions(state).forms, []);
+  assert.deepEqual(kinds(state).slice(0, 2), ["question", "question"]);
 });
 
 test("un tour en échec s'affiche une seule fois", () => {

@@ -131,3 +131,14 @@ export function initialState(): AppState {
 export function peekCells(state: AppState, agentId: string): Cell[] {
   return state.cellOrder.map(key => state.cells[key]).filter((cell): cell is Cell => !!cell && !cell.host && cell.agentId === agentId).reverse();
 }
+
+export type QuestionItem = Extract<ThreadItem, { kind: "question" }>;
+
+/** Le panneau suit les questions ouvertes dans l'ordre du fil, même quand d'autres messages arrivent. */
+export function pendingQuestions(state: AppState, selected?: string) {
+  // Entre hello et le renvoi des questions, garder les formulaires montés pour conserver les brouillons.
+  const forms = state.thread.filter((item): item is QuestionItem => item.kind === "question" && (item.state === "open" || item.state === "lost"));
+  const questions = forms.filter(item => item.state === "open");
+  const index = Math.max(0, questions.findIndex(item => item.id === selected));
+  return { forms, questions, index };
+}

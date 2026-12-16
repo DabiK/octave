@@ -52,6 +52,13 @@ Fonctionnalité: Interface web d'Octave (lot G1)
     Et sa clôture par réponse ou expiration la ferme
     Et après une coupure, seule une question que le moteur renvoie reste ouverte
 
+  Scénario: les questions restent accessibles au-dessus de la saisie quand le fil avance
+    Étant donné deux questions ouvertes pendant un tour
+    Quand l'agent continue de publier des messages
+    Alors je peux passer d'une question à l'autre dans le panneau au-dessus de la saisie
+    Et une question répondue ou expirée quitte le panneau et reste dans l'historique
+    Et après une reconnexion, seules les questions renvoyées reviennent dans le panneau
+
   Scénario: un tour en échec s'affiche une seule fois
     Quand le journal porte turn_failed puis que le résultat en échec arrive, deux fois
     Alors le fil montre un seul échec avec la raison complète et la session redevient utilisable

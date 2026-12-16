@@ -21,7 +21,7 @@ export function Past({ journal, state, launcher, agentId, onClose }: { journal: 
         <span class="sub">{folderName(journal.session.folder)}</span>
       </header>
       <div class="view">
-        <Thread state={state} live={false} waiting="Aucun message dans ce journal" agentId={agentId} onAnswer={async () => ({ ok: false, reason: "Session passée." })} onOpenCells={() => {}} />
+        <Thread state={state} live={false} waiting="Aucun message dans ce journal" agentId={agentId} onOpenCells={() => {}} />
         <div class="access neutral">
           <span class="grow-wide">Session passée, lue dans son journal : messages en extraits, sans sortie Python.{journal.truncated ? " Seule la fin d’un long journal est relue." : ""}</span>
           {error && <span class="bad-text" role="alert">{error}</span>}

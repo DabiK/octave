@@ -174,7 +174,21 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .boundary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 24px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; }
 .boundary .grow { flex: 1 1 280px; }
 
-.question { display: flex; flex-direction: column; gap: 10px; }
+/* Questions en attente, ancrées au-dessus de la saisie indépendamment du fil. */
+.questions {
+  width: calc(100% - 48px); max-width: 712px; margin: 0 auto 4px; max-height: 40%; min-height: 0;
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid color-mix(in srgb, var(--amber) 38%, var(--line));
+  border-radius: 14px; box-shadow: 0 4px 16px rgb(0 0 0 / 8%);
+}
+.question-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0 16px; font-size: 12.5px; font-weight: 500; color: var(--amber); }
+.question-bar .btn { display: grid; place-items: center; min-height: 28px; width: 28px; padding: 0; }
+.question-bar .previous svg { transform: rotate(180deg); }
+.question { display: flex; flex-direction: column; gap: 10px; padding: 6px 14px 14px; overflow-y: auto; overscroll-behavior: contain; }
+.question .message { font-weight: 500; }
+.question .options .btn { white-space: normal; overflow-wrap: anywhere; text-align: left; padding-block: 5px; }
+.question .options .btn:hover:not(:disabled) { background: var(--raised); }
+.question .answer .field { background: var(--bg); }
+.question .respond:enabled { color: var(--bg); background: var(--text); }
 .options { display: flex; flex-wrap: wrap; gap: 8px; }
 .answer { display: flex; gap: 8px; }
 .field { flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: 13.5px; }
