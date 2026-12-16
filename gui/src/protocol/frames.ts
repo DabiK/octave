@@ -35,9 +35,34 @@ export interface Settings {
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
-  defaults: { model?: string; effort?: string };
+  defaults: { model?: string; effort?: string; compactAt?: number };
   storage: string;
+  /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
+  compaction?: Compaction;
 }
+/** `compactAt` : seuil en vigueur, en jetons ; `automatic` : seuil d'origine ; `chosen` : choix de la session. */
+export interface Compaction { enabled: boolean; window: number; compactAt?: number; automatic?: number; chosen?: number }
+export const CONTEXT_PARTS = ["system", "tools", "user", "assistant", "thinking", "tool_calls", "tool_results", "summary"] as const;
+export type ContextPartId = (typeof CONTEXT_PARTS)[number];
+export interface ContextGauge { tokens: number; window: number; percent: number; source: "usage" | "estimate" }
+/** Contexte du principal, en compteurs seulement. Les portions sont estimées ; le total est mesuré quand `source` vaut `usage`. */
+export interface ContextBreakdown extends ContextGauge {
+  parts: { id: ContextPartId; tokens: number; count: number }[];
+  compaction: { enabled: boolean; compactAt?: number; compacted?: number };
+}
+/** Fenêtre de quota lue dans les en-têtes d'une réponse du fournisseur ou à son point d'usage. Rien n'y est déduit : un champ absent n'a pas été annoncé. */
+export interface QuotaWindow {
+  id: string; label: string; unit: "requests" | "tokens" | "percent";
+  limit?: number; remaining?: number; usedPercent?: number; windowMinutes?: number; resetsAt?: string;
+  /** Le fournisseur dit la limite atteinte. */
+  exhausted?: true;
+}
+/** Fenêtres lues par le moteur au point d'usage du fournisseur à `at` ; sans fenêtre, `reason` dit pourquoi. */
+export interface ProviderQuota { source: "usage-endpoint"; at: string; windows: QuotaWindow[]; reason?: string }
+export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: { name: string; value: string }[] }
+export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
+/** Analytique des fournisseurs : limites vues et consommation par modèle depuis le lancement du moteur. */
+export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
 export interface PythonVariable { name: string; type: string; preview: string }
 /** Variables d'un agent : relues à la demande, ou enregistrées à la fermeture de son Python (`closed`). */
 export interface VariablesSnapshot { variables: PythonVariable[]; omitted: number; closed: boolean; at: string }
@@ -67,9 +92,11 @@ export type AuthStep =
 
 export type Frame =
   | { type: "settings"; settings: Settings }
-  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
+  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
+  | { type: "context"; request: string; context: ContextBreakdown }
+  | { type: "provider_usage"; request: string; usage: ProviderUsage }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & AuthStep)
@@ -93,13 +120,14 @@ export type Command =
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
+  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string; compactAt?: number }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
+  | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
-  | { type: "coordination"; id: string }
+  | { type: "coordination" | "context" | "provider_usage"; id: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" };
@@ -130,14 +158,63 @@ function settings(value: unknown): Settings | undefined {
     && (item.method === "oauth" || item.method === "key") && ["oauth", "key", "environment", "none"].includes(item.connection as string)) : [];
   const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
     && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
-  const defaults = isFields(value.defaults) ? value.defaults : {};
+  const defaults = isFields(value.defaults) ? value.defaults : {}, policy = value.compaction;
+  const compaction: Compaction | undefined = isFields(policy) && typeof policy.enabled === "boolean" && count(policy.window) ? { enabled: policy.enabled, window: policy.window,
+    ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}), ...(count(policy.automatic) ? { automatic: policy.automatic } : {}),
+    ...(count(policy.chosen) ? { chosen: policy.chosen } : {}) } : undefined;
   return {
     model: value.model, effort: value.effort, effectiveEffort: typeof value.effectiveEffort === "string" ? value.effectiveEffort : value.effort,
     efforts: texts(value.efforts) ? value.efforts : [], available: value.available, ...(text(value.reason) ? { reason: value.reason } : {}),
     providers, models,
-    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}) },
+    defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
+      ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
+    ...(compaction ? { compaction } : {}),
   };
+}
+/** Jauge du contexte, telle que le journal et le moteur la donnent. */
+export function contextGauge(value: unknown): ContextGauge | undefined {
+  if (!isFields(value) || !count(value.tokens) || !count(value.window) || typeof value.percent !== "number" || !Number.isFinite(value.percent)) return;
+  return { tokens: value.tokens, window: value.window, percent: value.percent, source: value.source === "usage" ? "usage" : "estimate" };
+}
+function contextBreakdown(value: unknown): ContextBreakdown | undefined {
+  const gauge = contextGauge(value);
+  if (!gauge || !isFields(value) || !Array.isArray(value.parts)) return;
+  // Une portion par nom connu, dans l'ordre d'affichage : un doublon, un nom inconnu ou un compteur illisible est écarté.
+  const parts = CONTEXT_PARTS.flatMap(id => {
+    const part = (value.parts as unknown[]).find((item): item is Fields => isFields(item) && item.id === id && count(item.tokens) && count(item.count));
+    return part ? [{ id, tokens: part.tokens as number, count: part.count as number }] : [];
+  });
+  const policy = isFields(value.compaction) ? value.compaction : {};
+  return { ...gauge, parts, compaction: { enabled: policy.enabled === true, ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}),
+    ...(count(policy.compacted) ? { compacted: policy.compacted } : {}) } };
+}
+/** Une fenêtre sans identifiant, sans libellé ou au compteur illisible est écartée ; un champ illisible d'une fenêtre lisible est omis. */
+function quotaWindow(value: unknown): QuotaWindow | undefined {
+  if (!isFields(value) || !text(value.id) || !text(value.label) || !["requests", "tokens", "percent"].includes(value.unit as string)) return;
+  const numbers = [value.limit, value.remaining, value.usedPercent, value.windowMinutes];
+  if (numbers.some(item => item !== undefined && (typeof item !== "number" || !Number.isFinite(item) || item < 0))) return;
+  const [limit, remaining, usedPercent, windowMinutes] = numbers as (number | undefined)[];
+  return { id: value.id, label: value.label, unit: value.unit as QuotaWindow["unit"], ...(limit !== undefined ? { limit } : {}), ...(remaining !== undefined ? { remaining } : {}),
+    ...(usedPercent !== undefined ? { usedPercent } : {}), ...(windowMinutes !== undefined ? { windowMinutes } : {}),
+    ...(text(value.resetsAt) && Number.isFinite(Date.parse(value.resetsAt)) ? { resetsAt: value.resetsAt } : {}), ...(value.exhausted === true ? { exhausted: true as const } : {}) };
+}
+/** Une lecture d'une source inconnue ou sans heure lisible est écartée ; une raison illisible est omise. */
+function providerQuota(value: unknown): ProviderQuota | undefined {
+  if (!isFields(value) || value.source !== "usage-endpoint" || !text(value.at) || !Number.isFinite(Date.parse(value.at))) return;
+  return { source: value.source, at: value.at, windows: list(value.windows, quotaWindow), ...(text(value.reason) ? { reason: value.reason.slice(0, 200) } : {}) };
+}
+function providerUsage(value: unknown): ProviderUsage | undefined {
+  if (!isFields(value) || !Array.isArray(value.providers)) return;
+  return { providers: list(value.providers, provider => {
+    if (!isFields(provider) || !text(provider.id)) return;
+    const limits = provider.limits, quota = providerQuota(provider.quota);
+    return { id: provider.id, ...(quota ? { quota } : {}),
+      ...(isFields(limits) && text(limits.at) && typeof limits.status === "number" ? { limits: { at: limits.at, status: limits.status, windows: list(limits.windows, quotaWindow),
+        other: list(limits.other, header => isFields(header) && text(header.name) && text(header.value) ? { name: header.name, value: header.value } : undefined) } } : {}),
+      models: list(provider.models, model => isFields(model) && text(model.model) && [model.calls, model.input, model.output, model.cacheRead, model.cacheWrite].every(count)
+        ? { model: model.model, calls: model.calls as number, input: model.input as number, output: model.output as number, cacheRead: model.cacheRead as number, cacheWrite: model.cacheWrite as number } : undefined) };
+  }) };
 }
 function snapshot(value: unknown): VariablesSnapshot | undefined {
   if (!isFields(value) || !Array.isArray(value.variables)) return;
@@ -240,7 +317,7 @@ export function parseFrame(raw: string): Frame | undefined {
     case "auth": return auth(value);
     case "variables": {
       const parsed = snapshot(value.snapshot);
-      return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed } : undefined;
+      return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed, ...(value.live === true ? { live: true as const } : {}) } : undefined;
     }
     case "branches": return text(value.request) && Array.isArray(value.branches) ? { type: "branches", request: value.request,
       branches: list(value.branches, branch => isFields(branch) && text(branch.id) && text(branch.name) && typeof branch.running === "boolean" && text(branch.status)
@@ -250,6 +327,14 @@ export function parseFrame(raw: string): Frame | undefined {
     case "coordination": {
       const parsed = coordination(value.coordination);
       return parsed && text(value.request) ? { type: "coordination", request: value.request, coordination: parsed } : undefined;
+    }
+    case "context": {
+      const parsed = contextBreakdown(value.context);
+      return parsed && text(value.request) ? { type: "context", request: value.request, context: parsed } : undefined;
+    }
+    case "provider_usage": {
+      const parsed = providerUsage(value.usage);
+      return parsed && text(value.request) ? { type: "provider_usage", request: value.request, usage: parsed } : undefined;
     }
     case "variable": {
       const parsed = pythonValue(value.value);

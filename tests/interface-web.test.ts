@@ -12,8 +12,9 @@ import { restoredDraft } from "../gui/src/format.ts";
 import { OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
-import { initialState, reduce } from "../gui/src/store/reducer.ts";
-import type { AppState } from "../gui/src/store/state.ts";
+import { peekCells } from "../gui/src/store/state.ts";
+import { initialState, queueSteer, reduce, takeReturnedSteers } from "../gui/src/store/reducer.ts";
+import type { AppState, Cell } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import { startEngineServer } from "../src/engine/server.ts";
@@ -615,4 +616,42 @@ test("l'interface web suit un vrai moteur détaché depuis son origine autorisé
   const foreign = connect("https://ailleurs.test");
   await until(() => foreign.store.connection.phase === "offline" && foreign.store.connection.attempt >= 2, t.signal);
   assert.equal(foreign.store.state.session, undefined, "aucune donnée de session ne passe depuis une origine interdite");
+});
+
+test("l'accès rapide liste les cellules de l'agent affiché", () => {
+  const cell = (key: string, agentId: string, number: number): Cell => ({ key, number, agentId, turnId: "t", host: number === 0, label: "", codeTruncated: false,
+    status: "ok", startedAt: "2026-12-16T10:00:00.000Z", output: "unseen", outputs: {}, outputTruncated: false, received: {} });
+  const state: AppState = { ...initialState(), cellOrder: ["a", "h", "b", "c"],
+    cells: { a: cell("a", "main", 1), h: cell("h", "main", 0), b: cell("b", "w1", 2), c: cell("c", "main", 3) } };
+  assert.deepEqual(peekCells(state, "main").map(item => item.key), ["c", "a"]);
+  assert.deepEqual(peekCells(state, "w1").map(item => item.key), ["b"]);
+  assert.deepEqual(peekCells(state, "absent"), []);
+});
+
+test("une réorientation reste visible jusqu'à sa lecture ou revient dans la saisie", () => {
+  const state = feed(initialState(), [hello(), { type: "live", seq: 0 }, event(1, "turn_started"), event(2, "user_message", { excerpt: excerpt("Relis la MR") })]);
+  queueSteer(state, "use glab");
+  queueSteer(state, "et sois bref");
+  assert.deepEqual(state.pendingSteers.map(item => item.text), ["use glab", "et sois bref"]);
+  feed(state, [event(3, "user_message", { excerpt: excerpt("use glab") })]);
+  assert.deepEqual(state.pendingSteers.map(item => item.text), ["et sois bref"], "la correction publiée quitte l'attente");
+  feed(state, [{ type: "result", turnId: "s1:1", ok: true, text: "Fait." }]);
+  assert.deepEqual([state.pendingSteers, state.session?.activity], [[], "idle"]);
+  assert.deepEqual(takeReturnedSteers(state), ["et sois bref"]);
+  assert.deepEqual(takeReturnedSteers(state), [], "une correction rendue ne revient qu'une fois");
+  // Hors tour, rien n'est mis en attente : le message part comme un envoi.
+  queueSteer(state, "trop tard");
+  assert.deepEqual(state.pendingSteers, []);
+  // Un autre client publie sa propre réorientation : la mienne reste en attente.
+  feed(state, [event(4, "turn_started", {}, { turnId: "s1:2" }), event(5, "user_message", { excerpt: excerpt("Suite") }, { turnId: "s1:2" })]);
+  queueSteer(state, "la mienne");
+  feed(state, [event(6, "user_message", { excerpt: excerpt("celle d'un autre onglet") }, { turnId: "s1:2" })]);
+  assert.deepEqual((state.pendingSteers as { text: string }[]).map(item => item.text), ["la mienne"]);
+  // Coupure : la réorientation est lue pendant la coupure, sa publication relue la retire de l'attente.
+  feed(state, [hello({ activity: "turn" }), event(7, "user_message", { excerpt: excerpt("la mienne") }, { turnId: "s1:2" }), { type: "live", seq: 7 }]);
+  assert.deepEqual([state.pendingSteers, takeReturnedSteers(state)], [[], []]);
+  // Coupure pendant laquelle le tour finit sans la lire : elle revient dès la fin de la relecture.
+  queueSteer(state, "jamais lue");
+  feed(state, [hello({ activity: "idle" }), { type: "live", seq: 7 }]);
+  assert.deepEqual([state.pendingSteers, takeReturnedSteers(state)], [[], ["jamais lue"]]);
 });

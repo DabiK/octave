@@ -73,3 +73,18 @@ Fonctionnalité: Interface web d'Octave (lot G1)
     Quand le client web s'y connecte, envoie un message puis perd la connexion
     Alors le fil et les cellules se remplissent, et la reprise n'ajoute aucun doublon
     Et un client venu d'une autre origine reste refusé par le moteur
+
+  Scénario: l'accès rapide liste les cellules de l'agent affiché
+    Étant donné une session dont deux agents ont écrit des cellules
+    Quand la page ouvre l'accès rapide aux cellules depuis le fil d'un agent
+    Alors seules les cellules de cet agent sont listées, la plus récente d'abord
+    Et les cellules de l'hôte n'y figurent pas
+
+  Scénario: une réorientation reste visible jusqu'à sa lecture ou revient dans la saisie
+    Étant donné un tour en cours dans la page
+    Quand l'utilisateur envoie deux réorientations acceptées par le moteur
+    Alors chacune reste affichée en attente tant que le journal ne l'a pas publiée
+    Et celle que le journal publie quitte l'attente
+    Et celle que le tour n'a pas lue avant de finir revient dans la zone de saisie
+    Et la réorientation d'un autre client ne retire pas la mienne de l'attente
+    Et après une coupure, une réorientation lue entre-temps quitte l'attente et une non lue revient

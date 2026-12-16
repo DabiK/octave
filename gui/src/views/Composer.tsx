@@ -3,21 +3,36 @@ import { CANCELLED } from "../protocol/client.ts";
 import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
 import { useDraft } from "../hooks.ts";
 import type { AppState } from "../store/state.ts";
+import { ContextGauge } from "./ContextPanel.tsx";
+import { ProviderGauge } from "./ProviderUsage.tsx";
 import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
-export function Composer({ state, connection, client }: { state: AppState; connection: ConnectionStatus; client: EngineClient }) {
+export function Composer({ state, connection, client, onSteered, takeReturnedSteers }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
+  onSteered?(text: string): void; takeReturnedSteers?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
   const [notice, setNotice] = useState<{ text: string; bad: boolean }>();
+  // Un seul panneau à la fois : contexte et fournisseur s'ouvrent au même endroit.
+  const [panel, setPanel] = useState<"context" | "provider">();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
   const stopped = connection.phase === "stopped";
   const settings = state.settings, changing = useRequest(client);
   const text = draft.value;
-  // Une information liée au tour (correction transmise) ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
+  // Une information liée au tour ne survit pas à ce tour ; un refus reste jusqu'au prochain envoi.
   useEffect(() => { setNotice(current => current?.bad ? current : undefined); }, [session?.activity]);
+
+  // Une réorientation acceptée que le tour a fini sans lire revient ici : elle n'est jamais perdue en silence.
+  const returned = state.returnedSteers.length;
+  useEffect(() => {
+    if (!returned) return;
+    const texts = takeReturnedSteers?.() ?? [];
+    if (!texts.length) return;
+    draft.restore(texts.join("\n"));
+    setNotice({ text: "Le tour s’est terminé avant de lire ta réorientation. Elle est revenue dans la zone de saisie : envoie-la pour lancer un nouveau tour.", bad: true });
+  }, [returned]);
 
   const submit = () => {
     const message = text.trim();
@@ -30,7 +45,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
       setWaiting(undefined);
       if (outcome.ok) {
         draft.forget();
-        if (mode === "steer") setNotice({ text: "Correction transmise : elle sera lue à la prochaine décision.", bad: false });
+        if (mode === "steer") onSteered?.(message);
         return;
       }
       draft.restore(message);
@@ -53,7 +68,7 @@ export function Composer({ state, connection, client }: { state: AppState; conne
   const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
     : stopped ? "Moteur arrêté"
     : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
-    : turn ? "Réoriente le travail en cours" : "Écris un message";
+    : turn ? "Réoriente le tour en cours : l’agent lira ton message à sa prochaine décision" : "Écris un message";
   return (
     <div class="composer-wrap">
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
@@ -81,7 +96,8 @@ export function Composer({ state, connection, client }: { state: AppState; conne
           )}
           {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : "Envoi…"}</span>}
           {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
-          <span class="meta push">{session?.contextPercent !== undefined ? `Contexte ${Math.round(session.contextPercent)} %` : ""}</span>
+          <ContextGauge state={state} client={client} live={live} shown={panel === "context"} setShown={shown => setPanel(shown ? "context" : undefined)} />
+          <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
           <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
           <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
             disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>

@@ -72,7 +72,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
         <span>{agent.name} {outcome[agent.status]}</span>
         <span class="sub">{facts}</span>
         {agent.remaining?.length ? <span class="sub">À suivre : {agent.remaining.join(" ; ")}</span> : null}
-        {agent.kind === "fork" && <span class="sub">Diff et intégration de la branche : à venir.</span>}
+        {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
       </div>
       <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>
     </div>
@@ -202,6 +202,12 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
             case "note": return <div key={item.key} class="aside">{item.text}</div>;
           }
         })}
+        {main && state.pendingSteers.map(item => (
+          <div key={item.key} class="bubble pending" role="status">
+            <div class="muted small">Réorientation en attente · l’agent la lira à sa prochaine décision, après la cellule en cours</div>
+            <span class="pre-wrap">{item.text}</span>
+          </div>
+        ))}
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
         {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
         {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}

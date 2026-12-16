@@ -9,6 +9,8 @@ import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
+import type { ContextBreakdown } from "../context-breakdown.ts";
+import type { ProviderUsage } from "../provider-usage.ts";
 import type { EnginePythons } from "./pythons.ts";
 import type { EngineControlCommand } from "./protocol.ts";
 
@@ -39,7 +41,11 @@ export class EngineHub {
   private closing?: string;
   private control?: EngineControl;
   private pythons?: EnginePythons;
+  /** Clients qui suivent des variables en direct : par agent, l'identifiant de leur abonnement. */
+  private readonly watchers = new Map<EnginePeer, Map<string, string>>();
   private coordination?: () => Coordination;
+  private context?: () => ContextBreakdown;
+  private providerUsage?: () => ProviderUsage | Promise<ProviderUsage>;
   private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
@@ -70,9 +76,25 @@ export class EngineHub {
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
   bindControl(control: EngineControl): void { this.control = control; }
   /** Offre l'inspection des variables Python aux clients. */
-  bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
+  bindPythons(pythons: EnginePythons): void {
+    this.pythons = pythons;
+    // Trame éphémère aux seuls abonnés, masquée comme les autres : jamais diffusée, jamais journalisée.
+    pythons.watch({
+      wanted: agentId => { for (const watched of this.watchers.values()) if (watched.has(agentId)) return true; return false; },
+      push: (agentId, snapshot) => {
+        for (const [peer, watched] of [...this.watchers]) {
+          const request = watched.get(agentId);
+          if (request !== undefined && this.peers.has(peer)) this.send(peer, wireCopy({ type: "variables", request, agentId, snapshot, live: true }, text => this.log.mask(text)) as EngineMessage);
+        }
+      },
+    });
+  }
   /** Offre la vue de coordination (espaces, lots, droits, messages, rappels) aux clients. */
   bindCoordination(read: () => Coordination): void { this.coordination = read; }
+  /** Offre la répartition du contexte du principal : des compteurs, jamais de contenu. */
+  bindContext(read: () => ContextBreakdown): void { this.context = read; }
+  /** Offre l'analytique du fournisseur : limites vues dans les en-têtes des réponses et consommation par modèle. */
+  bindProviderUsage(read: () => ProviderUsage | Promise<ProviderUsage>): void { this.providerUsage = read; }
   /** Offre aux clients le diff des branches isolées, et leur intégration ou abandon. */
   bindBranches(branches: EngineBranches): void { this.branchSource = branches; }
 
@@ -142,6 +164,15 @@ export class EngineHub {
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
+    if (command.type === "watch_variables") {
+      // État JavaScript seulement : l'abonnement se prend ou se rend à tout moment, sans cellule.
+      if (!this.pythons) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Inspection des variables indisponible sur ce moteur." }); return; }
+      const watched = this.watchers.get(peer) ?? new Map<string, string>();
+      if (command.on) watched.set(command.agentId, command.id); else watched.delete(command.agentId);
+      if (watched.size) this.watchers.set(peer, watched); else this.watchers.delete(peer);
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
     if (command.type === "branches" || command.type === "branch_diff" || command.type === "branch_settle") { this.branchCommand(peer, command); return; }
     if (command.type === "coordination") {
       // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
@@ -154,6 +185,32 @@ export class EngineHub {
       for (const table of frame.coordination.lots) for (const lot of table.lots) if (lot.title && lot.title.length > 120) lot.title = lot.title.slice(0, 119) + "…";
       if (!this.send(peer, frame)) return;
       this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
+    if (command.type === "context") {
+      // Comme la coordination : lecture de l'état JavaScript, possible pendant un tour, au seul client demandeur.
+      const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
+      if (!this.context) { refused("Répartition du contexte indisponible sur ce moteur."); return; }
+      let context: ContextBreakdown;
+      try { context = this.context(); } catch { refused("Lecture du contexte échouée."); return; }
+      if (!this.send(peer, wireCopy({ type: "context", request: command.id, context }, text => this.log.mask(text)) as EngineMessage)) return;
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
+    if (command.type === "provider_usage") {
+      // Mémoire du moteur, plus la lecture bornée du point d'usage d'OpenCode Go : possible pendant un tour, au seul client demandeur, masquée.
+      const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
+      if (!this.providerUsage) { refused("Analytique du fournisseur indisponible sur ce moteur."); return; }
+      const failed = () => refused("Lecture de l’analytique du fournisseur échouée.");
+      const reply = (usage: ProviderUsage) => {
+        if (!this.send(peer, wireCopy({ type: "provider_usage", request: command.id, usage }, text => this.log.mask(text)) as EngineMessage)) return;
+        this.send(peer, { type: "ack", id: command.id, ok: true });
+      };
+      let usage: ProviderUsage | Promise<ProviderUsage>;
+      try { usage = this.providerUsage(); } catch { failed(); return; }
+      // Une lecture déjà en mémoire répond dans le même tour de boucle ; une lecture en attente ne répond qu'à un client encore là.
+      if (!(usage instanceof Promise)) { reply(usage); return; }
+      void usage.then(read => { if (this.peers.has(peer)) reply(read); }, () => { if (this.peers.has(peer)) failed(); }).catch(() => {});
       return;
     }
     const { id } = command, control = this.control;
@@ -171,14 +228,17 @@ export class EngineHub {
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
       case "configure": {
-        if (this.pending) { refuse("Attendre la fin du tour avant de changer le modèle ou l'effort."); return; }
-        const { model, effort } = command;
-        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
+        const { model, effort, compactAt } = command;
+        if (this.pending) {
+          refuse(model === undefined && effort === undefined ? "Attendre la fin du tour avant de changer le seuil de compactage." : "Attendre la fin du tour avant de changer le modèle ou l'effort.");
+          return;
+        }
+        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
         return;
       }
       case "set_default": {
-        const { model, effort } = command;
-        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible.");
+        const { model, effort, compactAt } = command;
+        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible.");
         return;
       }
       case "logout": settle(control.logout(command.provider), "Déconnexion impossible."); return;
@@ -257,7 +317,7 @@ export class EngineHub {
     if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
   }
 
-  detach(peer: EnginePeer): void { this.peers.delete(peer); }
+  detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
 
   handle(peer: EnginePeer, text: string): void {
     if (!this.peers.has(peer)) return;

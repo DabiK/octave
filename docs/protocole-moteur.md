@@ -35,9 +35,9 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | Client → moteur | Effet |
 | --- | --- |
 | `{"type":"settings","id":"a"}` | Renvoie une trame `settings` à ce client, puis l’accusé. |
-| `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle ou l’effort du principal (`model`, `effort` ou les deux). Refusé pendant un tour. L’historique et Python sont conservés. |
-| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle ou l’effort des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide retire la préférence. `PI_MODEL` et une reprise passent avant elle. |
-| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur (`openai` ou `openai-codex`). L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
+| `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle, l’effort ou le seuil du compactage automatique du principal (`model`, `effort`, `compactAt`, au moins un). Refusé pendant un tour. L’historique et Python sont conservés. |
+| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle, l’effort ou le seuil de compactage (`compactAt`) des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide, ou un seuil à zéro, retire la préférence. `PI_MODEL` et une reprise passent avant le modèle préféré. |
+| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces ne proposent que `openai` (ChatGPT) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
 | `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |
@@ -45,8 +45,10 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 
 | Moteur → client | Champs |
 | --- | --- |
-| `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
+| `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`, `compactAt`) ; `compaction` (voir plus bas) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
 | `auth` | `provider` et `state` : `url` (`url` à ouvrir), `code` (`url`, `code`), `info` (`message`), `prompt` (`message` et, pour un choix, `options` : `id`, `label` ; le client répond par `login_input` avec l’`id` choisi ou le texte demandé), `done`, `failed` (`reason`). Envoyée à tous les clients pendant une connexion. Un client qui arrive en cours de connexion reçoit de nouveau le lien et la saisie attendue. |
+
+`compactAt` est un nombre entier de jetons, 10 000 au moins ; zéro rend le seuil d’origine. Il abaisse le filet du compactage automatique sans réduire la fenêtre : la jauge garde la fenêtre du modèle, et l’invitation faite à l’agent suit dans la même proportion. Un seuil plus haut que celui d’origine (85 % de la fenêtre par défaut) est sans effet. Une session sans compaction refuse `configure` avec `compactAt`. `settings.compaction` porte `enabled`, `window` et, quand la compaction est active, `compactAt` (seuil en vigueur), `automatic` (seuil d’origine) et `chosen` (choix de la session, absent sans choix). Un moteur plus ancien ne publie pas ce champ et refuse `compactAt` seul par « Commande inconnue ou invalide. ».
 
 Quand `settings.available` est faux, `send` est refusé avec `settings.reason`. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
 
@@ -69,12 +71,16 @@ Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`
 
 ### Variables Python (extension additive)
 
-Un moteur qui offre l’inspection accepte deux commandes de plus. Chacune exécute une cellule interne dans le Python de l’agent : elle n’est ni numérotée, ni tracée, ni inscrite au journal, et n’appelle pas le modèle. Pendant un tour, elles sont refusées (« Inspection disponible au repos, après la réponse. »).
+Un moteur qui offre l’inspection accepte trois commandes de plus. Une lecture exécute une cellule interne dans le Python de l’agent : elle n’est ni numérotée, ni tracée, ni inscrite au journal, et n’appelle pas le modèle. Pendant un tour, `variables` et `variable` sont refusées (« Inspection disponible au repos, après la réponse. ») ; `watch_variables` les remplace pour la liste.
 
 - `{ type: "variables", id, agentId }` répond `{ type: "variables", request, agentId, snapshot }` : `snapshot` porte `variables` (au plus 64 `{ name, type, preview }`, noms en `_` exclus, aperçus bornés sans exécuter de code utilisateur), `omitted`, `closed` et `at`. Un worker fermé garde l’instantané pris à sa fermeture, avec `closed: true`.
 - `{ type: "variable", id, agentId, name, path, offset }` répond `{ type: "variable", request, agentId, value }` : texte par tranches de 1 000 caractères, ou listes, tuples et dictionnaires par tranches de 25 éléments (`children`, `next`, `total`, `omitted`). `path` descend dans les éléments, huit niveaux au plus.
 
-La réponse ne part qu’au client qui a posé la question, suivie de son accusé. Elle passe par le masque du journal. Un moteur sans inspection refuse ces commandes par accusé.
+- `{ type: "watch_variables", id, agentId, on }` abonne (`on: true`) ou désabonne (`on: false`) le client aux variables d’un agent, principal ou worker, puis répond par un accusé. L’abonnement se prend à tout moment, y compris avant que le worker existe, et tombe avec la connexion. Tant qu’un client est abonné, le moteur lit les variables de cet agent à la fin de chacune de ses cellules, avant de rendre le résultat de l’outil à l’agent, et pousse à chaque abonné `{ type: "variables", request, agentId, snapshot, live: true }`, où `request` est l’`id` de son abonnement. Cette trame n’a pas d’accusé.
+
+La réponse ne part qu’au client qui a posé la question, suivie de son accusé ; une trame `live` ne part qu’aux abonnés. Toutes passent par le masque du journal, et aucune n’y est inscrite. Un moteur sans inspection refuse ces commandes par accusé ; un moteur plus ancien refuse `watch_variables` comme une commande inconnue.
+
+L’instantané en direct ne change rien pour l’agent : ni la numérotation des cellules, ni leurs sorties, ni `_`. Sans abonné, aucune cellule interne ne s’ajoute au tour. Il y a au plus un instantané par cellule ; s’il échoue, rien n’est poussé et le tour continue. La cellule suivante attend la fin de la lecture : moins d’une milliseconde en pratique, car elle est bornée à 64 noms et n’exécute aucun code de l’agent. La lecture n’a pas de délai propre : l’imposer demanderait d’interrompre le Python, ce qui couperait une tâche de fond de l’agent. Si une telle tâche retient le Python, la lecture attend qu’il se libère, comme l’appel suivant au modèle l’aurait attendu ; seul l’arrêt du tour l’interrompt.
 
 ### Coordination de l’équipe (extension additive)
 
@@ -87,6 +93,29 @@ La réponse ne part qu’au client qui a posé la question, suivie de son accus�
 - `reminders` : rappels en attente par agent, comme `reminder.list`.
 
 Messages, progressions et rappels vivent le temps d’un tour.
+
+### Contexte du principal (extension additive)
+
+`{ type: "context", id }` répond au seul client demandeur `{ type: "context", request, context }`, puis l’accusé. Comme la coordination, la lecture porte sur l’état JavaScript de la session : elle n’exécute pas de Python et reste possible pendant un tour. Un moteur qui ne l’offre pas refuse par accusé. La trame ne porte que des compteurs, jamais un texte de l’invite, d’un message ou d’une sortie.
+
+- `tokens`, `window`, `percent`, `source` : la jauge, comme dans l’événement `context_gauge`. `source` vaut `usage` quand le total vient de l’usage du fournisseur au dernier appel, complété par l’estimation des messages ajoutés depuis ; `estimate` sinon. Sans compaction, le total est la somme des portions et la fenêtre celle du modèle.
+- `parts` : une entrée par portion, dans cet ordre : `system` (invite), `tools` (définitions d’outils), `user`, `assistant` (texte), `thinking` (raisonnement), `tool_calls`, `tool_results`, `summary` (synthèse de compaction et son état Python). Chacune a `tokens` et `count` (messages, blocs ou outils). Les `tokens` sont estimés : unités UTF-16 du JSON ÷ 4, sans tokenizer, comme la compaction. Leur somme peut différer du total mesuré ; le client les ramène au total s’il veut une répartition cohérente.
+- `compaction` : `enabled` et, quand elle est active, `compactAt` (seuil en vigueur) et `compacted` (messages que la synthèse remplace).
+
+La mesure porte sur ce qui est renvoyé au modèle : la projection de compaction, pas l’historique entier. Ce que l’hôte ajoute à chaque appel (environnement, avis, images jointes) n’y figure pas.
+
+### Analytique du fournisseur (extension additive)
+
+`{ type: "provider_usage", id }` répond au seul client demandeur `{ type: "provider_usage", request, usage }`, masqué, puis l’accusé. La lecture porte sur la mémoire du moteur, n’appelle pas le modèle, n’exécute pas de Python et reste possible pendant un tour. Elle ajoute un seul appel réseau : quand un accès `opencode-go` est configuré, le moteur interroge le point d’usage d’OpenCode Go (`GET https://opencode.ai/inference/go/v1/usage`, en-tête `Authorization: Bearer` avec la clé qu’il détient, délai de 3 secondes, sans redirection), au plus une fois toutes les 60 secondes pour tous les clients, échec compris ; entre deux, la lecture gardée est resservie. Jamais sans commande `provider_usage`, jamais pour `openai`. Le résultat arrive dans `usage.providers[].quota` : `{ source: "usage-endpoint", at, windows, reason? }`, où `windows` porte les fenêtres `go:rolling` (« 5 heures »), `go:weekly` (« Semaine ») et `go:monthly` (« Mois ») avec `usedPercent`, `resetsAt` et `exhausted: true` quand le fournisseur dit la limite atteinte. Un échec ne refuse pas la commande : `windows` est vide et `reason` porte une phrase fixe (« Quotas indisponibles : clé refusée » pour 401, « hors abonnement » pour 403, « réponse <statut> » pour un autre statut, « réponse illisible », « fournisseur injoignable »). La clé n’entre dans aucune trame ; rien de la réponse du fournisseur n’est recopié hors des champs validés. La trame part quand la lecture est finie, au client encore connecté. Un moteur qui ne l’offre pas refuse par accusé (« Analytique du fournisseur indisponible sur ce moteur. ») ; un moteur plus ancien la refuse comme une commande inconnue. Rien n’entre dans le journal.
+
+`usage.providers` a une entrée par fournisseur dont le moteur a reçu une réponse ou terminé un appel depuis son lancement : `id`, `models` et, si une réponse portait des en-têtes de limite, `limits`.
+
+- `limits` : `at` (heure de la réponse), `status` (son statut HTTP, refus compris), `windows` et `other`. Une réponse sans fenêtre reconnue garde les fenêtres précédentes, leur `at` et leur `status`, et ne remplace que `other`.
+- `windows` : une entrée par fenêtre reconnue, avec `id`, `label`, `unit` (`requests`, `tokens` ou `percent`) et, seulement s’ils sont annoncés et lisibles, `limit`, `remaining`, `usedPercent`, `windowMinutes`, `resetsAt` (heure ISO). Deux familles sont reconnues :
+  - `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, `x-ratelimit-reset-*` pour `requests`, `tokens` et `project-tokens` ([limites de débit d’OpenAI](https://developers.openai.com/api/docs/guides/rate-limits)). Le délai de remise à zéro (`1s`, `6m0s`) est ajouté à l’heure de la réponse.
+  - `x-<famille>-primary-*` et `x-<famille>-secondary-*`, suffixes `used-percent`, `window-minutes`, `reset-at` (secondes Unix), et `x-<famille>-limit-name`, tels que les lit le client Codex d’OpenAI (`codex-rs/codex-api/src/rate_limits.rs`). Le libellé vient de `window-minutes` ; sans lui, la fenêtre s’appelle « Fenêtre principale » ou « Fenêtre secondaire ».
+- `other` : au plus 16 en-têtes de limite non rangés (`name` en minuscules, 64 caractères au plus ; `value`, 80 caractères au plus), triés par nom. Y entrent les noms qui parlent d’une limite (`ratelimit`, `rate-limit`, `quota`, `retry-after`, `credits`, `allowance`…) et les en-têtes reconnus dont la valeur est illisible. Tout autre en-tête est jeté à la réception. Un nom d’autorisation, de cookie, de clé, de session, d’identifiant de requête, de compte, d’organisation ou de personne n’est jamais gardé, même s’il parle d’une limite.
+- `models` : par modèle, `model`, `calls` et les jetons `input` (hors cache), `output`, `cacheRead`, `cacheWrite`, tirés de l’usage que le fournisseur rend à la fin de chaque appel. Le principal, les sous-agents et la compaction y sont comptés. Un usage absent ou illisible compte l’appel sans jeton.
 
 ### Branches isolées (extension additive)
 

@@ -179,7 +179,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
-      compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env),
+      compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
@@ -232,6 +232,8 @@ async function main(): Promise<void> {
       const { createEngineControl } = await import("./engine/control.ts");
       const coordinated = session;
       hub!.bindCoordination(() => coordinated.coordination());
+      hub!.bindContext(() => coordinated.context());
+      hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
       hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
         check }));

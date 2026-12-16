@@ -1,7 +1,7 @@
 // Store minimal : un état, un réducteur, des abonnés prévenus au plus une fois par image.
 import type { ConnectionStatus } from "../protocol/client.ts";
 import type { Frame } from "../protocol/frames.ts";
-import { initialState, reduce } from "./reducer.ts";
+import { initialState, queueSteer, reduce, takeReturnedSteers } from "./reducer.ts";
 import type { AppState } from "./state.ts";
 
 export interface Store {
@@ -11,6 +11,10 @@ export interface Store {
   readonly version: number;
   receive(frame: Frame): void;
   setConnection(status: ConnectionStatus): void;
+  /** Réorientation acceptée par le moteur : affichée en attente dans le fil. */
+  steered(text: string): void;
+  /** Réorientations qu'un tour a fini sans lire, rendues une seule fois. */
+  takeReturnedSteers(): string[];
   reset(): void;
   subscribe(listener: () => void): () => void;
 }
@@ -35,6 +39,8 @@ export function createStore(schedule: (flush: () => void) => void = flush => flu
     get version() { return version; },
     receive(frame) { reduce(state, frame); notify(); },
     setConnection(status) { connection = status; notify(); },
+    steered(text) { queueSteer(state, text); notify(); },
+    takeReturnedSteers() { return takeReturnedSteers(state); },
     reset() { state = initialState(); notify(); },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

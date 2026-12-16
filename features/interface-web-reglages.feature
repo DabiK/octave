@@ -44,3 +44,9 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis l'interface web (lot G2)
     Quand il change le modèle en direct
     Alors la commande part et son accusé est rendu à l'appelant
     Et hors ligne la commande est refusée sans être mise en attente
+
+  Scénario: ChatGPT se connecte par une seule entrée
+    Étant donné un moteur qui offre les commandes de réglage
+    Quand un client lit les réglages
+    Alors les fournisseurs proposés sont ChatGPT et OpenCode Go
+    Et aucun modèle d'un fournisseur non proposé n'est listé

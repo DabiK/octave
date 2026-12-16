@@ -86,6 +86,11 @@ export class PythonRuntime {
   readonly images = new ReplImages();
   readonly processNotices: string[] = [];
   private readonly outputs = new Map<string, CellResult>();
+  /**
+   * Entre deux cellules de l'agent : `python_repl` l'attend après chaque cellule, avant de rendre son résultat.
+   * Le kernel est alors libre et la cellule suivante ne peut pas encore partir. Absent, il ne coûte rien.
+   */
+  afterCell?: (signal?: AbortSignal) => Promise<void>;
 
   get activeCellId(): string | undefined { return this.pending?.value.id; }
   get hasActiveHostRequest(): boolean { return this.hostRequests > 0; }

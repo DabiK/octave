@@ -46,7 +46,8 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     ...(compaction ? { compaction } : {}) };
 }
 
-export function interactiveCompaction(interactive: boolean, directory: string, mode: CompactMode, env: NodeJS.ProcessEnv): CompactionOptions | undefined {
+/** `compactAt` : seuil préféré du compactage automatique, en jetons ; la fenêtre du modèle le borne. */
+export function interactiveCompaction(interactive: boolean, directory: string, mode: CompactMode, env: NodeJS.ProcessEnv, compactAt?: number): CompactionOptions | undefined {
   if (!interactive || mode === "off") return;
   const integer = (name: string) => {
     const raw = env[name]?.trim();
@@ -58,7 +59,7 @@ export function interactiveCompaction(interactive: boolean, directory: string, m
   try {
     const percentages = compactionPercentages({ invite: integer("OCTAVE_COMPACTION_INVITE"), net: integer("OCTAVE_COMPACTION_NET") });
     return { directory: join(directory, "compaction"), objective: "Poursuivre la conversation avec l’utilisateur et traiter ses demandes en cours.",
-      useProviderUsage: true, percentages: { ...percentages, windowCap: integer("OCTAVE_CONTEXT_WINDOW") } };
+      useProviderUsage: true, percentages: { ...percentages, windowCap: integer("OCTAVE_CONTEXT_WINDOW"), ...(compactAt !== undefined ? { compactAt } : {}) } };
   } catch (error) { throw new AgentRunError((error as Error).message); }
 }
 
