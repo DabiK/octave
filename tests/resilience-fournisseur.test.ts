@@ -113,6 +113,11 @@ test("une erreur définitive n'est pas réessayée", timeout, async t => {
     [429, "429 GoUsageLimitError: usage limit reached", "Échec du fournisseur : quota ou abonnement épuisé (429)."],
     [400, "400 This model's maximum context length is 1000 tokens. However, your messages resulted in 5000 tokens", "Échec du fournisseur : contexte trop long (400)."],
     [400, "400 Invalid schema for function", "Échec du fournisseur : requête refusée (400)."],
+    // Un texte qui ressemble à une panne passagère ne relance pas un statut définitif.
+    [400, "400 max_tokens must be at most 500", "Échec du fournisseur : requête refusée (400)."],
+    [401, "401 internal error validating key", "Échec du fournisseur : accès refusé (401)."],
+    [403, "403 request timeout", "Échec du fournisseur : accès refusé (403)."],
+    [404, "404 model not found, service unavailable", "Échec du fournisseur : requête refusée (404)."],
     [undefined, "panne sans motif connu", "Échec du fournisseur : erreur non classée. Vérifiez la clé, l'accès au modèle et le réseau."],
   ] as const) {
     let calls = 0;
@@ -186,28 +191,37 @@ test("la compaction profite des mêmes nouveaux essais", timeout, async t => {
 });
 
 test("le délai demandé par le fournisseur est respecté et borné", timeout, async t => {
-  const times: number[] = [];
-  let retryAfter: Record<string, string> = { "retry-after-ms": "120" };
+  let requests = 0, headers: Record<string, string> = { "retry-after-ms": "120" };
   t.mock.method(globalThis, "fetch", async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => {
-    times.push(performance.now());
-    if (times.length === 1) return new Response(JSON.stringify({ error: { message: "rate limit", type: "rate_limit" } }), { status: 429, headers: { "content-type": "application/json", ...retryAfter } });
+    if (++requests === 1) return new Response(JSON.stringify({ error: { message: "rate limit", type: "rate_limit" } }), { status: 429, headers: { "content-type": "application/json", ...headers } });
     const chunk = { id: "t", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] };
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
   });
-  const go = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" }, { retry: { maxRetryDelayMs: 1000 } });
-  const model = go.resolve(DEFAULT_MODEL), context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
-  assert.equal((await (await go.stream(model, context, {})).result()).stopReason, "stop");
-  assert.equal(times.length, 2);
-  const waited = times[1]! - times[0]!;
-  // Sans `retry-after`, le transport de Pi attendrait au moins 375 ms.
-  assert.ok(waited >= 110 && waited < 370, `attente ${waited} ms`);
-  times.length = 0;
-  retryAfter = { "retry-after": "3600" };
-  const started = performance.now();
-  assert.equal((await (await go.stream(model, context, {})).result()).stopReason, "error");
-  assert.equal(times.length, 1);
-  assert.ok(performance.now() - started < 1000);
-  assert.deepEqual(DEFAULT_PROVIDER_RETRY, { maxRetries: 2, maxRetryDelayMs: 60_000 });
+  // Horloge simulée : l'attente du transport de Pi ne dort pas réellement.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  const call = async (access: ReturnType<typeof createModelAccess>) => (await (await access.stream(access.resolve(DEFAULT_MODEL), context, {})).result()).stopReason;
+  try {
+    const go = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" }, { retry: { maxRetries: 2, maxRetryDelayMs: 1000 } });
+    const first = call(go);
+    await settle();
+    t.mock.timers.tick(119);
+    await settle();
+    assert.equal(requests, 1, "la requête ne repart pas avant le délai demandé");
+    t.mock.timers.tick(1);
+    assert.equal(await first, "stop");
+    assert.equal(requests, 2);
+    // Au-delà de l'attente maximale, Pi rend l'erreur sans attendre.
+    requests = 0; headers = { "retry-after": "3600" };
+    assert.equal(await call(go), "error");
+    assert.equal(requests, 1);
+    // Sans réglage, comme chez Pi : le transport ne relance pas.
+    requests = 0; headers = { "retry-after-ms": "1" };
+    assert.equal(await call(createModelAccess({ OPENCODE_GO_API_KEY: "test-go" })), "error");
+    assert.equal(requests, 1);
+    assert.deepEqual(DEFAULT_PROVIDER_RETRY, { maxRetries: 0, maxRetryDelayMs: 60_000 });
+  } finally { t.mock.timers.reset(); }
 });
 
 class Peer implements EnginePeer {
@@ -242,12 +256,12 @@ test("les nouveaux essais se règlent par option, variable d'environnement et pr
   assert.throws(() => parseSubagentsArgs(["--model-retries", "1", "--model-retries", "2"]), /une seule fois/);
   const env = { OCTAVE_MODEL_RETRIES: "2", OCTAVE_MODEL_RETRY_MAX_WAIT: "20" }, preferences = { modelRetries: 1, modelRetryMaxWait: 10 };
   assert.deepEqual(modelRetrySettings(parsed, env, preferences), {
-    policy: { enabled: true, maxRetries: 5, baseDelayMs: 2000, maxAgentDelayMs: 30_000 }, provider: { maxRetries: 2, maxRetryDelayMs: 30_000 } });
+    policy: { enabled: true, maxRetries: 5, baseDelayMs: 2000, maxAgentDelayMs: 30_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 30_000 } });
   assert.deepEqual(modelRetrySettings({}, env, preferences).policy, { enabled: true, maxRetries: 2, baseDelayMs: 2000, maxAgentDelayMs: 20_000 });
   assert.deepEqual(modelRetrySettings({}, {}, preferences).policy, { enabled: true, maxRetries: 1, baseDelayMs: 2000, maxAgentDelayMs: 10_000 });
-  // Sans réglage : les valeurs par défaut de `pi-coding-agent`.
+  // Sans réglage : les valeurs par défaut de `pi-coding-agent`, dont aucun essai du transport.
   assert.deepEqual(modelRetrySettings({}, {}), {
-    policy: { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 2, maxRetryDelayMs: 60_000 } });
+    policy: { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 60_000 } });
   assert.deepEqual(modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "0", OCTAVE_PROVIDER_RETRIES: "4" }),
     { policy: { enabled: false, maxRetries: 0, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 60_000 } });
   assert.equal(modelRetrySettings({}, { OCTAVE_PROVIDER_RETRIES: "4" }).provider.maxRetries, 4);

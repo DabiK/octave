@@ -25,6 +25,7 @@ Fonctionnalité: Résilience face aux erreurs du fournisseur
     Étant donné un fournisseur qui refuse la clé, annonce un quota épuisé ou un contexte trop long
     Quand le principal traite une demande
     Alors un seul appel part et le message dit la catégorie
+    Et un statut définitif n'est pas relancé même si son texte ressemble à une panne passagère
 
   Scénario: l'interruption coupe l'attente d'un nouvel essai
     Étant donné un nouvel essai prévu dans une minute
@@ -49,9 +50,10 @@ Fonctionnalité: Résilience face aux erreurs du fournisseur
 
   Scénario: le délai demandé par le fournisseur est respecté et borné
     Étant donné un fournisseur qui répond 429 avec un délai de nouvel essai
-    Quand le transport de Pi relance la requête
-    Alors il attend le délai demandé
+    Quand les essais du transport de Pi sont activés
+    Alors la requête repart après le délai demandé, pas avant
     Et un délai supérieur à l'attente maximale n'est pas attendu
+    Et sans réglage le transport ne relance pas
 
   Scénario: le journal et les trames ne portent ni message brut ni secret
     Étant donné un fournisseur dont le message d'erreur contient un marqueur

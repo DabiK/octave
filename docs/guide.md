@@ -82,12 +82,12 @@ Un appel au modèle revenu en erreur passagère est relancé avant d’abandonne
 | Niveau | Ce qui est relancé | Réglage |
 | :--- | :--- | :--- |
 | Appel (`retryAssistantCall`) | Toute réponse en erreur que Pi reconnaît comme passagère, avant ou pendant la réponse : 429 de débit, 5xx, surcharge, coupure réseau, délai, flux interrompu. 3 nouveaux essais, après 2 s, 4 s puis 8 s. | `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` (0 à 10 ; 0 désactive tout nouvel essai) |
-| Transport (`retryProviderRequest`) | Une requête refusée avant toute réponse (408, 409, 429, 5xx, connexion). 2 essais à l’intérieur de chaque appel ; c’est lui qui suit `retry-after`. | `OCTAVE_PROVIDER_RETRIES` |
-| Attente maximale | 60 s entre deux essais. Un `retry-after` plus long n’est pas attendu : le transport rend l’erreur à l’appel, qui applique ses propres attentes. | `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` (secondes) |
+| Transport (`retryProviderRequest`) | Une requête refusée avant toute réponse (408, 409, 429, 5xx, connexion), à l’intérieur de chaque appel. C’est le seul niveau qui suit `retry-after`. Désactivé par défaut, comme chez Pi : ses essais se multiplient avec ceux de l’appel, ne s’affichent nulle part et relancent aussi un 429 de quota. | `OCTAVE_PROVIDER_RETRIES` (0 à 10, défaut 0) |
+| Attente maximale | 60 s entre deux essais. Un `retry-after` plus long n’est pas attendu : le transport rend l’erreur à l’appel, qui applique ses propres attentes. Sans essai du transport, `retry-after` n’est pas lu : l’appel attend 2 s, 4 s puis 8 s. | `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` (secondes) |
 
 L’option l’emporte sur la variable d’environnement, qui l’emporte sur la préférence de `preferences.json` (lue par le chat et le moteur). Les deux options se placent avant la demande.
 
-Ne sont jamais relancés : une clé refusée (401, 403), un quota ou une limite d’abonnement épuisés, une requête refusée (400, modèle inconnu), un contexte trop long, une erreur que Pi ne reconnaît pas. L’échec est alors immédiat et dit sa catégorie : « Échec du fournisseur : accès refusé (401). ». Après des essais épuisés : « Échec du fournisseur après 3 nouveaux essais : limite de débit (429). ».
+Ne sont jamais relancés par l’appel : une clé refusée (401, 403), un quota ou une limite d’abonnement épuisés, une requête refusée (tout autre 4xx que 408, 409 et 429, dont le modèle inconnu), un contexte trop long, une erreur sans statut que Pi ne reconnaît pas. L’échec est alors immédiat et dit sa catégorie : « Échec du fournisseur : accès refusé (401). ». Après des essais épuisés : « Échec du fournisseur après 3 nouveaux essais : limite de débit (429). ».
 
 L’arrêt du tour coupe aussitôt une attente. Une réponse en erreur n’a exécuté aucune cellule : son texte partiel est remplacé par celui de l’essai suivant, sans doublon dans l’historique. Un appel relancé compte une seule fois dans le plafond d’appels modèle d’un agent ; chaque essai compte en revanche dans la consommation affichée du fournisseur.
 

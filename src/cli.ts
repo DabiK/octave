@@ -34,7 +34,7 @@ const usage = `Usage : npm --silent start -- "demande"
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
-OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_PROVIDER_RETRIES=2 : essais du transport, qui suit retry-after.
+OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_PROVIDER_RETRIES=2 : essais du transport (défaut 0), qui suit retry-after.
 OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.

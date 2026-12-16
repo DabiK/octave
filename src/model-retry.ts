@@ -9,10 +9,11 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
  */
 export const DEFAULT_MODEL_RETRY: RetryPolicy = { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: DEFAULT_MAX_AGENT_RETRY_DELAY_MS };
 /**
- * Essais du transport de Pi (`retryProviderRequest`) : lui seul lit `retry-after`. Deux essais, comme les SDK OpenAI et Anthropic qu'il reproduit ;
- * une attente demandée au-delà de `maxRetryDelayMs` est refusée par Pi et revient à la politique ci-dessus.
+ * Essais du transport de Pi (`retryProviderRequest`), le seul niveau qui lit `retry-after`. Comme chez Pi, aucun par défaut : ils se
+ * multiplieraient avec ceux de l'appel, sans rien annoncer au journal. Une attente demandée au-delà de `maxRetryDelayMs` est refusée par Pi
+ * et revient à la politique ci-dessus.
  */
-export const DEFAULT_PROVIDER_RETRY = { maxRetries: 2, maxRetryDelayMs: 60_000 };
+export const DEFAULT_PROVIDER_RETRY = { maxRetries: 0, maxRetryDelayMs: 60_000 };
 export type ProviderRetry = typeof DEFAULT_PROVIDER_RETRY;
 
 export const FAILURE_LABELS = {
@@ -61,7 +62,10 @@ export function providerFailure(message: { stopReason?: string; diagnostics?: { 
     ...(typeof details.status === "number" ? { status: details.status } : {}) };
 }
 
-class ContextOverflow { readonly message: AssistantMessage; constructor(message: AssistantMessage) { this.message = message; } }
+/** Réponse en erreur que `retryAssistantCall` ne doit pas voir : il ne juge que le texte du message. */
+class Definitive { readonly message: AssistantMessage; constructor(message: AssistantMessage) { this.message = message; } }
+/** La règle du transport de Pi (`isRetryableProviderError`, `provider-retry.js`) : un 4xx autre que 408, 409 et 429 ne se relance pas. */
+const refused = (status: number | undefined) => status !== undefined && status < 500 && ![408, 409, 429].includes(status);
 
 /**
  * Passe chaque appel par `retryAssistantCall` de Pi : une erreur passagère, avant ou pendant la réponse, relance l'appel après l'attente
@@ -86,8 +90,9 @@ export function withModelRetry(stream: StreamFn, policy: RetryPolicy, onRetry?: 
         events.push(event);
       }
       const message = await response.result();
-      // Comme `pi-coding-agent` : le dépassement de contexte est écarté avant le test des erreurs passagères.
-      if (message.stopReason === "error" && isContextOverflow(message, model.contextWindow)) throw new ContextOverflow(message);
+      // Comme `pi-coding-agent` : le dépassement de contexte est écarté avant le test des erreurs passagères. Un statut que le transport
+      // de Pi refuse de relancer l'est aussi, même si le texte de l'erreur ressemble à une panne passagère.
+      if (message.stopReason === "error" && (refused(status) || isContextOverflow(message, model.contextWindow))) throw new Definitive(message);
       return failed = message;
     };
     void (async () => {
@@ -98,7 +103,7 @@ export function withModelRetry(stream: StreamFn, policy: RetryPolicy, onRetry?: 
           if (failed) onRetry?.({ attempt: rank, maxRetries, delayMs, category: category(failed), ...(status ? { status } : {}) });
         } });
       } catch (error) {
-        final = error instanceof ContextOverflow ? error.message : { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+        final = error instanceof Definitive ? error.message : { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
           stopReason: options?.signal?.aborted ? "aborted" : "error", errorMessage: error instanceof Error ? error.message : String(error), timestamp: Date.now() };
       }
