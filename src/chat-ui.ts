@@ -18,6 +18,8 @@ import { ChatLayout } from "./chat-layout.ts";
 import type { WorkspaceAgent } from "./chat-layout.ts";
 import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
 import { EFFORT_LEVELS } from "./models.ts";
+import { failureLabel } from "./model-retry.ts";
+import type { FailureCategory } from "./model-retry.ts";
 import { PYTHON_RESUME_MISSING } from "./session-resume.ts";
 
 const clean = terminalText;
@@ -594,6 +596,9 @@ export class ChatUI {
       view.model = String(event.model); view.effort = String(event.effectiveThinkingLevel);
     }
     if (event.type === "model_input") this.status(view, "Réflexion en cours", true);
+    if (event.type === "model_retry") {
+      this.status(view, `Nouvel essai ${Number(event.attempt)}/${Number(event.maxRetries)} dans ${Math.ceil(Number(event.delayMs) / 1000)} s · ${failureLabel({ category: event.category as FailureCategory, status: typeof event.status === "number" ? event.status : undefined })}`, true);
+    }
     if (event.type === "cell_start") {
       const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);
       if (c && this.tui && c.phase !== "bootstrap" && !c.phase.startsWith("inspection")) {

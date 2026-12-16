@@ -122,11 +122,22 @@ function journal(state: AppState, event: JournalEvent): void {
       }
       break;
     }
+    case "model_retry": {
+      const { attempt, maxRetries, delayMs } = data, category = str(data.category);
+      if (typeof attempt !== "number" || typeof maxRetries !== "number" || typeof delayMs !== "number" || !category) break;
+      agent(state, agentId).retry = { attempt, maxRetries, delayMs, category, ...(typeof data.httpStatus === "number" ? { status: data.httpStatus } : {}) };
+      break;
+    }
+    // Un nouvel appel au modèle clôt l'attente du précédent (une compaction ne se termine par aucun message d'assistant).
+    case "model_started": if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
     case "agent_settled": {
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
       delete state.streaming[agentId];
+      if (state.agents[agentId]) delete state.agents[agentId]!.retry;
       if (main) break;
       const info = agent(state, agentId), status = str(data.status);
+      const error = excerpt(data.error)?.text;
+      if (error) info.error = error;
       info.status = status === "error" || status === "cancelled" ? status : "done";
       if (typeof data.durationMs === "number") info.durationMs = data.durationMs;
       info.resultStatus = str(data.resultStatus) ?? info.resultStatus;
@@ -138,6 +149,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "turn_settled":
       if (!main) break;
+      if (state.agents.main) delete state.agents.main.retry;
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main") endCell(state.cells[id], "interrupted", event.at);
       if (session && !state.replaying && data.reusable === false) session.activity = "closed";
       // Un arrêt qui a coûté la session (Python tué) n'est plus une simple interruption : la raison retenue s'affiche.
@@ -177,6 +189,7 @@ function journal(state: AppState, event: JournalEvent): void {
     }
     case "assistant_message": {
       delete state.streaming[agentId];
+      if (state.agents[agentId]) delete state.agents[agentId]!.retry;
       const message = excerpt(data.excerpt);
       if (!message?.text.trim()) break;
       if (!main) { lineOf(state, agentId).push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated }); break; }
