@@ -315,7 +315,7 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.branches = undefined; state.diff = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.branches = undefined; state.diff = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -328,7 +328,8 @@ function apply(state: AppState, frame: Frame): void {
     }
     case "event": journal(state, frame.event); break;
     case "live": state.replaying = false; break;
-    case "result": result(state, frame); break;
+    // Les repères d'un tour ne valent plus au suivant.
+    case "result": result(state, frame); state.liveVariables = {}; break;
     case "user": user(state, frame.event); break;
     case "agent": {
       const { event, agentId } = frame;
@@ -354,10 +355,22 @@ function apply(state: AppState, frame: Frame): void {
       state.auth[provider] = { ...(running && previous.url ? { url: previous.url } : {}), ...(running && previous.code ? { code: previous.code } : {}), ...step };
       break;
     }
-    case "variables":
+    case "variables": {
+      const previous = state.variables[frame.agentId];
       state.variables[frame.agentId] = frame.snapshot;
+      if (frame.live) {
+        // Poussé à la fin d'une cellule : repère ce qui est nouveau ou a changé de type ou d'aperçu. Le détail ouvert reste lisible.
+        const before = new Map(previous?.variables.map(row => [row.name, row]));
+        state.liveVariables[frame.agentId] = { changed: previous ? frame.snapshot.variables.filter(row => {
+          const old = before.get(row.name);
+          return !old || old.type !== row.type || old.preview !== row.preview;
+        }).map(row => row.name) : [] };
+        break;
+      }
+      delete state.liveVariables[frame.agentId];
       if (state.variable?.agentId === frame.agentId) state.variable = undefined;
       break;
+    }
     case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "coordination": state.coordination = frame.coordination; break;
     case "context": state.context = frame.context; break;

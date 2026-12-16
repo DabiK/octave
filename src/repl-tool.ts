@@ -103,6 +103,8 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
         const preview = cellPreview(result, preview_limit);
         const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
         observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
+        // Observation de l'hôte (variables en direct) : elle ne change jamais le résultat rendu à l'agent.
+        try { await runtime.afterCell?.(signal); } catch { /* Le tour continue sans elle. */ }
         return output;
       } catch (error) {
         observe?.({ type: "repl_failure", toolCallId,

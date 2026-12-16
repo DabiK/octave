@@ -94,6 +94,8 @@ export interface AppState {
   auth: Record<string, AuthProgress>;
   /** Dernières variables lues, par agent. Jamais conservées hors de la page. */
   variables: Record<string, VariablesSnapshot>;
+  /** Agents dont l'instantané affiché a été poussé pendant un tour, avec les noms nouveaux ou modifiés depuis le précédent. */
+  liveVariables: Record<string, { changed: string[] }>;
   /** Dernier détail de variable lu, avec l'agent qui le porte. */
   variable: { agentId: string; value: PythonValue } | undefined;
   /** Dernière vue de coordination lue dans le moteur. */
@@ -115,7 +117,7 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, context: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
 }
 
 /** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */

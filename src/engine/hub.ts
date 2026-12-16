@@ -40,6 +40,8 @@ export class EngineHub {
   private closing?: string;
   private control?: EngineControl;
   private pythons?: EnginePythons;
+  /** Clients qui suivent des variables en direct : par agent, l'identifiant de leur abonnement. */
+  private readonly watchers = new Map<EnginePeer, Map<string, string>>();
   private coordination?: () => Coordination;
   private context?: () => ContextBreakdown;
   private branchSource?: EngineBranches;
@@ -72,7 +74,19 @@ export class EngineHub {
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
   bindControl(control: EngineControl): void { this.control = control; }
   /** Offre l'inspection des variables Python aux clients. */
-  bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
+  bindPythons(pythons: EnginePythons): void {
+    this.pythons = pythons;
+    // Trame éphémère aux seuls abonnés, masquée comme les autres : jamais diffusée, jamais journalisée.
+    pythons.watch({
+      wanted: agentId => { for (const watched of this.watchers.values()) if (watched.has(agentId)) return true; return false; },
+      push: (agentId, snapshot) => {
+        for (const [peer, watched] of [...this.watchers]) {
+          const request = watched.get(agentId);
+          if (request !== undefined && this.peers.has(peer)) this.send(peer, wireCopy({ type: "variables", request, agentId, snapshot, live: true }, text => this.log.mask(text)) as EngineMessage);
+        }
+      },
+    });
+  }
   /** Offre la vue de coordination (espaces, lots, droits, messages, rappels) aux clients. */
   bindCoordination(read: () => Coordination): void { this.coordination = read; }
   /** Offre la répartition du contexte du principal : des compteurs, jamais de contenu. */
@@ -146,6 +160,15 @@ export class EngineHub {
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
+    if (command.type === "watch_variables") {
+      // État JavaScript seulement : l'abonnement se prend ou se rend à tout moment, sans cellule.
+      if (!this.pythons) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Inspection des variables indisponible sur ce moteur." }); return; }
+      const watched = this.watchers.get(peer) ?? new Map<string, string>();
+      if (command.on) watched.set(command.agentId, command.id); else watched.delete(command.agentId);
+      if (watched.size) this.watchers.set(peer, watched); else this.watchers.delete(peer);
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
     if (command.type === "branches" || command.type === "branch_diff" || command.type === "branch_settle") { this.branchCommand(peer, command); return; }
     if (command.type === "coordination") {
       // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
@@ -274,7 +297,7 @@ export class EngineHub {
     if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
   }
 
-  detach(peer: EnginePeer): void { this.peers.delete(peer); }
+  detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
 
   handle(peer: EnginePeer, text: string): void {
     if (!this.peers.has(peer)) return;

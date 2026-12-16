@@ -28,6 +28,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
+  | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "coordination" | "context"; id: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
@@ -51,7 +52,7 @@ export type EngineMessage =
   | { type: "error"; reason: string }
   | EngineLiveMessage
   | { type: "settings"; settings: EngineSettings }
-  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
+  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
@@ -85,6 +86,7 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
   const agentId = field("agentId");
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
+  if (value.type === "watch_variables" && agentId && typeof fields.on === "boolean") return { type: "watch_variables", id, agentId, on: fields.on };
   if (value.type === "coordination" || value.type === "context") return { type: value.type, id };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };

@@ -79,7 +79,7 @@ export type AuthStep =
 
 export type Frame =
   | { type: "settings"; settings: Settings }
-  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
+  | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
@@ -111,6 +111,7 @@ export type ControlCommand =
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
+  | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
   | { type: "coordination" | "context"; id: string }
   | { type: "branches"; id: string }
@@ -275,7 +276,7 @@ export function parseFrame(raw: string): Frame | undefined {
     case "auth": return auth(value);
     case "variables": {
       const parsed = snapshot(value.snapshot);
-      return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed } : undefined;
+      return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed, ...(value.live === true ? { live: true as const } : {}) } : undefined;
     }
     case "branches": return text(value.request) && Array.isArray(value.branches) ? { type: "branches", request: value.request,
       branches: list(value.branches, branch => isFields(branch) && text(branch.id) && text(branch.name) && typeof branch.running === "boolean" && text(branch.status)

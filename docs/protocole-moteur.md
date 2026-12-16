@@ -71,12 +71,16 @@ Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`
 
 ### Variables Python (extension additive)
 
-Un moteur qui offre l’inspection accepte deux commandes de plus. Chacune exécute une cellule interne dans le Python de l’agent : elle n’est ni numérotée, ni tracée, ni inscrite au journal, et n’appelle pas le modèle. Pendant un tour, elles sont refusées (« Inspection disponible au repos, après la réponse. »).
+Un moteur qui offre l’inspection accepte trois commandes de plus. Une lecture exécute une cellule interne dans le Python de l’agent : elle n’est ni numérotée, ni tracée, ni inscrite au journal, et n’appelle pas le modèle. Pendant un tour, `variables` et `variable` sont refusées (« Inspection disponible au repos, après la réponse. ») ; `watch_variables` les remplace pour la liste.
 
 - `{ type: "variables", id, agentId }` répond `{ type: "variables", request, agentId, snapshot }` : `snapshot` porte `variables` (au plus 64 `{ name, type, preview }`, noms en `_` exclus, aperçus bornés sans exécuter de code utilisateur), `omitted`, `closed` et `at`. Un worker fermé garde l’instantané pris à sa fermeture, avec `closed: true`.
 - `{ type: "variable", id, agentId, name, path, offset }` répond `{ type: "variable", request, agentId, value }` : texte par tranches de 1 000 caractères, ou listes, tuples et dictionnaires par tranches de 25 éléments (`children`, `next`, `total`, `omitted`). `path` descend dans les éléments, huit niveaux au plus.
 
-La réponse ne part qu’au client qui a posé la question, suivie de son accusé. Elle passe par le masque du journal. Un moteur sans inspection refuse ces commandes par accusé.
+- `{ type: "watch_variables", id, agentId, on }` abonne (`on: true`) ou désabonne (`on: false`) le client aux variables d’un agent, principal ou worker, puis répond par un accusé. L’abonnement se prend à tout moment, y compris avant que le worker existe, et tombe avec la connexion. Tant qu’un client est abonné, le moteur lit les variables de cet agent à la fin de chacune de ses cellules, avant de rendre le résultat de l’outil à l’agent, et pousse à chaque abonné `{ type: "variables", request, agentId, snapshot, live: true }`, où `request` est l’`id` de son abonnement. Cette trame n’a pas d’accusé.
+
+La réponse ne part qu’au client qui a posé la question, suivie de son accusé ; une trame `live` ne part qu’aux abonnés. Toutes passent par le masque du journal, et aucune n’y est inscrite. Un moteur sans inspection refuse ces commandes par accusé ; un moteur plus ancien refuse `watch_variables` comme une commande inconnue.
+
+L’instantané en direct ne change rien pour l’agent : ni la numérotation des cellules, ni leurs sorties, ni `_`. Sans abonné, aucune cellule interne ne s’ajoute au tour. Il y a au plus un instantané par cellule ; s’il échoue, rien n’est poussé et le tour continue. La cellule suivante attend la fin de la lecture : moins d’une milliseconde en pratique, car elle est bornée à 64 noms et n’exécute aucun code de l’agent. La lecture n’a pas de délai propre : l’imposer demanderait d’interrompre le Python, ce qui couperait une tâche de fond de l’agent. Si une telle tâche retient le Python, la lecture attend qu’il se libère, comme l’appel suivant au modèle l’aurait attendu ; seul l’arrêt du tour l’interrompt.
 
 ### Coordination de l’équipe (extension additive)
 
