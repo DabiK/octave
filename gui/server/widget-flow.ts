@@ -122,7 +122,8 @@ export function flowLayout(spec: unknown): FlowLayout {
     const lx = (p0[0] + 3 * p1[0] + 3 * p2[0] + p3[0]) / 8, ly = (p0[1] + 3 * p1[1] + 3 * p2[1] + p3[1]) / 8;
     grow(lx, ly);
     if (!ahead) grow(lx, ly + 6);
-    if (edge.label) { grow(lx - edge.label.length * 3.3 - 6, ly + 4); grow(lx + edge.label.length * 3.3 + 6, ly + 20); }
+    if (edge.label && down) { grow(lx + 4, ly - 8); grow(lx + 14 + edge.label.length * 6.2, ly + 10); }
+    else if (edge.label) { grow(lx - edge.label.length * 3.3 - 6, ly + 4); grow(lx + edge.label.length * 3.3 + 6, ly + 20); }
     const r = (value: number) => Math.round(value * 10) / 10;
     const d = "M" + r(p0[0]) + " " + r(p0[1]) + " C" + r(p1[0]) + " " + r(p1[1]) + " " + r(p2[0]) + " " + r(p2[1]) + " " + r(p3[0]) + " " + r(p3[1]);
     return { id: edge.id, from: edge.from, to: edge.to, d, lx: r(lx), ly: r(ly), label: edge.label };
@@ -237,7 +238,7 @@ const renderer = String.raw`
     back.setAttribute("aria-label", "Étape précédente"); forth.setAttribute("aria-label", "Étape suivante");
     const title = htmlNode("div", "o-flow-title", panel), body = htmlNode("div", "o-flow-text", panel);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let spec = {}, layout = null, steps = [], index = 0, detail = null, shape = "", view = null, packets = [], frame = 0, cameraFrame = 0, packetLayer = null;
+    let spec = {}, layout = null, steps = [], index = 0, detail = null, shape = "", view = null, packets = [], frame = 0, cameraFrame = 0, packetLayer = null, vertical = false;
     const statuses = new Map(), nodeEls = new Map(), edgeEls = new Map(), edgeOf = new Map();
     const nodesById = new Map();
     function colorOf(node) {
@@ -247,7 +248,10 @@ const renderer = String.raw`
     function build() {
       svg.replaceChildren();
       nodeEls.clear(); edgeEls.clear(); edgeOf.clear(); nodesById.clear();
-      layout = flowLayoutOf(spec);
+      // La direction est une préférence : un flux en ligne trop large pour le widget passe de haut en bas
+      // plutôt que de réduire son texte de plus d'un cinquième.
+      vertical = spec.direction === "TB" || tooWide();
+      layout = flowLayoutOf(vertical ? Object.assign({}, spec, { direction: "TB" }) : spec);
       const defs = svgNode("defs", {}, svg);
       for (const variant of ["", "-hl"]) {
         const marker = svgNode("marker", { id: uid + "-arrow" + variant, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
@@ -263,7 +267,8 @@ const renderer = String.raw`
         if (raw.bidir) line.setAttribute("marker-start", "url(#" + uid + "-arrow)");
         let label = null;
         if (path.label) {
-          label = svgNode("text", { class: "o-edge-label", x: path.lx, y: path.ly + 15, "text-anchor": "middle" }, edgeLayer);
+          label = svgNode("text", vertical ? { class: "o-edge-label", x: path.lx + 9, y: path.ly + 4, "text-anchor": "start" }
+            : { class: "o-edge-label", x: path.lx, y: path.ly + 15, "text-anchor": "middle" }, edgeLayer);
           label.textContent = path.label;
         }
         edgeEls.set(path.id, { line, label, path, bidir: !!raw.bidir });
@@ -373,8 +378,14 @@ const renderer = String.raw`
       };
       cameraFrame = requestAnimationFrame(tick);
     }
+    function tooWide() {
+      if (spec.direction === "TB") return false;
+      const width = wrap.clientWidth || host.clientWidth || 640;
+      return flowLayoutOf(spec).box.w * 0.82 > width;
+    }
     function size() {
       if (!layout) return;
+      if (spec.direction !== "TB" && tooWide() !== vertical) { build(); paint(true); }
       const width = wrap.clientWidth || 640;
       svg.style.height = Math.round(Math.max(96, Math.min(440, width * layout.box.h / layout.box.w))) + "px";
     }

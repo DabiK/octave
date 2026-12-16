@@ -128,3 +128,14 @@ Pour chacune, on relève :
   - `goto` pilote l'étape ;
   - le thème clair et le thème sombre sont lisibles ;
   - un graphe ramifié avec lien retour reste sans chevauchement.
+
+### Essai 1 bis : même demande, avec `ui.flow` dans la consigne
+
+- **Sans suggestion.** La demande est mot pour mot celle de l'essai 1. Il n'y a toujours aucun widget : 7 cellules de lecture, puis une liste numérotée. Contexte : 19,2 k jetons.
+- **Avec « Montre-le-moi. »** L'outil n'est pas nommé. L'agent lance `help(ui.flow)`, puis écrit une spec valide du premier coup (2 cellules, environ 1,3 k jetons de plus) : 4 blocs, 3 liens, 3 étapes avec paquets. Il termine par une phrase qui renvoie au schéma.
+- **Défaut révélé.** L'agent impose `direction: 'LR'` et des étiquettes longues. Le schéma fait environ 950 px pour 690 disponibles, et son texte descend vers 8 px. La direction devient donc une préférence : un flux en ligne qui ne tient pas sans réduire son texte de plus d'un cinquième passe de haut en bas. Le choix est refait quand la largeur change.
+- **Lecture.** Les primitives suffisent à faire un bon schéma. Ce qui manque, c'est le réflexe de s'en servir sans qu'on le demande. La consigne, une ligne parmi d'autres, ne le crée pas. Pistes à mesurer :
+  - un exemple dans la consigne ;
+  - une règle « toute explication de flux à plus de trois acteurs passe par `ui.flow` » ;
+  - un modèle moins sensible au « reste court ».
+- **Contenu non conservé.** Un widget vit dans la mémoire du moteur. Une session relue ou reprise après un redémarrage affiche donc « contenu non conservé » à sa place : c'est le choix « éphémère » du POC. Pour qu'un widget survive, il faudrait garder son HTML et sa donnée dans le dossier privé de la session, hors du journal.
