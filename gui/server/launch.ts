@@ -54,6 +54,16 @@ function openBrowser(url: string): Promise<boolean> {
   });
 }
 
+/** Seul le premier lien s’ouvre automatiquement. Entrée laisse le choix du navigateur. */
+export function createLinkOffer(auto: boolean, say: (line: string) => void, open = openBrowser) {
+  return async (link: string) => {
+    const launch = auto;
+    auto = false;
+    if (launch && await open(link)) say(`Interface ouverte dans le navigateur · ${link.split("#")[0]}`);
+    else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
+  };
+}
+
 /** `sessionId` : la session que le moteur écrit ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
 interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
 
@@ -176,11 +186,8 @@ async function main(): Promise<number> {
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
   engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say });
-  const offer = async () => {
-    const link = server.mintLink(engines!.first?.id ?? "principal");
-    if (options.open && await openBrowser(link)) say(`Interface ouverte dans le navigateur · ${server.origins[0]}/`);
-    else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
-  };
+  const present = createLinkOffer(options.open, say);
+  const offer = () => present(server.mintLink(engines!.first?.id ?? "principal"));
   try {
     const first = engines.launch(process.cwd(), options.engine);
     const stop = (signal: NodeJS.Signals) => { stopping = true; void engines!.stop(signal); };
@@ -191,7 +198,7 @@ async function main(): Promise<number> {
       try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
       void offer();
       if (process.stdin.isTTY) {
-        say("Entrée : nouveau lien pour un autre onglet · Ctrl+C : arrêter les moteurs et l’interface.");
+        say("Entrée : lien pour un autre navigateur · Ctrl+C : arrêter les moteurs et l’interface.");
         createInterface({ input: process.stdin }).on("line", () => { if (!stopping) void offer(); });
       }
     }, error => { say(error instanceof Error ? error.message : "Moteur indisponible."); });
