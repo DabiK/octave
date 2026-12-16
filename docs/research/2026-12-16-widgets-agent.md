@@ -52,6 +52,29 @@ Le HTML est un fragment. Ses `<script>` s'exécutent dans l'iframe, qui fournit 
 
 La hauteur de l'iframe suit son contenu. Un widget doit pouvoir être remonté à tout moment (rechargement, épinglage) : tout son état vient de `data` et des abonnements.
 
+## Schémas de flux et styles du kit
+
+Écrire un schéma en HTML/SVG libre coûte cher à l'agent : à l'essai 1, il a préféré une liste numérotée. Le kit offre donc un schéma prêt à remplir.
+
+- **`w = await ui.flow(spec)`** prend la spec de [flow-explainer](https://github.com/DabiK/flow-explainer) : `nodes`, `edges`, `steps` avec `show`, `hide`, `highlight`, `focus`, `flows`. Une spec écrite pour le skill s'affiche donc telle quelle.
+- **Contrôle avant l'envoi.** La spec est vérifiée en Python, comme le fait la CLI du skill : ids inconnus ou en double, lien montré avant ses blocs, surlignage ou paquet sur un élément invisible. L'erreur cite l'étape et les ids en cause. Une erreur du cadre n'atteindrait que la page, pas la cellule de l'agent.
+- **Pilotage en direct.** `await w.goto(n)` change d'étape. `await w.status(id, 'running' | 'done' | 'error')` marque un bloc. `await w.redraw(spec)` remplace le schéma. Sans `steps`, tout est visible, ce qui sert de tableau d'état piloté par l'agent ou par `octave.subscribe`.
+- **Côté page.** `octave.flow(élément, spec)` dessine le même schéma dans un widget écrit à la main.
+- **Pas de nouveau protocole.** `ui.flow` est un `ui.show` avec un fragment fixe et la spec en donnée. Le journal ne garde toujours que les tailles.
+
+Le rendu est volontairement plus sobre que celui du skill :
+
+| flow-explainer | Widgets d'Octave |
+|---|---|
+| Vue isométrique, formes en volume | SVG plat : rectangles arrondis, liseré de couleur, petit signe pour `store`, `queue`, `document`, `gate`, `cache` ; halo pointillé pour `agent` |
+| Placement ELK (2 Mo) calculé par la CLI | Placement en couches écrit à la main, quelques Ko, calculé dans le cadre ; ordre d'écriture puis deux passes de barycentre, liens retour contournés par-dessous |
+| Caméra isométrique, zoom jusqu'à ×2,4 | Cadrage par `viewBox`, zoom jusqu'à ×2,2 |
+| `at`, `icon`, `spread`, `actions` | Acceptés, ignorés |
+
+Les couleurs du skill (`orange`, `blue`, `green`, `violet`, `red`, `teal`, `yellow`, `slate`) deviennent des variables `--o-*`, réglées pour le thème sombre et le thème clair. Le vert et le rouge reprennent ceux de l'app.
+
+Le cadre fournit aussi des styles prêts, aux couleurs de l'interface : `button`, `.o-card`, `.o-row`, `.o-stack`, `.o-muted`, `.o-tag`, `.o-dot` (`.ok`, `.err`, `.run`), `.o-bar > i` (avec `--v`), `.o-table`.
+
 ## Isolation
 
 - **Route dédiée.** Le serveur de la page sert `widget-frame.html` avec sa propre politique de contenu : scripts et styles en ligne permis, `connect-src 'none'`, `frame-ancestors 'self'`. La page principale ne gagne que `frame-src 'self'`.
@@ -93,3 +116,15 @@ Pour chacune, on relève :
 - **Retour.** Deux clics sur le bouton du widget arrivent dans `w.events()` dans l'ordre, avec leur horodatage. `ui.list()` rend `pending: 0` après la lecture.
 - **Défaut trouvé et corrigé.** Au premier affichage le cadre restait blanc : l'iframe annonçait `ready` avant que la page ait branché son écouteur, et le message se perdait. L'écouteur est maintenant branché dans le même passage que l'insertion de l'iframe (`useLayoutEffect`). Le cas n'apparaît qu'avec un vrai navigateur et une page déjà chargée, d'où sa découverte à cet essai.
 - **Avis non relevé.** L'avis d'événement en attente arrive bien au modèle (test hors réseau). Mais au tour suivant l'agent répond ne pas l'avoir vu : il a découvert les clics en lisant `w.events()`. L'avis était pourtant joint au premier appel de ce tour. Sa réponse ne dit pas s'il l'a ignoré ou s'il le nie à tort ; les essais suivants le diront.
+
+### Essai 1 : explication d'architecture, sans primitive de schéma
+
+- **Demande.** « Explique-moi comment un appel à task.spawn traverse le harnais, depuis la cellule Python jusqu'au démarrage de l'agent enfant. Reste court. »
+- **Résultat.** Aucun widget. L'agent lit le code en 7 cellules `bash`, puis répond par une liste numérotée en trois temps, juste et bien sourcée. Contexte final : 14,6 k jetons.
+- **Lecture.** La consigne générique (« préfère un widget quand une image explique mieux ») ne suffit pas quand le visuel demande d'écrire du SVG à la main. C'est ce qui a motivé `ui.flow`.
+- **Contrôle guidé de `ui.flow`.** Une cellule fixe affiche ce même parcours en 5 étapes. Les points vérifiés :
+  - les paquets circulent avec leur étiquette ;
+  - `w.status('child', 'running')` met le bloc en ambre ;
+  - `goto` pilote l'étape ;
+  - le thème clair et le thème sombre sont lisibles ;
+  - un graphe ramifié avec lien retour reste sans chevauchement.

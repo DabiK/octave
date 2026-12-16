@@ -1,5 +1,6 @@
 """Widgets : surfaces HTML que l'agent compose dans l'interface web."""
 import asyncio
+import re
 from rlm import host_request, host_request_sync
 from rlm.repl import current_cell_id
 from harness_wait import wait_request
@@ -14,7 +15,11 @@ _SDK = """Kit JavaScript du widget (objet global octave) :
     'lots'      {lots: [{board, id, version, owner, state, title}], spaces: [{name, version}]}
 - octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus) ; lis-le avec await w.next_event().
 - octave.draft(texte) : propose un texte dans la zone de saisie ; la personne l'envoie elle-même.
-- octave.theme et variables CSS --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (clair ou sombre).
+- octave.flow(élément | sélecteur, spec) : dessine un schéma de flux pas à pas (même spec que ui.flow) ; rend {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|None), pulse(from, to, label)}.
+- octave.theme et variables CSS --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (clair ou sombre),
+  plus les couleurs --o-blue --o-violet --o-teal --o-orange --o-yellow --o-slate --o-green --o-red.
+- Styles prêts, aux couleurs de l'interface : button, .o-card, .o-row, .o-stack, .o-muted, .o-tag, .o-dot (.ok .err .run),
+  .o-bar > i (style="--v: 0.4"), .o-table.
 Le widget est isolé : aucun réseau, aucune bibliothèque externe, aucun stockage. Écris du HTML, du SVG, du CSS et du JS autonomes.
 Sa hauteur suit son contenu. Il peut être remonté à tout moment : tire tout son état de octave.data et des abonnements."""
 
@@ -66,19 +71,190 @@ class Widget:
         return await host_request("ui.close", {"id": self.id})
 
 
+_FLOW_HTML = """<div id="flow"></div><script>
+const flow = octave.flow("#flow", octave.data);
+octave.on("data", d => flow.update(d));
+</script>"""
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_STATES = ("running", "done", "error")
+
+FLOW_SPEC = """Spec (format de flow-explainer ; at, icon et actions sont acceptés et ignorés) :
+{'title': '…', 'direction': 'LR' | 'TB',
+ 'nodes': [{'id': 'api', 'label': 'API', 'sub': 'ligne 2', 'kind': 'client|service|block|store|queue|cache|agent|tool|person|document|gate|slab',
+            'color': 'orange|blue|green|violet|red|teal|yellow|slate', 'detail': 'texte affiché au clic'}],
+ 'edges': [{'from': 'app', 'to': 'api', 'label': 'court', 'bidir': False}],      # id du lien : 'app->api'
+ 'steps': [{'title': '…', 'text': '**gras**, `code`, - listes',
+            'show': ['app', 'api', 'app->api'] | 'all', 'hide': [...], 'highlight': [...], 'focus': [...],
+            'flows': [{'from': 'app', 'to': 'api', 'label': 'GET /x', 'color': 'red', 'loop': True}]}]}
+Ce qui est montré s'accumule d'une étape à l'autre ; highlight et flows ne valent que pour leur étape. Un lien n'apparaît
+qu'avec ses deux blocs. Sans steps, tout est visible : pratique pour un état vivant piloté par w.status()."""
+
+
+def check_flow(spec):
+    """Problèmes d'une spec de schéma, en français ; liste vide si elle est dessinable."""
+    if not isinstance(spec, dict):
+        return ["la spec doit être un dict {'title', 'nodes', 'edges', 'steps'}"]
+    problems, nodes, ids, ends = [], set(), set(), {}
+    raw_nodes = spec.get("nodes")
+    if not isinstance(raw_nodes, list) or not raw_nodes:
+        return ["nodes : liste de blocs requise"]
+    for i, node in enumerate(raw_nodes):
+        node_id = node.get("id") if isinstance(node, dict) else None
+        if not isinstance(node_id, str) or not _ID.match(node_id):
+            problems.append(f"nodes[{i}] : id invalide {node_id!r} (lettres, chiffres, - _ .)")
+        elif node_id in ids:
+            problems.append(f"nodes[{i}] : id « {node_id} » en double")
+        else:
+            if not isinstance(node.get("label"), str) or not node["label"].strip():
+                problems.append(f"nodes[{i}] « {node_id} » : label requis")
+            nodes.add(node_id)
+            ids.add(node_id)
+    raw_edges = spec.get("edges") or []
+    if not isinstance(raw_edges, list):
+        problems.append("edges : liste attendue")
+        raw_edges = []
+    for i, edge in enumerate(raw_edges):
+        start, end = (edge.get("from"), edge.get("to")) if isinstance(edge, dict) else (None, None)
+        unknown = [str(x) for x in (start, end) if x not in nodes]
+        if unknown:
+            problems.append(f"edges[{i}] : bout inconnu {', '.join(unknown)}")
+            continue
+        if start == end:
+            problems.append(f"edges[{i}] : un lien relie deux blocs différents")
+            continue
+        edge_id = edge.get("id") or f"{start}->{end}"
+        if edge_id in ids:
+            problems.append(f"edges[{i}] : id « {edge_id} » en double (donne un id au second lien)")
+            continue
+        ids.add(edge_id)
+        ends[edge_id] = (start, end)
+    steps = spec.get("steps")
+    if steps is None:
+        return problems
+    if not isinstance(steps, list):
+        return problems + ["steps : liste attendue"]
+    visible = set()
+    for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            problems.append(f"steps[{i}] : dict attendu")
+            continue
+        where = f"steps[{i}] « {str(step.get('title', ''))[:40]} »"
+
+        def known(field, allow_all=False):
+            value = step.get(field)
+            if value is None or (allow_all and value == "all"):
+                return value
+            if not isinstance(value, list):
+                problems.append(f"{where} : {field} doit être une liste d'ids")
+                return []
+            missing = [str(x) for x in value if x not in ids]
+            if missing:
+                problems.append(f"{where} : {field} cite des ids inconnus : {', '.join(missing)}")
+            return [x for x in value if x in ids]
+
+        for item in known("hide") or []:
+            visible.discard(item)
+        shown = known("show", True)
+        if shown == "all":
+            visible |= ids
+        elif shown:
+            visible.update(shown)
+
+        def on(item):
+            return item in visible and all(end in visible for end in ends.get(item, ()))
+
+        for item in shown if isinstance(shown, list) else []:
+            if item in ends and not on(item):
+                problems.append(f"{where} : le lien « {item} » ne peut pas apparaître ; montre d'abord ses deux blocs")
+        known("focus", True)
+        for item in known("highlight") or []:
+            if not on(item):
+                problems.append(f"{where} : highlight « {item} » n'est pas visible à cette étape")
+        flows = step.get("flows") or []
+        for flow in flows if isinstance(flows, list) else []:
+            start, end = (flow.get("from"), flow.get("to")) if isinstance(flow, dict) else (None, None)
+            for item in (start, end):
+                if item not in nodes:
+                    problems.append(f"{where} : le paquet {start}→{end} cite un bloc inconnu « {item} »")
+                elif item not in visible:
+                    problems.append(f"{where} : le paquet {start}→{end} touche « {item} », pas visible à cette étape")
+    return problems
+
+
+class FlowWidget(Widget):
+    """Poignée d'un schéma de flux : changer d'étape, marquer l'état d'un bloc, redessiner."""
+
+    def __init__(self, info, spec):
+        super().__init__(info)
+        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status")}
+        self._step = spec.get("step")
+        self._status = dict(spec.get("status") or {})
+
+    def __repr__(self):
+        return (f"FlowWidget(id={self.id!r}, title={self.title!r}) : await w.goto(n), await w.status(id, 'running'|'done'|'error'|None), "
+                "await w.redraw(spec), await w.next_event(), await w.pin(True), await w.close()")
+
+    def _data(self):
+        data = dict(self._spec)
+        if self._step is not None:
+            data["step"] = self._step
+        if self._status:
+            data["status"] = self._status
+        return data
+
+    async def goto(self, step):
+        """Afficher l'étape n (à partir de 1) ; la personne peut toujours naviguer elle-même."""
+        self._step = int(step)
+        return await self.update(self._data())
+
+    async def status(self, node_id, state=None):
+        """Marquer un bloc : 'running' (ambre, pulsé), 'done' (vert), 'error' (rouge) ; None efface."""
+        if state is None:
+            self._status.pop(node_id, None)
+        elif state in _STATES:
+            self._status[node_id] = state
+        else:
+            raise ValueError("état : 'running', 'done', 'error' ou None")
+        return await self.update(self._data())
+
+    async def redraw(self, spec):
+        """Remplacer la spec (blocs, liens, étapes), après le même contrôle que ui.flow."""
+        problems = check_flow(spec)
+        if problems:
+            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+        self._spec = {key: value for key, value in spec.items() if key not in ("step", "status")}
+        return await self.update(self._data())
+
+
 class UI:
     """Widgets dans l'interface web. print(ui) donne l'aide-mémoire, help(ui.show) le kit JavaScript."""
 
     def __repr__(self):
         return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(). "
-                "help(ui.show) décrit le kit JavaScript octave.")
+                "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
+                "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
 
     async def show(self, html, title="Widget", data=None, pin=False):
         return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id()}))
 
     show.__doc__ = ("Afficher un widget : html est un fragment (div, svg, style, script) rendu dans une iframe isolée, "
                     "sous la cellule courante. data (JSON) est sa donnée initiale. Rend une poignée Widget.\n\n" + _SDK)
+
+    async def flow(self, spec, title=None, step=None, pin=False):
+        problems = check_flow(spec)
+        if problems:
+            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+        data = dict(spec)
+        if step is not None:
+            data["step"] = int(step)
+        info = await host_request("ui.show", {"html": _FLOW_HTML, "title": title or spec.get("title") or "Schéma", "data": data,
+                                              "pin": bool(pin), "cell": current_cell_id()})
+        return FlowWidget(info, data)
+
+    flow.__doc__ = ("Afficher un schéma de flux pas à pas, aux couleurs de l'interface, sous la cellule courante : blocs, liens, "
+                    "paquets qui circulent, texte de chaque étape, navigation ‹ ›. La spec est contrôlée avant l'envoi : "
+                    "une erreur cite l'étape et les ids en cause. Rend une poignée FlowWidget (goto, status, redraw).\n\n" + FLOW_SPEC)
 
     async def list(self):
         """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus)."""

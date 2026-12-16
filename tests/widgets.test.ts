@@ -9,7 +9,10 @@ import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import vm from "node:vm";
 import { startGuiServer } from "../gui/server/static.ts";
+import { WIDGET_FRAME_HTML } from "../gui/server/widget-frame.ts";
+import { flowLayout } from "../gui/server/widget-flow.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
@@ -190,4 +193,71 @@ test("Le cadre des widgets a sa propre politique : scripts en ligne, aucune conn
   assert.ok(!frame.body.includes("a".repeat(64)), "aucun jeton dans le cadre");
   assert.match(page.csp, /frame-src 'self'/);
   assert.doesNotMatch(page.csp, /unsafe-inline/);
+  const scripts = [...frame.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!);
+  assert.equal(scripts.length, 1);
+  assert.equal(frame.body, WIDGET_FRAME_HTML);
+  new vm.Script(scripts[0]!, { filename: "widget-frame.js" });
+  assert.match(scripts[0]!, /flow\(target, spec\) \{ return createFlow\(target, spec\); \}/);
+});
+
+test("Le placement d'un schéma suit le flux, écarte les liens retour et reste identique une fois recopié dans le cadre", () => {
+  const spec = { nodes: [{ id: "user", label: "Utilisateur" }, { id: "app", label: "Application web", sub: "SPA" }, { id: "auth", label: "Serveur" }, { id: "db", label: "Base" }, { id: "user", label: "doublon" }],
+    edges: [{ from: "user", to: "app", label: "clic" }, { from: "app", to: "auth" }, { from: "auth", to: "db" }, { from: "auth", to: "app", label: "retour" }, { from: "app", to: "nulle-part" }] };
+  const layout = flowLayout(spec);
+  const { user, app, auth, db } = layout.nodes;
+  assert.ok(user && app && auth && db);
+  assert.deepEqual([user.layer, app.layer, auth.layer, db.layer], [0, 1, 2, 3], "le lien retour ne repousse pas app");
+  assert.ok(user.x + user.w < app.x && app.x + app.w < auth.x && auth.x + auth.w < db.x, "de gauche à droite");
+  assert.ok(app.h > user.h, "une seconde ligne agrandit le bloc");
+  assert.deepEqual(layout.edges.map(edge => edge.id), ["user->app", "app->auth", "auth->db", "auth->app"]);
+  const backward = layout.edges.at(-1)!;
+  const dip = Math.max(...backward.d.split(/[ MC]+/).filter(Boolean).map(Number).filter((_, i) => i % 2 === 1));
+  assert.ok(dip > Math.max(app.y + app.h, auth.y + auth.h), "le retour passe sous les blocs");
+  for (const box of Object.values(layout.nodes)) assert.ok(box.x >= layout.box.x && box.y >= layout.box.y && box.x + box.w <= layout.box.x + layout.box.w && box.y + box.h <= layout.box.y + layout.box.h);
+  const down = flowLayout({ ...spec, direction: "TB" }).nodes;
+  assert.ok(down.user!.y + down.user!.h < down.app!.y && down.app!.y + down.app!.h < down.auth!.y, "de haut en bas");
+  assert.deepEqual(flowLayout({ nodes: "x" }), { nodes: {}, edges: [], box: { x: -14, y: -14, w: 28, h: 28 } });
+  const copied = vm.runInNewContext("(" + flowLayout.toString() + ")") as typeof flowLayout;
+  assert.deepEqual(JSON.parse(JSON.stringify(copied(spec))), JSON.parse(JSON.stringify(layout)), "le cadre exécute le même placement");
+});
+
+test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  assert.ok(session.agent.state.systemPrompt.includes("ui.show") && session.agent.state.systemPrompt.includes("ui.flow"), "consigne présente avec widgets: true");
+  const frames: WidgetFrame[] = [];
+  session.widgets.connect(frame => frames.push(structuredClone(frame)));
+  const cell = await session.runtime.execute(`import asyncio
+from harness_ui import check_flow
+spec = {"title": "Connexion", "nodes": [{"id": "app", "label": "App"}, {"id": "api", "label": "API", "kind": "service", "color": "violet"}],
+        "edges": [{"from": "app", "to": "api", "label": "GET"}],
+        "steps": [{"title": "Début", "show": ["app"]}, {"title": "Appel", "show": ["api", "app->api"], "highlight": ["api"], "flows": [{"from": "app", "to": "api", "label": "jeton"}]}]}
+bad = {**spec, "steps": [{"title": "Début", "show": ["app", "app->api"], "flows": [{"from": "app", "to": "zzz"}], "highlight": ["api"]}]}
+try:
+    await ui.flow(bad)
+    raise AssertionError("spec acceptée")
+except ValueError as error:
+    message = str(error)
+for expected in ["steps[0] « Début »", "« app->api » ne peut pas apparaître", "« zzz »", "highlight « api »"]:
+    assert expected in message, message
+assert check_flow({"nodes": []}) == ["nodes : liste de blocs requise"]
+w = await ui.flow(spec, step=1)
+assert type(w).__name__ == "FlowWidget" and w.title == "Connexion"
+assert await w.goto(2) == 2
+await w.status("api", "running")
+try:
+    await w.status("api", "perdu")
+    raise AssertionError("état accepté")
+except ValueError:
+    pass
+await asyncio.sleep(0.15)
+print(repr(w))`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  assert.match(cell.stdout, /await w\.goto\(n\)/);
+  const open = frames.find(frame => frame.op === "open");
+  assert.ok(open?.op === "open" && open.widget.html.includes("octave.flow") && open.widget.title === "Connexion");
+  assert.deepEqual(open.op === "open" && (open.widget.data as { step?: number }).step, 1);
+  const last = frames.filter(frame => frame.op === "data").at(-1);
+  assert.ok(last?.op === "data");
+  assert.deepEqual([(last.data as { step?: number }).step, (last.data as { status?: unknown }).status], [2, { api: "running" }]);
 });
