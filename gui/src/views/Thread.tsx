@@ -72,7 +72,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
         <span>{agent.name} {outcome[agent.status]}</span>
         <span class="sub">{facts}</span>
         {agent.remaining?.length ? <span class="sub">À suivre : {agent.remaining.join(" ; ")}</span> : null}
-        {agent.kind === "fork" && <span class="sub">Diff et intégration de la branche : à venir.</span>}
+        {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
       </div>
       <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>
     </div>

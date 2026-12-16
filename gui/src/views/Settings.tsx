@@ -6,9 +6,8 @@ import type { AppState } from "../store/state.ts";
 import { EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
 
 const sections = [["providers", "Fournisseurs"], ["model", "Modèle et effort"], ["appearance", "Apparence"]] as const;
-const later = ["Délégation", "Stockage", "Environnement", "Diagnostic"];
 
-/** Réglages : chaque ligne dit où sa valeur est enregistrée. Seules les rubriques que le moteur sait servir sont ouvertes. */
+/** Réglages : chaque ligne dit où sa valeur est enregistrée. */
 export function Settings({ state, client, live, theme }: { state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
   const [section, setSection] = useState<(typeof sections)[number][0]>("providers");
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
@@ -20,7 +19,6 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
     <div class="settings">
       <nav class="settings-nav" aria-label="Rubriques">
         {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}
-        {later.map(label => <button key={label} class="nav-row" disabled title={`${label} : à venir`}>{label}<span class="soon">à venir</span></button>)}
       </nav>
       <section class="settings-body">
         <h1 class="settings-title">Réglages</h1>

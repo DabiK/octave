@@ -43,8 +43,6 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 - **Réglages** : état de chaque fournisseur, connexion et déconnexion, modèle et effort de la session, modèle et effort par défaut. Chaque ligne dit où sa valeur est enregistrée.
 
-Les rubriques Délégation, Stockage, Environnement et Diagnostic des réglages sont visibles mais désactivées, avec la mention « à venir ».
-
 La rubrique Apparence des réglages choisit le thème : Système (par défaut, suit le réglage clair ou sombre de l’ordinateur), Sombre ou Clair. Le choix reste dans ce navigateur.
 
 ## Premier lancement et fournisseurs
