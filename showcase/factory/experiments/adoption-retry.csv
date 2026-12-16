@@ -1,0 +1,2 @@
+model,task,arm,catalog,skillSeen,templateSeen,decorated,executed,tracedCases,complete,passed,checks,valid,input,cacheRead,cacheWrite,output,totalTokens,error
+openai/gpt-5.4-mini,latency,C,True,True,False,4,4,3,True,3,3,True,5759,16384,0,975,23118,

@@ -1,4 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
+import { WorkflowPanel } from "./WorkflowPanel.tsx";
+import { useWorkflows } from "../store/workflows.ts";
+import type { Launcher } from "../protocol/launcher.ts";
 import { plural } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import { peekCells } from "../store/state.ts";
@@ -7,25 +10,37 @@ import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
 import { ChevronDown, ChevronRight } from "./icons.tsx";
 
 /** Accès rapide aux cellules de l'agent affiché, flottant en haut à droite du fil. Chaque cellule se déplie sur place. */
-export function CellsPeek({ state, agentId, onOpenCells }: { state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
-  const [shown, setShown] = useState(false);
+export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { launcher?: Launcher; visible: boolean; state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
+  const [panel, setPanel] = useState<"cells" | "workflows">();
+  const shown = panel === "cells";
+  const tracking = panel === "workflows";
+  const workflows = useWorkflows(visible ? launcher : undefined, tracking);
+  const count = workflows.data?.runs.length;
+  const active = workflows.data?.runs.filter(run => run.status === "running").length ?? 0;
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const cells = peekCells(state, agentId);
   const running = cells.some(cell => cell.status === "running");
   const now = useNow(shown && running);
   useEffect(() => {
-    if (!shown) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setShown(false); };
+    if (!panel || !visible) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setPanel(undefined); };
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
-  }, [shown]);
+  }, [panel, visible]);
   const errors = cells.filter(cell => cell.status === "error").length;
   const all = (value: boolean) => setOpen(Object.fromEntries(cells.map(cell => [cell.key, value])));
   return (
     <div class="peek">
-      <button class={`btn peek-toggle ${shown ? "on" : ""}`} aria-expanded={shown} onClick={() => setShown(!shown)}>
+      <div class="peek-actions">
+      {launcher && <button class={`btn peek-toggle ${tracking ? "on" : ""}`} aria-expanded={tracking}
+        onClick={() => setPanel(tracking ? undefined : "workflows")}>
+        {active > 0 && <span class="peek-dot" aria-hidden="true" />}Workflows{count !== undefined ? " · " + count : ""}
+      </button>}
+      <button class={`btn peek-toggle ${shown ? "on" : ""}`} aria-expanded={shown} onClick={() => setPanel(shown ? undefined : "cells")}>
         {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
       </button>
+      </div>
+      {tracking && <WorkflowPanel {...workflows} onClose={() => setPanel(undefined)} />}
       {shown && (
         <section class="peek-panel" aria-label="Cellules de l’agent">
           <div class="peek-bar">

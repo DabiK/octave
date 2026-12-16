@@ -141,7 +141,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
         </Boundary>
         <div class="view peek-host" hidden={view !== "thread"}>
           <Boundary name="Accès rapide aux cellules">
-            <CellsPeek state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
+            <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
           <Boundary name="Fil">
             <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />

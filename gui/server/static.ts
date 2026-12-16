@@ -12,6 +12,7 @@ export interface EngineAccess { url: string; token: string }
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
+  workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
   start(request: { folder: string; resume?: string }): Promise<string>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
@@ -97,12 +98,17 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows"): Promise<void> {
     const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
     if (!supervisor || page === undefined) { refuse(response, 403, "Page non autorisée à piloter le lanceur."); return; }
     try {
+      if (action === "workflows") {
+        if (!supervisor.workflows) { refuse(response, 404, "Workflows indisponibles."); return; }
+        json(response, await supervisor.workflows(pages.get(page)!));
+        return;
+      }
       if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
       if (action === "journal") {
         if (typeof fields.session !== "string") { refuse(response, 400, "Session invalide."); return; }
@@ -151,6 +157,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
         engineId = url.searchParams.get("moteur") ?? undefined;
       } catch { refuse(response, 400, "Chemin invalide."); return; }
       if (pathname === "/api/session") await session(request, response);
+      else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");

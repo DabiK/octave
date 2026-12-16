@@ -1,6 +1,9 @@
 // Accueil et lancement de sessions : demandes au lanceur local (gui/server), authentifiées par le secret de cette page.
 // Changer de session recharge la page sur un nouveau lien : chaque page n'est autorisée à joindre que son propre moteur.
 
+import { parseWorkflows } from "./workflows.ts";
+import type { Workflows } from "./workflows.ts";
+
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; current?: string; currentSession?: string; live: string[] }
@@ -31,6 +34,7 @@ export interface Journal { session: RecentSession; events: unknown[]; truncated:
 
 export interface Launcher {
   home(): Promise<Home>;
+  workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
   /** Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur. */
   open(folder: string, options?: { resume?: string; message?: string }): Promise<void>;
@@ -43,6 +47,7 @@ export function createLauncher(secret: string, navigate = (link: string) => loca
     return response.json() as Promise<unknown>;
   };
   return {
+    async workflows() { return parseWorkflows(await post("api/workflows", {})); },
     async home() {
       const home = parseHome(await post("api/home", {}));
       if (!home) throw new Error("Réponse du lanceur illisible.");
