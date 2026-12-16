@@ -34,6 +34,7 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 - **Barre latérale** : les sessions avec leur état ; celles qui ont des sous-agents se replient sur eux. Un clic sur un agent ouvre sa conversation.
 - **Fil** : messages, cellules de la session (repliables, avec code et sortie), délégations, remises des workers et des branches, questions `user.ask` avec options et réponse libre, échecs et interruptions de tour.
+- **Accès rapide aux cellules** : le bouton « Cellules » en haut à droite du fil ouvre un panneau flottant avec les cellules de l’agent affiché, la plus récente d’abord. Chacune se déplie sur place ; « Tout déplier » et « Tout replier » agissent sur toutes. Échap le ferme.
 - **Zone de saisie** : **Entrée** envoie au repos et réoriente pendant un tour (`steer`). **Maj+Entrée** ajoute une ligne. Le bouton carré arrête le tour (`interrupt`). Deux menus changent le modèle et l’effort de la session entre deux tours.
 - **Conversation d’un sous-agent** : un clic sur un worker dans la barre latérale ouvre son fil : la consigne reçue, ses réponses, ses cellules et ses propres délégations. Sa saisie reste fermée : il reçoit ses consignes de l’agent qui l’a lancé. Pendant un tour, « Arrêter le tour » y interrompt la session et toute son équipe. Les messages viennent des extraits bornés du journal.
 - **Cellules** : liste et détail de toutes les cellules de la session, filtrables par agent et par erreur.

@@ -6,6 +6,7 @@ import type { Store } from "./store/store.ts";
 import { Banner } from "./views/Banner.tsx";
 import { Boundary } from "./views/Boundary.tsx";
 import { Cells } from "./views/Cells.tsx";
+import { CellsPeek } from "./views/CellsPeek.tsx";
 import { Composer } from "./views/Composer.tsx";
 import { Onboarding } from "./views/Onboarding.tsx";
 import { Settings } from "./views/Settings.tsx";
@@ -138,7 +139,10 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
         <Boundary name="Connexion">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
         </Boundary>
-        <div class="view" hidden={view !== "thread"}>
+        <div class="view peek-host" hidden={view !== "thread"}>
+          <Boundary name="Accès rapide aux cellules">
+            <CellsPeek state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
+          </Boundary>
           <Boundary name="Fil">
             <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onAnswer={(question, text) => client.answer(question, text)} onOpenCells={openCells} />
           </Boundary>

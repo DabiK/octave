@@ -109,3 +109,8 @@ export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
     streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, nextKey: 0 };
 }
+
+/** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */
+export function peekCells(state: AppState, agentId: string): Cell[] {
+  return state.cellOrder.map(key => state.cells[key]).filter((cell): cell is Cell => !!cell && !cell.host && cell.agentId === agentId).reverse();
+}

@@ -315,3 +315,14 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .segmented button { border: 0; background: transparent; color: var(--muted); padding: 4px 12px; border-radius: 7px; font-size: 13px; }
 .segmented button.on { background: var(--raised); color: var(--text); }
 .segmented button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+
+/* Accès rapide aux cellules, flottant en haut à droite du fil. */
+.peek-host { position: relative; }
+.peek { position: absolute; top: 10px; right: 16px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 32px); }
+.peek-toggle { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); font-variant-numeric: tabular-nums; }
+.peek-toggle.on { border-color: var(--line-strong); background: var(--raised); }
+.peek-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.peek-panel { width: min(520px, 100%); max-height: min(70vh, 640px); display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(0, 0, 0, .28); overflow: hidden; }
+.peek-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.peek-bar .link { align-self: center; }
+.peek-list { display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow-y: auto; }

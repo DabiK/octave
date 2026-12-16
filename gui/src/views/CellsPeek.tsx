@@ -1,0 +1,64 @@
+import { useEffect, useState } from "preact/hooks";
+import { plural } from "../format.ts";
+import { useNow } from "../hooks.ts";
+import { peekCells } from "../store/state.ts";
+import type { AppState } from "../store/state.ts";
+import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
+import { ChevronDown, ChevronRight } from "./icons.tsx";
+
+/** Accès rapide aux cellules de l'agent affiché, flottant en haut à droite du fil. Chaque cellule se déplie sur place. */
+export function CellsPeek({ state, agentId, onOpenCells }: { state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
+  const [shown, setShown] = useState(false);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const cells = peekCells(state, agentId);
+  const running = cells.some(cell => cell.status === "running");
+  const now = useNow(shown && running);
+  useEffect(() => {
+    if (!shown) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setShown(false); };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [shown]);
+  const errors = cells.filter(cell => cell.status === "error").length;
+  const all = (value: boolean) => setOpen(Object.fromEntries(cells.map(cell => [cell.key, value])));
+  return (
+    <div class="peek">
+      <button class={`btn peek-toggle ${shown ? "on" : ""}`} aria-expanded={shown} onClick={() => setShown(!shown)}>
+        {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
+      </button>
+      {shown && (
+        <section class="peek-panel" aria-label="Cellules de l’agent">
+          <div class="peek-bar">
+            <button class="link" onClick={() => all(true)}>Tout déplier</button>
+            <button class="link" onClick={() => all(false)}>Tout replier</button>
+            <span class="grow" />
+            <button class="link" onClick={() => onOpenCells(agentId === "main" ? "" : agentId)}>Vue Cellules</button>
+          </div>
+          <div class="peek-list">
+            {cells.length === 0 && <p class="muted small">Aucune cellule pour l’instant.</p>}
+            {cells.map(cell => {
+              const unfolded = open[cell.key] ?? false;
+              const bad = cell.status === "error";
+              return (
+                <div key={cell.key} class={`step ${unfolded ? "open" : ""} ${bad ? "bad" : ""}`}>
+                  <button class="step-head" aria-expanded={unfolded} onClick={() => setOpen({ ...open, [cell.key]: !unfolded })}>
+                    <span class="chevron">{unfolded ? <ChevronDown /> : <ChevronRight />}</span>
+                    <span class="ellipsis">Cellule {cell.number}{bad ? " en erreur" : ""}{cell.label ? ` · ${cell.label}` : ""}</span>
+                    <span class="step-meta">{cellState(cell, now)}</span>
+                  </button>
+                  {unfolded && (
+                    <div class="step-body">
+                      <CellCode cell={cell} />
+                      <CellOutput cell={cell} />
+                      <button class="link" onClick={() => onOpenCells(cell.agentId, cell.key)}>Ouvrir dans Cellules</button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
