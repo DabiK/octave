@@ -9,8 +9,8 @@ import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
-export function Composer({ state, connection, client, onSteered, takeReturnedSteers }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
-  onSteered?(text: string): void; takeReturnedSteers?(): string[] }) {
+export function Composer({ state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
+  onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
@@ -33,6 +33,16 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
     draft.restore(texts.join("\n"));
     setNotice({ text: "Le tour s’est terminé avant de lire ta réorientation. Elle est revenue dans la zone de saisie : envoie-la pour lancer un nouveau tour.", bad: true });
   }, [returned]);
+
+  // Un widget propose un message : il arrive dans la zone de saisie, la personne décide de l'envoyer.
+  const proposed = state.drafts.length;
+  useEffect(() => {
+    if (!proposed) return;
+    const texts = takeDrafts?.() ?? [];
+    if (!texts.length) return;
+    draft.restore(texts.at(-1)!);
+    setNotice({ text: "Un widget propose ce message. Relis-le, puis envoie-le si tu es d’accord.", bad: false });
+  }, [proposed]);
 
   const submit = () => {
     const message = text.trim();

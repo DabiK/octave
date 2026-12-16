@@ -28,6 +28,14 @@ export type UserEvent =
   | { type: "notification"; text: string }
   | { type: "answered" | "expired"; id: string };
 
+/** POC des widgets : surface HTML isolée que l'agent compose. Jamais journalisée. */
+export interface WidgetState { id: string; agentId: string; cellId: string | null; title: string; html: string; data: unknown; pinned: boolean; version: number; createdAt: string }
+export type WidgetFrame =
+  | { op: "open"; widget: WidgetState }
+  | { op: "data"; id: string; data: unknown; version: number }
+  | { op: "pin"; id: string; pinned: boolean }
+  | { op: "close"; id: string };
+
 export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
 export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number }
 /** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
@@ -109,6 +117,7 @@ export type Frame =
   | { type: "result"; turnId: string; ok: false; reason: string }
   | { type: "agent"; agentId: string; event: Fields & { type: string } }
   | { type: "user"; event: UserEvent }
+  | ({ type: "widget" } & WidgetFrame)
   | { type: "trace"; event: Fields & { type: string } }
   | { type: "closing"; reason: string };
 
@@ -116,6 +125,7 @@ export type Command =
   | { type: "send" | "steer"; id: string; text: string }
   | { type: "interrupt"; id: string }
   | { type: "answer"; id: string; question: string; text: string }
+  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown }
   | ControlCommand;
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =
@@ -149,6 +159,17 @@ function userEvent(value: unknown): UserEvent | undefined {
   if (value.type === "question" && text(value.id) && text(value.text))
     return { type: "question", id: value.id, text: value.text, options: texts(value.options) ? value.options : [] };
   if ((value.type === "answered" || value.type === "expired") && text(value.id)) return { type: value.type, id: value.id };
+}
+
+function widget(value: Fields): Frame | undefined {
+  const w = value.widget;
+  if (value.op === "open" && isFields(w) && text(w.id) && text(w.agentId) && (w.cellId === null || text(w.cellId)) && text(w.title) && text(w.html)
+    && typeof w.pinned === "boolean" && count(w.version) && text(w.createdAt))
+    return { type: "widget", op: "open", widget: { id: w.id, agentId: w.agentId, cellId: w.cellId, title: w.title, html: w.html, data: w.data ?? null,
+      pinned: w.pinned, version: w.version, createdAt: w.createdAt } };
+  if (value.op === "data" && text(value.id) && count(value.version)) return { type: "widget", op: "data", id: value.id, data: value.data ?? null, version: value.version };
+  if (value.op === "pin" && text(value.id) && typeof value.pinned === "boolean") return { type: "widget", op: "pin", id: value.id, pinned: value.pinned };
+  if (value.op === "close" && text(value.id)) return { type: "widget", op: "close", id: value.id };
 }
 
 const isHttp = (value: unknown): value is string => text(value) && /^https?:\/\//i.test(value);
@@ -308,6 +329,7 @@ export function parseFrame(raw: string): Frame | undefined {
       const event = userEvent(value.event);
       return event ? { type: "user", event } : undefined;
     }
+    case "widget": return widget(value);
     case "trace": {
       const event = value.event;
       if (!isFields(event) || !text(event.type)) return;

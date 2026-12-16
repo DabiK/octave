@@ -381,3 +381,11 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .usage-fold { padding: 0 0 12px; }
 .usage-fold > summary { cursor: pointer; padding: 4px 0 8px; }
 .usage-fold > summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* POC des widgets d'agent : iframe isolée sous la cellule qui l'a créé, ou dans le panneau des épinglés. */
+.widget { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.widget-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.widget-body { padding: 10px 12px; }
+.widget-frame { display: block; width: 100%; border: 0; background: transparent; }
+.widget-errors { margin-top: 6px; color: var(--red); font: 12px/1.4 var(--mono); white-space: pre-wrap; }
+.peek-list .widget { margin-bottom: 8px; }

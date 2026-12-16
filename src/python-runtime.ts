@@ -240,7 +240,7 @@ export class PythonRuntime {
           if (type === "wait.cancel" && typeof waitId === "string") {
             this.waits.get(waitId)?.abort();
             data = { status: "ok", result: true };
-          } else if ((type === "task.wait" || type === "user.wait") && typeof waitId === "string") {
+          } else if ((type === "task.wait" || type === "user.wait" || type === "ui.wait") && typeof waitId === "string") {
             if (this.waits.has(waitId)) throw new Error("Identifiant d’attente déjà utilisé.");
             const wait = new AbortController();
             this.waits.set(waitId, wait);

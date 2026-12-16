@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
+import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string }
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
@@ -49,7 +50,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   function headers(extra: Record<string, string> = {}, engineId?: string): Record<string, string> {
     let engine = "";
     try { const url = options.engine(engineId)?.url; if (url) engine = ` ws://${new URL(url).host}`; } catch { /* Adresse illisible : aucune connexion autorisée. */ }
-    return { "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'${engine}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    return { "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'${engine}; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "no-store", ...extra };
   }
@@ -165,6 +166,14 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     response.end(request.method === "HEAD" ? undefined : content);
   }
 
+  /** Cadre isolé des widgets : sa politique remplace celle de la page, il ne porte aucun secret. */
+  function widgetFrame(request: IncomingMessage, response: ServerResponse): void {
+    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Méthode refusée."); return; }
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": widgetFrameCsp(origins),
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
+    response.end(request.method === "HEAD" ? undefined : WIDGET_FRAME_HTML);
+  }
+
   const server = createServer((request, response) => {
     void (async () => {
       // Le contrôle de Host bloque le rebinding DNS : un autre nom qui pointe vers 127.0.0.1 n'obtient rien.
@@ -180,6 +189,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
+      else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, pathname, engineId);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });
   });

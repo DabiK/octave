@@ -54,6 +54,8 @@ const finish = `Remise : await task.finish(dict(status='done', artifact=donnees_
 const handoff = `Avant de transmettre une remise, garde r en Python et affiche les extraits utiles de r.artifact, r.checks et r.remaining. Compare-les aux critères de ta mission, même si le statut est done.
 Pour partial ou blocked, traite les lacunes que tu peux résoudre et signale celles qui restent. Si tu as délégué toute la mission et que la remise reflète ton bilan après examen, tu peux la transmettre dans une nouvelle cellule avec await task.finish(r). Si tu as complété ou corrigé le travail, remets le résultat actualisé.`;
 
+const widgets = `La personne suit le tour dans une interface web. Pour lui montrer une explication visuelle (schéma, tableau, comparaison) ou un avancement qui se met à jour seul, w = await ui.show(html, title='…', data={…}) affiche sous ta cellule un widget HTML/SVG/JS que tu écris, isolé et sans réseau. Son JS lit octave.data et octave.on('data'), suit l'état du harnais par octave.subscribe('agents' | 'cells' | 'workflows' | 'session' | 'lots', f), renvoie des choix par octave.emit(nom, valeur) ou propose un message par octave.draft(texte). await w.update(data) pousse une donnée ; await w.next_event() attend un octave.emit. Le widget survit au tour ; await w.pin() le garde à côté du fil. help(ui.show) détaille le kit. Préfère-le au texte quand une image ou un état vivant explique mieux.`;
+
 const reminders = `Rappels facultatifs pour toi seul, effacés en fin de demande. id = await reminder.after(calls=3, message='…') ou minutes=10. await reminder.every(minutes=15,count=4,message='…'). await reminder.on_change('espace',message='…',lot=None). Avis passifs au prochain appel, sans réveil. await reminder.before('finish',message='…') demande explicitement un seul report de remise (texte ou task.finish) si le budget le permet. await reminder.list() et await reminder.cancel(id). Voir help(reminder).`;
 
 const compaction = `Compaction standard active. Le Python reste vivant. await compaction.status() donne l’occupation et la référence de la dernière synthèse. Si nécessaire, await compaction.compact("éléments à garder") demande une passation au prochain appel. page = await compaction.sources(cursor=0, limit=8) liste les références id+digest de la session et page['next'] donne le curseur suivant. await compaction.read_json(ref) recharge une source en Python. Les grandes sorties sont abrégées dans la synthèse, conserve les références utiles et affiche seulement le détail demandé.`;
@@ -62,6 +64,8 @@ export function agentInstructions(role: AgentRole, options: {
   displayChars: number;
   completion: boolean;
   reminders: boolean;
+  /** POC : consigne des widgets, pour le principal seulement. */
+  widgets?: boolean;
   objective?: string;
   resources?: string;
   sourceRequest?: string;
@@ -75,6 +79,7 @@ export function agentInstructions(role: AgentRole, options: {
     environment,
     (role === "main" || role === "solo") && `Pour informer pendant le tour, await user.notify("message"). En interactif, q = await user.ask("question", options=["A","B"]) rend immédiatement la main. Options facultatives, texte libre possible. Continue le travail indépendant. Consulte q.answered et q.answer ou attends avec await q.wait() si nécessaire. La question expire en fin de tour. Ne demande pas de secret.`,
     options.reminders && reminders,
+    options.widgets && (role === "main" || role === "solo") && widgets,
     { main: PRINCIPAL_INSTRUCTIONS, manager: MANAGER_INSTRUCTIONS, leaf: WORKER_INSTRUCTIONS, solo: SOLO_INSTRUCTIONS }[role],
     delegates && DELEGATION_API,
     principal && FORK_API,

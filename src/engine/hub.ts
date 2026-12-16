@@ -1,4 +1,5 @@
 import type { UserEvent } from "../user-channel.ts";
+import type { WidgetFrame } from "../widgets.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
@@ -21,7 +22,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
@@ -77,6 +78,7 @@ export class EngineHub {
     this.session = session;
     this.unavailableReason = unavailableReason;
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
+    session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)));
   }
 
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
@@ -290,6 +292,11 @@ export class EngineHub {
     return { type: "user", event: wireCopy(event, text => this.log.mask(text)) as UserEvent };
   }
 
+  /** Éphémère comme une question : masquée, jamais journalisée, renvoyée à chaque page qui arrive. */
+  private widgetFrame(frame: WidgetFrame): EngineMessage {
+    return wireCopy({ type: "widget", ...frame }, text => this.log.mask(text)) as EngineMessage;
+  }
+
   get onAgent(): EngineLiveRelay["onAgent"] { return this.relay.onAgent; }
   get onTrace(): EngineLiveRelay["onTrace"] { return this.relay.onTrace; }
 
@@ -317,6 +324,7 @@ export class EngineHub {
     if (!this.send(peer, { type: "live", seq })) return;
     this.peers.set(peer, ++this.peerGeneration);
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
+    for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }))) return;
     void this.publishSettings(peer).catch(() => {});
     // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
     for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
@@ -329,6 +337,16 @@ export class EngineHub {
     if (!this.peers.has(peer)) return;
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    if (command.type === "widget_event") {
+      try {
+        if (!this.session?.widgets) throw new AgentRunError("Widgets indisponibles sur ce moteur.");
+        this.session.widgets.deliver(command.widget, command.name, command.value);
+        this.send(peer, { type: "ack", id: command.id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? error.message : "Événement refusé." });
+      }
+      return;
+    }
     if (command.type !== "send" && command.type !== "steer" && command.type !== "answer" && command.type !== "interrupt") { this.controlCommand(peer, command as EngineControlCommand); return; }
     const { id } = command;
     if (command.type === "interrupt") {

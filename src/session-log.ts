@@ -395,6 +395,9 @@ export class SessionLog {
           this.activity = event.reusable ? "idle" : "closing";
           this.record("turn_settled", { durationMs: event.durationMs, resultStatus: event.resultStatus, reusable: event.reusable }, agentId);
           this.pulse(); break;
+        // POC des widgets : des noms et des tailles, jamais le HTML, la donnée ni les événements.
+        case "widget_shown": this.record("widget_shown", { widgetId: event.widgetId, cellId: event.cellId ?? null, title: this.excerpt(String(event.title ?? "")),
+          htmlChars: event.htmlChars, dataChars: event.dataChars }, agentId); break;
         case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
         case "branch_settled": if (event.action === "merge" || event.action === "discard")
           this.record("branch_settled", { action: event.action, source: "interface" }, agentId); break;
