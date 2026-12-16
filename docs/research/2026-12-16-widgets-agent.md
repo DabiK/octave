@@ -141,3 +141,37 @@ Pour chacune, on relève :
   - une règle « toute explication de flux à plus de trois acteurs passe par `ui.flow` » ;
   - un modèle moins sensible au « reste court ».
 - **Contenu non conservé.** Un widget vit dans la mémoire du moteur. Une session relue ou reprise après un redémarrage affiche donc « contenu non conservé » à sa place : c'est le choix « éphémère » du POC. Pour qu'un widget survive, il faudrait garder son HTML et sa donnée dans le dossier privé de la session, hors du journal.
+
+### Essai 2 : avancement sur des délégations
+
+- **Demande.** « Délègue à trois agents en parallèle : chacun compte les lignes des fichiers .ts d'un dossier (src, gui/src, tests), puis donne-moi le total. Tiens-moi au courant pendant que ça tourne. »
+- **Résultat.** Aucun widget. L'agent lance trois enfants et annonce chaque remise par une notification (« `src/` : 10 439 lignes comptées. Il reste 2 comptage(s). »). Il conclut par un tableau Markdown : 154 fichiers, 30 665 lignes.
+- **Coût estimé.** 0,076 $ : 16 appels sur 4 agents.
+- **Lecture.** La GUI montre déjà les enfants (cartes, état, durée). Les notifications suffisent donc ici, et un widget d'avancement aurait doublé l'existant. Les sujets `agents`, `workflows` et `lots` n'ont été exercés que par l'essai de fumée (`agents`) : `workflows` et `lots` n'ont tourné dans aucun essai réel.
+
+### Essai 3 : choix entre options
+
+- **Demande.** « Je dois choisir comment nommer les widgets de ce POC dans l'interface. Propose-moi trois noms avec leurs avantages, et laisse-moi choisir. »
+- **Résultat.** C'est le premier widget créé **sans demande** : trois cartes `.o-card` côte à côte, chacune avec un bouton « Choisir « … » » qui appelle `octave.draft`. Le texte de la réponse reprend les trois options et précise que « les boutons ci-dessus préparent un brouillon sans l'envoyer ». Le clic remplit la zone de saisie (« Je choisis « Widget ». ») sans rien envoyer.
+- **Coût estimé.** 0,028 $ : 4 appels.
+- **Lecture.** Le widget gagne là où le texte ne sait pas faire : une action. Pour expliquer ou suivre, le modèle reste au texte, ou aux primitives natives comme `user.notify`.
+
+### Coûts
+
+Les coûts sont des estimations calculées par le harnais (`totalFromProvider: false`) sur gpt-6.2-sol, effort élevé :
+
+| Essai | Coût estimé |
+|---|---|
+| Fumée | 0,017 $ |
+| Essai 1 | 0,044 $ |
+| Contrôle guidé `ui.flow` | 0,021 $ |
+| Essai 1 bis | 0,069 $ |
+| Essai 2 | 0,076 $ |
+| Essai 3 | 0,028 $ |
+| **Total** | **≈ 0,26 $** |
+
+### Limites connues
+
+- **Sauvegarde partielle.** Une session qui garde une poignée `Widget` affiche « Sauvegarde partielle ». La poignée refuse d'être copiée, comme une `Question` de `user.ask`, et n'est donc pas restaurée à la reprise. C'est cohérent, puisque le widget lui-même ne survit pas au moteur.
+- **Contenu en mémoire.** Une session relue ou reprise montre « contenu non conservé » à la place de chaque widget.
+- **Rendu non testé dans Node.** Le rendu SVG et le cadrage ne sont vérifiés qu'à l'œil, dans Chrome. Le placement, le choix de direction, la politique du cadre et le protocole, eux, sont testés hors réseau.
