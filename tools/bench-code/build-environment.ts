@@ -57,7 +57,7 @@ export async function buildEnvironment(output: string, docker = "/usr/local/bin/
     await cp(join(context, "package.json"), join(context, "cli-package.json"));
     await cp(join(context, "package-lock.json"), join(context, "cli-package-lock.json"));
     const runtime = join(context, "runtime"); await mkdir(runtime);
-    for (const file of ["package.json", "package-lock.json", "src", "python", "vendor/prime-agent-runtime"])
+    for (const file of ["package.json", "package-lock.json", "src", "python"])
       await cp(join(project, file), join(runtime, file), { recursive: true, filter: path => !path.includes("__pycache__") });
     for (const file of ["tools/bench/local-trace.ts", "tools/bench/process.ts", "tools/bench/inputs.ts", "tools/bench/types.ts", "tools/bench-code/local-worker.ts", "tools/bench-code/model-access.ts", "tools/bench-code/profile.ts", "tools/bench-code/mode.ts"]) {
       await mkdir(dirname(join(runtime, file)), { recursive: true }); await cp(join(project, file), join(runtime, file));

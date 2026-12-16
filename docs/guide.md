@@ -463,4 +463,4 @@ Les tests utilisent des transports modèle contrôlés avec la boucle Pi et de v
 
 Les benchmarks peuvent lancer de vrais fournisseurs et générer des frais ; ils ne font pas partie de `npm test`. Leur présence ne constitue pas une garantie de performance.
 
-Le runtime Python embarqué provient de **PrimeIntellect/prime-agent** ; ses sources sont conservées sans modification, avec leurs [notices et leur provenance](../vendor/prime-agent-runtime/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.
+Le runtime Python embarqué provient de **PrimeIntellect/prime-agent** ; ses sources sont conservées sans modification, avec leurs [notices et leur provenance](../python/rlm/PROVENANCE.md). La boucle d'agent et les composants de terminal sont fournis par Pi. Le raccord TypeScript et les façades `harness_*` sont propres à ce dépôt.

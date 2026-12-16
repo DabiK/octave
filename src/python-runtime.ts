@@ -110,7 +110,7 @@ export class PythonRuntime {
       this.readyReject = reject;
     });
     const binDir = join(root, "scripts/bin");
-    const environment = kernelEnvironment(join(root, "vendor/prime-agent-runtime/src"), binDir);
+    const environment = kernelEnvironment(join(root, "python"), binDir);
     try { this.process = spawn(join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
       ["-P", "-s", "-m", "rlm.repl"], {
         cwd: this.cwd,
