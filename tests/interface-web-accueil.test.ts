@@ -7,10 +7,11 @@ import type { ChildProcess } from "node:child_process";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { readHome, rememberFolder } from "../gui/server/home.ts";
-import { Engines } from "../gui/server/launch.ts";
+import { createLinkOffer, Engines } from "../gui/server/launch.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import type { EngineAccess } from "../gui/server/static.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
+import { pageAccess } from "../gui/src/protocol/access.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const timeout = { timeout: 60_000 };
@@ -177,4 +178,81 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   await engines.stop();
   assert.ok(pids.length === 5 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");
   await assert.rejects(engines.start({ folder: project }), /arrêt/, "plus aucun lancement après l'arrêt");
+});
+
+test("Le même navigateur rouvre une adresse simple tant que le lanceur et le moteur vivent", timeout, async t => {
+  const root = temporary(t);
+  const principal = { url: "ws://127.0.0.1:4999/", token: "a".repeat(64) };
+  const engines: Record<string, EngineAccess> = { principal, m1: { url: "ws://127.0.0.1:5000/", token: "b".repeat(64) } };
+  const start = (port?: number) => startGuiServer({ root, port, engine: id => engines[id ?? "principal"],
+    supervisor: { async home(engine) { return { engine }; }, async journal() { return {}; }, async start() { return "m1"; } } });
+  let server = await start();
+  t.after(() => server.close());
+  const origin = server.origins[0]!;
+  const post = (body: unknown, from = origin, path = "/api/session") => http(server.port, path,
+    { method: "POST", headers: { Origin: from, Host: new URL(from).host, "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify(body) });
+  const key = new URL(server.mintLink("principal")).hash.slice(5);
+  assert.equal((await post({ engine: "m1", key })).status, 403);
+  const first = await post({ engine: "principal", key });
+  const { reopen, launcher } = JSON.parse(first.body);
+  assert.match(reopen, /^[0-9a-f]{64}$/);
+  assert.notEqual(reopen, principal.token);
+  assert.notEqual(reopen, launcher);
+  assert.equal((await post({ key })).status, 403);
+  const request = { engine: "principal", reopen };
+  const again = await post(request);
+  assert.equal(again.status, 200);
+  assert.equal(again.headers["cache-control"], "no-store");
+  const second = JSON.parse(again.body);
+  assert.equal(second.token, principal.token);
+  assert.notEqual(second.launcher, launcher);
+  assert.equal((await post({ launcher: second.launcher }, origin, "/api/home")).status, 200);
+  assert.equal((await post({ launcher: reopen }, origin, "/api/home")).status, 403);
+  assert.equal((await post(request, server.origins[1])).status, 403);
+  for (const invalid of [{ engine: "principal" }, { reopen }, { ...request, engine: "m1" },
+    { ...request, reopen: "0".repeat(64) }, { ...request, key }]) assert.equal((await post(invalid)).status, 403);
+  engines.principal = { ...principal, token: "c".repeat(64) };
+  assert.equal((await post(request)).status, 403);
+  engines.principal = principal;
+  await server.close();
+  server = await start(server.port);
+  assert.equal((await post(request)).status, 403);
+});
+
+test("Le navigateur isole les droits de réouverture des moteurs et des profils", async () => {
+  const shared = new Map<string, string>();
+  const browser = { getItem: (k: string) => shared.get(k) ?? null, setItem: (k: string, v: string) => { shared.set(k, v); } };
+  const key = "a".repeat(64), token = "b".repeat(64), launcher = "c".repeat(64);
+  const access = { url: "ws://127.0.0.1:5000/", token, launcher };
+  const rights = new Map([["principal", "d".repeat(64)], ["m1", "e".repeat(64)]]);
+  const send = async (data: { engine: string; key?: string; reopen?: string }) => {
+    const reopen = rights.get(data.engine);
+    if (!reopen || (data.key !== key && data.reopen !== reopen)) return;
+    return { ...access, reopen };
+  };
+  assert.equal(await pageAccess("principal", undefined, browser, send), undefined);
+  for (const id of rights.keys()) assert.deepEqual(await pageAccess(id, key, browser, send), access);
+  assert.deepEqual([...shared.values()], [...rights.values()]);
+  assert.deepEqual(await pageAccess("principal", undefined, browser, send), access);
+  assert.equal(await pageAccess("principal", undefined, undefined, send), undefined);
+  const blocked = { getItem() { throw Error(); }, setItem() { throw Error(); } };
+  assert.deepEqual(await pageAccess("principal", key, blocked, send), access);
+  assert.equal(await pageAccess("principal", undefined, blocked, send), undefined);
+  assert.equal(await pageAccess("principal", undefined, browser, async () => undefined), undefined);
+  assert.deepEqual(await pageAccess("principal", "f".repeat(64), browser, send), undefined);
+});
+
+test("Entrée donne un lien utilisable dans un autre navigateur", async () => {
+  const opened: string[] = [], printed: string[] = [];
+  const first = "http://127.0.0.1:5000/?moteur=principal#cle=" + "a".repeat(64);
+  const next = first.replace(/a{64}$/, "b".repeat(64));
+  const offer = createLinkOffer(true, line => printed.push(line), async link => { opened.push(link); return true; });
+  await offer(first);
+  await offer(next);
+  assert.deepEqual(opened, [first]);
+  assert.ok(!printed[0]?.includes("#cle="));
+  assert.ok(printed[1]?.includes(next));
+  const manual = createLinkOffer(false, line => printed.push(line), async () => assert.fail("Ouverture inattendue"));
+  await manual(first);
+  assert.ok(printed[2]?.includes(first));
 });

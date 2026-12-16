@@ -1,6 +1,6 @@
-// Serveur local de l'interface : fichiers statiques de gui/dist et remise des identifiants du moteur à la seule page ouverte
+// Serveur local de l'interface : fichiers statiques de gui/dist et remise des identifiants du moteur aux pages autorisées
 // par le lanceur. Il n'écoute que sur 127.0.0.1, vérifie Host et Origin, et n'envoie aucun en-tête CORS.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -39,6 +39,8 @@ const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export async function startGuiServer(options: { root: string; port?: number; engine(id?: string): EngineAccess | undefined; supervisor?: Supervisor }): Promise<GuiServer> {
   const root = resolve(options.root);
+  // Un nouveau lancement invalide tous les droits de réouverture, même sur le même port.
+  const signingKey = randomBytes(32);
   const keys = new Map<string, { expires: number; engine: string }>();
   /** Secret de chaque page ouverte, remis avec l'accès au moteur : il seul autorise l'accueil et le lancement de moteurs. */
   const pages = new Map<string, string>();
@@ -86,15 +88,32 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     if (!fields) return;
     const now = Date.now();
     for (const [key, entry] of keys) if (entry.expires < now) keys.delete(key);
+    const origin = request.headers.origin;
+    const deny = () => refuse(response, 403, "Accès inconnu ou expiré.");
+    if (!origin || origin !== `http://${request.headers.host}`) return deny();
     const match = find(keys, fields.key);
-    if (match === undefined) { refuse(response, 403, "Clé de lancement inconnue, expirée ou déjà utilisée."); return; }
-    const engineId = keys.get(match)!.engine, engine = options.engine(engineId);
-    if (!engine) { refuse(response, 503, "Moteur indisponible."); return; }
-    keys.delete(match);
+    const opening = match === undefined ? undefined : keys.get(match);
+    const engineId = fields.engine ?? opening?.engine;
+    if (typeof engineId !== "string" || !engineId) return deny();
+    if (opening) {
+      if (opening.engine !== engineId || fields.reopen !== undefined) return deny();
+    } else if (fields.key !== undefined || typeof fields.reopen !== "string") return deny();
+    const engine = options.engine(engineId);
+    if (!engine) {
+      if (!opening) return deny();
+      refuse(response, 503, "Moteur indisponible.");
+      return;
+    }
+    // Droit limité au lanceur, à l’origine et à cette instance du moteur.
+    // Un cookie de boucle locale serait également envoyé aux autres ports.
+    const reopen = createHmac("sha256", signingKey)
+      .update(JSON.stringify([origin, engineId, engine.url, engine.token])).digest("hex");
+    if (match !== undefined) keys.delete(match);
+    else if (typeof fields.reopen !== "string" || !timingSafeEqual(digest(fields.reopen), digest(reopen))) return deny();
     const launcher = randomBytes(32).toString("hex");
     pages.set(launcher, engineId);
     if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!);
-    json(response, { url: engine.url, token: engine.token, ...(options.supervisor ? { launcher } : {}) }, engineId);
+    json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}) }, engineId);
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */

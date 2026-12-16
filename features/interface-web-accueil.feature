@@ -29,3 +29,17 @@ Fonctionnalité: Accueil, choix du dossier et sessions récentes dans l'interfac
     Alors un seul moteur la reprend, et le plafond de moteurs refuse une session de plus
     Quand le lanceur s'arrête
     Alors aucun moteur ne lui survit, et il n'en lance plus
+
+  Scénario: Le même navigateur rouvre une adresse simple tant que le lanceur et le moteur vivent
+    Quand je rouvre l’adresse sans fragment dans un autre onglet après un premier accès autorisé
+    Alors je retrouve le même moteur sans réutiliser la clé initiale et chaque page a son propre secret
+    Et le droit de réouverture ne vaut ni pour une autre origine, ni pour un autre moteur, ni après redémarrage
+
+  Scénario: Le navigateur isole les droits de réouverture des moteurs et des profils
+    Quand je change de session et reviens au premier moteur à partir de son adresse
+    Alors chaque adresse utilise son propre droit et aucun jeton de moteur ne persiste dans le navigateur
+    Et le premier accès reste possible quand le stockage est indisponible
+
+  Scénario: Entrée donne un lien utilisable dans un autre navigateur
+    Quand le premier lien a ouvert le navigateur par défaut et que je demande un autre accès
+    Alors le terminal affiche le nouveau lien sans l’ouvrir à ma place

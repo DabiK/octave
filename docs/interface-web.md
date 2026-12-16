@@ -8,7 +8,7 @@ L’interface web suit une session d’Octave dans le navigateur : fil de la con
 npm run gui
 ```
 
-La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête tous les moteurs et l’interface. Dans un terminal, **Entrée** donne un nouveau lien pour un autre onglet.
+La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête tous les moteurs et l’interface. Après la première ouverture, gardez l’adresse affichée en favori. Vous pouvez fermer l’onglet et rouvrir cette adresse dans le même profil de navigateur tant que le lanceur et le moteur restent ouverts. Pour autoriser un autre navigateur, appuyez sur **Entrée** dans le terminal du lanceur et ouvrez le nouveau lien dans ce navigateur. Si le stockage local est bloqué ou effacé, il faut aussi un nouveau lien.
 
 | Option | Effet |
 | --- | --- |
@@ -95,7 +95,8 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 
 - Le moteur garde ses contrôles `Host`, `Origin` et jeton. Le lanceur lui déclare les deux origines de la page par `--allow-origin`. La page se connecte directement au moteur, sans relais.
 - Le serveur de la page n’écoute que sur `127.0.0.1`, vérifie `Host`, n’envoie aucun en-tête CORS et sert une politique de contenu stricte : scripts, styles et polices du même serveur, connexion au seul moteur.
-- Le jeton du moteur n’est écrit ni dans la page, ni dans une URL de la page, ni dans le terminal. Le lien d’ouverture porte dans son fragment une clé à usage unique, valable dix minutes. La page l’échange contre l’adresse et le jeton, puis l’efface de la barre d’adresse. Les identifiants restent dans le stockage de l’onglet.
+- Le jeton du moteur n’est écrit ni dans la page, ni dans une URL de la page, ni dans le terminal. Le lien d’ouverture porte dans son fragment une clé à usage unique, valable dix minutes. La page l’échange contre l’adresse et le jeton, puis l’efface de la barre d’adresse. Le jeton du moteur et le secret de la page restent en mémoire.
+- Le navigateur garde un droit de réouverture dans `localStorage` par moteur. Ce droit est un secret. Quiconque le détient peut obtenir un accès à ce moteur et aux commandes du lanceur tant que les deux fonctionnent. Chaque réouverture le présente par POST à la même origine et reçoit un nouveau secret de page. Le droit cesse de fonctionner si le moteur change ou si le lanceur redémarre, même sur le même port. Une adresse copiée seule ne donne aucun droit à un autre profil.
 - Limite sur une machine partagée : la clé de lancement apparaît dans le terminal (avec `--no-open`) ou, un court instant, dans les arguments de la commande qui ouvre le navigateur. Elle ne sert qu’une fois et expire en dix minutes, mais un autre utilisateur de la machine qui la lirait à temps obtiendrait le jeton. Le fichier `engine.json`, lui, n’est lisible que par son propriétaire.
 - L’accueil et le lancement de moteurs (`/api/home`, `/api/start`) demandent, en plus des contrôles `Host`, `Origin` et JSON, un secret propre à la page, remis avec le jeton du moteur et gardé comme lui dans l’onglet. La page n’envoie qu’un chemin et, pour une reprise, un identifiant de session : le lanceur vérifie que le dossier existe, que la session est connue de ce dossier, et bâtit lui-même la commande.
 - Chaque page n’autorise par sa politique de contenu que le moteur qu’elle a reçu : passer à une autre session ouvre une nouvelle page avec une nouvelle clé à usage unique.
