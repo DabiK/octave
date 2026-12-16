@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { AgentRunError } from "../agent-run.ts";
+import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
 import { EFFORT_LEVELS, PROVIDERS } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
@@ -18,6 +19,8 @@ export interface EngineSettings {
   providers: ProviderAccess[];
   models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
   defaults: Preferences;
+  /** Compactage automatique du principal : `compactAt` est le seuil en vigueur, `automatic` celui d'origine, `chosen` le choix de la session. Sans compaction, `enabled` est faux. */
+  compaction?: { enabled: boolean; window: number; compactAt?: number; automatic?: number; chosen?: number };
   /** Dossier des réglages, abrégé avec `~`. */
   storage: string;
 }
@@ -31,7 +34,7 @@ export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotic
 /** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
 export interface EngineControl {
   settings(): Promise<EngineSettings>;
-  configure(change: { model?: string; effort?: string }): Promise<void>;
+  configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string): Promise<void>;
@@ -61,7 +64,7 @@ export function createEngineControl(options: {
   const home = homedir();
   return {
     async settings() {
-      const current = session(), model = current.agent.state.model, policy = current.thinking;
+      const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
       let verified = check;
       if (!verified) {
         const started = generation;
@@ -77,6 +80,8 @@ export function createEngineControl(options: {
         providers: await access.providers(signal),
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
         defaults: readPreferences(options.authDirectory),
+        compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
+          ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: model.contextWindow },
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
       };
     },
@@ -90,6 +95,8 @@ export function createEngineControl(options: {
       storage();
       if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
+      const { compactAt } = change;
+      if (compactAt !== undefined && (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT))) throw new AgentRunError(COMPACT_AT_INVALID);
       try { writePreferences(options.authDirectory, change); }
       catch { throw new AgentRunError("Écriture des réglages impossible. Vérifiez le dossier des réglages."); }
     },

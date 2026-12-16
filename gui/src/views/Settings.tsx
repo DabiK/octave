@@ -3,9 +3,11 @@ import { THEMES, THEME_LABEL } from "../theme.ts";
 import type { Theme, ThemeControl } from "../theme.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
+import { formatTokens } from "../context.ts";
+import { CompactSelect } from "./ContextPanel.tsx";
 import { EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
 
-const sections = [["providers", "Fournisseurs"], ["model", "Modèle et effort"], ["appearance", "Apparence"]] as const;
+const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["appearance", "Apparence"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
 export function Settings({ state, client, live, theme }: { state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
@@ -13,7 +15,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
   const request = useRequest(client);
-  const settings = state.settings;
+  const settings = state.settings, compaction = settings?.compaction;
   const turn = state.session?.activity === "turn";
   return (
     <div class="settings">
@@ -67,6 +69,27 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
               <span class="pill plain">Global · {settings.storage}</span>
               <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={["off", "minimal", "low", "medium", "high", "xhigh", "max"]} empty="Réglage d’origine (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
             </div></div>
+            <h2 class="settings-heading">Compactage automatique</h2>
+            {!compaction && <p class="sub pad-top">Ce moteur ne publie pas le réglage du compactage automatique.</p>}
+            {compaction && (compaction.enabled && compaction.automatic !== undefined ? (
+              <div class="provider row-like"><div class="provider-head">
+                <div class="grow-wide"><label class="provider-name" for="reglage-seuil">Seuil de cette session</label>
+                  <div class="sub">{turn ? "Modifiable à la fin du tour." : `Le contexte est résumé dès ${formatTokens(compaction.compactAt ?? compaction.automatic)} jetons, sur une fenêtre de ${formatTokens(compaction.window)}.`}</div></div>
+                <span class="pill plain">Cette session</span>
+                <CompactSelect id="reglage-seuil" value={compaction.chosen} automatic={compaction.automatic} origin={`Seuil d’origine · ${formatTokens(compaction.automatic)}`}
+                  disabled={turn || request.busy || !live} onChange={compactAt => request.run({ type: "configure", compactAt })} />
+              </div></div>
+            ) : (
+              <p class="sub pad-top">Compaction désactivée pour cette session (--compaction off) : il n’y a pas de seuil à régler ici.</p>
+            ))}
+            {compaction && (
+              <div class="provider row-like"><div class="provider-head">
+                <div class="grow-wide"><label class="provider-name" for="defaut-seuil">Seuil par défaut</label><div class="sub">Pour les prochaines sessions ; la fenêtre de leur modèle le borne.</div></div>
+                <span class="pill plain">Global · {settings.storage}</span>
+                <CompactSelect id="defaut-seuil" value={settings.defaults.compactAt} automatic={compaction.automatic ?? compaction.window} origin="Seuil d’origine du modèle"
+                  disabled={request.busy || !live} onChange={compactAt => request.run({ type: "set_default", compactAt })} />
+              </div></div>
+            )}
             {request.error && <p class="sub bad-text pad-top" role="alert">{request.error}</p>}
           </>
         )}

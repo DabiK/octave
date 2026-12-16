@@ -35,8 +35,8 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | Client → moteur | Effet |
 | --- | --- |
 | `{"type":"settings","id":"a"}` | Renvoie une trame `settings` à ce client, puis l’accusé. |
-| `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle ou l’effort du principal (`model`, `effort` ou les deux). Refusé pendant un tour. L’historique et Python sont conservés. |
-| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle ou l’effort des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide retire la préférence. `PI_MODEL` et une reprise passent avant elle. |
+| `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle, l’effort ou le seuil du compactage automatique du principal (`model`, `effort`, `compactAt`, au moins un). Refusé pendant un tour. L’historique et Python sont conservés. |
+| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle, l’effort ou le seuil de compactage (`compactAt`) des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide, ou un seuil à zéro, retire la préférence. `PI_MODEL` et une reprise passent avant le modèle préféré. |
 | `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces ne proposent que `openai` (ChatGPT) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
@@ -45,8 +45,10 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 
 | Moteur → client | Champs |
 | --- | --- |
-| `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
+| `settings` | `settings` : `model`, `effort` demandé, `effectiveEffort`, `efforts` pris en charge, `available` et, s’il est faux, `reason` ; `providers` (`id`, `name`, `method` : `oauth` ou `key`, `connection` : `oauth`, `key`, `environment` ou `none`) ; `models` (`id`, `name`, `provider`, `connected`, `contextWindow`) ; `defaults` (`model`, `effort`, `compactAt`) ; `compaction` (voir plus bas) ; `storage` (dossier des réglages). Envoyée à chaque client après `live`, puis à tous après chaque changement, avant l’accusé de la commande qui l’a provoqué. |
 | `auth` | `provider` et `state` : `url` (`url` à ouvrir), `code` (`url`, `code`), `info` (`message`), `prompt` (`message` et, pour un choix, `options` : `id`, `label` ; le client répond par `login_input` avec l’`id` choisi ou le texte demandé), `done`, `failed` (`reason`). Envoyée à tous les clients pendant une connexion. Un client qui arrive en cours de connexion reçoit de nouveau le lien et la saisie attendue. |
+
+`compactAt` est un nombre entier de jetons, 10 000 au moins ; zéro rend le seuil d’origine. Il abaisse le filet du compactage automatique sans réduire la fenêtre : la jauge garde la fenêtre du modèle, et l’invitation faite à l’agent suit dans la même proportion. Un seuil plus haut que celui d’origine (85 % de la fenêtre par défaut) est sans effet. Une session sans compaction refuse `configure` avec `compactAt`. `settings.compaction` porte `enabled`, `window` et, quand la compaction est active, `compactAt` (seuil en vigueur), `automatic` (seuil d’origine) et `chosen` (choix de la session, absent sans choix). Un moteur plus ancien ne publie pas ce champ et refuse `compactAt` seul par « Commande inconnue ou invalide. ».
 
 Quand `settings.available` est faux, `send` est refusé avec `settings.reason`. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
 
@@ -87,6 +89,16 @@ La réponse ne part qu’au client qui a posé la question, suivie de son accus�
 - `reminders` : rappels en attente par agent, comme `reminder.list`.
 
 Messages, progressions et rappels vivent le temps d’un tour.
+
+### Contexte du principal (extension additive)
+
+`{ type: "context", id }` répond au seul client demandeur `{ type: "context", request, context }`, puis l’accusé. Comme la coordination, la lecture porte sur l’état JavaScript de la session : elle n’exécute pas de Python et reste possible pendant un tour. Un moteur qui ne l’offre pas refuse par accusé. La trame ne porte que des compteurs, jamais un texte de l’invite, d’un message ou d’une sortie.
+
+- `tokens`, `window`, `percent`, `source` : la jauge, comme dans l’événement `context_gauge`. `source` vaut `usage` quand le total vient de l’usage du fournisseur au dernier appel, complété par l’estimation des messages ajoutés depuis ; `estimate` sinon. Sans compaction, le total est la somme des portions et la fenêtre celle du modèle.
+- `parts` : une entrée par portion, dans cet ordre : `system` (invite), `tools` (définitions d’outils), `user`, `assistant` (texte), `thinking` (raisonnement), `tool_calls`, `tool_results`, `summary` (synthèse de compaction et son état Python). Chacune a `tokens` et `count` (messages, blocs ou outils). Les `tokens` sont estimés : unités UTF-16 du JSON ÷ 4, sans tokenizer, comme la compaction. Leur somme peut différer du total mesuré ; le client les ramène au total s’il veut une répartition cohérente.
+- `compaction` : `enabled` et, quand elle est active, `compactAt` (seuil en vigueur) et `compacted` (messages que la synthèse remplace).
+
+La mesure porte sur ce qui est renvoyé au modèle : la projection de compaction, pas l’historique entier. Ce que l’hôte ajoute à chaque appel (environnement, avis, images jointes) n’y figure pas.
 
 ### Branches isolées (extension additive)
 

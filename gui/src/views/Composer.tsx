@@ -3,6 +3,7 @@ import { CANCELLED } from "../protocol/client.ts";
 import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
 import { useDraft } from "../hooks.ts";
 import type { AppState } from "../store/state.ts";
+import { ContextGauge } from "./ContextPanel.tsx";
 import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
@@ -92,7 +93,7 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
           )}
           {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : "Envoi…"}</span>}
           {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
-          <span class="meta push">{session?.contextPercent !== undefined ? `Contexte ${Math.round(session.contextPercent)} %` : ""}</span>
+          <ContextGauge state={state} client={client} live={live} />
           <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
           <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
             disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>

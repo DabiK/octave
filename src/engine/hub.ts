@@ -9,6 +9,7 @@ import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
 import type { TaskResult } from "../task-result.ts";
 import type { EngineControl } from "./control.ts";
+import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { EnginePythons } from "./pythons.ts";
 import type { EngineControlCommand } from "./protocol.ts";
 
@@ -40,6 +41,7 @@ export class EngineHub {
   private control?: EngineControl;
   private pythons?: EnginePythons;
   private coordination?: () => Coordination;
+  private context?: () => ContextBreakdown;
   private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
@@ -73,6 +75,8 @@ export class EngineHub {
   bindPythons(pythons: EnginePythons): void { this.pythons = pythons; }
   /** Offre la vue de coordination (espaces, lots, droits, messages, rappels) aux clients. */
   bindCoordination(read: () => Coordination): void { this.coordination = read; }
+  /** Offre la répartition du contexte du principal : des compteurs, jamais de contenu. */
+  bindContext(read: () => ContextBreakdown): void { this.context = read; }
   /** Offre aux clients le diff des branches isolées, et leur intégration ou abandon. */
   bindBranches(branches: EngineBranches): void { this.branchSource = branches; }
 
@@ -156,6 +160,16 @@ export class EngineHub {
       this.send(peer, { type: "ack", id: command.id, ok: true });
       return;
     }
+    if (command.type === "context") {
+      // Comme la coordination : lecture de l'état JavaScript, possible pendant un tour, au seul client demandeur.
+      const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
+      if (!this.context) { refused("Répartition du contexte indisponible sur ce moteur."); return; }
+      let context: ContextBreakdown;
+      try { context = this.context(); } catch { refused("Lecture du contexte échouée."); return; }
+      if (!this.send(peer, wireCopy({ type: "context", request: command.id, context }, text => this.log.mask(text)) as EngineMessage)) return;
+      this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
     const { id } = command, control = this.control;
     const refuse = (reason: string) => { this.send(peer, { type: "ack", id, ok: false, reason }); };
     const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };
@@ -171,14 +185,17 @@ export class EngineHub {
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
       case "configure": {
-        if (this.pending) { refuse("Attendre la fin du tour avant de changer le modèle ou l'effort."); return; }
-        const { model, effort } = command;
-        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
+        const { model, effort, compactAt } = command;
+        if (this.pending) {
+          refuse(model === undefined && effort === undefined ? "Attendre la fin du tour avant de changer le seuil de compactage." : "Attendre la fin du tour avant de changer le modèle ou l'effort.");
+          return;
+        }
+        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
         return;
       }
       case "set_default": {
-        const { model, effort } = command;
-        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }), "Réglage impossible.");
+        const { model, effort, compactAt } = command;
+        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible.");
         return;
       }
       case "logout": settle(control.logout(command.provider), "Déconnexion impossible."); return;

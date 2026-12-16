@@ -7,6 +7,7 @@ import type { AuthNotice, EngineSettings } from "./control.ts";
 import type { PythonValue, PythonValueRequest } from "../chat-python.ts";
 import type { VariablesSnapshot } from "./pythons.ts";
 import type { AgentSession } from "../session.ts";
+import type { ContextBreakdown } from "../context-breakdown.ts";
 export type Coordination = ReturnType<AgentSession["coordination"]>;
 export type Branch = ReturnType<AgentSession["branches"]>[number];
 /** Ce que le moteur offre des branches isolées de la session. */
@@ -22,12 +23,12 @@ export type EngineCommand = { type: "send" | "steer"; id: string; text: string }
   | { type: "answer"; id: string; question: string; text: string } | EngineControlCommand;
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string }
+  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string; compactAt?: number }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
-  | { type: "coordination"; id: string }
+  | { type: "coordination" | "context"; id: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" }
@@ -53,6 +54,7 @@ export type EngineMessage =
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
+  | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
@@ -70,17 +72,20 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;
   if (value.type === "settings" || value.type === "login_cancel") return { type: value.type, id };
+  // `compactAt` : seuil du compactage automatique en jetons ; zéro rend le seuil d'origine.
+  const compactAt = fields.compactAt;
   if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort].every(item => item === undefined || typeof item === "string")
-    && (fields.model !== undefined || fields.effort !== undefined)) {
+    && (compactAt === undefined || (typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= 0))
+    && (fields.model !== undefined || fields.effort !== undefined || compactAt !== undefined)) {
     const model = field("model"), effort = field("effort");
-    return { type: value.type, id, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+    return { type: value.type, id, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };
   }
   const provider = field("provider");
   if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };
   if (value.type === "login_input" && typeof value.text === "string") return { type: "login_input", id, text: value.text };
   const agentId = field("agentId");
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
-  if (value.type === "coordination") return { type: "coordination", id };
+  if (value.type === "coordination" || value.type === "context") return { type: value.type, id };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };
   if (value.type === "branch_settle" && agentId && (fields.action === "merge" || fields.action === "discard")) return { type: "branch_settle", id, agentId, action: fields.action };

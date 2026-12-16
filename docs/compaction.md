@@ -41,6 +41,12 @@ filet. `/model` recalcule les seuils sur la fenêtre du nouveau modèle, bornée
 par `OCTAVE_CONTEXT_WINDOW` si la variable est définie. Le filet utilise le
 nouveau seuil dès l’appel suivant.
 
+Depuis l’interface web, « Compactage automatique à … » abaisse le filet à un
+nombre de jetons choisi (10 000 au moins), pour la session ou par défaut
+(`compactAt` dans `preferences.json`). La fenêtre reste celle du modèle,
+l’invitation suit dans la même proportion, et un seuil plus haut que le filet
+d’origine est sans effet. Voir [l’interface web](interface-web.md).
+
 Après un refus, la prochaine tentative automatique attend une hausse
 d’occupation d’au moins 5 % de la fenêtre ou trois appels du principal. Une
 demande explicite de l’agent ou de l’utilisateur peut relancer une synthèse

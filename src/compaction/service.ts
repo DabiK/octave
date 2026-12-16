@@ -23,8 +23,12 @@ export interface CompactionOptions {
   maxSummaryChars?: number;
   timeoutMs?: number;
   useProviderUsage?: boolean;
-  percentages?: { invite?: number; net?: number; windowCap?: number };
+  /** `compactAt` abaisse le filet à ce nombre de jetons sans réduire la fenêtre ; l'invitation suit dans la même proportion. */
+  percentages?: { invite?: number; net?: number; windowCap?: number; compactAt?: number };
 }
+/** Plus petit seuil de compactage réglable : en dessous, l'invite seule ne tiendrait plus sous le filet. */
+export const MIN_COMPACT_AT = 10_000;
+export const COMPACT_AT_INVALID = `Seuil de compactage invalide : un nombre entier de jetons, ${MIN_COMPACT_AT.toLocaleString("fr-FR")} au moins.`;
 type CompactionTrigger = "agent" | "user" | "net";
 export type CompactMode = "on" | "off";
 export interface ContextGauge { tokens: number; window: number; percent: number; source: "usage" | "estimate" }
@@ -75,7 +79,8 @@ export class CompactionService {
 
   private readonly snapshotNames?: SnapshotNames;
   private readonly onTrace?: ReplObserver;
-  private readonly configuration: CompactionOptions;
+  private configuration: CompactionOptions;
+  private modelWindow: number;
   private readonly transcript?: () => AgentMessage[];
   private lastContext: AgentMessage[] = [];
   private readonly previousArchives: readonly ArchiveReader[];
@@ -87,7 +92,8 @@ export class CompactionService {
     this.previousArchives = previousArchives;
     this.snapshotNames = snapshotNames;
     this.onTrace = onTrace;
-    this.bounds = this.resolveBounds(configuration.contextWindow ?? 128_000);
+    this.modelWindow = configuration.contextWindow ?? 128_000;
+    this.bounds = this.resolveBounds(this.modelWindow);
     const options = this.options;
     if (!options.objective?.trim() || options.objective.length > 16_384) throw new Error("Objectif compaction invalide.");
     this.archive = new Archive(options.directory, secrets);
@@ -102,14 +108,22 @@ export class CompactionService {
   get lastSummaryUsage() { return this.lastUsage; }
   get options(): Readonly<Bounds> { return this.bounds; }
 
-  private resolveBounds(modelWindow: number): Bounds {
-    const { percentages, useProviderUsage: _, ...options } = this.configuration;
-    const policy = percentages && compactionPercentages(percentages);
-    const cap = percentages?.windowCap;
+  /** Filet et invitation en jetons. Un filet abaissé par `compactAt` entraîne l'invitation dans la même proportion. */
+  private policyTokens(window: number, percentages: NonNullable<CompactionOptions["percentages"]>) {
+    const { invite, net } = compactionPercentages(percentages);
+    const full = Math.floor(window * net / 100), threshold = Math.min(full, percentages.compactAt ?? full);
+    return { threshold, invitation: window * invite / 100 * (full ? threshold / full : 1) };
+  }
+
+  private resolveBounds(modelWindow: number, percentages = this.configuration.percentages): Bounds {
+    const { percentages: _policy, useProviderUsage: _, ...options } = this.configuration;
+    const cap = percentages?.windowCap, at = percentages?.compactAt;
     if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) throw new Error("Fenêtre de compaction invalide.");
+    if (at !== undefined && (!Number.isSafeInteger(at) || at < MIN_COMPACT_AT)) throw new Error(COMPACT_AT_INVALID);
     const window = Math.min(modelWindow, cap ?? modelWindow);
-    const threshold = policy ? Math.floor(window * policy.net / 100) : window;
-    const invitation = policy ? Math.floor(window * policy.invite / 100) : 0;
+    const policy = percentages && this.policyTokens(window, percentages);
+    const threshold = policy ? policy.threshold : window;
+    const invitation = policy ? Math.floor(policy.invitation) : 0;
     const reserve = policy ? Math.min(8192, Math.max(1, Math.floor(window / 10)), window - invitation - 1) : 8192;
     const o: Bounds = { ...options, contextWindow: window, thresholdTokens: options.thresholdTokens ?? threshold,
       reserveTokens: options.reserveTokens ?? reserve,
@@ -129,6 +143,7 @@ export class CompactionService {
   configureModel(window: number): void {
     if (this.configuration.percentages) {
       const bounds = this.resolveBounds(window);
+      this.modelWindow = window;
       // Le dernier comptage réel reste le repère du même historique jusqu’au prochain appel.
       if (bounds.contextWindow !== this.bounds.contextWindow) {
         this.bounds = bounds;
@@ -139,6 +154,28 @@ export class CompactionService {
     } else if (window < this.options.contextWindow) {
       throw new Error("Fenêtre du modèle inférieure à la configuration de compaction ; démarrez une nouvelle session.");
     }
+  }
+
+  /** Seuil du compactage automatique, en jetons ; `undefined` rend le seuil d'origine. Validé avant d'être retenu. */
+  configureThreshold(compactAt?: number): void {
+    const { compactAt: _previous, ...percentages } = this.configuration.percentages ?? {};
+    if (!this.configuration.percentages) throw new Error("Seuil de compactage réglable seulement en session interactive.");
+    const next = compactAt === undefined ? percentages : { ...percentages, compactAt };
+    const bounds = this.resolveBounds(this.modelWindow, next);
+    this.configuration = { ...this.configuration, percentages: next };
+    this.bounds = bounds;
+    this.invited = false;
+    this.netRefusal = undefined;
+    this.lastAttempt = undefined;
+  }
+
+  /** Seuil en vigueur, seuil d'origine (sans choix) et seuil choisi, pour les interfaces. */
+  get thresholds(): { adjustable: boolean; window: number; compactAt: number; automatic: number; chosen?: number } {
+    const { compactAt: chosen, ...percentages } = this.configuration.percentages ?? {};
+    const adjustable = Boolean(this.configuration.percentages);
+    const origin = adjustable ? this.resolveBounds(this.modelWindow, percentages) : this.options;
+    return { adjustable, window: this.options.contextWindow, compactAt: this.ceiling,
+      automatic: Math.min(origin.thresholdTokens, origin.contextWindow - origin.reserveTokens), ...(chosen !== undefined ? { chosen } : {}) };
   }
 
   addSecrets(values: Iterable<string>): void { this.archive.addSecrets(values); }
@@ -196,7 +233,7 @@ export class CompactionService {
   notice(): { text: string; percent: number } | undefined {
     if (!this.configuration.percentages) return;
     const { tokens, window, percent } = this.occupation();
-    if (tokens <= window * compactionPercentages(this.configuration.percentages).invite / 100) {
+    if (tokens <= this.policyTokens(window, this.configuration.percentages).invitation) {
       this.invited = false;
       return;
     }
@@ -249,7 +286,7 @@ export class CompactionService {
     }
   }
 
-  private view(messages: AgentMessage[], refs: Map<AgentMessage, SourceRef>, active = this.active): AgentMessage[] {
+  private view(messages: AgentMessage[], refs: Map<AgentMessage, SourceRef>, active = this.active, added?: AgentMessage[]): AgentMessage[] {
     if (!active) return messages;
     const visible = messages.filter(message => !active.hidden.has(refs.get(message)?.id ?? ""));
     // Stable system and original request stay at the front. Snapshots belong to
@@ -259,23 +296,31 @@ export class CompactionService {
     if (visible[prefix]?.role === "user") prefix++;
     const summary: AgentMessage = { role: "user", content: `[Synthèse courante de passation ${active.id}; archive ${JSON.stringify(active.ref)}]\n${active.summary}`, timestamp: 0 };
     const projection = [...visible.slice(0, prefix), summary, ...visible.slice(prefix)];
+    added?.push(summary);
     if (active.pythonState) {
       // Follow even the latest protected request; never split a call/result pair.
       const position = projection.findLastIndex(message => message.role === "user") + 1;
-      projection.splice(position, 0, { role: "user", content: active.pythonState, timestamp: 0 });
+      const state: AgentMessage = { role: "user", content: active.pythonState, timestamp: 0 };
+      projection.splice(position, 0, state);
+      added?.push(state);
     }
     return projection;
   }
 
   /** Projection courante, sans lecture d'archive ni nouvelle synthèse. */
-  resumeMessages(messages: AgentMessage[]): AgentMessage[] {
+  resumeMessages(messages: AgentMessage[]): AgentMessage[] { return this.projection(messages).messages; }
+
+  /** Projection courante, avec ce que la compaction y ajoute (`added`) et le nombre de messages qu'elle en retire. Pour mesurer. */
+  projection(messages: AgentMessage[]): { messages: AgentMessage[]; added: AgentMessage[]; hidden: number } {
     messages = replayable(messages);
-    if (!this.active) return messages;
+    const added: AgentMessage[] = [];
+    if (!this.active) return { messages, added, hidden: 0 };
     const refs = new Map(messages.flatMap(message => {
       const ref = this.references.get(message);
       return ref ? [[message, ref] as const] : [];
     }));
-    return this.view(messages, refs);
+    const view = this.view(messages, refs, this.active, added);
+    return { messages: view, added, hidden: messages.length + added.length - view.length };
   }
 
   private async afterPublication(candidate: Active, messages: AgentMessage[], refs: Map<AgentMessage, SourceRef>,

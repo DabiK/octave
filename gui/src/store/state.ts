@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Activity, AuthStep, Branch, Coordination, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -59,7 +59,9 @@ export type ThreadItem =
   | { kind: "note"; key: string; text: string };
 
 export interface AppState {
-  session: { id: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number } | undefined;
+  session: { id: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;
+    /** Dernière jauge du contexte du principal lue dans le journal : jetons utilisés, fenêtre, origine de la mesure. */
+    gauge?: ContextGauge } | undefined;
   /** Vrai entre `hello` et `live` : les événements relus racontent le passé et ne changent pas l'activité. */
   replaying: boolean;
   lastSeq: number;
@@ -96,6 +98,8 @@ export interface AppState {
   variable: { agentId: string; value: PythonValue } | undefined;
   /** Dernière vue de coordination lue dans le moteur. */
   coordination: Coordination | undefined;
+  /** Dernière répartition du contexte du principal lue dans le moteur : des compteurs seulement. */
+  context: ContextBreakdown | undefined;
   /** Branches isolées ouvertes, et le dernier diff lu. */
   branches: Branch[] | undefined;
   diff: { agentId: string; patch: string; truncated: boolean } | undefined;
@@ -111,7 +115,7 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, variable: undefined, coordination: undefined, context: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
 }
 
 /** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */

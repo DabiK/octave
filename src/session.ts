@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { CompactionService } from "./compaction/service.ts";
+import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
+import { contextParts } from "./context-breakdown.ts";
+import type { ContextBreakdown } from "./context-breakdown.ts";
 import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
@@ -387,17 +389,23 @@ export class AgentSession {
   get thinking() { return thinkingPolicy(this.model, this.effort); }
 
   /** Idle changes preserve the transcript, Python namespace and provider session identity. */
-  configure(settings: { model?: string; effort?: string }): void {
+  configure(settings: { model?: string; effort?: string; compactAt?: number }): void {
     if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.children.values()].some(child => child.status === "running")) {
-      throw new AgentRunError("Attendre la fin du travail avant de changer le modèle ou l'effort.");
+      throw new AgentRunError("Attendre la fin du travail avant de changer le modèle, l'effort ou le seuil de compactage.");
     }
     if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session fermée.");
     if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
-    const model = settings.model ? this.access.resolve(settings.model) : this.model;
-    if (model !== this.model) {
-      try { this.compaction?.configureModel(model.contextWindow); }
-      catch (error) { throw new AgentRunError((error as Error).message); }
+    // Zéro rend le seuil d'origine. Tout est validé avant le premier changement.
+    const { compactAt } = settings;
+    if (compactAt !== undefined) {
+      if (!this.compaction?.thresholds.adjustable) throw new AgentRunError("Compaction désactivée pour cette session : aucun seuil de compactage à régler.");
+      if (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT)) throw new AgentRunError(COMPACT_AT_INVALID);
     }
+    const model = settings.model ? this.access.resolve(settings.model) : this.model;
+    try {
+      if (model !== this.model) this.compaction?.configureModel(model.contextWindow);
+      if (compactAt !== undefined) this.compaction!.configureThreshold(compactAt || undefined);
+    } catch (error) { throw new AgentRunError((error as Error).message); }
     const effort = settings.effort as ModelThinkingLevel ?? this.effort;
     const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort;
     this.model = model;
@@ -410,6 +418,19 @@ export class AgentSession {
       this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(persist);
     }
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, ...this.thinking });
+  }
+
+  /** Ce que le principal envoie au modèle, en compteurs seulement. Lecture de l'état JavaScript, possible pendant un tour. */
+  context(): ContextBreakdown {
+    const messages = this.agent.state.messages;
+    const projection = this.compaction?.projection(messages) ?? { messages, added: [], hidden: 0 };
+    const parts = contextParts(projection.messages, new Set(projection.added));
+    if (this.compaction) {
+      return { ...this.compaction.occupation(), parts, compaction: { enabled: true, compactAt: this.compaction.ceiling, compacted: projection.hidden } };
+    }
+    // Sans compaction, aucun usage n'est suivi : le total est la somme des portions estimées.
+    const tokens = parts.reduce((total, part) => total + part.tokens, 0), window = this.model.contextWindow;
+    return { tokens, window, percent: window > 0 ? Math.round(tokens / window * 100) : 0, source: "estimate", parts, compaction: { enabled: false } };
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */

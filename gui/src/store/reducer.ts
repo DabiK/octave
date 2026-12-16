@@ -1,6 +1,6 @@
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
-import { isFields } from "../protocol/frames.ts";
+import { contextGauge, isFields } from "../protocol/frames.ts";
 import type { Fields, Frame, JournalEvent, TaskResult, UserEvent } from "../protocol/frames.ts";
 import { initialState } from "./state.ts";
 import type { AgentInfo, AgentStatus, AppState, Cell, ThreadItem } from "./state.ts";
@@ -185,8 +185,14 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     case "context_gauge":
-      if (main && session && typeof data.percent === "number") session.contextPercent = data.percent;
+      if (main && session && typeof data.percent === "number") { session.contextPercent = data.percent; session.gauge = contextGauge(data); }
       break;
+    case "compaction_finished": {
+      // La mesure d'après compaction vaut jusqu'au prochain appel du modèle.
+      const after = main && session ? contextGauge(data.after) : undefined;
+      if (after) { session!.contextPercent = after.percent; session!.gauge = after; }
+      break;
+    }
     case "tool_started": {
       if (data.toolName !== "python_repl") break;
       const cell = newCell(state, event, agentId), id = str(data.toolCallId);
@@ -309,7 +315,7 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; state.coordination = undefined; state.branches = undefined; state.diff = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.branches = undefined; state.diff = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -354,6 +360,7 @@ function apply(state: AppState, frame: Frame): void {
       break;
     case "variable": state.variable = { agentId: frame.agentId, value: frame.value }; break;
     case "coordination": state.coordination = frame.coordination; break;
+    case "context": state.context = frame.context; break;
     case "branches":
       state.branches = frame.branches;
       // Le diff d'une branche intégrée ou abandonnée ne décrit plus rien.
