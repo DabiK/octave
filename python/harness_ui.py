@@ -202,10 +202,28 @@ class FlowWidget(Widget):
             data["status"] = self._status
         return data
 
+    async def _send(self):
+        return await Widget.update(self, self._data())
+
+    async def update(self, data):
+        """Fusionner : 'step' et 'status' pilotent le schéma, les autres clés complètent la spec (contrôlée)."""
+        if not isinstance(data, dict):
+            raise TypeError("FlowWidget.update attend un dict ; await w.redraw(spec) remplace tout le schéma")
+        spec = {**self._spec, **{key: value for key, value in data.items() if key not in ("step", "status")}}
+        problems = check_flow(spec)
+        if problems:
+            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+        self._spec = spec
+        if "step" in data:
+            self._step = None if data["step"] is None else int(data["step"])
+        if "status" in data:
+            self._status = dict(data["status"] or {})
+        return await self._send()
+
     async def goto(self, step):
         """Afficher l'étape n (à partir de 1) ; la personne peut toujours naviguer elle-même."""
         self._step = int(step)
-        return await self.update(self._data())
+        return await self._send()
 
     async def status(self, node_id, state=None):
         """Marquer un bloc : 'running' (ambre, pulsé), 'done' (vert), 'error' (rouge) ; None efface."""
@@ -215,7 +233,7 @@ class FlowWidget(Widget):
             self._status[node_id] = state
         else:
             raise ValueError("état : 'running', 'done', 'error' ou None")
-        return await self.update(self._data())
+        return await self._send()
 
     async def redraw(self, spec):
         """Remplacer la spec (blocs, liens, étapes), après le même contrôle que ui.flow."""
@@ -223,7 +241,7 @@ class FlowWidget(Widget):
         if problems:
             raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
         self._spec = {key: value for key, value in spec.items() if key not in ("step", "status")}
-        return await self.update(self._data())
+        return await self._send()
 
 
 class UI:

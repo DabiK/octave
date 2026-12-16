@@ -1,4 +1,18 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { FLOW_RUNTIME, KIT_CSS } from "./widget-flow.ts";
+
+// Les polices de l'app, intégrées : le cadre n'a droit qu'aux sources data: (font-src) et ne peut rien charger de l'app.
+function embeddedFont(family: string, file: string): string {
+  try {
+    const data = readFileSync(createRequire(import.meta.url).resolve(file)).toString("base64");
+    return `@font-face { font-family: "${family}"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(data:font/woff2;base64,${data}) format("woff2"); }`;
+  } catch {
+    return "";
+  }
+}
+const FONTS = embeddedFont("Geist Variable", "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2")
+  + embeddedFont("Geist Mono Variable", "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2");
 
 // Cadre des widgets d'agent : un seul fichier, servi avec sa propre politique de contenu.
 // La page l'ouvre en `sandbox="allow-scripts"` (origine opaque) : aucun sous-fichier ne passerait
@@ -111,8 +125,10 @@ ${FLOW_RUNTIME}
 export const WIDGET_FRAME_HTML = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><title>Widget</title>
 <style>
+  ${FONTS}
   :root { --bg: #161616; --panel: #1C1C1B; --raised: #262625; --line: #2C2C2A; --line-strong: #3A3A37; --text: #EDEDEA; --muted: #A1A19B;
-    --faint: #6F6F6A; --green: #4CC38A; --red: #F08A80; --amber: #E8B45A; --sans: system-ui, -apple-system, sans-serif; --mono: ui-monospace, monospace; }
+    --faint: #6F6F6A; --green: #4CC38A; --red: #F08A80; --amber: #E8B45A;
+    --sans: "Geist Variable", system-ui, -apple-system, sans-serif; --mono: "Geist Mono Variable", ui-monospace, monospace; }
   html, body { margin: 0; background: transparent; }
   body { color: var(--text); font: 14px/1.5 var(--sans); overflow-x: auto; }
   *, *::before, *::after { box-sizing: border-box; }

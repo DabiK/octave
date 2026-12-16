@@ -12,7 +12,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import vm from "node:vm";
 import { startGuiServer } from "../gui/server/static.ts";
 import { WIDGET_FRAME_HTML } from "../gui/server/widget-frame.ts";
-import { flowLayout } from "../gui/server/widget-flow.ts";
+import { FLOW_RUNTIME, flowDirection, flowLayout } from "../gui/server/widget-flow.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
@@ -100,6 +100,24 @@ test("Un événement de widget non lu s'annonce au prochain appel du modèle", t
   assert.ok(!contexts[0]!.includes("Événement de widget en attente"));
   assert.ok(contexts[1]!.includes("Événement de widget en attente"), "avis au deuxième appel");
   assert.ok(!contexts[2]!.includes("Événement de widget en attente · "), "avis donné une seule fois");
+  assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
+});
+
+test("Un clic reçu entre deux tours s'annonce au premier appel du tour suivant", timeout, async t => {
+  const contexts: string[] = [];
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, undefined, `assert [e["name"] for e in w.events()] == ["clic"]`, undefined];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
+    selector, undefined, { cwd: folder(t), resourceDiscovery: "none" });
+  t.after(() => session.close());
+  let id = "";
+  session.widgets.connect(frame => { if (frame.op === "open") id = frame.widget.id; });
+  await session.runTurn("montrer");
+  assert.ok(id && !contexts.some(context => context.includes("Événement de widget en attente")));
+  session.widgets.deliver(id, "clic", null);
+  await session.runTurn("et alors ?");
+  assert.equal(contexts.length, 4);
+  assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id), "avis au premier appel du tour suivant");
+  assert.ok(!contexts[3]!.includes("Événement de widget en attente · "), "avis donné une seule fois");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
@@ -198,6 +216,8 @@ test("Le cadre des widgets a sa propre politique : scripts en ligne, aucune conn
   assert.equal(frame.body, WIDGET_FRAME_HTML);
   new vm.Script(scripts[0]!, { filename: "widget-frame.js" });
   assert.match(scripts[0]!, /flow\(target, spec\) \{ return createFlow\(target, spec\); \}/);
+  assert.match(frame.body, /font-family: "Geist Variable"; [^}]*src: url\(data:font\/woff2;base64,/, "police de l'app intégrée");
+  assert.match(frame.csp, /font-src data:/);
 });
 
 test("Le placement d'un schéma suit le flux, écarte les liens retour et reste identique une fois recopié dans le cadre", () => {
@@ -219,6 +239,17 @@ test("Le placement d'un schéma suit le flux, écarte les liens retour et reste 
   assert.deepEqual(flowLayout({ nodes: "x" }), { nodes: {}, edges: [], box: { x: -14, y: -14, w: 28, h: 28 } });
   const copied = vm.runInNewContext("(" + flowLayout.toString() + ")") as typeof flowLayout;
   assert.deepEqual(JSON.parse(JSON.stringify(copied(spec))), JSON.parse(JSON.stringify(layout)), "le cadre exécute le même placement");
+});
+
+test("Un flux en ligne trop large pour le widget passe de haut en bas, comme dans le cadre", () => {
+  const long = { direction: "LR", nodes: ["Cellule Python", "PythonRuntime", "AgentSession", "Agent Pi enfant"].map((label, i) => ({ id: "n" + i, label, sub: "une seconde ligne assez longue" })),
+    edges: [0, 1, 2].map(i => ({ from: "n" + i, to: "n" + (i + 1), label: "étiquette de lien longue" })) };
+  assert.equal(flowDirection(long, 690), "TB", "690 px ne suffisent pas");
+  assert.equal(flowDirection(long, 2400), "LR", "la préférence tient quand la place suffit");
+  assert.equal(flowDirection({ ...long, direction: "TB" }, 2400), "TB");
+  assert.equal(flowDirection({ nodes: [{ id: "a", label: "A" }] }, 300), "LR");
+  const frame = vm.runInNewContext(FLOW_RUNTIME.slice(0, FLOW_RUNTIME.indexOf("const FLOW_COLORS")) + ";flowDirectionOf") as typeof flowDirection;
+  assert.deepEqual([frame(long, 690), frame(long, 2400)], ["TB", "LR"], "le cadre fait le même choix");
 });
 
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
@@ -245,6 +276,7 @@ w = await ui.flow(spec, step=1)
 assert type(w).__name__ == "FlowWidget" and w.title == "Connexion"
 assert await w.goto(2) == 2
 await w.status("api", "running")
+assert await w.update({"step": 1}) == 4
 try:
     await w.status("api", "perdu")
     raise AssertionError("état accepté")
@@ -259,5 +291,6 @@ print(repr(w))`);
   assert.deepEqual(open.op === "open" && (open.widget.data as { step?: number }).step, 1);
   const last = frames.filter(frame => frame.op === "data").at(-1);
   assert.ok(last?.op === "data");
-  assert.deepEqual([(last.data as { step?: number }).step, (last.data as { status?: unknown }).status], [2, { api: "running" }]);
+  assert.deepEqual([(last.data as { step?: number }).step, (last.data as { status?: unknown }).status], [1, { api: "running" }]);
+  assert.equal((last.data as { nodes?: unknown[] }).nodes?.length, 2, "update fusionne au lieu d'effacer la spec");
 });

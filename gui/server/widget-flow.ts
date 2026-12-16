@@ -133,6 +133,13 @@ export function flowLayout(spec: unknown): FlowLayout {
   return { nodes: boxes, edges: paths, box: { x: minX - pad, y: minY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad } };
 }
 
+/** Direction effective : `TB` demandé, ou `LR` qui ne tiendrait pas dans `width` sans réduire son texte de plus d'un cinquième. */
+export function flowDirection(spec: unknown, width: number): "LR" | "TB" {
+  const fields = spec !== null && typeof spec === "object" && !Array.isArray(spec) ? spec as Record<string, unknown> : {};
+  if (fields.direction === "TB") return "TB";
+  return flowLayout(fields).box.w * 0.82 > width ? "TB" : "LR";
+}
+
 /** Styles du kit, sur les variables de thème que la page transmet au cadre. */
 export const KIT_CSS = `
   :root { --o-surface: var(--panel); --o-orange: #E39A62; --o-blue: #7FA8E6; --o-green: var(--green); --o-violet: #AA96E6;
@@ -250,7 +257,7 @@ const renderer = String.raw`
       nodeEls.clear(); edgeEls.clear(); edgeOf.clear(); nodesById.clear();
       // La direction est une préférence : un flux en ligne trop large pour le widget passe de haut en bas
       // plutôt que de réduire son texte de plus d'un cinquième.
-      vertical = spec.direction === "TB" || tooWide();
+      vertical = flowDirectionOf(spec, availableWidth()) === "TB";
       layout = flowLayoutOf(vertical ? Object.assign({}, spec, { direction: "TB" }) : spec);
       const defs = svgNode("defs", {}, svg);
       for (const variant of ["", "-hl"]) {
@@ -378,16 +385,13 @@ const renderer = String.raw`
       };
       cameraFrame = requestAnimationFrame(tick);
     }
-    function tooWide() {
-      if (spec.direction === "TB") return false;
-      const width = wrap.clientWidth || host.clientWidth || 640;
-      return flowLayoutOf(spec).box.w * 0.82 > width;
-    }
+    function availableWidth() { return wrap.clientWidth || host.clientWidth || 640; }
     function size() {
       if (!layout) return;
-      if (spec.direction !== "TB" && tooWide() !== vertical) { build(); paint(true); }
-      const width = wrap.clientWidth || 640;
-      svg.style.height = Math.round(Math.max(96, Math.min(440, width * layout.box.h / layout.box.w))) + "px";
+      if ((flowDirectionOf(spec, availableWidth()) === "TB") !== vertical) { build(); paint(true); }
+      // Échelle naturelle, jamais agrandie au-delà de ×1,15 ; un peu de hauteur en plus quand les étapes cadrent une partie.
+      const width = wrap.clientWidth || 640, scale = Math.min(1.15, width / layout.box.w);
+      svg.style.height = Math.round(Math.max(steps.length > 1 ? 120 : 80, Math.min(440, layout.box.h * scale))) + "px";
     }
     function addPacket(raw, visibleCheck, once) {
       if (!raw || typeof raw.from !== "string" || typeof raw.to !== "string") return;
@@ -504,4 +508,5 @@ const renderer = String.raw`
 `;
 
 /** Code du cadre : le placement recopié de `flowLayout`, puis le rendu ; définit `createFlow(cible, spec)`. */
-export const FLOW_RUNTIME = "const flowLayoutOf = " + flowLayout.toString() + ";\n" + renderer;
+export const FLOW_RUNTIME = "const flowLayoutOf = " + flowLayout.toString() + ";\n"
+  + "const flowDirectionOf = " + flowDirection.toString().replace("flowLayout(", "flowLayoutOf(") + ";\n" + renderer;

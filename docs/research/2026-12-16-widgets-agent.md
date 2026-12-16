@@ -73,6 +73,8 @@ Le rendu est volontairement plus sobre que celui du skill :
 
 Les couleurs du skill (`orange`, `blue`, `green`, `violet`, `red`, `teal`, `yellow`, `slate`) deviennent des variables `--o-*`, réglées pour le thème sombre et le thème clair. Le vert et le rouge reprennent ceux de l'app.
 
+Le cadre intègre les polices de l'app, Geist et Geist Mono (alphabet latin, licence OFL), en `data:`. C'est la seule source de police que sa politique de contenu autorise. Les caractères hors de cet alphabet retombent sur la police du système.
+
 Le cadre fournit aussi des styles prêts, aux couleurs de l'interface : `button`, `.o-card`, `.o-row`, `.o-stack`, `.o-muted`, `.o-tag`, `.o-dot` (`.ok`, `.err`, `.run`), `.o-bar > i` (avec `--v`), `.o-table`.
 
 ## Isolation
@@ -115,7 +117,7 @@ Pour chacune, on relève :
 - **Affichage.** La cellule guidée s'exécute en 0 s. Le widget apparaît sous sa cellule, montre « Compteur : 2 » après `w.update`, et l'abonnement `agents` affiche « 1 agent(s) : session running ». La console ne montre aucune erreur de politique de contenu.
 - **Retour.** Deux clics sur le bouton du widget arrivent dans `w.events()` dans l'ordre, avec leur horodatage. `ui.list()` rend `pending: 0` après la lecture.
 - **Défaut trouvé et corrigé.** Au premier affichage le cadre restait blanc : l'iframe annonçait `ready` avant que la page ait branché son écouteur, et le message se perdait. L'écouteur est maintenant branché dans le même passage que l'insertion de l'iframe (`useLayoutEffect`). Le cas n'apparaît qu'avec un vrai navigateur et une page déjà chargée, d'où sa découverte à cet essai.
-- **Avis non relevé.** L'avis d'événement en attente arrive bien au modèle (test hors réseau). Mais au tour suivant l'agent répond ne pas l'avoir vu : il a découvert les clics en lisant `w.events()`. L'avis était pourtant joint au premier appel de ce tour. Sa réponse ne dit pas s'il l'a ignoré ou s'il le nie à tort ; les essais suivants le diront.
+- **Avis non relevé.** L'avis d'événement en attente arrive bien au modèle (test hors réseau). Mais au tour suivant l'agent répond ne pas l'avoir vu : il a découvert les clics en lisant `w.events()`. Un test hors réseau rejoue ce cas : clic entre deux tours, avis joint au premier appel du tour suivant, une seule fois. L'agent avait donc l'avis sous les yeux et l'a ignoré.
 
 ### Essai 1 : explication d'architecture, sans primitive de schéma
 
