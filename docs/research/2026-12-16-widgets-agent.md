@@ -168,7 +168,10 @@ Les coûts sont des estimations calculées par le harnais (`totalFromProvider: f
 | Essai 1 bis | 0,069 $ |
 | Essai 2 | 0,076 $ |
 | Essai 3 | 0,028 $ |
-| **Total** | **≈ 0,26 $** |
+| Vérifications après relecture (4 cellules dictées) | 0,059 $ |
+| **Total** | **≈ 0,32 $** |
+
+La session de test de la personne sur son instance n'est pas comptée ici. Elle a demandé une explication de `task.spawn`, puis « Montre le moi », et a obtenu un schéma `ui.flow`.
 
 ### Relecture indépendante
 
@@ -176,9 +179,16 @@ Un relecteur distinct a reçu le diff, le critère de validation et `AGENTS.md`.
 
 **Corrigés, chacun avec un test hors réseau qui échouait avant :**
 
-- **Brouillon imposé.** Un script pouvait écrire en boucle dans la zone de saisie, devant le texte en cours de frappe. Désormais :
-  - un brouillon n'est accepté qu'après un clic ou une touche dans le widget, au plus un toutes les 2 s ;
-  - il ne remplit qu'une zone vide ; sinon « Remplacer ma saisie » ou « Ignorer » s'affiche, et la saisie reste intacte.
+- **Brouillon imposé.** Un script pouvait écrire en boucle dans la zone de saisie, devant le texte en cours de frappe. Désormais, un brouillon n'est accepté que si trois conditions sont réunies :
+  - la page a une activation récente (`navigator.userActivation.isActive`) ;
+  - le focus est dans le cadre de ce widget ;
+  - le dernier brouillon accepté date d'au moins 2 s.
+  - Un brouillon accepté consomme le geste : le focus quitte le cadre, et il faut un nouveau clic pour en proposer un autre. Le brouillon ne remplit qu'une zone vide ; sinon « Remplacer ma saisie » ou « Ignorer » s'affiche, et la saisie reste intacte.
+  - **Vérification avec de vraies entrées.** Un widget appelle `octave.draft("intrus")` toutes les 400 ms.
+    - La personne tape dans la zone de saisie : la page est active, mais tout est refusé, car le focus n'est pas dans le widget.
+    - Un clic sur « Proposer » est accepté.
+    - Avant la consommation du geste, « intrus » remplaçait la proposition 2 s plus tard. Après, plus rien n'arrive pendant 7 s.
+  - Le contrôle de focus et la consommation du geste vivent dans la vue. Seule la règle de débit est testée hors navigateur.
 - **Étape ramenée par une marque.** Une marque d'état ramenait la personne à l'étape de l'agent, et la dernière marque effacée restait affichée. Désormais :
   - chaque donnée de schéma porte `status`, même vide, et une révision `stepRev` ;
   - le cadre n'applique une étape qu'à une nouvelle révision.
