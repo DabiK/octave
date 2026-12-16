@@ -87,10 +87,14 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
           break;
         }
         case "draft": {
-          // Le clic dans le cadre active aussi la page : sans geste récent, c'est le script qui écrit, pas la personne.
-          const now = Date.now(), refusal = draftRefusal(message.text, navigator.userActivation?.isActive === true, lastDraft.current, now);
+          // Geste récent ET focus dans ce cadre : une frappe dans la zone de saisie ou un clic ailleurs active aussi la page,
+          // mais ne vient pas de ce widget.
+          const gesture = navigator.userActivation?.isActive === true && document.activeElement === frame.current;
+          const now = Date.now(), refusal = draftRefusal(message.text, gesture, lastDraft.current, now);
           if (refusal) { report(refusal); break; }
           lastDraft.current = now;
+          // Le geste est consommé : le focus quitte le cadre, un autre brouillon demande un nouveau clic.
+          frame.current?.blur();
           host.draft(String(message.text).slice(0, 4096));
           break;
         }

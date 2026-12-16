@@ -7,14 +7,15 @@ from harness_wait import wait_request
 
 _SDK = """Kit JavaScript du widget (objet global octave) :
 - octave.data : dernière donnée poussée par Python ; octave.on('data', d => ...) rappelée à chaque w.update(d), et tout de suite si une donnée existe.
-- octave.subscribe(sujet, v => ...) : état du harnais, poussé à chaque changement. Rend une fonction de désabonnement.
+- octave.subscribe(sujet, v => ...) : état du harnais, poussé à chaque changement (16 abonnements au plus). Rend une fonction de désabonnement.
     'session'   {title, activity: 'idle'|'turn'|'closed', model, effort, gauge: {tokens, window, percent} | null}
     'agents'    [{id, name, parentId, kind: 'main'|'spawn'|'fork', status: 'running'|'done'|'error'|'cancelled', model, objective, cells, resultStatus, durationMs}]
     'cells'     [{number, agentId, status: 'running'|'ok'|'error'|'interrupted', label, startedAt, endedAt}] (50 dernières, sans sortie)
     'workflows' {runs: [{id, name, origin, status, started, steps: [{id, name, status, depth, started, ended}]}]}
     'lots'      {lots: [{board, id, version, owner, state, title}], spaces: [{name, version}]}
 - octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus) ; lis-le avec await w.next_event().
-- octave.draft(texte) : propose un texte dans la zone de saisie ; la personne l'envoie elle-même.
+- octave.draft(texte) : propose un texte dans la zone de saisie, seulement juste après un clic ou une touche dans le widget
+  (un toutes les 2 s) ; il remplit une zone vide, sinon la personne choisit de le reprendre, et l'envoie elle-même.
 - octave.flow(élément | sélecteur, spec) : dessine un schéma de flux pas à pas (même spec que ui.flow) ; rend {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|None), pulse(from, to, label)}.
 - octave.theme et variables CSS --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (clair ou sombre),
   plus les couleurs --o-blue --o-violet --o-teal --o-orange --o-yellow --o-slate --o-green --o-red.

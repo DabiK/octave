@@ -11,7 +11,7 @@ export function withinRate(times: readonly number[], now: number, perSecond: num
   return recent.length >= perSecond ? undefined : [...recent, now];
 }
 
-/** Un brouillon suit un geste dans le widget (clic, touche), au plus un toutes les 2 s ; sinon le motif du refus. */
+/** Un brouillon suit un geste dans le widget (geste récent, focus dans son cadre), au plus un toutes les 2 s ; sinon le motif du refus. */
 export function draftRefusal(text: unknown, gesture: boolean, lastAt: number, now: number): string | undefined {
   if (typeof text !== "string" || !text.trim()) return "Brouillon vide ignoré.";
   if (!gesture) return "Brouillon ignoré : il doit suivre un clic ou une touche dans le widget.";

@@ -132,7 +132,7 @@ except Exception as error:
     assert "Aucune interface web" in str(error), error`);
   assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
   assert.ok(!session.agent.state.systemPrompt.includes("ui.show"));
-  const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nprint(ui)`);
+  const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nassert "juste après un clic" in inspect.getdoc(ui.show) and "16 abonnements" in inspect.getdoc(ui.show)\nassert "ui.close(id)" in repr(ui)\nprint(ui)`);
   assert.match(help.stdout, /await ui\.show/);
 });
 
