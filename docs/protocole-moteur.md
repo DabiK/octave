@@ -8,9 +8,13 @@ L’upgrade exige un jeton valide (HTTP 401 en cas de refus) et un en-tête `Hos
 
 Chaque trame texte contient un objet JSON. Les commandes du client portent un `id` sous forme de chaîne.
 
+Pour `send`, générez un UUID en minuscules par demande et conservez-le jusqu’à confirmation. Le moteur enregistre la demande sur disque avant l’accusé positif. L’événement `request_accepted` porte ce même `requestId`. Il peut précéder l’accusé. L’acceptation ne garantit pas l’achèvement.
+
+Un renvoi avec le même UUID et le même texte dans la session ou une reprise de la même lignée retrouve le reçu. Si le tour est actif, le moteur confirme l’acceptation et laisse le tour se terminer. Au repos, il retourne le résultat enregistré ou signale une issue inconnue sans relancer le tour. Un autre texte sous le même identifiant est refusé. Les anciens identifiants locaux sont limités à la connexion courante. `steer` et `answer` restent éphémères.
+
 | Client → moteur | Effet |
 | --- | --- |
-| `{"type":"send","id":"a","text":"Bonjour"}` | Lance un tour du principal. Un second envoi pendant le tour reçoit « Une demande est déjà en cours. ». |
+| `{"type":"send","id":"a","text":"Bonjour"}` | Lance un tour du principal. Une autre demande pendant le tour reçoit « Une demande est déjà en cours. ». |
 | `{"type":"steer","id":"s","text":"Conserve le contrat"}` | Ajoute une correction au tour actif du principal. L’accusé confirme la mise en attente. Le journal publie ensuite un `user_message` sous le même `turnId`. Un tour absent ou terminé provoque un refus. |
 | `{"type":"answer","id":"r","question":"q1","text":"2"}` | Répond à une question ouverte pendant le tour. Le premier envoi valide gagne. Les autres reçoivent un accusé négatif. |
 | `{"type":"interrupt","id":"b"}` | Interrompt le tour en cours et conserve l’historique et Python tant que la session reste utilisable. Au repos, l’interruption est sans effet. |
@@ -50,7 +54,7 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 
 `compactAt` est un nombre entier de jetons, 10 000 au moins ; zéro rend le seuil d’origine. Il abaisse le filet du compactage automatique sans réduire la fenêtre : la jauge garde la fenêtre du modèle, et l’invitation faite à l’agent suit dans la même proportion. Un seuil plus haut que celui d’origine (85 % de la fenêtre par défaut) est sans effet. Une session sans compaction refuse `configure` avec `compactAt`. `settings.compaction` porte `enabled`, `window` et, quand la compaction est active, `compactAt` (seuil en vigueur), `automatic` (seuil d’origine) et `chosen` (choix de la session, absent sans choix). Un moteur plus ancien ne publie pas ce champ et refuse `compactAt` seul par « Commande inconnue ou invalide. ».
 
-Quand `settings.available` est faux, `send` est refusé avec `settings.reason`. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
+Quand `settings.available` est faux, le moteur refuse les nouvelles demandes avec `settings.reason`. La consultation des reçus reste possible au repos. Une clé ou un jeton n’apparaît jamais dans une trame ni dans le journal : la clé reçue par `set_key` est ajoutée au masque dès son enregistrement. Après une reconnexion, l’issue d’une connexion par navigateur se lit dans la trame `settings` suivante.
 
 Les trames `user` sont éphémères et sans numéro de journal. À chaque connexion, le moteur renvoie les questions encore ouvertes après `live`. Les notifications passées ne sont pas rejouées. Un client peut répondre par un numéro d’option à partir de 1 ou un texte libre. Toutes les interfaces reçoivent la clôture avec l’identifiant. La valeur de la réponse est réservée au Python du principal. Tout contenu que l’agent affiche ou réutilise ensuite suit les règles habituelles du REPL.
 
@@ -69,6 +73,9 @@ Le journal borne ses extraits à 4 096 caractères. `python_activity` compte les
 
 | Événement | Champs ajoutés |
 | --- | --- |
+| `resume_checkpoint`, `resume_saved` | Publication intermédiaire ou de fin de tour. `turns`, `generation`, `state` (`complete` ou `partial`), compteurs et noms ignorés. |
+| `resume_save_failed` | Une copie Python manquante porte `transcriptSaved: true`. Une publication en échec porte `state: "failed"` et le dernier tour durable. |
+| `model_attempt` | Début effectif d’une tentative du transport. `provider`, `callId`, `purpose`, `rank` à partir de 1. |
 | `model_retry` | Un nouvel essai est prévu pour l’appel `callId` (`purpose` : `agent` ou `compaction`) : `attempt` (rang, à partir de 1), `maxRetries`, `delayMs` (attente avant l’essai), `category`, `httpStatus?`. Aucun `model_started` ne suit : l’essai reste sous le même appel. |
 | `assistant_message` en erreur | `error` dit la catégorie en clair (« Échec du fournisseur après 3 nouveaux essais : limite de débit (429). »), avec `category`, `httpStatus?` et `retries?` (nouveaux essais faits). Une erreur née hors de l’appel au fournisseur garde l’ancien texte, sans catégorie. |
 | `agent_settled` d’un worker en échec | `category` et `httpStatus?` quand l’échec vient du fournisseur ; `error` le dit en clair et précise que le Python du worker est fermé. |

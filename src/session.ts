@@ -5,8 +5,10 @@ import { once } from "node:events";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { setImmediate } from "node:timers/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { ExecutionStore } from "./execution-store.ts";
+import type { Receipt } from "./execution-store.ts";
 import { fileURLToPath } from "node:url";
 import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
 import { contextParts } from "./context-breakdown.ts";
@@ -15,11 +17,12 @@ import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { Api, Model, ModelThinkingLevel, RetryPolicy, UserMessage } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
 import { AgentRunError, ProviderFailureError, runPrompt } from "./agent-run.ts";
-import type { ProviderFailure } from "./model-retry.ts";
+import { RetryCoordinator } from "./model-retry.ts";
+import type { ModelRetryPolicy, ProviderFailure } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
 import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
@@ -164,7 +167,7 @@ export interface SessionOptions {
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
   /** Nouveaux essais des appels modèle du principal, des workers et de la compaction ; par défaut `DEFAULT_MODEL_RETRY`. */
-  modelRetry?: RetryPolicy;
+  modelRetry?: ModelRetryPolicy;
   /** Recipient model calls between unread reminders. Zero keeps manual reading only. */
   teamReminderEvery?: number;
   /** Provider session of a fork: the parent's (default, shared cache routing) or a fresh one. */
@@ -233,12 +236,18 @@ export class AgentSession {
   private admissions = 0;
   private active = false;
   private acceptingChildren = true;
+  private readonly retries = new RetryCoordinator();
   private readonly modelCallBudget = { used: 0 };
   private stopped = false;
   private turnInterrupted = false;
   private closing?: Promise<void>;
   private settlingForSave?: Promise<void>;
   private resumeSaving?: Promise<void>;
+  private store?: ExecutionStore;
+  private receipt?: Receipt;
+  private batches = 0;
+  private saved?: { state: "complete" | "partial" | "failed"; turns: number; generation?: string };
+  get lastSave() { return this.saved; }
   private resumeNotice?: string;
   private resumeVersion?: Pick<ResumeBase, "transcript" | "versionDirectory" | "snapshot">;
   private turns: number;
@@ -264,7 +273,12 @@ export class AgentSession {
     this.turns = options.resume?.transcript.turns ?? 0;
     this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
-    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, retries: this.retries, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+      begin: this.beginOperation("main"),
+      afterBatch: async () => {
+        const save = this.options.resumeSave;
+        if (save && ++this.batches % (save.checkpointEvery ?? 1) === 0) await this.saveResume(save, undefined, true);
+      },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       reminders: this.reminders, user: this.user, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
@@ -308,6 +322,7 @@ export class AgentSession {
       const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project", options.subagents === "enabled");
       signal?.throwIfAborted();
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
+      if (options.resumeSave) session.store = await ExecutionStore.open(options.resumeSave.directory);
       const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;
       const resumeBootstrap = options.resumeSave ? `\n${forkImport}\ndel _harness_fork` : "";
       const boot = await runtime.execute(bootstrap(session.subagents, session.reminders) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
@@ -322,9 +337,19 @@ export class AgentSession {
           ? `${count} variables restaurées${failed.length ? ` ; non restaurées : ${failed.join(", ")} (à recalculer si besoin)` : ""}`
           : PYTHON_RESUME_MISSING;
         const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python relancé, ${status}. Les noms qui commencent par _ ne sont jamais sauvegardés. Les workers, checkpoints et l'espace partagé de la session précédente sont fermés.${archiveNote}]`;
-        options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, messages: transcript.messages.length, turns: transcript.turns,
-          restored: count, failed, python: transcript.python, ms: Math.round(performance.now() - resumeStarted), lastUser: lastMessageText(transcript.messages, "user"),
+        const pending = options.resume.pending;
+        if (pending && transcript.requestKey !== pending.key) {
+          session.agent.state.messages.push({ role: "user", timestamp: Date.parse(pending.acceptedAt), content: pending.prompt });
+        }
+        const recovery = pending ? " " + JSON.stringify([...(options.resume.interrupted ?? []), pending].map(request => ({
+          tour: request.turn,
+          operations: request.operations.slice(-24).map(({ agent, call, cell, state }) => ({ agent, call, cell, state })),
+          résultat: request.result?.ok ? request.result.text : request.result?.reason ?? "inconnu",
+        }))) : "";
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python relancé, ${status}. Les noms qui commencent par _ ne sont jamais sauvegardés. Les workers, checkpoints et l'espace partagé de la session précédente sont fermés.${archiveNote} ${options.resume.warning ?? ""}${recovery}]`;
+        options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
+          restored: count, failed, python: transcript.python, ms: Math.round(performance.now() - resumeStarted), lastUser: pending?.prompt ?? lastMessageText(transcript.messages, "user"),
+          ...(options.resume.warning ? { warning: options.resume.warning } : {}),
           lastAssistant: lastMessageText(transcript.messages, "assistant"),
           ...(previous?.unavailable ? { compactionArchive: COMPACTION_ARCHIVE_MISSING } : {}) });
       }
@@ -336,6 +361,7 @@ export class AgentSession {
   private async restorePython(base: ResumeBase, signal?: AbortSignal): Promise<{ restored: number; failed: string[] }> {
     this.runtime.adoptHistory(base.history);
     if (!base.snapshot) return { restored: 0, failed: [] };
+    signal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(this.options.resumeSave?.timeoutMs ?? 30_000)]);
     const temporary = await mkdtemp(join(tmpdir(), "harness-resume-"));
     try {
       const report = join(temporary, "restored.json");
@@ -347,32 +373,67 @@ export class AgentSession {
     } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 
-  private async saveResume(save: ResumeSaveOptions, configuration?: { model: string; effort: ModelThinkingLevel }): Promise<void> {
-    // Les consommateurs du tour (dont la diffusion de result) reprennent avant cette sauvegarde.
-    await setImmediate();
+  private settings(save: ResumeSaveOptions) {
+    return { schemaVersion: 1 as const, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
+      model: `${this.model.provider}/${this.model.id}`, effort: this.effort, subagents: this.subagents,
+      maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
+  }
+
+  admit(id: string, prompt: string, lookupOnly = false) {
+    if (!this.options.resumeSave || !this.store) return;
+    try {
+      return this.store.admit(id, prompt, this.settings(this.options.resumeSave), this.turns + 1, this.options.resume, lookupOnly);
+    } catch (error) {
+      if (error instanceof AgentRunError) throw error;
+      throw new AgentRunError("Impossible d’enregistrer la demande. Vérifiez le disque et les permissions.");
+    }
+  }
+
+  private beginOperation(agent: string) {
+    return (call: string, code: string) => {
+      if (!this.receipt || !this.store) return;
+      try {
+        const done = this.store.begin(this.receipt, agent, call, code);
+        return (cell: string, failed: boolean) => {
+          try { done(cell, failed); }
+          catch { throw new AgentRunError("Cellule exécutée, reçu indisponible. Vérifiez ses effets avant toute relance."); }
+        };
+      } catch { throw new AgentRunError("Cellule refusée avant exécution. Registre de reprise indisponible."); }
+    };
+  }
+
+  private async saveResume(save: ResumeSaveOptions, configuration?: { model: string; effort: ModelThinkingLevel }, checkpoint = false): Promise<void> {
     const started = performance.now();
     const events: Parameters<ReplObserver>[0][] = [];
     try {
       const reuse = configuration ? this.resumeVersion : undefined;
       if (configuration && !reuse) return;
-      const { messages: source, model } = this.agent.state;
-      const messages = reuse?.transcript.messages ?? [...(this.compaction?.resumeMessages(source) ?? source)];
-      const result = await writeResume(save.directory, { schemaVersion: 1, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
-        model: configuration?.model ?? `${model.provider}/${model.id}`, effort: configuration?.effort ?? this.effort,
-        subagents: this.subagents, maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" : "off",
-        turns: reuse?.transcript.turns ?? this.turns, messages },
+      const source = this.agent.state.messages;
+      const messages = reuse?.transcript.messages ?? (this.compaction?.resumeMessages(source) ?? source)
+        .filter(m => m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted"));
+      const requestKey = this.receipt?.key ?? reuse?.transcript.requestKey;
+      const result = await writeResume(save.directory, { ...this.settings(save), ...configuration,
+        ...(requestKey ? { requestKey } : {}), ...(checkpoint ? { checkpoint: true } : {}),
+        turns: reuse?.transcript.turns ?? this.turns + Number(checkpoint), messages },
       reuse ? { reuse } : { history: this.runtime.captureHistory(), snapshot: async directory => {
         if (!this.runtime.usable) throw new Error("Python indisponible.");
         const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
-        const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, undefined, resumeCell);
+        const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, AbortSignal.timeout(save.timeoutMs ?? 30_000), resumeCell);
         if (cell.status !== "ok") throw new Error("Échec de la copie Python.");
       } });
       this.resumeVersion = result;
-      events.push({ type: "resume_saved", messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
+      const generation = basename(result.versionDirectory);
+      if (this.receipt) {
+        this.receipt.generation = generation;
+        this.store!.save(this.receipt);
+      }
+      this.saved = { state: result.snapshot && !result.skipped.length ? "complete" : "partial", turns: result.transcript.turns, generation };
+      events.push({ type: checkpoint ? "resume_checkpoint" : "resume_saved", ...this.saved, messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
         python: result.transcript.python, bytes: result.bytes, ms: Math.round(performance.now() - started) });
       if (result.pythonFailure !== undefined) events.push({ type: "resume_save_failed", reason: result.pythonFailure, transcriptSaved: true });
     } catch (error) {
-      events.push({ type: "resume_save_failed", reason: error instanceof Error ? error.message : "Échec de la sauvegarde." });
+      this.saved = { state: "failed", turns: this.resumeVersion?.transcript.turns ?? 0 };
+      events.push({ type: "resume_save_failed", ...this.saved, reason: error instanceof Error ? error.message : "Échec de la sauvegarde." });
     }
     for (const event of events) {
       try { this.options.onTrace?.(event); } catch { /* La sauvegarde en arrière-plan ne dépend pas de ses observateurs. */ }
@@ -439,7 +500,7 @@ export class AgentSession {
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
-  async runTurn(prompt: string, signal?: AbortSignal): Promise<string> {
+  async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");
     if (this.resumeSaving) {
       this.active = true;
@@ -456,6 +517,8 @@ export class AgentSession {
     }
     signal?.throwIfAborted();
     this.access.resolve(`${this.model.provider}/${this.model.id}`);
+    this.receipt = admitted ?? this.admit(randomUUID(), prompt)?.row;
+    this.batches = 0;
     this.active = true;
     this.turnInterrupted = false;
     this.acceptingChildren = true;
@@ -495,8 +558,10 @@ export class AgentSession {
       }
       signal?.throwIfAborted();
       if (this.closed || this.turnInterrupted) throw new AgentRunError("Exécution interrompue.");
+      if (this.receipt) this.receipt.result = { ok: true, text: answer, ...(this.result ? { task: this.result } : {}) };
       return answer;
     } catch (error) {
+      if (this.receipt) this.receipt.result = { ok: false, reason: error instanceof AgentRunError ? error.message : "Tour interrompu ou en échec." };
       const pythonLost = !this.stopped && !this.runtime.usable;
       if (this.closed && !save) await this.close();
       if (pythonLost) throw new AgentRunError("Python indisponible ; conversation terminée.");
@@ -510,14 +575,19 @@ export class AgentSession {
           reusable: !this.closed });
       } finally {
         this.request = undefined;
-        this.active = false;
         if (save) {
           ++this.turns;
+          // Le résultat est consultable même si la publication du snapshot échoue.
+          try { if (this.receipt) this.store!.save(this.receipt); }
+          catch { /* La publication réessaie de lier le reçu à sa génération. */ }
           this.resumeSaving = this.saveResume(save);
+          await this.resumeSaving;
+          this.receipt = undefined;
           this.settlingForSave = undefined;
           settle?.();
           if (this.closed) void this.close().catch(() => { /* close() garde la promesse de fermeture. */ });
         }
+        this.active = false;
       }
     }
   }
@@ -550,7 +620,7 @@ export class AgentSession {
   }
 
   close(): Promise<void> {
-    this.closing ??= this.shutdown();
+    this.closing ??= this.shutdown().finally(() => this.store?.close());
     return this.closing;
   }
 
@@ -1013,7 +1083,7 @@ export class AgentSession {
       const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, modelCallBudget, observe: hooks.observe, completion,
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);

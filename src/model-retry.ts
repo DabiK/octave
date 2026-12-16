@@ -1,18 +1,13 @@
 import { DEFAULT_MAX_AGENT_RETRY_DELAY_MS, appendAssistantMessageDiagnostic, createAssistantMessageEventStream, isContextOverflow,
-  isRetryableAssistantError, retryAssistantCall } from "@earendil-works/pi-ai";
+  isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 
-/**
- * Nouveaux essais d'un appel au modèle : les briques sont celles de Pi, avec les valeurs par défaut de `pi-coding-agent`
- * (`settings-defaults.js`, `retry`). Octave ne fait que les activer, les relier au journal et nommer l'échec final.
- */
+/** Budget par appel, partagé par les essais simultanés du même fournisseur dans une session. */
+export interface ModelRetryPolicy extends RetryPolicy { timeoutMs?: number; idleMs?: number }
 export const DEFAULT_MODEL_RETRY: RetryPolicy = { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: DEFAULT_MAX_AGENT_RETRY_DELAY_MS };
-/**
- * Essais du transport de Pi (`retryProviderRequest`), le seul niveau qui lit `retry-after`. Comme chez Pi, aucun par défaut : ils se
- * multiplieraient avec ceux de l'appel, sans rien annoncer au journal. Une attente demandée au-delà de `maxRetryDelayMs` est refusée par Pi
- * et revient à la politique ci-dessus.
- */
+/** Uniquement pour les appels directs au transport, hors boucle agent. */
 export const DEFAULT_PROVIDER_RETRY = { maxRetries: 0, maxRetryDelayMs: 60_000 };
 export type ProviderRetry = typeof DEFAULT_PROVIDER_RETRY;
 
@@ -23,7 +18,7 @@ export const FAILURE_LABELS = {
 } as const;
 export type FailureCategory = keyof typeof FAILURE_LABELS;
 /** Ce qu'Octave garde d'un échec du fournisseur : jamais son message. `retries` compte les nouveaux essais déjà faits. */
-export interface ProviderFailure { category: FailureCategory; status?: number; retries: number }
+export interface ProviderFailure { category: FailureCategory; status?: number; retries: number; retryAt?: number }
 export interface ModelRetry { attempt: number; maxRetries: number; delayMs: number; category: FailureCategory; status?: number }
 
 const DIAGNOSTIC = "octave_provider_failure";
@@ -33,12 +28,12 @@ const DIAGNOSTIC = "octave_provider_failure";
  * le statut HTTP est celui que son transport a remis à `onResponse`.
  */
 export function failureCategory(message: AssistantMessage, status?: number, contextWindow?: number): FailureCategory {
+  if (status === 401 || status === 403) return "auth";
+  if (status === 402 || /\b(insufficient_quota|billing_hard_limit_reached|quota_exceeded)\b/i.test(message.errorMessage ?? "")) return "quota";
   if (isContextOverflow(message, contextWindow)) return "context_overflow";
   // Pi refuse de réessayer une limite d'abonnement même sous un 429 : avec ce statut ajouté, seul ce motif répond encore non.
   if (!isRetryableAssistantError({ ...message, errorMessage: `${message.errorMessage ?? ""} 429` })) return "quota";
   if (status === undefined) return isRetryableAssistantError(message) ? "network" : "unknown";
-  if (status === 401 || status === 403) return "auth";
-  if (status === 402) return "quota";
   if (status === 429) return "rate_limit";
   if (status === 408 || status === 504) return "timeout";
   return status === 409 || status >= 500 ? "server" : "invalid_request";
@@ -50,7 +45,8 @@ export function failureLabel(failure: { category: FailureCategory; status?: numb
 
 export function failureMessage(failure: ProviderFailure): string {
   const tries = failure.retries === 0 ? "" : failure.retries === 1 ? " après 1 nouvel essai" : ` après ${failure.retries} nouveaux essais`;
-  return `Échec du fournisseur${tries} : ${failureLabel(failure)}.${failure.category === "unknown" ? " Vérifiez la clé, l'accès au modèle et le réseau." : ""}`;
+  const later = failure.retryAt ? " Prochain essai possible à partir de " + new Date(failure.retryAt).toISOString() + "." : "";
+  return `Échec du fournisseur${tries} : ${failureLabel(failure)}.${failure.category === "unknown" ? " Vérifiez la clé, l'accès au modèle et le réseau." : ""}${later}`;
 }
 
 /** L'échec nommé par `withModelRetry` sur un message d'assistant en erreur. */
@@ -59,62 +55,169 @@ export function providerFailure(message: { stopReason?: string; diagnostics?: { 
   const details = message.diagnostics?.findLast(item => item.type === DIAGNOSTIC)?.details;
   if (!details || typeof details.category !== "string" || !(details.category in FAILURE_LABELS)) return;
   return { category: details.category as FailureCategory, retries: typeof details.retries === "number" ? details.retries : 0,
+    ...(typeof details.retryAt === "number" ? { retryAt: details.retryAt } : {}),
     ...(typeof details.status === "number" ? { status: details.status } : {}) };
 }
 
-/** Réponse en erreur que `retryAssistantCall` ne doit pas voir : il ne juge que le texte du message. */
-class Definitive { readonly message: AssistantMessage; constructor(message: AssistantMessage) { this.message = message; } }
-/** La règle du transport de Pi (`isRetryableProviderError`, `provider-retry.js`) : un 4xx autre que 408, 409 et 429 ne se relance pas. */
-const refused = (status: number | undefined) => status !== undefined && status < 500 && ![408, 409, 429].includes(status);
+interface Window {
+  active: number; remaining: number; until: number;
+  recovery?: { at: number; category: FailureCategory; probing: boolean };
+}
+export class RetryCoordinator {
+  private windows = new Map<string, Window>();
 
-/**
- * Passe chaque appel par `retryAssistantCall` de Pi : une erreur passagère, avant ou pendant la réponse, relance l'appel après l'attente
- * de la politique ; l'arrêt du tour coupe cette attente et rend un message `aborted`. Une réponse en erreur n'a exécuté aucun outil,
- * et l'essai suivant remplace le message partiel au lieu d'en ouvrir un second. Le message final en erreur porte sa catégorie.
- */
-export function withModelRetry(stream: StreamFn, policy: RetryPolicy, onRetry?: (retry: ModelRetry) => void): StreamFn {
+  enter(provider: string, budget: number): Window {
+    const current = this.windows.get(provider) ?? { active: 0, remaining: budget, until: 0 };
+    if (!current.active) current.remaining = budget;
+    current.active++;
+    this.windows.set(provider, current);
+    return current;
+  }
+}
+
+function retryAfter(headers: Record<string, string>) {
+  const values = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()]));
+  const raw = values.get("retry-after"), ms = values.get("retry-after-ms");
+  const now = Date.now();
+  const date = raw && !Number.isFinite(Number(raw)) ? Date.parse(raw) : now + Number(raw ?? 0) * 1000;
+  const valid = (at: number) => Number.isFinite(at) && at > now ? Math.min(Math.ceil(at), 8.64e15) : 0;
+  return Math.max(valid(date), valid(now + Number(ms ?? 0)));
+}
+
+/** Le transport reçoit zéro essai interne. Une seule horloge couvre les requêtes et les attentes.
+ * Même si le flux ignore le signal, le consommateur est libéré et les événements tardifs sont écartés. */
+export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRetry?: (retry: ModelRetry) => void,
+  coordinator = new RetryCoordinator(), onAttempt?: (rank: number) => void): StreamFn {
   return (model, context, options) => {
     const events = createAssistantMessageEventStream();
-    let started = false, status: number | undefined, retries = 0, failed: AssistantMessage | undefined;
-    const category = (message: AssistantMessage) => failureCategory(message, status, model.contextWindow);
-    const attempt = async (): Promise<AssistantMessage> => {
-      status = undefined;
-      const response = await stream(model, context, { ...options, async onResponse(received, requested) {
-        status = received.status >= 400 ? received.status : undefined;
-        await options?.onResponse?.(received, requested);
-      } });
-      for await (const event of response) {
-        if (event.type === "done" || event.type === "error") continue;
-        // La boucle de Pi ajoute un message à chaque `start` : un nouvel essai poursuit le même.
-        if (event.type === "start") { if (started) continue; started = true; }
-        events.push(event);
-      }
-      const message = await response.result();
-      // Comme `pi-coding-agent` : le dépassement de contexte est écarté avant le test des erreurs passagères. Un statut que le transport
-      // de Pi refuse de relancer l'est aussi, même si le texte de l'erreur ressemble à une panne passagère.
-      if (message.stopReason === "error" && (refused(status) || isContextOverflow(message, model.contextWindow))) throw new Definitive(message);
-      return failed = message;
-    };
-    void (async () => {
-      let final: AssistantMessage;
-      try {
-        final = await retryAssistantCall(attempt, policy, options?.signal, { onRetryScheduled(rank, maxRetries, delayMs) {
-          retries = rank;
-          if (failed) onRetry?.({ attempt: rank, maxRetries, delayMs, category: category(failed), ...(status ? { status } : {}) });
+    const max = policy.enabled ? policy.maxRetries : 0;
+    const window = coordinator.enter(model.provider, max);
+    const cap = policy.maxAgentDelayMs ?? DEFAULT_MAX_AGENT_RETRY_DELAY_MS;
+    const total = policy.timeoutMs ?? 1_800_000;
+    const deadline = Date.now() + total;
+    const lifetime = new AbortController();
+    const timer = setTimeout(() => lifetime.abort(), total);
+    const signal = options?.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
+    let started = false, retries = 0, status: number | undefined, hint = 0;
+    let category: FailureCategory = "unknown";
+    let probe = false, attempted = false;
+    const recovery = window.recovery;
+    const failure = (text: string, aborted = false): AssistantMessage => ({
+      role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: aborted ? "aborted" : "error", errorMessage: text,
+    });
+
+    async function attempt() {
+      const idle = new AbortController(), request = AbortSignal.any([signal, idle.signal]);
+      let watchdog: ReturnType<typeof setTimeout>;
+      const reset = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => idle.abort(), policy.idleMs ?? 900_000);
+      };
+      reset();
+      const read = async () => {
+        request.throwIfAborted();
+        attempted = true;
+        onAttempt?.(retries + 1);
+        const response = await stream(model, context, { ...options, signal: request, maxRetries: 0, async onResponse(received, requested) {
+          if (request.aborted) return;
+          reset();
+          status = received.status >= 400 ? received.status : undefined;
+          if (status && ([408, 409, 429].includes(status) || status >= 500)) {
+            hint = Math.max(hint, retryAfter(received.headers));
+            window.until = Math.max(window.until, hint);
+          }
+          await options?.onResponse?.(received, requested);
         } });
-      } catch (error) {
-        final = error instanceof Definitive ? error.message : { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-          stopReason: options?.signal?.aborted ? "aborted" : "error", errorMessage: error instanceof Error ? error.message : String(error), timestamp: Date.now() };
+        for await (const event of response) {
+          request.throwIfAborted();
+          reset();
+          if (event.type === "done" || event.type === "error") continue;
+          if (event.type === "start") { if (started) continue; started = true; }
+          events.push(event);
+        }
+        return await response.result();
+      };
+      const cancelled = new Promise<never>((_, reject) => {
+        request.addEventListener("abort", () => reject(request.reason), { once: true });
+      });
+      try { return await Promise.race([read(), cancelled]); }
+      catch (error) {
+        if (request.aborted) {
+          status = undefined;
+          return failure("timeout", !!options?.signal?.aborted);
+        }
+        const detail = error as { status?: number; code?: string; error?: { code?: string; type?: string }; headers?: Record<string, string> };
+        if (typeof detail?.status === "number") status = detail.status;
+        if (detail?.headers) hint = Math.max(hint, retryAfter(detail.headers instanceof Headers ? Object.fromEntries(detail.headers.entries()) : detail.headers));
+        return failure([detail?.code, detail?.error?.code, detail?.error?.type, error instanceof Error ? error.message : String(error)].join(" "));
+      } finally { clearTimeout(watchdog!); idle.abort(); }
+    }
+
+    async function run(): Promise<AssistantMessage> {
+      if (recovery) {
+        const wait = Math.max(0, recovery.at - Date.now());
+        if (recovery.probing || wait > cap || recovery.at >= deadline) {
+          category = recovery.category;
+          return failure("Fournisseur temporairement suspendu.");
+        }
+        recovery.probing = probe = true;
+        if (wait) await sleep(wait, undefined, { signal });
+      }
+      for (;;) {
+        signal.throwIfAborted();
+        while (window.until > Date.now()) {
+          const wait = window.until - Date.now();
+          if (wait > cap || window.until >= deadline) {
+            category = "rate_limit";
+            return failure("rate limit");
+          }
+          await sleep(wait, undefined, { signal });
+        }
+        status = undefined;
+        hint = 0;
+        const message = await attempt();
+        if (message.stopReason !== "error") return message;
+        category = failureCategory(message, status, model.contextWindow);
+        if (!status && /timed? out|timeout|ETIMEDOUT/i.test(message.errorMessage ?? "") && category === "network") category = "timeout";
+        if (!["network", "timeout", "server", "rate_limit"].includes(category)) return message;
+        if (hint) window.until = Math.max(window.until, hint);
+        if (probe || retries >= max || window.remaining <= 0 || signal.aborted) return message;
+        const base = Math.min(cap, policy.baseDelayMs * 2 ** retries);
+        const delayMs = Math.max(Math.ceil(base * (0.8 + Math.random() * 0.2)), window.until - Date.now());
+        if (delayMs > cap || Date.now() + delayMs >= deadline) return message;
+        window.remaining--;
+        onRetry?.({ attempt: retries + 1, maxRetries: max, delayMs, category, ...(status ? { status } : {}) });
+        await sleep(delayMs, undefined, { signal });
+        retries++;
+      }
+    }
+
+    void run().catch(() => {
+      category = lifetime.signal.aborted ? "timeout" : "unknown";
+      return failure("Appel interrompu.", !!options?.signal?.aborted);
+    }).then(final => {
+      clearTimeout(timer);
+      window.active--;
+      if (probe && recovery) recovery.probing = false;
+      if (attempted && final.stopReason !== "aborted") {
+        if (final.stopReason !== "error" || !["network", "timeout", "server", "rate_limit"].includes(category)) {
+          if (window.recovery === recovery) window.recovery = undefined;
+        } else if (probe || retries >= 2) {
+          const at = Date.now() + Math.min(cap, policy.baseDelayMs * 4);
+          window.recovery = { at: Math.max(at, window.until), category, probing: false };
+        }
       }
       if (final.stopReason === "error") {
+        const retryAt = Math.max(window.until, attempted ? 0 : recovery?.at ?? 0);
         appendAssistantMessageDiagnostic(final, { type: DIAGNOSTIC, timestamp: Date.now(),
-          details: { category: category(final), retries, ...(status ? { status } : {}) } });
+          details: { category, retries, ...(status ? { status } : {}), ...(retryAt > Date.now() ? { retryAt } : {}) } });
       }
       if (final.stopReason === "error" || final.stopReason === "aborted") events.push({ type: "error", reason: final.stopReason, error: final });
       else events.push({ type: "done", reason: final.stopReason as "stop" | "length" | "toolUse", message: final });
       events.end();
-    })();
+    });
     return events;
   };
 }

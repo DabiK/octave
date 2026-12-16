@@ -79,6 +79,7 @@ export class ChatUI {
   private get running(): boolean { return this.turn !== undefined; }
   private readyStatus = "Prêt";
   private resumeSaveFailed = false;
+  private savedStatus = "";
   private interruptTurn?: () => void;
   private lastIdleInterrupt = -Infinity;
   private inspecting = false;
@@ -423,6 +424,7 @@ export class ChatUI {
     this.note([
       ...(user.text ? [`Dernier message · ${user.text}${user.truncated ? "…" : ""}`] : []),
       ...(assistant.text ? [`Dernière réponse · ${assistant.text}${assistant.truncated ? "…" : ""}`] : []),
+      ...(typeof data.warning === "string" ? [data.warning] : []),
       ...(typeof data.compactionArchive === "string" ? [data.compactionArchive] : []),
       data.python === null ? PYTHON_RESUME_MISSING : `Variables non restaurées · ${failed || "aucune"}`,
       `Session reprise · ${data.turns} tour(s) · ${data.restored} variable(s) restaurée(s)`,
@@ -501,7 +503,7 @@ export class ChatUI {
   resetSession(): void {
     for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
     this.usage.reset();
-    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt"; this.resumeSaveFailed = false;
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt"; this.savedStatus = ""; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
   }
   showUserMessage(prompt: string): void { this.answer("Vous", prompt); }
@@ -529,7 +531,7 @@ export class ChatUI {
     const summary = this.usage.finish(this.turn && Date.now() - this.turn.startedAt);
     if (summary) this.note(summary);
     this.interruptTurn = undefined;
-    this.turn = undefined; this.status(this.view("main"), this.readyStatus, false); this.lockEditors(); this.render();
+    this.turn = undefined; this.status(this.view("main"), this.readyStatus + this.savedStatus, false); this.lockEditors(); this.render();
   }
   resetAgentStreams(): void {
     for (const view of this.agents.values()) view.bubble = undefined;
@@ -568,7 +570,13 @@ export class ChatUI {
     this.render();
   }
   readonly trace: ReplObserver = event => {
-    if (event.type === "resume_saved" && event.python !== null) this.resumeSaveFailed = false;
+    if (event.type === "resume_saved" || event.type === "resume_checkpoint") {
+      this.savedStatus = ` · Sauvegarde ${event.state === "complete" ? "complète" : "partielle"} · tour ${Number(event.turns) || 0}`;
+      if (event.python !== null) this.resumeSaveFailed = false;
+    }
+    if (event.type === "resume_save_failed" && !event.transcriptSaved) {
+      this.savedStatus = ` · Sauvegarde en échec · dernier tour enregistré ${Number(event.turns) || 0}`;
+    }
     if (event.type === "resume_save_failed" && !this.resumeSaveFailed) {
       this.resumeSaveFailed = true;
       this.note(event.transcriptSaved ? "Conversation sauvegardée. Copie des variables Python indisponible." : "Sauvegarde de reprise indisponible.");

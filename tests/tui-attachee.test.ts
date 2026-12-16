@@ -302,7 +302,8 @@ test("la TUI envoie un message puis arrête le tour", timeout, async t => {
   await until(() => socket.frames.some(f => f.type === "trace" && f.event.type === "cell_start"), "exécution du message TUI");
   client.screen.ctrlC();
   await hub.waitForTurn();
-  assert.deepEqual(socket.commands, [{ type: "send", id: "1", text: "message de la TUI" }, { type: "interrupt", id: "2" }]);
+  assert.match(socket.commands[0]!.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(socket.commands, [{ type: "send", id: socket.commands[0]!.id, text: "message de la TUI" }, { type: "interrupt", id: "1" }]);
   assert.equal(session.runtime.usable, true);
   await until(() => client.screen.output.includes("Tour interrompu"), "raison affichée");
   client.screen.type("autre message");
@@ -633,4 +634,20 @@ choix = await q.wait()`)], "toolUse")
   assert.ok(!connect().frames.some(f => f.type === "user"));
   assert.doesNotMatch(readFileSync(log.path, "utf8"), /valeur-confidentielle/);
   assert.doesNotMatch(JSON.stringify(sender.frames), /valeur-confidentielle/);
+});
+
+test("la TUI garde la clé du message non confirmé après déconnexion", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("fin")]));
+  const client = tui();
+  await client.ready();
+  const first = client.sockets[0]!.socket;
+  first.send = json => { first.commands.push(JSON.parse(json)); first.close(); };
+  client.screen.type("message incertain");
+  await until(() => client.sockets.length === 2, "reconnexion");
+  await client.ready();
+  const again = client.sockets[1]!.socket;
+  assert.equal(again.commands.length, 0);
+  client.screen.type("message incertain");
+  await until(() => again.commands.length > 0, "renvoi explicite");
+  assert.equal(again.commands[0]!.id, first.commands[0]!.id);
 });

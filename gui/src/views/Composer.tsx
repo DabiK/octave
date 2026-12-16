@@ -71,6 +71,7 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
     : turn ? "Réoriente le tour en cours : l’agent lira ton message à sa prochaine décision" : "Écris un message";
   return (
     <div class="composer-wrap">
+      {session?.save && <div class="notice muted" role="status">{session.save}</div>}
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
       <div class="composer">

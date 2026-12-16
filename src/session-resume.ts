@@ -1,7 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { constants, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { privateEntry, UnsafeEntry } from "./private-entry.ts";
+import { latestReceipt, priorRequests } from "./execution-store.ts";
+import type { Receipt } from "./execution-store.ts";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, openSync, readSync, constants, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentRunError } from "./agent-run.ts";
@@ -24,6 +27,9 @@ export interface ResumeTranscript {
   compaction?: CompactMode;
   python: "python" | null;
   turns: number;
+  integrity?: 1;
+  requestKey?: string;
+  checkpoint?: boolean;
   savedAt: string;
   messages: AgentMessage[];
 }
@@ -35,8 +41,11 @@ export interface ResumeBase extends ResumeFiles {
   transcript: ResumeTranscript;
   history: RuntimeHistory;
   skipped: string[];
+  warning?: string;
+  pending?: Receipt;
+  interrupted?: Receipt[];
 }
-export interface ResumeSaveOptions { directory: string; sessionId: string }
+export interface ResumeSaveOptions { directory: string; sessionId: string; timeoutMs?: number; checkpointEvery?: number }
 
 export const PYTHON_RESUME_MISSING = "variables Python non restaurées (la dernière sauvegarde n'a pas pu les copier)";
 export const COMPACTION_ARCHIVE_MISSING = "archive de compaction précédente indisponible";
@@ -66,16 +75,6 @@ const versionName = /^[1-9]\d*$/;
 const pointerName = "current.json";
 const manifestName = "manifest.json";
 const stateName = "state.bin";
-
-function privateEntry(path: string, directory: boolean, optional = false): boolean {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  if (!entry && optional) return false;
-  if (!entry || !(directory ? entry.isDirectory() : entry.isFile()) || entry.isSymbolicLink()
-    || !process.getuid || entry.uid !== process.getuid() || (entry.mode & 0o077) !== 0) {
-    throw new AgentRunError(`Reprise refusée : ${path} doit appartenir à l’utilisateur courant, être privé et sans lien symbolique.`);
-  }
-  return true;
-}
 
 function readJson(path: string, name: string): Record<string, unknown> | null {
   try {
@@ -141,8 +140,8 @@ export function readPreviousArchives(base: ResumeBase) {
   return { archives, unavailable };
 }
 
-function currentVersion(directory: string): string | undefined {
-  const path = join(directory, pointerName);
+function currentVersion(directory: string, pointerFile = pointerName): string | undefined {
+  const path = join(directory, pointerFile);
   if (!privateEntry(path, false, true)) return;
   const pointer = readJson(path, pointerName);
   if (typeof pointer?.version !== "string" || !versionName.test(pointer.version) || !Number.isSafeInteger(Number(pointer.version))) {
@@ -211,20 +210,112 @@ export function checkResumeFiles({ versionDirectory, snapshot }: ResumeFiles): v
   privateEntry(join(directory, "session.json"), false);
   privateEntry(join(directory, "events.jsonl"), false);
   privateEntry(join(directory, "presence.json"), false, true);
-  privateEntry(join(resume, pointerName), false);
+  privateEntry(join(resume, pointerName), false, true);
   privateEntry(join(versionDirectory, "transcript.json"), false);
   privateEntry(join(versionDirectory, "history.json"), false);
   if (snapshot) checkPython(snapshot);
+  const row = readJson(join(versionDirectory, "transcript.json"), "transcript.json");
+  if (row?.integrity || privateEntry(join(versionDirectory, "integrity.json"), false, true)) verify(versionDirectory, snapshot, !snapshot && row?.python === "python");
+}
+
+function fingerprint(path: string) {
+  const fd = openSync(path, "r"), hash = createHash("sha256"), buffer = Buffer.allocUnsafe(128 * 1024);
+  let bytes = 0;
+  try {
+    for (;;) {
+      const n = readSync(fd, buffer, 0, buffer.length, null);
+      if (!n) break;
+      bytes += n;
+      hash.update(buffer.subarray(0, n));
+    }
+  } finally { closeSync(fd); }
+  return { bytes, sha256: hash.digest("hex") };
+}
+
+function integrityFiles(directory: string, snapshot: string | null) {
+  const names = ["transcript.json", "history.json", ...(snapshot ? ["python/state.bin", "python/manifest.json"] : [])];
+  return Object.fromEntries(names.map(name => [name, fingerprint(join(directory, name))]));
+}
+
+function verify(directory: string, snapshot: string | null, textOnly = false) {
+  const path = join(directory, "integrity.json");
+  privateEntry(path, false);
+  const row = readJson(path, "integrity.json");
+  const files = row?.files as Record<string, unknown> | undefined;
+  const expected = textOnly ? { "transcript.json": files?.["transcript.json"], "history.json": files?.["history.json"] } : files;
+  if (row?.schemaVersion !== 1 || row.generation !== basename(directory)
+    || JSON.stringify(expected) !== JSON.stringify(integrityFiles(directory, snapshot))) {
+    throw new AgentRunError("Empreinte de sauvegarde invalide.");
+  }
+}
+
+function readGeneration(resume: string, version: string, id: string, subagents: unknown, textOnly = false): ResumeBase {
+  const versionDirectory = join(resume, version);
+  privateEntry(versionDirectory, true);
+  const path = join(versionDirectory, "transcript.json");
+  privateEntry(path, false);
+  const transcript = readTranscript(readJson(path, "transcript.json"), id, subagents);
+  const history = readHistory(join(versionDirectory, "history.json"));
+  const snapshot = transcript.python === null ? null : join(versionDirectory, "python");
+  if (textOnly && snapshot) {
+    verify(versionDirectory, null, true);
+    return { transcript: { ...transcript, python: null }, history, versionDirectory, snapshot: null, skipped: [],
+      warning: "Copie Python endommagée. Seuls la conversation et l’historique vérifiés ont été restaurés." };
+  }
+  let skipped: string[] = [];
+  if (snapshot) {
+    checkPython(snapshot);
+    ({ skipped } = manifest(snapshot));
+  }
+  if (transcript.integrity || privateEntry(join(versionDirectory, "integrity.json"), false, true)) verify(versionDirectory, snapshot);
+  return { transcript, history, versionDirectory, snapshot, skipped };
+}
+
+function completeCopy(base: ResumeBase) {
+  return base.snapshot !== null && base.skipped.length === 0;
+}
+
+function generation(resume: string, id: string, subagents: unknown, complete: boolean, receipt?: Receipt): ResumeBase {
+  let error: unknown, text: ResumeBase | undefined;
+  const seen = new Set<string>();
+  for (const pointer of [pointerName, "receipt", "previous.json"]) {
+    let version: string | undefined;
+    try {
+      version = pointer === "receipt" ? receipt?.generation : currentVersion(resume, pointer);
+      if (!version || seen.has(version)) continue;
+      if (typeof version !== "string" || !versionName.test(version)) throw new AgentRunError("Génération de reprise invalide.");
+      seen.add(version);
+      const base = readGeneration(resume, version, id, subagents);
+      if (pointer === "receipt" && base.transcript.requestKey !== receipt?.key) continue;
+      if (complete && !completeCopy(base)) continue;
+      if (pointer === "receipt") base.warning = "Pointeur indisponible. Génération vérifiée retrouvée grâce au reçu.";
+      else if (pointer !== pointerName) base.warning = "Reprise de la génération complète précédente. Vérifier les effets des actions plus récentes avant toute relance.";
+      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) base.warning = "Dernière copie Python incomplète. Une génération antérieure est accessible avec --resume " + id + "@complete.";
+      return base;
+    } catch (cause) {
+      if (cause instanceof UnsafeEntry) throw cause;
+      error ??= cause;
+      if (version && seen.has(version) && !complete && !text) {
+        try {
+          const candidate = readGeneration(resume, version, id, subagents, true);
+          if (pointer !== "receipt" || candidate.transcript.requestKey === receipt?.key) text = candidate;
+        } catch (fallback) { if (fallback instanceof UnsafeEntry) throw fallback; }
+      }
+    }
+  }
+  if (text) return text;
+  throw error ?? new AgentRunError("Aucune sauvegarde de reprise trouvée.");
 }
 
 export async function loadResume(root: string, cwd: string, prefix?: string, onSkipped?: (id: string, reason: string) => void): Promise<ResumeBase> {
   cwd = resolve(cwd);
-  const id = prefix?.toLowerCase();
+  const complete = !!prefix?.endsWith("@complete");
+  const id = prefix?.replace(/@complete$/, "").toLowerCase();
   const ids = privateEntry(root, true, true) ? readdirSync(root).filter(name => SESSION_ID_PATTERN.test(name)) : [];
   const matches = id === undefined ? ids : ids.filter(name => name.startsWith(id));
   if (id !== undefined && (!id || matches.length === 0)) throw new AgentRunError("Identifiant de session inconnu.");
   if (id !== undefined && matches.length > 1) throw new AgentRunError("Identifiant de session ambigu. Précisez le préfixe.");
-  let selected: ResumeBase | undefined;
+  let selected: ResumeBase | undefined, selectedTime = -Infinity;
   const invalid: { id: string; time: number; error: unknown }[] = [];
   for (const match of matches.sort()) {
     const directory = join(root, match);
@@ -247,29 +338,62 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
         continue;
       }
       if (id !== undefined) await checkInactive(root, directory, match);
-      if (!entry) continue;
-      privateEntry(resume, true);
-      const version = currentVersion(resume);
-      if (!version) continue;
-      const versionDirectory = join(resume, version);
-      privateEntry(versionDirectory, true);
-      const path = join(versionDirectory, "transcript.json");
-      privateEntry(path, false);
-      const row = readJson(path, "transcript.json");
-      if (typeof row?.savedAt === "string" && Number.isFinite(Date.parse(row.savedAt))) time = Date.parse(row.savedAt);
-      const transcript = readTranscript(row, match, identity.subagents);
-      const history = readHistory(join(versionDirectory, "history.json"));
-      const snapshot = transcript.python === null ? null : join(versionDirectory, "python");
+      let row: Receipt | undefined, unreadableReceipt = false;
+      try { row = latestReceipt(directory); }
+      catch (error) {
+        if (error instanceof UnsafeEntry || !entry) throw error;
+        unreadableReceipt = true;
+      }
+      if (entry) privateEntry(resume, true);
+      let base: ResumeBase;
+      if (entry && (row?.generation || privateEntry(join(resume, pointerName), false, true) || privateEntry(join(resume, "previous.json"), false, true))) {
+        base = generation(resume, match, identity.subagents, complete, row);
+        if (unreadableReceipt) base.warning = [base.warning, "Dernier reçu illisible. Vérifier les actions récentes avant de poursuivre."].filter(Boolean).join(" ");
+      } else {
+        if (!row || complete) continue;
+        // Crash après l'accusé, avant la première publication. La session source demeure immuable.
+        let prior: ResumeBase | undefined;
+        if (row.origin) {
+          const { sessionId: source, version } = row.origin;
+          if (!SESSION_ID_PATTERN.test(source) || !versionName.test(version)) throw new AgentRunError("Source de reprise invalide.");
+          let parent = identity;
+          const seen = new Set<string>();
+          do {
+            const ancestor = parent.resumedFrom;
+            if (typeof ancestor !== "string" || !SESSION_ID_PATTERN.test(ancestor) || seen.has(ancestor)) throw new AgentRunError("Source étrangère à la lignée.");
+            seen.add(ancestor);
+            parent = readSessionIdentity(join(root, ancestor), ancestor);
+            if (parent.cwd !== cwd) throw new AgentRunError("Dossier de reprise incompatible.");
+          } while (parent.sessionId !== source);
+          const origin = join(root, source, "resume");
+          privateEntry(origin, true);
+          prior = readGeneration(origin, version, source, parent.subagents, row.origin.textOnly);
+        }
+        const messages = [...(prior?.transcript.messages ?? [])];
+        const transcript = readTranscript({ ...row.settings, turns: row.turn, savedAt: row.acceptedAt,
+          requestKey: prior?.transcript.requestKey, checkpoint: prior?.transcript.checkpoint, messages, python: prior?.snapshot ? "python" : null }, match, identity.subagents);
+        base = { transcript, snapshot: prior?.snapshot ?? null, skipped: prior?.skipped ?? [],
+          history: prior?.history ?? { sequence: 0, outputs: [] }, versionDirectory: prior?.versionDirectory ?? join(resume, "0") };
+      }
+      if (row && (!row.generation || row.turn > base.transcript.turns || base.transcript.checkpoint
+        || row.operations.some(operation => operation.state === "unknown"))) {
+        base.pending = row;
+        const through = base.transcript.requestKey;
+        const earlier = priorRequests(directory, row, through).filter(r => r.key !== through || base.transcript.checkpoint
+          || r.operations.some(op => op.state === "unknown"));
+        for (const request of earlier) {
+          if (request.key !== through) base.transcript.messages.push({ role: "user", timestamp: Date.parse(request.acceptedAt), content: request.prompt });
+        }
+        base.interrupted = earlier;
+        const unknown = [...earlier, row].reduce((n, r) => n + r.operations.filter(op => op.state === "unknown").length, 0);
+        const note = row.result ? "Résultat enregistré. Vérifier la dernière sauvegarde et les effets avant de poursuivre."
+          : "Demande interrompue. Vérifier les effets déjà produits avant de poursuivre. Aucun rejeu automatique.";
+        base.warning = [base.warning, note, earlier.length ? `${earlier.length} demande(s) antérieure(s) à vérifier.` : "", unknown ? `${unknown} cellule(s) à l’issue inconnue.` : ""].filter(Boolean).join(" ");
+      }
+      time = Math.max(Date.parse(base.transcript.savedAt), Date.parse(row?.acceptedAt ?? "") || 0);
       privateEntry(join(directory, "events.jsonl"), false);
       privateEntry(join(directory, "presence.json"), false, true);
-      let skipped: string[] = [];
-      if (snapshot) {
-        checkPython(snapshot);
-        ({ skipped } = manifest(snapshot));
-      }
-      if (!selected || time > Date.parse(selected.transcript.savedAt)) {
-        selected = { transcript, history, versionDirectory, snapshot, skipped };
-      }
+      if (!selected || time > selectedTime) { selected = base; selectedTime = time; }
     } catch (error) {
       if (id !== undefined) throw error;
       invalid.push({ id: match, time, error });
@@ -290,9 +414,9 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
   return selected;
 }
 
-async function cleanVersions(directory: string, keep?: string): Promise<void> {
+async function cleanVersions(directory: string, keep: string, backup?: string): Promise<void> {
   const entries = await readdir(directory);
-  await Promise.all(entries.filter(name => name !== keep && (versionName.test(name) || /^current-[a-f0-9-]+\.tmp$/.test(name)))
+  await Promise.all(entries.filter(name => name !== keep && name !== backup && (versionName.test(name) || /^current-[a-f0-9-]+\.tmp$/.test(name)))
     .map(name => rm(join(directory, name), { recursive: true, force: true })));
 }
 
@@ -319,7 +443,17 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
   await syncEntry(directory);
   const previous = currentVersion(resume);
   await syncEntry(resume);
-  const version = String(Number(previous ?? 0) + 1);
+  let backup = currentVersion(resume, "previous.json");
+  if (previous) {
+    try {
+      const prior = readGeneration(resume, previous, metadata.sessionId, metadata.subagents);
+      if (completeCopy(prior)) backup = previous;
+    } catch (error) {
+      if (error instanceof UnsafeEntry) throw error;
+      // Une génération endommagée ne remplace jamais le dernier secours.
+    }
+  }
+  const version = String(Math.max(Number(previous ?? 0), Number(backup ?? 0)) + 1);
   const next = join(resume, version);
   const python = join(next, "python"), history = join(next, "history.json");
   await rm(next, { recursive: true, force: true });
@@ -357,13 +491,21 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
     await syncEntry(history);
     bytes += (await stat(history)).size;
   }
-  const transcript: ResumeTranscript = { ...metadata, python: snapshot ? "python" : null, savedAt: new Date().toISOString() };
+  const transcript: ResumeTranscript = { ...metadata, integrity: 1, python: snapshot ? "python" : null, savedAt: new Date().toISOString() };
   bytes += await writeJson(join(next, "transcript.json"), transcript);
+  bytes += await writeJson(join(next, "integrity.json"), { schemaVersion: 1, generation: version,
+    runtime: process.version, files: integrityFiles(next, snapshot) });
   await syncEntry(next);
+  if (backup) {
+    const pending = join(resume, `current-${randomUUID()}.tmp`);
+    await writeJson(pending, { version: backup });
+    await rename(pending, join(resume, "previous.json"));
+    await syncEntry(resume);
+  }
   const pointer = join(resume, `current-${randomUUID()}.tmp`);
   const pointerBytes = await writeJson(pointer, { version });
   await rename(pointer, join(resume, pointerName));
   await syncEntry(resume);
-  await cleanVersions(resume, version).catch(() => { /* Retenter à la prochaine sauvegarde. */ });
+  await cleanVersions(resume, version, backup).catch(() => { /* Retenter à la prochaine sauvegarde. */ });
   return { versionDirectory: next, snapshot, transcript, saved, skipped, pythonFailure, bytes: bytes + pointerBytes };
 }

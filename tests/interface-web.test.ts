@@ -166,7 +166,7 @@ test("un envoi sans accusé n'est jamais renvoyé d'office", async () => {
   const second = h.last();
   second.open();
   second.frame(hello({ activity: "turn" }));
-  second.frame(event(1, "turn_started"));
+  second.frame(event(1, "request_accepted", { requestId: h.sockets[0]!.sent[0]!.id }));
   second.frame(event(2, "user_message", { excerpt: excerpt("lance les tests") }));
   second.frame({ type: "live", seq: 2 });
   assert.deepEqual(await lost, { ok: true }, "la relecture montre le message : il est arrivé");
@@ -654,4 +654,60 @@ test("une réorientation reste visible jusqu'à sa lecture ou revient dans la sa
   queueSteer(state, "jamais lue");
   feed(state, [hello({ activity: "idle" }), { type: "live", seq: 7 }]);
   assert.deepEqual([state.pendingSteers, takeReturnedSteers(state)], [[], ["jamais lue"]]);
+});
+
+test("le dernier tour sauvegardé reste visible en cas de panne du disque", () => {
+  const state = feed(initialState(), [hello(), event(1, "resume_saved", { state: "complete", turns: 2 })]);
+  assert.match(state.session?.save ?? "", /complète.*2/);
+  feed(state, [event(2, "resume_checkpoint", { state: "partial", turns: 3 })]);
+  assert.match(state.session?.save ?? "", /partielle.*3/);
+  feed(state, [event(3, "resume_save_failed", { state: "failed", turns: 3 })]);
+  assert.match(state.session?.save ?? "", /échec.*3/);
+});
+
+test("le renvoi explicite du brouillon incertain conserve son identifiant", async () => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const first = h.client.send("écriture");
+  const id = h.last().sent[0]!.id;
+  h.advance(10000);
+  assert.equal((await first).ok, false);
+  const retry = h.client.send("écriture");
+  assert.equal(h.last().sent[1]!.id, id);
+  h.last().frame({ type: "ack", id, ok: true });
+  assert.equal((await retry).ok, true);
+  void h.client.send("écriture");
+  assert.notEqual(h.last().sent[2]!.id, id);
+  h.client.close();
+});
+
+test("deux reprises web et un autre envoi préservent la clé incertaine", async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const items = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => items.set(key, value), removeItem: (key: string) => items.delete(key),
+  } });
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor); else Reflect.deleteProperty(globalThis, "sessionStorage"); });
+  const a = harness();
+  a.client.start();
+  goLive(a.last());
+  const first = a.client.send("demande A");
+  const id = a.last().sent[0]!.id;
+  a.advance(10000);
+  assert.equal((await first).ok, false);
+  const other = a.client.send("demande B");
+  a.last().frame({ type: "ack", id: a.last().sent[1]!.id, ok: true });
+  assert.equal((await other).ok, true);
+  a.client.close();
+  const c = harness();
+  c.client.start();
+  c.last().open();
+  c.last().frame(hello({ sessionId: "s3" }));
+  c.last().frame(event(1, "session_resumed", { from: "s2", lineageId: "s1" }, { sessionId: "s3" }));
+  c.last().frame({ type: "live", seq: 1 });
+  assert.equal(c.last().sent.length, 0);
+  void c.client.send("demande A");
+  assert.equal(c.last().sent[0]!.id, id);
+  c.client.close();
 });
