@@ -49,9 +49,14 @@ export class ReplImages {
 
   clear() { this.pending.length = 0; }
 
-  attach(context: TranscriptContext): TranscriptContext {
-    if (!this.pending.length) return context;
+  /** Même lot éphémère pour la requête et son éventuelle reprise après réduction. */
+  take(): ((context: TranscriptContext) => TranscriptContext) | undefined {
+    if (!this.pending.length) return;
     const pending = this.pending.splice(0);
+    return context => this.attach(context, pending);
+  }
+
+  private attach(context: TranscriptContext, pending: typeof this.pending): TranscriptContext {
     // Un identifiant peut être réutilisé dans un ancien tour.
     const messages = [...context.messages];
     for (let i = messages.length - 1; i >= 0; i--) {

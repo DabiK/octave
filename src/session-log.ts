@@ -335,9 +335,12 @@ export class SessionLog {
         case "context_gauge": this.record("context_gauge", { tokens: event.tokens, window: event.window, percent: event.percent, source: event.source }, agentId, origin); break;
         case "context_notice": this.record("context_notice", { percent: event.percent }, agentId); break;
         case "compaction_finished": this.record("compaction_finished", { durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage),
+          ...(event.usageResponses === 2 ? { usageResponses: 2 } : {}),
           trigger: event.trigger, before: event.before, after: event.after, instructions: event.instructions === true }, agentId); break;
         case "compaction_refused": this.record("compaction_refused", { reason: this.excerpt(String(event.reason ?? "")), trigger: event.trigger,
-          durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage) }, agentId); break;
+          durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage),
+          ...(event.usageResponses === 2 ? { usageResponses: 2 } : {}),
+          ...(event.usagePartial === true ? { usagePartial: true } : {}) }, agentId); break;
         case "model_input":
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
@@ -433,11 +436,11 @@ function directoryFor(root: string, id: string): string {
   return join(root, id);
 }
 /** Sums the usage journaled per response; cost is from the provider only if every summed response said so. */
-function addUsage(worker: Record<string, unknown>, value: unknown): void {
+function addUsage(worker: Record<string, unknown>, value: unknown, responses = 1): void {
   const usage = usageOf(value);
   if (!usage) return;
   const total = (worker.usage ??= { responses: 0 }) as Record<string, unknown>;
-  total.responses = Number(total.responses) + 1;
+  total.responses = Number(total.responses) + responses;
   for (const key of usageCounts) { const count = usage[key]; if (typeof count === "number") total[key] = Number(total[key] ?? 0) + count; }
   const cost = usage.cost as { total: number; totalFromProvider: boolean } | undefined, sum = total.cost as typeof cost;
   if (cost) total.cost = { total: (sum?.total ?? 0) + cost.total, totalFromProvider: (sum?.totalFromProvider ?? true) && cost.totalFromProvider };
@@ -475,8 +478,8 @@ export async function inspectSession(root: string, id: string, options: { worker
       if (event.type === "task_finished") worker.resultStatus = event.data.status;
       if (event.type === "assistant_message") { worker.lastMessage = event.data.excerpt; worker.status = event.data.stopReason === "error" ? "error" : event.data.stopReason === "aborted" ? "cancelled" : "responded"; addUsage(worker, event.data.usage); }
       if ((event.type === "compaction_finished" || event.type === "compaction_refused") && typeof event.data.durationMs === "number") {
-        if (event.data.usage) addUsage(worker, event.data.usage);
-        else worker.missingSummaryUsage = Number(worker.missingSummaryUsage ?? 0) + 1;
+        if (event.data.usage) addUsage(worker, event.data.usage, event.data.usageResponses === 2 ? 2 : 1);
+        if (!event.data.usage || event.data.usagePartial) worker.missingSummaryUsage = Number(worker.missingSummaryUsage ?? 0) + 1;
       }
       if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
       if (event.type === "agent_settled") Object.assign(worker, event.data);

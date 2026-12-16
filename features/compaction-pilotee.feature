@@ -66,3 +66,34 @@ Fonctionnalité: Compaction du contexte du principal
     Étant donné une estimation de taille supérieure au filet et une mesure réelle inférieure
     Quand l'occupation se maintient au-dessus du seuil d'invitation
     Alors le principal reçoit une seule invitation et aucune synthèse n'est lancée
+
+  Scénario: un dépassement après une cellule compacte avec Pi et reprend sans rejouer la cellule
+    Étant donné une cellule qui a incrémenté un compteur
+    Quand le fournisseur refuse la taille du contexte avant de produire un fragment
+    Alors Pi synthétise le lot clos et la requête réduite retrouve le compteur
+    Et le compteur vaut toujours un
+
+  Scénario: un dépassement persistant ne relance le modèle qu’une fois après réduction
+    Quand la nouvelle requête est de nouveau refusée pour sa taille
+    Alors le tour s'arrête avec une erreur de contexte et Python reste disponible
+
+  Scénario: la reprise actualise les noms Python et réutilise la synthèse Pi sans ancien inventaire
+    Étant donné des variables renommées après la dernière compaction
+    Quand la session redémarre
+    Alors le modèle voit les noms restaurés et le prochain résumé réutilise la synthèse précédente
+
+  Scénario: le seuil interactif réduit un premier lot qui dépasse le filet avec le système
+    Quand la première cellule produit une sortie qui fait dépasser le seuil
+    Alors le principal poursuit avec la synthèse et la sortie reste archivée
+
+  Scénario: Pi sépare l’historique du tour en cours et compte les deux synthèses
+    Quand la coupe de Pi sépare un tour en cours et des échanges antérieurs
+    Alors les deux synthèses sont comptées et publiées ensemble
+
+  Scénario: une synthèse de secours refusée ne renvoie pas le contexte trop long
+    Quand la synthèse après un dépassement revient tronquée
+    Alors la vue reste intacte et aucun nouvel appel du principal n'est lancé
+
+  Scénario: une demande seule trop grande est préservée sans synthèse ni réessai inutile
+    Quand la demande initiale dépasse à elle seule la fenêtre du modèle
+    Alors le tour échoue une fois et la demande entière reste dans la sauvegarde

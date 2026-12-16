@@ -113,3 +113,20 @@ test("vraies annulations avant et après publication : propagation, pointeur coh
     }
   }
 });
+
+test("une inspection impossible à la reprise remplace les anciens noms par un avis explicite", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "compaction-state-resume-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const first = new CompactionService({ directory: join(directory, "initial"), objective: "x", thresholdTokens: 6000, keepRecentTokens: 100 },
+    [], async () => ({ names: ["obsolete"], omitted: 0 }));
+  const saved = await first.transform(history(), undefined, summary);
+  assert.match(JSON.stringify(state(saved)), /obsolete/);
+  const resumed = new CompactionService({ directory: join(directory, "reprise"), objective: "x" },
+    [], async () => { throw new Error("Python occupé"); });
+  const original = await resumed.restore(saved);
+  const view = resumed.resumeMessages(original);
+  assert.equal(state(view).length, 1);
+  assert.match(JSON.stringify(state(view)), /indisponibles/);
+  assert.doesNotMatch(JSON.stringify(view), /obsolete/);
+  assert.deepEqual(resumed.status().current, first.status().current);
+});
