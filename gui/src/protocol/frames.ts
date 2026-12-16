@@ -50,15 +50,19 @@ export interface ContextBreakdown extends ContextGauge {
   parts: { id: ContextPartId; tokens: number; count: number }[];
   compaction: { enabled: boolean; compactAt?: number; compacted?: number };
 }
-/** Fenêtre de quota lue dans les en-têtes d'une réponse du fournisseur. Rien n'y est déduit : un champ absent n'a pas été annoncé. */
+/** Fenêtre de quota lue dans les en-têtes d'une réponse du fournisseur ou à son point d'usage. Rien n'y est déduit : un champ absent n'a pas été annoncé. */
 export interface QuotaWindow {
   id: string; label: string; unit: "requests" | "tokens" | "percent";
   limit?: number; remaining?: number; usedPercent?: number; windowMinutes?: number; resetsAt?: string;
+  /** Le fournisseur dit la limite atteinte. */
+  exhausted?: true;
 }
+/** Fenêtres lues par le moteur au point d'usage du fournisseur à `at` ; sans fenêtre, `reason` dit pourquoi. */
+export interface ProviderQuota { source: "usage-endpoint"; at: string; windows: QuotaWindow[]; reason?: string }
 export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: { name: string; value: string }[] }
 export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
 /** Analytique des fournisseurs : limites vues et consommation par modèle depuis le lancement du moteur. */
-export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; models: ModelConsumption[] }[] }
+export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
 export interface PythonVariable { name: string; type: string; preview: string }
 /** Variables d'un agent : relues à la demande, ou enregistrées à la fermeture de son Python (`closed`). */
 export interface VariablesSnapshot { variables: PythonVariable[]; omitted: number; closed: boolean; at: string }
@@ -193,14 +197,19 @@ function quotaWindow(value: unknown): QuotaWindow | undefined {
   const [limit, remaining, usedPercent, windowMinutes] = numbers as (number | undefined)[];
   return { id: value.id, label: value.label, unit: value.unit as QuotaWindow["unit"], ...(limit !== undefined ? { limit } : {}), ...(remaining !== undefined ? { remaining } : {}),
     ...(usedPercent !== undefined ? { usedPercent } : {}), ...(windowMinutes !== undefined ? { windowMinutes } : {}),
-    ...(text(value.resetsAt) && Number.isFinite(Date.parse(value.resetsAt)) ? { resetsAt: value.resetsAt } : {}) };
+    ...(text(value.resetsAt) && Number.isFinite(Date.parse(value.resetsAt)) ? { resetsAt: value.resetsAt } : {}), ...(value.exhausted === true ? { exhausted: true as const } : {}) };
+}
+/** Une lecture d'une source inconnue ou sans heure lisible est écartée ; une raison illisible est omise. */
+function providerQuota(value: unknown): ProviderQuota | undefined {
+  if (!isFields(value) || value.source !== "usage-endpoint" || !text(value.at) || !Number.isFinite(Date.parse(value.at))) return;
+  return { source: value.source, at: value.at, windows: list(value.windows, quotaWindow), ...(text(value.reason) ? { reason: value.reason.slice(0, 200) } : {}) };
 }
 function providerUsage(value: unknown): ProviderUsage | undefined {
   if (!isFields(value) || !Array.isArray(value.providers)) return;
   return { providers: list(value.providers, provider => {
     if (!isFields(provider) || !text(provider.id)) return;
-    const limits = provider.limits;
-    return { id: provider.id,
+    const limits = provider.limits, quota = providerQuota(provider.quota);
+    return { id: provider.id, ...(quota ? { quota } : {}),
       ...(isFields(limits) && text(limits.at) && typeof limits.status === "number" ? { limits: { at: limits.at, status: limits.status, windows: list(limits.windows, quotaWindow),
         other: list(limits.other, header => isFields(header) && text(header.name) && text(header.value) ? { name: header.name, value: header.value } : undefined) } } : {}),
       models: list(provider.models, model => isFields(model) && text(model.model) && [model.calls, model.input, model.output, model.cacheRead, model.cacheWrite].every(count)

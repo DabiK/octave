@@ -1,8 +1,9 @@
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 
 /**
- * Analytique du fournisseur : ce que le moteur apprend des réponses qu'il reçoit, sans rien demander de plus.
- * Les limites viennent des seuls en-têtes de réponse ; la consommation, de l'usage que Pi rend à la fin de chaque appel.
+ * Analytique du fournisseur : ce que le moteur apprend des réponses qu'il reçoit, et, pour OpenCode Go seulement,
+ * ce que répond son point d'usage documenté quand un client le demande (`UsageEndpoint`, au plus une requête par minute).
+ * Les limites viennent des en-têtes de réponse ; la consommation, de l'usage que Pi rend à la fin de chaque appel.
  * Tout reste en mémoire, le temps du moteur : rien n'entre dans le journal, et aucun secret n'est retenu.
  */
 export interface QuotaWindow {
@@ -15,11 +16,15 @@ export interface QuotaWindow {
   windowMinutes?: number;
   /** Heure ISO de la remise à zéro, quand le fournisseur la donne. */
   resetsAt?: string;
+  /** Le fournisseur dit la limite atteinte. */
+  exhausted?: true;
 }
+/** Fenêtres lues au point d'usage du fournisseur à `at`. Sans fenêtre, `reason` dit pourquoi, en une phrase fixe. */
+export interface ProviderQuota { source: "usage-endpoint"; at: string; windows: QuotaWindow[]; reason?: string }
 export interface LimitHeader { name: string; value: string }
 export interface ProviderLimits { at: string; status: number; windows: QuotaWindow[]; other: LimitHeader[] }
 export interface ModelConsumption { model: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }
-export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; models: ModelConsumption[] }[] }
+export interface ProviderUsage { providers: { id: string; limits?: ProviderLimits; quota?: ProviderQuota; models: ModelConsumption[] }[] }
 
 /** Bornes des en-têtes de limite non reconnus : nombre, longueur du nom, longueur de la valeur. */
 export const OTHER_HEADERS = 16, OTHER_NAME_CHARS = 64, OTHER_VALUE_CHARS = 80;
@@ -167,4 +172,102 @@ export function meterStream(stream: StreamFn, meter: ProviderUsageMeter): Stream
     void Promise.resolve(events).then(started => started.result()).then(message => meter.consumed(model.provider, model.id, message.usage)).catch(() => {});
     return events;
   };
+}
+
+/** Point d'usage d'OpenCode Go : https://opencode.ai/docs/go.md (« Check how much of your usage limits you've used »). */
+export const GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
+/** Durée pendant laquelle une lecture du point d'usage, réussie ou non, est resservie sans nouvelle requête. */
+export const USAGE_ENDPOINT_TTL_MS = 60_000;
+const USAGE_TIMEOUT_MS = 3000, USAGE_BODY_BYTES = 16_384;
+const GO_METERS = [["rolling", "5 heures", 300], ["weekly", "Semaine", 10_080], ["monthly", "Mois", undefined]] as const;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Range la réponse du point d'usage d'OpenCode Go en trois fenêtres. Fonction pure et stricte : `status` vaut `ok` ou `rate-limited`,
+ * `percent` est un nombre de 0 à 100, `resetsAt` une date ISO 8601. Une seule fenêtre mal formée écarte toute la réponse ;
+ * tout autre champ est ignoré.
+ */
+export function readGoUsage(body: unknown): QuotaWindow[] | undefined {
+  const fields = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  const usage = fields(fields(body)?.usage);
+  if (!usage) return;
+  const windows: QuotaWindow[] = [];
+  for (const [name, label, windowMinutes] of GO_METERS) {
+    const meter = fields(usage[name]);
+    if (!meter) return;
+    const { status, percent, resetsAt } = meter;
+    if (status !== "ok" && status !== "rate-limited") return;
+    if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) return;
+    const reset = typeof resetsAt === "string" && ISO_DATE.test(resetsAt) ? iso(Date.parse(resetsAt)) : undefined;
+    if (!reset) return;
+    windows.push({ id: `go:${name}`, label, unit: "percent", usedPercent: percent, ...(windowMinutes ? { windowMinutes } : {}), resetsAt: reset, ...(status === "rate-limited" ? { exhausted: true as const } : {}) });
+  }
+  return windows;
+}
+
+/** Corps d'une réponse, lu jusqu'à `max` octets ; au-delà, la lecture est abandonnée et rien n'est rendu. */
+async function boundedText(response: Response, max: number): Promise<string | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > max) { void reader.cancel().catch(() => {}); return; }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/**
+ * Lecture bornée du point d'usage d'un fournisseur : une requête au plus par `USAGE_ENDPOINT_TTL_MS`, partagée par les demandes simultanées,
+ * et seulement quand `read` est appelé. La clé ne sert qu'à l'en-tête de la requête. `read` ne lève jamais : un échec devient une raison fixe,
+ * sans rien reprendre de la réponse ni de l'erreur.
+ */
+export class UsageEndpoint {
+  private cached?: { startedAt: number; quota: ProviderQuota };
+  private pending?: Promise<ProviderQuota | undefined>;
+  private generation = 0;
+  private readonly options: { key(signal: AbortSignal): Promise<string | undefined>; fetch?: typeof fetch; now?: () => number };
+
+  constructor(options: UsageEndpoint["options"]) { this.options = options; }
+
+  /** Oublie la lecture gardée : la clé a changé ou a été retirée. */
+  reset(): void { this.generation++; this.cached = undefined; this.pending = undefined; }
+
+  /** Rien quand aucune clé n'est disponible : aucune requête ne part. */
+  read(): Promise<ProviderQuota | undefined> {
+    const now = (this.options.now ?? Date.now)();
+    if (this.cached && now - this.cached.startedAt < USAGE_ENDPOINT_TTL_MS) return Promise.resolve(structuredClone(this.cached.quota));
+    if (this.pending) return this.pending.then(quota => quota && structuredClone(quota));
+    const generation = this.generation;
+    const pending = this.fetchOnce(now).then(quota => {
+      if (generation === this.generation) { this.pending = undefined; this.cached = quota ? { startedAt: now, quota } : undefined; }
+      return quota && structuredClone(quota);
+    });
+    this.pending = pending;
+    return pending;
+  }
+
+  private async fetchOnce(now: number): Promise<ProviderQuota | undefined> {
+    const at = new Date(now).toISOString();
+    const failed = (reason: string): ProviderQuota => ({ source: "usage-endpoint", at, windows: [], reason: `Quotas indisponibles : ${reason}` });
+    const signal = AbortSignal.timeout(USAGE_TIMEOUT_MS);
+    let response: Response;
+    try {
+      const key = await this.options.key(signal);
+      if (!key) return;
+      response = await (this.options.fetch ?? fetch)(GO_USAGE_URL, { signal, redirect: "error", headers: { Authorization: `Bearer ${key}` } });
+    } catch { return failed("fournisseur injoignable"); }
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      return failed(response.status === 401 ? "clé refusée" : response.status === 403 ? "hors abonnement" : `réponse ${response.status}`);
+    }
+    try {
+      const text = await boundedText(response, USAGE_BODY_BYTES);
+      const windows = text === undefined ? undefined : readGoUsage(JSON.parse(text));
+      return windows ? { source: "usage-endpoint", at, windows } : failed("réponse illisible");
+    } catch { return failed("réponse illisible"); }
+  }
 }

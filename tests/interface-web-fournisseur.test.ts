@@ -15,7 +15,8 @@ import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAccess } from "../src/models.ts";
-import { OTHER_HEADERS, OTHER_VALUE_CHARS, ProviderUsageMeter, meterStream, readLimitHeaders } from "../src/provider-usage.ts";
+import { GO_USAGE_URL, OTHER_HEADERS, OTHER_VALUE_CHARS, ProviderUsageMeter, meterStream, readGoUsage, readLimitHeaders } from "../src/provider-usage.ts";
+import type { ProviderUsage } from "../src/provider-usage.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const at = Date.parse("2026-12-16T10:00:00.000Z");
@@ -254,4 +255,208 @@ test("la page range les fenêtres de quota et la consommation du fournisseur", (
   reduce(state, hello("s2"));
   assert.equal(state.providerUsage, undefined, "une autre session repart sans analytique");
   assert.equal(state.dropped, 0);
+});
+
+// Point d'usage d'OpenCode Go : `fetch` et l'horloge sont injectés, rien ne part sur le réseau.
+const GO_KEY = "cle-go-de-test-locale";
+const goBody = (extra: object = {}) => ({ usage: {
+  rolling: { status: "ok", percent: 30, resetsAt: "2026-12-16T15:00:00.000Z", note: "ignorée" },
+  weekly: { status: "rate-limited", percent: 100, resetsAt: "2026-12-21T00:00:00.000Z" },
+  monthly: { status: "ok", percent: 50, resetsAt: "2027-01-01T00:00:00.000Z" }, daily: { status: "ok", percent: 1, resetsAt: "2026-12-17T00:00:00.000Z" } }, plan: "go", ...extra });
+const GO_WINDOWS = [
+  { id: "go:rolling", label: "5 heures", unit: "percent", usedPercent: 30, windowMinutes: 300, resetsAt: "2026-12-16T15:00:00.000Z" },
+  { id: "go:weekly", label: "Semaine", unit: "percent", usedPercent: 100, windowMinutes: 10_080, resetsAt: "2026-12-21T00:00:00.000Z", exhausted: true },
+  { id: "go:monthly", label: "Mois", unit: "percent", usedPercent: 50, resetsAt: "2027-01-01T00:00:00.000Z" },
+];
+type Call = { url: string; init: RequestInit | undefined };
+function goAccess(answer: (call: Call) => Response | Promise<Response>, environment: Record<string, string> = { OPENCODE_GO_API_KEY: GO_KEY }) {
+  const calls: Call[] = [], clock = { now: at };
+  const access = createModelAccess(environment, { usage: { now: () => clock.now, fetch: (async (input: unknown, init?: RequestInit) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return answer(call);
+  }) as typeof fetch } });
+  return { access, calls, clock };
+}
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const goQuota = (usage: ProviderUsage) => usage.providers.find(provider => provider.id === "opencode-go")?.quota;
+
+test("le moteur lit les trois fenêtres d'OpenCode Go à son point d'usage", async () => {
+  const { access, calls } = goAccess(() => json(goBody()));
+  const usage = await access.readProviderUsage();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url, "https://opencode.ai/inference/go/v1/usage");
+  assert.equal(GO_USAGE_URL, calls[0]!.url);
+  assert.equal(calls[0]!.init!.redirect, "error");
+  assert.equal(calls[0]!.init!.method ?? "GET", "GET");
+  assert.deepEqual(calls[0]!.init!.headers, { Authorization: `Bearer ${GO_KEY}` });
+  assert.ok(calls[0]!.init!.signal instanceof AbortSignal, "la requête porte un délai");
+  // Le fournisseur apparaît sans avoir encore servi d'appel au modèle, et ses fenêtres restent à part des limites des en-têtes.
+  assert.deepEqual(usage, { providers: [{ id: "opencode-go", quota: { source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: GO_WINDOWS }, models: [] }] });
+  assert.deepEqual(readGoUsage(goBody()), GO_WINDOWS);
+  assert.deepEqual(readGoUsage({ usage: { ...goBody().usage, rolling: { status: "ok", percent: 0, resetsAt: "2026-12-16T17:00:00+02:00" } } })![0],
+    { ...GO_WINDOWS[0], usedPercent: 0 }, "une date ISO avec décalage est ramenée en UTC");
+  assert.deepEqual(access.providerUsage(), { providers: [] }, "la lecture sans réseau ne porte que ce que les réponses ont appris");
+});
+
+test("un point d'usage qui refuse, se tait ou répond mal laisse une raison affichable", async t => {
+  const reason = async (answer: () => Response | Promise<Response>) => {
+    const { access, calls } = goAccess(answer);
+    const quota = goQuota(await access.readProviderUsage());
+    assert.equal(calls.length, 1);
+    assert.deepEqual([quota!.source, quota!.at, quota!.windows], ["usage-endpoint", "2026-12-16T10:00:00.000Z", []]);
+    return quota!.reason;
+  };
+  assert.equal(await reason(() => json({ type: "error" }, 401)), "Quotas indisponibles : clé refusée");
+  assert.equal(await reason(() => json({ type: "error", error: { type: "EntitlementError", message: "OpenCode Go subscription required." } }, 403)), "Quotas indisponibles : hors abonnement");
+  assert.equal(await reason(() => json({}, 500)), "Quotas indisponibles : réponse 500");
+  assert.equal(await reason(() => json({}, 429)), "Quotas indisponibles : réponse 429");
+  assert.equal(await reason(() => { throw new TypeError("fetch failed"); }), "Quotas indisponibles : fournisseur injoignable");
+  assert.equal(await reason(() => Promise.reject(new DOMException("délai", "TimeoutError"))), "Quotas indisponibles : fournisseur injoignable");
+  assert.equal(await reason(() => new Response("<html>", { status: 200 })), "Quotas indisponibles : réponse illisible");
+  assert.equal(await reason(() => json({ usage: goBody().usage, padding: "x".repeat(70_000) })), "Quotas indisponibles : réponse illisible", "un corps trop long n'est pas lu jusqu'au bout");
+  const broken = (meter: unknown) => json({ usage: { ...goBody().usage, weekly: meter } });
+  for (const meter of [undefined, "x", { status: "ok", percent: 101, resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "ok", percent: -1, resetsAt: "2026-12-21T00:00:00.000Z" },
+    { status: "ok", percent: "30", resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "ok", percent: NaN, resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "limited", percent: 30, resetsAt: "2026-12-21T00:00:00.000Z" },
+    { status: "ok", percent: 30, resetsAt: "demain" }, { status: "ok", percent: 30, resetsAt: 1_800_000_000 }, { status: "ok", percent: 30 }])
+    assert.equal(await reason(() => broken(meter)), "Quotas indisponibles : réponse illisible", JSON.stringify(meter));
+  for (const body of [null, [], "x", { usage: null }, { usage: [] }, { rolling: goBody().usage.rolling }]) assert.equal(readGoUsage(body), undefined);
+
+  // Par le moteur : la réponse part quand même, avec la consommation et un accusé positif.
+  const root = mkdtempSync(join(tmpdir(), "octave-fournisseur-"));
+  const log = new SessionLog({ root, mode: "chat", model: "opencode-go/deepseek-v4.1-flash", environment: {} });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  const { access } = goAccess(() => json({}, 403));
+  const hub = new EngineHub({ closed: false, interrupt() {}, runTurn: async () => "fini" }, log);
+  const peer = new Peer();
+  hub.attach(peer);
+  hub.bindProviderUsage(() => access.readProviderUsage());
+  hub.handle(peer, JSON.stringify({ type: "provider_usage", id: "a" }));
+  await tick();
+  assert.deepEqual(peer.frames.slice(-2), [{ type: "provider_usage", request: "a", usage: { providers: [{ id: "opencode-go",
+    quota: { source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas indisponibles : hors abonnement" }, models: [] }] } }, { type: "ack", id: "a", ok: true }]);
+  hub.bindProviderUsage(() => Promise.reject(new Error("panne")));
+  hub.handle(peer, JSON.stringify({ type: "provider_usage", id: "b" }));
+  await tick();
+  assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "b", ok: false, reason: "Lecture de l’analytique du fournisseur échouée." });
+  // Un client parti pendant la lecture ne reçoit plus rien.
+  const gone = new Peer();
+  hub.attach(gone);
+  hub.bindProviderUsage(() => access.readProviderUsage());
+  const before = gone.frames.length;
+  hub.handle(gone, JSON.stringify({ type: "provider_usage", id: "c" }));
+  hub.detach(gone);
+  await tick();
+  assert.equal(gone.frames.length, before);
+});
+
+test("un second appel dans la minute ne refait pas de requête au point d'usage", async () => {
+  let release = (_: Response) => {};
+  const { access, calls, clock } = goAccess(() => new Promise<Response>(resolve => { release = resolve; }));
+  assert.deepEqual(access.providerUsage(), { providers: [] });
+  await tick();
+  assert.equal(calls.length, 0, "sans demande, aucune requête");
+  // Deux demandes en même temps partagent la même requête.
+  const both = Promise.all([access.readProviderUsage(), access.readProviderUsage()]);
+  await tick();
+  assert.equal(calls.length, 1);
+  release(json(goBody()));
+  const [first, second] = await both;
+  assert.deepEqual(goQuota(first)!.windows, GO_WINDOWS);
+  assert.deepEqual(second, first);
+  clock.now = at + 59_000;
+  assert.deepEqual(await access.readProviderUsage(), first, "dans la minute, le résultat gardé est rendu avec son heure de lecture");
+  assert.equal(calls.length, 1);
+  clock.now = at + 60_000;
+  const third = access.readProviderUsage();
+  await tick();
+  assert.equal(calls.length, 2);
+  release(json({}, 401));
+  assert.equal(goQuota(await third)!.reason, "Quotas indisponibles : clé refusée");
+  // Un échec borne le coût comme une réussite.
+  clock.now = at + 119_000;
+  assert.deepEqual(goQuota(await access.readProviderUsage()), { source: "usage-endpoint", at: "2026-12-16T10:01:00.000Z", windows: [], reason: "Quotas indisponibles : clé refusée" });
+  assert.equal(calls.length, 2);
+  clock.now = at + 120_000;
+  const fourth = access.readProviderUsage();
+  await tick();
+  assert.equal(calls.length, 3);
+  release(json(goBody()));
+  assert.equal(goQuota(await fourth)!.at, "2026-12-16T10:02:00.000Z");
+});
+
+test("la clé d'OpenCode Go n'entre dans aucune trame", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-fournisseur-"));
+  // Le journal ne connaît pas la clé : son masque ne peut pas cacher une fuite.
+  const log = new SessionLog({ root, mode: "chat", model: "opencode-go/deepseek-v4.1-flash", environment: {} });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  const bearer = (call: Call) => (call.init!.headers as Record<string, string>).Authorization!;
+  const answers: ((call: Call) => Response)[] = [
+    call => json(goBody({ key: bearer(call), usage: { ...goBody().usage, rolling: { ...goBody().usage.rolling, key: bearer(call) }, [bearer(call)]: goBody().usage.weekly } })),
+    call => json({ type: "error", error: { type: "EntitlementError", message: `Clé ${bearer(call)} sans abonnement.` } }, 403),
+    call => json({ type: "error", error: { message: bearer(call) } }, 401),
+    call => json({ usage: { rolling: bearer(call) } }),
+    call => { throw new Error(`échec avec ${bearer(call)}`); },
+  ];
+  const { access, calls, clock } = goAccess(call => answers[calls.length - 1]!(call));
+  const hub = new EngineHub({ closed: false, interrupt() {}, runTurn: async () => "fini" }, log);
+  const peer = new Peer();
+  hub.attach(peer);
+  hub.bindProviderUsage(() => access.readProviderUsage());
+  for (const [index] of answers.entries()) {
+    clock.now = at + index * 60_000;
+    hub.handle(peer, JSON.stringify({ type: "provider_usage", id: `r${index}` }));
+    await tick();
+    assert.deepEqual(peer.frames.at(-1), { type: "ack", id: `r${index}`, ok: true });
+  }
+  assert.equal(calls.length, answers.length);
+  const read = peer.frames.filter(frame => frame.type === "provider_usage");
+  assert.equal(read.length, answers.length);
+  assert.deepEqual((read[0] as { usage: ProviderUsage }).usage.providers[0]!.quota!.windows, GO_WINDOWS);
+  assert.ok(!JSON.stringify(peer.frames).includes(GO_KEY), "la clé reste dans le moteur");
+  assert.ok(!JSON.stringify(await access.readProviderUsage()).includes(GO_KEY));
+});
+
+test("aucun point d'usage n'est interrogé pour openai", async () => {
+  const openai = goAccess(() => json(goBody()), { OPENAI_API_KEY: "sk-cle-openai-de-test" });
+  openai.access.resolve("openai/gpt-4.1-mini");
+  assert.deepEqual(await openai.access.readProviderUsage(), { providers: [] });
+  assert.equal(openai.calls.length, 0);
+  // Avec les deux accès, seul le point d'usage d'OpenCode Go est appelé.
+  const both = goAccess(() => json(goBody()), { OPENAI_API_KEY: "sk-cle-openai-de-test", OPENCODE_GO_API_KEY: GO_KEY });
+  assert.deepEqual((await both.access.readProviderUsage()).providers.map(provider => [provider.id, Boolean(provider.quota)]), [["opencode-go", true]]);
+  assert.deepEqual(both.calls.map(call => new URL(call.url).host), ["opencode.ai"]);
+  const none = goAccess(() => json(goBody()), {});
+  assert.deepEqual(await none.access.readProviderUsage(), { providers: [] });
+  assert.equal(none.calls.length, 0);
+});
+
+test("la page montre les fenêtres d'OpenCode Go, leur source et une limite atteinte", () => {
+  const now = Date.parse("2026-12-16T10:00:20.000Z");
+  const parse = (quota: unknown) => {
+    const frame = parseFrame(JSON.stringify({ type: "provider_usage", request: "r", usage: { providers: [{ id: "opencode-go", quota, models: [] }] } }))!;
+    assert.equal(frame.type, "provider_usage");
+    return (frame as Extract<Frame, { type: "provider_usage" }>).usage;
+  };
+  const usage = parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", secret: "x", windows: [...GO_WINDOWS,
+    { id: "go:mauvaise", label: "Hors bornes", unit: "percent", usedPercent: -4 }, { id: "go:drapeau", label: "Drapeau illisible", unit: "percent", usedPercent: 10, exhausted: "oui" }, "illisible"] });
+  const view = providerView(usage, "opencode-go", now);
+  assert.deepEqual(view.quota, { source: "Point d’usage du fournisseur", seen: "lu il y a 20 s", reason: undefined, windows: [
+    { id: "go:rolling", label: "5 heures", percent: 30, detail: "30 % utilisés", reset: "remise à zéro dans 4 h 59" },
+    { id: "go:weekly", label: "Semaine", percent: 100, detail: "100 % utilisés", reset: "remise à zéro dans 4 jours", exhausted: true },
+    { id: "go:monthly", label: "Mois", percent: 50, detail: "50 % utilisés", reset: "remise à zéro dans 15 jours" },
+    { id: "go:drapeau", label: "Drapeau illisible", percent: 10, detail: "10 % utilisés", reset: "" },
+  ] });
+  assert.deepEqual([view.windows, view.empty], [[], undefined], "les fenêtres du point d'usage ne se mêlent pas aux limites des en-têtes, et le panneau n'est plus vide");
+  assert.equal(providerChip(view, "OpenCode Go"), "OpenCode Go · 100 %");
+
+  const refused = providerView(parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas indisponibles : hors abonnement" }), "opencode-go", now);
+  assert.deepEqual(refused.quota, { source: "Point d’usage du fournisseur", seen: "lu il y a 20 s", reason: "Quotas indisponibles : hors abonnement", windows: [] });
+  assert.equal(refused.empty, undefined);
+  assert.equal(providerChip(refused, "OpenCode Go"), "OpenCode Go");
+  // Source inconnue, heure illisible ou raison mal formée : écartées.
+  for (const quota of [{ source: "autre", at: "2026-12-16T10:00:00.000Z", windows: GO_WINDOWS }, { source: "usage-endpoint", at: 3, windows: GO_WINDOWS }, { source: "usage-endpoint", at: "hier", windows: GO_WINDOWS }, "x"])
+    assert.equal(providerView(parse(quota), "opencode-go", now).quota, undefined, JSON.stringify(quota));
+  assert.equal(providerView(parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: 3 }), "opencode-go", now).quota!.reason, undefined);
+  assert.equal(providerView(parse(undefined), "opencode-go", now).empty, NO_LIMITS);
 });

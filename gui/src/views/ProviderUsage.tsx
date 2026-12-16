@@ -2,12 +2,13 @@ import { useEffect, useRef } from "preact/hooks";
 import type { EngineClient } from "../protocol/client.ts";
 import type { ProviderUsage } from "../protocol/frames.ts";
 import { providerChip, providerView } from "../provider-usage.ts";
+import type { QuotaRow } from "../provider-usage.ts";
 import type { AppState } from "../store/state.ts";
 import { useRequest } from "./Providers.tsx";
 
 /**
  * Relit l'analytique tant que `enabled` : au départ, puis à chaque changement d'activité ou de modèle ; avec `detailed` (panneau ouvert),
- * aussi à chaque nouvelle mesure du journal. Une seule lecture en vol, aucune minuterie.
+ * aussi à chaque nouvelle mesure du journal. Une seule lecture en vol, aucune minuterie : le moteur borne lui-même ses appels au point d'usage.
  */
 export function useProviderUsage(state: AppState, client: EngineClient, enabled: boolean, detailed = true): { error: string | undefined } {
   const read = useRequest(client);
@@ -21,24 +22,41 @@ export function useProviderUsage(state: AppState, client: EngineClient, enabled:
   return { error: read.error };
 }
 
+function QuotaRows({ windows }: { windows: QuotaRow[] }) {
+  return (
+    <>
+      {windows.map(window => (
+        <div key={window.id} class="usage-window">
+          <div class="usage-line"><span>{window.label}{window.exhausted && <span class="warn-text"> · limite atteinte</span>}</span><span class="sub">{window.detail}{window.reset && ` · ${window.reset}`}</span></div>
+          {window.percent !== undefined && (
+            <div class="ctx-bar" role="img" aria-label={`${window.label} : ${Math.round(window.percent)} % utilisés${window.exhausted ? ", limite atteinte" : ""}`}>
+              <span class="ctx-seg" style={{ width: `${window.percent}%`, minWidth: window.percent ? undefined : 0 }} />
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 /** Fenêtres de quota, en-têtes non reconnus et consommation d'un fournisseur. Ne montre que ce que le moteur a reçu. */
 export function ProviderAnalytics({ usage, providerId, error, live }: { usage: ProviderUsage | undefined; providerId: string; error?: string; live: boolean }) {
   if (!usage) return <div class="usage"><p class="sub" role="status">{error ? `Analytique indisponible : ${error}` : live ? "Lecture de l’analytique…" : "Analytique illisible hors ligne."}</p></div>;
   const view = providerView(usage, providerId, Date.now());
   return (
     <div class="usage">
-      <div class="usage-head">Limites annoncées par le fournisseur{view.seen && ` · ${view.seen}`}{view.status !== undefined && view.status >= 400 && ` · réponse ${view.status}`}</div>
+      {view.quota && (
+        <>
+          <div class="usage-head">{view.quota.source} · {view.quota.seen}</div>
+          <QuotaRows windows={view.quota.windows} />
+          {view.quota.reason && <p class="sub" role="status">{view.quota.reason}</p>}
+        </>
+      )}
+      {(!view.quota || view.windows.length > 0 || view.other.length > 0) && (
+        <div class="usage-head">Limites annoncées par le fournisseur{view.seen && ` · ${view.seen}`}{view.status !== undefined && view.status >= 400 && ` · réponse ${view.status}`}</div>
+      )}
       {view.empty && <p class="sub">{view.empty}</p>}
-      {view.windows.map(window => (
-        <div key={window.id} class="usage-window">
-          <div class="usage-line"><span>{window.label}</span><span class="sub">{window.detail}{window.reset && ` · ${window.reset}`}</span></div>
-          {window.percent !== undefined && (
-            <div class="ctx-bar" role="img" aria-label={`${window.label} : ${Math.round(window.percent)} % utilisés`}>
-              <span class="ctx-seg" style={{ width: `${window.percent}%`, minWidth: window.percent ? undefined : 0 }} />
-            </div>
-          )}
-        </div>
-      ))}
+      <QuotaRows windows={view.windows} />
       {view.other.length > 0 && (
         <>
           <div class="usage-head">En-têtes de limite reçus, non interprétés</div>
@@ -88,7 +106,7 @@ export function ProviderGauge({ state, client, live, shown, setShown }: { state:
           </div>
           <div class="ctx-body">
             <ProviderAnalytics usage={state.providerUsage} providerId={providerId} error={usage.error} live={live} />
-            <p class="sub">La page ne lit que les en-têtes des réponses déjà reçues : elle n’interroge aucun service de quota.</p>
+            <p class="sub">Les limites viennent des en-têtes des réponses déjà reçues. Pour OpenCode Go, le moteur lit aussi le point d’usage du fournisseur, au plus une fois par minute.</p>
           </div>
         </section>
       )}

@@ -5,7 +5,7 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { AgentRunError } from "./agent-run.ts";
-import { ProviderUsageMeter, meterStream } from "./provider-usage.ts";
+import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
@@ -57,6 +57,11 @@ export interface ManagedModelAccess extends ModelAccess {
   providers(signal?: AbortSignal): Promise<ProviderAccess[]>;
   /** Limites vues dans les en-têtes des réponses et consommation par modèle, depuis la création de cet accès. Aucun appel réseau. */
   providerUsage(): ProviderUsage;
+  /**
+   * La même lecture, plus les fenêtres d'OpenCode Go quand son accès est configuré : une requête à son point d'usage avec la clé détenue,
+   * au plus une par minute. Aucun autre fournisseur n'est interrogé. Ne lève pas : un échec devient une raison dans `quota`.
+   */
+  readProviderUsage(): Promise<ProviderUsage>;
 }
 
 export interface ProviderAccess {
@@ -70,7 +75,9 @@ export interface ProviderAccess {
 export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
-export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean } = {}): ManagedModelAccess {
+export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean;
+  /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
+  usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
   const keys: Record<string, string | undefined> = {
     OPENAI_API_KEY: environment.OPENAI_API_KEY?.trim() || undefined,
     OPENCODE_API_KEY: environment.OPENCODE_GO_API_KEY?.trim() || environment.OPENCODE_API_KEY?.trim() || undefined,
@@ -81,6 +88,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(openaiCodexProvider());
   models.setProvider(opencodeGoProvider());
   const meter = new ProviderUsageMeter();
+  // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
+  const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>([
     ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []),
   ]);
@@ -145,6 +154,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /logout [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
       await models.logout(provider, { signal });
+      goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
@@ -154,6 +164,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const value = key.trim();
       if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Clé API invalide.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
+      goUsage.reset();
       configured.add(provider);
     },
     async probeKey(provider, key, signal) {
@@ -171,6 +182,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Fournisseur inconnu : ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
       await models.logout(provider, { signal });
+      goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
@@ -197,5 +209,13 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       ...options, apiKey: undefined, maxTokens: options?.maxTokens ?? model.maxTokens,
     }), meter),
     providerUsage: () => meter.snapshot(),
+    async readProviderUsage() {
+      const usage = meter.snapshot();
+      const quota = configured.has("opencode-go") ? await goUsage.read().catch(() => undefined) : undefined;
+      if (!quota) return usage;
+      const seen = usage.providers.find(provider => provider.id === "opencode-go");
+      if (seen) seen.quota = quota; else usage.providers.push({ id: "opencode-go", quota, models: [] });
+      return usage;
+    },
   };
 }

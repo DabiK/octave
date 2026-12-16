@@ -1,8 +1,9 @@
 # language: fr
 Fonctionnalité: Analytique du fournisseur depuis l'interface web
   La page dit ce que le moteur sait du fournisseur du modèle : les limites que le fournisseur annonce dans les en-têtes
-  de ses réponses, et la consommation de la session par modèle. Le moteur ne lit que ce qu'il reçoit : il n'interroge
-  aucun point d'accès de quota et n'invente ni fenêtre ni chiffre. Sans limite reçue, la page le dit.
+  de ses réponses, et la consommation de la session par modèle. Pour OpenCode Go, qui n'annonce rien dans ses en-têtes,
+  le moteur lit aussi le point d'usage documenté du fournisseur, avec la clé qu'il détient, à la demande d'un client et
+  au plus une fois par minute. Il n'invente ni fenêtre ni chiffre. Sans limite reçue, la page le dit.
 
   Scénario: le moteur range les en-têtes de limite d'une réponse en fenêtres de quota
     Étant donné une réponse d'un fournisseur qui porte des en-têtes de limite
@@ -42,3 +43,43 @@ Fonctionnalité: Analytique du fournisseur depuis l'interface web
     Et sans limite reçue elle le dit, sans rien inventer
     Et une fenêtre ou un compteur mal formé est écarté
     Et une autre session repart sans analytique
+
+  Scénario: le moteur lit les trois fenêtres d'OpenCode Go à son point d'usage
+    Étant donné un accès OpenCode Go configuré et un point d'usage qui répond
+    Quand un client demande l'analytique du fournisseur
+    Alors une seule requête part vers le point d'usage documenté, avec la clé du moteur et sans suivre de redirection
+    Et les fenêtres « 5 heures », « Semaine » et « Mois » donnent la part utilisée et l'heure de remise à zéro
+    Et une fenêtre épuisée est marquée
+    Et elles portent leur source et l'heure de lecture, à part des limites des en-têtes
+    Et tout champ inattendu de la réponse est ignoré
+
+  Scénario: un point d'usage qui refuse, se tait ou répond mal laisse une raison affichable
+    Étant donné un point d'usage qui répond 401, 403, une autre erreur, une forme invalide, ou qui ne répond pas
+    Quand un client demande l'analytique du fournisseur
+    Alors la réponse part quand même, avec la consommation et un accusé positif
+    Et elle dit « Quotas indisponibles : clé refusée », « hors abonnement », « réponse illisible », « fournisseur injoignable » ou « réponse » suivi du statut reçu
+    Et une réponse dont une seule fenêtre est mal formée est écartée en entier
+
+  Scénario: un second appel dans la minute ne refait pas de requête au point d'usage
+    Étant donné une lecture du point d'usage, réussie ou échouée
+    Quand d'autres demandes arrivent dans les soixante secondes, y compris en même temps
+    Alors aucune nouvelle requête ne part et le même résultat est rendu
+    Et une demande après soixante secondes relit le point d'usage
+    Et sans demande d'un client, aucune requête ne part
+
+  Scénario: la clé d'OpenCode Go n'entre dans aucune trame
+    Étant donné un point d'usage dont les réponses et les pannes répètent la clé reçue
+    Quand un client demande l'analytique du fournisseur
+    Alors aucune trame envoyée ne contient la clé
+
+  Scénario: aucun point d'usage n'est interrogé pour openai
+    Étant donné un moteur dont le seul accès configuré est openai
+    Quand un client demande l'analytique du fournisseur
+    Alors aucune requête ne part
+
+  Scénario: la page montre les fenêtres d'OpenCode Go, leur source et une limite atteinte
+    Étant donné une page qui reçoit les fenêtres lues au point d'usage
+    Alors elle les range comme les autres fenêtres, avec « limite atteinte » sur une fenêtre épuisée
+    Et elle dit qu'elles viennent du point d'usage du fournisseur et depuis quand
+    Et sans fenêtre elle montre la raison de l'indisponibilité
+    Et une fenêtre ou une raison mal formée est écartée
