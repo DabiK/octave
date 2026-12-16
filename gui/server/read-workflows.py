@@ -1,0 +1,176 @@
+"""Lecture seule, depuis le lanceur. Aucune importation Python du dossier observé."""
+import difflib
+import fcntl
+import json
+import heapq
+import math
+from pathlib import Path
+import re
+import sqlite3
+import sys
+from contextlib import closing
+
+STATE = Path(sys.argv[1]).resolve() / ".harness-state"
+STEPS = {"baseline": "Diagnostic", "implement": "Modification", "validate": "Validation",
+         "review": "Revue", "deliver": "Livraison"}
+LIMIT = 64
+
+
+def busy(handle):
+    try:
+        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(handle, fcntl.LOCK_UN)
+    return False
+
+
+def safe(path, limit):
+    if path.resolve() != path or not path.is_file() or path.stat().st_size > limit or path.stat().st_nlink != 1:
+        raise ValueError()
+
+
+def observed(path):
+    safe(path, 512_000)
+    spans = {}
+    truncated = False
+    with path.open() as stream:
+        active = busy(stream)
+        for line in stream:
+            if not line.endswith("\n"):
+                break
+            event = json.loads(line)
+            if event.get("truncated"):
+                truncated = True
+                continue
+            number = event["id"]
+            if not isinstance(number, int) or not 1 <= number <= 256:
+                raise ValueError()
+            if "function" in event:
+                parent = event["parent"]
+                depth = 0 if parent is None else spans[parent]["depth"] + 1
+                spans[number] = dict(id=number, name=event["name"], kind=event["kind"],
+                                     detail=event["function"] + "()", parent=parent, depth=depth,
+                                     started=event["time"], status="running" if active else "interrupted")
+            else:
+                spans[number].update(status=event["status"], ended=event["time"])
+    root = spans[1]
+    return dict(id=path.stem, name=root["name"], origin="python", status=root["status"],
+                started=root["started"], steps=list(spans.values()), truncated=truncated)
+
+
+def original(name):
+    if name not in ("quicksort", "mergesort", "find_first_in_sorted", "max_sublist_sum", "invoice"):
+        return None
+    folder = Path(__file__).resolve().parents[2] / "showcase/factory/cases"
+    path = folder / ("refactor" if name == "invoice" else "quixbugs") / (name + ".py")
+    if path.is_file():
+        safe(path, 64000)
+        return path.read_text()
+    return None
+
+
+def evidence(name, key, data):
+    if key == "baseline":
+        data = data.get("report", data)
+    if "example" in data:
+        example = data["example"]
+        return f'{example["function"]}{example["args"]}\nAttendu  {example["expected"]}\nObtenu   {data.get("actual", data.get("error"))}', ""
+    if "error" in data:
+        return data["error"], ""
+    if key == "implement" and "source" in data:
+        source = data["source"]
+        before = original(name)
+        patch = "".join(difflib.unified_diff(before.splitlines(True), source.splitlines(True),
+                                              "avant", "candidat", n=1)) if before else ""
+        who = "Candidat fourni" if data.get("manual") else "Candidat enregistré"
+        return who + " · " + str(len(source.splitlines())) + " lignes", patch or source
+    if key == "validate" and data.get("ok"):
+        return f'{data["count"]} vérifications réussies', ""
+    if key == "review":
+        return data.get("reason", ""), ""
+    if key == "deliver" and data.get("ok"):
+        return f'{data["tests"]} vérifications · SHA-256 {data["sha256"]}', data["diff"]
+    return "", ""
+
+
+def factory(folder):
+    file = folder / "state.db"
+    safe(file, 16_000_000)
+    safe(folder / "owner", 4096)
+    with (folder / "owner").open("rb") as owner, closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=.08)) as db:
+        active = busy(owner)
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        name, model, pause = db.execute("SELECT name,model,pause FROM run").fetchone()
+        rows = db.execute("""SELECT id,step,status,started,ended,payload,current FROM attempts
+                             ORDER BY current DESC, id DESC LIMIT 65""").fetchall()
+    steps, previous = [], []
+    for number, key, status, start, end, raw, current in reversed(rows[:64]):
+        data = json.loads(raw) if raw else {}
+        if status == "running" and not active:
+            status = "interrupted"
+        detail, patch = evidence(name, key, data)
+        stats = data.get("stats")
+        if stats is not None:
+            stats = {k: stats[k] for k in ("calls", "cells", "tokens")}
+        item = dict(id=number, name=STEPS[key], kind=key, status=status, started=start, ended=end,
+                    detail=detail[:800], patch=patch[:6000], stats=stats, depth=0)
+        if len(patch) > 6000:
+            item["patch"] += "\n… extrait tronqué"
+        (steps if current else previous).append(item)
+    seen = {step["kind"] for step in steps}
+    status = "running" if active else "paused"
+    if steps and steps[-1]["status"] != "done":
+        status = steps[-1]["status"]
+    elif "deliver" in seen:
+        status = "done"
+    for index, (key, title) in enumerate(STEPS.items(), 1):
+        if key not in seen:
+            steps.append(dict(id=-index, kind=key, name=title, status="pending", depth=0))
+    return dict(id=folder.name, name=name, origin="factory", status=status, model=model,
+                started=min((r[3] for r in rows), default=file.stat().st_mtime), pause=bool(pause),
+                steps=steps, previous=previous, truncated=len(rows) > 64)
+
+
+def read():
+    runs, ignored = [], 0
+    for directory, pattern, reader in (("workflows", r"[a-f0-9]{32}\.jsonl", observed),
+                                       ("factory", r"[a-z0-9][a-z0-9_-]{0,63}", factory)):
+        folder = STATE / directory
+        if folder.resolve() != folder or not folder.is_dir():
+            continue
+        latest = []
+        for path in folder.iterdir():
+            if not re.fullmatch(pattern, path.name) or path.is_symlink():
+                continue
+            try:
+                modified = (path / "state.db" if reader is factory else path).lstat().st_mtime_ns
+            except OSError:
+                ignored += 1
+                continue
+            heapq.heappush(latest, (modified, path))
+            if len(latest) > LIMIT:
+                heapq.heappop(latest)
+                ignored += 1
+        for _, path in latest:
+            try:
+                run = reader(path)
+                if not math.isfinite(run["started"]):
+                    raise ValueError()
+                json.dumps(run, allow_nan=False)
+                runs.append(run)
+            except (TypeError, KeyError, ValueError, IndexError, AttributeError, OSError, sqlite3.Error, RecursionError):
+                ignored += 1
+    runs.sort(key=lambda run: run["started"], reverse=True)
+    total = 0
+    for index, run in enumerate(runs):
+        total += len(json.dumps(run))
+        if total > 1_500_000:
+            ignored += len(runs) - index
+            runs = runs[:index]
+            break
+    return dict(runs=runs, ignored=ignored)
+
+
+print(json.dumps(read()))

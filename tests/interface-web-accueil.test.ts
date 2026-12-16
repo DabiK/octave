@@ -43,6 +43,7 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
   const engines: Record<string, EngineAccess> = { principal: { url: "ws://127.0.0.1:4999/", token: "a".repeat(64) } };
   const started: { folder: string; resume?: string }[] = [];
   const server = await startGuiServer({ root: dist, engine: id => engines[id ?? "principal"], supervisor: {
+    async workflows(engine) { return { engine }; },
     async home(engine) { return { folders: [], sessions: [], current: engine, live: [] }; },
     async journal() { return { events: [] }; },
     async start(request) { started.push(request); engines.m1 = { url: "ws://127.0.0.1:5111/", token: "b".repeat(64) }; return "m1"; },
@@ -79,6 +80,9 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
   const second = await exchange(link);
   assert.deepEqual({ url: second.url, token: second.token }, engines.m1);
   assert.notEqual(second.launcher, first.launcher);
+  assert.equal((await post("/api/workflows", {})).status, 403);
+  const viewed = await post("/api/workflows", { launcher: second.launcher, folder: base, engine: "principal" });
+  assert.deepEqual(JSON.parse(viewed.body), { engine: "m1" });
   for (const reply of [...refused, home, start]) assert.ok(!reply.body.includes("a".repeat(64)) && !reply.body.includes("b".repeat(64)), "aucun jeton hors de l'échange de clé");
 });
 

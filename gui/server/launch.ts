@@ -1,6 +1,7 @@
 // `npm run gui` : sert l'interface sur 127.0.0.1, lance le moteur détaché avec cette origine autorisée, puis ouvre la page.
 // Le moteur garde tous ses contrôles (Host, Origin, jeton) : la page s'y connecte directement, sans relais.
 // Depuis l'accueil, la page peut demander un moteur dans un autre dossier : le lanceur les supervise tous et les arrête avec lui.
+import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -117,6 +118,12 @@ export class Engines implements Supervisor {
     return engine;
   }
 
+  async workflows(engine: string): Promise<unknown> {
+    const current = this.engines.get(engine);
+    if (!current) throw new Error("Session indisponible.");
+    return readWorkflows(current.folder);
+  }
+
   async home(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
     return { ...await readHome(this.options.settings, this.options.environment), current: current?.folder, currentSession: current?.sessionId,
@@ -164,7 +171,7 @@ async function main(): Promise<number> {
   if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id), supervisor: {
-    home: engine => engines!.home(engine), start: request => engines!.start(request), journal: id => engines!.journal(id) } });
+    home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id) } });
   const say = (text: string) => process.stdout.write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
