@@ -115,6 +115,15 @@ for name in ('factory', 'harness', 'get_harness_state'):
   assertGone(runtime);
 });
 
+test("chaque nom exporté par rlm se résout dans le kernel", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const cell = await runtime.execute("import rlm\nmissing = []\nfor name in rlm.__all__:\n    try:\n        getattr(rlm, name)\n    except Exception as error:\n        missing.append(f'{name}: {type(error).__name__}')\nassert not missing, missing");
+    assert.equal(cell.status, "ok", cell.error?.evalue);
+  } finally { await runtime.close(); }
+  assertGone(runtime);
+});
+
 test("host_request reçoit une erreur explicite et ne bloque pas la session", { timeout: 10_000 }, async () => {
   const runtime = await PythonRuntime.start();
   try {

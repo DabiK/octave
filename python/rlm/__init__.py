@@ -909,9 +909,6 @@ sys.modules[__name__].__class__ = _NotCallableModule
 __all__ = [
     "BashHandle",
     "BashResult",
-    "McpIntegration",
-    "McpToolError",
-    "NotEnabled",
     "RLMCreateSessionHandle",
     "RLMInboxCount",
     "RLMInboxMessage",
@@ -938,14 +935,5 @@ __all__ = [
     "spawn",
 ]
 
-# Lazily re-export the MCP base class. Kept lazy so `import rlm` never requires
-# the optional `mcp` SDK — only integration packages that subclass it do.
-_LAZY_MCP = {"McpIntegration", "McpToolError", "NotEnabled"}
-
-
 def __getattr__(name: str) -> Any:  # noqa: D401 - module-level lazy attr hook
-    if name in _LAZY_MCP:
-        from . import mcp_base
-
-        return getattr(mcp_base, name)
     return getattr(rlm, name)

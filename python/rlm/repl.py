@@ -102,13 +102,6 @@ _host_sync_closed = False
 # host reply can arrive after that, so waiting (and future) host_request calls fail.
 _host_closed = False
 
-# In-flight dedicated-lane MCP status requests (the eager settle and the
-# connections view ride this lane): the serve loop hands them off instead of
-# awaiting them inline, so a hanging server bounds its own request while the
-# execution queue stays free for the user's cells. Shutdown cancels the set
-# before closing the MCP registry.
-_mcp_status_tasks: "set[asyncio.Task[None]]" = set()
-
 # Interrupt bookkeeping shared between the reader thread and the loop thread.
 _interrupt_lock = threading.Lock()
 _inflight: set[str] = set()
@@ -1529,19 +1522,6 @@ async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
     _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
 
 
-async def _handle_mcp_status(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    from . import mcp as mcp_mod
-
-    servers = req.get("servers")
-    if not isinstance(servers, list) or not all(isinstance(name, str) for name in servers):
-        raise ValueError("mcp_status requires a list of server names")
-    timeout_ms = req.get("timeout_ms", 10_000)
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or timeout_ms <= 0:
-        raise ValueError("mcp_status timeout_ms must be a positive number")
-    connections = await mcp_mod.status(servers, float(timeout_ms))
-    _send({"event": "done", "id": req["id"], "status": "ok", "connections": connections})
-
-
 async def _handle_request(
     handler: Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]],
     req: dict[str, Any],
@@ -1563,46 +1543,6 @@ async def _handle_request(
         _send({"event": "done", "id": rid, "status": "error"})
 
 
-async def _mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    """One dedicated-lane `mcp_status` request.
-
-    The failure shape mirrors `_handle_request`'s backstop (one broken
-    request fails alone, never the lane, never the serve loop); a
-    shutdown cancellation is silent by design — the host is already
-    tearing the kernel down and owns the deadline.
-    """
-    try:
-        await _handle_mcp_status(req, ns)
-    except asyncio.CancelledError:
-        raise
-    except BaseException as exc:  # noqa: BLE001 - one broken lane request fails alone
-        rid = req["id"]
-        try:
-            _send(_error_event(rid, exc))
-            _send({"event": "done", "id": rid, "status": "error"})
-        except BaseException:
-            pass
-
-
-def _spawn_mcp_status_lane(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    """Hand one `mcp_status` request to the dedicated lane.
-
-    `mcp_status` opens and lists the configured generic servers (the eager
-    background settle and the connections view both ride it), and a slow or
-    unreachable server can hold it for the whole per-server timeout. Awaiting
-    it inline on the execution queue would park the user's first python cell
-    behind a server handshake that no cell asked for (finding: the eager
-    settle must never contend with the user's first-turn path; the join point
-    stays at first use through the registry's per-server locks). The lane task
-    runs on the same loop (the registry dispatch joins concurrent listings
-    and an early user call onto the same in-flight open), so ordering between
-    cells is untouched — only status work stops occupying the cell queue.
-    """
-    task = asyncio.get_running_loop().create_task(_mcp_status_lane(req, ns))
-    _mcp_status_tasks.add(task)
-    task.add_done_callback(_mcp_status_tasks.discard)
-
-
 async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     while True:
         req = await queue.get()
@@ -1620,15 +1560,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
                 # Host stdin closed without a shutdown request: the host
                 # process is gone, so this is the last chance to persist.
                 _flush_final_snapshot(ns)
-            # The dedicated MCP status lane goes first: a still-listing
-            # server is cancelled (bounded, silent) so the registry close
-            # below cannot race an in-flight open under the host's 5s
-            # shutdown deadline.
-            if _mcp_status_tasks:
-                for task in list(_mcp_status_tasks):
-                    task.cancel()
-                await asyncio.wait(set(_mcp_status_tasks), timeout=1.0)
-                _mcp_status_tasks.clear()
             # A cell still running at shutdown gets a short grace (a cell
             # whose host request just failed finishes with that error), then
             # its handler reports the cancellation as its error and done.
@@ -1643,13 +1574,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
                     # first because the owner watchdog may exit at any moment.
                     # Persist the settled cells' last writes too.
                     _flush_final_snapshot(ns)
-            # MCP children must close before the loop dies; close() is internally bounded under the host's 5s deadline.
-            mcp_mod = sys.modules.get("rlm.mcp")
-            if mcp_mod is not None:
-                try:
-                    await mcp_mod.close()
-                except BaseException as exc:
-                    print(f"MCP shutdown failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             # Kill live bash children now; atexit would wait on parked executor threads.
             _kill_live_handles()
             if isinstance(rid, str):
@@ -1666,10 +1590,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
             await _handle_request(_handle_state, req, ns)
         elif rtype == "list_names":
             await _handle_request(_handle_list_names, req, ns)
-        elif rtype == "mcp_status":
-            # The dedicated lane (see `_spawn_mcp_status_lane`): status/open
-            # work never occupies the execution queue.
-            _spawn_mcp_status_lane(req, ns)
 
 
 def _handle_bash_activity(req: dict[str, Any]) -> None:
@@ -1711,9 +1631,6 @@ _REQUIRED_FIELDS = {
     "snapshot": ("id", "path", "manifest_path"),
     "restore": ("id", "path"),
     "list_names": ("id",),
-    # mcp_status's server list is a JSON array, so only its id is a
-    # string-required field; the handler validates the list itself.
-    "mcp_status": ("id",),
     "bash_activity": ("id", "action"),
     "shutdown": (),
 }
