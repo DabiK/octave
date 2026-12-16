@@ -170,6 +170,39 @@ Les coûts sont des estimations calculées par le harnais (`totalFromProvider: f
 | Essai 3 | 0,028 $ |
 | **Total** | **≈ 0,26 $** |
 
+### Relecture indépendante
+
+Un relecteur distinct a reçu le diff, le critère de validation et `AGENTS.md`. Il a relevé 9 défauts.
+
+**Corrigés, chacun avec un test hors réseau qui échouait avant :**
+
+- **Brouillon imposé.** Un script pouvait écrire en boucle dans la zone de saisie, devant le texte en cours de frappe. Désormais :
+  - un brouillon n'est accepté qu'après un clic ou une touche dans le widget, au plus un toutes les 2 s ;
+  - il ne remplit qu'une zone vide ; sinon « Remplacer ma saisie » ou « Ignorer » s'affiche, et la saisie reste intacte.
+- **Étape ramenée par une marque.** Une marque d'état ramenait la personne à l'étape de l'agent, et la dernière marque effacée restait affichée. Désormais :
+  - chaque donnée de schéma porte `status`, même vide, et une révision `stepRev` ;
+  - le cadre n'applique une étape qu'à une nouvelle révision.
+  - Un essai réel l'a vérifié : à l'étape 3, l'agent marque puis efface un bloc ; le schéma reste à l'étape 3.
+- **Erreur brute du contrôle.** `check_flow` levait un `TypeError` sur une liste imbriquée et laissait passer un id de lien non textuel. Il refuse désormais ces cas avec un message.
+- **Reprise coupée.** Une page qui revenait pouvait être coupée en « Client trop lent » pendant la reprise. Les widgets ouverts sont désormais rejoués hors plafond, comme le journal.
+- **Messages non bornés côté page.** La page borne désormais les messages qu'un cadre lui envoie :
+  - 16 abonnements au plus par widget ;
+  - la valeur d'un `emit` est contrôlée (JSON de 16 Kio au plus), même si le cadre contourne son kit ;
+  - les erreurs affichées sont limitées à 5 par seconde.
+- **Pas de moyen d'arrêter un widget.** Un bouton « Masquer » démonte le cadre, et son script s'arrête.
+- **Poignée perdue.** `await ui.close(id)` ferme un widget sans sa poignée ; les ids viennent de `await ui.list()`.
+- **Cadre ouvert seul.** La politique du cadre commence par `sandbox allow-scripts`. Il reste isolé même ouvert directement, sans l'attribut de l'iframe.
+
+**Non corrigés (POC) :**
+
+- **Événement perdu à l'expiration.** Si `next_event(timeout=…)` expire, ou si `wait_any` est gagné par une autre source, au moment où un clic arrive, l'événement peut être remis à l'attente annulée. Il est alors perdu. Correction proposée : gérer le délai côté hôte et n'effacer l'événement qu'à l'accusé de réception.
+- **Épinglage local.** L'épinglage fait dans la page reste local : le moteur ne le connaît pas, et `ui.list()` l'ignore.
+- **WebRTC non vérifié.** On n'a pas vérifié dans un navigateur si WebRTC (STUN) échappe à `connect-src 'none'`.
+- **Écarts à `AGENTS.md`.**
+  - Aucun scénario Gherkin, puisque la branche n'est pas destinée à la fusion.
+  - `0cacdc0b2` (`fix`) a reçu son test au commit suivant.
+  - `09361c4b1` mêle plusieurs sujets.
+
 ### Limites connues
 
 - **Sauvegarde partielle.** Une session qui garde une poignée `Widget` affiche « Sauvegarde partielle ». La poignée refuse d'être copiée, comme une `Question` de `user.ask`, et n'est donc pas restaurée à la reprise. C'est cohérent, puisque le widget lui-même ne survit pas au moteur.
