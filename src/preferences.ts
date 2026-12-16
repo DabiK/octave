@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { MIN_COMPACT_AT } from "./compaction/service.ts";
 
 /** Choix durables de l'utilisateur, communs à tous ses projets. Aucun secret : les connexions restent dans `auth.json`. */
-export interface Preferences { model?: string; effort?: string; /** Seuil du compactage automatique, en jetons. */ compactAt?: number }
+export interface Preferences { model?: string; effort?: string; /** Seuil du compactage automatique, en jetons. */ compactAt?: number;
+  /** Nouveaux essais d'un appel modèle en erreur passagère (0 : aucun) et attente maximale entre deux essais, en secondes. */
+  modelRetries?: number; modelRetryMaxWait?: number }
+
+/** Bornes des réglages de nouvel essai, communes à l'option, à la variable d'environnement et à la préférence. */
+export const MAX_MODEL_RETRIES = 10, MAX_MODEL_RETRY_WAIT = 3600;
 
 const path = (directory: string) => join(directory, "preferences.json");
 
@@ -13,9 +18,12 @@ export function readPreferences(directory: string): Preferences {
   try {
     const data: unknown = JSON.parse(readFileSync(path(directory), "utf8"));
     if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-    const { model, effort, compactAt } = data as Record<string, unknown>;
+    const { model, effort, compactAt, modelRetries, modelRetryMaxWait } = data as Record<string, unknown>;
+    const count = (value: unknown, min: number, max: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
     return { ...(typeof model === "string" && model ? { model } : {}), ...(typeof effort === "string" && effort ? { effort } : {}),
-      ...(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT ? { compactAt } : {}) };
+      ...(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT ? { compactAt } : {}),
+      ...(count(modelRetries, 0, MAX_MODEL_RETRIES) ? { modelRetries: modelRetries as number } : {}),
+      ...(count(modelRetryMaxWait, 1, MAX_MODEL_RETRY_WAIT) ? { modelRetryMaxWait: modelRetryMaxWait as number } : {}) };
   } catch { return {}; }
 }
 
@@ -25,6 +33,8 @@ export function writePreferences(directory: string, change: Preferences): Prefer
   if (!next.model) delete next.model;
   if (!next.effort) delete next.effort;
   if (!next.compactAt) delete next.compactAt;
+  if (next.modelRetries === undefined) delete next.modelRetries;
+  if (!next.modelRetryMaxWait) delete next.modelRetryMaxWait;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = join(directory, `preferences-${randomUUID()}.tmp`);
   try {

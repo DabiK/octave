@@ -52,6 +52,9 @@ function journal(t: TestContext) {
   return { root, log, events };
 }
 
+// Ces tests portent sur la fin du tour : un appel en erreur ne doit pas être relancé.
+const NO_MODEL_RETRY = { enabled: false, maxRetries: 0, baseDelayMs: 0 };
+
 function answer(model: Model<Api>, content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop") {
   const stream = createAssistantMessageEventStream();
   const message: AssistantMessage = { role: "assistant", content, stopReason, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
@@ -66,7 +69,7 @@ const cell = (model: Model<Api>, code: string, id: string) => answer(model, [{ t
 
 async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTrace"]) {
   const { log, events } = journal(t);
-  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", onAgent: log.onAgent,
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", modelRetry: NO_MODEL_RETRY, onAgent: log.onAgent,
     onTrace(event) { log.onTrace(event); trace?.(event); } });
   const hub = new EngineHub(session, log);
   t.after(async () => { hub.close("Fin de l’essai."); await session.close(); });

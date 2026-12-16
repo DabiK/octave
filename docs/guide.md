@@ -75,6 +75,24 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 
 Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
+### Erreurs du fournisseur et nouveaux essais
+
+Un appel au modèle revenu en erreur passagère est relancé avant d’abandonner. La règle vaut pour le principal, les workers, les branches et la compaction. Octave n’écrit aucune logique de nouvel essai : il active les deux mécanismes de Pi, avec les valeurs par défaut de son agent de code.
+
+| Niveau | Ce qui est relancé | Réglage |
+| :--- | :--- | :--- |
+| Appel (`retryAssistantCall`) | Toute réponse en erreur que Pi reconnaît comme passagère, avant ou pendant la réponse : 429 de débit, 5xx, surcharge, coupure réseau, délai, flux interrompu. 3 nouveaux essais, après 2 s, 4 s puis 8 s. | `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` (0 à 10 ; 0 désactive tout nouvel essai) |
+| Transport (`retryProviderRequest`) | Une requête refusée avant toute réponse (408, 409, 429, 5xx, connexion). 2 essais à l’intérieur de chaque appel ; c’est lui qui suit `retry-after`. | `OCTAVE_PROVIDER_RETRIES` |
+| Attente maximale | 60 s entre deux essais. Un `retry-after` plus long n’est pas attendu : le transport rend l’erreur à l’appel, qui applique ses propres attentes. | `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` (secondes) |
+
+L’option l’emporte sur la variable d’environnement, qui l’emporte sur la préférence de `preferences.json` (lue par le chat et le moteur). Les deux options se placent avant la demande.
+
+Ne sont jamais relancés : une clé refusée (401, 403), un quota ou une limite d’abonnement épuisés, une requête refusée (400, modèle inconnu), un contexte trop long, une erreur que Pi ne reconnaît pas. L’échec est alors immédiat et dit sa catégorie : « Échec du fournisseur : accès refusé (401). ». Après des essais épuisés : « Échec du fournisseur après 3 nouveaux essais : limite de débit (429). ».
+
+L’arrêt du tour coupe aussitôt une attente. Une réponse en erreur n’a exécuté aucune cellule : son texte partiel est remplacé par celui de l’essai suivant, sans doublon dans l’historique. Un appel relancé compte une seule fois dans le plafond d’appels modèle d’un agent ; chaque essai compte en revanche dans la consommation affichée du fournisseur.
+
+Un worker dont l’appel échoue encore après ses essais se termine en `error`. `r.error` donne la catégorie et rappelle que son Python est fermé : `task.follow_up` est refusé, le parent décide de relancer ou non une délégation. Octave ne relance aucun worker de lui-même.
+
 ## Moteur détaché
 
 Lancez le moteur dans un terminal et rejoignez-le depuis un autre.
@@ -385,7 +403,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | :--- | :--- |
 | Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
 | Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
-| Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. |
+| Durée et appels | Aucun délai global ni plafond d'appels modèle par défaut dans la CLI. Les limites réseau, fournisseur et de contexte restent applicables. Une erreur passagère du fournisseur est relancée 3 fois par défaut. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
 | Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |
 | Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
@@ -399,6 +417,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | Le terminal affiche une erreur de lancement Python | Vérifiez `uv --version` et relancez `npm run setup:python` à la racine d’Octave. |
 | Le modèle Go apparaît alors que vous utilisez ChatGPT | Lancez `npm run chatgpt`, puis `/login openai` si nécessaire. |
 | Prêt (accès non vérifié) | Un jeton local valide peut suffire au démarrage. Les droits du modèle ne sont confirmés qu’à l’usage. Si l’accès est refusé, reconnectez le compte ou changez de modèle. |
+| « Échec du fournisseur » | Le message dit la catégorie et le statut HTTP. Débit, serveur, réseau et délai ont déjà été relancés : attendez ou augmentez `--model-retries`. Accès, quota, requête et contexte ne se relancent pas : corrigez la clé, l’abonnement, le modèle ou compactez. |
 | Une réponse semble bloquée | Consultez l’activité et les cellules avec **Ctrl+O**. **Ctrl+C** interrompt le tour. Attendez le retour de l’invite avant de poursuivre. |
 | Une sauvegarde manque | Vérifiez le dossier de travail, la liste `npm --silent start -- --sessions` et les droits des dossiers privés. La sauvegarde suit le premier tour. |
 | Les touches affichent des caractères bruts | Ouvrez un terminal interactif avec entrée et sortie non redirigées. Avec un tube, Octave traite une ligne par message. |
