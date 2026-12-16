@@ -167,7 +167,7 @@ function journal(state: AppState, event: JournalEvent): void {
       // Un second message sous le même tour est une réorientation (`steer`).
       const steer = turnId !== null && state.thread.some(item => item.kind === "user" && item.turnId === turnId);
       // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
-      if (steer && !state.replaying) state.pendingSteers.shift();
+      if (steer) settleSteer(state, message.text, message.truncated);
       state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });
       if (!state.title) {
         const line = message.text.split(/\r?\n/).find(entry => entry.trim())?.replace(/\s+/g, " ").trim() ?? "";
@@ -245,10 +245,7 @@ function result(state: AppState, frame: Extract<Frame, { type: "result" }>): voi
   delete state.streaming.main;
   const session = state.session;
   if (session && !state.replaying && session.activity !== "closed") session.activity = "idle";
-  if (!state.replaying && state.pendingSteers.length) {
-    state.returnedSteers.push(...state.pendingSteers.map(item => item.text));
-    state.pendingSteers = [];
-  }
+  if (!state.replaying) returnSteers(state);
   if (!frame.ok) { failure(state, frame.turnId, frame.reason, true); return; }
   const text = answerText(frame.text, frame.task);
   for (let index = state.thread.length - 1; index >= 0; index--) {
@@ -315,7 +312,7 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.pendingSteers = []; state.returnedSteers = []; state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
@@ -327,7 +324,8 @@ function apply(state: AppState, frame: Frame): void {
       break;
     }
     case "event": journal(state, frame.event); break;
-    case "live": state.replaying = false; break;
+    // Fin de relecture : un tour fini pendant la coupure n'a pas lu les réorientations encore en attente.
+    case "live": state.replaying = false; if (state.session?.activity !== "turn") returnSteers(state); break;
     // Les repères d'un tour ne valent plus au suivant.
     case "result": result(state, frame); state.liveVariables = {}; break;
     case "user": user(state, frame.event); break;
@@ -400,6 +398,18 @@ export function needsConnection(state: AppState): boolean {
 export { initialState };
 export type { ThreadItem };
 export const agentStatusLabel: Record<AgentStatus, string> = { running: "en cours", done: "terminé", error: "échec", cancelled: "annulé" };
+
+/** Une réorientation publiée par le journal quitte l'attente : celle dont le texte correspond, pas la plus ancienne (un autre client peut en avoir envoyé une). */
+function settleSteer(state: AppState, text: string, truncated: boolean): void {
+  const index = state.pendingSteers.findIndex(item => truncated ? item.text.startsWith(text) : item.text === text);
+  if (index >= 0) state.pendingSteers.splice(index, 1);
+}
+
+function returnSteers(state: AppState): void {
+  if (!state.pendingSteers.length) return;
+  state.returnedSteers.push(...state.pendingSteers.map(item => item.text));
+  state.pendingSteers = [];
+}
 
 /** Réorientation que le moteur vient d'accepter : affichée en attente jusqu'à sa publication par le journal. */
 export function queueSteer(state: AppState, text: string): void {

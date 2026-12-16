@@ -642,4 +642,16 @@ test("une réorientation reste visible jusqu'à sa lecture ou revient dans la sa
   // Hors tour, rien n'est mis en attente : le message part comme un envoi.
   queueSteer(state, "trop tard");
   assert.deepEqual(state.pendingSteers, []);
+  // Un autre client publie sa propre réorientation : la mienne reste en attente.
+  feed(state, [event(4, "turn_started", {}, { turnId: "s1:2" }), event(5, "user_message", { excerpt: excerpt("Suite") }, { turnId: "s1:2" })]);
+  queueSteer(state, "la mienne");
+  feed(state, [event(6, "user_message", { excerpt: excerpt("celle d'un autre onglet") }, { turnId: "s1:2" })]);
+  assert.deepEqual((state.pendingSteers as { text: string }[]).map(item => item.text), ["la mienne"]);
+  // Coupure : la réorientation est lue pendant la coupure, sa publication relue la retire de l'attente.
+  feed(state, [hello({ activity: "turn" }), event(7, "user_message", { excerpt: excerpt("la mienne") }, { turnId: "s1:2" }), { type: "live", seq: 7 }]);
+  assert.deepEqual([state.pendingSteers, takeReturnedSteers(state)], [[], []]);
+  // Coupure pendant laquelle le tour finit sans la lire : elle revient dès la fin de la relecture.
+  queueSteer(state, "jamais lue");
+  feed(state, [hello({ activity: "idle" }), { type: "live", seq: 7 }]);
+  assert.deepEqual([state.pendingSteers, takeReturnedSteers(state)], [[], ["jamais lue"]]);
 });

@@ -86,3 +86,5 @@ Fonctionnalité: Interface web d'Octave (lot G1)
     Alors chacune reste affichée en attente tant que le journal ne l'a pas publiée
     Et celle que le journal publie quitte l'attente
     Et celle que le tour n'a pas lue avant de finir revient dans la zone de saisie
+    Et la réorientation d'un autre client ne retire pas la mienne de l'attente
+    Et après une coupure, une réorientation lue entre-temps quitte l'attente et une non lue revient

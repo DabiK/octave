@@ -174,7 +174,7 @@ async function liveTurn(t: TestContext, options: { watch?: string[]; unwatch?: b
   const log = new SessionLog({ root, mode: "chat", model: "openai/gpt-4.1-mini", environment: {}, secrets: ["sk-essai-masque-123456"] });
   const traces: { type: string; agentId?: string }[] = [];
   const pythons = new EnginePythons(() => new Date("2026-12-16T09:30:00Z"));
-  const scripts = { main: options.worker ? ["avant = 1\nr = await task.run('MISSION-WORKER', name='lecture')"] : options.cells ?? MAIN_CELLS, worker: ["trouvaille = 40 + 2", "trouvaille += 1"] };
+  const scripts = { main: options.worker ? ["avant = 1\nr = await task.run('MISSION-WORKER', name='lecture')"] : [...(options.cells ?? MAIN_CELLS)], worker: ["trouvaille = 40 + 2", "trouvaille += 1"] };
   let mainId: string | undefined;
   const calls = new Map<string, number>(), results = new Map<string, string[]>();
   const stream: StreamFn = (model, context, streamOptions) => {
@@ -212,7 +212,7 @@ async function liveTurn(t: TestContext, options: { watch?: string[]; unwatch?: b
   hub.handle(watcher, JSON.stringify({ type: "send", id: "s", text: "travaille" }));
   await hub.waitForTurn();
   const result = watcher.frames.find((frame): frame is Extract<EngineMessage, { type: "result" }> => frame.type === "result");
-  return { hub, session, log, watcher, other, result, inspections: () => inspections, results, cells: traces.filter(event => event.type.startsWith("cell_")).map(event => `${event.agentId}:${event.type}`),
+  return { hub, session, log, watcher, other, result, scripts, cellCount: () => traces.filter(event => event.type === "cell_end" || event.type === "cell_finished").length, inspections: () => inspections, results, cells: traces.filter(event => event.type.startsWith("cell_")).map(event => `${event.agentId}:${event.type}`),
     journal: () => readFileSync(log.path, "utf8") };
 }
 
@@ -249,7 +249,11 @@ test("sans abonné, aucune cellule d'inspection ne s'ajoute au tour", timeout, a
   // Un client parti emporte son abonnement.
   gone.hub.handle(gone.watcher, JSON.stringify({ type: "watch_variables", id: "w2", agentId: "main", on: true }));
   gone.hub.detach(gone.watcher);
+  const before = gone.cellCount();
+  // Le rang suivant du script a servi à la réponse finale du premier tour.
+  gone.scripts.main[gone.scripts.main.length + 1] = "apres_depart = 1";
   await gone.session.runTurn("encore");
+  assert.ok(gone.cellCount() > before, "le second tour exécute bien une cellule");
   assert.equal(gone.inspections(), 0, "un client détaché ne coûte plus rien");
   const bare = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, none.log);
   const old = new Peer();

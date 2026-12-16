@@ -179,7 +179,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       } catch { signal?.throwIfAborted(); return "unverified"; }
     },
     async forget(provider, signal) {
-      if (!PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Fournisseur inconnu : ${provider}.`);
+      // `openai-codex` n'est plus proposé, mais une connexion déjà enregistrée doit pouvoir se retirer.
+      if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Fournisseur inconnu : ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
       await models.logout(provider, { signal });
       goUsage.reset();

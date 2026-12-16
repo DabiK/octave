@@ -181,7 +181,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             </Boundary>
           </div>
         )}
-        {view === "variables" && (
+        {view === "variables" && page === "session" && (
           <div class="view">
             <Boundary name="Variables">
               <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} />
