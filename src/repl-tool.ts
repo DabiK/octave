@@ -7,6 +7,8 @@ import type { AgentMessage, AgentTool, StreamFn } from "@earendil-works/pi-agent
 import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
+import { DEFAULT_MODEL_RETRY, withModelRetry } from "./model-retry.ts";
+import type { RetryPolicy } from "@earendil-works/pi-ai";
 import { thinkingPolicy } from "./models.ts";
 import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
@@ -117,6 +119,8 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver): 
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   resourcePrompt?: string;
+  /** Nouveaux essais d'un appel revenu en erreur passagère ; par défaut `DEFAULT_MODEL_RETRY`. Un essai ne compte pas dans `maxModelCalls`. */
+  modelRetry?: RetryPolicy;
   getThinkingLevel?: () => ModelThinkingLevel;
   /** Exact current user turn, supplied by the host to fresh delegated agents. */
   sourceRequest?: string;
@@ -165,13 +169,15 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       reasoning: currentPolicy.effectiveThinkingLevel === "off" ? undefined : currentPolicy.effectiveThinkingLevel };
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
-    if (!observe) return streamFn(currentModel, outgoing, effectiveOptions);
+    // Les nouveaux essais restent sous cet appel : un seul `model_input`, une seule unité du plafond d'appels.
+    const send = withModelRetry(streamFn, options.modelRetry ?? DEFAULT_MODEL_RETRY, retry => observe?.({ type: "model_retry", callId, purpose, ...retry }));
+    if (!observe) return send(currentModel, outgoing, effectiveOptions);
     if (personal) observe({ type: "reminder_notice", callId, kinds: personal.kinds });
     if (notice) observe({ type: "team_notice", callId, ...notice });
     if (contextNotice) observe({ type: "context_notice", callId, percent: contextNotice.percent });
     observe({ type: "model_input", callId, purpose, boundary: "streamFn-context/pre-provider-conversion",
       model: `${currentModel.provider}/${currentModel.id}`, ...currentPolicy, context });
-    return streamFn(currentModel, outgoing, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
+    return send(currentModel, outgoing, { ...effectiveOptions, onPayload: async (payload, payloadModel) => {
       const replacement = await streamOptions?.onPayload?.(payload, payloadModel);
       const sentPayload = replacement ?? payload;
       const providerThinkingType = sentPayload && typeof sentPayload === "object" && "thinking" in sentPayload

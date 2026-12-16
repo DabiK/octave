@@ -17,7 +17,12 @@ export interface AgentInfo {
   checks?: string[];
   remaining?: string[];
   durationMs?: number;
+  /** Nouvel essai en attente d'un appel au modèle revenu en erreur passagère. */
+  retry?: ModelRetry;
+  /** Raison de l'échec telle que le journal la donne : une catégorie, jamais le message du fournisseur. */
+  error?: string;
 }
+export interface ModelRetry { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }
 
 export type CellStatus = "running" | "ok" | "error" | "interrupted";
 export interface Cell {

@@ -15,10 +15,11 @@ import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, RetryPolicy, UserMessage } from "@earendil-works/pi-ai";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
-import { AgentRunError, runPrompt } from "./agent-run.ts";
+import { AgentRunError, ProviderFailureError, runPrompt } from "./agent-run.ts";
+import type { ProviderFailure } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
 import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
@@ -115,6 +116,8 @@ interface Child {
   answer?: string;
   result?: TaskResult;
   error?: string;
+  /** Catégorie d'un échec du fournisseur, pour le journal. */
+  failure?: ProviderFailure;
   runtime?: PythonRuntime;
   agent?: Agent;
   variablesObserved?: true;
@@ -160,6 +163,8 @@ export interface SessionOptions {
   secrets?: Iterable<string>;
   /** Opt-in per-agent, per-request cap, also applied to every child. Absent means no harness cap. */
   maxModelCalls?: number;
+  /** Nouveaux essais des appels modèle du principal, des workers et de la compaction ; par défaut `DEFAULT_MODEL_RETRY`. */
+  modelRetry?: RetryPolicy;
   /** Recipient model calls between unread reminders. Zero keeps manual reading only. */
   teamReminderEvery?: number;
   /** Provider session of a fork: the parent's (default, shared cache routing) or a fresh one. */
@@ -259,7 +264,7 @@ export class AgentSession {
     this.turns = options.resume?.transcript.turns ?? 0;
     this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
-    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
+    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       reminders: this.reminders, user: this.user, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
@@ -1008,7 +1013,7 @@ export class AgentSession {
       const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelCallBudget, observe: hooks.observe, completion,
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
@@ -1039,6 +1044,11 @@ export class AgentSession {
       if (child.status !== "cancelled") {
         child.status = "error";
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
+        if (error instanceof ProviderFailureError) {
+          child.failure = error.failure;
+          // Le parent décide de la suite : il lui faut savoir que `task.follow_up` n'a plus de Python à reprendre.
+          child.error += " Python du worker fermé : seule une nouvelle délégation peut reprendre.";
+        }
       }
     } finally {
       reminders?.clear();
@@ -1057,7 +1067,7 @@ export class AgentSession {
       }
       child.duration = Date.now() - child.started;
       this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
-        ...(child.error ? { error: child.error } : {}) });
+        ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}) });
     }
   }
 }

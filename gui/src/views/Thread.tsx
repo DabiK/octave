@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Outcome } from "../protocol/client.ts";
-import { formatDuration, plural } from "../format.ts";
+import { formatDuration, plural, retryNotice } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import type { AgentInfo, AppState, Cell, ThreadItem } from "../store/state.ts";
 import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
@@ -71,6 +71,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
       <div class="card-text">
         <span>{agent.name} {outcome[agent.status]}</span>
         <span class="sub">{facts}</span>
+        {bad && agent.error ? <span class="sub pre-wrap">{agent.error}</span> : null}
         {agent.remaining?.length ? <span class="sub">À suivre : {agent.remaining.join(" ; ")}</span> : null}
         {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
       </div>
@@ -209,8 +210,10 @@ export function Thread({ state, live, waiting, onAnswer, onOpenCells, agentId = 
           </div>
         ))}
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
-        {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
-        {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
+        {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
+          {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
+          {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
+        </>}
       </div>
     </div>
   );

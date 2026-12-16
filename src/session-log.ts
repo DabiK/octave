@@ -12,6 +12,7 @@ import { redactor } from "../tools/bench/process.ts";
 import { addSecretVariants, environmentSecrets, maskSecrets } from "./secrets.ts";
 import { MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 import { withoutResumeNotice } from "./resume-notice.ts";
+import { FAILURE_LABELS, failureMessage, providerFailure } from "./model-retry.ts";
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
@@ -78,6 +79,12 @@ function usageOf(value: unknown): Record<string, unknown> | undefined {
 function spaceMap(value: unknown, keep: (item: unknown) => boolean, clean: (text: string) => string): Record<string, unknown> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   return Object.fromEntries(Object.entries(value).filter(([, item]) => keep(item)).map(([name, item]) => [clean(name), item]));
+}
+/** Catégorie sûre et statut HTTP d'un échec du fournisseur ; rien de son message. */
+function failureFields(value: unknown): { category?: string; httpStatus?: number } {
+  const { category, status } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  if (typeof category !== "string" || !(category in FAILURE_LABELS)) return {};
+  return { category, ...(typeof status === "number" && Number.isSafeInteger(status) ? { httpStatus: status } : {}) };
 }
 const names = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
 const sharedRight = (item: unknown) => item === "read" || item === "append" || item === "write";
@@ -253,9 +260,10 @@ export class SessionLog {
           // A failure raised before the call (budget, abort) also ends with one, but it has no pending call.
           const callId = this.calls.get(agentId), usage = usageOf(event.message.usage);
           this.calls.delete(agentId);
+          const failure = providerFailure(event.message);
           this.record("assistant_message", { excerpt: this.excerpt(text), stopReason: event.message.stopReason,
             ...(callId ? { callId } : {}), ...(usage ? { usage } : {}),
-            ...(event.message.stopReason === "error" ? { error: "Échec du fournisseur (diagnostic brut omis)." } : {}) }, agentId);
+            ...(event.message.stopReason === "error" ? { error: failure ? failureMessage(failure) : "Échec du fournisseur (diagnostic brut omis).", ...failureFields(failure), ...(failure?.retries ? { retries: failure.retries } : {}) } : {}) }, agentId);
         }
         if (event.type === "tool_execution_start") {
           const code = event.toolName === "python_repl" && typeof event.args?.code === "string" ? event.args.code : undefined;
@@ -332,6 +340,9 @@ export class SessionLog {
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);
           this.record("model_started", { callId: event.callId, purpose: event.purpose }, agentId); break;
+        case "model_retry":
+          this.record("model_retry", { callId: event.callId, purpose: event.purpose, attempt: event.attempt, maxRetries: event.maxRetries, delayMs: event.delayMs,
+            ...failureFields(event) }, agentId, origin); break;
         case "cell_start": this.record("cell_started", links, agentId, origin); break;
         case "cell_end":
           this.flushPythonActivity(agentId, cellId);
@@ -368,7 +379,7 @@ export class SessionLog {
         case "agent_settled":
           this.flushPythonActivity(agentId);
           this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus,
-            ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}) }, agentId);
+            ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}), ...failureFields(event.failure) }, agentId);
           this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
           break;

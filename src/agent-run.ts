@@ -1,8 +1,15 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { TaskCompletion } from "./task-result.ts";
+import { failureMessage, providerFailure } from "./model-retry.ts";
+import type { ProviderFailure } from "./model-retry.ts";
 
 export class AgentRunError extends Error {}
+/** Échec d'un appel au modèle, nommé par sa catégorie : le message du fournisseur n'y figure jamais. */
+export class ProviderFailureError extends AgentRunError {
+  readonly failure: ProviderFailure;
+  constructor(failure: ProviderFailure) { super(failureMessage(failure)); this.failure = failure; }
+}
 const OPENAI_QUOTA_MESSAGE = "Crédits ou quota API OpenAI épuisés. Vérifiez la facturation : https://platform.openai.com/settings/organization/billing/";
 
 const OPENCODE_GO_KEY_EXPIRED_MESSAGE = "Clé API OpenCode Go expirée. Créez une nouvelle clé et remplacez la clé configurée : https://opencode.ai/console/account#api-keys";
@@ -26,6 +33,8 @@ export async function runPrompt(agent: Agent, prompt: string | UserMessage, comp
     && /\bapi_key_expired\b/i.test(last.errorMessage ?? "")) {
     throw new AgentRunError(OPENCODE_GO_KEY_EXPIRED_MESSAGE);
   }
+  const failure = providerFailure(last);
+  if (failure) throw new ProviderFailureError(failure);
   if (last.stopReason === "error") throw new AgentRunError("Échec du fournisseur. Vérifiez la clé, l'accès au modèle et le réseau.");
   if (last.stopReason === "length") throw new AgentRunError("Réponse incomplète : limite de sortie atteinte.");
   completion?.assertSuccess();

@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream, normalizeContext } from "@earendil-works/pi-ai";
+import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
+import { modelRetrySettings, parseSubagentsArgs } from "../src/cli-options.ts";
+import { EngineHub } from "../src/engine/hub.ts";
+import type { EnginePeer } from "../src/engine/hub.ts";
+import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "../src/model-retry.ts";
+import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
+import { readPreferences, writePreferences } from "../src/preferences.ts";
+import { PythonRuntime } from "../src/python-runtime.ts";
+import { createPythonAgent } from "../src/repl-tool.ts";
+import { AgentSession } from "../src/session.ts";
+import type { SessionOptions } from "../src/session.ts";
+import { SessionLog } from "../src/session-log.ts";
+
+const timeout = { timeout: 60000 };
+const access = createModelAccess({ OPENAI_API_KEY: "test-only" });
+const selector = "openai/gpt-4.1-mini";
+const MARKER = "MARQUEUR-BRUT-sk-test-0123456789";
+/** Politique de Pi avec une attente d'une milliseconde : les essais ne dorment pas. */
+const fast: RetryPolicy = { ...DEFAULT_MODEL_RETRY, baseDelayMs: 1 };
+type Call = Parameters<StreamFn>;
+
+function message(model: Call[0], content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"]): AssistantMessage {
+  return { role: "assistant", content, stopReason, api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+}
+function reply(model: Call[0], content: AssistantMessage["content"], stopReason: "stop" | "toolUse" = "stop") {
+  const events = createAssistantMessageEventStream(), final = message(model, content, stopReason);
+  queueMicrotask(() => { events.push({ type: "start", partial: { ...final, content: [] } }); events.push({ type: "done", reason: stopReason, message: final }); events.end(); });
+  return events;
+}
+/** Échec du fournisseur : le statut passe par `onResponse` comme le fait le transport de Pi, le texte reste dans `errorMessage`. */
+function failure(model: Call[0], options: Call[2], status: number | undefined, text: string, partial?: string) {
+  const events = createAssistantMessageEventStream(), final = message(model, [], "error");
+  final.errorMessage = text;
+  queueMicrotask(async () => {
+    if (status) await options?.onResponse?.({ status, headers: {} }, model);
+    if (partial !== undefined) {
+      const started = { ...final, content: [{ type: "text" as const, text: partial }], stopReason: "stop" as const, errorMessage: undefined };
+      events.push({ type: "start", partial: { ...started, content: [] } });
+      events.push({ type: "text_start", contentIndex: 0, partial: started });
+      events.push({ type: "text_delta", contentIndex: 0, delta: partial, partial: started });
+    }
+    events.push({ type: "error", reason: "error", error: final });
+    events.end();
+  });
+  return events;
+}
+const cell = (id: string, code: string): AssistantMessage["content"][number] => ({ type: "toolCall", id, name: "python_repl", arguments: { code } });
+const text = (value: string): AssistantMessage["content"] => [{ type: "text", text: value }];
+
+async function session(t: TestContext, stream: StreamFn, options: SessionOptions = {}) {
+  const root = mkdtempSync(join(tmpdir(), "octave-resilience-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  const traces: Record<string, unknown>[] = [];
+  const started = await AgentSession.start({ ...access, stream }, selector, undefined, { resourceDiscovery: "none", modelRetry: fast, ...options,
+    onAgent(agent, id, runtime) { log.onAgent(agent, id); options.onAgent?.(agent, id, runtime); },
+    onTrace(event) { traces.push(event); log.onTrace(event); options.onTrace?.(event); } });
+  t.after(async () => { try { await started.close(); log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const journal = () => readFileSync(join(log.directory, "events.jsonl"), "utf8");
+  const events = (type: string) => journal().trim().split("\n").map(line => JSON.parse(line) as { type: string; agentId?: string; data: Record<string, unknown> }).filter(event => event.type === type);
+  return { session: started, log, traces, journal, events };
+}
+
+test("une erreur passagère est réessayée puis l'agent continue", timeout, async t => {
+  let calls = 0;
+  const { session: main, events } = await session(t, (model, _context, options) =>
+    ++calls === 1 ? failure(model, options, 503, `API error (503): ${MARKER}`) : reply(model, text("réponse après essai")), { maxModelCalls: 1 });
+  assert.equal(await main.run("demande"), "réponse après essai");
+  assert.equal(calls, 2);
+  assert.equal(events("model_started").length, 1);
+  const [retry] = events("model_retry");
+  assert.deepEqual({ ...retry!.data, callId: typeof retry!.data.callId },
+    { callId: "string", purpose: "agent", attempt: 1, maxRetries: 3, delayMs: 1, category: "server", httpStatus: 503 });
+  assert.deepEqual(events("assistant_message").map(event => event.data.stopReason), ["stop"]);
+});
+
+test("un flux coupé en cours de réponse est repris sans doublon", timeout, async t => {
+  let calls = 0, starts = 0;
+  const { session: main, events } = await session(t, (model, _context, options) =>
+    ++calls === 1 ? failure(model, options, undefined, "terminated", "début perdu") : reply(model, text("réponse entière")),
+  { onAgent(agent) { agent.subscribe(event => { if (event.type === "message_start" && event.message.role === "assistant") starts++; }); } });
+  assert.equal(await main.runTurn("demande"), "réponse entière");
+  const assistants = main.agent.state.messages.filter(item => item.role === "assistant");
+  assert.equal(assistants.length, 1);
+  assert.doesNotMatch(JSON.stringify(assistants), /début perdu/);
+  assert.equal(starts, 1);
+  assert.equal(events("model_retry")[0]!.data.category, "network");
+  assert.equal("httpStatus" in events("model_retry")[0]!.data, false);
+});
+
+test("des erreurs passagères répétées finissent en échec avec leur catégorie", timeout, async t => {
+  let calls = 0;
+  const { session: main, events } = await session(t, (model, _context, options) => { calls++; return failure(model, options, 429, "429 Too Many Requests"); });
+  await assert.rejects(main.run("demande"), { message: "Échec du fournisseur après 3 nouveaux essais : limite de débit (429)." });
+  assert.equal(calls, 4);
+  assert.deepEqual(events("model_retry").map(event => [event.data.attempt, event.data.delayMs]), [[1, 1], [2, 2], [3, 4]]);
+  const [failed] = events("assistant_message");
+  assert.deepEqual([failed!.data.error, failed!.data.category, failed!.data.httpStatus, failed!.data.retries],
+    ["Échec du fournisseur après 3 nouveaux essais : limite de débit (429).", "rate_limit", 429, 3]);
+});
+
+test("une erreur définitive n'est pas réessayée", timeout, async t => {
+  for (const [status, raw, expected] of [
+    [401, "401 Incorrect API key provided", "Échec du fournisseur : accès refusé (401)."],
+    [429, "429 GoUsageLimitError: usage limit reached", "Échec du fournisseur : quota ou abonnement épuisé (429)."],
+    [400, "400 This model's maximum context length is 1000 tokens. However, your messages resulted in 5000 tokens", "Échec du fournisseur : contexte trop long (400)."],
+    [400, "400 Invalid schema for function", "Échec du fournisseur : requête refusée (400)."],
+    // Un texte qui ressemble à une panne passagère ne relance pas un statut définitif.
+    [400, "400 max_tokens must be at most 500", "Échec du fournisseur : requête refusée (400)."],
+    [401, "401 internal error validating key", "Échec du fournisseur : accès refusé (401)."],
+    [403, "403 request timeout", "Échec du fournisseur : accès refusé (403)."],
+    [404, "404 model not found, service unavailable", "Échec du fournisseur : requête refusée (404)."],
+    [undefined, "panne sans motif connu", "Échec du fournisseur : erreur non classée. Vérifiez la clé, l'accès au modèle et le réseau."],
+  ] as const) {
+    let calls = 0;
+    const { session: main, events } = await session(t, (model, _context, options) => { calls++; return failure(model, options, status, raw); });
+    await assert.rejects(main.run("demande"), { message: expected });
+    assert.equal(calls, 1, raw);
+    assert.equal(events("model_retry").length, 0);
+  }
+});
+
+test("l'interruption coupe l'attente d'un nouvel essai", timeout, async t => {
+  let calls = 0;
+  const context = await session(t, (model, _context, options) => { calls++; return failure(model, options, 503, "503 overloaded"); },
+    { modelRetry: { ...DEFAULT_MODEL_RETRY, baseDelayMs: 60_000 }, onTrace(event) { if (event.type === "model_retry") setTimeout(() => context.session.interrupt(), 10); } });
+  const started = Date.now();
+  await assert.rejects(context.session.runTurn("demande"), /interrompu/i);
+  assert.ok(Date.now() - started < 10_000);
+  assert.equal(calls, 1);
+  assert.deepEqual(context.events("assistant_message").map(event => event.data.stopReason), ["aborted"]);
+});
+
+/** Le principal délègue puis affiche la remise ; le worker se reconnaît à sa mission. */
+function delegating(child: (model: Call[0], options: Call[2], call: number) => ReturnType<StreamFn>): { stream: StreamFn; seen: () => string } {
+  let mainCalls = 0, childCalls = 0, seen = "";
+  return { seen: () => seen, stream(model, context, options) {
+    const users = JSON.stringify(context.messages.filter(item => item.role === "user"));
+    if (users.includes("mission-enfant")) return child(model, options, ++childCalls);
+    if (++mainCalls === 1) return reply(model, [cell("c1", "h = await task.spawn('mission-enfant', name='ouvrier')\nr = await task.wait(h)\nprint(r.status, '|', r.error, '|', r.answer_text)")], "toolUse");
+    seen = JSON.stringify(context.messages.filter(item => item.role === "toolResult"));
+    return reply(model, text("fin"));
+  } };
+}
+
+test("un sous-agent est sauvé par un nouvel essai", timeout, async t => {
+  const { stream, seen } = delegating((model, options, call) => call === 1 ? failure(model, options, 503, "503 Service Unavailable") : reply(model, text("travail fait")));
+  const { session: main, events } = await session(t, stream);
+  assert.equal(await main.run("demande principale"), "fin");
+  assert.match(seen(), /unstructured \| None \| travail fait/);
+  const [retry] = events("model_retry");
+  assert.deepEqual([retry!.agentId === "main", retry!.data.category, retry!.data.httpStatus], [false, "server", 503]);
+  assert.deepEqual(events("agent_settled").filter(event => event.agentId !== "main").map(event => event.data.status), ["done"]);
+});
+
+test("un sous-agent en échec rend la catégorie au parent", timeout, async t => {
+  const { stream, seen } = delegating((model, options) => failure(model, options, 429, `429 rate limit ${MARKER}`));
+  const { session: main, events, journal } = await session(t, stream);
+  assert.equal(await main.run("demande principale"), "fin");
+  assert.match(seen(), /error \| Échec du fournisseur après 3 nouveaux essais : limite de débit \(429\)\. Python du worker fermé : seule une nouvelle délégation peut reprendre\./);
+  const settled = events("agent_settled").find(event => event.agentId !== "main")!;
+  assert.deepEqual([settled.data.status, settled.data.category, settled.data.httpStatus], ["error", "rate_limit", 429]);
+  assert.doesNotMatch(journal(), new RegExp(MARKER));
+});
+
+test("la compaction profite des mêmes nouveaux essais", timeout, async t => {
+  const runtime = await PythonRuntime.start();
+  t.after(() => runtime.close());
+  let calls = 0;
+  const retries: unknown[] = [];
+  const model = access.resolve(selector);
+  const agent = createPythonAgent(runtime, model, (current, _context, options) =>
+    ++calls === 1 ? failure(current, options, 503, "503 overloaded") : reply(current, text("synthèse")),
+  { modelRetry: fast, observe(event) { if (event.type === "model_retry") retries.push([event.purpose, event.attempt, event.category]); },
+    compaction: { options: {}, notice: () => undefined, agentCallEnded: () => ({}),
+      async transform(messages: unknown[], signal: AbortSignal | undefined, summarize: (request: { context: unknown; signal?: AbortSignal; maxTokens: number }) => Promise<AssistantMessage>) {
+        if (calls === 0) assert.equal((await summarize({ context: normalizeContext({ messages: [{ role: "user", content: "résume", timestamp: 0 }] }), signal, maxTokens: 100 })).stopReason, "stop");
+        return messages;
+      } } as never });
+  await agent.prompt("demande");
+  assert.equal(calls, 3);
+  assert.deepEqual(retries, [["compaction", 1, "server"]]);
+});
+
+test("le délai demandé par le fournisseur est respecté et borné", timeout, async t => {
+  let requests = 0, headers: Record<string, string> = { "retry-after-ms": "120" };
+  t.mock.method(globalThis, "fetch", async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => {
+    if (++requests === 1) return new Response(JSON.stringify({ error: { message: "rate limit", type: "rate_limit" } }), { status: 429, headers: { "content-type": "application/json", ...headers } });
+    const chunk = { id: "t", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  // Horloge simulée : l'attente du transport de Pi ne dort pas réellement.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  const call = async (access: ReturnType<typeof createModelAccess>) => (await (await access.stream(access.resolve(DEFAULT_MODEL), context, {})).result()).stopReason;
+  try {
+    const go = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" }, { retry: { maxRetries: 2, maxRetryDelayMs: 1000 } });
+    const first = call(go);
+    await settle();
+    t.mock.timers.tick(119);
+    await settle();
+    assert.equal(requests, 1, "la requête ne repart pas avant le délai demandé");
+    t.mock.timers.tick(1);
+    assert.equal(await first, "stop");
+    assert.equal(requests, 2);
+    // Au-delà de l'attente maximale, Pi rend l'erreur sans attendre.
+    requests = 0; headers = { "retry-after": "3600" };
+    assert.equal(await call(go), "error");
+    assert.equal(requests, 1);
+    // Sans réglage, comme chez Pi : le transport ne relance pas.
+    requests = 0; headers = { "retry-after-ms": "1" };
+    assert.equal(await call(createModelAccess({ OPENCODE_GO_API_KEY: "test-go" })), "error");
+    assert.equal(requests, 1);
+    assert.deepEqual(DEFAULT_PROVIDER_RETRY, { maxRetries: 0, maxRetryDelayMs: 60_000 });
+  } finally { t.mock.timers.reset(); }
+});
+
+class Peer implements EnginePeer {
+  raw = "";
+  send(json: string): void { this.raw += json; }
+  close(): void {}
+  buffered(): number { return 0; }
+}
+
+test("le journal et les trames ne portent ni message brut ni secret", timeout, async t => {
+  let hub: EngineHub | undefined;
+  const pending: [string, unknown[]][] = [];
+  const context = await session(t, (model, _context, options) => failure(model, options, 503, `503 overloaded ${MARKER}`), {
+    onAgent(agent, id) { if (hub) hub.onAgent(agent, id); else pending.push(["agent", [agent, id]]); },
+    onTrace(event) { hub?.onTrace(event); } });
+  hub = new EngineHub({ closed: false, interrupt() {}, runTurn: () => Promise.resolve("") }, context.log);
+  for (const [, args] of pending) hub.onAgent(...args as Parameters<EngineHub["onAgent"]>);
+  const peer = new Peer();
+  hub.attach(peer);
+  await assert.rejects(context.session.runTurn("demande"), { message: "Échec du fournisseur après 3 nouveaux essais : erreur du serveur (503)." });
+  assert.equal(context.events("model_retry").length, 3);
+  assert.match(peer.raw, /model_retry/);
+  assert.doesNotMatch(context.journal(), new RegExp(MARKER));
+  assert.doesNotMatch(peer.raw, new RegExp(MARKER));
+  assert.doesNotMatch(context.journal() + peer.raw, /overloaded/);
+});
+
+test("les nouveaux essais se règlent par option, variable d'environnement et préférence", () => {
+  const parsed = parseSubagentsArgs(["--model-retries", "5", "--model-retry-max-wait", "30", "--chat"]);
+  assert.deepEqual([parsed.modelRetries, parsed.modelRetryMaxWait, parsed.args], [5, 30, ["--chat"]]);
+  assert.throws(() => parseSubagentsArgs(["--model-retries", "onze"]), /--model-retries attend un entier de 0 à 10/);
+  assert.throws(() => parseSubagentsArgs(["--model-retries", "1", "--model-retries", "2"]), /une seule fois/);
+  const env = { OCTAVE_MODEL_RETRIES: "2", OCTAVE_MODEL_RETRY_MAX_WAIT: "20" }, preferences = { modelRetries: 1, modelRetryMaxWait: 10 };
+  assert.deepEqual(modelRetrySettings(parsed, env, preferences), {
+    policy: { enabled: true, maxRetries: 5, baseDelayMs: 2000, maxAgentDelayMs: 30_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 30_000 } });
+  assert.deepEqual(modelRetrySettings({}, env, preferences).policy, { enabled: true, maxRetries: 2, baseDelayMs: 2000, maxAgentDelayMs: 20_000 });
+  assert.deepEqual(modelRetrySettings({}, {}, preferences).policy, { enabled: true, maxRetries: 1, baseDelayMs: 2000, maxAgentDelayMs: 10_000 });
+  // Sans réglage : les valeurs par défaut de `pi-coding-agent`, dont aucun essai du transport.
+  assert.deepEqual(modelRetrySettings({}, {}), {
+    policy: { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 60_000 } });
+  assert.deepEqual(modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "0", OCTAVE_PROVIDER_RETRIES: "4" }),
+    { policy: { enabled: false, maxRetries: 0, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 60_000 } });
+  assert.equal(modelRetrySettings({}, { OCTAVE_PROVIDER_RETRIES: "4" }).provider.maxRetries, 4);
+  assert.throws(() => modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "-1" }), /OCTAVE_MODEL_RETRIES attend un entier de 0 à 10/);
+  const directory = mkdtempSync(join(tmpdir(), "octave-preferences-"));
+  try {
+    writePreferences(directory, { modelRetries: 0, modelRetryMaxWait: 15 });
+    assert.deepEqual(readPreferences(directory), { modelRetries: 0, modelRetryMaxWait: 15 });
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

@@ -65,6 +65,16 @@ Les chaînes transmises dans ces deux trames passent par le masque du journal. L
 
 Le journal borne ses extraits à 4 096 caractères. `python_activity` compte les fragments reçus sur `stdout`, `stderr` et `result` par agent, cellule et canal. Le premier fragment est inscrit immédiatement. Pendant les 100 ms suivant chaque écriture de cette activité, le journal cumule les unités UTF-16 dans `receivedChars` et le nombre de fragments dans `fragments`. Le cumul est écrit en fin de fenêtre ou avant un marqueur de fin de la cellule (`cell_finished`, `cell_error`, `python_error`), la fin de l’agent (`agent_settled`) ou la fermeture du journal. Les fragments émis ultérieurement par une tâche Python détachée gardent l’attribution de leur cellule d’origine. `python_error` porte le type de l’exception dans `errorType`, masqué et borné à 120 caractères ; son texte et sa trace restent omis. `agent_settled` d’un worker en échec porte un extrait masqué de sa raison dans `error`.
 
+Échecs du fournisseur (ajouts lisibles par un lecteur de `schemaVersion` 1) : le journal ne recopie jamais le message du fournisseur. Il garde une catégorie dans `category` (`rate_limit`, `server`, `network`, `timeout`, `auth`, `quota`, `invalid_request`, `context_overflow`, `unknown`) et, quand une réponse HTTP en portait un, son statut dans `httpStatus`. Un lecteur doit accepter une catégorie qu’il ne connaît pas.
+
+| Événement | Champs ajoutés |
+| --- | --- |
+| `model_retry` | Un nouvel essai est prévu pour l’appel `callId` (`purpose` : `agent` ou `compaction`) : `attempt` (rang, à partir de 1), `maxRetries`, `delayMs` (attente avant l’essai), `category`, `httpStatus?`. Aucun `model_started` ne suit : l’essai reste sous le même appel. |
+| `assistant_message` en erreur | `error` dit la catégorie en clair (« Échec du fournisseur après 3 nouveaux essais : limite de débit (429). »), avec `category`, `httpStatus?` et `retries?` (nouveaux essais faits). Une erreur née hors de l’appel au fournisseur garde l’ancien texte, sans catégorie. |
+| `agent_settled` d’un worker en échec | `category` et `httpStatus?` quand l’échec vient du fournisseur ; `error` le dit en clair et précise que le Python du worker est fermé. |
+
+La trame `trace` relaie `model_retry` avec les mêmes champs, le statut sous `status`.
+
 Les trames `result`, avec leur éventuel champ `task`, restent en mémoire pendant la vie du moteur. À la relecture, chaque résultat suit immédiatement l’événement qui était le dernier au moment où il a été produit. Il est rejoué si cet événement a un `seq` supérieur ou égal à `since`. Le client dédoublonne les `result` par `turnId`.
 
 Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`kill` du `pid` d’`engine.json`). Le moteur termine le journal, ferme la session et supprime le fichier de connexion. Il quitte avec le code 130 ou 143 respectivement.

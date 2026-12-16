@@ -12,6 +12,19 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
 }
 
+/** Catégories d'échec du fournisseur, comme `FAILURE_LABELS` du moteur. */
+export const FAILURE_LABELS: Record<string, string> = {
+  rate_limit: "limite de débit", server: "erreur du serveur", network: "réseau ou flux interrompu", timeout: "délai dépassé",
+  auth: "accès refusé", quota: "quota ou abonnement épuisé", invalid_request: "requête refusée", context_overflow: "contexte trop long",
+  unknown: "erreur non classée",
+};
+
+/** « Nouvel essai 2/3 dans 4 s · limite de débit (429) ». */
+export function retryNotice(retry: { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }): string {
+  const label = FAILURE_LABELS[retry.category] ?? FAILURE_LABELS.unknown!;
+  return `Nouvel essai ${retry.attempt}/${retry.maxRetries} dans ${formatDuration(retry.delayMs)} · ${label}${retry.status ? ` (${retry.status})` : ""}`;
+}
+
 /** Écart entre deux horodatages du journal, `undefined` s'ils sont illisibles. */
 export function elapsed(from: string, to: string | number | undefined): number | undefined {
   const start = Date.parse(from), end = typeof to === "number" ? to : to === undefined ? NaN : Date.parse(to);

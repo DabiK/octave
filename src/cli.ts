@@ -1,7 +1,8 @@
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
-import { interactiveCompaction, parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
+import { interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
+import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
@@ -32,6 +33,8 @@ const usage = `Usage : npm --silent start -- "demande"
   --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
+  --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
+OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_PROVIDER_RETRIES=2 : essais du transport (défaut 0), qui suit retry-after.
 OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
@@ -80,7 +83,9 @@ async function main(): Promise<void> {
   }
   const chatGPT = args.includes("--chatgpt");
   const environment = chatGPT ? {} : process.env;
-  let access = createModelAccess(environment, { oauthOnly: chatGPT });
+  // Les préférences ne sont lues qu'après la création de l'accès : le réglage du transport est complété plus bas.
+  const providerRetry = { ...DEFAULT_PROVIDER_RETRY };
+  let access = createModelAccess(environment, { oauthOnly: chatGPT, retry: providerRetry });
   if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) { process.stdout.write(`${usage}\n`); return; }
   if (args.length === 1 && args[0] === "--models") {
     process.stdout.write(access.list().map(model => `${model.provider}/${model.id}`).join("\n") + "\n");
@@ -106,13 +111,13 @@ async function main(): Promise<void> {
   let authStorageNotice: string | undefined;
   // API-key one-shots need no state directory; an existing OAuth grant still takes precedence.
   try {
-    if (chat || serve || hasModelAuth(authDirectory)) access = createModelAccess(environment, await createModelAuth(authDirectory, values => {
+    if (chat || serve || hasModelAuth(authDirectory)) access = createModelAccess(environment, { retry: providerRetry, ...await createModelAuth(authDirectory, values => {
       const added = values.filter(value => !secrets.has(value));
       if (!added.length) return;
       for (const value of added) secrets.add(value);
       log?.addSecrets(added);
       session?.compaction?.addSecrets(added);
-    }, { oauthOnly: chatGPT }));
+    }, { oauthOnly: chatGPT }) });
   } catch (error) {
     if (!(error instanceof ModelAuthDirectoryError)) throw error;
     authStorageNotice = `${error.message} /login et /logout sont indisponibles tant que HARNESS_AUTH_DIR ne désigne pas un dossier privé (0700).`;
@@ -121,6 +126,8 @@ async function main(): Promise<void> {
   await access.initialize();
   // Préférences enregistrées depuis une interface : elles ne valent que pour une session neuve en chat ou en moteur.
   const preferences = chat || serve ? readPreferences(authDirectory) : {};
+  const retrySettings = modelRetrySettings(parsed, process.env, preferences);
+  Object.assign(providerRetry, retrySettings.provider);
   // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
   let selector = chatGPT
@@ -178,7 +185,7 @@ async function main(): Promise<void> {
       hub.bindPythons(pythons);
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve),
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId }, resume: previous } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,

@@ -3,14 +3,19 @@ import { AgentRunError } from "./agent-run.ts";
 import { compactionPercentages } from "./compaction/service.ts";
 import type { CompactionOptions, CompactMode } from "./compaction/service.ts";
 import type { SubagentPolicy } from "./subagents.ts";
+import type { RetryPolicy } from "@earendil-works/pi-ai";
+import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
+import type { ProviderRetry } from "./model-retry.ts";
+import { MAX_MODEL_RETRIES, MAX_MODEL_RETRY_WAIT } from "./preferences.ts";
 
 /** Options precede the positional request; its text is preserved verbatim. */
-export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode } {
+export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number } {
   const args: string[] = [];
   let subagents: SubagentPolicy = "enabled", seen = false;
   let maxDepth: 1 | 2 | undefined;
   let resume: { id?: string } | undefined;
   let compaction: CompactMode | undefined;
+  const retry: { modelRetries?: number; modelRetryMaxWait?: number } = {};
   for (let i = 0; i < input.length; i++) {
     const arg = input[i]!;
     if (!arg.startsWith("--")) { args.push(...input.slice(i)); break; }
@@ -36,6 +41,12 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
       compaction = value;
       continue;
     }
+    if (arg === "--model-retries" || arg === "--model-retry-max-wait") {
+      const key = arg === "--model-retries" ? "modelRetries" : "modelRetryMaxWait";
+      if (retry[key] !== undefined) throw new AgentRunError(`${arg} : une seule fois.`);
+      retry[key] = retryNumber(arg, input[++i], key);
+      continue;
+    }
     if (arg !== "--subagents") { args.push(arg); continue; }
     const value = input[++i];
     if (seen || !["on", "off"].includes(value ?? "")) throw new AgentRunError("Usage : --subagents on|off (une seule fois, avant la demande).");
@@ -43,7 +54,32 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     seen = true;
   }
   return { args, subagents, ...(maxDepth ? { maxDepth } : {}), ...(resume ? { resume, ...(seen ? { subagentsExplicit: true } : {}) } : {}),
-    ...(compaction ? { compaction } : {}) };
+    ...(compaction ? { compaction } : {}), ...retry };
+}
+
+function retryNumber(name: string, raw: string | undefined, key: "modelRetries" | "modelRetryMaxWait"): number {
+  const [min, max] = key === "modelRetries" ? [0, MAX_MODEL_RETRIES] : [1, MAX_MODEL_RETRY_WAIT];
+  const value = Number(raw);
+  if (raw === undefined || !/^\d+$/.test(raw.trim()) || value < min || value > max) throw new AgentRunError(`${name} attend un entier de ${min} à ${max}.`);
+  return value;
+}
+
+/**
+ * Réglage des nouveaux essais : l'option de la ligne de commande, puis la variable d'environnement, puis la préférence, puis les valeurs de Pi.
+ * `modelRetries` vaut pour chaque appel modèle (0 : aucun nouvel essai) ; `modelRetryMaxWait`, en secondes, borne l'attente entre deux essais
+ * et celle qu'un `retry-after` peut demander au transport ; `OCTAVE_PROVIDER_RETRIES` règle les essais du transport.
+ */
+export function modelRetrySettings(options: { modelRetries?: number; modelRetryMaxWait?: number }, env: NodeJS.ProcessEnv,
+  preferences: { modelRetries?: number; modelRetryMaxWait?: number } = {}): { policy: RetryPolicy; provider: ProviderRetry } {
+  const fromEnv = (name: string, key: "modelRetries" | "modelRetryMaxWait") => env[name]?.trim() ? retryNumber(name, env[name], key) : undefined;
+  const retries = options.modelRetries ?? fromEnv("OCTAVE_MODEL_RETRIES", "modelRetries") ?? preferences.modelRetries ?? DEFAULT_MODEL_RETRY.maxRetries;
+  const wait = options.modelRetryMaxWait ?? fromEnv("OCTAVE_MODEL_RETRY_MAX_WAIT", "modelRetryMaxWait") ?? preferences.modelRetryMaxWait;
+  const maxDelayMs = wait === undefined ? undefined : wait * 1000;
+  return {
+    policy: { ...DEFAULT_MODEL_RETRY, enabled: retries > 0, maxRetries: retries, ...(maxDelayMs ? { maxAgentDelayMs: maxDelayMs } : {}) },
+    provider: { maxRetries: retries === 0 ? 0 : fromEnv("OCTAVE_PROVIDER_RETRIES", "modelRetries") ?? DEFAULT_PROVIDER_RETRY.maxRetries,
+      maxRetryDelayMs: maxDelayMs ?? DEFAULT_PROVIDER_RETRY.maxRetryDelayMs },
+  };
 }
 
 /** `compactAt` : seuil préféré du compactage automatique, en jetons ; la fenêtre du modèle le borne. */

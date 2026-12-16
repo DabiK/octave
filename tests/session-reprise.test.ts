@@ -137,7 +137,8 @@ test("un quota dépassé ou une erreur 5xx n'arrête que le tour", { timeout: 10
   const log = journal(t), first = deferred(), second = deferred();
   let calls = 0, settled = 0, rendered = "";
   const codes = [429, 503];
-  const session = await start(t, model => providerError(model, codes[calls++]!), { ...log, onTrace(event) {
+  // Sans nouvel essai : le test porte sur la fin du tour.
+  const session = await start(t, model => providerError(model, codes[calls++]!), { ...log, modelRetry: { enabled: false, maxRetries: 0, baseDelayMs: 0 }, onTrace(event) {
     log.onTrace(event);
     if (event.type === "turn_settled") (++settled === 1 ? first : second).resolve();
   } });

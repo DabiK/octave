@@ -7,6 +7,8 @@ import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go"
 import { AgentRunError } from "./agent-run.ts";
 import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
+import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
+import type { ProviderRetry } from "./model-retry.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 export const REQUESTED_THINKING_LEVEL = "max";
@@ -76,6 +78,8 @@ export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { 
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean;
+  /** Essais du transport de Pi et attente maximale qu'il accepte d'un `retry-after` ; par défaut `DEFAULT_PROVIDER_RETRY`. */
+  retry?: Partial<ProviderRetry>;
   /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
   usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
   const keys: Record<string, string | undefined> = {
@@ -87,6 +91,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(openaiProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(opencodeGoProvider());
+  // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
+  const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
   const meter = new ProviderUsageMeter();
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
@@ -208,6 +214,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     stream: meterStream((model, context, options) => models.streamSimple(model, context, {
       // Pi still fits this native output capacity into the remaining context window.
       ...options, apiKey: undefined, maxTokens: options?.maxTokens ?? model.maxTokens,
+      // Même câblage que `pi-coding-agent` : l'option de l'appel d'abord, puis le réglage.
+      maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
     }), meter),
     providerUsage: () => meter.snapshot(),
     async readProviderUsage() {
