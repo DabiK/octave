@@ -29,7 +29,7 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
       resume = id !== undefined && !id.startsWith("--") ? { id: input[++i] } : {};
       continue;
     }
-    if (args[0] === "--serve" && (arg === "--port" || arg === "--allow-origin") && input[i + 1] && !input[i + 1]!.startsWith("--")) {
+    if (args[0] === "--serve" && (arg === "--port" || arg === "--allow-origin" || arg === "--widgets") && input[i + 1] && !input[i + 1]!.startsWith("--")) {
       args.push(arg, input[++i]!);
       continue;
     }
@@ -101,6 +101,15 @@ export function modelRetrySettings(options: { modelRetries?: number; modelRetryM
   };
 }
 
+/** Widgets de l'agent, pour un moteur seulement : `--widgets on` (passé par le lanceur de la GUI) les donne, `OCTAVE_WIDGETS` tranche s'il est posé. */
+export function widgetsEnabled(serve: { widgets?: boolean } | undefined, env: NodeJS.ProcessEnv): boolean {
+  if (!serve) return false;
+  const value = env.OCTAVE_WIDGETS?.trim();
+  if (value === "on" || value === "off") return value === "on";
+  if (value) throw new AgentRunError("OCTAVE_WIDGETS attend on ou off.");
+  return serve.widgets === true;
+}
+
 /** `compactAt` : seuil préféré du compactage automatique, en jetons ; la fenêtre du modèle le borne. */
 export function interactiveCompaction(interactive: boolean, directory: string, mode: CompactMode, env: NodeJS.ProcessEnv, compactAt?: number): CompactionOptions | undefined {
   if (!interactive || mode === "off") return;
@@ -118,9 +127,9 @@ export function interactiveCompaction(interactive: boolean, directory: string, m
   } catch (error) { throw new AgentRunError((error as Error).message); }
 }
 
-export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[] } {
+export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[]; widgets?: boolean } {
   const allowedOrigins: string[] = [];
-  let port: number | undefined;
+  let port: number | undefined, widgets: boolean | undefined;
   for (let i = 0; i < args.length; i += 2) {
     const option = args[i], value = args[i + 1];
     if (option === "--port" && port === undefined && value && /^\d+$/.test(value) && Number(value) <= 65535) {
@@ -131,7 +140,9 @@ export function parseServeArgs(args: string[]): { port?: number; allowedOrigins:
         throw new AgentRunError("--allow-origin attend une origine, sans chemin ni paramètres.");
       }
       allowedOrigins.push(url.origin);
-    } else throw new AgentRunError("Usage : --serve [--port N] [--allow-origin URL]…");
+    } else if (option === "--widgets" && widgets === undefined && (value === "on" || value === "off")) {
+      widgets = value === "on";
+    } else throw new AgentRunError("Usage : --serve [--port N] [--allow-origin URL]… [--widgets on|off]");
   }
-  return { port, allowedOrigins };
+  return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}) };
 }

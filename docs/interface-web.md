@@ -16,7 +16,7 @@ La commande construit la page, lance le moteur, puis ouvre le navigateur. Tout r
 | `--no-open` | Affiche le lien au lieu d’ouvrir le navigateur. |
 | `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au moteur. `--model` et `--effort` valent aussi pour les nouvelles sessions sans choix. |
 
-Exemple : `npm run gui -- --no-open --resume`. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`).
+Exemple : `npm run gui -- --no-open --resume`. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`). Les moteurs du lanceur donnent à l’agent ses widgets, qu’il affiche dans le fil par `ui.show` ; `OCTAVE_WIDGETS=off` les coupe.
 
 La première session travaille dans le dossier du processus, c’est-à-dire le dépôt d’Octave avec `npm run gui`. Pour une autre, ouvrez l’accueil par **Nouvelle session** :
 

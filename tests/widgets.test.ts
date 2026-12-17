@@ -1,6 +1,7 @@
 // POC des widgets d'agent : canal Python, journal, moteur, réducteur de la page et cadre isolé. Aucun réseau, aucun modèle.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import vm from "node:vm";
+import { WebSocket as WsClient } from "ws";
 import { startGuiServer } from "../gui/server/static.ts";
 import { WIDGET_FRAME_HTML } from "../gui/server/widget-frame.ts";
 import { FLOW_RUNTIME, flowDirection, flowLayout, flowStepRequest } from "../gui/server/widget-flow.ts";
@@ -23,6 +25,8 @@ import { parseCommand } from "../src/engine/protocol.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
+import { parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "../src/cli-options.ts";
+import { engineArgs, parseGuiArgs } from "../gui/server/launch.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { WidgetBoard } from "../src/widgets.ts";
 import type { WidgetFrame } from "../src/widgets.ts";
@@ -158,6 +162,69 @@ except Exception as error:
   assert.deepEqual(peer.frames.filter(frame => frame.type === "widget"), [], "aucune trame de widget");
   assert.ok(peer.frames.some(frame => frame.type === "ack" && frame.id === "e1" && frame.ok === false), "événement refusé");
   assert.ok(!readFileSync(log.path, "utf8").includes("widget_shown"), "rien au journal");
+});
+
+test("Seul un moteur qui les demande a les widgets : le lanceur de la GUI passe --widgets on, OCTAVE_WIDGETS tranche s'il est posé", () => {
+  const launched = engineArgs("/projet/.env.local", "/projet/src/cli.ts", ["http://127.0.0.1:1"], []);
+  assert.deepEqual(launched.slice(1, 5), ["/projet/src/cli.ts", "--serve", "--widgets", "on"]);
+  const gui = parseServeArgs(launched.slice(3)), bare = parseServeArgs([]);
+  assert.equal(widgetsEnabled(gui, {}), true, "moteur de la GUI");
+  assert.equal(widgetsEnabled(gui, { OCTAVE_WIDGETS: " off " }), false, "coupés par la variable");
+  assert.equal(widgetsEnabled(bare, {}), false, "npm run serve, que la TUI rejoint, n'a pas de page");
+  assert.equal(widgetsEnabled(bare, { OCTAVE_WIDGETS: "on" }), true, "imposés par la variable");
+  assert.equal(widgetsEnabled(parseServeArgs(["--widgets", "off"]), {}), false);
+  assert.equal(widgetsEnabled(undefined, { OCTAVE_WIDGETS: "on" }), false, "hors moteur, jamais");
+  assert.throws(() => widgetsEnabled(gui, { OCTAVE_WIDGETS: "0" }), /OCTAVE_WIDGETS attend on ou off/);
+  assert.throws(() => parseServeArgs(["--widgets", "oui"]), /Usage/);
+  assert.throws(() => parseServeArgs(["--widgets", "on", "--widgets", "off"]), /Usage/);
+  assert.throws(() => parseGuiArgs(["--widgets", "off"]), /Usage/, "réservé au lanceur");
+  // Les options du moteur qui suivent --widgets on restent lues : reprise et choix de modèle depuis la page.
+  const id = "00000000-0000-4000-8000-000000000000";
+  const resumed = parseSubagentsArgs(engineArgs("/e", "/cli.ts", ["http://127.0.0.1:1"], ["--resume", id, "--model", "a/b", "--effort", "high"]).slice(2));
+  assert.deepEqual([resumed.args, resumed.resume, resumed.model, resumed.effort], [["--serve", "--widgets", "on", "--allow-origin", "http://127.0.0.1:1"], { id }, "a/b", "high"]);
+  assert.equal(widgetsEnabled(parseServeArgs(resumed.args.slice(1)), {}), true);
+});
+
+test("Un vrai moteur n'a les widgets qu'avec --widgets on ; OCTAVE_WIDGETS=off les coupe et une autre valeur l'arrête", { timeout: 120000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-widgets-moteur-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const environment = (extra: NodeJS.ProcessEnv) => ({ PATH: process.env.PATH, HOME: process.env.HOME, HARNESS_AUTH_DIR: join(root, "auth"),
+    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", PI_MODEL: "", ...extra });
+  // Répond au clic d'un widget inconnu : le refus dit si le moteur a des widgets.
+  const engine = async (args: string[], extra: NodeJS.ProcessEnv = {}) => {
+    const child = spawn(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "--serve", ...args],
+      { cwd: mkdtempSync(join(root, "projet-")), stdio: ["ignore", "pipe", "pipe"], env: environment(extra) });
+    let out = "", err = "";
+    child.stderr.on("data", chunk => { err += chunk; });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Moteur muet.")), 60000);
+        child.stdout.on("data", chunk => { out += chunk; if (/Fichier de connexion : .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
+        child.on("exit", code => { clearTimeout(timer); reject(new Error(`Moteur arrêté (${code}) : ${err.trim()}`)); });
+      });
+      const info = JSON.parse(readFileSync(/Fichier de connexion : (.+)\n/.exec(out)![1]!, "utf8")) as { url: string; token: string };
+      const socket = new WsClient(`${info.url}?token=${info.token}`);
+      socket.on("error", () => {});
+      try {
+        return await new Promise<string>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Aucun accusé.")), 30000);
+          socket.on("open", () => socket.send(JSON.stringify({ type: "widget_event", id: "e1", widget: "w1-0000", name: "clic", value: null })));
+          socket.on("message", data => {
+            const frame = JSON.parse(String(data)) as EngineMessage;
+            if (frame.type === "ack" && frame.id === "e1") { clearTimeout(timer); resolve(frame.ok ? "accepté" : frame.reason); }
+          });
+        });
+      } finally { socket.terminate(); }
+    } finally {
+      if (child.exitCode === null) { child.kill("SIGTERM"); await new Promise(resolve => child.once("exit", resolve)); }
+    }
+  };
+  // Un moteur à la fois : trois Pythons en même temps chargent la machine pendant les tests de délai.
+  const bare = await engine([]), gui = await engine(["--widgets", "on", "--compaction", "off"]), off = await engine(["--widgets", "on"], { OCTAVE_WIDGETS: "off" });
+  assert.equal(bare, "Widgets indisponibles sur ce moteur.", "--serve seul, comme npm run serve");
+  assert.equal(gui, "Widget inconnu ou fermé.", "le moteur a ses widgets");
+  assert.equal(off, "Widgets indisponibles sur ce moteur.", "OCTAVE_WIDGETS=off l'emporte");
+  await assert.rejects(engine(["--widgets", "on"], { OCTAVE_WIDGETS: "0" }), /Moteur arrêté \(1\) : \[erreur\] OCTAVE_WIDGETS attend on ou off\./);
 });
 
 test("Une variable ui de l'agent entre dans les copies de branche et de reprise ; seule la façade des widgets en est écartée", timeout, async t => {

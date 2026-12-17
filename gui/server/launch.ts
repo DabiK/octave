@@ -19,7 +19,8 @@ import type { EngineAccess, Supervisor } from "./static.ts";
 const usage = `Usage : npm run gui -- [--port N] [--no-open] [options du moteur]
   --port N    Port local de l’interface (défaut : un port libre)
   --no-open   Afficher le lien au lieu d’ouvrir le navigateur
-  Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model fournisseur/modèle, --effort niveau`;
+  Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model fournisseur/modèle, --effort niveau
+  OCTAVE_WIDGETS=off : moteurs sans widgets de l'agent (actifs par défaut)`;
 
 export function parseGuiArgs(args: string[]): { port?: number; open: boolean; engine: string[] } {
   const engine: string[] = [];
@@ -31,10 +32,15 @@ export function parseGuiArgs(args: string[]): { port?: number; open: boolean; en
       const value = args[++index];
       if (port !== undefined || !value || !/^\d+$/.test(value) || Number(value) > 65535) throw new Error(usage);
       port = Number(value);
-    } else if (arg === "--serve" || arg === "--allow-origin" || arg === "--chat" || arg === "--attach") throw new Error(usage);
+    } else if (arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--chat" || arg === "--attach") throw new Error(usage);
     else engine.push(arg);
   }
   return { port, open, engine };
+}
+
+/** Arguments d'un moteur du lanceur : la page s'y branche, il a donc les widgets de l'agent, que `OCTAVE_WIDGETS=off` coupe. */
+export function engineArgs(envFile: string, cli: string, origins: readonly string[], flags: readonly string[]): string[] {
+  return [`--env-file-if-exists=${envFile}`, cli, "--serve", "--widgets", "on", ...origins.flatMap(origin => ["--allow-origin", origin]), ...flags];
 }
 
 /** Lit l'adresse et le jeton publiés par le moteur. Le fichier est privé (0600) et n'est lu que par le même utilisateur. */
@@ -120,8 +126,7 @@ export class Engines implements Supervisor {
   launch(folder: string, flags: string[] = []): Engine {
     if (this.stopping) throw new Error("Lanceur en cours d’arrêt.");
     const id = this.engines.size ? `m${++this.sequence}` : "principal";
-    const child = spawn(process.execPath, [`--env-file-if-exists=${this.envFile}`, this.cli, "--serve",
-      ...this.options.origins.flatMap(origin => ["--allow-origin", origin]), ...flags],
+    const child = spawn(process.execPath, engineArgs(this.envFile, this.cli, this.options.origins, flags),
     { cwd: folder, stdio: ["ignore", "pipe", "pipe"], env: this.options.environment ?? process.env });
     // Les erreurs du moteur restent au terminal ; la dernière explique à la page un démarrage refusé.
     let reason: string | undefined;

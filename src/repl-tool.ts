@@ -138,7 +138,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   user?: UserChannel;
   /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
   widgets?: WidgetBoard;
-  /** Ajoute la consigne des widgets à l'invite du principal (POC, désactivé par défaut). */
+  /** Ajoute la consigne des widgets à l'invite du principal (moteur de la GUI seulement). */
   widgetPrompt?: boolean;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */

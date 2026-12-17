@@ -107,7 +107,7 @@ npm run serve
 node src/cli.ts --attach
 ```
 
-Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run serve -- --port 49152 --allow-origin http://localhost:5173` fixe le port et ajoute une origine autorisée. La commande directe est `node src/cli.ts --serve`. Le moteur affiche son adresse et le chemin du fichier privé `engine.json`, qui contient le jeton de connexion.
+Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run serve -- --port 49152 --allow-origin http://localhost:5173` fixe le port et ajoute une origine autorisée. La commande directe est `node src/cli.ts --serve`. Le moteur affiche son adresse et le chemin du fichier privé `engine.json`, qui contient le jeton de connexion. Ce moteur ne donne pas à l’agent les widgets, que seule une page web affiche : `--widgets on` ou `OCTAVE_WIDGETS=on` les lui donne.
 
 `--attach` choisit la session la plus récemment démarrée parmi celles qui possèdent un `engine.json`. Vous pouvez fournir le dossier en argument avec `node src/cli.ts --attach ./chemin/vers/la/session`. Avec une entrée et une sortie dans un terminal, le client ouvre la TUI plein écran. Elle affiche l’historique de la conversation, puis les messages, agents et cellules en direct, y compris les tours lancés par un autre client. Avec une entrée ou une sortie redirigée, le client ligne envoie les lignes saisies et affiche les réponses complètes et les remises structurées du principal.
 

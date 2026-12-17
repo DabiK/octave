@@ -76,7 +76,7 @@ export function agentInstructions(role: AgentRole, options: {
   displayChars: number;
   completion: boolean;
   reminders: boolean;
-  /** POC : consigne des widgets, pour le principal seulement. */
+  /** Consigne des widgets, pour le principal seulement. */
   widgets?: boolean;
   objective?: string;
   resources?: string;

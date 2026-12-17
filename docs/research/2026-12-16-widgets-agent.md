@@ -1,6 +1,6 @@
 # Widgets de l'agent : conception du POC
 
-16 décembre 2026. Branche `claude/widgets-poc`, fusionnée dans `main` le 17 décembre derrière `OCTAVE_WIDGETS=on`, coupé par défaut.
+16 décembre 2026. Branche `claude/widgets-poc`, fusionnée dans `main` le 17 décembre derrière `OCTAVE_WIDGETS=on`, coupé par défaut. Le même jour, ils deviennent actifs par défaut dans les moteurs de la GUI (`--widgets on`, passé par le lanceur) ; `OCTAVE_WIDGETS=off` les coupe.
 
 ## But
 
@@ -36,7 +36,7 @@ await w.pin(True); await w.close(); await ui.list()
 - **Lien avec l'outil d'attente.** `wait_any` accepte une poignée de widget, car `w.wait()` équivaut à `next_event()`.
 - **Événements en attente.** Un événement non lu s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). L'agent n'a donc jamais à bloquer une cellule en attendant un clic.
 - **Durée de vie.** Un widget survit au tour : seules les attentes en cours sont annulées en fin de tour. Le moteur garde le HTML et la dernière donnée en mémoire, et les renvoie à toute page qui se connecte, comme les questions ouvertes.
-- **Sans interface.** La façade n'existe qu'avec `OCTAVE_WIDGETS=on`, pour le moteur de la GUI : en `npm start` ou dans le terminal, `ui` n'existe pas. Si aucune page n'est branchée au moteur, `ui.show` refuse clairement.
+- **Sans interface.** La façade n'existe que dans un moteur lancé avec `--widgets on`, ce que fait le lanceur de la GUI depuis le 17 décembre 2026 (`OCTAVE_WIDGETS=off` la coupe, `OCTAVE_WIDGETS=on` l'impose à `npm run serve`) : en `npm start`, dans le chat ou dans un moteur détaché rejoint par la TUI, `ui` n'existe pas. Si aucune page n'est branchée au moteur, `ui.show` refuse clairement.
 
 ## Côté page : l'objet `octave`
 
@@ -93,9 +93,9 @@ Le cadre fournit aussi des styles prêts, aux couleurs de l'interface : `button`
 
 ## Consigne
 
-Une ligne pour le principal, derrière `OCTAVE_WIDGETS=on`, désactivé par défaut. L'aide-mémoire est dans `print(ui)`, et `help(ui.show)` donne le kit JavaScript.
+Une ligne pour le principal, dans les moteurs de la GUI. D'abord coupée par défaut derrière `OCTAVE_WIDGETS=on`, elle y est active par défaut depuis le 17 décembre 2026, par le drapeau `--widgets on` que passe le lanceur ; `OCTAVE_WIDGETS=off` la retire. L'aide-mémoire est dans `print(ui)`, et `help(ui.show)` donne le kit JavaScript.
 
-Sans ce drapeau, la façade `ui` n'existe pas : le bootstrap ne l'importe pas, le moteur refuse les requêtes `ui.*` et n'envoie aucune trame de widget. Une variable `ui` de l'agent passe alors dans une branche et dans la reprise comme toute autre variable.
+Sans widgets (hors des moteurs de la GUI, ou avec `OCTAVE_WIDGETS=off`), la façade `ui` n'existe pas : le bootstrap ne l'importe pas, le moteur refuse les requêtes `ui.*` et n'envoie aucune trame de widget. Une variable `ui` de l'agent passe alors dans une branche et dans la reprise comme toute autre variable.
 
 ## Mesures des essais réels
 

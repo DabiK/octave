@@ -2,7 +2,7 @@ import { childSandbox } from "./child-sandbox.ts";
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
-import { interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs } from "./cli-options.ts";
+import { interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "./cli-options.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
@@ -24,7 +24,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
   --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
   --debug    Avec --chat : diagnostics techniques en plus des messages et actions
-  --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
+  --serve [--port N] [--allow-origin URL]… [--widgets on|off] : lancer le moteur sur 127.0.0.1 ; --widgets on donne à l'agent les widgets de la page web (la GUI le passe, défaut off)
   --resume [id] : reprendre une session fermée avec --chat ou --serve
   --compaction on|off : compaction du contexte dans le chat et le moteur (défaut on)
   --model fournisseur/modèle, --effort niveau : modèle et effort de la session, avec --chat ou --serve (avant PI_MODEL et les préférences)
@@ -39,6 +39,7 @@ OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction e
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
 OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_MODEL_TIMEOUT et OCTAVE_MODEL_IDLE_TIMEOUT : durées totale et sans activité par appel en secondes.
 OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
+OCTAVE_WIDGETS=on|off : impose ou coupe les widgets de l'agent (ui.show) d'un moteur, quel que soit --widgets.
 PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
 openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
 opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY. Connexions dans HARNESS_AUTH_DIR (défaut ~/.harness).
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
   if (chatGPT && (!chat || args.filter(arg => arg === "--chatgpt").length !== 1)) throw new AgentRunError("Usage : --chat --chatgpt");
   const debug = chat && args.includes("--debug");
   const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
+  const widgets = widgetsEnabled(serve, process.env);
   if (parsed.compaction && !chat && !serve) throw new AgentRunError("--compaction s’utilise avec --chat ou --serve.");
   if ((parsed.model || parsed.effort) && !chat && !serve) throw new AgentRunError("--model et --effort s’utilisent avec --chat ou --serve.");
   if (parsed.model && chatGPT) throw new AgentRunError("--model ne s’utilise pas avec --chatgpt : choisissez le modèle par /model.");
@@ -205,8 +207,8 @@ async function main(): Promise<void> {
       childKernel: await childSandbox(process.env.OCTAVE_CHILD_SANDBOX),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
-      // POC des widgets : la façade `ui` et sa consigne ne sont données qu'au moteur de la GUI, sur demande explicite.
-      ...(serve && process.env.OCTAVE_WIDGETS === "on" ? { widgets: true } : {}),
+      // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
+      ...(widgets ? { widgets: true } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) }

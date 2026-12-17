@@ -185,7 +185,7 @@ export interface SessionOptions {
   onWorkerClosing?: (agent: Agent, id: string, runtime: PythonRuntime) => Promise<void>;
   /** Passive host-only observations. Callbacks must not throw or mutate values. */
   onTrace?: ReplObserver;
-  /** POC : donne au principal la façade des widgets (`ui`) et sa consigne. Sans elle, `ui` n'existe pas et ses requêtes sont refusées. */
+  /** Donne au principal la façade des widgets (`ui`) et sa consigne. Sans elle, `ui` n'existe pas et ses requêtes sont refusées. */
   widgets?: boolean;
 }
 
@@ -801,7 +801,7 @@ export class AgentSession {
     }
     if (typeof data.type === "string" && data.type.startsWith("ui.")) {
       if (owner) throw new AgentRunError("Widgets réservés au principal.");
-      if (!this.widgets) throw new AgentRunError("Widgets désactivés : le moteur de la GUI les active avec OCTAVE_WIDGETS=on.");
+      if (!this.widgets) throw new AgentRunError("Widgets désactivés : seul un moteur lancé par la GUI les a, sauf avec OCTAVE_WIDGETS=off.");
       return this.widgets.handle(data, signal);
     }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
