@@ -7,7 +7,7 @@ import test from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { parsePatch } from "../gui/src/format.ts";
+import { parsePatch } from "../gui/src/lib/format.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { BRANCH_DIFF_BYTES, EngineHub } from "../src/engine/hub.ts";

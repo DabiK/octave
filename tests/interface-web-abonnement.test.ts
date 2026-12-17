@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
-import { followStore, useStore } from "../gui/src/hooks.ts";
+import { followStore, useStore } from "../gui/src/hooks/index.ts";
 import { createStore } from "../gui/src/store/store.ts";
 
 test("la page rattrape l'état publié avant de s'abonner au store", () => {

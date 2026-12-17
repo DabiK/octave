@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createTheme, readTheme, systemMedia } from "../gui/src/theme.ts";
+import { createTheme, readTheme, systemMedia } from "../gui/src/preferences/theme.ts";
 
 test("la page suit le thème du système puis garde le thème choisi", () => {
   const saved = new Map<string, string>();

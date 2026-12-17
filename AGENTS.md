@@ -15,7 +15,7 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 
 - `src/cli.ts` → `AgentSession` (`src/session.ts`) → agent Pi + `python_repl` (`src/repl-tool.ts`) → kernel Python, un par agent.
 - Les interfaces observent sans piloter : `onAgent` (événements Pi) et `onTrace` (événements de l'hôte).
-- `gui/` est l’interface web : `protocol/` (client sans interface) → `store/` (réducteur des trames) → `views/` (Preact, ne lisent que le store). `gui/server/` la sert en local. Voir `docs/interface-web.md`.
+- `gui/` est l’interface web : `protocol/` (client sans interface) → `store/` (réducteur des trames) → `pages/` et `components/` (Preact, ne lisent que le store). `gui/server/` la sert en local. Voir `docs/interface-web.md`.
 - `SessionLog` (`src/session-log.ts`) écrit `events.jsonl` (`schemaVersion` 1). Un ajout doit rester lisible par les lecteurs existants.
 
 ## Règles

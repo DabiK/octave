@@ -9,7 +9,7 @@ import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { WebSocket as WsClient } from "ws";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { compactionChoices, contextRows, formatTokens, gaugeLabel } from "../gui/src/context.ts";
+import { compactionChoices, contextRows, formatTokens, gaugeLabel } from "../gui/src/lib/context.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";

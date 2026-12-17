@@ -8,7 +8,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
-import { NO_LIMITS, providerChip, providerView, resetIn } from "../gui/src/provider-usage.ts";
+import { NO_LIMITS, providerChip, providerView, resetIn } from "../gui/src/lib/provider-usage.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";

@@ -121,7 +121,10 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 | --- | --- |
 | `gui/src/protocol/` | Client du protocole, sans interface : validation des trames, connexion, reprise, file d’envoi, accusés. |
 | `gui/src/store/` | Réducteur pur des trames vers l’état d’affichage, et store qui prévient les vues. |
-| `gui/src/views/` | Vues Preact. Elles ne lisent que le store. |
+| `gui/src/app/` | Coquille de la page : barre latérale et zone principale. |
+| `gui/src/pages/` | Pages Preact : accueil, premier lancement, réglages, session passée, et les vues de la session (`session/` : fil, cellules, variables, lots, branches). Elles ne lisent que le store. |
+| `gui/src/components/` | Composants partagés : coquille (`layout/`), fil (`thread/`), contenu (`content/`), fournisseurs (`providers/`). |
+| `gui/src/hooks/`, `lib/`, `preferences/` | Hooks Preact, fonctions sans interface (format, Markdown, coloration, contexte), préférences gardées dans le navigateur (thème, largeurs). |
 | `gui/server/` | Lanceur (`npm run gui`) et serveur local des fichiers construits. |
 
 Le client et le réducteur se testent sans navigateur (`tests/interface-web*.test.ts`). Ce que la page montre se vérifie dans Chromium par les scénarios de `features/web/` (`npm run check:web`), face à un faux moteur. Les vues sont typées par `gui/tsconfig.json`, que `npm run check` vérifie. `npm run gui:build` construit `gui/dist/` avec Vite.
