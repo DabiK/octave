@@ -917,6 +917,22 @@ _ATOM_IDS = frozenset(map(id, _ATOMS))
 _PLAIN_IDS = _ATOM_IDS | frozenset(map(id, (dict, list, set, frozenset, tuple, bytearray)))
 
 
+def _loads_anywhere(obj: Any, kind: type) -> bool:
+    """Plain data, or an object, class or function of the standard library: loading it needs no
+    module of the project, no class of __main__ and runs no code of the user."""
+    if id(kind) in _PLAIN_IDS:
+        return True
+    try:
+        if isinstance(obj, types.ModuleType):
+            module = obj.__name__
+        elif isinstance(obj, (type, types.FunctionType, types.BuiltinFunctionType)):
+            module = obj.__module__
+        else:
+            module = kind.__module__
+        return module != "__main__" and module.partition(".")[0] in sys.stdlib_module_names
+    except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: it may fail to load
+        return False
+
 
 def _written_in_place(obj: Any) -> bool:
     """Objects every pickle writes for itself: atoms, tuples of atoms, modules, and the classes and
@@ -995,8 +1011,8 @@ def _snapshot_state(
     (dill recurse=False), so a restored method reads and rebinds the variables of the kernel it
     is restored into. A name that fails to pickle is skipped alone.
 
-    A name that holds more than plain data may fail to load. For each later name that refers
-    inside it, a rescue record copies just the objects that later name uses: it loads even when
+    A name that holds more than plain data and objects of the standard library may fail to load.
+    For each later name that refers inside it, a rescue record copies just the objects that later name uses: it loads even when
     their owner does not. After the names come the index of the objects later names refer to,
     and the rescue records, as far as the budget allows. Each name may take max_variable_bytes,
     shared objects counting for the first name that holds them; max_bytes bounds the file.
@@ -1037,7 +1053,7 @@ def _snapshot_state(
             kind = type(obj)
             if obj is not value and count > most:
                 most = count
-            if id(kind) not in _PLAIN_IDS:
+            if not _loads_anywhere(obj, kind):
                 risk = True
             if position >= 0 and (obj is value or count > single or (
                     kind is not dict and kind is not list and weakrefs(obj))) and (

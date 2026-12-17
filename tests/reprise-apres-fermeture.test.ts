@@ -330,6 +330,24 @@ test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", 
   assert.ok(ten < 2 * one, `pic pour une variable : ${one} octets ; pour dix : ${ten}`);
 });
 
+test("une donnée de la bibliothèque standard ne reçoit pas de copie de secours", limit, () => {
+  // Des lignes avec une date et une vue sur la moitié : rien ne peut y échouer à la relecture, donc aucune copie de secours.
+  const script = [
+    "import datetime, json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "rows = [{'id': i, 'quand': datetime.datetime(2026, 1, 1) + datetime.timedelta(days=i)} for i in range(100)]",
+    "ns = {'rows': rows, 'evens': rows[::2]}", "folder = tempfile.mkdtemp()", "path = os.path.join(folder, 'state.bin')",
+    "repl._snapshot_state(ns, path, os.path.join(folder, 'manifest.json'))",
+    "with open(path, 'rb') as fh:", "    fh.read(len(repl._SNAPSHOT_MAGIC))",
+    "    keys = [key for key, _ in repl._read_snapshot_records(fh, repl.DEFAULT_SNAPSHOT_MAX_BYTES, repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)]",
+    "print(json.dumps(keys))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const keys = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as unknown[];
+  assert.deepEqual(keys.filter(key => Array.isArray(key)), [], run.stdout);
+  assert.ok(keys.includes("rows") && keys.includes("evens"), run.stdout);
+});
+
 test("une copie Python d'un ancien format reprend la conversation et nomme les variables perdues", limit, async t => {
   const { start, load } = setup(t);
   let calls = 0;
