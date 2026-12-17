@@ -23,11 +23,13 @@ import type { Home as HomeData, Journal, Launcher } from "./protocol/launcher.ts
 import { Past } from "./views/Past.tsx";
 import { WidgetHostContext } from "./views/Widget.tsx";
 import type { ThemeControl } from "./theme.ts";
+import type { SidebarWidthControl } from "./sidebar-width.ts";
+import { SidebarResizer } from "./views/SidebarResizer.tsx";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
 type Page = "session" | "settings" | "onboarding" | "home" | "past";
 
-export function App({ store, client, launcher, pending, theme }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl }) {
+export function App({ store, client, launcher, pending, theme, sidebar }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl; sidebar?: SidebarWidthControl }) {
   useStore(store);
   const { state, connection } = store;
   const [view, setView] = useState<View>("thread");
@@ -101,6 +103,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           onPast={launcher ? openPast : undefined} onPastAgent={id => setAgentId(id === "main" ? "" : id)}
           onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
       </Boundary>
+      {sidebar && <SidebarResizer control={sidebar} />}
       {page === "settings" && (
         <main class="main">
           <Boundary name="Connexion">
