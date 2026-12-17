@@ -59,7 +59,4 @@ export class SessionList {
 
   /** Sous-agents de toute la liste encore affichés « en cours ». */
   get runningAgents(): Locator { return this.root.locator("button.nav-row .nav-state").filter({ hasText: "en cours" }); }
-
-  /** Texte de toute la liste, pour vérifier qu'une ligne n'y figure pas. */
-  line(text: string): Locator { return this.root.locator(".nav-list").getByText(text, { exact: true }); }
 }

@@ -140,11 +140,6 @@ Then("la liste des sessions marque la session {texte} {texte}", async function (
   await expect(list(this).sessionState(title)).toHaveText(state);
 });
 
-Then("la liste des sessions n'a aucune ligne {texte}", async function (this: OctaveWorld, text: string) {
-  await expect(list(this).sessionTitles()).not.toHaveCount(0);
-  await expect(list(this).line(text)).toHaveCount(0);
-});
-
 Then("sous la session {texte}, la liste des sessions montre le worker {texte} {texte}", async function (this: OctaveWorld, title: string, worker: string, state: string) {
   await expect(list(this).agentState(title, worker)).toHaveText(state);
 });

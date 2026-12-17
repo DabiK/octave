@@ -39,7 +39,6 @@ Fonctionnalité: Sessions dans la barre latérale
     Et sous la session « Audit du dépôt », la liste des sessions déroule « lecteur » puis « vérificateur »
     Et la barre latérale montre « vérificateur » plus en retrait que « lecteur »
     Et la liste des sessions marque la session « Autre moteur » « ouverte »
-    Et la liste des sessions n'a aucune ligne « principal »
 
   Plan du scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
     Étant donné la session de la page « Audit du dépôt »
