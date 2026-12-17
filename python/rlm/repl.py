@@ -1162,6 +1162,9 @@ class _RestoredFileStub(io.IOBase):
     closed file. It never touches the path it names.
     """
 
+    # The kernel runs as __main__: named by its import path, the stub pickles by reference.
+    __module__ = "rlm.repl"
+
     def __init__(self, name: Any, mode: Any) -> None:
         super().__init__()
         self.name = name
@@ -1553,8 +1556,11 @@ def main() -> None:
     _start_owner_watchdog()
 
     # Alias the executing module so an in-cell `from rlm.repl import emit`
-    # binds the live module, not a second copy.
+    # binds the live module, not a second copy. The package attribute too:
+    # dill finds a class of this module by getattr(rlm, "repl").
     sys.modules.setdefault("rlm.repl", sys.modules[__name__])
+    if "rlm" in sys.modules and not hasattr(sys.modules["rlm"], "repl"):
+        sys.modules["rlm"].repl = sys.modules["rlm.repl"]
     # A real __main__ module makes dill pickle user functions/classes by value.
     user_module = types.ModuleType("__main__")
     user_module.__dict__["__builtins__"] = __builtins__

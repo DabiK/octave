@@ -32,6 +32,11 @@ Fonctionnalité: Reprise d'une session après fermeture (lot L2)
     Alors seules les variables qui contiennent le socket ou le compteur sont signalées comme non restaurées
     Et les noms partagés désignent encore la même liste
 
+  Scénario: un fichier restauré fermé se sauvegarde encore à la reprise suivante
+    Étant donné une session dont un fichier ouvert est revenu fermé d'une première reprise
+    Quand on la relance une seconde fois avec --resume
+    Alors le fichier fermé est encore là et aucune variable n'est signalée comme non restaurée
+
   Scénario: un objet qui laisse lui-même sa ressource vivante de côté est restauré
     Étant donné une session dont une instance garde un socket mais ne sauvegarde que ses autres champs
     Et dont une variable garde une exception levée

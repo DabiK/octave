@@ -170,6 +170,30 @@ test("une valeur non sérialisable n'emporte que les noms qui en dépendent", li
   assert.match(notice, /non restaurées : mixte, compte \(/);
 });
 
+test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const first = await start(model => ++calls === 1 ? cell(model, "import tempfile\nfh = open(tempfile.mkstemp()[1], 'w')") : reply(model, "Prêt"));
+  await first.session.runTurn("Ouvre un fichier");
+  await first.close();
+  let notice = "", result = "";
+  const run = (marker: string): StreamFn => (model, context) => {
+    if (!notice) { notice = JSON.stringify(context.messages.at(-1)); return cell(model, `assert 'restored from snapshot' in repr(fh)\nprint('${marker}')`, "python-2"); }
+    result = JSON.stringify(context.messages.at(-1));
+    return reply(model, "Vérifié");
+  };
+  const second = await start(run("SOUCHE-1"), { resume: await load(first.id) });
+  await second.session.runTurn("Vérifie le fichier");
+  assert.match(result, /SOUCHE-1/, result);
+  assert.deepEqual(second.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+  await second.close();
+  notice = "";
+  const third = await start(run("SOUCHE-2"), { resume: await load(second.id) });
+  await third.session.runTurn("Vérifie encore le fichier");
+  assert.match(result, /SOUCHE-2/, result);
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
 test("un objet qui laisse lui-même sa ressource vivante de côté est restauré", limit, async t => {
   // Le pickle de Client passe par __getstate__ et celui d'une exception laisse sa trace : ni le socket ni les frames ne sont atteints.
   const { old } = await resumeAndRun(t, [
