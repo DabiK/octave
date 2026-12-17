@@ -18,7 +18,7 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
   Scénario: la barre latérale range chaque session avec ses sous-agents
     Étant donné la session de la page, une session servie par un autre moteur et deux sessions passées
     Quand la barre latérale les liste
-    Alors une seule liste « Sessions » commence par la session de la page, puis les autres de la plus récente à la plus ancienne
+    Alors dans un dossier, la session de la page vient d'abord, puis les autres de la plus récente à la plus ancienne
     Et chaque session déroule directement ses sous-agents avec leur profondeur, sans ligne « principal »
 
   Scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
@@ -31,4 +31,6 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
     Étant donné des sessions dans trois dossiers, dont celui de la page, et un dossier ouvert sans session
     Quand la barre latérale les range
     Alors chaque dossier regroupe ses sessions, le dossier de la page d'abord, puis les autres du plus récemment actif au plus ancien
+    Et la session relue reste dans son dossier, même au-delà de la limite
+    Et au départ seuls le dossier de la page et celui de la session relue sont dépliés ; pendant une recherche, tous le sont
     Et la recherche ne garde que les dossiers qui ont une session trouvée ou dont le nom correspond

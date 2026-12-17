@@ -1,9 +1,9 @@
-// Arbre de la barre latérale : une seule liste de sessions, chacune avec les sous-agents qu’elle a lancés.
+// Arbre de la barre latérale : les sessions rangées par dossier, chacune avec les sous-agents qu’elle a lancés.
 import { folderName } from "../format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
-/** Au-delà, les sessions plus anciennes restent sur l'accueil. */
+/** Sessions montrées par dossier, en plus de celle de la page ; les plus anciennes restent sur l'accueil et se trouvent par la recherche. */
 export const SIDEBAR_SESSIONS = 15;
 
 export interface SessionEntry {
@@ -36,7 +36,8 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   const matches = (entry: SessionEntry) => containsAll(`${entry.title} ${folderName(entry.folder)}`, words);
   const out: SessionEntry[] = [];
   if (currentId) {
-    const folder = trimFolder(state.session?.cwd ?? home?.current ?? home?.sessions.find(session => session.id === currentId)?.folder ?? "");
+    // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
+    const folder = trimFolder(state.session?.cwd || home?.current || home?.sessions.find(session => session.id === currentId)?.folder || "");
     const current: SessionEntry = { id: currentId, kind: "current", title: state.title || "Nouvelle session", folder };
     if (matches(current)) out.push(current);
   }
@@ -54,10 +55,11 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
 
 /**
  * Sessions rangées par dossier : le dossier de la page d'abord, puis les autres du plus récemment actif au plus ancien.
- * Un dossier ouvert sans session récente reste listé, pour en lancer une. `limit` vaut par dossier, en plus de la session de la page.
- * Avec `query`, seuls restent les dossiers qui ont une session trouvée ou dont le nom contient chacun des mots.
+ * Un dossier ouvert sans session récente reste listé, pour en lancer une. `limit` vaut par dossier, en plus de la session de la page
+ * et de `keep`, la session relue, qui reste visible au-delà. Avec `query`, seuls restent les dossiers qui ont une session trouvée
+ * ou dont le nom contient chacun des mots.
  */
-export function folderGroups(state: AppState, home: Home | undefined, query = "", limit = SIDEBAR_SESSIONS): FolderGroup[] {
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep }: { query?: string; limit?: number; keep?: string } = {}): FolderGroup[] {
   const words = searchWords(query);
   const groups = new Map<string, FolderGroup & { at: string }>();
   const group = (path: string, at = "") => {
@@ -71,15 +73,20 @@ export function folderGroups(state: AppState, home: Home | undefined, query = ""
   for (const entry of sessionEntries(state, home, Infinity, query)) {
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;
-    if (entry.kind === "current" || target.entries.filter(item => item.kind !== "current").length < limit) target.entries.push(entry);
+    if (entry.kind === "current" || entry.id === keep || target.entries.filter(item => item.kind !== "current").length < limit) target.entries.push(entry);
   }
   // Le dossier de la page vient en tête même quand la recherche écarte sa session.
-  const currentFolder = trimFolder(state.session?.cwd ?? home?.current ?? "");
+  const currentFolder = trimFolder(state.session?.cwd || home?.current || "");
   if (currentFolder && groups.has(currentFolder)) groups.get(currentFolder)!.current = true;
   return [...groups.values()]
     .filter(found => !words.length || found.entries.length > 0 || containsAll(found.name, words))
     .sort((a, b) => Number(b.current) - Number(a.current) || b.at.localeCompare(a.at) || a.path.localeCompare(b.path))
     .map(({ at: _at, ...found }) => found);
+}
+
+/** Dossier déplié : le choix de l'utilisateur d'abord ; sinon pendant une recherche, ou s'il contient la session de la page ou la session relue. */
+export function folderOpen(group: FolderGroup, { folds, searching, pastOpen }: { folds: Record<string, boolean>; searching: boolean; pastOpen?: string }): boolean {
+  return folds[group.path] ?? (searching || group.current || (pastOpen !== undefined && group.entries.some(entry => entry.id === pastOpen)));
 }
 
 /** Agents lancés par la session, dans l'ordre de création, chacun avec sa profondeur pour l'indentation : la session elle-même est la ligne au-dessus. */

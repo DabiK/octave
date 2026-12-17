@@ -4,7 +4,7 @@ import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
 import { ChevronDown, ChevronRight, Gear, Plus, Search } from "./icons.tsx";
 import type { Home, Launcher } from "../protocol/launcher.ts";
-import { agentRows, folderGroups, sessionRow } from "../store/sessions.ts";
+import { agentRows, folderGroups, folderOpen, sessionRow } from "../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../store/sessions.ts";
 import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
@@ -31,7 +31,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
-  const groups = folderGroups(state, recent, query);
+  const groups = folderGroups(state, recent, { query, keep: pastOpen });
   const [opening, setOpening] = useState<string>();
   const [failure, setFailure] = useState<string>();
   // Repli choisi par session ; sans choix, seules la session de la page et la session relue sont dépliées.
@@ -43,9 +43,11 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     // Déplier une session passée la relit : ses agents viennent de son journal.
     if (next && entry.kind === "past" && entry.id !== pastOpen) open(entry);
   };
-  // Repli choisi par dossier ; sans choix, le dossier de la page, celui de la session relue et, pendant une recherche, tous sont dépliés.
+  // Repli choisi par dossier. Une recherche a ses propres replis, oubliés quand elle change : ceux d'avant reviennent quand le champ se vide.
   const [folderFolds, setFolderFolds] = useState<Record<string, boolean>>({});
-  const isFolderOpen = (group: FolderGroup) => folderFolds[group.path] ?? (searching || group.current || group.entries.some(entry => entry.id === pastOpen));
+  const [searchFolds, setSearchFolds] = useState<Record<string, boolean>>({});
+  const isFolderOpen = (group: FolderGroup) => folderOpen(group, { folds: searching ? searchFolds : folderFolds, searching, pastOpen });
+  const search = (next: string) => { setQuery(next); setSearchFolds({}); };
   // Le + d'un dossier y lance un moteur neuf, puis ouvre sa page.
   const openFolder = (path: string) => {
     if (!launcher || opening) return;
@@ -119,13 +121,13 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       <label class="nav-search">
         <Search />
         <input type="search" placeholder="Rechercher" aria-label="Rechercher une session" value={query} spellcheck={false} autocomplete="off"
-          onInput={event => setQuery(event.currentTarget.value)}
+          onInput={event => search(event.currentTarget.value)}
           onKeyDown={event => {
             // Échap vide d'abord la recherche, sans fermer en même temps un panneau ouvert ; champ vide, il lui revient.
             if (event.key !== "Escape" || !query) return;
             event.preventDefault();
             event.stopPropagation();
-            setQuery("");
+            search("");
           }} />
       </label>
       <div class="nav-list">
@@ -137,7 +139,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
             <div key={group.path} class="nav-group">
               <div class={`nav-folder ${launching ? "busy" : ""}`}>
                 <button class="nav-folder-name" aria-expanded={unfolded} title={group.path || undefined}
-                  onClick={() => setFolderFolds(now => ({ ...now, [group.path]: !unfolded }))}>
+                  onClick={() => (searching ? setSearchFolds : setFolderFolds)(now => ({ ...now, [group.path]: !unfolded }))}>
                   <span class="ellipsis">{launching ? `${group.name} · ouverture…` : group.name}</span>
                   {unfolded ? <ChevronDown /> : <ChevronRight />}
                 </button>
