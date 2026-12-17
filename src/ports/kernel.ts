@@ -1,3 +1,4 @@
+import type { Authorize } from "./authorize.ts";
 import type { Readable, Writable } from "node:stream";
 
 /** Port de sortie du moteur. L’adaptateur possède le processus et toutes ses ressources. */
@@ -29,4 +30,6 @@ export interface KernelLaunch {
 
 export interface KernelLauncher {
   start(launch: KernelLaunch): Promise<KernelProcess>;
+  /** Lancement sans repli : l’adaptateur doit cumuler les droits hôte et ce filtre supplémentaire. */
+  startAuthorized?(launch: KernelLaunch, authorize: Authorize): Promise<KernelProcess>;
 }

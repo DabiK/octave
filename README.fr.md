@@ -259,6 +259,38 @@ Les deux profils Gondolin refusent les requêtes HTTP(S) sortantes, ne donnent p
 
 **Le principal reste local et de confiance.** La lecture seule n’empêche pas un enfant de lire les secrets présents dans le dossier, la conversation ou la copie Python, ni de communiquer des données au modèle ou au parent. Ne montez pas de répertoire sensible. Les hooks ne couvrent que les opérations transmises par le système de fichiers virtuel, pas chaque appel système du noyau invité.
 
+### Restreindre un enfant depuis le REPL
+
+Avec `OCTAVE_CHILD_SANDBOX=gondolin` ou `gondolin-rw`, le principal peut ajouter un filtre par enfant, sans changer les permissions des autres. Exemple : autoriser la lecture, les métadonnées et le parcours des dossiers, refuser les noms commençant par `.env`, les modifications et HTTP(S) :
+
+```python
+def authorize(action):
+    if action.type == "http":
+        return False
+
+    if action.type == "filesystem":
+        if action.path.name.startswith(".env"):
+            return False
+
+        return action.operation in {
+            "read",
+            "stat",
+            "list",
+        }
+
+    return False
+
+h = await task.spawn("Analyse le projet", authorize=authorize)
+r = await task.wait(h)
+```
+
+- Même option pour `task.run` et `task.fork`, y compris `workspace="isolated"`. Sans `authorize`, rien ne change. Si le lanceur ne sait pas appliquer un filtre (notamment `local`), la demande est refusée **avant** de lancer l’enfant. `access=` ne concerne que les espaces Python partagés.
+- L’hôte garde le dernier mot : le filtre ne peut ni ouvrir le réseau interdit par le profil ni rendre un montage inscriptible. Seul `True` permet une opération. Exception, réponse invalide ou arrêt de l’évaluateur : refus. Chaque filtre (`def` ou `async def`) est copié au lancement avec `dill` et exécuté dans un Python dédié, même pendant `task.wait`. Passé 2 secondes pour une décision, attente comprise, l’évaluateur est arrêté et les demandes suivantes sont refusées. Écrivez une fonction de confiance, autonome, rapide et sans effet de bord. Elle s’exécute **sur l’hôte**, pas dans la VM. Ne capturez pas de secrets.
+- `action.path` est un `PurePosixPath` dans le montage invité, écrit avec les noms enregistrés sur le disque : sur macOS, dont le volume ignore la casse, un accès à `.ENV` arrive sous le nom `.env`. Sur Linux, un dossier insensible à la casse (casefold, vfat, CIFS) n’est pas couvert. Un lien symbolique est contrôlé sous son propre nom ; la source d’un lien physique, que l’hôte peut suivre, sous le nom de sa cible. Le filtre vérifie les deux noms d’un renommage ou d’un lien physique. Les profils CLI refusent déjà HTTP(S) ; si l’hôte l’autorise, le filtre reçoit `action.type == "http"`, `method`, `origin` et `pathname`, pas le corps ni les en-têtes. Voir `help(task.spawn)`.
+- Ce filtre ne masque pas les noms dans les listes de dossiers et ne retire rien de la conversation ou de la copie Python d’un fork. Pour protéger un secret, ne l’exposez pas dans le montage ni dans les données transmises.
+
+### Intégration côté hôte
+
 Pour intégrer une autre infrastructure, injectez le [port `KernelLauncher`](src/ports/kernel.ts) dans `AgentSession.start` via `childKernel`. L’adaptateur gère le processus et sa fermeture ; le moteur conserve son protocole JSONL. Exemple de politique TypeScript côté hôte, sans outil supplémentaire pour l’agent :
 
 ```ts

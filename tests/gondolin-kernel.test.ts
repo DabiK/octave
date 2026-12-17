@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { join, posix } from "node:path";
 import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { VM, type ExecOptions, type VMOptions, type VirtualProvider } from "@earendil-works/gondolin";
+import { childSandbox } from "../src/child-sandbox.ts";
 import { gondolinKernel } from "../src/infra/gondolin-kernel.ts";
-import type { Authorize } from "../src/ports/authorize.ts";
+import type { Authorize, KernelAction } from "../src/ports/authorize.ts";
 
 function temporary(t: TestContext) {
   const path = realpathSync(mkdtempSync(join(tmpdir(), "octave-gondolin-")));
@@ -37,6 +38,14 @@ function fake(t: TestContext) {
   }
   return { launch, exec, close, create, finish, stdout, stderr, result,
     options: () => create.mock.calls[0]!.arguments[0]! };
+}
+
+async function router(options: VMOptions) {
+  // Même routeur et mêmes hooks que VM.create en 0.14.0, sans démarrer le VMM.
+  const sdk = new URL("./vm/core.js", import.meta.resolve("@earendil-works/gondolin"));
+  const { __test } = await import(sdk.href);
+  const { provider }: { provider: VirtualProvider } = __test.resolveVmVfs(options.vfs);
+  return provider;
 }
 
 const allow = () => true;
@@ -121,10 +130,7 @@ test("Gondolin sollicite la règle seulement pour le workspace, y compris les ha
   }
   assert.equal(calls.length, 0);
   writeFileSync(join(vm.launch.cwd, "texte"), "privé");
-  // Même routeur et mêmes hooks que VM.create en 0.14.0, sans démarrer le VMM.
-  const sdk = new URL("./vm/core.js", import.meta.resolve("@earendil-works/gondolin"));
-  const { __test } = await import(sdk.href);
-  const { provider }: { provider: VirtualProvider } = __test.resolveVmVfs(options.vfs);
+  const provider = await router(options);
   const file = await provider.open("/tmp/workspace/texte", "r");
   await file.read(Buffer.alloc(10), 0, 10, 0);
   await file.close();
@@ -160,6 +166,225 @@ test("Gondolin refuse les exceptions et toute autre réponse que true pour les f
   const workspace = options.vfs!.mounts![child.guestCwd!]!;
   await assert.rejects(workspace.symlink!("target", "/lien"), { code: "EACCES" });
   await assert.rejects(workspace.access!("/"), { code: "EACCES" });
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin traduit les lectures pour le filtre sans modifier les actions de l’hôte et bloque les écritures avant effet", async t => {
+  const vm = fake(t);
+  const host: KernelAction[] = [], filtered: KernelAction[] = [];
+  const child = await gondolinKernel({ authorize: (_, action) => {
+    host.push(action);
+    return true;
+  } }).startAuthorized(vm.launch, async (_, action) => {
+    filtered.push(action);
+    return action.type === "filesystem" && !posix.basename(action.path!).startsWith(".env")
+      && ["read", "stat", "list"].includes(action.operation);
+  });
+  const options = vm.options();
+  const provider = await router(options);
+  const root = "/tmp/workspace", path = `${root}/texte`;
+  writeFileSync(join(vm.launch.cwd, "texte"), "abc");
+  writeFileSync(join(vm.launch.cwd, ".env.local"), "privé");
+  assert.ok((await provider.readdir(root)).includes("texte"));
+  await provider.lstat(path);
+  await provider.stat(path);
+  await provider.access!(path);
+  const file = await provider.open(path, "r");
+  const { buffer } = await file.read(Buffer.alloc(3), 0, 3, 0);
+  assert.equal(buffer.toString(), "abc");
+  const denied = { code: "EACCES" };
+  await assert.rejects(file.truncate(0), denied);
+  await file.close();
+  const operations = (actions: KernelAction[]) => actions.map(a => a.type === "filesystem" && a.operation);
+  assert.deepEqual(operations(host), ["readdir", "lstat", "stat", "access", "open", "read", "truncate"]);
+  assert.deepEqual(operations(filtered), ["list", "stat", "stat", "stat", "read", "read", "truncate"]);
+  assert.deepEqual(filtered[4], { type: "filesystem", operation: "read", path, flags: "r" });
+  await assert.rejects(provider.open(`${root}/.env.local`, "r"), denied);
+  await assert.rejects(provider.lstat(`${root}/.env.local`), denied);
+  for (const flags of ["w", "w+", "r+", "a", "a+", "wx", "ax"]) {
+    await assert.rejects(provider.open(path, flags), denied);
+    assert.deepEqual(host.at(-1), { type: "filesystem", operation: "open", path, flags });
+    assert.deepEqual(filtered.at(-1), { type: "filesystem", operation: "write", path, flags });
+  }
+  await assert.rejects(provider.open(`${root}/nouveau`, "w"), denied);
+  await assert.rejects(provider.unlink(path), denied);
+  assert.equal(readFileSync(join(vm.launch.cwd, "texte"), "utf8"), "abc");
+  assert.equal(existsSync(join(vm.launch.cwd, "nouveau")), false);
+  assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org/a?q=privé")), false);
+  assert.deepEqual(filtered.at(-1), { type: "http", method: "GET", origin: "https://example.org", pathname: "/a" });
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin contrôle les deux noms d’un renommage ou d’un lien, avec un seul appel brut à l’hôte", async t => {
+  const vm = fake(t);
+  const host: KernelAction[] = [], filtered: KernelAction[] = [];
+  const child = await gondolinKernel({ authorize: (_, action) => {
+    host.push(action);
+    return true;
+  } }).startAuthorized(vm.launch, (_, action) => {
+    filtered.push(action);
+    return action.type === "filesystem" && !action.path!.endsWith("/.env");
+  });
+  const provider = await router(vm.options());
+  const oldPath = "/tmp/workspace/texte", newPath = "/tmp/workspace/.env";
+  writeFileSync(join(vm.launch.cwd, "texte"), "abc");
+  for (const operation of ["rename", "link"] as const) {
+    await assert.rejects(provider[operation]!(oldPath, newPath), { code: "EACCES" });
+    const raw = { type: "filesystem", operation, oldPath, newPath };
+    assert.deepEqual(host.splice(0), [raw]);
+    assert.deepEqual(filtered.splice(0), [{ ...raw, path: oldPath }, { ...raw, path: newPath }]);
+  }
+  assert.equal(existsSync(join(vm.launch.cwd, ".env")), false);
+  writeFileSync(join(vm.launch.cwd, ".env"), "privé");
+  await assert.rejects(provider.rename(newPath, oldPath), { code: "EACCES" });
+  assert.deepEqual(filtered.map(a => a.type === "filesystem" && a.path), [newPath, oldPath]);
+  await provider.rename(oldPath, "/tmp/workspace/autre");
+  assert.equal(readFileSync(join(vm.launch.cwd, "autre"), "utf8"), "abc");
+  vm.finish();
+  await child.closed;
+});
+
+/** Filtre « tout sauf les noms .env* », qui note les chemins reçus de l’hôte et du filtre. */
+async function nameFilter(t: TestContext) {
+  const vm = fake(t);
+  const host: (string | undefined)[] = [], filtered: (string | undefined)[] = [];
+  const child = await gondolinKernel({ authorize: (_, action) => {
+    host.push(action.type === "filesystem" ? action.path : undefined);
+    return true;
+  } }).startAuthorized(vm.launch, (_, action) => {
+    if (action.type !== "filesystem") return false;
+    filtered.push(action.path);
+    return !posix.basename(action.path!).startsWith(".env");
+  });
+  return { vm, child, host, filtered, provider: await router(vm.options()) };
+}
+
+test("Gondolin donne au filtre les noms enregistrés sur le disque, même si l’invité change la casse", async t => {
+  const probe = temporary(t);
+  writeFileSync(join(probe, ".env.ſtaging"), "");
+  // Pliage d’APFS : la casse, mais aussi ſ pour s, que toLowerCase ne connaît pas.
+  if (!existsSync(join(probe, ".ENV.staging"))) return t.skip("volume sans pliage de casse APFS");
+  const { vm, child, host, filtered, provider } = await nameFilter(t);
+  const cwd = vm.launch.cwd, root = "/tmp/workspace", denied = { code: "EACCES" };
+  writeFileSync(join(cwd, ".env"), "privé");
+  writeFileSync(join(cwd, "texte"), "abc");
+  mkdirSync(join(cwd, "Dossier"));
+  mkdirSync(join(cwd, "liens"));
+  symlinkSync("../texte", join(cwd, "liens", ".env"));
+  symlinkSync("../texte", join(cwd, "liens", ".env.staging"));
+  async function refused(operation: Promise<unknown>, seen: string) {
+    await assert.rejects(operation, denied);
+    assert.equal(filtered.at(-1), `${root}/${seen}`);
+  }
+  await refused(provider.open(`${root}/.ENV`, "r"), ".env");
+  await refused(provider.lstat(`${root}/.Env`), ".env");
+  await refused(provider.open(`${root}/.ENV`, "w"), ".env");
+  await refused(provider.rename(`${root}/texte`, `${root}/.ENV`), ".env");
+  // Un lien final n’est pas suivi : c’est son propre nom qui compte, pas celui de sa cible.
+  await refused(provider.lstat(`${root}/liens/.ENV`), "liens/.env");
+  await refused(provider.readlink!(`${root}/LIENS/.ENV`), "liens/.env");
+  await refused(provider.lstat(`${root}/liens/.ENV.ſtaging`), "liens/.env.staging");
+  await refused(provider.rename(`${root}/liens/.ENV.ſtaging`, `${root}/x`), "x");
+  assert.equal(filtered.at(-2), `${root}/liens/.env.staging`);
+  await (await provider.open(`${root}/TEXTE`, "r")).close();
+  assert.equal(filtered.at(-1), `${root}/texte`);
+  // Une création garde le nom demandé, dans le dossier tel qu’il est enregistré.
+  await (await provider.open(`${root}/DOSSIER/neuf`, "w")).close();
+  assert.equal(filtered.at(-1), `${root}/Dossier/neuf`);
+  assert.ok(existsSync(join(cwd, "Dossier", "neuf")));
+  assert.equal(readFileSync(join(cwd, ".env"), "utf8"), "privé");
+  assert.deepEqual(host.slice(0, 2), [`${root}/.ENV`, `${root}/.Env`], "la règle de l’hôte garde le chemin demandé");
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin refuse sans consulter le filtre quand le nom enregistré est introuvable", async t => {
+  if (process.getuid?.() === 0) return t.skip("chmod 000 n’arrête pas root");
+  const { vm, child, filtered, provider } = await nameFilter(t);
+  const closed = join(vm.launch.cwd, "ferme");
+  mkdirSync(closed);
+  writeFileSync(join(closed, "x"), "");
+  chmodSync(closed, 0o000);
+  try {
+    await assert.rejects(provider.lstat("/tmp/workspace/ferme/x"), { code: "EACCES" });
+  } finally { chmodSync(closed, 0o755); }
+  assert.deepEqual(filtered, [], "aucun repli sur le nom de l’invité");
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin juge la source d’un lien physique sous le nom de sa cible, que l’hôte peut suivre", async t => {
+  const { vm, child, filtered, provider } = await nameFilter(t);
+  const cwd = vm.launch.cwd, root = "/tmp/workspace";
+  writeFileSync(join(cwd, ".env"), "privé");
+  writeFileSync(join(cwd, "texte"), "abc");
+  symlinkSync(".env", join(cwd, "pub"));
+  await assert.rejects(provider.link!(`${root}/pub`, `${root}/copie`), { code: "EACCES" });
+  assert.deepEqual(filtered.splice(0), [`${root}/.env`, `${root}/copie`]);
+  assert.equal(existsSync(join(cwd, "copie")), false);
+  await provider.link!(`${root}/texte`, `${root}/double`);
+  assert.deepEqual(filtered, [`${root}/texte`, `${root}/double`]);
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin exige deux accords stricts pour les fichiers et HTTP, sans soumettre la fermeture au filtre", async t => {
+  const vm = fake(t);
+  let host = true, answer: unknown = true;
+  const child = await gondolinKernel({ authorize: () => host }).startAuthorized(vm.launch, async () => {
+    if (answer instanceof Error) throw answer;
+    return answer as boolean;
+  });
+  const options = vm.options();
+  const provider = await router(options);
+  const request = () => options.httpHooks!.isRequestAllowed!(new Request("https://example.org"));
+  assert.equal(await request(), true);
+  const path = "/tmp/workspace/texte";
+  const file = await provider.open(path, "w");
+  host = false;
+  assert.equal(await request(), false);
+  await assert.rejects(provider.stat(path), { code: "EACCES" });
+  host = true;
+  for (answer of [false, undefined, "oui", 1, new Error("privé")]) {
+    assert.equal(await request(), false);
+    await assert.rejects(file.write(Buffer.from("x"), 0, 1, 0), { code: "EACCES" });
+  }
+  await file.close();
+  answer = true;
+  await assert.rejects(file.write(Buffer.from("x"), 0, 1, 0), { code: "EBADF" });
+  vm.finish();
+  await child.closed;
+});
+
+for (const profile of ["gondolin", "gondolin-rw"]) {
+  test(`Le profil ${profile} applique le filtre sans lever ses propres restrictions`, async t => {
+    const vm = fake(t);
+    const launcher = await childSandbox(profile);
+    assert.ok(launcher?.startAuthorized);
+    const child = await launcher.startAuthorized(vm.launch, (_, action) => action.type !== "filesystem" || action.operation !== "stat");
+    const options = vm.options();
+    const provider = await router(options);
+    assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org")), false);
+    await assert.rejects(provider.lstat("/tmp/workspace"), { code: "EACCES" });
+    const open = provider.open("/tmp/workspace/texte", "w");
+    if (profile === "gondolin") await assert.rejects(open, { errno: constants.errno.EROFS });
+    else await (await open).close();
+    vm.finish();
+    await child.closed;
+  });
+}
+
+test("Le profil gondolin sans filtre conserve l’écriture dans une copie Git isolée et interdit HTTP", async t => {
+  const vm = fake(t);
+  const launcher = await childSandbox("gondolin");
+  const child = await launcher!.start({ ...vm.launch, isolatedRoot: vm.launch.cwd });
+  const options = vm.options();
+  const provider = await router(options);
+  const file = await provider.open("/tmp/workspace/texte", "w");
+  await file.close();
+  assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org")), false);
   vm.finish();
   await child.closed;
 });

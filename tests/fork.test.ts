@@ -373,3 +373,99 @@ test("Le Git d’une copie destinée à un invité n’a pas besoin de la réfé
   writeFileSync(join(workspace.cwd, "base"), "après");
   assert.match(git("diff", "HEAD"), /\+après/);
 });
+
+test("authorize : spawn, run et fork évaluent le filtre pendant l’attente du parent", { timeout: 30_000 }, async () => {
+  const decisions = new Map<string, boolean[]>();
+  const traced: unknown[] = [];
+  let turns = 0;
+  const session = await AgentSession.start({ ...catalog, stream: guarded((model, context) => {
+    const request = lastUser(context.messages);
+    if (request === "parent" && ++turns === 1) {
+      assert.match(JSON.stringify(context.messages[0]), /authorize=fonction/);
+      return response(model, [cell("parent", `
+assert 'authorize' in task.spawn.__doc__ and 'authorize' in task.fork.__doc__
+def authorize(action):
+    if action.type == "http":
+        return False
+
+    if action.type == "filesystem":
+        if action.path.name.startswith(".env"):
+            return False
+
+        return action.operation in {
+            "read",
+            "stat",
+            "list",
+        }
+
+    return False
+marker = 37
+h = await task.spawn("Analyse le projet", authorize=authorize)
+a = await task.wait(h)
+b = await task.run('autre', authorize=lambda action: False)
+c = await task.wait(await task.fork('branche', authorize=authorize))
+assert a.status == b.status == c.status == 'done', (a, b, c)
+${finish("c.artifact['value']")}`)]);
+    }
+    if (request === "parent" || context.messages.at(-1)?.role === "toolResult") {
+      return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    }
+    return response(model, [cell("child", finish(request === "branche" ? "marker" : "1"))]);
+  }) }, selector, undefined, { resourceDiscovery: "none", onTrace(event) {
+    if (event.type !== "runtime_event") return;
+    const request = event.event as { event: string; data?: { authorize?: unknown } };
+    if (request.event === "host_request" && request.data?.authorize !== undefined) traced.push(request.data.authorize);
+  }, childKernel: {
+    async start() { throw new Error("Lancement sans filtre"); },
+    async startAuthorized(launch, authorize) {
+      const check = (operation: string, name: string) => authorize(launch, { type: "filesystem", operation, path: `/tmp/workspace/${name}` });
+      decisions.set(launch.agentId, await Promise.all([
+        check("read", "f"), check("read", "a/.env.local"), check("list", "src"), check("stat", "f"), check("write", "f"),
+        authorize(launch, { type: "http", method: "GET", origin: "https://example.invalid", pathname: "/" }),
+      ]));
+      return localKernel.start(launch);
+    },
+  } });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.equal(session.result?.status, "done", answer);
+    assert.equal(JSON.parse(answer).artifact.value, 37);
+    const expected = [true, false, true, true, false, false];
+    assert.deepEqual([...decisions.values()], [expected, expected.map(() => false), expected]);
+    assert.deepEqual(traced, [true, true, true], "les fermetures Python ne sortent pas sur la trace");
+  } finally { await session.close(); }
+});
+
+test("authorize : refus avant admission en local et depuis un enfant", async () => {
+  let turns = 0;
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const parent = lastUser(context.messages) === "parent";
+    if (parent && ++turns === 1) return response(model, [cell("parent", `
+for launch in (task.spawn, task.run, task.fork):
+    try:
+        await launch('refus', authorize=lambda action: True)
+    except RuntimeError as err:
+        assert 'sandbox' in str(err), err
+    else:
+        raise AssertionError('lancement sans filtre')
+assert not await task.list()
+r = await task.run('manager')
+assert r.status == 'done', r
+${finish("1")}`)]);
+    if (parent || context.messages.at(-1)?.role === "toolResult") {
+      return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    }
+    return response(model, [cell("manager", `
+try:
+    await task.spawn('refus', authorize=lambda action: True)
+except RuntimeError as err:
+    assert 'principal' in str(err), err
+else:
+    raise AssertionError('désérialisation depuis un enfant')
+${finish("1")}`)]);
+  } }, selector, undefined, { resourceDiscovery: "none" });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.equal(session.result?.status, "done", answer);
+  } finally { await session.close(); }
+});

@@ -179,7 +179,10 @@ export class PythonRuntime {
   }
 
   private handle(event: RuntimeEvent): void {
-    if (!this.pending?.internal || !("id" in event) || event.id !== this.pending.value.id) this.onEvent(event);
+    if (event.event === "host_request" && event.data.authorize !== undefined) {
+      // Une fermeture sérialisée peut contenir des valeurs privées du parent. Jamais de copie vers les observateurs.
+      this.onEvent({ ...event, data: { ...event.data, authorize: true } });
+    } else if (!this.pending?.internal || !("id" in event) || event.id !== this.pending.value.id) this.onEvent(event);
     if (event.event === "ready") {
       if (event.protocol !== 3) throw new Error(`Protocole Python ${event.protocol} non supporté.`);
       this.readyResolve();
