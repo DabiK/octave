@@ -26,6 +26,7 @@ export class FakeEngine {
   private readonly gates = new Map<string, { promise: Promise<void>; open(): void }>();
   private server?: { close(reason: string): Promise<void> };
   private cells = 0;
+  private extra: Partial<FakeSession> = {};
 
   constructor() {
     this.hub = new EngineHub(this.session(), this.log);
@@ -36,8 +37,11 @@ export class FakeEngine {
     return { closed: false, interrupt: () => this.openAll(), runTurn: (prompt: string) => this.runTurn(prompt), ...extra } as FakeSession;
   }
 
-  /** Rattache au hub une session enrichie. */
-  bind(extra: Partial<FakeSession>): void { this.hub.bindSession(this.session(extra)); }
+  /** Rattache au hub une session enrichie ; les capacités ajoutées par des appels successifs se cumulent. */
+  bind(extra: Partial<FakeSession>): void {
+    this.extra = { ...this.extra, ...extra };
+    this.hub.bindSession(this.session(this.extra));
+  }
 
   async start(allowedOrigins: readonly string[]): Promise<EngineAccess> {
     const server = await startEngineServer(this.hub, this.log, { allowedOrigins });
@@ -103,10 +107,16 @@ export class FakeEngine {
 
   private async runTurn(prompt: string): Promise<string> {
     this.turns++;
+    const started = Date.now();
     this.userMessage(prompt);
-    const answer = await this.turn(prompt, this);
-    this.assistantMessage(answer);
-    return answer;
+    try {
+      const answer = await this.turn(prompt, this);
+      this.assistantMessage(answer);
+      return answer;
+    } finally {
+      // Comme la session réelle : le tour se clôt dans le journal, et le message suivant en ouvre un nouveau.
+      this.trace({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: null, reusable: true } as never);
+    }
   }
 
   async close(): Promise<void> {

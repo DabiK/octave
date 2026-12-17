@@ -13,6 +13,7 @@ export class SidebarPanel {
   /** Ligne d'un agent (principal ou worker) dont le texte contient `name`. */
   agent(name: string): Locator { return this.root.locator("button.nav-row").filter({ hasText: name }); }
 
-  get settings(): Locator { return this.root.getByRole("button", { name: "Réglages" }); }
-  get newSession(): Locator { return this.root.getByRole("button", { name: "Nouvelle session" }); }
+  get settings(): Locator { return this.root.getByRole("button", { name: "Réglages", exact: true }); }
+  /** Bouton général ; chaque dossier a aussi le sien, « Nouvelle session dans … ». */
+  get newSession(): Locator { return this.root.getByRole("button", { name: "Nouvelle session", exact: true }); }
 }

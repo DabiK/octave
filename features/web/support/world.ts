@@ -27,6 +27,12 @@ BeforeAll({ timeout: 180_000 }, async () => {
   browser = await chromium.launch({ channel: "chromium" });
 });
 
+/** Dossier de la page construite pour cette exécution, pour relancer un serveur de la page sur les mêmes fichiers. */
+export function builtPageRoot(): string {
+  if (!dist) throw new Error("Page pas encore construite.");
+  return dist;
+}
+
 AfterAll(async () => {
   await browser?.close();
   if (dist) rmSync(dist, { recursive: true, force: true });

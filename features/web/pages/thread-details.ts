@@ -1,0 +1,73 @@
+// Prolongement du page object du fil : texte en cours d'écriture, réponses complètes, détail des cellules dépliées
+// (code, état, sortie) et rechargement de la page. Les classes CSS servent là où la page n'a pas de nom accessible.
+import type { Locator } from "playwright";
+import { expect } from "playwright/test";
+import type { OctavePage } from "./octave-page.ts";
+import type { ThreadPanel } from "./thread.ts";
+
+export class ThreadDetails {
+  private readonly app: OctavePage;
+  readonly thread: ThreadPanel;
+
+  constructor(app: OctavePage) {
+    this.app = app;
+    this.thread = app.thread;
+  }
+
+  /** Réponse en cours d'écriture, relayée en direct avant que le journal ne publie le message. */
+  get streaming(): Locator { return this.thread.root.locator(".message.md.streaming"); }
+
+  /** Réponses complètes du fil, dans l'ordre. */
+  get answers(): Locator { return this.thread.root.locator(".message.md:not(.streaming)"); }
+
+  /** Dernière réponse complète du fil. */
+  get lastAnswer(): Locator { return this.answers.last(); }
+
+  /** Mention d'une réponse encore réduite à l'extrait du journal. */
+  get excerptNotices(): Locator { return this.thread.root.getByText(/^Extrait du journal/); }
+
+  /** En-têtes de toutes les cellules du fil. */
+  get cellHeads(): Locator { return this.thread.root.getByRole("button", { name: /^Cellule \d+/ }); }
+
+  /** Titre d'une cellule, sans son état : « Cellule 3 en erreur · import elf ». */
+  title(number: number): Locator { return this.thread.cell(number).locator(".ellipsis"); }
+
+  /** État court à droite de l'en-tête : « en cours », « 0,4 s », « erreur · 0 s ». */
+  state(number: number): Locator { return this.thread.cell(number).locator(".step-meta"); }
+
+  /** Déplie une cellule repliée ; une cellule déjà dépliée le reste. */
+  async unfold(number: number): Promise<void> {
+    const head = this.thread.cell(number);
+    if (await head.getAttribute("aria-expanded") !== "true") await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+  }
+
+  /** Déplie toutes les cellules du fil. */
+  async unfoldAll(): Promise<void> {
+    const count = await this.cellHeads.count();
+    for (let number = 1; number <= count; number++) await this.unfold(number);
+  }
+
+  /** Code de la cellule dépliée. */
+  code(number: number): Locator { return this.thread.cellBody(number).locator("pre.code:not(.output)"); }
+
+  /** Sortie affichée de la cellule dépliée, pour le canal choisi. */
+  output(number: number): Locator { return this.thread.cellBody(number).locator("pre.output"); }
+
+  /** Canaux de sortie proposés : « stdout », « erreur »… */
+  channels(number: number): Locator {
+    return this.thread.cellBody(number).getByRole("tablist", { name: "Canaux de sortie" }).getByRole("tab");
+  }
+
+  /** Phrase d'explication dans le corps de la cellule (sortie non observée, trop volumineuse…). */
+  notice(number: number, text: RegExp): Locator { return this.thread.cellBody(number).getByText(text); }
+
+  /** Carte d'échec d'un tour et sa raison. */
+  get failures(): Locator { return this.thread.failures; }
+
+  /** Recharge l'onglet comme la touche F5 : la page rouvre le moteur par son droit gardé dans le navigateur. */
+  async reload(): Promise<void> {
+    await this.app.page.reload();
+    await this.app.composer.waitLive();
+  }
+}

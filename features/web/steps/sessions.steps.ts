@@ -1,0 +1,171 @@
+// Étapes de la liste « Sessions » de la barre latérale et de la relecture d'une session passée (features/web/sessions.feature).
+import { basename } from "node:path";
+import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
+import { expect } from "playwright/test";
+import { PastSessionView } from "../pages/past-session.ts";
+import { SessionList } from "../pages/session-list.ts";
+import { PAGE_FOLDER, homeLauncher } from "../support/home-launcher.ts";
+import { admitWorker } from "../support/workers.ts";
+import type { OctaveWorld } from "../support/world.ts";
+
+const list = (world: OctaveWorld) => new SessionList(world.app.sidebar);
+const past = (world: OctaveWorld) => new PastSessionView(world.app.page);
+/** Nom affiché d'un dossier des tableaux : « dossier de la page » est celui du moteur de la page. */
+const folderName = (world: OctaveWorld, name: string) => name === PAGE_FOLDER ? basename(world.engine.log.identity.cwd) : name;
+
+Given("une session passée {texte} du dossier {texte}, qui a répondu {texte}", function (this: OctaveWorld, message: string, folder: string, answer: string) {
+  homeLauncher(this).pastSession(folder, { message, answer });
+});
+
+Given("une session passée {texte} du dossier {texte}, arrêtée pendant une cellule et pendant le worker {texte}",
+  function (this: OctaveWorld, message: string, folder: string, worker: string) {
+    homeLauncher(this).pastSession(folder, { message, stoppedDuring: { worker } });
+  });
+
+Given("la session de la page {texte}", function (this: OctaveWorld, title: string) {
+  homeLauncher(this);
+  this.engine.userMessage(title);
+});
+
+Given("la session de la page {texte}, où le worker {texte} a lancé le worker {texte}", function (this: OctaveWorld, title: string, first: string, second: string) {
+  homeLauncher(this);
+  this.engine.userMessage(title);
+  admitWorker(this.engine, { id: "child:1", name: first, depth: 1 });
+  admitWorker(this.engine, { id: "child:2", name: second, parent: "child:1", depth: 2 });
+});
+
+// Colonnes : session (vide : sans message), dossier, début (AAAA-MM-JJ), état (passée ou ouverte), réponse (journal relu à l'ouverture).
+Given("ces sessions connues du lanceur :", function (this: OctaveWorld, table: DataTable) {
+  const launcher = homeLauncher(this);
+  for (const row of table.hashes()) {
+    const title = row.session || undefined;
+    launcher.list({ ...(title ? { title } : {}), folder: row.dossier!, startedAt: `${row.début}T10:00:00.000Z`, live: row.état === "ouverte" },
+      row.réponse ? { message: title, answer: row.réponse } : undefined);
+  }
+});
+
+Given("{int} sessions plus récentes dans le dossier {texte}", function (this: OctaveWorld, count: number, folder: string) {
+  const launcher = homeLauncher(this);
+  for (let index = 1; index <= count; index++)
+    launcher.list({ title: `Note ${index}`, folder, startedAt: `2026-11-${String(index).padStart(2, "0")}T10:00:00.000Z` });
+});
+
+Given("le dossier {texte}, ouvert le {word} sans session", function (this: OctaveWorld, folder: string, date: string) {
+  homeLauncher(this).folder(folder, `${date}T10:00:00.000Z`);
+});
+
+When("je déplie le dossier {texte} dans la liste des sessions", async function (this: OctaveWorld, folder: string) {
+  const toggle = list(this).folderToggle(folder);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
+When("j'ouvre la session {texte} dans la liste des sessions", async function (this: OctaveWorld, title: string) {
+  await list(this).sessionButton(title).click();
+});
+
+When("je cherche {texte} dans la liste des sessions", async function (this: OctaveWorld, query: string) {
+  await list(this).search.fill(query);
+});
+
+When("je vide la recherche de la liste des sessions", async function (this: OctaveWorld) {
+  await list(this).search.press("Escape");
+  await expect(list(this).search).toHaveValue("");
+});
+
+Then("la liste des sessions range les dossiers dans cet ordre :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(list(this).folderNames).toHaveText(table.raw().map(([name]) => folderName(this, name!)));
+});
+
+/** Seuls les dossiers `open` sont dépliés ; les autres restent repliés. */
+async function onlyUnfolded(world: OctaveWorld, open: string[]): Promise<void> {
+  const sessions = list(world);
+  await expect(sessions.folderNames).not.toHaveCount(0);
+  for (const name of await sessions.folderNames.allTextContents())
+    await expect(sessions.folderToggle(name)).toHaveAttribute("aria-expanded", String(open.includes(name)));
+}
+
+Then("la liste des sessions ne déplie que le dossier de la page, avec {texte} puis {texte}", async function (this: OctaveWorld, first: string, second: string) {
+  await onlyUnfolded(this, [folderName(this, PAGE_FOLDER)]);
+  await expect(list(this).sessionTitles()).toHaveText([first, second]);
+});
+
+Then("la liste des sessions ne déplie que le dossier de la page et le dossier {texte}", async function (this: OctaveWorld, folder: string) {
+  await onlyUnfolded(this, [folderName(this, PAGE_FOLDER), folder]);
+});
+
+Then("la liste des sessions montre déplié le dossier {texte}, avec {texte} puis {texte}", async function (this: OctaveWorld, folder: string, first: string, second: string) {
+  await expect(list(this).folderToggle(folder)).toHaveAttribute("aria-expanded", "true");
+  await expect(list(this).sessionTitles(folder)).toHaveText([first, second]);
+});
+
+Then("la liste des sessions montre déplié le dossier {texte}, avec {texte}", async function (this: OctaveWorld, folder: string, notice: string) {
+  await expect(list(this).folderToggle(folder)).toHaveAttribute("aria-expanded", "true");
+  await expect(list(this).sessionTitles(folder)).toHaveCount(0);
+  await expect(list(this).folder(folder)).toContainText(notice);
+});
+
+Then("la liste des sessions montre dans le dossier de la page :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(list(this).sessionTitles(folderName(this, PAGE_FOLDER))).toHaveText(table.raw().map(([title]) => title!));
+});
+
+Then("la liste des sessions ne montre que {texte}", async function (this: OctaveWorld, titles: string) {
+  await expect(list(this).sessionTitles()).toHaveText(titles.split(", "));
+});
+
+Then("la liste des sessions montre {int} sessions dans le dossier {texte}, sans {texte}", async function (this: OctaveWorld, count: number, folder: string, title: string) {
+  await expect(list(this).sessionTitles(folder)).toHaveCount(count);
+  await expect(list(this).session(title)).toHaveCount(0);
+});
+
+Then("la liste des sessions montre {int} sessions dans le dossier {texte}, dont {texte}", async function (this: OctaveWorld, count: number, folder: string, title: string) {
+  await expect(list(this).sessionTitles(folder)).toHaveCount(count);
+  await expect(list(this).sessionIn(folder, title)).toHaveCount(1);
+});
+
+Then("sous la session {texte}, la liste des sessions déroule {texte} puis {texte}", async function (this: OctaveWorld, title: string, first: string, second: string) {
+  await expect(list(this).agentNames(title)).toHaveText([first, second]);
+});
+
+Then("la liste des sessions marque la session {texte} {texte}", async function (this: OctaveWorld, title: string, state: string) {
+  await expect(list(this).sessionState(title)).toHaveText(state);
+});
+
+Then("la liste des sessions n'a aucune ligne {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(list(this).sessionTitles()).not.toHaveCount(0);
+  await expect(list(this).line(text)).toHaveCount(0);
+});
+
+Then("sous la session {texte}, la liste des sessions montre le worker {texte} {texte}", async function (this: OctaveWorld, title: string, worker: string, state: string) {
+  await expect(list(this).agentState(title, worker)).toHaveText(state);
+});
+
+Then("la session passée {texte} montre le message {texte} et la réponse {texte}", async function (this: OctaveWorld, title: string, message: string, answer: string) {
+  await expect(past(this).title).toHaveText(title);
+  await expect(past(this).userMessage(message)).toHaveCount(1);
+  await expect(past(this).answer(answer)).toHaveCount(1);
+});
+
+Then("la session passée {texte} montre la réponse {texte}", async function (this: OctaveWorld, title: string, answer: string) {
+  await expect(past(this).title).toHaveText(title);
+  await expect(past(this).answer(answer)).toHaveCount(1);
+});
+
+Then("la session passée se lit sans zone de saisie, avec le bouton {texte}", async function (this: OctaveWorld, button: string) {
+  await expect(past(this).notice).toBeVisible();
+  await expect(past(this).root.getByRole("button", { name: button, exact: true })).toBeEnabled();
+  await expect(this.app.composer.message).toBeHidden();
+});
+
+Then("la session passée montre la cellule {int} {texte} et la délégation à {texte}", async function (this: OctaveWorld, number: number, state: string, worker: string) {
+  await expect(past(this).cellState(number)).toHaveText(new RegExp(`^${state}( · |$)`));
+  await expect(past(this).delegation(worker)).toBeVisible();
+});
+
+Then("rien n'est plus affiché en cours dans la session passée", async function (this: OctaveWorld) {
+  await expect(past(this).notice).toBeVisible();
+  await expect(past(this).running).toHaveCount(0);
+  await expect(list(this).runningAgents).toHaveCount(0);
+});

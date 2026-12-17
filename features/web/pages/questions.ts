@@ -1,0 +1,56 @@
+// Page object du panneau des questions en attente, au-dessus de la saisie, et de leur trace dans le fil une fois closes.
+import type { Locator, Page } from "playwright";
+
+/** Ce que le fil garde d'une question close, d'après son issue. */
+export const QUESTION_OUTCOMES = {
+  "répondue": "Réponse transmise",
+  "expirée": "Question expirée sans réponse",
+  "close pendant la coupure": "Question close pendant la coupure",
+} as const;
+export type QuestionOutcome = keyof typeof QUESTION_OUTCOMES;
+
+export class QuestionsPanel {
+  readonly page: Page;
+  readonly root: Locator;
+  /** « Question en attente », suivi de « · 1 sur 2 » quand plusieurs attendent. */
+  readonly status: Locator;
+  readonly next: Locator;
+  readonly previous: Locator;
+  readonly freeAnswer: Locator;
+  readonly respondButton: Locator;
+
+  constructor(page: Page) {
+    this.page = page;
+    this.root = page.getByRole("region", { name: "Questions en attente" });
+    this.status = this.root.getByRole("status");
+    this.next = this.root.getByRole("button", { name: "Question suivante" });
+    this.previous = this.root.getByRole("button", { name: "Question précédente" });
+    this.freeAnswer = this.root.getByLabel("Réponse libre");
+    this.respondButton = this.root.getByRole("button", { name: "Répondre", exact: true });
+  }
+
+  /** Question affichée, nommée par son texte. */
+  question(text: string): Locator { return this.root.getByRole("group", { name: text, exact: true }); }
+
+  /** Bouton d'une option de la question affichée. */
+  option(name: string): Locator { return this.root.getByRole("button", { name, exact: true }); }
+
+  /** Boutons d'option de la question affichée, dans l'ordre. */
+  get options(): Locator { return this.root.getByRole("group").getByRole("button").filter({ hasNotText: "Répondre" }); }
+
+  /** Écrit une réponse libre et l'envoie. */
+  async answerFreely(text: string): Promise<void> {
+    await this.freeAnswer.fill(text);
+    await this.respondButton.click();
+  }
+
+  /** Ligne du fil qui garde une question close : « Réponse transmise : « Version ? » ». */
+  history(text: string, outcome: QuestionOutcome): Locator {
+    return this.page.locator(".thread").getByText(`${QUESTION_OUTCOMES[outcome]} : « ${text} »`, { exact: true });
+  }
+
+  /** Toutes les lignes du fil qui gardent cette question, quelle que soit son issue. */
+  anyHistory(text: string): Locator { return this.page.locator(".thread").getByText(new RegExp(` : « ${escape(text)} »$`)); }
+}
+
+function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

@@ -1,0 +1,177 @@
+// Étapes de sous-agents.feature : agents lancés par la session dans la barre latérale, délégations et remises du fil,
+// conversation d'un worker. Les étapes « j'ouvre l'agent … », « la remise de … dit … » servent aussi à nouvel-essai.feature.
+import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
+import { expect } from "playwright/test";
+import { AgentsView } from "../pages/agents.ts";
+import { admitWorker, handIn, settleWorker } from "../support/workers.ts";
+import type { FakeEngine } from "../support/fake-engine.ts";
+import type { OctaveWorld } from "../support/world.ts";
+
+/** Agent lancé pendant le tour scripté, et ce qu'il fait avant la fin de ce tour. */
+interface PlannedAgent {
+  id: string;
+  name: string;
+  parent: string;
+  kind: "spawn" | "fork";
+  model: string;
+  instruction?: string;
+  cell?: boolean;
+  /** Le worker délègue à son tour à `child`, puis répond `answer` et rend la main. */
+  work?: { child: string; answer: string };
+}
+
+/** Plan du tour du principal : agents lancés dans l'ordre, puis réponse ; sans réponse, le tour reste ouvert. */
+class DelegationPlan {
+  readonly agents: PlannedAgent[] = [];
+  answer?: string;
+
+  constructor(world: OctaveWorld) {
+    world.engine.turn = async (_prompt, engine) => {
+      for (const agent of this.agents) this.run(engine, agent);
+      if (this.answer !== undefined) return this.answer;
+      await engine.wait("fin du tour");
+      return "Tour terminé.";
+    };
+  }
+
+  add(name: string, parent: string, kind: "spawn" | "fork", model: string): PlannedAgent {
+    const agent: PlannedAgent = { id: `child:${this.agents.length + 1}`, name, parent, kind, model };
+    this.agents.push(agent);
+    return agent;
+  }
+
+  byName(name: string): PlannedAgent {
+    const agent = this.agents.find(item => item.name === name);
+    if (!agent) throw new Error(`Agent absent du plan : ${name}`);
+    return agent;
+  }
+
+  private depth(agent: PlannedAgent): number {
+    return agent.parent === "principal" ? 1 : this.depth(this.byName(agent.parent)) + 1;
+  }
+
+  private run(engine: FakeEngine, agent: PlannedAgent): void {
+    const parent = agent.parent === "principal" ? "main" : this.byName(agent.parent).id;
+    const depth = this.depth(agent);
+    admitWorker(engine, { id: agent.id, name: agent.name, parent, depth, kind: agent.kind, model: agent.model, objective: agent.instruction ?? "" });
+    if (agent.instruction) engine.userMessage(agent.instruction, agent.id);
+    if (agent.cell) engine.cell(`print(${JSON.stringify(agent.name)})`, { stdout: `${agent.name}\n` }, agent.id);
+    if (!agent.work) return;
+    const child = `${agent.id}/1`;
+    admitWorker(engine, { id: child, name: agent.work.child, parent: agent.id, depth: depth + 1 });
+    settleWorker(engine, child, { status: "done", durationMs: 800, resultStatus: "done" });
+    engine.assistantMessage(agent.work.answer, agent.id);
+    settleWorker(engine, agent.id, { status: "done", durationMs: 2400, resultStatus: "done" });
+  }
+}
+
+const plans = new WeakMap<OctaveWorld, DelegationPlan>();
+const plan = (world: OctaveWorld) => {
+  let found = plans.get(world);
+  if (!found) plans.set(world, found = new DelegationPlan(world));
+  return found;
+};
+const view = (world: OctaveWorld) => new AgentsView(world.app);
+const idOf = (world: OctaveWorld, name: string) => plan(world).byName(name).id;
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+Given("un principal qui lance pendant son tour :", function (this: OctaveWorld, table: DataTable) {
+  for (const row of table.hashes()) {
+    const kind = row["sorte"] === "branche" ? "fork" : "spawn";
+    plan(this).add(row["agent"]!, row["lancé par"]!, kind, row["modèle"]!);
+  }
+});
+
+Given("l'agent {texte} qui exécute une cellule pendant ce tour", function (this: OctaveWorld, name: string) {
+  plan(this).byName(name).cell = true;
+});
+
+Given("un principal qui délègue à {texte} la consigne {texte}", function (this: OctaveWorld, name: string, instruction: string) {
+  plan(this).add(name, "principal", "spawn", "openai/gpt-essai").instruction = instruction;
+});
+
+Given("l'agent {texte} qui exécute une cellule, délègue à {texte}, puis répond {texte}", function (this: OctaveWorld, name: string, child: string, answer: string) {
+  const agent = plan(this).byName(name);
+  agent.cell = true;
+  agent.work = { child, answer };
+});
+
+Given("un principal qui répond ensuite {texte}", function (this: OctaveWorld, answer: string) {
+  plan(this).answer = answer;
+});
+
+When("l'agent {texte} remet un travail complet avec les vérifications {texte} et {texte}, et {texte} à suivre",
+  function (this: OctaveWorld, name: string, first: string, second: string, remaining: string) {
+    const id = idOf(this, name);
+    handIn(this.engine, id, { status: "done", artifact: "ok", checks: [first, second], remaining: [remaining] });
+    settleWorker(this.engine, id, { status: "done", durationMs: 4200, resultStatus: "done" });
+  });
+
+When("l'agent {texte} échoue", function (this: OctaveWorld, name: string) {
+  settleWorker(this.engine, idOf(this, name), { status: "error", durationMs: 600, resultStatus: null });
+});
+
+When("j'ouvre l'agent {texte} dans la barre latérale", async function (this: OctaveWorld, name: string) {
+  await view(this).row(name).click();
+});
+
+When("je reviens au fil de la session par le bandeau du worker", async function (this: OctaveWorld) {
+  await view(this).backToSession.click();
+});
+
+Then("la barre latérale montre sous la session {texte}, {texte} et {texte}", async function (this: OctaveWorld, a: string, b: string, c: string) {
+  await expect(view(this).rowNames).toHaveText([a, b, c]);
+});
+
+Then("la barre latérale montre {texte} plus en retrait que {texte}", async function (this: OctaveWorld, inner: string, outer: string) {
+  const agents = view(this);
+  await expect(agents.row(inner)).toBeVisible();
+  expect(await agents.indent(inner)).toBeGreaterThan(await agents.indent(outer));
+});
+
+Then("la barre latérale montre {texte} à {texte}", async function (this: OctaveWorld, name: string, state: string) {
+  await expect(view(this).rowState(name)).toHaveText(state);
+});
+
+Then("le fil montre la délégation à {texte} sur le modèle {texte}", async function (this: OctaveWorld, name: string, model: string) {
+  const line = view(this).delegation(name);
+  await expect(line).toBeVisible();
+  await expect(line).toContainText(model);
+});
+
+Then("le fil montre la branche {texte} ouverte", async function (this: OctaveWorld, name: string) {
+  await expect(view(this).delegation(name, "branche")).toBeVisible();
+});
+
+Then("la remise de {texte} dit {texte}", async function (this: OctaveWorld, name: string, text: string) {
+  await expect(view(this).handoff(name)).toContainText(text);
+});
+
+Then("la page titre la conversation {texte}", async function (this: OctaveWorld, title: string) {
+  await expect(view(this).title).toHaveText(title);
+});
+
+Then("la conversation de {texte} remplace la zone de saisie par un bandeau", async function (this: OctaveWorld, name: string) {
+  await expect(view(this).workerBar(name)).toBeVisible();
+  await expect(this.app.composer.message).toHaveCount(0);
+});
+
+/** Ce que chaque sorte d'entrée affiche en tête, dans le fil. */
+const ENTRY: Record<string, (text: string) => RegExp> = {
+  message: text => new RegExp(`^${escape(text)}$`),
+  consigne: text => new RegExp(`^${escape(text)}$`),
+  cellule: number => new RegExp(`^Cellule ${escape(number)}(?!\\d)`),
+  "délégation": name => new RegExp(`^A délégué à ${escape(name)}`),
+  remise: name => new RegExp(`^${escape(name)} a (terminé|échoué|été annulé)`),
+  "réponse": text => new RegExp(escape(text)),
+};
+
+Then("le fil affiché montre dans l'ordre :", async function (this: OctaveWorld, table: DataTable) {
+  const expected = table.hashes().map(row => {
+    const pattern = ENTRY[row["entrée"]!];
+    if (!pattern) throw new Error(`Sorte d'entrée inconnue : ${row["entrée"]}`);
+    return pattern(row["texte"]!);
+  });
+  await expect(view(this).entries).toHaveText(expected);
+});
