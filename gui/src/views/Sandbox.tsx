@@ -5,8 +5,7 @@ import { useRequest } from "./Providers.tsx";
 
 const labels: Record<SandboxProfile, string> = {
   local: "Aucune (local)",
-  gondolin: "VM Gondolin, dossier en lecture seule",
-  "gondolin-rw": "VM Gondolin, dossier en écriture",
+  gondolin: "VM Gondolin",
 };
 
 function summary(profile: SandboxProfile, result: SandboxResult) {
@@ -52,7 +51,7 @@ export function Sandbox({ state, client, live }: { state: AppState; client: Engi
         </select>
       </div>
       {sandbox.override && <div class="sub">OCTAVE_CHILD_SANDBOX impose « {labels[sandbox.override]} » tant que cette variable est définie.</div>}
-      {preferred === "gondolin-rw" && <div class="sub">Les écritures dans un dossier partagé modifient immédiatement les fichiers de l’hôte.</div>}
+      {(preferred === "gondolin" || sandbox.session === "gondolin") && <div class="sub">Accès complet au dossier du projet et au web public, rien d’autre de la machine.</div>}
     </div>
     <div class="provider row-like">
       <div class="provider-head">

@@ -38,7 +38,7 @@ export type WidgetFrame =
 
 export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
 export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number }
-export type SandboxProfile = "local" | "gondolin" | "gondolin-rw";
+export type SandboxProfile = "local" | "gondolin";
 interface SandboxCheck { id: string; label: string; ok: boolean; detail?: string }
 export interface SandboxSettings { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] }
 export type SandboxResult = { ok: true; launchMs: number; readyMs: number } | { ok: false; error: string };
@@ -184,15 +184,19 @@ function widget(value: Fields): Frame | undefined {
 }
 
 const isHttp = (value: unknown): value is string => text(value) && /^https?:\/\//i.test(value);
-function profile(value: unknown): value is SandboxProfile {
-  return value === "local" || value === "gondolin" || value === "gondolin-rw";
+/** `gondolin-rw`, publié par un moteur lancé avant la VM unique, désigne la même VM. */
+function profileOf(value: unknown): SandboxProfile | undefined {
+  const name = value === "gondolin-rw" ? "gondolin" : value;
+  return name === "local" || name === "gondolin" ? name : undefined;
 }
 function sandboxSettings(value: unknown): SandboxSettings | undefined {
-  if (!isFields(value) || !profile(value.session) || !Array.isArray(value.checks)) return;
+  if (!isFields(value) || !Array.isArray(value.checks)) return;
+  const session = profileOf(value.session);
+  if (!session) return;
   const checks = value.checks.filter((item): item is SandboxCheck => isFields(item) && text(item.id) && text(item.label)
     && typeof item.ok === "boolean" && (item.detail === undefined || text(item.detail)));
-  return { session: value.session, checks, ...(profile(value.default) ? { default: value.default } : {}),
-    ...(profile(value.override) ? { override: value.override } : {}) };
+  const preferred = profileOf(value.default), override = profileOf(value.override);
+  return { session, checks, ...(preferred ? { default: preferred } : {}), ...(override ? { override } : {}) };
 }
 
 function settings(value: unknown): Settings | undefined {
@@ -363,13 +367,16 @@ export function parseFrame(raw: string): Frame | undefined {
       if (text(value.message) && (value.state === "running" || value.state === "done" || value.state === "failed"))
         return { type: "sandbox_progress", state: value.state, message: value.message };
       return;
-    case "sandbox_testing":
-      if (profile(value.profile) && text(value.request)) return { type: "sandbox_testing", request: value.request, profile: value.profile };
+    case "sandbox_testing": {
+      const profile = profileOf(value.profile);
+      if (profile && text(value.request)) return { type: "sandbox_testing", request: value.request, profile };
       return;
+    }
     case "sandbox_result": {
       const result = value.result;
-      if (!profile(value.profile) || !text(value.request) || !isFields(result)) return;
-      const base = { type: "sandbox_result" as const, profile: value.profile, request: value.request };
+      const profile = profileOf(value.profile);
+      if (!profile || !text(value.request) || !isFields(result)) return;
+      const base = { type: "sandbox_result" as const, profile, request: value.request };
       if (result.ok === true && count(result.launchMs) && count(result.readyMs))
         return { ...base, result: { ok: true, launchMs: result.launchMs, readyMs: result.readyMs } };
       if (result.ok === false && text(result.error)) return { ...base, result: { ok: false, error: result.error } };

@@ -31,7 +31,7 @@ export interface KernelLaunch {
 }
 
 export interface KernelLauncher {
-  /** Nom de l’environnement pour le journal (gondolin, gondolin-rw…). */
+  /** Nom de l’environnement pour le journal (gondolin…). */
   readonly sandbox?: string;
   start(launch: KernelLaunch): Promise<KernelProcess>;
   /** Lancement sans repli : l’adaptateur doit cumuler les droits hôte et ce filtre supplémentaire. */

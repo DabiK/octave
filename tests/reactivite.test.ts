@@ -270,6 +270,14 @@ with patch.dict(os.environ, {"HARNESS_NETWORK_MODE": "enabled"}):
         except ValueError as e: assert "non publique" in str(e)
         else: assert False
         sock.assert_not_called()
+    # Dans la VM, l'adresse fictive du DNS invité passe : l'hôte juge la destination réelle.
+    with patch.dict(os.environ, {"HARNESS_NETWORK_GUARD": "host"}), patch.object(w.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("192.0.2.1", 80))]), patch.object(w.socket, "socket") as sock:
+        sock.return_value.connect.side_effect = OSError("refusée par l'hôte")
+        try: await web.read("http://exemple.org")
+        except ValueError as e: assert False, str(e)
+        except Exception: pass
+        else: assert False
+        sock.assert_called()
     for url in ["file:///etc/passwd","http://127.0.0.1/", "http://[::1]/", "http://user:pwd@exemple.org/"]:
         try: await web.read(url)
         except ValueError: pass

@@ -6,7 +6,7 @@ import type { OctaveWorld } from "../support/world.ts";
 
 const sandbox = (world: OctaveWorld) => new SandboxSettings(world.app.page);
 
-Given("une session dont la variable d'environnement impose une VM en lecture seule", function (this: OctaveWorld) {
+Given("une session dont la variable d'environnement impose la VM", function (this: OctaveWorld) {
   bindControl(this, "openai/gpt-essai", { openai: "oauth" }).sandboxProfile = "gondolin";
 });
 Given("l'image Alpine manque", function (this: OctaveWorld) { controlOf(this).imageReady = false; });
@@ -25,6 +25,12 @@ Then("les réglages indiquent la priorité de OCTAVE_CHILD_SANDBOX", async funct
 });
 Then("les réglages n'évoquent pas OCTAVE_CHILD_SANDBOX", async function (this: OctaveWorld) {
   await expect(sandbox(this).override).toHaveCount(0);
+});
+Then("les réglages annoncent que la VM a accès au dossier du projet et au web public", async function (this: OctaveWorld) {
+  await expect(sandbox(this).access).toBeVisible();
+});
+Then("les réglages n'annoncent aucun accès de VM", async function (this: OctaveWorld) {
+  await expect(sandbox(this).access).toHaveCount(0);
 });
 When("je choisis {texte} comme sandbox par défaut", async function (this: OctaveWorld, label: string) {
   await sandbox(this).choice.selectOption({ label });

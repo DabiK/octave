@@ -9,6 +9,7 @@ export class SandboxSettings extends SettingsPage {
   }
   get session() { return this.page.getByRole("group", { name: "Sandbox de cette session" }); }
   get override() { return this.page.getByText(/OCTAVE_CHILD_SANDBOX impose/); }
+  get access() { return this.page.getByText("Accès complet au dossier du projet et au web public, rien d’autre de la machine."); }
   get choice() { return this.page.getByRole("combobox", { name: "Sandbox par défaut" }); }
   get selected() { return this.choice.locator("option:checked"); }
   button(name: string) { return this.page.getByRole("button", { name, exact: true }); }

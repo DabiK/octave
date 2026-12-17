@@ -156,12 +156,13 @@ function vmOptions({ authorize, image, readonly }: Options,
   const mounts: Record<string, VirtualProvider> = {
     [guestRoot]: new Workspace(readonly ? new ReadonlyProvider(workspace) : workspace),
   };
-  function mountReadonly(guest: string, host: string) {
+  function mountReadonly(guest: string, host: string, guarded = false) {
     const source = new RealFSProvider(host);
-    // Des binds invités distincts ne suffisent pas si un même fichier hôte
-    // est accessible en écriture via un autre montage (y compris un alias).
-    if (!readonly && (contains(workspace.rootPath, source.rootPath) || contains(source.rootPath, workspace.rootPath))) {
-      throw new Error("Gondolin : le projet en écriture recouvre un montage en lecture seule.");
+    // L'accès complet au projet vaut aussi pour le runtime d'Octave quand le projet le contient (le dépôt
+    // d'Octave lui-même) : seul `authorize=` restreint. La copie du parent, que relisent les forks suivants
+    // avec dill, ne doit en revanche jamais être modifiable par l'enfant, y compris via un alias.
+    if (guarded && !readonly && (contains(workspace.rootPath, source.rootPath) || contains(source.rootPath, workspace.rootPath))) {
+      throw new Error("Gondolin : le projet en écriture recouvre la copie du parent.");
     }
     mounts[guest] = new ReadonlyProvider(source);
   }
@@ -169,7 +170,7 @@ function vmOptions({ authorize, image, readonly }: Options,
   mountReadonly("/tmp/py", paths.guest);
   mountReadonly("/tmp/deps/dill", paths.dill);
   mountReadonly("/tmp/harness", paths.harness);
-  if (snapshot !== undefined) mountReadonly(guestSnapshot, snapshot);
+  if (snapshot !== undefined) mountReadonly(guestSnapshot, snapshot, true);
   return {
     sandbox: { imagePath: image, ...(process.platform === "darwin" && process.arch === "arm64" ? { vmm: "krun" } : {}) },
     rootfs: { mode: "readonly" },
@@ -190,7 +191,9 @@ function run(vm: VM, { signal, snapshot, cwd, isolatedRoot }: KernelLaunch): Ker
   const exec = vm.exec(["/tmp/py/bin/python3", "-B", "-P", "-s", "-m", "rlm.repl"], {
     cwd: guestCwd, stdin, stdout: "pipe", stderr: "pipe", signal: controller.signal,
     env: { PYTHONPATH: "/tmp/harness:/tmp/deps", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
-      PATH: "/tmp/py/bin:/usr/local/bin:/usr/bin:/bin", HOME: "/tmp", HARNESS_NETWORK_MODE: "restricted" },
+      PATH: "/tmp/py/bin:/usr/local/bin:/usr/bin:/bin", HOME: "/tmp", HARNESS_NETWORK_MODE: "restricted",
+      // Le DNS de la VM rend des adresses fictives ; l'hôte, lui, refuse les adresses internes.
+      HARNESS_NETWORK_GUARD: "host" },
   });
   const stdout = exec.stdout!, stderr = exec.stderr!;
   let exitCode: number | null = null, signalCode: NodeJS.Signals | null = null;
@@ -250,5 +253,5 @@ export function gondolinKernel(options: Options): Required<KernelLauncher> {
       throw error;
     }
   }
-  return { sandbox: options.readonly ? "gondolin" : "gondolin-rw", start, startAuthorized: start };
+  return { sandbox: "gondolin", start, startAuthorized: start };
 }

@@ -345,7 +345,7 @@ ${finish(request === "branche" ? "seed + 1" : "1")}`)]);
     assert.equal(session.result?.status, "done", answer);
     assert.deepEqual(JSON.parse(answer).artifact.value, [1, 42]);
     for (const actor of ["parent", "worker", "branche"]) {
-      assert.match(prompts.get(actor)!, /en lecture seule/, actor);
+      assert.match(prompts.get(actor)!, /ne voient que leur dossier/, actor);
       assert.doesNotMatch(prompts.get(actor)!, /le même accès au disque local/);
       if (actor !== "parent") assert.match(prompts.get(actor)!, /repl.image est indisponible/);
     }

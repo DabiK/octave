@@ -370,7 +370,7 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
 
 test("la préférence de sandbox persiste et écarte les profils inconnus", t => {
   const { root } = journal(t);
-  for (const childSandbox of ["local", "gondolin", "gondolin-rw"] as const) {
+  for (const childSandbox of ["local", "gondolin"] as const) {
     writePreferences(root, { childSandbox });
     writePreferences(root, { effort: "high" });
     assert.equal(readPreferences(root).childSandbox, childSandbox);
@@ -379,10 +379,29 @@ test("la préférence de sandbox persiste et écarte les profils inconnus", t =>
   assert.deepEqual(readPreferences(root), { effort: "low" });
 });
 
+test("l’ancien profil gondolin-rw, enregistré ou imposé, devient la VM unique", async t => {
+  const { sandboxAtStartup } = await import("../src/child-sandbox.ts");
+  const { root } = journal(t);
+  writeFileSync(join(root, "preferences.json"), JSON.stringify({ childSandbox: "gondolin-rw", effort: "low" }));
+  assert.deepEqual(readPreferences(root), { childSandbox: "gondolin", effort: "low" });
+  assert.deepEqual(sandboxAtStartup(undefined, readPreferences(root).childSandbox), { session: "gondolin" });
+  assert.deepEqual(sandboxAtStartup("gondolin-rw", "local"), { session: "gondolin", override: "gondolin" });
+});
+
+test("la page lit gondolin-rw d’un moteur lancé avant la VM unique comme la VM", () => {
+  const settings = parseFrame(JSON.stringify({ type: "settings", settings: { ...settingsOf(),
+    sandbox: { session: "gondolin-rw", default: "gondolin-rw", override: "gondolin-rw", checks: [] } } }));
+  assert.deepEqual(settings?.type === "settings" && settings.settings.sandbox, { session: "gondolin", default: "gondolin", override: "gondolin", checks: [] });
+  const result = parseFrame(JSON.stringify({ type: "sandbox_result", request: "t", profile: "gondolin-rw", result: { ok: true, launchMs: 1, readyMs: 2 } }));
+  assert.equal(result?.type === "sandbox_result" && result.profile, "gondolin");
+  const testing = parseFrame(JSON.stringify({ type: "sandbox_testing", request: "t", profile: "gondolin-rw" }));
+  assert.equal(testing?.type === "sandbox_testing" && testing.profile, "gondolin");
+});
+
 test("le profil au démarrage suit la variable puis la préférence puis le profil local", async () => {
   const { sandboxAtStartup } = await import("../src/child-sandbox.ts");
   assert.deepEqual(sandboxAtStartup(undefined, undefined), { session: "local" });
-  assert.deepEqual(sandboxAtStartup(undefined, "gondolin-rw"), { session: "gondolin-rw" });
+  assert.deepEqual(sandboxAtStartup(undefined, "gondolin"), { session: "gondolin" });
   assert.deepEqual(sandboxAtStartup("local", "gondolin"), { session: "local", override: "local" });
   // Une ligne `OCTAVE_CHILD_SANDBOX=` d'un .env vaut une variable absente : le moteur démarre.
   assert.deepEqual(sandboxAtStartup("", "gondolin"), { session: "gondolin" });
@@ -407,6 +426,14 @@ test("le moteur vérifie, prépare et teste hors du tour et du journal, sans cha
   const peer = new Peer();
   hub.attach(peer);
   const send = (type: string, extra = {}) => hub.handle(peer, JSON.stringify({ type, id: type, ...extra }));
+  // Le choix « en écriture » d'une version précédente s'affiche comme la VM unique.
+  writeFileSync(join(root, "preferences.json"), JSON.stringify({ childSandbox: "gondolin-rw" }));
+  hub.handle(peer, JSON.stringify({ type: "settings", id: "ancien" }));
+  await until(() => !!peer.ack("ancien"));
+  assert.equal(peer.of("settings").at(-1)?.settings.sandbox?.default, "gondolin");
+  hub.handle(peer, JSON.stringify({ type: "set_default", id: "rw", childSandbox: "gondolin-rw" }));
+  await until(() => !!peer.ack("rw"));
+  assert.equal(peer.ack("rw")?.ok, false, "la page ne propose plus que local et gondolin");
   send("set_default", { childSandbox: "gondolin" });
   await until(() => !!peer.ack("set_default"));
   assert.equal(peer.ack("set_default")?.ok, true);
@@ -460,7 +487,7 @@ test("le moteur accuse immédiatement les opérations longues de sandbox et perm
   assert.equal(peer.of("sandbox_progress").at(-1)?.message, "Préparation annulée.");
   hub.handle(peer, JSON.stringify({ type: "sandbox_test", id: "t", profile: "gondolin" }));
   assert.equal(peer.ack("t")?.ok, true);
-  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t2", profile: "gondolin-rw" }));
+  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t2", profile: "local" }));
   assert.equal(other.ack("t2")?.ok, false, "un seul test à la fois");
   hub.handle(other, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
   await hub.waitForTurn();
@@ -480,6 +507,6 @@ test("le moteur accuse immédiatement les opérations longues de sandbox et perm
   // La préparation lancée depuis un autre onglet n'efface pas le résultat affiché ici.
   reduce(state, { type: "sandbox_progress", state: "running", message: "Image Alpine…" });
   assert.deepEqual(state.sandboxTest?.result, { ok: true, launchMs: 2000, readyMs: 11000 });
-  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t3", profile: "gondolin-rw" }));
+  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t3", profile: "local" }));
   assert.equal(other.ack("t3")?.ok, true, "le test fini libère le suivant");
 });

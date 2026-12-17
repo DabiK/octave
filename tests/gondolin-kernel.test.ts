@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { VM, type ExecOptions, type VMOptions, type VirtualProvider } from "@earendil-works/gondolin";
 import { childSandbox } from "../src/child-sandbox.ts";
 import { gondolinKernel } from "../src/infra/gondolin-kernel.ts";
+import { localKernelRoot } from "../src/infra/local-kernel.ts";
 import type { Authorize, KernelAction } from "../src/ports/authorize.ts";
 
 function temporary(t: TestContext) {
@@ -74,7 +75,7 @@ test("Gondolin monte uniquement l’espace de travail en écriture et exécute l
   assert.deepEqual(command, ["/tmp/py/bin/python3", "-B", "-P", "-s", "-m", "rlm.repl"]);
   assert.equal(run.cwd, child.guestCwd);
   assert.deepEqual(run.env, { PYTHONPATH: "/tmp/harness:/tmp/deps", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
-    PATH: "/tmp/py/bin:/usr/local/bin:/usr/bin:/bin", HOME: "/tmp", HARNESS_NETWORK_MODE: "restricted" });
+    PATH: "/tmp/py/bin:/usr/local/bin:/usr/bin:/bin", HOME: "/tmp", HARNESS_NETWORK_MODE: "restricted", HARNESS_NETWORK_GUARD: "host" });
   assert.equal(run.stdout, "pipe");
   assert.equal(run.stderr, "pipe");
   assert.equal(run.stdin, child.stdin);
@@ -403,39 +404,59 @@ for (const profile of ["gondolin", "gondolin-rw"]) {
     const vm = fake(t);
     const launcher = await childSandbox(profile);
     assert.ok(launcher?.startAuthorized);
-    assert.equal(launcher.sandbox, profile, "le journal nomme la sandbox");
+    assert.equal(launcher.sandbox, "gondolin", "l’ancien nom désigne la VM unique, sous son nom au journal");
     const child = await launcher.startAuthorized(vm.launch, (_, action) => action.type !== "filesystem" || action.operation !== "stat");
     const options = vm.options();
     const provider = await router(options);
-    assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org")), false);
     await assert.rejects(provider.lstat("/tmp/workspace"), { code: "EACCES" });
-    const open = provider.open("/tmp/workspace/texte", "w");
-    if (profile === "gondolin") await assert.rejects(open, { errno: constants.errno.EROFS });
-    else await (await open).close();
+    await (await provider.open("/tmp/workspace/texte", "w")).close();
+    await assert.rejects(provider.open("/tmp/harness/autre.py", "w"), "le montage du runtime reste en lecture seule");
     vm.finish();
     await child.closed;
   });
 }
 
-test("Le profil gondolin sans filtre conserve l’écriture dans une copie Git isolée et interdit HTTP", async t => {
+test("Le profil gondolin sans filtre donne l’accès complet : écriture partagée ou isolée et HTTP(S) public", async t => {
+  for (const isolated of [false, true]) {
+    const vm = fake(t);
+    const launcher = await childSandbox("gondolin");
+    const child = await launcher!.start(isolated ? { ...vm.launch, isolatedRoot: vm.launch.cwd } : vm.launch);
+    const options = vm.options();
+    const provider = await router(options);
+    await (await provider.open("/tmp/workspace/texte", "w")).close();
+    assert.ok(existsSync(join(vm.launch.cwd, "texte")), "l’écriture touche l’hôte");
+    assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org")), true);
+    assert.equal(options.httpHooks!.isIpAllowed, undefined, "le SDK garde son refus des adresses internes");
+    assert.equal((vm.exec.mock.calls[0]!.arguments[1].env as Record<string, string>).HARNESS_NETWORK_GUARD, "host", "web.read laisse l’hôte juger l’adresse");
+    vm.finish();
+    await child.closed;
+    t.mock.restoreAll();
+  }
+});
+
+test("Un filtre du principal peut refuser HTTP(S) à un enfant gondolin", async t => {
   const vm = fake(t);
   const launcher = await childSandbox("gondolin");
-  const child = await launcher!.start({ ...vm.launch, isolatedRoot: vm.launch.cwd });
-  const options = vm.options();
-  const provider = await router(options);
-  const file = await provider.open("/tmp/workspace/texte", "w");
-  await file.close();
-  assert.equal(await options.httpHooks!.isRequestAllowed!(new Request("https://example.org")), false);
+  const child = await launcher!.startAuthorized!(vm.launch, (_, action) => action.type === "filesystem");
+  assert.equal(await vm.options().httpHooks!.isRequestAllowed!(new Request("https://example.org")), false);
   vm.finish();
   await child.closed;
 });
 
-test("Gondolin refuse les racines qui se recouvrent en écriture, même via un lien, et sait monter le workspace en lecture seule", async t => {
+test("Gondolin démarre sur un projet qui contient son runtime, refuse une copie du parent recouverte et sait monter le workspace en lecture seule", async t => {
+  const octave = fake(t);
+  // Le dépôt d'Octave lui-même : python/ et .venv/guest sont dans le dossier de l'enfant.
+  const own = await gondolinKernel({ authorize: allow }).start({ ...octave.launch, cwd: localKernelRoot });
+  await assert.rejects(octave.options().vfs!.mounts!["/tmp/harness"]!.open("/x", "w"), "le montage du runtime reste en lecture seule");
+  octave.finish();
+  await own.closed;
+  t.mock.restoreAll();
+
   const vm = fake(t);
   const alias = join(temporary(t), "alias");
   symlinkSync(vm.launch.cwd, alias, "dir");
   const invalid = { ...vm.launch, snapshot: alias };
-  await assert.rejects(gondolinKernel({ authorize: allow }).start(invalid), /montage/);
+  await assert.rejects(gondolinKernel({ authorize: allow }).start(invalid), /copie du parent/);
   assert.equal(vm.create.mock.callCount(), 0);
   const child = await gondolinKernel({ authorize: allow, readonly: true }).start(vm.launch);
   assert.equal(child.guestSnapshot, undefined);

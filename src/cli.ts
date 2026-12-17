@@ -33,7 +33,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
   --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
-OCTAVE_CHILD_SANDBOX=local|gondolin|gondolin-rw : environnement des enfants (prioritaire sur les réglages).
+OCTAVE_CHILD_SANDBOX=local|gondolin : environnement des enfants (prioritaire sur les réglages).
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
