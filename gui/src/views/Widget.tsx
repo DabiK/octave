@@ -93,7 +93,8 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
           const now = Date.now(), refusal = draftRefusal(message.text, gesture, lastDraft.current, now);
           if (refusal) { report(refusal); break; }
           lastDraft.current = now;
-          // Le geste est consommé : le focus quitte le cadre, un autre brouillon demande un nouveau clic.
+          // Le focus quitte le cadre : un autre brouillon demande qu'il y revienne. L'activation dure encore quelques secondes,
+          // et un cadre qui reprend le focus par script pourrait en proposer un second ; il ne remplace jamais une saisie en cours.
           frame.current?.blur();
           host.draft(String(message.text).slice(0, 4096));
           break;

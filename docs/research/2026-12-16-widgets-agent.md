@@ -1,6 +1,6 @@
 # Widgets de l'agent : conception du POC
 
-16 décembre 2026. Branche `claude/widgets-poc`, non fusionnée.
+16 décembre 2026. Branche `claude/widgets-poc`, fusionnée dans `main` le 17 décembre derrière `OCTAVE_WIDGETS=on`, coupé par défaut.
 
 ## But
 
@@ -95,6 +95,8 @@ Le cadre fournit aussi des styles prêts, aux couleurs de l'interface : `button`
 
 Une ligne pour le principal, derrière `OCTAVE_WIDGETS=on`, désactivé par défaut. L'aide-mémoire est dans `print(ui)`, et `help(ui.show)` donne le kit JavaScript.
 
+Sans ce drapeau, la façade `ui` n'existe pas : le bootstrap ne l'importe pas, le moteur refuse les requêtes `ui.*` et n'envoie aucune trame de widget. Une variable `ui` de l'agent passe alors dans une branche et dans la reprise comme toute autre variable.
+
 ## Mesures des essais réels
 
 1. **Fumée.** Un appel guidé, avec la console du navigateur sans erreur de politique de contenu.
@@ -183,7 +185,7 @@ Un relecteur distinct a reçu le diff, le critère de validation et `AGENTS.md`.
   - la page a une activation récente (`navigator.userActivation.isActive`) ;
   - le focus est dans le cadre de ce widget ;
   - le dernier brouillon accepté date d'au moins 2 s.
-  - Un brouillon accepté consomme le geste : le focus quitte le cadre, et il faut un nouveau clic pour en proposer un autre. Le brouillon ne remplit qu'une zone vide ; sinon « Remplacer ma saisie » ou « Ignorer » s'affiche, et la saisie reste intacte.
+  - Un brouillon accepté retire le focus du cadre : un autre brouillon demande que le focus y revienne. L'activation du navigateur dure encore quelques secondes, donc un cadre qui reprend le focus par script pourrait en proposer un second sans nouveau clic. Le brouillon ne remplit qu'une zone vide ; sinon « Remplacer ma saisie » ou « Ignorer » s'affiche, et la saisie reste intacte.
   - **Vérification avec de vraies entrées.** Un widget appelle `octave.draft("intrus")` toutes les 400 ms.
     - La personne tape dans la zone de saisie : la page est active, mais tout est refusé, car le focus n'est pas dans le widget.
     - Un clic sur « Proposer » est accepté.
@@ -209,9 +211,21 @@ Un relecteur distinct a reçu le diff, le critère de validation et `AGENTS.md`.
 - **Épinglage local.** L'épinglage fait dans la page reste local : le moteur ne le connaît pas, et `ui.list()` l'ignore.
 - **WebRTC non vérifié.** On n'a pas vérifié dans un navigateur si WebRTC (STUN) échappe à `connect-src 'none'`.
 - **Écarts à `AGENTS.md`.**
-  - Aucun scénario Gherkin, puisque la branche n'est pas destinée à la fusion.
+  - Aucun scénario Gherkin : la branche était un POC, fusionnée ensuite derrière un drapeau coupé par défaut.
   - `0cacdc0b2` (`fix`) a reçu son test au commit suivant.
   - `09361c4b1` mêle plusieurs sujets.
+
+### Relecture avant fusion (17 déc. 2026)
+
+Un second relecteur a lu les commits que personne n'avait relus et le comportement sans drapeau. Il a bloqué la fusion sur deux constats, corrigés avec un test hors réseau qui échouait avant :
+
+- **`ui` utilisable sans drapeau.** Le drapeau ne retirait que la consigne : sans lui, `ui.show` marchait dès qu'un moteur de GUI était branché, envoyait une trame et écrivait `widget_shown` au journal. La façade, le tableau des widgets et les requêtes `ui.*` n'existent plus qu'avec `widgets: true`.
+- **Variable `ui` perdue.** Une variable de l'agent nommée `ui` n'était ni copiée dans une branche ni sauvegardée pour la reprise, sans le signaler. Seule la façade elle-même est désormais écartée, comme pour `reminder`.
+
+**Non bloquants, laissés ouverts :**
+
+- `1829dd41d` (`fix`) n'a de test que pour son texte d'aide. Le contrôle du focus, l'appel de `placeProposal`, la limite d'abonnements et le débit des erreurs vivent dans la vue et ne sont pas testés hors navigateur.
+- La remise hors plafond d'une page qui revient repousse la coupure du client lent à la trame suivante. Sur un vrai socket, une page coupée qui revient reçoit de nouveau tous ses widgets. Ce n'est pas vérifié.
 
 ### Limites connues
 
