@@ -28,7 +28,7 @@ import { RetryCoordinator } from "./model-retry.ts";
 import type { ModelRetryPolicy, ProviderFailure } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
 import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
-import { PythonRuntime, MAX_CELL_CHARS } from "./python-runtime.ts";
+import { PythonRuntime, PythonStartError, MAX_CELL_CHARS } from "./python-runtime.ts";
 import { inspectPythonNames, MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 import type { PythonNames } from "./python-state.ts";
 import { createPythonAgent } from "./repl-tool.ts";
@@ -107,6 +107,26 @@ function correction(text: unknown): UserMessage {
   return { role: "user", content: text, timestamp: Date.now() };
 }
 
+/** Étape d’un worker, pour reconstituer un échec dans le journal. */
+type ChildPhase = "authorize" | "kernel" | "bootstrap" | "restore" | "resources" | "agent" | "shutdown";
+
+/**
+ * Cause d’échec pour la trace : nom, code, attente et taille de stderr, cadres de pile (sans la ligne du message).
+ * Le message n’est gardé qu’au démarrage (authorize, kernel), où il vient de l’hôte : ensuite, il peut recopier
+ * une sortie Python, une donnée de l’agent ou une réponse du fournisseur.
+ */
+function causeOf(error: Error, phase: ChildPhase | undefined): Record<string, unknown> {
+  const code = (error as NodeJS.ErrnoException).code;
+  const frames = (error.stack ?? "").split("\n").filter(line => /^\s+at /.test(line)).slice(0, 12).join("\n");
+  return {
+    name: error.name,
+    ...(typeof code === "string" ? { code } : {}),
+    ...(error instanceof PythonStartError ? { stage: error.stage, elapsedMs: error.elapsedMs, stderrChars: error.stderrChars } : {}),
+    ...(phase === "authorize" || phase === "kernel" ? { message: error.message } : {}),
+    ...(frames ? { stack: frames } : {}),
+  };
+}
+
 interface Child {
   workspace?: ForkWorkspace;
   cwd: string;
@@ -129,6 +149,9 @@ interface Child {
   error?: string;
   /** Catégorie d'un échec du fournisseur, pour le journal. */
   failure?: ProviderFailure;
+  /** Étape en cours, puis cause d’un échec hors fournisseur, pour le journal. */
+  phase?: ChildPhase;
+  cause?: Error;
   launch?: AbortController;
   runtime?: PythonRuntime;
   agent?: Agent;
@@ -1096,12 +1119,17 @@ export class AgentSession {
       let launcher = this.options.childKernel;
       child.launch = new AbortController();
       if (filter) {
+        child.phase = "authorize";
         try { authorizer = await startAuthorizer(filter.encoded, child.launch.signal); }
-        catch { throw new AgentRunError("Impossible de démarrer la fonction authorize de l’enfant."); }
+        catch (error) {
+          if (error instanceof Error) child.cause = error;
+          throw new AgentRunError("Impossible de démarrer la fonction authorize de l’enfant.");
+        }
         const { authorize } = authorizer;
         launcher = { start: launch => filter.start(launch, authorize) };
       }
       const leaf = !!fork || !!launcher || child.depth >= (this.options.maxDepth ?? 2);
+      child.phase = "kernel";
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
           if (child.status !== "running") throw new AgentRunError("Agent inactif.");
@@ -1120,19 +1148,28 @@ export class AgentSession {
           agentId: child.id, kind: fork ? "fork" : "spawn", signal: child.launch.signal,
           isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory,
         } },
+      }).catch((error: unknown) => {
+        if (child.status === "cancelled" || error instanceof AgentRunError || !(error instanceof Error)) throw error;
+        child.cause = error;
+        throw new AgentRunError(`Python de l’enfant indisponible : ${(error.message.split("\n", 1)[0] ?? "").slice(0, 300)}`);
       });
+      this.options.onTrace?.({ type: "kernel_started", agentId: child.id,
+        sandbox: launcher ? this.options.childKernel?.sandbox ?? "sandbox" : "local", ...child.runtime.startup });
       if (!authorizer) child.launch = undefined;
       if (child.status === "cancelled") return;
       const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
+      child.phase = "bootstrap";
       const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
       if (child.status !== "running") return;
       let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
       if (fork) {
         // Parent variables first, then the child's own facades over the copied ones.
+        child.phase = "restore";
         const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(child.runtime.process.guestSnapshot ?? fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
         if (restored.status !== "ok") throw new AgentRunError("Échec de la copie Python de la branche.");
         const failed = (JSON.parse(restored.stdout) as { failed: string[] }).failed;
+        child.phase = "bootstrap";
         if ((await child.runtime.execute(childBootstrap)).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
         if (child.status !== "running") return;
         child.runtime.adoptHistory(fork.base.history);
@@ -1141,9 +1178,11 @@ export class AgentSession {
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${notice} Variables non copiées : ${missing.join(", ")}.` : notice),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
+      child.phase = "resources";
       const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
+      child.phase = "agent";
       child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { sandbox: launcher ? "child" : undefined, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, leaf, manager: !leaf, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
@@ -1175,6 +1214,8 @@ export class AgentSession {
       if (child.status !== "cancelled") {
         child.status = "error";
         child.error = error instanceof AgentRunError ? error.message : "Échec de l'agent enfant ou du runtime Python.";
+        // Le message d’un fournisseur ne va jamais au journal : sa catégorie suffit (child.failure).
+        if (!(error instanceof ProviderFailureError) && error instanceof Error) child.cause ??= error;
         if (error instanceof ProviderFailureError) {
           child.failure = error.failure;
           // Le parent décide de la suite : il lui faut savoir que `task.follow_up` n'a plus de Python à reprendre.
@@ -1191,16 +1232,20 @@ export class AgentSession {
       try {
         try { await child.runtime?.close(); }
         finally { await authorizer?.close(); }
-      } catch {
-        if (child.status !== "cancelled") {
+      } catch (error) {
+        // Un échec déjà constaté garde son étape et son message : la fermeture relance souvent la même panne.
+        if (child.status !== "cancelled" && child.status !== "error") {
           child.status = "error";
           child.error = "Échec de fermeture du Python enfant.";
+          child.phase = "shutdown";
+          if (error instanceof Error) child.cause = error;
         }
       }
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       child.duration = Date.now() - child.started;
       this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
-        ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}) });
+        ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}),
+        ...(child.status === "error" ? { phase: child.phase, ...(child.cause ? { cause: causeOf(child.cause, child.phase) } : {}) } : {}) });
     }
   }
 }

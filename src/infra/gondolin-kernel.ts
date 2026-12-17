@@ -15,6 +15,7 @@ const root = fileURLToPath(new URL(
 ));
 const guestRoot = "/tmp/workspace";
 const guestSnapshot = "/tmp/snapshot";
+const VM_READY_MS = 30_000;
 
 type Options = { authorize: Authorize; image?: string; readonly?: boolean };
 
@@ -234,6 +235,8 @@ function run(vm: VM, { signal, snapshot, cwd, isolatedRoot }: KernelLaunch): Ker
   });
   return {
     stdin, stdout, stderr, guestRoot, guestCwd, guestSnapshot: snapshot === undefined ? undefined : guestSnapshot,
+    // Démarrage de la VM compris : environ 2 s au repos, bien plus sur une machine chargée.
+    readyTimeoutMs: VM_READY_MS,
     get exitCode() { return exitCode; }, get signalCode() { return signalCode; }, kill, closed,
   };
 }
@@ -250,5 +253,5 @@ export function gondolinKernel(options: Options): Required<KernelLauncher> {
       throw error;
     }
   }
-  return { start, startAuthorized: start };
+  return { sandbox: options.readonly ? "gondolin" : "gondolin-rw", start, startAuthorized: start };
 }
