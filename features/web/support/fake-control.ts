@@ -27,6 +27,8 @@ export class FakeControl implements EngineControl {
   model: string;
   effort = "max";
   defaults: Preferences = {};
+  /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
+  compaction?: EngineSettings["compaction"];
   sandboxProfile?: SandboxProfile;
   /** Faux : la session suit les réglages, sans OCTAVE_CHILD_SANDBOX. */
   sandboxImposed = true;
@@ -73,6 +75,7 @@ export class FakeControl implements EngineControl {
       models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },
+      ...(this.compaction ? { compaction: this.compaction } : {}),
       defaults: this.defaults, storage: "~/.harness",
     };
   }

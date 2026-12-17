@@ -42,7 +42,8 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
 
   Scénario: les réglages ne règlent que les défauts des prochaines sessions
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un moteur qui compacte automatiquement la session à 300 000 jetons
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages du modèle
-    Alors les réglages du modèle proposent seulement « Modèle par défaut » et « Effort par défaut »
+    Alors les réglages du modèle proposent seulement « Modèle par défaut », « Effort par défaut » et « Seuil par défaut »
     Et les réglages du modèle renvoient à la zone de saisie pour régler la session
