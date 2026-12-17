@@ -70,9 +70,14 @@ Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_res
 `_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Chaque nom a son propre pickle, dans l'ordre du namespace.
 
 - **Liens :** un objet déjà sérialisé par un nom précédent n'est pas recopié. Le pickle porte une référence persistante vers lui (`persistent_id`), si bien qu'une instance reste instance de sa classe, que deux noms gardent leur alias et qu'une fonction rangée dans une liste reste la même.
-- **Objets enregistrés pour le partage :** seuls la valeur du nom et les objets tenus par au moins deux références (compteur de `sys.getrefcount`) peuvent être désignés par un nom suivant. Un objet tenu par son seul parent n'est atteint par aucun autre nom. La table d'identité reste ainsi petite, même pour de grandes listes de dicts.
+- **Objets enregistrés pour le partage :** un nom suivant ne peut désigner que trois sortes d'objets :
+  - la valeur du nom ;
+  - un objet tenu par plus d'une référence ;
+  - la cible d'une référence faible.
+
+  Un objet tenu par son seul parent n'est atteint par aucun autre nom. La table d'identité reste ainsi petite, même pour de grandes listes de dicts. Le compte de `sys.getrefcount` d'un objet à parent unique est étalonné au début de chaque sauvegarde, par le même code, sur une liste témoin. Ce compte dépend en effet de la façon dont l'interpréteur charge la variable de boucle : une référence empruntée compte un de moins.
 - **Objets jamais partagés :** les atomes, les tuples d'atomes, les modules, et les classes et fonctions que `dill` retrouve par leur nom sont écrits dans chaque pickle. Une fonction imbriquée d'un module, que `dill` recopie, est partagée comme un objet ordinaire.
-- **Copies de secours :** un nom « à risque » contient autre chose que des données simples (dict, list, set, tuple, atomes), ou renvoie à un nom à risque. Il peut échouer à la relecture. Pour chaque nom suivant qui désigne l'intérieur d'un nom à risque, un enregistrement de secours copie les seuls objets que ce nom utilise.
+- **Copies de secours :** un nom « à risque » peut échouer à la relecture. Il contient autre chose que des données simples (dict, list, set, tuple, atomes) et des objets, classes ou fonctions de la bibliothèque standard, ou il renvoie à un nom à risque. Un `datetime` ne rend donc pas un nom à risque ; une classe de `__main__` ou un module du projet, si. Pour chaque nom suivant qui désigne l'intérieur d'un nom à risque, un enregistrement de secours copie les seuls objets que ce nom utilise.
 - **Globales vivantes :** `dill` tourne en `recurse=False`, donc une fonction ou une méthode de `__main__` garde le namespace vivant comme globales.
 - **Échec :** un nom qui ne se sérialise pas est écarté seul.
 - **Plafonds :** chaque nom peut peser 16 Mio, un objet partagé comptant pour le premier nom qui le tient. Le fichier entier est plafonné à 256 Mio. Les noms passent d'abord : ceux qui ne tiennent plus dans ce budget sont écartés, et les enregistrements annexes ne prennent que ce qui reste.
@@ -87,7 +92,7 @@ Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_res
 
 `_restore_state` charge les noms dans l'ordre et lie chacun dès qu'il est chargé. Le code qui s'exécute pendant le chargement d'un nom suivant, comme une fonction de `__reduce__` ou un `__setstate__`, trouve donc les précédents. De chaque nom chargé, il ne garde que les objets que l'index désigne ; sans index, il les garde tous.
 
-- **Échec :** un nom qui ne se charge pas est listé dans `failed`. Un nom suivant qui désigne ses objets les prend dans sa copie de secours. Il n'échoue donc que si un objet qu'il atteint lui-même ne se relit pas, ou si sa copie manque. Les noms en échec sont relus une fois de plus à la fin, au cas où il leur manquait un nom placé plus loin dans le fichier.
+- **Échec :** un nom qui ne se charge pas est listé dans `failed`. Les noms en échec sont relus une fois de plus à la fin, dans l'ordre, au cas où il leur manquait un nom placé plus loin dans le fichier. Cette seconde passe est la dernière. Quand un nom y arrive, ceux dont il désigne les objets ont déjà été relus : chargés, ils lui donnent leurs objets ; encore en échec, ils sont perdus, et il prend sa copie de secours. Il n'échoue donc que si un objet qu'il atteint lui-même ne se relit pas, ou si sa copie manque.
 - **Autre format :** un fichier d'un autre format renvoie une erreur, que `harness_fork.restore` traduit en noms non restaurés.
 - **Dossier de lancement :** `harness_fork.restore` l'ajoute en fin de `sys.path` le temps de la restauration, comme le fera le bootstrap qui suit. Les modules du projet s'importent donc déjà.
 - **Fichiers ouverts :** un fichier n'est jamais rouvert. Sauvegardé par son chemin, il revient en souche fermée qui garde `name` et `mode`. Sauvegardé par numéro de descripteur, il échoue.
