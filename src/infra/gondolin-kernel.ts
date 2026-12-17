@@ -1,6 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, type Stats } from "node:fs";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { constants } from "node:os";
-import { join, posix, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -37,6 +38,48 @@ function portableOperation({ operation, flags }: FileAction) {
   }
 }
 
+function missing(error: unknown) {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** Nom enregistré d’un lien symbolique, que realpath suivrait. Introuvable ou ambigu : erreur. */
+async function linkName(parent: string, name: string, link: Stats): Promise<string> {
+  const names = await readdir(parent);
+  if (names.includes(name)) return name;
+  // Le pliage de casse de JavaScript n’est pas celui d’APFS (ſ, ß…) : comparer les inodes.
+  const matches: string[] = [];
+  for (const candidate of names) {
+    const stats = await lstat(join(parent, candidate)).catch(() => undefined);
+    if (stats?.ino === link.ino && stats.dev === link.dev) matches.push(candidate);
+  }
+  if (matches.length !== 1) throw new Error("Nom du lien introuvable.");
+  return matches[0]!;
+}
+
+/**
+ * Chemin invité réécrit avec les noms enregistrés sur le disque. Sur macOS, « .ENV » ouvre
+ * « .env » : un filtre qui compare des noms doit voir « .env ». Un lien final n’est suivi
+ * qu’avec follow. Une création garde le nom demandé, dans le dossier tel qu’il est enregistré.
+ */
+async function storedPath(hostRoot: string, guestPath: string, follow: boolean): Promise<string> {
+  const inside = posix.relative(guestRoot, guestPath);
+  if (!inside) return guestPath;
+  const host = join(hostRoot, ...inside.split("/"));
+  let stored: string;
+  const entry = await lstat(host).catch(error => { if (missing(error)) return undefined; throw error; });
+  if (entry && (follow || !entry.isSymbolicLink())) stored = await realpath(host);
+  else {
+    let parent: string;
+    try { parent = await realpath(dirname(host)); }
+    catch (error) { if (missing(error)) return guestPath; throw error; }
+    stored = join(parent, entry ? await linkName(parent, basename(host), entry) : basename(host));
+  }
+  const path = relative(hostRoot, stored);
+  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error("Chemin hors du projet.");
+  return path ? posix.join(guestRoot, ...path.split(sep)) : guestRoot;
+}
+
 function vmOptions({ authorize, image, readonly }: Options,
   { agentId, kind, cwd, snapshot, isolatedRoot }: KernelLaunch, filter?: Authorize): VMOptions {
   async function permits(rule: Authorize, action: KernelAction) {
@@ -44,15 +87,32 @@ function vmOptions({ authorize, image, readonly }: Options,
     catch { return false; }
   }
 
+  // Racine résolue une fois, pour retrouver les chemins invités dans ceux que donne realpath.
+  let hostRoot: Promise<string> | undefined;
+  async function filterAction(action: FileAction): Promise<FileAction> {
+    hostRoot ??= realpath(isolatedRoot ?? cwd);
+    const root = await hostRoot;
+    const stored: FileAction = { ...action, operation: portableOperation(action) };
+    for (const key of ["path", "oldPath", "newPath"] as const) {
+      // link(2) sur macOS suit la source d’un lien physique, l’invité Linux non : juger la cible.
+      // Sur un hôte Linux, le contrôle est seulement plus strict que nécessaire.
+      if (action[key]) stored[key] = await storedPath(root, action[key], action.operation === "link" && key === "oldPath");
+    }
+    return stored;
+  }
+
   async function allowed(action: KernelAction) {
     if (!await permits(authorize, action)) return false;
     if (filter === undefined) return true;
     if (action.type === "http") return permits(filter, action);
-    const operation = portableOperation(action);
+    let stored: FileAction;
+    // Un nom introuvable de façon fiable ne doit pas retomber sur celui de l’invité.
+    try { stored = await filterAction(action); }
+    catch { return false; }
     // rename et link : les deux noms doivent passer le même contrôle sur path.
     let granted = true;
-    for (const path of [action.path, action.oldPath, action.newPath]) {
-      if (path && !await permits(filter, { ...action, operation, path })) granted = false;
+    for (const path of [stored.path, stored.oldPath, stored.newPath]) {
+      if (path && !await permits(filter, { ...stored, path })) granted = false;
     }
     return granted;
   }

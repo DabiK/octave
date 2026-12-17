@@ -176,7 +176,8 @@ Détail d'une méthode : help(task.spawn)."""
         La fonction (def ou async def) est copiée au lancement et exécutée côté hôte dans un Python
         dédié, pas dans ton REPL. Au-delà de 2 s par décision, le filtre cesse de donner des accords.
         Utilise une fonction autonome, rapide et sans effets de bord, sans secret ni appel à task.
-        Fichier : action.type == 'filesystem', action.path est un PurePosixPath invité,
+        Fichier : action.type == 'filesystem', action.path est un PurePosixPath invité
+        écrit avec les noms du disque (sur macOS, .ENV arrive en .env),
         action.operation vaut notamment 'read', 'stat', 'list' ou 'write'. Liens et renommages :
         action.old_path et action.new_path si disponibles. HTTP : action.type == 'http',
         action.method, action.origin et action.pathname. Aucun contenu, en-tête ou paramètre de requête.
