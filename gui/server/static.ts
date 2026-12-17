@@ -33,7 +33,7 @@ export interface GuiServer {
 }
 
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".woff2": "font/woff2", ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
+  ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
 // Une clé tient en 1 Kio ; un lancement porte un chemin de 4 096 caractères au plus.
 const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_PAGES = 64;
 const digest = (value: string) => createHash("sha256").update(value).digest();
