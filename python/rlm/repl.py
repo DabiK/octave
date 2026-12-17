@@ -24,12 +24,12 @@ import platform
 import select
 import signal
 import sys
-import tempfile
 import threading
 import time
 import traceback
 import types
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -41,9 +41,8 @@ PROTOCOL_VERSION = 3
 DEFAULT_SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
 DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES = 16 * 1024 * 1024
 
-# Plain ASCII, never a pickle start: _restore_state sniffs it to tell v2 framed
-# payloads from legacy (single dill-pickled dict) ones.
-_SNAPSHOT_MAGIC = b"PRIME-AGENT-KERNEL-SNAPSHOT-V2\n"
+# Each record holds a JSON list of names and the dill pickle of those names together.
+_SNAPSHOT_MAGIC = b"OCTAVE-KERNEL-SNAPSHOT-V3\n"
 
 # Stream writes must fit one protocol frame: the host buffers whole lines
 # before its per-execution truncation, and raw fd writes already arrive as
@@ -58,14 +57,6 @@ _PAYLOAD_CAP = 16 * 1024 * 1024
 
 # Names the session bootstrap re-creates on every start; never snapshotted.
 _ALWAYS_SKIP = {"rlm", "mcp", "bash", "asyncio", "In", "Out", "get_ipython", "exit", "quit", "open"}
-# IPython-injected names that may appear in a snapshot payload; never restored.
-_RESTORE_SKIP = {"In", "Out", "get_ipython"}
-# The target of the last successful snapshot, remembered so an EOF shutdown
-# (the host process died without a graceful dispose) can flush the final
-# namespace before exit. `None` until this process has committed a snapshot:
-# an EOF before that must not overwrite the on-disk payload with a namespace
-# the host never considered durable.
-_last_snapshot_target: dict[str, Any] | None = None
 
 _protocol_fd: int = -1
 # The host's stderr before _setup_fds captures fd 2: the only channel that can
@@ -645,7 +636,7 @@ def _request_interrupt(target: str | None) -> None:
     # via signal.pthread_kill; Windows lacks pthread_kill, so _thread.interrupt_main
     # trips the same main-thread _sigint_handler (breaking pure-Python sync cells,
     # Windows time.sleep, and the finishing repr/drain while preserving
-    # _sigint_targets revalidation and snapshot/restore SIGINT parking).
+    # _sigint_targets revalidation).
     if hasattr(signal, "pthread_kill"):
         signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
     else:
@@ -919,30 +910,84 @@ class _CappedWriter:
         return size
 
 
-def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> dict[str, bytes]:
+_ATOMS = (int, float, complex, str, bytes, bool, type(None), type(Ellipsis), type(NotImplemented))
+# Compared by identity: a metaclass may redefine __eq__, even to raise.
+_ATOM_IDS = frozenset(map(id, _ATOMS))
+# Plain data: a pickle made only of these loads wherever Python runs.
+_PLAIN_IDS = _ATOM_IDS | frozenset(map(id, (dict, list, set, frozenset, tuple, bytearray)))
+
+
+# Classes of the standard library whose objects rebuild from plain data, without code of the user.
+# A closed list: an object of another class may raise when it loads, such as an exception whose
+# __init__ wants other arguments than those it keeps.
+_VALUE_CLASSES = frozenset({
+    "datetime.date", "datetime.datetime", "datetime.time", "datetime.timedelta", "datetime.timezone",
+    "decimal.Decimal", "fractions.Fraction", "uuid.UUID", "re.Pattern",
+    "pathlib.PurePosixPath", "pathlib.PosixPath", "pathlib.PureWindowsPath", "pathlib.WindowsPath",
+    "collections.OrderedDict", "collections.Counter", "collections.deque",
+})
+
+
+def _loads_anywhere(obj: Any, kind: type) -> bool:
+    """Plain data, an object of a class of _VALUE_CLASSES, or a class, function or module of the
+    standard library written by name: loading it runs no code of the user and cannot raise."""
+    if id(kind) in _PLAIN_IDS:
+        return True
+    try:
+        if isinstance(obj, types.ModuleType):
+            return obj.__name__.partition(".")[0] in sys.stdlib_module_names
+        if isinstance(obj, (type, types.FunctionType, types.BuiltinFunctionType)):
+            return obj.__module__.partition(".")[0] in sys.stdlib_module_names and _written_in_place(obj)
+        return f"{kind.__module__}.{kind.__qualname__}" in _VALUE_CLASSES and _written_in_place(kind)
+    except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: it may fail to load
+        return False
+
+
+def _written_in_place(obj: Any) -> bool:
+    """Objects every pickle writes for itself: atoms, tuples of atoms, modules, and the classes and
+    functions found by name. Two names never share them, so one never depends on the other's load."""
+    kind = type(obj)
+    if id(kind) in _ATOM_IDS:
+        return True
+    try:
+        if kind is tuple:
+            return all(id(type(item)) in _ATOM_IDS for item in obj)
+        if isinstance(obj, types.ModuleType):
+            return True
+        if kind is types.BuiltinFunctionType:
+            return isinstance(obj.__self__, types.ModuleType)
+        if isinstance(obj, type) or kind is types.FunctionType:
+            # dill writes by name only what it finds by name: a nested function is copied.
+            found: Any = sys.modules.get(obj.__module__) if obj.__module__ != "__main__" else None
+            for part in obj.__qualname__.split("."):
+                found = getattr(found, part, None)
+            return found is obj
+        return False
+    except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: share it, never inspect it again
+        return False
+
+
+def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> list[tuple[Any, bytes]]:
     """Framing damage is a corrupt snapshot: a restore error, never a partial namespace.
     Length fields are bounds-checked before their reads, so a corrupt header cannot force a huge
-    allocation; the writer's own per-record and aggregate caps bound every blob read, so a
-    sparse multi-gigabyte file cannot OOM the process either."""
+    allocation or a sparse multi-gigabyte file an OOM."""
     fh.seek(0, os.SEEK_END)
     size = fh.tell()
     fh.seek(len(_SNAPSHOT_MAGIC))
-    records: dict[str, bytes] = {}
+    records: list[tuple[Any, bytes]] = []
     total = 0
     while fh.tell() < size:
         header = fh.read(4)
         if len(header) < 4:
             raise ValueError("truncated snapshot record")
-        name_len = int.from_bytes(header, "little")
-        if fh.tell() + name_len + 8 > size:
+        key_len = int.from_bytes(header, "little")
+        if fh.tell() + key_len + 8 > size or key_len > max_bytes:
             raise ValueError("truncated snapshot record")
-        # The name is bounded by the same aggregate cap as the blobs: a
-        # corrupt or sparse snapshot declaring a multi-gigabyte name must
-        # fail the cap BEFORE the read allocates it (the same OOM class
-        # the blob caps close).
-        if name_len > max_bytes:
-            raise ValueError("snapshot record name exceeds the aggregate byte cap")
-        name = fh.read(name_len)
+        key = json.loads(fh.read(key_len))
+        # A name, the index of shared objects (null), or a rescue record ([owner, user]).
+        if not (type(key) is str or key is None or (type(key) is list and len(key) == 2
+                                                     and all(type(part) is int and part >= 0 for part in key))):
+            raise ValueError("unknown snapshot record key")
         raw_len = fh.read(8)
         blob_len = int.from_bytes(raw_len, "little")
         if len(raw_len) < 8 or fh.tell() + blob_len > size:
@@ -955,7 +1000,7 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         blob = fh.read(blob_len)
         if len(blob) < blob_len:
             raise ValueError("truncated snapshot record")
-        records[name.decode("utf-8")] = blob
+        records.append((key, blob))
     return records
 
 
@@ -963,299 +1008,169 @@ def _snapshot_state(
     ns: dict[str, Any],
     path: str,
     manifest_path: str,
-    max_bytes: int,
-    max_variable_bytes: int,
-    prune_oversized: bool,
-    committed: list[dict[str, Any]] | None = None,
+    excluded: Any = (),
+    max_bytes: int = DEFAULT_SNAPSHOT_MAX_BYTES,
+    max_variable_bytes: int = DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES,
 ) -> dict[str, Any]:
+    """Write the public names of ns to path, one pickle per name, in namespace order.
+
+    An object that an earlier name already pickled is written as a persistent reference to it,
+    not copied: two names keep sharing it, an instance keeps its class, a function stored in a
+    list stays the same function. Functions keep the live namespace as their globals
+    (dill recurse=False), so a restored method reads and rebinds the variables of the kernel it
+    is restored into. A name that fails to pickle is skipped alone.
+
+    A name that holds more than plain data, values of _VALUE_CLASSES and classes, functions and
+    modules of the standard library may fail to load. For each later name that refers inside it,
+    a rescue record copies just the objects that later name uses: it loads even when their owner
+    does not. After the names come the index of the objects later names refer to,
+    and the rescue records, as far as the budget allows. Each name may take max_variable_bytes,
+    shared objects counting for the first name that holds them; max_bytes bounds the file.
+    path and manifest_path must not exist: callers write into a fresh private directory.
+    """
     import datetime
 
     try:
         import dill
     except Exception as err:  # noqa: BLE001 - dill is provisioned by the host, not a hard dep
         return {"error": f"dill unavailable: {err}"}
-    dill.settings["recurse"] = True
 
-    saved: list[str] = []
+    names = [name for name in list(ns) if isinstance(name, str) and not name.startswith("_")
+             and name not in _ALWAYS_SKIP and name not in excluded]
+    records: list[tuple[bytes, bytes]] = []
     skipped: list[dict[str, str]] = []
-    oversized: list[str] = []
-    missing = object()
+    budget = max_bytes - len(_SNAPSHOT_MAGIC)
+    # id -> saved name position << 32 | memo index, for every object a saved name pickled: plain
+    # ints, which the garbage collector does not track. alive keeps those objects until the end,
+    # so no id is reused by another object meanwhile.
+    shared: dict[int, int] = {}
+    alive: list[Any] = []
+    roots: list[int] = []  # memo index of each saved value, -1 if it has none
+    risky: list[bool] = []  # the saved name holds more than plain data, or refers to such a name
+    later: dict[int, set[int]] = {}  # position -> memo indices that later names refer to
+    rescue: dict[tuple[int, int], dict[int, Any]] = {}  # (owner, user) -> objects of owner that user refers to
+    hits: dict[int, Any] = {}
+    refcount, weakrefs = sys.getrefcount, weakref.getweakrefcount
 
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    temps: list[str] = []
+    def scan(memo: dict[int, Any], value: Any, position: int, single: int) -> tuple[bool, int]:
+        """Register the objects of a memo that a later name may refer to: value, an object held by
+        more than `single` references here, and the target of a weak reference. Return whether
+        one of them may fail to load, and the highest count among the objects other than value.
+        A position below 0 only counts."""
+        risk, most = False, 0
+        for index, obj in memo.values():
+            count = refcount(obj)
+            kind = type(obj)
+            if obj is not value and count > most:
+                most = count
+            if not _loads_anywhere(obj, kind):
+                risk = True
+            if position >= 0 and (obj is value or count > single or (
+                    kind is not dict and kind is not list and weakrefs(obj))) and (
+                    kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj))):
+                shared[id(obj)] = position << 32 | index
+                alive.append(obj)
+        return risk, most
 
-    def stage_temp(target: str, mode: str):
-        # Unique same-directory temps: a fixed '.tmp' name could alias the other
-        # final path (clobbering it) or collide with a concurrent snapshot.
-        fd, name = tempfile.mkstemp(
-            dir=os.path.dirname(target) or ".", prefix=os.path.basename(target) + ".", suffix=".tmp"
-        )
-        temps.append(name)
+    class Pickler(dill.Pickler):
+        # Called for every object pickled: lookups bound as locals.
+        def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id, seen: Any = hits) -> Any:
+            hit = lookup(identity(obj))
+            if hit is not None:
+                seen[hit] = obj
+            return hit
+
+    class RescuePickler(dill.Pickler):
+        owner = 0
+
+        def persistent_id(self, obj: Any) -> Any:
+            hit = shared.get(id(obj))
+            return hit if hit is not None and hit >> 32 < self.owner else None
+
+    # The count of an object held by its parent alone, read by the same code: it depends on how
+    # the interpreter loads the loop variable (a borrowed reference counts one less).
+    probe = [[]]
+    pickler = Pickler(io.BytesIO(), protocol=5, recurse=False)
+    pickler.dump(probe)
+    single = scan(pickler.memo, probe, -1, 0)[1]
+
+    for name in names:
+        value = ns[name]
+        key = json.dumps(name).encode("utf-8")
+        cap = min(max_variable_bytes, budget - 12 - len(key))
+        buffer = io.BytesIO()
+        pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        hits.clear()
         try:
-            return os.fdopen(fd, mode), name
-        except BaseException:
-            os.close(fd)  # fdopen never took ownership: the raw fd would leak
-            raise
+            pickler.dump(value)
+        except Exception as err:  # noqa: BLE001 - skip this name, keep the others
+            if not isinstance(err, _SnapshotSizeLimitExceeded):
+                why = f"{type(err).__name__}: {_safe_str(err)[:200]}"
+            else:
+                why = "exceeds per-variable snapshot size cap" if cap == max_variable_bytes else "exceeds aggregate snapshot size cap"
+            skipped.append({"name": name, "reason": why})
+            continue
+        position = len(records)
+        risk = False
+        for hit, obj in hits.items():
+            owner, index = hit >> 32, hit & 0xFFFFFFFF
+            later.setdefault(owner, set()).add(index)
+            if risky[owner]:
+                risk = True
+                if index != roots[owner]:
+                    rescue.setdefault((owner, position), {})[index] = obj
+        # An object held by its parent alone is reached by no other name: it is never shared.
+        if scan(pickler.memo, value, position, single)[0]:
+            risk = True
+        roots.append(pickler.memo.get(id(value), (-1,))[0])
+        risky.append(risk)
+        blob = buffer.getvalue()
+        records.append((key, blob))
+        budget -= 12 + len(key) + len(blob)
+    hits.clear()
 
-    def discard_temps() -> None:
-        for stale in temps:
-            try:
-                os.remove(stale)
-            except OSError:
-                pass
+    # The names come first in the budget; without these records, a restore keeps every object
+    # and a name fails along with the name whose objects it uses.
+    extras: list[tuple[bytes, bytes]] = []
+    index = json.dumps({str(owner): sorted(indices) for owner, indices in later.items()}).encode("utf-8")
+    if len(index) <= min(max_variable_bytes, budget - 16):
+        extras.append((b"null", index))
+        budget -= 16 + len(index)
+    for (owner, user), objects in rescue.items():
+        key = json.dumps([owner, user]).encode("utf-8")
+        cap = min(max_variable_bytes, budget - 12 - len(key))
+        if cap <= 0:
+            break
+        buffer = io.BytesIO()
+        pickler = RescuePickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        pickler.owner = owner
+        try:
+            pickler.dump(objects)
+        except Exception:  # noqa: BLE001 - without its rescue, user fails along with owner
+            continue
+        extras.append((key, buffer.getvalue()))
+        budget -= 12 + len(key) + len(extras[-1][1])
 
-    # Stage both temps before replacing anything: any failure up to the first
-    # replace leaves the previous payload+manifest pair fully intact.
-    stage = "write"
-    parked: list[int] = []
-    handler_installed = False
-    previous = None
+    def private_file(target: str) -> Any:
+        return open(target, "xb", opener=lambda file, flags: os.open(file, flags, 0o600))
+
+    total = len(_SNAPSHOT_MAGIC)
     try:
-        try:
-            if max_bytes < len(_SNAPSHOT_MAGIC):
-                # Even the header alone busts the cap: keep the committed-payload <= cap invariant.
-                return {"error": "write failed: snapshot exceeds aggregate snapshot size cap"}
-            fh, tmp = stage_temp(path, "wb")
-            with fh:
-                # Single pass: each variable is dill-serialized exactly once, streamed
-                # into the staged temp. The record header is charged against the aggregate
-                # cap up front, so a completed record can never overflow it (no prefix re-dump).
-                total = fh.write(_SNAPSHOT_MAGIC)
-                for name in list(ns.keys()):
-                    if name.startswith("_") or name in _ALWAYS_SKIP:
-                        continue
-                    value = ns.get(name, missing)
-                    if value is missing:
-                        # A background thread deleted the name after the key listing.
-                        skipped.append({"name": name, "reason": "deleted during snapshot"})
-                        continue
-                    try:
-                        encoded = name.encode("utf-8")
-                    except UnicodeEncodeError as err:
-                        # A lone-surrogate name (e.g. "\ud800") cannot ride the
-                        # v2 record header; skip it like any other unserializable
-                        # name instead of failing the whole snapshot.
-                        skipped.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
-                        continue
-                    # Record header: 4-byte name length + 8-byte blob length, plus the name itself.
-                    budget = max_bytes - total - 12 - len(encoded)
-                    # Prune mode measures at the full per-variable cap: only that cap decides
-                    # pruned-ness, and the write always re-measures — in-place mutation
-                    # defeats any name-based size tracking from an earlier dump.
-                    limit = max_variable_bytes if prune_oversized else min(max_variable_bytes, budget)
-                    buffer = io.BytesIO()
-                    try:
-                        dill.dump(value, _CappedWriter(buffer, limit))
-                        blob = buffer.getvalue()
-                    except _SnapshotSizeLimitExceeded:
-                        if not prune_oversized and budget < max_variable_bytes:
-                            skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
-                        else:
-                            skipped.append({"name": name, "reason": "exceeds per-variable snapshot size cap"})
-                            oversized.append(name)
-                        continue
-                    except Exception as err:  # noqa: BLE001 - one unpicklable name must not abort the snapshot
-                        skipped.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
-                        continue
-                    if total + 12 + len(encoded) + len(blob) > max_bytes:
-                        # Only reachable in prune mode, where the measurement cap ignores the budget.
-                        skipped.append({"name": name, "reason": "exceeds aggregate snapshot size cap"})
-                        continue
-                    fh.write(len(encoded).to_bytes(4, "little"))
-                    fh.write(encoded)
-                    fh.write(len(blob).to_bytes(8, "little"))
-                    fh.write(blob)
-                    total += 12 + len(encoded) + len(blob)
-                    saved.append(name)
-                saved.sort()
-                pruned = sorted(name for name in oversized if name in ns) if prune_oversized else []
-                manifest = {
-                    "version": 1,
-                    "savedNames": saved,
-                    "skipped": skipped,
-                    "pruned": pruned,
-                    "bytes": total,
+        with private_file(path) as fh:
+            fh.write(_SNAPSHOT_MAGIC)
+            for key, blob in records + extras:
+                fh.write(len(key).to_bytes(4, "little") + key + len(blob).to_bytes(8, "little"))
+                fh.write(blob)
+                total += 12 + len(key) + len(blob)
+        saved = sorted(json.loads(key) for key, _ in records)
+        manifest = {"version": 1, "savedNames": saved, "skipped": skipped, "bytes": total,
                     "pythonVersion": sys.version.split()[0],
-                    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                }
-                stage = "manifest write"
-                fh, manifest_tmp = stage_temp(manifest_path, "w")
-                with fh:
-                    json.dump(manifest, fh)
-        except BaseException as err:  # noqa: BLE001 - Exception -> error dict, rest propagates
-            if not isinstance(err, Exception):
-                raise  # e.g. KeyboardInterrupt: clean up (outer finally), then propagate
-            return {"error": f"{stage} failed: {err}"}
-
-        # A SIGINT-raised KeyboardInterrupt anywhere from the first commit through the
-        # last cleanup removal would desync payload/manifest/namespace or misreport a
-        # committed snapshot: park SIGINT until the end; it is consumed, see below.
-        previous = signal.signal(signal.SIGINT, lambda signum, frame: parked.append(signum))
-        handler_installed = True
-        try:
-            os.replace(tmp, path)
-        except OSError as err:
-            return {"error": f"write failed: {err}"}
-        try:
-            os.replace(manifest_tmp, manifest_path)
-        except OSError as err:
-            # Fail before the prune deletions so a bad manifest path never destroys state.
-            return {"error": f"manifest write failed: {err}"}
-        for name in pruned:
-            ns.pop(name, None)
-        result = {"saved": saved, "skipped": skipped, "pruned": pruned, "bytes": total}
-        # Publish while still parked: a later KeyboardInterrupt into this task finds the committed result (see _handle_state).
-        if committed is not None:
-            committed.append(result)
-    finally:
-        # The one guaranteed cleanup point (unique owned names: after a successful
-        # commit the renamed temps no longer exist, so this is a no-op). It runs with
-        # SIGINT still parked; the nested finally makes the restore the guaranteed
-        # last action even when cleanup itself fails.
-        try:
-            discard_temps()
-        finally:
-            if handler_installed:
-                signal.signal(signal.SIGINT, previous)
-                # The parked SIGINT is consumed, not re-raised: with the manifest committed and
-                # the namespace pruned, the destructive snapshot has succeeded, and re-raising
-                # would misreport it as failed and risk the host discarding the only copy of
-                # the pruned variables. The interrupt targeted this now-complete request.
-    return result
-
-
-def _revive_with_live_globals(
-    value: Any,
-    ns: dict[str, Any],
-    backfill: list[tuple[str, Any]] | None = None,
-    memo: dict[int, Any] | None = None,
-) -> Any:
-    """Rebind restored __main__ callables onto the live namespace, collecting
-    names their saved globals carry but ns lacks as backfill for the caller
-    to apply at commit (live ns values always win)."""
-    import functools
-
-    if memo is None:
-        memo = {}
-    if id(value) in memo:
-        return memo[id(value)]
-
-    def revive(dep: Any) -> Any:
-        return _revive_with_live_globals(dep, ns, backfill, memo)
-
-    if isinstance(value, functools.partial):
-        # No placeholder memo entry: a partial is immutable, so it could never be patched;
-        # every cycle passes through a function, which is memoized before recursing.
-        rebuilt = revive(value.func)
-        changed = rebuilt is not value.func
-        args = []
-        keywords = {}
-        for arg in value.args:
-            revived = revive(arg)
-            changed = changed or revived is not arg
-            args.append(revived)
-        for key, arg in value.keywords.items():
-            revived = revive(arg)
-            changed = changed or revived is not arg
-            keywords[key] = revived
-        if not changed:
-            # An unchanged partial still carries its original attributes:
-            # __main__ callables there would keep frozen snapshot globals, so
-            # revive them in place. Memoize first — an attribute can cycle
-            # back to this partial.
-            memo[id(value)] = value
-            value.__dict__.update({key: revive(attr) for key, attr in value.__dict__.items()})
-            return value
-        rebuilt_partial = functools.partial(rebuilt, *args, **keywords)
-        # Memoize before the attribute walk: attributes can hold the partial
-        # itself (a self-cycle or mutual partials), and unlike the function
-        # branch below there is no outer memo entry yet. Once set, the
-        # not-changed fast path also returns the rebuilt one.
-        memo[id(value)] = rebuilt_partial
-        rebuilt_partial.__dict__.update({key: revive(attr) for key, attr in value.__dict__.items()})
-        return rebuilt_partial
-    atoms = (int, float, str, bytes, bool, type(None))
-    # dill loads __main__.__dict__ by reference, so a saved globals() IS the live ns: never walk it.
-    if value is ns:
-        return value
-    if isinstance(value, (list, dict, set)):
-        # Memoized before recursing and revived in place: cycles and identity come for free.
-        # Skipping atoms keeps the walk over million-element containers near dill.loads cost.
-        memo[id(value)] = value
-        if isinstance(value, set):
-            # Iterate a snapshot: discard+add during iteration would skip members.
-            for item in list(value):
-                revived = item if type(item) in atoms else revive(item)
-                if revived is not item:
-                    value.discard(item)
-                    value.add(revived)
-        elif isinstance(value, list):
-            for key, item in enumerate(value):
-                revived = item if type(item) in atoms else revive(item)
-                if revived is not item:
-                    value[key] = revived
-        else:
-            # Keys can be __main__ callables too: revive them, or lookups
-            # through the dict keep observing frozen globals. The snapshot
-            # tolerates the delete+reinsert a rebuilt key needs.
-            for key, item in list(value.items()):
-                revived = item if type(item) in atoms else revive(item)
-                revived_key = key if type(key) in atoms else revive(key)
-                if revived_key is not key:
-                    del value[key]
-                    value[revived_key] = revived
-                elif revived is not item:
-                    value[key] = revived
-        return value
-    if type(value) is tuple:
-        items = tuple(item if type(item) in atoms else revive(item) for item in value)
-        if all(new is old for new, old in zip(items, value)):
-            items = value
-        return memo.setdefault(id(value), items)
-    if type(value) is frozenset:
-        # Immutable: rebuild when any member revived (identity equality makes
-        # the comparison exact — a rebuilt function never equals the original).
-        items = frozenset(item if type(item) in atoms else revive(item) for item in value)
-        if items == value:
-            items = value
-        return memo.setdefault(id(value), items)
-    if not isinstance(value, types.FunctionType) or value.__module__ != "__main__":
-        return value
-    # Defaults and cell contents are revived only after the rebound function is memoized, so a
-    # function reachable from its own defaults or closure resolves to it. Cells are revived in
-    # place: holders this walk never sees (attribute-held siblings) must keep sharing them.
-    rebound = types.FunctionType(value.__code__, ns, value.__name__, None, value.__closure__)
-    memo[id(value)] = rebound
-    if backfill is not None:
-        for name, dep in value.__globals__.items():
-            # Snapshots never save _-prefixed or skip-listed names; backfill must not smuggle them past that policy.
-            if name in ns or name.startswith("_") or name in _ALWAYS_SKIP or name in _RESTORE_SKIP:
-                continue
-            backfill.append((name, revive(dep)))
-    if value.__defaults__:
-        rebound.__defaults__ = tuple(revive(dep) for dep in value.__defaults__)
-    if value.__kwdefaults__:
-        rebound.__kwdefaults__ = {key: revive(dep) for key, dep in value.__kwdefaults__.items()}
-    for cell in value.__closure__ or ():
-        if id(cell) in memo:
-            continue
-        memo[id(cell)] = cell
-        try:
-            contents = cell.cell_contents
-        except ValueError:
-            continue
-        cell.cell_contents = revive(contents)
-    rebound.__doc__ = value.__doc__
-    rebound.__dict__.update({key: revive(attr) for key, attr in value.__dict__.items()})
-    rebound.__annotations__ = value.__annotations__
-    rebound.__qualname__ = value.__qualname__
-    rebound.__module__ = value.__module__
-    # PEP 695 generics carry their type params here on 3.12+; plain 3.11
-    # functions lack the attribute entirely, hence the getattr guard.
-    params = getattr(value, "__type_params__", None)
-    if params is not None:
-        rebound.__type_params__ = params
-    return rebound
+                    "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        with private_file(manifest_path) as fh:
+            fh.write(json.dumps(manifest).encode("utf-8"))
+    except OSError as err:
+        return {"error": f"write failed: {err}"}
+    return {"saved": saved, "skipped": skipped, "bytes": total}
 
 
 class _RestoredFileStub(io.IOBase):
@@ -1265,6 +1180,9 @@ class _RestoredFileStub(io.IOBase):
     I/O calls raise ValueError("I/O operation on closed file.") like any
     closed file. It never touches the path it names.
     """
+
+    # The kernel runs as __main__: named by its import path, the stub pickles by reference.
+    __module__ = "rlm.repl"
 
     def __init__(self, name: Any, mode: Any) -> None:
         super().__init__()
@@ -1310,216 +1228,95 @@ def _snapshot_unpickler(dill: Any) -> type:
     return GuardedUnpickler
 
 
-def _restore_state(
-    ns: dict[str, Any],
-    path: str,
-    committed: list[dict[str, Any]] | None = None,
-    max_bytes: int | None = None,
-    max_variable_bytes: int | None = None,
-) -> dict[str, Any]:
-    if not os.path.exists(path):
-        return {"restored": [], "failed": [], "reason": "snapshot not found"}
+def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
+    """Load every name of a snapshot into ns, in order, binding each as soon as it loads: code that
+    runs while a later name loads (a __reduce__ function, a __setstate__) finds the earlier ones.
+
+    A reference to an object of an earlier name resolves to the object that name loaded. The failed
+    names are tried once more at the end, in order, for a name they needed that comes later in the
+    file. In that final pass only, a reference to a name still lost takes the rescue record of the
+    referring name, a copy of the objects it uses: a name fails only if an object it reaches does
+    not load.
+    """
     try:
         import dill
     except Exception as err:  # noqa: BLE001
         return {"error": f"dill unavailable: {err}"}
-    unpickler = _snapshot_unpickler(dill)
     try:
         with open(path, "rb") as fh:
-            if fh.read(len(_SNAPSHOT_MAGIC)) == _SNAPSHOT_MAGIC:
-                payload = _read_snapshot_records(
-                    fh,
-                    max_bytes if max_bytes is not None else DEFAULT_SNAPSHOT_MAX_BYTES,
-                    (
-                        max_variable_bytes
-                        if max_variable_bytes is not None
-                        else DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES
-                    ),
-                )
-            else:
-                # Legacy: one dill-pickled dict; old snapshot files must keep restoring.
-                fh.seek(0)
-                payload = unpickler(fh).load()
-    except Exception as err:  # noqa: BLE001 - a corrupt snapshot yields an empty restore
+            if fh.read(len(_SNAPSHOT_MAGIC)) != _SNAPSHOT_MAGIC:
+                return {"error": "unknown snapshot format"}
+            records = _read_snapshot_records(fh, DEFAULT_SNAPSHOT_MAX_BYTES, DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)
+    except Exception as err:  # noqa: BLE001 - a corrupt snapshot restores nothing
         return {"error": f"load failed: {_safe_str(err)}"}
-    if not isinstance(payload, dict):
-        return {"error": "corrupt snapshot: not a dict"}
 
-    staged: dict[str, Any] = {}
-    failed: list[dict[str, str]] = []
-    for name, blob in payload.items():
-        if name in _RESTORE_SKIP:
-            continue
-        try:
-            staged[name] = unpickler(io.BytesIO(blob)).load()
-        except Exception as err:  # noqa: BLE001 - revive every other name regardless
-            failed.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
-    # Revive every staged name before parking: a failure must never abort the
-    # apply halfway and leave the namespace half old, half new.
-    prepared: dict[str, Any] = {}
-    backfill: list[tuple[str, Any]] = []
-    revive_failed: list[dict[str, str]] = []
-    for name, value in staged.items():
-        # The backfill entries a name's revival produced merge only if THAT
-        # name revives: a failed revival adds nothing (its saved globals
-        # would partially restore state the failure report says failed).
-        name_backfill: list[tuple[str, Any]] = []
-        try:
-            prepared[name] = _revive_with_live_globals(value, ns, name_backfill)
-        except Exception as err:  # noqa: BLE001 - one broken revival must not abort the restore
-            revive_failed.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
-            continue
-        backfill.extend(name_backfill)
-    result = {"restored": sorted(prepared), "failed": failed + revive_failed}
-    # Park SIGINT across the whole apply so it is all-or-nothing; the parked interrupt is consumed by the commit (as in snapshot).
-    previous = signal.signal(signal.SIGINT, lambda signum, frame: None)
-    try:
-        for name, value in prepared.items():
-            ns[name] = value
-        for name, value in backfill:
-            # prepared names already sit in ns here: a restored value always beats backfill.
-            if name not in ns:
-                ns[name] = value
-        # Publish while still parked: a later KeyboardInterrupt into this task finds the committed result (see _handle_state).
-        if committed is not None:
-            committed.append(result)
-    finally:
-        signal.signal(signal.SIGINT, previous)
-    return result
-
-
-async def _handle_state(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    """Run snapshot/restore as an interruptible task and reply in the done event."""
-    rid = req["id"]
-    committed: list[dict[str, Any]] = []
-
-    async def run() -> dict[str, Any]:
-        if req["type"] == "snapshot":
-            prune = req.get("prune_oversized", False)
-            if not isinstance(prune, bool):
-                return {"error": "prune_oversized must be a boolean"}
-            for field in ("max_bytes", "max_variable_bytes"):
-                # Any present value must be a non-negative int; a JSON null is not a valid way to ask
-                # for the default, and a negative cap would prune every user variable from ns.
-                if field in req and (
-                    isinstance(req[field], bool) or not isinstance(req[field], int) or req[field] < 0
-                ):
-                    return {"error": f"{field} must be a non-negative integer"}
-            # realpath resolves symlinks, so aliased paths cannot silently clobber the payload.
-            if os.path.realpath(req["path"]) == os.path.realpath(req["manifest_path"]):
-                return {"error": "path and manifest_path must differ"}
-            with file_guard.suppress():
-                return _snapshot_state(
-                    ns,
-                    req["path"],
-                    req["manifest_path"],
-                    req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-                    req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
-                    prune,
-                    committed,
-                )
-        with file_guard.suppress():
-            return _restore_state(
-                ns,
-                req["path"],
-                committed,
-                req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-                req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
-            )
-
-    assert _loop is not None
-    task = _loop.create_task(run())
-    outcome: tuple[str, Any, dict[str, Any] | None] | None = None
-    try:
-        outcome = await _run_guarded(task, rid)
-        interrupted = rid in _interrupted
-        _finish_request(rid)  # no post-run repr/drain: close the interrupt window now
-    except KeyboardInterrupt:
-        # A finishing-targeted SIGINT can raise anywhere between _run_guarded's
-        # finally publishing _finishing_rid and _finish_request clearing it; the
-        # handler only raises once _finishing_rid is set, so the task is already
-        # complete (destructively so for a pruning snapshot). Consume the
-        # interrupt and report the task's real outcome; escaping to the backstop
-        # would misreport a committed snapshot as failed.
-        interrupted = rid in _interrupted
-        _finish_request(rid)
-        if outcome is None:
-            # The KeyboardInterrupt pre-empted _run_guarded's return: recover
-            # the completed task's outcome with _run_guarded's failure mapping.
+    names = [(key, blob) for key, blob in records if type(key) is str]
+    rescues = {(key[0], key[1]): blob for key, blob in records if type(key) is list}
+    keep: dict[int, set[int]] | None = None  # without the index, every object stays
+    for key, blob in records:
+        if key is None:
             try:
-                outcome = ("ok", task.result(), None)
-            except asyncio.CancelledError as exc:
-                event = _interrupt_event(rid, exc) if interrupted else _error_event(rid, exc)
-                outcome = ("error", None, event)
-            except BaseException as exc:  # noqa: BLE001 - every request failure becomes an error event
-                outcome = ("error", None, _error_event(rid, exc))
-    status, result, error = outcome
-    if (
-        committed
-        and interrupted
-        and error is not None
-        and error.get("ename") == "KeyboardInterrupt"
-    ):
-        # Recover only a protocol interrupt that landed after the commit; a user KeyboardInterrupt keeps interrupted reporting.
-        status, result, error = "ok", committed[0], None
-    if status != "ok":
-        reason = "interrupted" if error and error.get("ename") == "KeyboardInterrupt" else (
-            f"{error.get('ename')}: {error.get('evalue')}" if error else "failed"
-        )
-        _send({"event": "done", "id": rid, "status": "error", "reason": reason})
-        return
-    if "error" in result:
-        _send({"event": "done", "id": rid, "status": "error", "reason": result["error"]})
-        return
-    if req["type"] == "snapshot":
-        global _last_snapshot_target
-        _last_snapshot_target = {
-            "path": req["path"],
-            "manifest_path": req["manifest_path"],
-            "max_bytes": req.get("max_bytes", DEFAULT_SNAPSHOT_MAX_BYTES),
-            "max_variable_bytes": req.get("max_variable_bytes", DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES),
-        }
-    _send({"event": "done", "id": rid, "status": "ok", **result})
+                keep = {int(owner): {int(index) for index in indices} for owner, indices in json.loads(blob).items()}
+            except Exception:  # noqa: BLE001
+                keep = None
+    memos: list[dict[int, Any] | None] = [None] * len(names)
+    rescued: dict[tuple[int, int], dict[int, Any]] = {}
+    failed: dict[str, str] = {}
 
+    class Loader(_snapshot_unpickler(dill)):
+        before = 0  # references must point to an earlier name
+        rescue = False  # an owner that failed is final: take the rescue copy
 
-def _flush_final_snapshot(ns: dict[str, Any]) -> None:
-    """EOF-only best-effort final snapshot before exit.
+        def persistent_load(self, pid: Any) -> Any:
+            owner, index = divmod(pid, 1 << 32) if type(pid) is int else (-1, 0)
+            if not 0 <= owner < self.before:
+                raise pickle.UnpicklingError("refers to an unknown name")
+            table = memos[owner]
+            if table is None and self.rescue:
+                table = salvage(owner, self.before)
+            if table is None:
+                raise pickle.UnpicklingError(f"refers to {names[owner][0]}, not restored")
+            if index not in table:
+                raise pickle.UnpicklingError(f"refers to {names[owner][0]}, not restored")
+            return table[index]
 
-    The host died without a graceful dispose (crash, SIGKILL, worker exit
-    path that skipped `shutdown`), so its debounced snapshots stop at the
-    last one. Flush the current namespace to the last-known target so a
-    resume revives state up to the EOF instead of up to the debounce.
-    Atomic staging (temp + rename) means an interrupted flush leaves the
-    previous payload intact, never a torn one.
-    """
-    target = _last_snapshot_target
-    if target is None:
-        return
-    try:
-        with file_guard.suppress():
-            _snapshot_state(
-                ns,
-                target["path"],
-                target["manifest_path"],
-                target["max_bytes"],
-                target["max_variable_bytes"],
-                False,
-                None,
-            )
-    except BaseException:  # noqa: BLE001 - never block or crash the shutdown path
-        pass
+    def read(blob: bytes, before: int, rescue: bool) -> tuple[Any, Any]:
+        loader = Loader(io.BytesIO(blob), ignore=True)
+        loader.before, loader.rescue = before, rescue
+        return loader.load(), loader
 
+    def salvage(owner: int, user: int) -> dict[int, Any]:
+        if (owner, user) not in rescued:
+            rescued[(owner, user)] = {}
+            if (owner, user) in rescues:
+                try:
+                    objects = read(rescues[(owner, user)], owner, True)[0]
+                except Exception:  # noqa: BLE001 - user then fails along with owner
+                    objects = None
+                if type(objects) is dict:
+                    rescued[(owner, user)] = objects
+        return rescued[(owner, user)]
 
-def _list_names(ns: dict[str, Any]) -> list[str]:
-    """User-defined top-level names, filtered like the snapshot."""
-    # Non-string keys (globals()[1] = 1) are not user-listable names.
-    return sorted(
-        name for name in ns if isinstance(name, str) and not name.startswith("_") and name not in _ALWAYS_SKIP
-    )
+    def load(position: int, rescue: bool) -> None:
+        name, blob = names[position]
+        try:
+            ns[name], loader = read(blob, position, rescue)
+        except Exception as err:  # noqa: BLE001 - this name alone fails
+            failed[name] = f"{type(err).__name__}: {_safe_str(err)[:200]}"
+            return
+        memo = loader.memo.copy()
+        memos[position] = memo if keep is None else {index: memo[index] for index in keep.get(position, ()) if index in memo}
+        failed.pop(name, None)
 
-
-async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
+    # The second pass is final, in order: an owner retried before the names that use its objects
+    # either loads or is lost, and only then do they take their rescue copies.
+    for position in range(len(names)):
+        load(position, False)
+    for position, (name, _) in enumerate(names):
+        if name in failed:
+            load(position, True)
+    restored = sorted(name for position, (name, _) in enumerate(names) if memos[position] is not None)
+    return {"restored": restored, "failed": [{"name": name, "reason": why} for name, why in failed.items()]}
 
 
 async def _handle_request(
@@ -1546,20 +1343,14 @@ async def _handle_request(
 async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     while True:
         req = await queue.get()
-        # A cell (or a snapshot-restored prior handler) may have rebound SIGINT; the
+        # A cell may have rebound SIGINT; the
         # protocol handler must own it before each request. Mid-cell rebinds remain
         # that cell's own problem for that cell only.
         signal.signal(signal.SIGINT, _sigint_handler)
         rtype = req.get("type")
         if rtype == "shutdown":
             rid = req.get("id")
-            # Captured before any await: a cell that settles during the waits
-            # below leaves `_cell_tasks` but still needs the second flush.
             cells = set(_cell_tasks)
-            if req.get("eof"):
-                # Host stdin closed without a shutdown request: the host
-                # process is gone, so this is the last chance to persist.
-                _flush_final_snapshot(ns)
             # A cell still running at shutdown gets a short grace (a cell
             # whose host request just failed finishes with that error), then
             # its handler reports the cancellation as its error and done.
@@ -1569,11 +1360,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
                     for task in list(_cell_tasks):
                         task.cancel()
                     await asyncio.wait(set(_cell_tasks), timeout=0.5)
-                if req.get("eof"):
-                    # The first flush ran before these cells settled; it stays
-                    # first because the owner watchdog may exit at any moment.
-                    # Persist the settled cells' last writes too.
-                    _flush_final_snapshot(ns)
             # Kill live bash children now; atexit would wait on parked executor threads.
             _kill_live_handles()
             if isinstance(rid, str):
@@ -1586,10 +1372,6 @@ async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> No
             task = asyncio.get_running_loop().create_task(_handle_request(_handle_execute, req, ns))
             _cell_tasks.add(task)
             task.add_done_callback(_cell_tasks.discard)
-        elif rtype in ("snapshot", "restore"):
-            await _handle_request(_handle_state, req, ns)
-        elif rtype == "list_names":
-            await _handle_request(_handle_list_names, req, ns)
 
 
 def _handle_bash_activity(req: dict[str, Any]) -> None:
@@ -1628,9 +1410,6 @@ def _cap_bash_activity_frame(frame: dict[str, Any]) -> None:
 
 _REQUIRED_FIELDS = {
     "execute": ("id", "code"),
-    "snapshot": ("id", "path", "manifest_path"),
-    "restore": ("id", "path"),
-    "list_names": ("id",),
     "bash_activity": ("id", "action"),
     "shutdown": (),
 }
@@ -1685,7 +1464,7 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         # by the runtime, not by an arbitrary PID supplied by the client.
         _handle_bash_activity(req)
         return
-    if rtype in ("execute", "snapshot", "restore"):
+    if rtype == "execute":
         with _interrupt_lock:
             # A reused in-flight id would corrupt interrupt/finish bookkeeping.
             duplicate = req["id"] in _inflight
@@ -1720,12 +1499,10 @@ def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
                 _handle_request_line(raw, queue)
             except BaseException as err:  # noqa: BLE001
                 _protocol_error(f"{type(err).__name__}: {_safe_str(err)}")
-    # Host closed stdin: shut the runtime down. The marker distinguishes
-    # this from the host's explicit shutdown request (which runs after the
-    # host flushed its own final snapshot, so no runtime-side flush runs).
+    # Host closed stdin: shut the runtime down.
     _fail_pending_sync_host_requests()
     _loop.call_soon_threadsafe(_fail_pending_host_requests)
-    _loop.call_soon_threadsafe(queue.put_nowait, {"type": "shutdown", "eof": True})
+    _loop.call_soon_threadsafe(queue.put_nowait, {"type": "shutdown"})
 
 
 def _resolve_owner_pid() -> int:
@@ -1863,8 +1640,11 @@ def main() -> None:
     _start_owner_watchdog()
 
     # Alias the executing module so an in-cell `from rlm.repl import emit`
-    # binds the live module, not a second copy.
+    # binds the live module, not a second copy. The package attribute too:
+    # dill finds a class of this module by getattr(rlm, "repl").
     sys.modules.setdefault("rlm.repl", sys.modules[__name__])
+    if "rlm" in sys.modules and not hasattr(sys.modules["rlm"], "repl"):
+        sys.modules["rlm"].repl = sys.modules["rlm.repl"]
     # A real __main__ module makes dill pickle user functions/classes by value.
     user_module = types.ModuleType("__main__")
     user_module.__dict__["__builtins__"] = __builtins__

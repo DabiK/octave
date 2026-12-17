@@ -1,6 +1,7 @@
 import syncFs from "node:fs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -49,11 +50,11 @@ function setup(t: TestContext) {
     try { for (const close of cleanup) await close(); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
-  const load = (id?: string) => loadResume(root, process.cwd(), id);
+  const load = (id?: string, cwd = process.cwd()) => loadResume(root, cwd, id);
   async function start(stream: StreamFn, options: SessionOptions = {}, mode: "chat" | "one-shot" = "chat") {
     const from = options.resume?.transcript;
     const model = from?.model ?? selector;
-    const log = new SessionLog({ root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
+    const log = new SessionLog({ cwd: options.cwd, root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
       environment: {}, secrets: options.secrets });
     let session: AgentSession | undefined;
     const close = async () => { try { await session?.close(); } finally { log.finish("finished"); } };
@@ -122,6 +123,263 @@ test("une variable non sérialisable est signalée", limit, async t => {
   assert.equal(resumed?.type, "session_resumed");
   assert.deepEqual(resumed?.data.failed, ["generateur"]);
   assert.equal(next.log.identity.resumedFrom, old.id);
+});
+
+/** Un premier tour exécute `before`, la session reprise exécute `after` : la reprise doit l'imprimer sans erreur. */
+async function resumeAndRun(t: TestContext, before: string, after: string, marker: string, cwd?: string) {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, before) : reply(model, "Prêt"), { cwd });
+  await old.session.runTurn("Prépare l'état");
+  await old.close();
+  let notice = "", result = "";
+  const next = await start((model, context) => {
+    if (!notice) {
+      notice = JSON.stringify(context.messages.at(-1));
+      return cell(model, after, "python-2");
+    }
+    result = JSON.stringify(context.messages.at(-1));
+    return reply(model, "Vérifié");
+  }, { cwd, resume: await load(old.id, cwd) });
+  await next.session.runTurn("Vérifie l'état");
+  assert.match(result, new RegExp(marker), result);
+  return { old, notice };
+}
+
+test("les classes, les méthodes et les objets partagés reviennent à l'identique", limit, async t => {
+  const { old } = await resumeAndRun(t, [
+    "limit = 10", "k = 0", "def helper(): return 'ancien'",
+    "class Compteur:", "    def lire(self): return limit", "    def appeler(self): return helper()",
+    "    def avancer(self):", "        global k", "        k += 1", "        return k",
+    "c = Compteur()", "def f(): return 1", "handlers = [f]", "a = [1]", "b = a", "pile = []", "empiler = pile.append",
+    "cfg = {'x': [1]}", "sous = cfg['x']", "import weakref", "class Noeud: pass", "cache = {'k': Noeud()}", "lien = weakref.ref(cache['k'])",
+  ].join("\n"), [
+    "limit = 99", "def helper(): return 'nouveau'",
+    "assert isinstance(c, Compteur), 'instance détachée de sa classe'",
+    "assert c.lire() == 99 and c.appeler() == 'nouveau', 'méthodes liées à une copie des globales'",
+    "assert c.avancer() == 1 and k == 1, 'global modifiée dans une copie'",
+    "assert handlers[0] is f, 'fonction dupliquée'", "assert a is b, 'alias perdu'",
+    "empiler(1)", "assert pile == [1], 'méthode liée détachée de sa liste'",
+    "assert sous is cfg['x'], 'objet intérieur dupliqué'", "assert lien() is cache['k'], 'référence faible morte'", "print('IDENTIQUE')",
+  ].join("\n"), "IDENTIQUE");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+});
+
+test("une valeur non sérialisable n'emporte que les noms qui en dépendent", limit, async t => {
+  // mixte et compte ne se sérialisent pas : ils sont écartés seuls, et a, b, c, d restent deux listes partagées.
+  const { old, notice } = await resumeAndRun(t, "import itertools, socket\na = [1]\nb = a\nmixte = [a, socket.socket()]\nc = [2]\nd = c\ncompte = [c, itertools.count()]",
+    "assert a is b and c is d, 'alias perdu'\nassert 'mixte' not in globals() and 'compte' not in globals()\nprint('LIENS-OK')", "LIENS-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["mixte", "compte"]);
+  assert.match(notice, /non restaurées : mixte, compte \(/);
+});
+
+test("une classe reconstruite au chargement retrouve les noms dont elle dépend", limit, async t => {
+  // __reduce__ appelle une fonction de cellule qui cherche Point dans les globales ; __setstate__ lit json, importé en cellule.
+  const { old, notice } = await resumeAndRun(t, [
+    "import json", "def make_point(x, y): return Point(x, y)",
+    "class Point:", "    def __init__(self, x, y): self.x, self.y = x, y", "    def __reduce__(self): return (make_point, (self.x, self.y))",
+    "p = Point(1, 2)", "history = [p]",
+    "class Settings:", "    def __init__(self): self.raw = '{\"a\": 1}'", "    def __getstate__(self): return {'raw': self.raw}",
+    "    def __setstate__(self, state): self.raw, self.data = state['raw'], json.loads(state['raw'])",
+    "settings = Settings()",
+  ].join("\n"), [
+    "assert isinstance(p, Point) and history[0] is p and (p.x, p.y) == (1, 2), 'point mal reconstruit'",
+    "assert settings.data == {'a': 1}", "print('CHARGE-OK')",
+  ].join("\n"), "CHARGE-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
+test("un nom relu à la seconde passe garde ses liens avec les noms suivants", limit, async t => {
+  // result, d'abord None, garde sa place avant json : son __setstate__ échoue au premier passage et réussit au second.
+  // Les noms suivants doivent alors désigner ses objets, pas une copie de secours.
+  const { notice } = await resumeAndRun(t, [
+    "result = None", "import json", "class Settings:", "    def __init__(self):", "        self.data = {'k': [1]}",
+    "    def __setstate__(self, state):", "        self.__dict__.update(state)", "        self.parsed = json.loads('1')",
+    "result = Settings()", "alias = result.data",
+  ].join("\n"), [
+    "assert isinstance(result, Settings), 'instance détachée de sa classe'", "assert alias is result.data, 'copie de secours prise à tort'",
+    "print('SECONDE-OK')",
+  ].join("\n"), "SECONDE-OK");
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
+test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent", limit, async t => {
+  // Un fichier ouvert par descripteur se sauvegarde mais refuse de se relire. items, défini après bag, désigne une liste
+  // rangée dans bag : il revient, et seuls raw et bag, qui contient le fichier, sont perdus.
+  const { notice } = await resumeAndRun(t, [
+    "import os, tempfile", "raw = os.fdopen(tempfile.mkstemp()[0], 'r+')",
+    "class Item: pass", "bag = [[Item(), Item()], raw]", "items = bag[0]", "class Other: pass", "other = Other()", "empty = ()",
+  ].join("\n"), [
+    "assert 'raw' not in globals() and 'bag' not in globals()",
+    "assert len(items) == 2 and isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
+  ].join("\n"), "ISOLE-OK");
+  assert.match(notice, /non restaurées : raw, bag \(/);
+});
+
+test("une exception qui ne se relit pas n'emporte pas les objets de la bibliothèque standard qu'elle partage", limit, async t => {
+  // HTTPError se sauvegarde mais ne se relit pas. note et pol partagent avec elle la politique du module email :
+  // ils reviennent quand même.
+  const { notice } = await resumeAndRun(t, [
+    "import email.message, email.policy, urllib.error",
+    "err = urllib.error.HTTPError('u', 404, 'nf', email.message.Message(), None)",
+    "note = email.message.Message()", "pol = email.policy.compat32",
+  ].join("\n"), [
+    "assert 'err' not in globals()",
+    "assert isinstance(note, email.message.Message) and type(pol).__name__ == 'Compat32'", "print('EXCEPTION-OK')",
+  ].join("\n"), "EXCEPTION-OK");
+  assert.match(notice, /non restaurées : err \(/);
+});
+
+test("une classe d'un module disparu n'emporte pas les autres classes", limit, async t => {
+  // Job dépend d'un module supprimé avant la reprise. Les dataclasses suivantes partagent avec elle des objets internes
+  // de la bibliothèque standard : elles reviennent quand même.
+  const { notice } = await resumeAndRun(t, [
+    "import dataclasses, os, shutil, sys, tempfile", "lib = tempfile.mkdtemp()",
+    "with open(os.path.join(lib, 'disparu.py'), 'w') as source: source.write('class Piece:\\n    pass\\n')",
+    "sys.path.insert(0, lib)", "import disparu",
+    "@dataclasses.dataclass", "class Job:", "    piece: disparu.Piece", "job = Job(disparu.Piece())",
+    "@dataclasses.dataclass", "class Order:", "    id: int", "orders = [Order(1), Order(2)]",
+    "sys.path.remove(lib)", "shutil.rmtree(lib)", "del lib, source",
+  ].join("\n"), [
+    "assert 'Job' not in globals() and 'job' not in globals()",
+    "assert isinstance(orders[1], Order) and orders[1] == Order(2) and repr(orders[0]) == 'Order(id=1)'", "print('CLASSES-OK')",
+  ].join("\n"), "CLASSES-OK");
+  assert.match(notice, /non restaurées : disparu, Job, job \(/);
+});
+
+test("une classe d'un module du dossier de lancement est restaurée", limit, async t => {
+  // Le dossier de lancement entre dans sys.path au bootstrap : la restauration, qui le précède, doit déjà y importer.
+  const cwd = mkdtempSync(join(tmpdir(), "harness-reprise-cwd-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "outils.py"), "class Outil:\n    pass\n\ndef fabrique():\n    def interne():\n        return 7\n    return interne\n");
+  const { notice } = await resumeAndRun(t, [
+    "import dataclasses, outils", "@dataclasses.dataclass", "class Tache:", "    outil: outils.Outil",
+    "tache = Tache(outils.Outil())", "rappel = outils.fabrique()", "rappels = [rappel]",
+  ].join("\n"), [
+    "assert isinstance(tache.outil, outils.Outil) and rappel() == 7", "assert rappels[0] is rappel, 'fonction dupliquée'", "print('DOSSIER-OK')",
+  ].join("\n"), "DOSSIER-OK", cwd);
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
+test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const first = await start(model => ++calls === 1 ? cell(model, "import tempfile\nfh = open(tempfile.mkstemp()[1], 'w')") : reply(model, "Prêt"));
+  await first.session.runTurn("Ouvre un fichier");
+  await first.close();
+  let notice = "", result = "";
+  const run = (marker: string): StreamFn => (model, context) => {
+    if (!notice) { notice = JSON.stringify(context.messages.at(-1)); return cell(model, `assert 'restored from snapshot' in repr(fh)\nprint('${marker}')`, "python-2"); }
+    result = JSON.stringify(context.messages.at(-1));
+    return reply(model, "Vérifié");
+  };
+  const second = await start(run("SOUCHE-1"), { resume: await load(first.id) });
+  await second.session.runTurn("Vérifie le fichier");
+  assert.match(result, /SOUCHE-1/, result);
+  assert.deepEqual(second.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+  await second.close();
+  notice = "";
+  const third = await start(run("SOUCHE-2"), { resume: await load(second.id) });
+  await third.session.runTurn("Vérifie encore le fichier");
+  assert.match(result, /SOUCHE-2/, result);
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
+test("un objet qui laisse lui-même sa ressource vivante de côté est restauré", limit, async t => {
+  // Le pickle de Client passe par __getstate__ et celui d'une exception laisse sa trace : ni le socket ni les frames ne sont atteints.
+  const { old } = await resumeAndRun(t, [
+    "import socket", "class Client:", "    def __init__(self): self.sock, self.host = socket.socket(), 'local'",
+    "    def __getstate__(self): return {'host': self.host}", "client = Client()",
+    "try:", "    1 / 0", "except ZeroDivisionError as error:", "    err = error",
+  ].join("\n"), "assert client.host == 'local' and isinstance(err, ZeroDivisionError)\nprint('ETAT-OK')", "ETAT-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+});
+
+test("un objet qui refuse l'inspection ne bloque pas la sauvegarde", limit, async t => {
+  // Un weakref.proxy mort lève ReferenceError dès qu'on lit son __class__ ; la métaclasse lève dès qu'on compare ses classes.
+  const { old } = await resumeAndRun(t, [
+    "import weakref", "class Cible: pass", "cible = Cible()", "proxy = weakref.proxy(cible)", "del cible", "valeur = 1",
+    "class Piege:", "    def __bool__(self): raise TypeError('comparaison piégée')",
+    "class Meta(type):", "    def __eq__(cls, other): return Piege()", "    __hash__ = type.__hash__",
+    "class Model(metaclass=Meta): pass", "m = Model()",
+  ].join("\n"), "assert valeur == 1 and isinstance(m, Model)\nprint('PROXY-OK')", "PROXY-OK");
+  assert.equal(old.events().find(event => event.type === "resume_saved")?.data.python, "python");
+});
+
+test("le budget total garde les variables qui y tiennent", limit, () => {
+  // Dix dicts liés par cfg dépassent ensemble le budget de 64 Kio : ceux qui tiennent restent, avec cfg.
+  const script = [
+    "import json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "cfg = {'k': 1}", "ns = {'cfg': cfg, **{f't{i}': {'cfg': cfg, 'blob': bytes([i]) * 10_000} for i in range(10)}}",
+    "folder = tempfile.mkdtemp()",
+    "result = repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'), max_bytes=64 * 1024, max_variable_bytes=16 * 1024)",
+    "print(json.dumps(result))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const result = JSON.parse(run.stdout.trim().split("\n").at(-1)!);
+  assert.ok(result.saved.includes("cfg") && result.saved.length >= 6, run.stdout);
+  assert.deepEqual(new Set(result.skipped.map((row: { reason: string }) => row.reason)), new Set(["exceeds aggregate snapshot size cap"]));
+  assert.equal(result.saved.length + result.skipped.length, 11);
+});
+
+test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", limit, () => {
+  // Pic tracé par tracemalloc : dix variables de 5 000 dicts ne doivent pas coûter dix fois une seule.
+  const script = [
+    "import json, os, sys, tempfile, tracemalloc, types", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "def peak(count):",
+    "    ns = {f't{k}': [{'id': i, 'nom': f'ligne {i}'} for i in range(5000)] for k in range(count)}",
+    "    folder = tempfile.mkdtemp()",
+    "    tracemalloc.start()",
+    "    repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'))",
+    "    top = tracemalloc.get_traced_memory()[1]",
+    "    tracemalloc.stop()",
+    "    return top",
+    "print(json.dumps([peak(1), peak(10)]))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const [one, ten] = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as [number, number];
+  assert.ok(ten < 2 * one, `pic pour une variable : ${one} octets ; pour dix : ${ten}`);
+});
+
+test("une donnée de la bibliothèque standard ne reçoit pas de copie de secours", limit, () => {
+  // Des lignes avec une date et une vue sur la moitié : rien ne peut y échouer à la relecture, donc aucune copie de secours.
+  const script = [
+    "import datetime, json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "rows = [{'id': i, 'quand': datetime.datetime(2026, 1, 1) + datetime.timedelta(days=i)} for i in range(100)]",
+    "ns = {'rows': rows, 'evens': rows[::2]}", "folder = tempfile.mkdtemp()", "path = os.path.join(folder, 'state.bin')",
+    "repl._snapshot_state(ns, path, os.path.join(folder, 'manifest.json'))",
+    "with open(path, 'rb') as fh:", "    fh.read(len(repl._SNAPSHOT_MAGIC))",
+    "    keys = [key for key, _ in repl._read_snapshot_records(fh, repl.DEFAULT_SNAPSHOT_MAX_BYTES, repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)]",
+    "print(json.dumps(keys))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const keys = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as unknown[];
+  assert.deepEqual(keys.filter(key => Array.isArray(key)), [], run.stdout);
+  assert.ok(keys.includes("rows") && keys.includes("evens"), run.stdout);
+});
+
+test("une copie Python d'un ancien format reprend la conversation et nomme les variables perdues", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42") : reply(model, "Prêt"));
+  await old.session.runTurn("Prépare l'état");
+  await old.close();
+  const generation = join(old.resumeDir, JSON.parse(readFileSync(join(old.resumeDir, "current.json"), "utf8")).version);
+  const state = join(generation, "python", "state.bin");
+  writeFileSync(state, Buffer.from("PRIME-AGENT-KERNEL-SNAPSHOT-V2\n"));
+  const integrity = JSON.parse(readFileSync(join(generation, "integrity.json"), "utf8"));
+  const bytes = readFileSync(state);
+  integrity.files["python/state.bin"] = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  writeFileSync(join(generation, "integrity.json"), JSON.stringify(integrity) + "\n");
+  let notice = "";
+  const next = await start((model, context) => { notice = JSON.stringify(context.messages.at(-1)); return reply(model, "Compris"); }, { resume: await load(old.id) });
+  assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Compris");
+  assert.match(notice, /0 variables restaurées ; non restaurées : valeur/);
+  assert.deepEqual(next.events()[0]?.data.failed, ["valeur"]);
 });
 
 test("un échec de sauvegarde ne casse pas le tour", limit, async t => {

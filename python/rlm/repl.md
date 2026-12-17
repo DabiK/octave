@@ -17,9 +17,6 @@
 | `execute` | `{"type":"execute","id":str,"code":str}` |
 | `interrupt` | `{"type":"interrupt","id"?:str}` — no reply |
 | `host_reply` | `{"type":"host_reply","id":str,"data":{"status":"ok","result":{...}}}` or an error envelope — no reply |
-| `snapshot` | `{"type":"snapshot","id":str,"path":str,"manifest_path":str,"max_bytes"?:int,"max_variable_bytes"?:int,"prune_oversized"?:bool}` |
-| `restore` | `{"type":"restore","id":str,"path":str}` |
-| `list_names` | `{"type":"list_names","id":str}` |
 | `bash_activity` | `{"type":"bash_activity","id":str,"action":"list"|"tail"|"kill","activityId"?:str,"lines"?:int}` — out-of-band even during a running cell; tail lines 1–200, response capped at 16 KiB; opaque IDs resolve only against this kernel’s handles |
 | `shutdown` | `{"type":"shutdown","id"?:str}` |
 
@@ -33,7 +30,7 @@ Requests other than `interrupt`, `host_reply`, and `bash_activity` run strictly 
 - `{"event":"display","id":str|null,"data":{mime:payload,...}}` — one dict of MIME type to JSON payload, shipped verbatim from `emit()`. A payload whose JSON encoding exceeds 16 Mi characters is refused: `emit()` raises `ValueError` in the calling cell. `id` rides task context: an asyncio task spawned by a cell keeps that cell's id even after the cell finishes; user threads emit `null`.
 - `{"event":"host_request","id":str,"data":{...}}` — one typed request from runtime code to the host; the host answers with a `host_reply` request carrying the same id. `data` is subject to the same encoding cap as a `display` payload: `host_request()` raises `ValueError` in the calling cell instead of sending an oversized request.
 - `{"event":"error","id":str|null,"ename":str,"evalue":str,"traceback":[str,...]}` — `evalue` and each `traceback` entry are capped like `result` text (same cap, same trailing marker).
-- `{"event":"done","id":str,"status":"ok"|"error"}` — exactly one per id'd request, always after all of that request's other events. A snapshot `done` adds `saved`, `skipped`, `pruned`, `bytes`; a restore `done` adds `restored`, `failed`; a `list_names` `done` adds `names`; a failed snapshot/restore adds `reason`. Bash activity `done` carries `activities` (list), `tail` (tail), or `killed` (kill); `status:"error"` with `reason` on unknown IDs. The daemon advertises `kernel_bash_activity`; clients poll `list_kernel_bash` for updates (no push events). Each row contains opaque `id`, `command`, `pid`, `durationMs`, and `status` (`running` or `finished`). Finished rows are retained for the latest 64 completions within a live kernel only; restart invalidates all IDs. `tail_kernel_bash` returns `{id,tail}`, and `kill_kernel_bash` returns `{id,killed}`. Neither action accepts a PID. Restoring a missing file reports `status:"ok"` with empty `restored`/`failed` lists and `reason:"snapshot not found"`.
+- `{"event":"done","id":str,"status":"ok"|"error"}` — exactly one per id'd request, always after all of that request's other events. Bash activity `done` carries `activities` (list), `tail` (tail), or `killed` (kill); `status:"error"` with `reason` on unknown IDs. The daemon advertises `kernel_bash_activity`; clients poll `list_kernel_bash` for updates (no push events). Each row contains opaque `id`, `command`, `pid`, `durationMs`, and `status` (`running` or `finished`). Finished rows are retained for the latest 64 completions within a live kernel only; restart invalidates all IDs. `tail_kernel_bash` returns `{id,tail}`, and `kill_kernel_bash` returns `{id,killed}`. Neither action accepts a PID.
 
 Before a cell's `done`, the runtime drains both channels: tagged Python-level writes ship synchronously from the writing thread, and the fd pipes are fenced with a marker byte sequence awaited in the pumps, so every byte the cell wrote synchronously — including direct fd writes — precedes its `done`. Ordering between a cell's Python-level writes and its raw fd writes is not guaranteed (two channels).
 
@@ -66,13 +63,45 @@ Both paths end with an `error` event (`ename` `KeyboardInterrupt`) and `done` wi
 
 `await rlm.repl.host_request(data)` ships a `host_request` event with a runtime-minted id and awaits the matching `host_reply`, returning its `data` dict verbatim. Replies are routed on the reader thread like `interrupt` — never through the request queue, since the awaiting cell is itself the in-flight execute. Replies for unknown ids, or for a request whose awaiting cell was cancelled, are dropped. `rlm.repl.is_active()` reports whether the process is serving the protocol (importing the module does not count).
 
-## Snapshot / restore
+## Copie du namespace
 
-`snapshot` serializes the user namespace with `dill` (recurse mode), one name at a time: `_`-prefixed names and `{rlm, mcp, bash, asyncio, In, Out, get_ipython, exit, quit, open}` are always skipped; a name whose pickle exceeds `max_variable_bytes` or would push the total over `max_bytes` is skipped and reported. With `prune_oversized`, only names exceeding the per-variable cap (`max_variable_bytes`) are also deleted from the namespace and listed in `pruned`; names skipped for the aggregate `max_bytes` cap are reported in `skipped` but kept in the namespace. The payload is written atomically (tmp file + `os.replace`) and a JSON manifest (`version`, `savedNames`, `skipped`, `pruned`, `bytes`, `pythonVersion`, `timestamp`) is written to `manifest_path`. A manifest write failure fails the snapshot (and nothing is pruned).
+Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_restore_state` depuis une cellule.
 
-`restore` loads the payload and revives each name independently; a missing file yields an ok empty restore with `reason:"snapshot not found"`, a corrupt file fails with a `reason`, and per-name failures are listed in `failed`. Names `In`, `Out`, and `get_ipython` in a payload are never restored. A pickled file handle is never reopened: one saved by path revives as a closed stub that keeps its `name` and `mode` and raises `ValueError` on I/O like any closed file (reopening with `"w"`/`"w+"` would truncate the file, and `"x"` would fail on an existing one), and one saved as a raw fd number fails that name. `dill` is imported lazily; when unavailable, snapshot and restore fail with `status:"error"` and a `reason`.
+`_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Chaque nom a son propre pickle, dans l'ordre du namespace.
 
-`list_names` replies with `done` carrying `names`: the sorted user-defined top-level names under the same filter the snapshot applies.
+- **Liens :** un objet déjà sérialisé par un nom précédent n'est pas recopié. Le pickle porte une référence persistante vers lui (`persistent_id`), si bien qu'une instance reste instance de sa classe, que deux noms gardent leur alias et qu'une fonction rangée dans une liste reste la même.
+- **Objets enregistrés pour le partage :** un nom suivant ne peut désigner que trois sortes d'objets :
+  - la valeur du nom ;
+  - un objet tenu par plus d'une référence ;
+  - la cible d'une référence faible.
+
+  Un objet tenu par son seul parent n'est atteint par aucun autre nom. La table d'identité reste ainsi petite, même pour de grandes listes de dicts. Le compte de `sys.getrefcount` d'un objet à parent unique est étalonné au début de chaque sauvegarde, par le même code, sur une liste témoin. Ce compte dépend en effet de la façon dont l'interpréteur charge la variable de boucle : une référence empruntée compte un de moins.
+- **Objets jamais partagés :** les atomes, les tuples d'atomes, les modules, et les classes et fonctions que `dill` retrouve par leur nom sont écrits dans chaque pickle. Une fonction imbriquée d'un module, que `dill` recopie, est partagée comme un objet ordinaire.
+- **Copies de secours :** un nom « à risque » peut échouer à la relecture. Un nom est sûr s'il ne contient que :
+  - des données simples (dict, list, set, tuple, atomes) ;
+  - des valeurs d'une liste fermée de classes de la bibliothèque standard (`_VALUE_CLASSES` : dates, `Decimal`, `Fraction`, `UUID`, chemins, motifs `re`, `deque`, `OrderedDict`, `Counter`) ;
+  - des classes, fonctions et modules de la bibliothèque standard, écrits par leur nom.
+
+  Tout autre objet rend son nom à risque : une instance d'une autre classe, même de la bibliothèque standard, peut échouer à la relecture, comme une `HTTPError` dont le `__init__` attend d'autres arguments que ceux qu'elle garde. Un nom qui renvoie à un nom à risque l'est aussi. Classer sûr un objet à risque ferait perdre en silence des noms voisins ; l'inverse coûte seulement une copie. Pour chaque nom suivant qui désigne l'intérieur d'un nom à risque, un enregistrement de secours copie les seuls objets que ce nom utilise.
+- **Globales vivantes :** `dill` tourne en `recurse=False`, donc une fonction ou une méthode de `__main__` garde le namespace vivant comme globales.
+- **Échec :** un nom qui ne se sérialise pas est écarté seul.
+- **Plafonds :** chaque nom peut peser 16 Mio, un objet partagé comptant pour le premier nom qui le tient. Le fichier entier est plafonné à 256 Mio. Les noms passent d'abord : ceux qui ne tiennent plus dans ce budget sont écartés, et les enregistrements annexes ne prennent que ce qui reste.
+
+`state.bin` commence par l'en-tête `OCTAVE-KERNEL-SNAPSHOT-V3`, puis contient des enregistrements « clé JSON, puis contenu » :
+
+- une chaîne : un nom et son pickle ;
+- `null` : l'index, en JSON, des objets de chaque nom que des noms suivants désignent ;
+- `[propriétaire, utilisateur]` : la copie de secours des objets du propriétaire que l'utilisateur désigne. Ses références ne visent que des noms antérieurs au propriétaire.
+
+`manifest.json` liste `version`, `savedNames`, `skipped`, `bytes`, `pythonVersion` et `timestamp`. Les deux fichiers sont créés en `0600` dans un dossier neuf.
+
+`_restore_state` charge les noms dans l'ordre et lie chacun dès qu'il est chargé. Le code qui s'exécute pendant le chargement d'un nom suivant, comme une fonction de `__reduce__` ou un `__setstate__`, trouve donc les précédents. De chaque nom chargé, il ne garde que les objets que l'index désigne ; sans index, il les garde tous.
+
+- **Échec :** un nom qui ne se charge pas est listé dans `failed`. Les noms en échec sont relus une fois de plus à la fin, dans l'ordre, au cas où il leur manquait un nom placé plus loin dans le fichier. Cette seconde passe est la dernière. Quand un nom y arrive, ceux dont il désigne les objets ont déjà été relus : chargés, ils lui donnent leurs objets ; encore en échec, ils sont perdus, et il prend sa copie de secours. Il n'échoue donc que si un objet qu'il atteint lui-même ne se relit pas, ou si sa copie manque.
+- **Autre format :** un fichier d'un autre format renvoie une erreur, que `harness_fork.restore` traduit en noms non restaurés.
+- **Dossier de lancement :** `harness_fork.restore` l'ajoute en fin de `sys.path` le temps de la restauration, comme le fera le bootstrap qui suit. Les modules du projet s'importent donc déjà.
+- **Fichiers ouverts :** un fichier n'est jamais rouvert. Sauvegardé par son chemin, il revient en souche fermée qui garde `name` et `mode`. Sauvegardé par numéro de descripteur, il échoue.
+- **Hooks de création de classe :** une classe de `__main__` est recréée au chargement, donc les `__init_subclass__` et `__set_name__` s'exécutent de nouveau. S'ils écrivent dans un objet restauré, leur effet y figure deux fois.
 
 ## Shutdown
 
