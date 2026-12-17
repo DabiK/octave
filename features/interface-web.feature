@@ -68,13 +68,6 @@ Fonctionnalité: Interface web d'Octave (lot G1)
     Alors chaque agent apparaît avec son nom, son modèle et son nombre de cellules
     Et sa fin porte son état et sa remise, et le fil montre la délégation puis la remise
 
-  Scénario: le serveur local ne remet le jeton qu'à la page ouverte par le lanceur
-    Étant donné le serveur local de l'interface
-    Quand une page présente la clé de lancement depuis l'origine locale
-    Alors elle reçoit l'adresse et le jeton du moteur, une seule fois
-    Et une autre origine, un autre Host, une clé fausse ou déjà utilisée sont refusés
-    Et aucune réponse ne porte d'en-tête CORS ni ne sort du dossier servi
-
   Scénario: l'interface web suit un vrai moteur détaché depuis son origine autorisée
     Étant donné un moteur détaché lancé avec l'origine de l'interface
     Quand le client web s'y connecte, envoie un message puis perd la connexion

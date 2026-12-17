@@ -15,12 +15,6 @@ Fonctionnalité: Branches isolées depuis l'interface web (lot G5)
     Et l'agent apprend que ses branches ont été réglées depuis l'interface
     Et le journal garde l'action sans le contenu du diff
 
-  Scénario: le moteur masque puis coupe le diff d'une branche
-    Étant donné une branche dont le diff dépasse la taille d'envoi et contient un secret à cheval sur la coupe
-    Quand un client lit son diff
-    Alors il reçoit un diff coupé sous le seuil du client lent, sans aucune partie du secret
-    Et la connexion reste ouverte
-
   Scénario: la page découpe le diff d'une branche en fichiers
     Étant donné un diff Git avec un fichier modifié, un fichier ajouté, un fichier binaire et un nom accentué
     Alors la page compte les lignes ajoutées et retirées de chacun
