@@ -38,7 +38,8 @@ export class AgentsView {
   /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
   instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Consigne", exact: true }).filter({ hasText: text }); }
 
-  /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. */
+  /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. Elles n'ont pas de rôle
+   * commun : seule leur place d'enfant direct du fil les désigne toutes. */
   get entries(): Locator { return this.app.thread.root.locator(":scope > *"); }
 
   /** Titre de la page : « session › worker » pendant la lecture d'une conversation de worker. */

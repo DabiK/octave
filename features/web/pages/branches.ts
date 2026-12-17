@@ -28,13 +28,15 @@ export class BranchesPanel {
   /** Titre du détail : « Branche index ». */
   get title(): Locator { return this.detail.getByText(/^Branche /); }
 
-  /** Fichiers modifiés de la branche affichée. Ce sont des boutons sans nom propre : sélecteur de classe. */
+  /** Fichiers modifiés de la branche affichée : des boutons nommés par leur chemin et leur bilan, qu'aucune liste ne
+   * regroupe ; la classe les distingue des autres boutons de la région. */
   get files(): Locator { return this.list.locator("button.cell-row"); }
   file(path: string): Locator { return this.files.filter({ has: this.page.getByText(path, { exact: true }) }); }
-  /** « +1 −0 » ou « binaire ». */
+  /** « +1 −0 » ou « binaire » : un morceau du nom du bouton du fichier, d'où la classe. */
   fileChange(path: string): Locator { return this.file(path).locator(".cell-state"); }
 
-  /** En-tête du détail : nom, totaux de la branche et boutons. */
+  /** En-tête du détail : nom, totaux de la branche et boutons. Un simple bandeau dans la région « Diff de la branche »,
+   * déjà nommée : aucun rôle n'y ajouterait rien pour un lecteur d'écran, d'où la classe. */
   get head(): Locator { return this.detail.locator(".detail-head"); }
   get mergeButton(): Locator { return this.detail.getByRole("button", { name: "Intégrer au projet", exact: true }); }
   get discardButton(): Locator { return this.detail.getByRole("button", { name: "Abandonner", exact: true }); }

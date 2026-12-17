@@ -36,7 +36,7 @@ export class MarkdownView {
   get tableRows(): Locator { return this.table.getByRole("row"); }
   columnHeader(name: string): Locator { return this.table.getByRole("columnheader", { name, exact: true }); }
 
-  /** Bloc de code et son étiquette de langage. */
+  /** Bloc de code et son étiquette de langage, texte simple dans le bloc : aucun rôle, d'où la classe `md-lang`. */
   codeBlock(lang: string): Locator {
     return this.root.locator("pre").filter({ has: this.root.page().locator(".md-lang", { hasText: exactly(lang) }) });
   }
