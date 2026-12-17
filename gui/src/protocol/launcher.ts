@@ -6,7 +6,8 @@ import type { Workflows } from "./workflows.ts";
 
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; current?: string; currentSession?: string; live: string[] }
+/** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
 
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -23,6 +24,7 @@ export function parseHome(value: unknown): Home | undefined {
     ...(text(value.current) ? { current: value.current } : {}),
     ...(text(value.currentSession) ? { currentSession: value.currentSession } : {}),
     live: Array.isArray(value.live) ? value.live.filter(text) : [],
+    ...(fields(value.defaults) && text(value.defaults.model) && text(value.defaults.effort) ? { defaults: { model: value.defaults.model, effort: value.defaults.effort } } : {}),
   };
 }
 
@@ -36,13 +38,18 @@ export interface Launcher {
   home(): Promise<Home>;
   workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
-  /** Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur. */
-  open(folder: string, options?: { resume?: string; message?: string }): Promise<void>;
+  /**
+   * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
+   * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
+   */
+  open(folder: string, options?: { resume?: string; message?: string; model?: string; effort?: string }): Promise<void>;
+  /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
+  pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
 export function createLauncher(secret: string, navigate = (link: string) => location.assign(link)): Launcher {
-  const post = async (path: string, body: object) => {
-    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store" });
+  const post = async (path: string, body: object, signal?: AbortSignal) => {
+    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
     if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Lanceur indisponible.");
     return response.json() as Promise<unknown>;
   };
@@ -59,8 +66,15 @@ export function createLauncher(secret: string, navigate = (link: string) => loca
       if (!fields(reply) || !session || !Array.isArray(reply.events)) throw new Error("Réponse du lanceur illisible.");
       return { session, events: reply.events, truncated: reply.truncated === true };
     },
+    async pickFolder(signal) {
+      const reply = await post("api/pick-folder", {}, signal);
+      if (fields(reply) && reply.cancelled === true) return undefined;
+      if (!fields(reply) || !text(reply.folder)) throw new Error("Réponse du lanceur illisible.");
+      return reply.folder;
+    },
     async open(folder, options = {}) {
-      const reply = await post("api/start", { folder, ...(options.resume ? { resume: options.resume } : {}) });
+      const reply = await post("api/start", { folder, ...(options.resume ? { resume: options.resume } : {}),
+        ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) });
       const link = fields(reply) && text(reply.link) ? reply.link : undefined;
       if (!link || !link.startsWith(`${location.origin}/?moteur=`)) throw new Error("Réponse du lanceur illisible.");
       const engine = new URL(link).searchParams.get("moteur");

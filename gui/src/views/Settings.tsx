@@ -5,7 +5,7 @@ import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
 import { formatTokens } from "../context.ts";
 import { CompactSelect } from "./ContextPanel.tsx";
-import { EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
+import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
 import { ProviderAnalytics, useProviderUsage } from "./ProviderUsage.tsx";
 
 const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["appearance", "Apparence"]] as const;
@@ -79,7 +79,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><label class="provider-name" for="defaut-effort">Effort par défaut</label><div class="sub">Pour les prochaines sessions.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
-              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={["off", "minimal", "low", "medium", "high", "xhigh", "max"]} empty="Réglage d’origine (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
+              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Réglage d’origine (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
             </div></div>
             <h2 class="settings-heading">Compactage automatique</h2>
             {!compaction && <p class="sub pad-top">Ce moteur ne publie pas le réglage du compactage automatique.</p>}

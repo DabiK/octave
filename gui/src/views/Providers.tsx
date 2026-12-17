@@ -12,6 +12,8 @@ const connectionLabel: Record<ProviderAccess["connection"], string> = {
   oauth: "Connecté", key: "Clé enregistrée", environment: "Clé lue dans l’environnement", none: "Non connecté",
 };
 const methodLabel: Record<string, string> = { browser: "Par le navigateur", device_code: "Par un code à saisir" };
+/** Tous les niveaux d'effort, quel que soit le modèle : le moteur applique le plus proche que le modèle accepte. */
+export const EFFORT_CHOICES = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const effortLabel: Record<string, string> = {
   off: "Aucun", minimal: "Minimal", low: "Faible", medium: "Moyen", high: "Élevé", xhigh: "Très élevé", max: "Max",
 };
