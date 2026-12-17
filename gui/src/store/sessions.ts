@@ -1,5 +1,5 @@
 // Arbre de la barre latérale : les sessions rangées par dossier, chacune avec les sous-agents qu’elle a lancés.
-import { folderName } from "../format.ts";
+import { folderName } from "../lib/format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 

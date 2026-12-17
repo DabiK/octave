@@ -9,7 +9,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
-import { sizeOf } from "../gui/src/format.ts";
+import { sizeOf } from "../gui/src/lib/format.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";

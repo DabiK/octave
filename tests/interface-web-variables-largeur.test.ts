@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { DETAIL_WIDTH, createDetailWidth, detailKey, readDetailWidth } from "../gui/src/detail-width.ts";
+import { DETAIL_WIDTH, createDetailWidth, detailKey, readDetailWidth } from "../gui/src/preferences/detail-width.ts";
 
 const PROPERTY = "--variables-detail-width";
 const KEY = "octave:variables-detail-width";
@@ -99,6 +99,6 @@ test("le détail des variables s'élargit vers la gauche et garde sa largeur", (
   assert.match(/@media \(max-width: 900px\) \{[^\n]*/.exec(css)![0], /\.cell-detail\.side \{ flex: 1; \} \.detail-resizer \{ display: none; \}/);
   assert.doesNotMatch(css, /\.cell-list\.wide \+ \.cell-detail/, "la poignée s'intercale entre la liste et le détail");
   // La vue Variables pose la poignée entre la liste et le détail.
-  const view = readFileSync(new URL("../gui/src/views/Variables.tsx", import.meta.url), "utf8");
+  const view = readFileSync(new URL("../gui/src/pages/session/Variables.tsx", import.meta.url), "utf8");
   assert.match(view, /<\/section>\s*\{detailWidth && <DetailResizer control=\{detailWidth\} \/>\}\s*<section class="cell-detail side"/);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SIDEBAR_WIDTH, clampSidebarWidth, createSidebarWidth, readSidebarWidth, sidebarKey } from "../gui/src/sidebar-width.ts";
+import { SIDEBAR_WIDTH, clampSidebarWidth, createSidebarWidth, readSidebarWidth, sidebarKey } from "../gui/src/preferences/sidebar-width.ts";
 
 test("la barre latérale se redimensionne et garde sa largeur", () => {
   const saved = new Map<string, string>();

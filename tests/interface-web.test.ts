@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { WebSocket as WsClient } from "ws";
 import { parseGuiArgs } from "../gui/server/launch.ts";
 import { startGuiServer } from "../gui/server/static.ts";
-import { restoredDraft } from "../gui/src/format.ts";
+import { restoredDraft } from "../gui/src/lib/format.ts";
 import { OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";

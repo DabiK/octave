@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_HIGHLIGHT, highlightCode } from "../gui/src/highlight.ts";
-import type { Token } from "../gui/src/highlight.ts";
-import { createHighlighter } from "../gui/src/highlight-client.ts";
-import type { HighlightWorker } from "../gui/src/highlight-client.ts";
+import { MAX_HIGHLIGHT, highlightCode } from "../gui/src/lib/highlight.ts";
+import type { Token } from "../gui/src/lib/highlight.ts";
+import { createHighlighter } from "../gui/src/lib/highlight-client.ts";
+import type { HighlightWorker } from "../gui/src/lib/highlight-client.ts";
 
 const joined = (tokens: Token[]) => tokens.map(token => token.text).join("");
 const kinds = (tokens: Token[], text: string) => tokens.filter(token => token.text === text).map(token => token.kind);

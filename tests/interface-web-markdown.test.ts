@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseInline, parseMarkdown } from "../gui/src/markdown.ts";
-import type { Block, Inline } from "../gui/src/markdown.ts";
+import { parseInline, parseMarkdown } from "../gui/src/lib/markdown.ts";
+import type { Block, Inline } from "../gui/src/lib/markdown.ts";
 
 /** Texte d'un arbre en ligne, avec ses balises, pour des comparaisons lisibles. */
 function show(nodes: Inline[]): string {

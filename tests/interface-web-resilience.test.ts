@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { FAILURE_LABELS as PAGE_LABELS, retryNotice } from "../gui/src/format.ts";
+import { FAILURE_LABELS as PAGE_LABELS, retryNotice } from "../gui/src/lib/format.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { FAILURE_LABELS, failureMessage } from "../src/model-retry.ts";

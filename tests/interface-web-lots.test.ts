@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ago, reminderDue } from "../gui/src/format.ts";
+import { ago, reminderDue } from "../gui/src/lib/format.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { EngineHub } from "../src/engine/hub.ts";

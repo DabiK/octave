@@ -2,15 +2,15 @@ import { render } from "preact";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
-import { App } from "./App.tsx";
+import { App } from "./app/App.tsx";
 import { pageAccess } from "./protocol/access.ts";
 import { createEngineClient } from "./protocol/client.ts";
 import { PENDING, createLauncher } from "./protocol/launcher.ts";
 import { createStore } from "./store/store.ts";
-import { Boundary } from "./views/Boundary.tsx";
-import { createTheme, systemMedia } from "./theme.ts";
-import { createSidebarWidth } from "./sidebar-width.ts";
-import { createDetailWidth } from "./detail-width.ts";
+import { Boundary } from "./components/layout/Boundary.tsx";
+import { createTheme, systemMedia } from "./preferences/theme.ts";
+import { createSidebarWidth } from "./preferences/sidebar-width.ts";
+import { createDetailWidth } from "./preferences/detail-width.ts";
 
 // Avant tout rendu. La feuille de style suit déjà le système avant ce script ; seul un choix contraire au système peut clignoter.
 let storage: Storage | undefined;
