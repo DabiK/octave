@@ -3,7 +3,7 @@
   --text: #EDEDEA; --muted: #A1A19B; --faint: #6F6F6A; --off: #4A4A46;
   --green: #4CC38A; --red: #F08A80; --red-line: #5A2F2B; --amber: #E8B45A;
   --hover: #212120; --hover-soft: #1F1F1E;
-  /* Coloration du code : chaque teinte garde un contraste d'au moins 4,5 sur --panel et --raised. */
+  /* Coloration du code : chaque teinte garde un contraste d'au moins 4,5 sur --panel, le fond des blocs de code. */
   --code-keyword: #FF7B72; --code-string: #A5D6FF; --code-comment: #8B949E; --code-number: #79C0FF;
   --code-function: #D2A8FF; --code-type: #FFA657; --code-tag: #7EE787; --code-removed: #FFA198;
   --sans: "Geist Variable", system-ui, sans-serif; --mono: "Geist Mono Variable", ui-monospace, monospace;

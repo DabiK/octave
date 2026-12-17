@@ -132,3 +132,17 @@ Fonctionnalité: Réponses en Markdown dans le fil
       | thème  |
       | sombre |
       | clair  |
+
+  Plan du scénario: le fil reste utilisable devant un bloc de code piégé pour la coloration, en <langage>
+    Étant donné un agent qui répond par un bloc de code <langage> fait de « <motif> » répété <fois> fois
+    Et un navigateur qui mesure les gels de la page
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Encore »
+    Alors la réponse montre le bloc de code <langage> fait des <fois> « <motif> »
+    Et la page reste réactive après cette réponse
+    Et la page n'a jamais gelé plus de 2 secondes
+
+    Exemples:
+      | langage | motif    | fois  |
+      | bash    | ${       | 12000 |
+      | xml     | <script> | 3700  |

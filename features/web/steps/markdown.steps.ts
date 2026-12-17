@@ -4,6 +4,7 @@ import { Given, Then } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { expectColoredTokens, textColors } from "../pages/code-colors.ts";
+import { longestFreeze, watchFreezes } from "../pages/freezes.ts";
 import { MarkdownView } from "../pages/markdown.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { LIVE_TEXT, playTurns, writeLive } from "../support/fil.ts";
@@ -28,6 +29,15 @@ Given("un agent qui écrit en direct ce début de réponse, puis la finit par {t
 
 Given("un agent qui répond par {texte} répété {int} fois", function (this: OctaveWorld, word: string, count: number) {
   playTurns(this.engine, async () => Array.from({ length: count }, () => word).join(" "));
+});
+
+Given("un agent qui répond par un bloc de code {word} fait de {texte} répété {int} fois", function (this: OctaveWorld, lang: string, motif: string, count: number) {
+  playTurns(this.engine, async () => `\`\`\`${lang}\n${motif.repeat(count)}\n\`\`\``);
+});
+
+Given("un navigateur qui mesure les gels de la page", function (this: OctaveWorld) {
+  const previous = this.beforeOpen;
+  this.beforeOpen = async page => { await previous?.(page); await watchFreezes(page); };
 });
 
 // Vérifications de la réponse complète.
@@ -124,6 +134,15 @@ Then("la réponse montre les {int} {texte} tels quels, sans gras ni italique", a
   const view = answer(this);
   await expect.poll(async () => (await view.root.textContent() ?? "").split(word).length - 1, { timeout: 10_000 }).toBe(count);
   await expect(view.anyEmphasis).toHaveCount(0);
+});
+
+Then("la réponse montre le bloc de code {word} fait des {int} {texte}", async function (this: OctaveWorld, lang: string, count: number, motif: string) {
+  const block = answer(this).codeBlockText(lang);
+  await expect.poll(async () => (await block.textContent() ?? "").split(motif).length - 1, { timeout: 10_000 }).toBe(count);
+});
+
+Then("la page n'a jamais gelé plus de {int} secondes", async function (this: OctaveWorld, seconds: number) {
+  expect(await longestFreeze(this.app.page)).toBeLessThan(seconds * 1000);
 });
 
 Then("la page reste réactive après cette réponse", async function (this: OctaveWorld) {
