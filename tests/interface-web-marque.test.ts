@@ -27,6 +27,8 @@ test("le logo d'Octave accompagne son nom et suit le thème", async t => {
   const before = /\.brand::before, \.brand-small::before \{([^}]*)\}/.exec(text("src/styles.css"))?.[1];
   assert.ok(before, "symbole devant le nom");
   assert.match(before, /background: currentColor/);
+  // En contraste forcé, le navigateur remplace les fonds par celui de la page : le symbole garde la couleur imposée au texte.
+  assert.match(before, /forced-color-adjust: none/);
   assert.match(before, /mask: url\("\.\/assets\/octave-mark\.png"\)/);
   // Barre latérale, page d'accès et premier lancement portent le nom avec ces classes.
   assert.match(text("src/views/Sidebar.tsx"), /<div class="brand">.*Octave/);

@@ -6,4 +6,5 @@ Fonctionnalité: Marque de l'interface web
     Étant donné la barre latérale, la page d'accès ou le premier lancement
     Quand la page affiche le nom d'Octave
     Alors le symbole du logo le précède, dans la couleur du texte du thème clair ou sombre
+    Et il reste visible en mode contraste forcé, dans la couleur imposée au texte
     Et l'onglet du navigateur montre l'icône d'Octave, que le lanceur sert en PNG
