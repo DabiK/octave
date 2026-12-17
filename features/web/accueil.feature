@@ -3,7 +3,7 @@
 Fonctionnalité: Accueil et réouverture de la page
   L'accueil, ouvert par « Nouvelle session », demande ce qu'on veut créer dans un dossier : celui de la page, un dossier
   récent de son menu, avec son nombre de sessions, ou celui choisi dans la fenêtre du système. Il annonce le modèle et
-  l'effort que prendra une session lancée sans choix, et transmet au lanceur ceux qu'on choisit. Après un premier accès
+  l'effort que prendra une session lancée sans choix ; la nouvelle session s'ouvre sur ceux qu'on choisit. Après un premier accès
   par le lien du lanceur, le même navigateur rouvre la page par son adresse simple tant que le lanceur et le moteur vivent. Chaque moteur a son propre droit de réouverture ;
   une autre origine, un autre profil, un moteur remplacé ou un lanceur redémarré n'en ont pas.
 
@@ -26,7 +26,7 @@ Fonctionnalité: Accueil et réouverture de la page
 
   Plan du scénario: une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
-    Et un lanceur qui annonce pour une nouvelle session le modèle « openai/gpt-essai-pro » et l'effort « high »
+    Et un lanceur qui annonce pour une nouvelle session le modèle « gpt-essai-pro » et l'effort « Élevé »
     Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « site »
     Et l'interface ouverte sur la session
     Quand j'ouvre l'accueil
@@ -35,14 +35,16 @@ Fonctionnalité: Accueil et réouverture de la page
     Alors l'accueil propose de créer dans le dossier « site »
     Quand je choisis sur l'accueil le modèle « <modèle> » et l'effort « <effort> »
     Et je lance depuis l'accueil la session « Prépare le site »
-    Alors le lanceur reçoit une nouvelle session dans le dossier « site », <demande>
-    Et l'onglet est en direct sur la session « Prépare le site »
+    Alors l'onglet est en direct sur la session « Prépare le site »
+    Et la zone de saisie montre le modèle « <modèle de la session> » et l'effort « <effort de la session> »
     Et le fil montre la réponse « Réponse à Prépare le site »
+    Quand j'ouvre l'accueil
+    Alors l'accueil propose de créer dans le dossier « site »
 
     Exemples:
-      | modèle                     | effort             | demande                                                |
-      | gpt-essai                  | Faible             | sur le modèle « openai/gpt-essai » et l'effort « low » |
-      | Par défaut · gpt-essai-pro | Par défaut · Élevé | sans modèle ni effort                                  |
+      | modèle                     | effort             | modèle de la session | effort de la session |
+      | gpt-essai                  | Faible             | gpt-essai            | Faible               |
+      | Par défaut · gpt-essai-pro | Par défaut · Élevé | gpt-essai-pro        | Élevé                |
 
   Scénario: le même navigateur rouvre l'adresse simple de la page tant que le lanceur et le moteur vivent
     Étant donné l'interface ouverte sur la session

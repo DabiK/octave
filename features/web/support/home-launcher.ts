@@ -1,6 +1,6 @@
 // Lanceur simulé de l'accueil et des sessions : dossiers retenus et journaux réels sur disque (gui/server/home.ts),
 // lignes de session aux dates choisies par le scénario, et moteurs simulés servis sous leur identifiant.
-// Il retient chaque demande de lancement et y répond par un moteur simulé ; la fenêtre de choix de dossier rend le dossier prévu.
+// Il répond à une demande de lancement par un moteur simulé réglé sur cette demande ; la fenêtre de choix de dossier rend le dossier prévu.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -64,8 +64,6 @@ export class HomeLauncher implements Supervisor {
   defaults?: { model: string; effort: string };
   /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
   picked?: string;
-  /** Demandes de lancement reçues, dans l'ordre. */
-  readonly starts: StartRequest[] = [];
 
   constructor(world: OctaveWorld) { this.world = world; }
 
@@ -154,7 +152,6 @@ export class HomeLauncher implements Supervisor {
    * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Ce lanceur ne reprend aucune autre session.
    */
   async start(request: StartRequest): Promise<string> {
-    this.starts.push(request);
     for (const [id, item] of this.served) if (item.session.id === request.resume) return id;
     if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
     const engine = new FakeEngine();

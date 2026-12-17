@@ -8,8 +8,8 @@ import { ComposerSettings } from "../pages/composer-settings.ts";
 import { HomePanel } from "../pages/home.ts";
 import { PageAccessView } from "../pages/page-access.ts";
 import { FakeEngine } from "../support/fake-engine.ts";
+import { controlOf } from "../support/fake-control.ts";
 import { PAGE_FOLDER, homeLauncher, settledTurn } from "../support/home-launcher.ts";
-import type { StartRequest } from "../support/home-launcher.ts";
 import { openInNewTab, openInOtherProfile, plainAddress, refuseStorage, replacePageEngine, restartLauncher } from "../support/reopen.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -42,8 +42,14 @@ When("j'ouvre l'accueil", async function (this: OctaveWorld) {
   await expect(home(this).root).toBeVisible();
 });
 
-Given("un lanceur qui annonce pour une nouvelle session le modèle {texte} et l'effort {texte}", function (this: OctaveWorld, model: string, effort: string) {
-  homeLauncher(this).defaults = { model, effort };
+/** Niveaux d'effort sous leur libellé affiché. */
+const EFFORTS: Record<string, string> = { Aucun: "off", Minimal: "minimal", Faible: "low", Moyen: "medium", Élevé: "high", "Très élevé": "xhigh", Max: "max" };
+
+// Le modèle se nomme comme dans ses menus : son identifiant est celui du catalogue publié par le moteur de la page.
+Given("un lanceur qui annonce pour une nouvelle session le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
+  const id = (await controlOf(this).settings()).models.find(item => item.id.slice(item.id.indexOf("/") + 1) === model)?.id;
+  if (!id || !EFFORTS[effort]) throw new Error(`Modèle « ${model} » ou effort « ${effort} » absent du catalogue du moteur.`);
+  homeLauncher(this).defaults = { model: id, effort: EFFORTS[effort]! };
 });
 
 Given("la fenêtre de choix de dossier du système, où l'on choisira le dossier {texte}", function (this: OctaveWorld, folder: string) {
@@ -88,20 +94,6 @@ When("je choisis sur l'accueil le modèle {texte} et l'effort {texte}", async fu
 When("je lance depuis l'accueil la session {texte}", async function (this: OctaveWorld, message: string) {
   await home(this).message.fill(message);
   await home(this).start.click();
-});
-
-/** Dernière demande de lancement reçue par le lanceur simulé, une fois arrivée. */
-async function lastStart(world: OctaveWorld, expected: StartRequest): Promise<void> {
-  await expect.poll(() => homeLauncher(world).starts.at(-1), { message: "demande de lancement reçue par le lanceur" }).toEqual(expected);
-}
-
-Then("le lanceur reçoit une nouvelle session dans le dossier {texte}, sur le modèle {texte} et l'effort {texte}",
-  async function (this: OctaveWorld, folder: string, model: string, effort: string) {
-    await lastStart(this, { folder: homeLauncher(this).path(folder), model, effort });
-  });
-
-Then("le lanceur reçoit une nouvelle session dans le dossier {texte}, sans modèle ni effort", async function (this: OctaveWorld, folder: string) {
-  await lastStart(this, { folder: homeLauncher(this).path(folder) });
 });
 
 When("je rouvre l'adresse simple de la page dans un nouvel onglet", async function (this: OctaveWorld) {
