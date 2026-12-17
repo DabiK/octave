@@ -25,11 +25,12 @@ import { WidgetHostContext } from "./views/Widget.tsx";
 import type { ThemeControl } from "./theme.ts";
 import type { SidebarWidthControl } from "./sidebar-width.ts";
 import { SidebarResizer } from "./views/SidebarResizer.tsx";
+import type { DetailWidthControl } from "./detail-width.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
 type Page = "session" | "settings" | "onboarding" | "home" | "past";
 
-export function App({ store, client, launcher, pending, theme, sidebar }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl; sidebar?: SidebarWidthControl }) {
+export function App({ store, client, launcher, pending, theme, sidebar, detailWidth }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl }) {
   useStore(store);
   const { state, connection } = store;
   const [view, setView] = useState<View>("thread");
@@ -195,7 +196,7 @@ export function App({ store, client, launcher, pending, theme, sidebar }: { stor
         {view === "variables" && page === "session" && (
           <div class="view">
             <Boundary name="Variables">
-              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} />
+              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} detailWidth={detailWidth} />
             </Boundary>
           </div>
         )}

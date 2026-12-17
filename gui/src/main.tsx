@@ -10,12 +10,14 @@ import { createStore } from "./store/store.ts";
 import { Boundary } from "./views/Boundary.tsx";
 import { createTheme, systemMedia } from "./theme.ts";
 import { createSidebarWidth } from "./sidebar-width.ts";
+import { createDetailWidth } from "./detail-width.ts";
 
 // Avant tout rendu. La feuille de style suit déjà le système avant ce script ; seul un choix contraire au système peut clignoter.
 let storage: Storage | undefined;
 try { storage = localStorage; } catch { /* Stockage refusé : thème du système. */ }
 const theme = createTheme(document.documentElement, storage, systemMedia(globalThis));
 const sidebar = createSidebarWidth(document.documentElement, storage, () => innerWidth);
+const detailWidth = createDetailWidth(document.documentElement, storage);
 
 const root = document.getElementById("app")!;
 const engine = new URLSearchParams(location.search).get("moteur") ?? "principal";
@@ -52,6 +54,6 @@ else {
     // Effacé seulement une fois envoyé : un rechargement avant l'envoi le garde.
     if (typeof saved?.text === "string" && saved.engine === engine) pending = saved.text;
   } catch { /* Rien à reprendre. */ }
-  render(<Boundary name="Octave"><App store={store} client={client} launcher={launcher} pending={pending} theme={theme} sidebar={sidebar} /></Boundary>, root);
+  render(<Boundary name="Octave"><App store={store} client={client} launcher={launcher} pending={pending} theme={theme} sidebar={sidebar} detailWidth={detailWidth} /></Boundary>, root);
   client.start();
 }
