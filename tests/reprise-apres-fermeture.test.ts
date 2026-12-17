@@ -151,23 +151,53 @@ test("les classes, les méthodes et les objets partagés reviennent à l'identiq
     "limit = 10", "k = 0", "def helper(): return 'ancien'",
     "class Compteur:", "    def lire(self): return limit", "    def appeler(self): return helper()",
     "    def avancer(self):", "        global k", "        k += 1", "        return k",
-    "c = Compteur()", "def f(): return 1", "handlers = [f]", "a = [1]", "b = a",
+    "c = Compteur()", "def f(): return 1", "handlers = [f]", "a = [1]", "b = a", "pile = []", "empiler = pile.append",
   ].join("\n"), [
     "limit = 99", "def helper(): return 'nouveau'",
     "assert isinstance(c, Compteur), 'instance détachée de sa classe'",
     "assert c.lire() == 99 and c.appeler() == 'nouveau', 'méthodes liées à une copie des globales'",
     "assert c.avancer() == 1 and k == 1, 'global modifiée dans une copie'",
-    "assert handlers[0] is f, 'fonction dupliquée'", "assert a is b, 'alias perdu'", "print('IDENTIQUE')",
+    "assert handlers[0] is f, 'fonction dupliquée'", "assert a is b, 'alias perdu'",
+    "empiler(1)", "assert pile == [1], 'méthode liée détachée de sa liste'", "print('IDENTIQUE')",
   ].join("\n"), "IDENTIQUE");
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
 });
 
 test("une valeur non sérialisable n'emporte que les noms qui en dépendent", limit, async t => {
-  // Le socket est repéré pendant le parcours ; itertools.count n'est trouvé qu'en sérialisant nom par nom.
+  // mixte et compte ne se sérialisent pas : ils sont écartés seuls, et a, b, c, d restent deux listes partagées.
   const { old, notice } = await resumeAndRun(t, "import itertools, socket\na = [1]\nb = a\nmixte = [a, socket.socket()]\nc = [2]\nd = c\ncompte = [c, itertools.count()]",
     "assert a is b and c is d, 'alias perdu'\nassert 'mixte' not in globals() and 'compte' not in globals()\nprint('LIENS-OK')", "LIENS-OK");
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["mixte", "compte"]);
   assert.match(notice, /non restaurées : mixte, compte \(/);
+});
+
+test("une classe reconstruite au chargement retrouve les noms dont elle dépend", limit, async t => {
+  // __reduce__ appelle une fonction de cellule qui cherche Point dans les globales ; __setstate__ lit json, importé en cellule.
+  const { old, notice } = await resumeAndRun(t, [
+    "import json", "def make_point(x, y): return Point(x, y)",
+    "class Point:", "    def __init__(self, x, y): self.x, self.y = x, y", "    def __reduce__(self): return (make_point, (self.x, self.y))",
+    "p = Point(1, 2)", "history = [p]",
+    "class Settings:", "    def __init__(self): self.raw = '{\"a\": 1}'", "    def __getstate__(self): return {'raw': self.raw}",
+    "    def __setstate__(self, state): self.raw, self.data = state['raw'], json.loads(state['raw'])",
+    "settings = Settings()",
+  ].join("\n"), [
+    "assert isinstance(p, Point) and history[0] is p and (p.x, p.y) == (1, 2), 'point mal reconstruit'",
+    "assert settings.data == {'a': 1}", "print('CHARGE-OK')",
+  ].join("\n"), "CHARGE-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
+test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent", limit, async t => {
+  // Un fichier ouvert par descripteur se sauvegarde mais refuse de se relire : seuls raw et bag, qui le contient, sont perdus.
+  const { notice } = await resumeAndRun(t, [
+    "import os, tempfile", "raw = os.fdopen(tempfile.mkstemp()[0], 'r+')",
+    "class Item: pass", "items = [Item()]", "bag = [items, raw]", "class Other: pass", "other = Other()", "empty = ()",
+  ].join("\n"), [
+    "assert 'raw' not in globals() and 'bag' not in globals()",
+    "assert isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
+  ].join("\n"), "ISOLE-OK");
+  assert.match(notice, /non restaurées : raw, bag \(/);
 });
 
 test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", limit, async t => {
@@ -205,10 +235,31 @@ test("un objet qui laisse lui-même sa ressource vivante de côté est restauré
 });
 
 test("un objet qui refuse l'inspection ne bloque pas la sauvegarde", limit, async t => {
-  // Un weakref.proxy mort lève ReferenceError dès qu'on lit son __class__.
-  const { old } = await resumeAndRun(t, "import weakref\nclass Cible: pass\ncible = Cible()\nproxy = weakref.proxy(cible)\ndel cible\nvaleur = 1",
-    "assert valeur == 1\nprint('PROXY-OK')", "PROXY-OK");
+  // Un weakref.proxy mort lève ReferenceError dès qu'on lit son __class__ ; la métaclasse lève dès qu'on compare ses classes.
+  const { old } = await resumeAndRun(t, [
+    "import weakref", "class Cible: pass", "cible = Cible()", "proxy = weakref.proxy(cible)", "del cible", "valeur = 1",
+    "class Piege:", "    def __bool__(self): raise TypeError('comparaison piégée')",
+    "class Meta(type):", "    def __eq__(cls, other): return Piege()", "    __hash__ = type.__hash__",
+    "class Model(metaclass=Meta): pass", "m = Model()",
+  ].join("\n"), "assert valeur == 1 and isinstance(m, Model)\nprint('PROXY-OK')", "PROXY-OK");
   assert.equal(old.events().find(event => event.type === "resume_saved")?.data.python, "python");
+});
+
+test("le budget total garde les variables qui y tiennent", limit, () => {
+  // Dix dicts liés par cfg dépassent ensemble le budget de 64 Kio : ceux qui tiennent restent, avec cfg.
+  const script = [
+    "import json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "cfg = {'k': 1}", "ns = {'cfg': cfg, **{f't{i}': {'cfg': cfg, 'blob': bytes([i]) * 10_000} for i in range(10)}}",
+    "folder = tempfile.mkdtemp()",
+    "result = repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'), max_bytes=64 * 1024, max_variable_bytes=16 * 1024)",
+    "print(json.dumps(result))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const result = JSON.parse(run.stdout.trim().split("\n").at(-1)!);
+  assert.ok(result.saved.includes("cfg") && result.saved.length >= 6, run.stdout);
+  assert.deepEqual(new Set(result.skipped.map((row: { reason: string }) => row.reason)), new Set(["exceeds aggregate snapshot size cap"]));
+  assert.equal(result.saved.length + result.skipped.length, 11);
 });
 
 test("une copie Python d'un ancien format reprend la conversation et nomme les variables perdues", limit, async t => {

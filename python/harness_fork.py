@@ -69,12 +69,14 @@ def snapshot():
 
 
 def restore(directory, report_path=None):
-    """Load a snapshot and return its report to the host. An unreadable copy loses all its names."""
+    """Load a snapshot and return its report to the host. A copy of an older format loses all its names."""
     with file_guard.suppress():
         result = _repl._restore_state(_namespace(), os.path.join(directory, 'state.bin'))
-        if 'error' in result:
+        if result.get('error') == 'unknown snapshot format':
             with open(os.path.join(directory, 'manifest.json')) as manifest:
                 result = {'restored': [], 'failed': [{'name': name} for name in json.load(manifest)['savedNames']]}
+    if 'error' in result:
+        raise RuntimeError(f"fork: restauration impossible ({result['error']})")
     report = {'restored': len(result['restored']), 'failed': [row['name'] for row in result['failed'] if row['name'] not in FACADES]}
     if report_path is None:
         report['failed'] = report['failed'][:64]

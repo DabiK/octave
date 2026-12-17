@@ -14,7 +14,6 @@ import codecs
 import contextvars
 import ctypes
 import functools
-import gc
 import inspect
 import io
 import json
@@ -30,7 +29,6 @@ import time
 import traceback
 import types
 import uuid
-import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -911,120 +909,37 @@ class _CappedWriter:
         return size
 
 
-_ATOMS = (int, float, complex, str, bytes, bool, type(None))
+_ATOMS = (int, float, complex, str, bytes, bool, type(None), type(Ellipsis), type(NotImplemented))
+# Compared by identity: a metaclass may redefine __eq__, even to raise.
+_ATOM_IDS = frozenset(map(id, _ATOMS))
 
 
-def _unpicklable_types() -> tuple[type, ...]:
-    """Live resources that neither pickle nor dill can copy, among the modules already loaded.
-
-    Only a shortcut: the walk spots them without paying for a doomed pickle. Any other
-    unpicklable object is still found, by pickling its names one by one.
-    """
-    kinds: list[type] = [types.GeneratorType, types.CoroutineType, types.AsyncGeneratorType]
-    for module, names in (("socket", ("socket",)), ("sqlite3", ("Connection", "Cursor")),
-                          ("threading", ("Thread",)), ("asyncio", ("Future",))):
-        loaded = sys.modules.get(module)
-        kinds += [getattr(loaded, name) for name in names if isinstance(getattr(loaded, name, None), type)]
-    return tuple(kinds)
-
-
-def _snapshot_leaf(obj: Any, kind: type, ns: dict[str, Any]) -> bool:
-    """Objects the walks never enter: atoms, the namespace, modules, and what dill pickles by reference."""
-    import builtins
-
-    if (kind in _ATOMS or obj is ns or obj is builtins.__dict__ or issubclass(kind, types.ModuleType)
-            or kind is types.BuiltinFunctionType):
+def _written_in_place(obj: Any) -> bool:
+    """Objects every pickle writes for itself: atoms, tuples of atoms, modules, and the classes and
+    functions found by name. Two names never share them, so one never depends on the other's load."""
+    kind = type(obj)
+    if id(kind) in _ATOM_IDS:
         return True
     try:
-        return (issubclass(kind, type) or kind is types.FunctionType) and obj.__module__ != "__main__"
-    except Exception:  # noqa: BLE001 - a class that hides its module is pickled by reference too
-        return True
+        if kind is tuple:
+            return all(id(type(item)) in _ATOM_IDS for item in obj)
+        if isinstance(obj, types.ModuleType):
+            return True
+        if kind is types.BuiltinFunctionType:
+            return isinstance(obj.__self__, types.ModuleType)
+        return (isinstance(obj, type) or kind is types.FunctionType) and obj.__module__ != "__main__"
+    except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: share it, never inspect it again
+        return False
 
 
-def _pickled_by_reduce(kind: type) -> bool:
-    """True when pickle copies the object through its own reduce or state, not through its referents:
-    an exception drops its traceback, a class with __getstate__ may drop its socket."""
-    return (kind.__reduce_ex__ is not object.__reduce_ex__ or kind.__reduce__ is not object.__reduce__
-            or kind.__getstate__ is not object.__getstate__)
-
-
-def _referents(obj: Any, kind: type) -> list[Any]:
-    # type(), never isinstance(): a dead weakref.proxy raises on __class__.
-    try:
-        found = list(gc.get_referents(obj))
-        if issubclass(kind, weakref.ref):
-            found.append(obj())
-        return found
-    except Exception:  # noqa: BLE001 - an object that refuses inspection stays a leaf
-        return []
-
-
-def _snapshot_groups(ns: dict[str, Any], names: list[str], live: tuple[type, ...]) -> list[tuple[list[str], bool]]:
-    """Group the names that reach a common object: pickled together, they keep their links.
-
-    An instance joins its class, a list joins every name that holds it, a function joins
-    the containers that hold it. A group is marked when pickle would reach a live resource in it.
-    """
-    parent = {name: name for name in names}
-
-    def root(name: str) -> str:
-        while parent[name] != name:
-            parent[name] = parent[parent[name]]
-            name = parent[name]
-        return name
-
-    owner: dict[int, str] = {}
-    holders: set[str] = set()
-    for name in names:
-        stack = [(ns.get(name), True)]
-        while stack:
-            obj, followed = stack.pop()
-            kind = type(obj)
-            if _snapshot_leaf(obj, kind, ns):
-                continue
-            seen = owner.get(id(obj))
-            if seen is not None:
-                if root(seen) != root(name):
-                    parent[root(seen)] = root(name)
-                continue
-            owner[id(obj)] = name
-            if issubclass(kind, live):
-                if followed:
-                    holders.add(name)
-                continue
-            followed = followed and not _pickled_by_reduce(kind)
-            stack.extend((child, followed) for child in _referents(obj, kind))
-    marked = {root(name) for name in holders}
-    groups: dict[str, list[str]] = {}
-    for name in names:
-        groups.setdefault(root(name), []).append(name)
-    return [(group, key in marked) for key, group in groups.items()]
-
-
-def _reaches_live(ns: dict[str, Any], name: str, live: tuple[type, ...]) -> type | None:
-    """The type of a live resource that pickling name would reach, if any."""
-    stack, seen = [ns.get(name)], set()
-    while stack:
-        obj = stack.pop()
-        kind = type(obj)
-        if id(obj) in seen or _snapshot_leaf(obj, kind, ns):
-            continue
-        if issubclass(kind, live):
-            return kind
-        seen.add(id(obj))
-        if not _pickled_by_reduce(kind):
-            stack.extend(_referents(obj, kind))
-    return None
-
-
-def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> list[tuple[list[str], bytes]]:
+def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> list[tuple[str, bytes]]:
     """Framing damage is a corrupt snapshot: a restore error, never a partial namespace.
     Length fields are bounds-checked before their reads, so a corrupt header cannot force a huge
     allocation or a sparse multi-gigabyte file an OOM."""
     fh.seek(0, os.SEEK_END)
     size = fh.tell()
     fh.seek(len(_SNAPSHOT_MAGIC))
-    records: list[tuple[list[str], bytes]] = []
+    records: list[tuple[str, bytes]] = []
     total = 0
     while fh.tell() < size:
         header = fh.read(4)
@@ -1033,14 +948,14 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         key_len = int.from_bytes(header, "little")
         if fh.tell() + key_len + 8 > size or key_len > max_bytes:
             raise ValueError("truncated snapshot record")
-        names = json.loads(fh.read(key_len))
-        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-            raise ValueError("snapshot record names are not a list of strings")
+        name = json.loads(fh.read(key_len))
+        if not isinstance(name, str):
+            raise ValueError("snapshot record name is not a string")
         raw_len = fh.read(8)
         blob_len = int.from_bytes(raw_len, "little")
         if len(raw_len) < 8 or fh.tell() + blob_len > size:
             raise ValueError("truncated snapshot record")
-        if blob_len > max_variable_bytes * len(names):
+        if blob_len > max_variable_bytes:
             raise ValueError("snapshot record exceeds the per-variable byte cap")
         total += blob_len
         if total > max_bytes:
@@ -1048,7 +963,7 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         blob = fh.read(blob_len)
         if len(blob) < blob_len:
             raise ValueError("truncated snapshot record")
-        records.append((names, blob))
+        records.append((name, blob))
     return records
 
 
@@ -1060,14 +975,16 @@ def _snapshot_state(
     max_bytes: int = DEFAULT_SNAPSHOT_MAX_BYTES,
     max_variable_bytes: int = DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES,
 ) -> dict[str, Any]:
-    """Write the public names of ns to path, one record per group of linked names.
+    """Write the public names of ns to path, one pickle per name, in namespace order.
 
-    Functions keep the live namespace as their globals (dill recurse=False), so a restored
-    method reads and rebinds the variables of the kernel it is restored into. A group that
-    cannot be pickled loses only its faulty names: the names that reach a live resource, or
-    else those that fail alone; the rest is grouped and saved again. Each group may hold
-    max_variable_bytes per name; max_bytes bounds the file.
-    path and manifest_path must not exist: callers write into a fresh private directory.
+    An object that an earlier name already pickled is written as a persistent reference to it,
+    not copied: two names keep sharing it, an instance keeps its class, a function stored in a
+    list stays the same function. Functions keep the live namespace as their globals
+    (dill recurse=False), so a restored method reads and rebinds the variables of the kernel it
+    is restored into. A name that fails to pickle is skipped alone. Each name may take
+    max_variable_bytes, shared objects counting for the first name that holds them; max_bytes
+    bounds the file. path and manifest_path must not exist: callers write into a fresh private
+    directory.
     """
     import datetime
 
@@ -1078,59 +995,43 @@ def _snapshot_state(
 
     names = [name for name in list(ns) if isinstance(name, str) and not name.startswith("_")
              and name not in _ALWAYS_SKIP and name not in excluded]
-    live = _unpicklable_types()
     records: list[tuple[bytes, bytes]] = []
     skipped: list[dict[str, str]] = []
     budget = max_bytes - len(_SNAPSHOT_MAGIC)
+    # id -> record << 32 | memo index, for every object a saved name pickled: plain ints, which the
+    # garbage collector does not track. The memos stay alive with their objects until the end, so no
+    # id is reused by another object meanwhile.
+    shared: dict[int, int] = {}
+    memos: list[dict[int, Any]] = []
 
-    def cap_for(group: list[str]) -> int:
-        return min(max_variable_bytes * len(group), budget - 12 - len(json.dumps(group).encode("utf-8")))
+    class Pickler(dill.Pickler):
+        # Called for every object pickled: lookups bound as locals.
+        def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id) -> Any:
+            return lookup(identity(obj))
 
-    def encode(group: list[str], cap: int) -> bytes:
+    for name in names:
+        key = json.dumps(name).encode("utf-8")
+        cap = min(max_variable_bytes, budget - 12 - len(key))
         buffer = io.BytesIO()
-        dill.dump({name: ns[name] for name in group}, _CappedWriter(buffer, cap), recurse=False)
-        return buffer.getvalue()
-
-    def reason(err: Exception, cap: int) -> str:
-        if isinstance(err, _SnapshotSizeLimitExceeded):
-            return "exceeds per-variable snapshot size cap" if cap == max_variable_bytes else "exceeds aggregate snapshot size cap"
-        return f"{type(err).__name__}: {_safe_str(err)[:200]}"
-
-    def save(group: list[str], holds_live: bool) -> None:
-        """Pickle the group together; on failure, drop its faulty names and save the rest the same way."""
-        nonlocal budget
-        faulty: dict[str, str] = {}
-        if holds_live:
-            for name in group:
-                kind = _reaches_live(ns, name, live)
-                if kind is not None:
-                    faulty[name] = f"TypeError: cannot pickle '{kind.__name__}' object"
-        if not faulty:
-            cap = cap_for(group)
-            try:
-                blob = encode(group, cap)
-            except Exception as err:  # noqa: BLE001
-                failure = reason(err, cap)
+        pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        try:
+            pickler.dump(ns[name])
+        except Exception as err:  # noqa: BLE001 - skip this name, keep the others
+            if not isinstance(err, _SnapshotSizeLimitExceeded):
+                why = f"{type(err).__name__}: {_safe_str(err)[:200]}"
             else:
-                key = json.dumps(group).encode("utf-8")
-                records.append((key, blob))
-                budget -= 12 + len(key) + len(blob)
-                return
-            if len(group) > 1:
-                for name in group:
-                    cap = cap_for([name])
-                    try:
-                        encode([name], cap)
-                    except Exception as err:  # noqa: BLE001
-                        faulty[name] = reason(err, cap)
-            if not faulty:
-                faulty = dict.fromkeys(group, failure)
-        skipped.extend({"name": name, "reason": text} for name, text in faulty.items())
-        for rest, rest_live in _snapshot_groups(ns, [name for name in group if name not in faulty], live):
-            save(rest, rest_live)
-
-    for group, holds_live in _snapshot_groups(ns, names, live):
-        save(group, holds_live)
+                why = "exceeds per-variable snapshot size cap" if cap == max_variable_bytes else "exceeds aggregate snapshot size cap"
+            skipped.append({"name": name, "reason": why})
+            continue
+        position = len(records) << 32
+        for index, obj in pickler.memo.values():
+            kind = type(obj)
+            if kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj)):
+                shared[id(obj)] = position | index
+        memos.append(pickler.memo)
+        blob = buffer.getvalue()
+        records.append((key, blob))
+        budget -= 12 + len(key) + len(blob)
 
     def private_file(target: str) -> Any:
         return open(target, "xb", opener=lambda file, flags: os.open(file, flags, 0o600))
@@ -1143,7 +1044,7 @@ def _snapshot_state(
                 fh.write(len(key).to_bytes(4, "little") + key + len(blob).to_bytes(8, "little"))
                 fh.write(blob)
                 total += 12 + len(key) + len(blob)
-        saved = sorted(name for key, _ in records for name in json.loads(key))
+        saved = sorted(json.loads(key) for key, _ in records)
         manifest = {"version": 1, "savedNames": saved, "skipped": skipped, "bytes": total,
                     "pythonVersion": sys.version.split()[0],
                     "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
@@ -1210,12 +1111,17 @@ def _snapshot_unpickler(dill: Any) -> type:
 
 
 def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
-    """Load every group of a snapshot into ns. A group that fails to load loses only its names."""
+    """Load every name of a snapshot into ns, in order, binding each as soon as it loads: code that
+    runs while a later name loads (a __reduce__ function, a __setstate__) finds the earlier ones.
+
+    A reference to an object of an earlier name resolves to the object that name loaded. A name
+    that fails loses only itself and the names that refer to its objects. The failed names are
+    tried once more at the end, for a name they needed that comes later in the file.
+    """
     try:
         import dill
     except Exception as err:  # noqa: BLE001
         return {"error": f"dill unavailable: {err}"}
-    unpickler = _snapshot_unpickler(dill)
     try:
         with open(path, "rb") as fh:
             if fh.read(len(_SNAPSHOT_MAGIC)) != _SNAPSHOT_MAGIC:
@@ -1223,16 +1129,36 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
             records = _read_snapshot_records(fh, DEFAULT_SNAPSHOT_MAX_BYTES, DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)
     except Exception as err:  # noqa: BLE001 - a corrupt snapshot restores nothing
         return {"error": f"load failed: {_safe_str(err)}"}
-    restored: dict[str, Any] = {}
-    failed: list[dict[str, str]] = []
-    for names, blob in records:
+
+    memos: list[dict[int, Any] | None] = [None] * len(records)
+    failed: dict[str, str] = {}
+
+    def load(position: int) -> None:
+        name, blob = records[position]
+
+        class Loader(_snapshot_unpickler(dill)):
+            def persistent_load(self, pid: Any) -> Any:
+                where, index = divmod(pid, 1 << 32)
+                if type(where) is not int or not 0 <= where < position or memos[where] is None:
+                    raise pickle.UnpicklingError(f"refers to {records[where][0] if type(where) is int and 0 <= where < len(records) else 'an unknown name'}, not restored")
+                return memos[where][index]
+
+        loader = Loader(io.BytesIO(blob), ignore=True)
         try:
-            values = unpickler(io.BytesIO(blob)).load()
-            restored.update({name: values[name] for name in names})
-        except Exception as err:  # noqa: BLE001 - load every other group regardless
-            failed += [{"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"} for name in names]
-    ns.update(restored)
-    return {"restored": sorted(restored), "failed": failed}
+            ns[name] = loader.load()
+        except Exception as err:  # noqa: BLE001 - this name alone fails
+            failed[name] = f"{type(err).__name__}: {_safe_str(err)[:200]}"
+            return
+        memos[position] = loader.memo.copy()
+        failed.pop(name, None)
+
+    for position in range(len(records)):
+        load(position)
+    for position, (name, _) in enumerate(records):
+        if name in failed:
+            load(position)
+    restored = sorted(name for position, (name, _) in enumerate(records) if memos[position] is not None)
+    return {"restored": restored, "failed": [{"name": name, "reason": why} for name, why in failed.items()]}
 
 
 async def _handle_request(

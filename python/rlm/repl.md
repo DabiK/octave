@@ -67,9 +67,21 @@ Both paths end with an `error` event (`ename` `KeyboardInterrupt`) and `done` wi
 
 Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_restore_state` depuis une cellule.
 
-`_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Les noms qui atteignent un même objet forment un groupe, sérialisé d'un seul tenant : une instance reste instance de sa classe, deux noms gardent leur alias, une fonction rangée dans une liste reste la même. `dill` tourne en `recurse=False` : une fonction ou une méthode de `__main__` garde le namespace vivant comme globales. Le parcours ne sérialise pas en vain un groupe où le pickle atteindrait une ressource vivante connue (socket, connexion `sqlite3`, thread, `Future`, générateur, coroutine) : les noms qui l'atteignent sont écartés, le reste est regroupé et sauvegardé de nouveau. Il ne descend pas sous un objet qui se sérialise par son propre `__reduce__` ou `__getstate__` : une exception laisse sa trace, une classe peut laisser son socket. Pour un groupe qui échoue sans ressource connue, ses noms sont essayés un par un. Un objet qui lève quand on l'inspecte, comme un `weakref.proxy` mort, reste une feuille du parcours. Un groupe peut peser 16 Mio par nom ; le fichier, 256 Mio. Le fichier `state.bin` (en-tête `OCTAVE-KERNEL-SNAPSHOT-V3`, puis un enregistrement par groupe : liste JSON des noms et pickle) et `manifest.json` (`version`, `savedNames`, `skipped`, `bytes`, `pythonVersion`, `timestamp`) sont créés en `0600` dans un dossier neuf.
+`_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Chaque nom a son propre pickle, dans l'ordre du namespace.
 
-`_restore_state` charge chaque groupe ; un groupe illisible ne perd que ses noms, listés dans `failed`. Un fichier d'un autre format renvoie une erreur, que `harness_fork.restore` traduit en noms non restaurés. Un fichier ouvert n'est jamais rouvert : sauvegardé par son chemin, il revient en souche fermée qui garde `name` et `mode` ; sauvegardé par numéro de descripteur, il échoue.
+- **Liens :** un objet déjà sérialisé par un nom précédent n'est pas recopié. Le pickle porte une référence persistante vers lui (`persistent_id`), si bien qu'une instance reste instance de sa classe, que deux noms gardent leur alias et qu'une fonction rangée dans une liste reste la même.
+- **Objets jamais partagés :** les atomes, les tuples d'atomes, les modules, et les classes et fonctions retrouvées par leur nom sont écrits dans chaque pickle. Ils ne rendent jamais un nom dépendant d'un autre.
+- **Globales vivantes :** `dill` tourne en `recurse=False`, donc une fonction ou une méthode de `__main__` garde le namespace vivant comme globales.
+- **Échec :** un nom qui ne se sérialise pas est écarté seul.
+- **Plafonds :** chaque nom peut peser 16 Mio, un objet partagé comptant pour le premier nom qui le tient. Le fichier entier est plafonné à 256 Mio, et les noms qui ne tiennent plus dans ce budget sont écartés.
+
+`state.bin` commence par l'en-tête `OCTAVE-KERNEL-SNAPSHOT-V3`, puis contient un enregistrement par nom : le nom en JSON, puis son pickle. `manifest.json` liste `version`, `savedNames`, `skipped`, `bytes`, `pythonVersion` et `timestamp`. Les deux fichiers sont créés en `0600` dans un dossier neuf.
+
+`_restore_state` charge les noms dans l'ordre et lie chacun dès qu'il est chargé. Le code qui s'exécute pendant le chargement d'un nom suivant, comme une fonction de `__reduce__` ou un `__setstate__`, trouve donc les précédents.
+
+- **Échec :** un nom qui ne se charge pas ne perd que lui-même et les noms qui renvoient à ses objets ; tous sont listés dans `failed`. Ils sont relus une fois de plus à la fin, au cas où il leur manquait un nom placé plus loin dans le fichier.
+- **Autre format :** un fichier d'un autre format renvoie une erreur, que `harness_fork.restore` traduit en noms non restaurés.
+- **Fichiers ouverts :** un fichier n'est jamais rouvert. Sauvegardé par son chemin, il revient en souche fermée qui garde `name` et `mode`. Sauvegardé par numéro de descripteur, il échoue.
 
 ## Shutdown
 

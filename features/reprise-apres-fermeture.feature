@@ -24,6 +24,7 @@ Fonctionnalité: Reprise d'une session après fermeture (lot L2)
     Alors l'instance est encore une instance de sa classe et ses méthodes lisent et modifient les variables vivantes
     Et la fonction rangée dans la liste est la même fonction
     Et les deux noms désignent encore la même liste
+    Et une méthode liée à une liste agit encore sur cette liste
 
   Scénario: une valeur non sérialisable n'emporte que les noms qui en dépendent
     Étant donné une session dont une liste partagée par deux noms est aussi rangée avec un socket dans une troisième variable
@@ -32,10 +33,29 @@ Fonctionnalité: Reprise d'une session après fermeture (lot L2)
     Alors seules les variables qui contiennent le socket ou le compteur sont signalées comme non restaurées
     Et les noms partagés désignent encore la même liste
 
+  Scénario: une classe reconstruite au chargement retrouve les noms dont elle dépend
+    Étant donné une session dont une classe se reconstruit par une fonction définie en cellule
+    Et dont une autre classe relit son état avec un module importé en cellule
+    Quand on la relance avec --resume
+    Alors leurs instances sont restaurées et aucune variable n'est signalée comme non restaurée
+
+  Scénario: une variable qui ne se relit pas n'emporte que les noms qui en dépendent
+    Étant donné une session dont un fichier ouvert par descripteur est rangé dans une liste avec d'autres objets
+    Et dont d'autres variables n'ont aucun lien avec ce fichier
+    Quand on la relance avec --resume
+    Alors seuls le fichier et la liste qui le contient sont signalés comme non restaurés
+    Et les autres variables sont restaurées
+
   Scénario: un fichier restauré fermé se sauvegarde encore à la reprise suivante
     Étant donné une session dont un fichier ouvert est revenu fermé d'une première reprise
     Quand on la relance une seconde fois avec --resume
     Alors le fichier fermé est encore là et aucune variable n'est signalée comme non restaurée
+
+  Scénario: le budget total garde les variables qui y tiennent
+    Étant donné un espace Python dont les variables dépassent ensemble le budget total de la copie
+    Quand on le sauvegarde
+    Alors les variables qui tiennent dans le budget sont gardées
+    Et seules les autres sont écartées, pour dépassement du budget total
 
   Scénario: un objet qui laisse lui-même sa ressource vivante de côté est restauré
     Étant donné une session dont une instance garde un socket mais ne sauvegarde que ses autres champs
@@ -45,8 +65,9 @@ Fonctionnalité: Reprise d'une session après fermeture (lot L2)
 
   Scénario: un objet qui refuse l'inspection ne bloque pas la sauvegarde
     Étant donné une session dont l'espace Python contient un weakref.proxy mort et une valeur ordinaire
+    Et une classe dont la métaclasse lève quand on la compare
     Quand on la relance avec --resume
-    Alors la valeur ordinaire est restaurée
+    Alors la valeur ordinaire et l'instance de cette classe sont restaurées
 
   Scénario: une copie Python d'un ancien format reprend la conversation et nomme les variables perdues
     Étant donné une session dont la copie Python a été écrite dans un format que le kernel ne relit plus
