@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { restoredDraft } from "./format.ts";
+import type { Launcher } from "./protocol/launcher.ts";
+import { historySegments, lineageTitle, loadLineage } from "./store/lineage.ts";
+import type { HistorySegment, Lineage } from "./store/lineage.ts";
 import type { Store } from "./store/store.ts";
 
 /** Redessine le composant à chaque notification du store. Les vues lisent ensuite `store.state`. */
@@ -55,4 +58,32 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
     /** Le message n'est pas parti : il revient devant ce qui a été écrit depuis. */
     restore(message) { const next = restoredDraft(message, typed.current); setValue(next); write(key, next); },
   };
+}
+
+/**
+ * Fil des sessions dont `self` continue la conversation : `from`, la session qu'elle a reprise, puis les précédentes,
+ * relues dans leurs journaux par le lanceur. Sans lanceur ou sans reprise, rien. `note` : lecture en cours ou fil incomplet ;
+ * `title` : le premier message de la conversation. Un fil incomplet est relu quand `retry` change (retour du direct).
+ */
+export function useLineage(launcher: Launcher | undefined, from: string | undefined, self?: string, retry?: unknown): { history: HistorySegment[]; note?: string; title?: string } {
+  const [read, setRead] = useState<{ from: string; lineage: Lineage }>();
+  const incomplete = read?.from === from && read?.lineage.missing !== undefined;
+  // Une nouvelle lecture seulement quand `retry` change pendant que le fil est incomplet.
+  const [attempt, setAttempt] = useState(0);
+  const lastRetry = useRef(retry);
+  useEffect(() => {
+    if (lastRetry.current !== retry && incomplete) setAttempt(count => count + 1);
+    lastRetry.current = retry;
+  }, [retry]);
+  useEffect(() => {
+    if (!launcher || !from) return;
+    let current = true;
+    void loadLineage(id => launcher.journal(id), from, undefined, self).then(lineage => { if (current) setRead({ from, lineage }); });
+    return () => { current = false; };
+  }, [launcher, from, self, attempt]);
+  const lineage = launcher && from && read?.from === from ? read.lineage : undefined;
+  const history = useMemo(() => lineage ? historySegments(lineage) : [], [lineage]);
+  if (!launcher || !from) return { history: [] };
+  if (!lineage) return { history: [], note: "Lecture du fil avant la reprise…" };
+  return { history, ...(lineage.missing ? { note: lineage.missing } : {}), ...(lineageTitle(lineage) ? { title: lineageTitle(lineage) } : {}) };
 }

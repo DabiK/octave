@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { replayJournal } from "./store/journal.ts";
 import type { EngineClient } from "./protocol/client.ts";
-import { useStore } from "./hooks.ts";
+import { useLineage, useStore } from "./hooks.ts";
 import type { Store } from "./store/store.ts";
 import { Banner } from "./views/Banner.tsx";
 import { Boundary } from "./views/Boundary.tsx";
@@ -11,6 +11,7 @@ import { Composer } from "./views/Composer.tsx";
 import { Onboarding } from "./views/Onboarding.tsx";
 import { Settings } from "./views/Settings.tsx";
 import { needsConnection } from "./store/reducer.ts";
+import { continuesConversation } from "./store/sessions.ts";
 import { Sidebar } from "./views/Sidebar.tsx";
 import { Questions } from "./views/Questions.tsx";
 import { Thread } from "./views/Thread.tsx";
@@ -58,13 +59,16 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
   };
   // Relue une fois par journal, partagée par la barre latérale (ses agents) et la vue de lecture.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
+  // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien, et le titre de la conversation.
+  const lineage = useLineage(launcher, state.session?.resumedFrom, state.session?.id, connection.phase === "live");
+  const title = (continuesConversation(state) ? lineage.title : undefined) || state.title;
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
   useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setPage("onboarding"); } }, [unconnected]);
-  useEffect(() => { document.title = state.title ? `${state.title} · Octave` : "Octave"; }, [state.title]);
+  useEffect(() => { document.title = title ? `${title} · Octave` : "Octave"; }, [title]);
   // Premier message saisi sur l'accueil : envoyé une fois, quand le moteur de cette page peut l'accepter.
   const sentPending = useRef(!pending?.trim());
   const ready = live && state.session?.activity === "idle" && state.settings?.available === true;
@@ -134,7 +138,7 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
       <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page === "settings" || page === "home" || page === "past"}>
         <header class="topbar">
-          <h1 class="title ellipsis">{child ? <><span class="muted">{state.title || "Nouvelle session"} › </span>{child.name}</> : state.title || "Nouvelle session"}</h1>
+          <h1 class="title ellipsis">{child ? <><span class="muted">{title || "Nouvelle session"} › </span>{child.name}</> : title || "Nouvelle session"}</h1>
           <div class="grow" />
           <nav class="tabs" aria-label="Vues de la session">
             {tab("thread", "Fil")}
@@ -152,7 +156,7 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
             <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
           <Boundary name="Fil">
-            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} />
+            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
           </Boundary>
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">

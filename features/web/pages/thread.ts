@@ -11,6 +11,28 @@ export class ThreadPanel {
     this.root = page.getByRole("region", { name: "Fil", exact: true });
   }
 
+  /** Fil des sessions reprises, relu dans leurs journaux, au-dessus de celui de la session. */
+  get earlier(): Locator { return this.root.getByRole("group", { name: "Avant la reprise", exact: true }); }
+
+  /** Message de l'utilisateur dans le fil d'avant la reprise. */
+  earlierMessage(text: string): Locator { return this.earlier.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
+
+  /** Réponse dans le fil d'avant la reprise. */
+  earlierAnswer(text: string): Locator { return this.earlier.getByRole("article", { name: "Réponse", exact: true }).filter({ hasText: text }); }
+
+  /** En-tête d'une cellule du fil d'avant la reprise, et son corps une fois dépliée. */
+  earlierCell(number: number): Locator { return this.earlier.getByRole("button", { name: new RegExp(`^Cellule ${number}\\b`) }); }
+  earlierCellBody(number: number): Locator { return this.earlier.getByRole("group", { name: new RegExp(`^Cellule ${number}\\b`) }); }
+
+  /** Lien « Ouvrir dans Cellules » d'une cellule dépliée du fil d'avant la reprise. */
+  earlierCellLink(number: number): Locator { return this.earlierCellBody(number).getByRole("button", { name: "Ouvrir dans Cellules" }); }
+
+  /** Note du fil : raccord de reprise, avis de lecture… */
+  note(text: string): Locator { return this.root.getByText(text, { exact: true }); }
+
+  /** Messages, réponses et notes du fil, dans l'ordre de la page. */
+  get entries(): Locator { return this.root.locator("article, [role=article], .aside"); }
+
   /** Message de l'utilisateur. */
   userMessage(text: string): Locator { return this.root.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
 

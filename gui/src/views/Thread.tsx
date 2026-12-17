@@ -1,12 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../format.ts";
 import { useNow } from "../hooks.ts";
+import type { HistorySegment } from "../store/lineage.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../store/state.ts";
 import { CellCode, CellOutput, cellState, foldAttributes } from "./CellParts.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
-import { WidgetCard } from "./Widget.tsx";
+import { WidgetCard, WidgetHostContext } from "./Widget.tsx";
 
 interface Props {
   state: AppState;
@@ -16,9 +17,13 @@ interface Props {
   onOpenCells(agentId: string, cell?: string): void;
   /** Agent dont on lit la conversation ; la session elle-même par défaut. */
   agentId?: string;
+  /** Fils des sessions reprises, du plus ancien au plus récent, montrés au-dessus de celui de la session. */
+  history?: HistorySegment[];
+  /** Avis au-dessus de ces fils : lecture en cours, ou fil plus ancien indisponible. */
+  historyNote?: string;
 }
 
-function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen(): void }) {
+function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () => void }) {
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? cell.status === "running";
   const bad = cell.status === "error";
@@ -35,7 +40,7 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen(): vo
         <div class="step-body" {...fold.body}>
           <CellCode cell={cell} />
           <CellOutput cell={cell} />
-          <button class="link" onClick={onOpen}>Ouvrir dans Cellules</button>
+          {onOpen && <button class="link" onClick={onOpen}>Ouvrir dans Cellules</button>}
         </div>
       )}
     </div>
@@ -60,7 +65,7 @@ function Delegation({ agent }: { agent: AgentInfo }) {
 const outcome = { done: "a terminé", error: "a échoué", cancelled: "a été annulé", running: "travaille" } as const;
 const remise: Record<string, string> = { done: "remise complète", partial: "remise partielle", blocked: "remise bloquée" };
 
-function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void }) {
+function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells?: () => void }) {
   const bad = agent.status === "error";
   const facts = [
     agent.resultStatus ? remise[agent.resultStatus] ?? agent.resultStatus : "sans remise structurée",
@@ -77,7 +82,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
         {agent.remaining?.length ? <span class="sub">À suivre : {agent.remaining.join(" ; ")}</span> : null}
         {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
       </div>
-      <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>
+      {onOpenCells && <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>}
     </article>
   );
 }
@@ -100,7 +105,63 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   );
 }
 
-export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: Props) {
+/**
+ * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
+ * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
+ */
+function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, archived }: {
+  state: AppState; main: boolean; agentId: string; now: number; onOpenCells?: (agentId: string, cell?: string) => void; archived: boolean;
+}) {
+  switch (item.kind) {
+    case "user": return (
+      <div key={item.key} class="turn user">
+        <article class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
+          {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
+          <span class="pre-wrap">{item.text}</span>
+          {item.truncated && <div class="muted small">Extrait du journal</div>}
+        </article>
+        <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier le message"} /></div>
+      </div>
+    );
+    case "assistant": return (
+      <div key={item.key} class="column gap turn assistant">
+        <Markdown text={item.text} label="Réponse" />
+        {item.truncated && <div class="muted small">{main && !archived ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
+        {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier la réponse"} /></div>}
+        <Remise item={item} />
+      </div>
+    );
+    case "cell": {
+      const cell = state.cells[item.cell];
+      return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
+    }
+    case "delegation": {
+      const agent = state.agents[item.agentId];
+      return agent ? <Delegation key={item.key} agent={agent} /> : null;
+    }
+    case "handoff": {
+      const agent = state.agents[item.agentId];
+      return agent ? <Handoff key={item.key} agent={agent} onOpenCells={onOpenCells && (() => onOpenCells(agent.id))} /> : null;
+    }
+    case "question": return <QuestionHistory key={item.key} item={item} />;
+    case "notification": return <div key={item.key} class="aside">{item.text}</div>;
+    case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
+    case "failure": return (
+      <div key={item.key} class="card bad" role={archived ? undefined : "alert"}>
+        <span class="bad-icon"><Warning /></span>
+        <div class="card-text">
+          <span>Le tour s’est arrêté</span>
+          <span class="sub pre-wrap">{item.reason}</span>
+          {!archived && <span class="sub">L’historique et l’état Python sont conservés tant que la session reste ouverte.</span>}
+        </div>
+      </div>
+    );
+    case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
+    case "note": return <div key={item.key} class="aside">{item.text}</div>;
+  }
+}
+
+export function Thread({ state, live, waiting, onOpenCells, agentId = "main", history = [], historyNote }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -115,7 +176,19 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
     if (shown.current !== agentId) { shown.current = agentId; pinned.current = true; }
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
-  const empty = items.length === 0 && !streaming;
+  const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
+  // Fils des sessions reprises : figés, ils ne sont rebâtis qu'avec la lignée, pas à chaque morceau de réponse en cours.
+  // Sans hôte de widgets, leurs widgets restent des repères ; sans `onOpenCells`, leurs cellules ne s'ouvrent pas dans Cellules.
+  const earlier = useMemo(() => history.length === 0 ? null : (
+    <WidgetHostContext.Provider value={undefined}>
+      {history.map(segment => (
+        <div key={segment.id} class="thread-earlier" role="group" aria-label="Avant la reprise">
+          {segment.truncated && <div class="aside">Début de cette session non relu : son journal est trop long.</div>}
+          {segment.state.thread.map(item => threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true }))}
+        </div>
+      ))}
+    </WidgetHostContext.Provider>
+  ), [history]);
   return (
     <div class="scroll" ref={scroller} onScroll={event => {
       const element = event.currentTarget;
@@ -128,55 +201,9 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
             {!waiting && main && <div class="sub">Écris ci-dessous pour lancer le premier tour.</div>}
           </div>
         )}
-        {items.map(item => {
-          switch (item.kind) {
-            case "user": return (
-              <div key={item.key} class="turn user">
-                <article class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
-                  {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
-                  <span class="pre-wrap">{item.text}</span>
-                  {item.truncated && <div class="muted small">Extrait du journal</div>}
-                </article>
-                <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier le message"} /></div>
-              </div>
-            );
-            case "assistant": return (
-              <div key={item.key} class="column gap turn assistant">
-                <Markdown text={item.text} label="Réponse" />
-                {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
-                {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier la réponse"} /></div>}
-                <Remise item={item} />
-              </div>
-            );
-            case "cell": {
-              const cell = state.cells[item.cell];
-              return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={() => onOpenCells(main ? "" : agentId, cell.key)} /> : null;
-            }
-            case "delegation": {
-              const agent = state.agents[item.agentId];
-              return agent ? <Delegation key={item.key} agent={agent} /> : null;
-            }
-            case "handoff": {
-              const agent = state.agents[item.agentId];
-              return agent ? <Handoff key={item.key} agent={agent} onOpenCells={() => onOpenCells(agent.id)} /> : null;
-            }
-            case "question": return <QuestionHistory key={item.key} item={item} />;
-            case "notification": return <div key={item.key} class="aside">{item.text}</div>;
-            case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
-            case "failure": return (
-              <div key={item.key} class="card bad" role="alert">
-                <span class="bad-icon"><Warning /></span>
-                <div class="card-text">
-                  <span>Le tour s’est arrêté</span>
-                  <span class="sub pre-wrap">{item.reason}</span>
-                  <span class="sub">L’historique et l’état Python sont conservés tant que la session reste ouverte.</span>
-                </div>
-              </div>
-            );
-            case "interrupted": return <div key={item.key} class="aside">{item.lost ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
-            case "note": return <div key={item.key} class="aside">{item.text}</div>;
-          }
-        })}
+        {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
+        {main && earlier}
+        {items.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, archived: false }))}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
             <div class="muted small">Réorientation en attente · l’agent la lira à sa prochaine décision, après la cellule en cours</div>

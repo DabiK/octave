@@ -20,6 +20,9 @@ export class PastSessionView {
   /** Fil relu du journal. */
   get thread(): Locator { return this.root.getByRole("region", { name: "Fil", exact: true }); }
 
+  /** Messages, réponses et notes du fil relu, dans l'ordre de la page. */
+  get entries(): Locator { return this.thread.locator("article, [role=article], .aside"); }
+
   userMessage(text: string): Locator { return this.thread.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
 
   answer(text: string): Locator { return this.thread.getByRole("article", { name: "Réponse", exact: true }).filter({ hasText: text }); }

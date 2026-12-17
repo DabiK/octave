@@ -4,7 +4,8 @@ Fonctionnalité: Sessions dans la barre latérale
   La barre latérale range les sessions par dossier, le dossier de la page en tête, et chaque session déroule ses
   sous-agents. La recherche garde les sessions dont le titre ou le nom du dossier contient chacun des mots tapés,
   sans tenir compte des majuscules ni des accents. Un clic sur une session passée la relit depuis son journal,
-  sans lancer de moteur, avec un bouton pour la reprendre.
+  sans lancer de moteur, avec un bouton pour la reprendre. Reprendre une session continue sa conversation : la page
+  montre le fil des sessions reprises au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
   Scénario: la page relit une session passée depuis son journal sans lancer de moteur
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
@@ -13,6 +14,60 @@ Fonctionnalité: Sessions dans la barre latérale
     Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
     Alors la session passée « Résume le dépôt » montre le message « Résume le dépôt » et la réponse « Trois modules. »
     Et la session passée se lit sans zone de saisie, avec le bouton « Reprendre cette session »
+
+  Scénario: une session reprise continue la conversation de la session d'origine
+    Étant donné une session passée « Résume le dépôt » du dossier « dossier de la page », qui a exécuté la cellule « analyser() » puis répondu « Trois modules. »
+    Et la session de la page reprend la session « Résume le dépôt », avec 2 variables Python restaurées
+    Et l'interface ouverte sur la session
+    Alors le fil montre, avant la reprise, le message « Résume le dépôt » et la réponse « Trois modules. »
+    Quand je déplie la cellule 1 d'avant la reprise
+    Alors la cellule 1 d'avant la reprise montre son code « analyser() », sans lien vers Cellules
+    Et la session s'intitule « Résume le dépôt »
+    Et la liste des sessions montre dans le dossier de la page :
+      | Résume le dépôt |
+    Quand j'envoie le message « Ajoute les tests »
+    Alors le fil montre, dans cet ordre :
+      | Résume le dépôt                                                                            |
+      | Trois modules.                                                                             |
+      | Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 2 variables restaurées. |
+      | Ajoute les tests                                                                           |
+      | Réponse à Ajoute les tests                                                                 |
+
+  Scénario: une conversation reprise se relit d'un seul tenant depuis la barre latérale
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et une reprise passée de la session « Résume le dépôt » du dossier « projet », où j'ai demandé « Ajoute les tests » et l'agent a répondu « Tests ajoutés. »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Alors la liste des sessions montre dans le dossier « projet » :
+      | Résume le dépôt |
+    Quand j'ouvre la session « Résume le dépôt » dans la liste des sessions
+    Alors la session passée « Résume le dépôt » montre, dans cet ordre :
+      | Résume le dépôt                                                                          |
+      | Trois modules.                                                                           |
+      | Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 1 variable restaurée. |
+      | Ajoute les tests                                                                         |
+      | Tests ajoutés.                                                                           |
+
+  Scénario: une reprise fermée avant tout message laisse la session d'origine à reprendre
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et une reprise de la session « Résume le dépôt » du dossier « projet », fermée avant tout message
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Alors la liste des sessions montre dans le dossier « projet » :
+      | Session sans message |
+      | Résume le dépôt      |
+
+  Scénario: un journal disparu avant la reprise est signalé en tête du fil
+    Étant donné la session de la page reprend une session dont le journal a disparu
+    Et l'interface ouverte sur la session
+    Alors le fil dit « Fil plus ancien indisponible : Session inconnue. »
+    Et le fil dit « Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 0 variable restaurée. »
+
+  Scénario: sans lanceur, une session reprise garde le seul bilan de la reprise
+    Étant donné la session de la page reprend une session, sans lanceur
+    Et l'interface ouverte sur la session
+    Alors le fil dit « Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 0 variable restaurée. »
+    Et le fil ne montre rien d'avant la reprise
 
   Scénario: une session arrêtée en plein travail se relit sans cellule ni worker en cours
     Étant donné une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
