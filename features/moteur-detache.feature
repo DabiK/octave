@@ -50,3 +50,9 @@ Fonctionnalité: Moteur détaché de l'interface (lot S1)
     Étant donné deux clients connectés
     Quand l'un envoie un message
     Alors les deux reçoivent les mêmes événements dans le même ordre
+
+  Scénario: le moteur démarre sur le modèle et l'effort donnés au lancement
+    Étant donné un modèle par défaut dans PI_MODEL et des préférences enregistrées
+    Quand le moteur est lancé avec --model et --effort
+    Alors il publie ce modèle et cet effort
+    Et un modèle inconnu arrête le lancement, et ces options sont refusées hors du chat et du moteur

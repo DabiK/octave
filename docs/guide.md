@@ -53,6 +53,8 @@ npm --silent start -- "Présente la structure de ce dépôt et ses points d’en
 
 Avec `npm run chat`, `npm run serve` ou `npm start`, `PI_MODEL` choisit explicitement le fournisseur et le modèle. Le défaut reste **`opencode-go/deepseek-v4.1-flash`**, même si seule une clé OpenAI est présente.
 
+Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effort niveau` choisissent le modèle et l’effort de la session au lancement. Ils passent avant `PI_MODEL`, la reprise et les préférences. Un modèle donné par `--model` et absent du catalogue arrête le lancement. `--model` ne s’utilise pas avec `--chatgpt`.
+
 | Sélecteur | Accès utilisé |
 | :--- | :--- |
 | `opencode-go/<modèle>` | `OPENCODE_GO_API_KEY`, sinon `OPENCODE_API_KEY` |
@@ -201,7 +203,7 @@ npm run serve -- --resume UUID
 
 `--resume` accepte un identifiant complet ou un préfixe unique. Sans identifiant, Octave choisit la sauvegarde valide la plus récente du dossier courant. Si une version plus récente est écartée, le démarrage indique son identifiant court et la raison. Fermez la session source avant de la reprendre et relancez la commande depuis son dossier de travail.
 
-La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
+La reprise applique l’effort, la compaction, `--subagents` et `--max-depth` sauvegardés, sauf `--effort` donné au lancement. Les anciennes sessions sans réglage de compaction la laissent désactivée. Le lancement ChatGPT reprend le modèle OpenAI sauvegardé ou sélectionne Sol si le fournisseur était différent. Le lancement général reprend le modèle sauvegardé sauf si `--model` ou `PI_MODEL` est défini. Un drapeau de délégation qui contredit la sauvegarde provoque un refus qui indique la valeur à utiliser. Après un changement par `/model` ou `/effort`, Octave republie le point de reprise disponible avec les nouveaux réglages en réutilisant ses fichiers. La fermeture attend la publication.
 
 Le chat et le moteur détaché enregistrent chaque demande du principal sur disque avant de confirmer son acceptation. Le dossier privé se trouve sous `.harness-state/sessions/<UUID>/` par défaut. Le registre `requests/` de la session d’origine contient les demandes et les résultats complets, y compris les remises structurées. Ces fichiers peuvent contenir des données sensibles en clair. Conservez les dossiers de la lignée ensemble. Une seule instance à la fois peut y écrire. Les commandes ponctuelles et les benchmarks ne créent pas ces points de reprise.
 
