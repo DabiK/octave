@@ -33,6 +33,9 @@ export class BrandView {
     });
   }
 
+  /** Vrai quand la page s'affiche en contraste forcé : le navigateur impose alors ses couleurs. */
+  async forcedColors(): Promise<boolean> { return this.page.evaluate(() => matchMedia("(forced-colors: active)").matches); }
+
   /** Icône déclarée pour l'onglet, chargée comme le navigateur la chargerait : type, largeur et hauteur de l'image. */
   async tabIcon(): Promise<{ type: string; width: number; height: number }> {
     return this.page.evaluate(async () => {
