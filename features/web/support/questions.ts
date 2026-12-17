@@ -11,7 +11,7 @@ export class QuestionDesk {
 
   constructor(engine: FakeEngine) {
     // Les réponses de la page passent par la session : le moteur refuse une réponse hors d'un tour en cours.
-    // `bind` remplace les capacités déjà rattachées : une étape qui en rattache d'autres vient avant celle-ci.
+    // `bind` s'ajoute aux capacités déjà rattachées par d'autres étapes.
     engine.bind({ user: this.channel });
   }
 

@@ -11,7 +11,7 @@ export class SteerInbox {
 
   constructor(engine: FakeEngine) {
     this.engine = engine;
-    // `bind` remplace les capacités déjà rattachées : une étape qui en rattache d'autres vient avant celle-ci.
+    // `bind` s'ajoute aux capacités déjà rattachées par d'autres étapes.
     engine.bind({ steer: (text: string) => { this.unread.push(text); } });
   }
 
