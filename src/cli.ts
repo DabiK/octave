@@ -1,3 +1,4 @@
+import { childSandbox } from "./child-sandbox.ts";
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
@@ -32,6 +33,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
   --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
+OCTAVE_CHILD_SANDBOX=local|gondolin|gondolin-rw : environnement des enfants (défaut local).
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
@@ -200,6 +202,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
+      childKernel: await childSandbox(process.env.OCTAVE_CHILD_SANDBOX),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
       // POC des widgets : la façade `ui` et sa consigne ne sont données qu'au moteur de la GUI, sur demande explicite.

@@ -240,10 +240,47 @@ Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve
 
 [Configurer les fournisseurs et les priorités d’accès](docs/guide.md#modèles-et-accès)
 
+## Isoler les enfants dans une micro-VM (expérimental)
+
+Par défaut, tous les kernels restent locaux. Pour isoler `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), après `npm run setup:python` :
+
+```bash
+npm run setup:gondolin
+OCTAVE_CHILD_SANDBOX=gondolin npm run chat
+```
+
+La préparation télécharge l’image Alpine et un CPython Linux 3.14.2 compatible avec les copies Python du parent. Répétez-la après avoir recréé `.venv`. Sur Mac Apple Silicon, Octave utilise krun ; sur les autres plateformes compatibles avec le SDK 0.14, prévoyez QEMU. Le réglage s’applique au moteur au démarrage, pas à une connexion à un moteur déjà lancé.
+
+- `gondolin` : le dossier de l’enfant est monté en **lecture seule** dans `/tmp/workspace`. Un `task.fork(..., workspace="isolated")` peut écrire dans sa copie ; examinez `task.diff` avant `task.merge`.
+- `gondolin-rw` : les écritures sur un dossier partagé touchent **immédiatement** l’hôte. Un montage inscriptible qui recouvre le runtime d’Octave est refusé. Ne l’utilisez que sur un projet de confiance.
+- `local` ou variable absente : comportement habituel. Un échec de la sandbox ne relance pas l’enfant en local.
+
+Les deux profils Gondolin refusent les requêtes HTTP(S) sortantes, ne donnent pas d’accès TCP arbitraire et gardent les fichiers temporaires dans la VM. Les enfants ne peuvent pas déléguer ni utiliser `repl.image` pour lire l’hôte. Le `cwd` d’un worker doit rester sous le dossier de départ. Préférez les chemins relatifs : ni les chemins absolus hérités ni les exécutables de l’hôte ne sont transposés. Les outils disponibles dépendent de l’image Linux.
+
+**Le principal reste local et de confiance.** La lecture seule n’empêche pas un enfant de lire les secrets présents dans le dossier, la conversation ou la copie Python, ni de communiquer des données au modèle ou au parent. Ne montez pas de répertoire sensible. Les hooks ne couvrent que les opérations transmises par le système de fichiers virtuel, pas chaque appel système du noyau invité.
+
+Pour intégrer une autre infrastructure, injectez le [port `KernelLauncher`](src/ports/kernel.ts) dans `AgentSession.start` via `childKernel`. L’adaptateur gère le processus et sa fermeture ; le moteur conserve son protocole JSONL. Exemple de politique TypeScript côté hôte, sans outil supplémentaire pour l’agent :
+
+```ts
+import { gondolinKernel } from "./src/infra/gondolin-kernel.ts";
+
+const childKernel = gondolinKernel({
+  readonly: true,
+  async authorize(agent, action) {
+    if (action.type === "http") {
+      return agent.kind === "spawn" && action.method === "GET" && action.origin === "https://example.org";
+    }
+    return true; // la lecture seule est imposée par le montage, indépendamment du hook
+  },
+});
+```
+
+Le [contrat `Authorize`](src/ports/authorize.ts) reçoit les métadonnées de l’opération avant son exécution. Seul `true` autorise ; une exception refuse. Le contrôle par chemin ne remplace pas un montage séparé : liens, alias et caches peuvent modifier ce qu’un fichier désigne.
+
 ## Limites
 
 > [!IMPORTANT]
-> Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
+> En mode local, Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
 
 Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lancements par demande et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
 

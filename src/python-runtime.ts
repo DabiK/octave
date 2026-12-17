@@ -1,15 +1,8 @@
-import { ReplImages } from "./repl-images.ts";
-import { execFile, spawn } from "node:child_process";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
-import { kernelEnvironment } from "./kernel-environment.ts";
-
-const root = fileURLToPath(new URL(
-  existsSync(new URL("../package.json", import.meta.url)) ? "../" : "../../", import.meta.url,
-));
+import { localKernel, localKernelRoot } from "./infra/local-kernel.ts";
+import type { KernelLaunch, KernelLauncher, KernelProcess } from "./ports/kernel.ts";
+import { ReplImages } from "./repl-images.ts";
 
 export type RuntimeEvent =
   | { event: "ready"; protocol: number; python: string }
@@ -57,13 +50,17 @@ export const TRUNCATION_NOTICE = `[capture tronquée : limite de ${MAX_CELL_CHAR
 // This deadline starts only on interruption, never on a running task/model.
 const INTERRUPT_GRACE_MS = 4_000;
 
-export interface RuntimeOptions { displayChars?: number }
+export interface RuntimeOptions {
+  displayChars?: number;
+  kernel?: { launcher: KernelLauncher; launch: Omit<KernelLaunch, "cwd"> };
+}
 export interface RuntimeHistory { sequence: number; outputs: [string, CellResult][] }
 
 /** Processus et corrélation JSONL seulement ; l'exécution reste dans le runtime upstream. */
 export class PythonRuntime {
   readonly cwd: string;
-  readonly process: ChildProcessWithoutNullStreams;
+  readonly process: KernelProcess;
+  private readonly allowHostImages: boolean;
   private readonly lifetime = new AbortController();
   private cellSignal?: AbortSignal;
   private readonly hostHandler?: HostRequestHandler;
@@ -96,12 +93,12 @@ export class PythonRuntime {
   get hasActiveHostRequest(): boolean { return this.hostRequests > 0; }
   get usable(): boolean { return !this.failure && !this.closing && this.process.exitCode === null && this.process.signalCode === null; }
 
-  private constructor(onEvent: (event: RuntimeEvent) => void, hostHandler?: HostRequestHandler, cwd = root, onCell?: CellObserver, options: RuntimeOptions = {}) {
-    this.displayChars = options.displayChars ?? DEFAULT_DISPLAY_CHARS;
-    if (!Number.isSafeInteger(this.displayChars) || this.displayChars < 1024 || this.displayChars > MAX_CELL_CHARS) {
-      throw new Error(`displayChars : 1024..${MAX_CELL_CHARS} unités UTF-16 requises.`);
-    }
-    this.cwd = resolve(cwd);
+  private constructor(child: KernelProcess, cwd: string, displayChars: number, allowHostImages: boolean,
+    onEvent: (event: RuntimeEvent) => void, hostHandler?: HostRequestHandler, onCell?: CellObserver) {
+    this.process = child;
+    this.displayChars = displayChars;
+    this.allowHostImages = allowHostImages;
+    this.cwd = cwd;
     this.hostHandler = hostHandler;
     this.onEvent = onEvent;
     this.onCell = onCell;
@@ -109,32 +106,18 @@ export class PythonRuntime {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
-    const binDir = join(root, "scripts/bin");
-    const environment = kernelEnvironment(join(root, "python"), binDir);
-    try { this.process = spawn(join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
-      ["-P", "-s", "-m", "rlm.repl"], {
-        cwd: this.cwd,
-        env: environment.env,
-        stdio: ["pipe", "pipe", "pipe"],
-      }); } catch (error) { environment.dispose(); throw error; }
-    this.exited = new Promise(resolve => {
-      this.process.once("close", async (code, signal) => {
-        // Le daemon de la CLI est détaché de Bash. Fermer uniquement la session de ce Python.
-        if (existsSync(environment.env.OCTAVE_PLAYWRIGHT_HOME!)) {
-          await new Promise<void>(done => execFile(join(binDir, "playwright-cli"), ["close"],
-            { cwd: this.cwd, env: environment.env, timeout: 3000 }, () => done()));
-        }
-        try { environment.dispose(this.process.pid); }
-        catch (error) { this.cleanupFailure = error instanceof Error ? error : new Error(String(error)); }
-        this.fail(new Error(`Python fermé (code=${code}, signal=${signal}).`));
-        resolve();
-      });
+    this.exited = child.closed.then(() => {
+      this.fail(new Error(`Python fermé (code=${child.exitCode}, signal=${child.signalCode}).`));
+    }, error => {
+      this.cleanupFailure = error instanceof Error ? error : new Error(String(error));
+      this.fail(this.cleanupFailure);
     });
-    this.process.on("error", error => this.fail(error));
     this.process.stdin.on("error", error => this.fail(error));
     // stderr natif est drainé sans le confondre avec les événements stderr JSONL.
+    this.process.stderr.on("error", error => this.fail(error));
     this.process.stderr.on("data", () => {});
     const lines = createInterface({ input: this.process.stdout });
+    lines.on("error", error => this.fail(error));
     lines.on("line", line => {
       try {
         const event: RuntimeEvent = JSON.parse(line);
@@ -148,18 +131,35 @@ export class PythonRuntime {
   }
 
   static async start(onEvent: (event: RuntimeEvent) => void = () => {}, hostHandler?: HostRequestHandler, cwd?: string, onCell?: CellObserver, options: RuntimeOptions = {}): Promise<PythonRuntime> {
-    const runtime = new PythonRuntime(onEvent, hostHandler, cwd, onCell, options);
-    const deadline = setTimeout(() => {
-      runtime.fail(new Error("Python : délai de ready dépassé ; lancer npm run setup:python."));
-      runtime.process.kill("SIGKILL");
-    }, 5_000);
+    const displayChars = options.displayChars ?? DEFAULT_DISPLAY_CHARS;
+    if (!Number.isSafeInteger(displayChars) || displayChars < 1024 || displayChars > MAX_CELL_CHARS) {
+      throw new Error(`displayChars : 1024..${MAX_CELL_CHARS} unités UTF-16 requises.`);
+    }
+    const directory = resolve(cwd ?? localKernelRoot);
+    const { kernel } = options;
+    const { launcher, launch } = kernel ?? { launcher: localKernel, launch: { agentId: "main", kind: "main" } };
+    const signal = kernel?.launch.signal;
+    signal?.throwIfAborted();
+    const child = await launcher.start({ ...launch, cwd: directory });
+    const runtime = new PythonRuntime(child, directory, displayChars, !kernel, onEvent, hostHandler, onCell);
+    const stop = (error: Error) => {
+      if (runtime.failure) return;
+      runtime.fail(error);
+      child.kill("SIGKILL");
+    };
+    const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Lancement Python annulé.", "AbortError"));
+    const deadline = setTimeout(() => stop(new Error("Python : délai de ready dépassé ; lancer npm run setup:python.")), 5_000);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
     try {
       await runtime.ready;
+      signal?.throwIfAborted();
       return runtime;
     } catch (error) {
       await runtime.close();
       throw error;
     } finally {
+      signal?.removeEventListener("abort", abort);
       clearTimeout(deadline);
     }
   }
@@ -225,6 +225,7 @@ export class PythonRuntime {
         signal.throwIfAborted();
         if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
         else if (event.data.type === "repl.image") {
+          if (!this.allowHostImages) throw new Error("repl.image indisponible avec un kernel injecté.");
           const cell = this.activeCellId;
           if (!cell || this.pending?.internal || event.data.cell !== cell) throw new Error("Image hors cellule.");
           data = { status: "ok", result: await this.images.add(event.data.path, cell, signal) };

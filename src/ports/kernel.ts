@@ -1,0 +1,32 @@
+import type { Readable, Writable } from "node:stream";
+
+/** Port de sortie du moteur. L’adaptateur possède le processus et toutes ses ressources. */
+export interface KernelProcess {
+  readonly stdin: Writable;
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  readonly guestRoot?: string;
+  readonly guestCwd?: string;
+  readonly guestSnapshot?: string;
+  readonly pid?: number;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal: NodeJS.Signals): boolean;
+  /** Se résout après fermeture des flux et nettoyage ; rejet en cas d’erreur. */
+  readonly closed: Promise<void>;
+}
+
+export interface KernelLaunch {
+  readonly cwd: string;
+  readonly agentId: string;
+  readonly kind: "main" | "spawn" | "fork";
+  /** Racine de la copie Git isolée si le lancement se fait dans un sous-dossier de cette copie. */
+  readonly isolatedRoot?: string;
+  readonly signal?: AbortSignal;
+  /** Répertoire privé du parent à exposer en lecture seule pour la restauration. */
+  readonly snapshot?: string;
+}
+
+export interface KernelLauncher {
+  start(launch: KernelLaunch): Promise<KernelProcess>;
+}
