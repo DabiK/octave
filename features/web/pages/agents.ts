@@ -32,10 +32,11 @@ export class AgentsView {
     return this.app.thread.root.getByRole("button", { name: new RegExp(`^${escape(label)}(\\s|$)`) });
   }
 
-  /** Carte de remise d'un agent dans le fil : « revue-contrat a terminé », « ouvrier a échoué »… */
-  handoff(name: string): Locator {
-    return this.app.thread.root.locator(".card").filter({ hasText: new RegExp(`^${escape(name)} (a terminé|a échoué|a été annulé|travaille)`) });
-  }
+  /** Carte de remise d'un agent dans le fil, article « Remise de … » : « revue-contrat a terminé », « ouvrier a échoué »… */
+  handoff(name: string): Locator { return this.app.thread.root.getByRole("article", { name: `Remise de ${name}`, exact: true }); }
+
+  /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
+  instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Consigne", exact: true }).filter({ hasText: text }); }
 
   /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. */
   get entries(): Locator { return this.app.thread.root.locator(":scope > *"); }

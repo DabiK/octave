@@ -174,4 +174,11 @@ Then("le fil affiché montre dans l'ordre :", async function (this: OctaveWorld,
     return pattern(row["texte"]!);
   });
   await expect(view(this).entries).toHaveText(expected);
+  // Message, consigne et remise s'affichent par leur texte ; un lecteur d'écran les distingue par leur nom.
+  for (const row of table.hashes()) {
+    const text = row["texte"]!;
+    if (row["entrée"] === "message") await expect(this.app.thread.userMessage(text)).toHaveCount(1);
+    if (row["entrée"] === "consigne") await expect(view(this).instruction(text)).toHaveCount(1);
+    if (row["entrée"] === "remise") await expect(view(this).handoff(text)).toHaveCount(1);
+  }
 });

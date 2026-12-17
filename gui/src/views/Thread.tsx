@@ -68,7 +68,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
     agent.durationMs !== undefined ? formatDuration(agent.durationMs) : undefined,
   ].filter(Boolean).join(" · ");
   return (
-    <div class={`card ${bad ? "bad" : ""}`}>
+    <article class={`card ${bad ? "bad" : ""}`} aria-label={`Remise de ${agent.name}`}>
       <span class={bad ? "bad-icon" : "muted"}>{bad ? <Warning /> : <Branch />}</span>
       <div class="card-text">
         <span>{agent.name} {outcome[agent.status]}</span>
@@ -78,7 +78,7 @@ function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells(): void
         {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
       </div>
       <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>
-    </div>
+    </article>
   );
 }
 
