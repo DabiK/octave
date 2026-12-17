@@ -122,3 +122,15 @@ test("les versions successives d'un bloc en cours n'évincent pas du cache les b
   await settled(5);
   assert.notEqual(highlighter.cached("python", "fini = True"), undefined, "le bloc affiché garde ses jetons");
 });
+
+test("un bloc relu à chaque rendu reste en cache pendant que le bloc en cours se colore version après version", async () => {
+  const { spawn } = fakeWorkers();
+  const highlighter = createHighlighter(spawn, 30);
+  highlighter.request("python", "fini = True", () => {});
+  await settled(5);
+  // Chaque version du bloc en cours est encore attendue quand le worker répond ; le fil redessine aussi le bloc fini.
+  for (let length = 1; length <= 250; length++) {
+    await new Promise<void>(resolve => highlighter.request("python", "x".repeat(length), () => resolve()));
+    assert.notEqual(highlighter.cached("python", "fini = True"), undefined, `bloc fini évincé à la version ${length}`);
+  }
+});
