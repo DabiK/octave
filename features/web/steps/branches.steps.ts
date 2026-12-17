@@ -12,9 +12,10 @@ const branches = (world: OctaveWorld) => new BranchesPanel(world.app);
 /** Le panneau écrit les lignes retirées avec le signe moins typographique (U+2212) ; le trait d'union est accepté. */
 const minus = (text: string) => text.replace(/-(?=\d)/g, "−");
 
-/** Les branches n'existent que pendant un tour : celui-ci reste ouvert jusqu'à la fin du scénario. */
+/** Les branches n'existent que pendant un tour : le principal les lance au début du tour, qui reste ouvert jusqu'à la fin du scénario. */
 function holdTurn(engine: FakeEngine): void {
   engine.turn = async (_prompt, current) => {
+    branchesOf(current).launch();
     await current.wait("fin du tour des branches");
     return "Branches réglées.";
   };
@@ -24,14 +25,14 @@ Given("ces branches isolées, ouvertes pendant le tour :", function (this: Octav
   for (const row of rows.hashes()) {
     const files = row["fichiers modifiés"]!.split(",").map(file => file.trim()).filter(Boolean);
     if (row["état"] !== "terminée" && row["état"] !== "en cours") throw new Error(`État de branche inconnu : ${row["état"]}.`);
-    branchesOf(this.engine).add({ name: row.branche!, running: row["état"] === "en cours", files, patch: lineAddedPatch(row.branche!, files) });
+    branchesOf(this.engine).plan({ name: row.branche!, running: row["état"] === "en cours", files, patch: lineAddedPatch(row.branche!, files) });
   }
   holdTurn(this.engine);
 });
 
 Given("la branche isolée terminée {texte}, ouverte pendant le tour, dont le diff est :", function (this: OctaveWorld, name: string, patch: string) {
   const files = [...patch.matchAll(/^diff --git (?:"a\/(.+?)"|a\/(\S+))/gm)].map(match => match[1] ?? match[2]!);
-  branchesOf(this.engine).add({ name, running: false, files, patch: `${patch}\n` });
+  branchesOf(this.engine).plan({ name, running: false, files, patch: `${patch}\n` });
   holdTurn(this.engine);
 });
 
