@@ -10,6 +10,10 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { AgentSession, FORK_NOTICE } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
+import { ForkWorkspace } from "../src/fork-workspace.ts";
+import { localKernel } from "../src/infra/local-kernel.ts";
+import type { KernelLaunch } from "../src/ports/kernel.ts";
+import { childSandbox } from "../src/child-sandbox.ts";
 import { FORK_API } from "../src/agent-instructions.ts";
 
 const catalog = createModelAccess({ OPENCODE_GO_API_KEY: "test-only" });
@@ -292,4 +296,80 @@ test("la fermeture de session attend le nettoyage de la branche isolée en cours
     assert.ok(!existsSync(directory));
     assert.ok(await turn instanceof Error);
   } finally { await session.close(); }
+});
+
+test("Le lanceur enfant reçoit run et fork, sans délégation secondaire ni repli local", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-enfants-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const prompts = new Map<string, string>();
+  const launches: KernelLaunch[] = [];
+  let main = 0;
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const request = lastUser(context.messages);
+    prompts.set(request, JSON.stringify(context.messages[0]));
+    if (request === "parent" && ++main === 1) return response(model, [cell("parent", `
+try:
+    await task.spawn('hors du projet', cwd='..')
+except Exception as error:
+    assert 'projet' in str(error), error
+else:
+    raise AssertionError('sortie du projet')
+seed = 41
+a = await task.run('worker')
+b = await task.wait(await task.fork('branche'))
+c = await task.run('indisponible')
+assert c.status == 'error', c
+${finish("[a.artifact['value'], b.artifact['value']]")}`)]);
+    if (request === "parent" || context.messages.at(-1)?.role === "toolResult") {
+      return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    }
+    return response(model, [cell("child", `
+try:
+    await task.spawn('autre')
+except Exception as error:
+    assert 'leaf' in str(error), error
+else:
+    raise AssertionError('délégation depuis un invité')
+${finish(request === "branche" ? "seed + 1" : "1")}`)]);
+  } }, selector, undefined, { cwd: root, resourceDiscovery: "none", childKernel: {
+    async start(launch) {
+      launches.push(launch);
+      if (launches.length >= 3) throw new Error("indisponible");
+      return localKernel.start(launch);
+    },
+  } });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.equal(session.result?.status, "done", answer);
+    assert.deepEqual(JSON.parse(answer).artifact.value, [1, 42]);
+    for (const actor of ["parent", "worker", "branche"]) {
+      assert.match(prompts.get(actor)!, /en lecture seule/, actor);
+      assert.doesNotMatch(prompts.get(actor)!, /le même accès au disque local/);
+      if (actor !== "parent") assert.match(prompts.get(actor)!, /repl.image est indisponible/);
+    }
+    assert.deepEqual(launches.map(k => [k.agentId, k.kind, !!k.snapshot]),
+      [["child:1", "spawn", false], ["child:2", "fork", true], ["child:3", "spawn", false]]);
+    assert.ok(!existsSync(launches[1]!.snapshot!));
+  } finally { await session.close(); }
+});
+
+test("Une configuration inconnue ne relance pas les enfants sans isolation", async () => {
+  assert.equal(await childSandbox(undefined), undefined);
+  assert.equal(await childSandbox("local"), undefined);
+  await assert.rejects(childSandbox("gondlin"), /OCTAVE_CHILD_SANDBOX/);
+});
+
+test("Le Git d’une copie destinée à un invité n’a pas besoin de la référence hôte", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-git-invite-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src/base"), "avant");
+  const workspace = await ForkWorkspace.create(join(root, "src"), true);
+  t.after(() => workspace.dispose());
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: workspace.cwd, encoding: "utf8" });
+  assert.ok(!existsSync(join(workspace.root, ".git/objects/info/alternates")));
+  git("rev-parse", "--verify", "HEAD^{commit}");
+  writeFileSync(join(workspace.cwd, "base"), "après");
+  assert.match(git("diff", "HEAD"), /\+après/);
 });

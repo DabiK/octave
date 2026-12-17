@@ -124,6 +124,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
 }
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+  sandbox?: "parent" | "child";
   resourcePrompt?: string;
   begin?: BeginOperation;
   afterBatch?: () => Promise<void>;
@@ -150,6 +151,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     throw new Error("maxModelCalls : entier strictement positif requis.");
   }
   const subagents = subagentPolicy(options.subagents);
+  const guestRoot = runtime.process.guestRoot ?? runtime.process.guestCwd;
   const role = subagents === "disabled" ? "solo" : options.leaf ? "leaf" : options.manager ? "manager" : "main";
   let calls = 0;
   const budget = options.modelCallBudget ?? { used: 0 };
@@ -195,7 +197,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const messages = await transform(agent.state.messages, streamOptions?.signal, true, !!images);
       const publication = options.compaction!.status();
       if (publication.status !== "published" || publication.current === previous) return;
-      const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null);
+      const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null, guestRoot, options.sandbox);
       return callStream("agent", [currentModel, reduced, streamOptions], { notices, images });
     } : undefined;
     // Les nouveaux essais restent sous cet appel : un seul `model_input`, une seule unité du plafond d'appels.
@@ -259,7 +261,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     } } : {}),
     streamFn: async (currentModel, context, streamOptions) => {
       const cwd = await currentDirectory(runtime, calls === 0 && !options.resume && !options.fork, streamOptions?.signal);
-      return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd), streamOptions], undefined, cwd);
+      return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, options.sandbox), streamOptions], undefined, cwd);
     },
   });
   agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });

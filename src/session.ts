@@ -1,12 +1,13 @@
+import type { KernelLauncher } from "./ports/kernel.ts";
 import { ForkWorkspace } from "./fork-workspace.ts";
 import { UserChannel } from "./user-channel.ts";
 import { WidgetBoard } from "./widgets.ts";
 import { Reminders } from "./reminders.ts";
 import { once } from "node:events";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ExecutionStore } from "./execution-store.ts";
 import type { Receipt } from "./execution-store.ts";
@@ -122,6 +123,7 @@ interface Child {
   error?: string;
   /** Catégorie d'un échec du fournisseur, pour le journal. */
   failure?: ProviderFailure;
+  launch?: AbortController;
   runtime?: PythonRuntime;
   agent?: Agent;
   variablesObserved?: true;
@@ -148,6 +150,8 @@ async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs
 }
 
 export interface SessionOptions {
+  /** Enfants seulement. Un lanceur explicite n’autorise ni repli local ni délégation depuis l’invité. */
+  childKernel?: KernelLauncher;
   /** Désactivation explicite pour les comparaisons hors rappels. */
   reminders?: boolean;
   /** TUI can start without credentials so /login is reachable. No inference bypass. */
@@ -280,7 +284,7 @@ export class AgentSession {
     this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
     this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, retries: this.retries, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
-      begin: this.beginOperation("main"),
+      sandbox: options.childKernel ? "parent" : undefined, begin: this.beginOperation("main"),
       afterBatch: async () => {
         const save = this.options.resumeSave;
         if (save && ++this.batches % (save.checkpointEvery ?? 1) === 0) await this.saveResume(save, undefined, true);
@@ -655,6 +659,7 @@ export class AgentSession {
     }
     if (child.status !== "running") return;
     child.status = "cancelled";
+    child.launch?.abort();
     this.shared.revoke(child.id);
     child.agent?.abort();
     // Le finally de l'enfant attend aussi cette fermeture idempotente.
@@ -899,7 +904,7 @@ export class AgentSession {
         if (data.workspace !== "isolated") throw new AgentRunError("workspace doit valoir shared ou isolated.");
         return this.workspaceOperation(async () => {
           signal.throwIfAborted();
-          const workspace = await ForkWorkspace.create(this.runtime.cwd);
+          const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
           try {
             signal.throwIfAborted();
             return this.fork(data, workspace);
@@ -986,8 +991,15 @@ export class AgentSession {
     if (data.keep !== undefined && typeof data.keep !== "boolean") throw new AgentRunError("keep doit être un booléen.");
     const base = owner?.cwd ?? this.runtime.cwd;
     if (data.cwd !== undefined && (typeof data.cwd !== "string" || !data.cwd.trim())) throw new AgentRunError("Dossier enfant invalide.");
-    const cwd = typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
+    let cwd = typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new AgentRunError("Dossier enfant introuvable.");
+    if (this.options.childKernel) {
+      cwd = realpathSync(cwd);
+      const path = relative(realpathSync(base), cwd);
+      if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+        throw new AgentRunError("Le dossier de l’enfant doit rester dans le projet.");
+      }
+    }
     const inherited = owner?.model ?? this.model;
     const selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     const model = this.access.resolve(selector);
@@ -1061,6 +1073,9 @@ export class AgentSession {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
+      const launcher = this.options.childKernel;
+      const leaf = !!fork || !!launcher || child.depth >= (this.options.maxDepth ?? 2);
+      child.launch = new AbortController();
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
           if (child.status !== "running") throw new AgentRunError("Agent inactif.");
@@ -1071,9 +1086,16 @@ export class AgentSession {
         if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team.") || data.type.startsWith("compaction."))) {
           return this.handle(data, signal, child);
         }
-        if (!fork) return this.handle(data, signal, child);
+        if (!fork && !launcher) return this.handle(data, signal, child);
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
-      }, child.cwd, hooks.observe, { displayChars: this.options.replDisplayChars });
+      }, child.cwd, hooks.observe, {
+        displayChars: this.options.replDisplayChars,
+        kernel: launcher && { launcher, launch: {
+          agentId: child.id, kind: fork ? "fork" : "spawn", signal: child.launch.signal,
+          isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory,
+        } },
+      });
+      child.launch = undefined;
       if (child.status === "cancelled") return;
       const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
       const boot = await child.runtime.execute(childBootstrap);
@@ -1082,7 +1104,7 @@ export class AgentSession {
       let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
       if (fork) {
         // Parent variables first, then the child's own facades over the copied ones.
-        const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
+        const restored = await child.runtime.execute(`import harness_fork as _harness_fork\ntry:\n    _harness_fork.restore(${JSON.stringify(child.runtime.process.guestSnapshot ?? fork.base.snapshot.directory)})\nfinally:\n    del _harness_fork`);
         if (restored.status !== "ok") throw new AgentRunError("Échec de la copie Python de la branche.");
         const failed = (JSON.parse(restored.stdout) as { failed: string[] }).failed;
         if ((await child.runtime.execute(childBootstrap)).status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
@@ -1096,7 +1118,7 @@ export class AgentSession {
       const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, leaf: !!fork || child.depth >= (this.options.maxDepth ?? 2), manager: !fork && child.depth < (this.options.maxDepth ?? 2), maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { sandbox: launcher ? "child" : undefined, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, leaf, manager: !leaf, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
@@ -1139,7 +1161,6 @@ export class AgentSession {
       const descendants = this.directChildren(child.id);
       for (const descendant of descendants) this.cancel(descendant);
       await Promise.all(descendants.map(descendant => descendant.done));
-      if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       if (this.options.onTrace && !child.variablesObserved) await this.inspectWorkerVariables(child);
       try { await child.runtime?.close(); }
       catch {
@@ -1148,6 +1169,7 @@ export class AgentSession {
           child.error = "Échec de fermeture du Python enfant.";
         }
       }
+      if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       child.duration = Date.now() - child.started;
       this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
         ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}) });

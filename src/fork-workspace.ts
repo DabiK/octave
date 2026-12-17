@@ -36,7 +36,7 @@ export class ForkWorkspace {
   readonly cwd: string;
   private readonly parent: string;
   private readonly directory: string;
-  private readonly root: string;
+  readonly root: string;
   private readonly metadata: string;
   private base = "";
 
@@ -56,7 +56,7 @@ export class ForkWorkspace {
     });
   }
 
-  static async create(cwd: string): Promise<ForkWorkspace> {
+  static async create(cwd: string, independent = false): Promise<ForkWorkspace> {
     const source = await realpath(cwd);
     const top = await git(source, ["rev-parse", "--show-toplevel"]).catch(() => {
       throw new AgentRunError("workspace='isolated' nécessite un projet Git local.");
@@ -86,7 +86,9 @@ export class ForkWorkspace {
       await git(directory, ["init", "-q", "--template=", workspace.root]);
       const childGit = join(workspace.root, ".git");
       await cp(metadata, join(childGit, "info"), { recursive: true });
-      await writeFile(join(childGit, "objects", "info", "alternates"), join(workspace.metadata, "objects") + "\n");
+      // Hors du système de fichiers hôte, un chemin absolu vers la référence est inutilisable.
+      if (independent) await cp(join(workspace.metadata, "objects"), join(childGit, "objects"), { recursive: true });
+      else await writeFile(join(childGit, "objects", "info", "alternates"), join(workspace.metadata, "objects") + "\n");
       await git(workspace.root, ["update-ref", "HEAD", commit.toString().trim()]);
       await git(workspace.root, ["read-tree", "HEAD"]);
       return workspace;
