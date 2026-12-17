@@ -1,3 +1,4 @@
+import { Sandbox } from "./Sandbox.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../theme.ts";
 import type { Theme, ThemeControl } from "../theme.ts";
@@ -8,7 +9,7 @@ import { CompactSelect } from "./ContextPanel.tsx";
 import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "./Providers.tsx";
 import { ProviderAnalytics, useProviderUsage } from "./ProviderUsage.tsx";
 
-const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["appearance", "Apparence"]] as const;
+const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["sandbox", "Sandbox des sous-agents"], ["appearance", "Apparence"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
 export function Settings({ state, client, live, theme }: { state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
@@ -40,6 +41,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
           </>
         )}
         {!settings && section !== "appearance" && <p class="muted pad-top">{live ? "Ce moteur ne publie pas ses réglages." : "Réglages indisponibles hors ligne."}</p>}
+        {settings && section === "sandbox" && <Sandbox state={state} client={client} live={live} />}
         {settings && section === "providers" && (
           <>
             <h2 class="settings-heading">Fournisseurs</h2>

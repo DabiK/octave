@@ -1,4 +1,4 @@
-import { childSandbox } from "./child-sandbox.ts";
+import { childSandbox, sandboxAtStartup } from "./child-sandbox.ts";
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
@@ -33,7 +33,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
   --help     Afficher l'aide sans accès fournisseur
   --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
-OCTAVE_CHILD_SANDBOX=local|gondolin|gondolin-rw : environnement des enfants (défaut local).
+OCTAVE_CHILD_SANDBOX=local|gondolin|gondolin-rw : environnement des enfants (prioritaire sur les réglages).
 HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
 OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
   --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
@@ -133,6 +133,7 @@ async function main(): Promise<void> {
   await access.initialize();
   // Préférences enregistrées depuis une interface : elles ne valent que pour une session neuve en chat ou en moteur.
   const preferences = chat || serve ? readPreferences(authDirectory) : {};
+  const sandbox = sandboxAtStartup(process.env.OCTAVE_CHILD_SANDBOX, preferences.childSandbox);
   const interval = (name: string, fallback: number) => {
     const raw = process.env[name]?.trim();
     if (!raw) return fallback;
@@ -204,7 +205,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
-      childKernel: await childSandbox(process.env.OCTAVE_CHILD_SANDBOX),
+      childKernel: await childSandbox(sandbox.session),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
       // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
@@ -263,7 +264,7 @@ async function main(): Promise<void> {
       hub!.bindContext(() => coordinated.context());
       hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
-      hub!.bindControl(createEngineControl({ access, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
+      hub!.bindControl(createEngineControl({ access, sandbox, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
         check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;

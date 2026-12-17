@@ -1,18 +1,15 @@
-import { existsSync, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { gondolinPaths } from "./gondolin-paths.ts";
 import { normalizeVfsPath, ReadonlyProvider, RealFSProvider, SandboxVfsProvider, VM } from "@earendil-works/gondolin";
 import type { VfsHookContext, VirtualProvider, VMOptions } from "@earendil-works/gondolin";
 import type { Authorize, KernelAction } from "../ports/authorize.ts";
 import type { KernelLaunch, KernelLauncher, KernelProcess } from "../ports/kernel.ts";
 
-const root = fileURLToPath(new URL(
-  existsSync(new URL("../../package.json", import.meta.url)) ? "../../" : "../../../", import.meta.url,
-));
 const guestRoot = "/tmp/workspace";
 const guestSnapshot = "/tmp/snapshot";
 const VM_READY_MS = 30_000;
@@ -168,10 +165,10 @@ function vmOptions({ authorize, image, readonly }: Options,
     }
     mounts[guest] = new ReadonlyProvider(source);
   }
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  mountReadonly("/tmp/py", join(root, `.venv/guest/cpython-3.14.2-linux-${arch}-musl`));
-  mountReadonly("/tmp/deps/dill", join(root, ".venv/lib/python3.14/site-packages/dill"));
-  mountReadonly("/tmp/harness", join(root, "python"));
+  const paths = gondolinPaths(process.arch);
+  mountReadonly("/tmp/py", paths.guest);
+  mountReadonly("/tmp/deps/dill", paths.dill);
+  mountReadonly("/tmp/harness", paths.harness);
   if (snapshot !== undefined) mountReadonly(guestSnapshot, snapshot);
   return {
     sandbox: { imagePath: image, ...(process.platform === "darwin" && process.arch === "arm64" ? { vmm: "krun" } : {}) },

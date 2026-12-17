@@ -242,18 +242,25 @@ Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve
 
 ## Isoler les enfants dans une micro-VM (expérimental)
 
-Par défaut, tous les kernels restent locaux. Pour isoler `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), après `npm run setup:python` :
+Par défaut, tous les kernels restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Réglages → Sandbox des sous-agents** dans la page web.
+
+1. Cliquez sur **Vérifier** pour contrôler les prérequis locaux. Si le Python Linux ou l’image Alpine manque, **Préparer** lance le téléchargement. Vous pouvez suivre les étapes et annuler.
+2. Choisissez **VM Gondolin, dossier en lecture seule** comme sandbox par défaut pour les prochaines sessions. Le choix reste dans `preferences.json` et s’applique à tous les projets.
+3. Cliquez sur **Tester la sandbox**. Octave lance un enfant dans un dossier temporaire vide, exécute une cellule et affiche le temps de démarrage ou la cause de l’échec. Le test utilise le profil par défaut, ou celui de la session si le défaut est local.
+4. Ouvrez une nouvelle session. Un moteur déjà lancé garde son profil, même si vous rechargez la page.
+
+Vous pouvez aussi préparer Gondolin depuis le terminal après `npm run setup:python`, avec `npm run setup:gondolin`. La variable `OCTAVE_CHILD_SANDBOX` a priorité sur le choix enregistré au démarrage du moteur ; vide, elle compte comme absente. Comme les autres préférences, le choix enregistré vaut pour le chat et la page web : une demande ponctuelle (`npm start`) ne suit que la variable.
 
 ```bash
 npm run setup:gondolin
 OCTAVE_CHILD_SANDBOX=gondolin npm run chat
 ```
 
-La préparation télécharge l’image Alpine et un CPython Linux 3.14.2 compatible avec les copies Python du parent. Répétez-la après avoir recréé `.venv`. Sur Mac Apple Silicon, Octave utilise krun ; sur les autres plateformes compatibles avec le SDK 0.14, prévoyez QEMU. Le réglage s’applique au moteur au démarrage, pas à une connexion à un moteur déjà lancé.
+La préparation télécharge l’image Alpine et un CPython Linux 3.14.2 compatible avec les copies Python du parent. Répétez-la après avoir recréé `.venv`. Sur Mac Apple Silicon, Octave utilise krun. Sur les autres plateformes compatibles avec le SDK 0.14, prévoyez QEMU.
 
 - `gondolin` : le dossier de l’enfant est monté en **lecture seule** dans `/tmp/workspace`. Un `task.fork(..., workspace="isolated")` peut écrire dans sa copie ; examinez `task.diff` avant `task.merge`.
 - `gondolin-rw` : les écritures sur un dossier partagé touchent **immédiatement** l’hôte. Un montage inscriptible qui recouvre le runtime d’Octave est refusé. Ne l’utilisez que sur un projet de confiance.
-- `local` ou variable absente : comportement habituel. Un échec de la sandbox ne relance pas l’enfant en local.
+- `local` ou absence de tout réglage : comportement habituel. Un échec de la sandbox ne relance pas l’enfant en local.
 
 Les deux profils Gondolin refusent les requêtes HTTP(S) sortantes, ne donnent pas d’accès TCP arbitraire et gardent les fichiers temporaires dans la VM. Les enfants ne peuvent pas déléguer ni utiliser `repl.image` pour lire l’hôte. Le `cwd` d’un worker doit rester sous le dossier de départ. Préférez les chemins relatifs : ni les chemins absolus hérités ni les exécutables de l’hôte ne sont transposés. Les outils disponibles dépendent de l’image Linux.
 
@@ -261,7 +268,7 @@ Les deux profils Gondolin refusent les requêtes HTTP(S) sortantes, ne donnent p
 
 ### Restreindre un enfant depuis le REPL
 
-Avec `OCTAVE_CHILD_SANDBOX=gondolin` ou `gondolin-rw`, le principal peut ajouter un filtre par enfant, sans changer les permissions des autres. Exemple : autoriser la lecture, les métadonnées et le parcours des dossiers, refuser les noms commençant par `.env`, les modifications et HTTP(S) :
+Avec le profil `gondolin` ou `gondolin-rw`, le principal peut ajouter un filtre par enfant, sans changer les permissions des autres. Exemple : autoriser la lecture, les métadonnées et le parcours des dossiers, refuser les noms commençant par `.env`, les modifications et HTTP(S) :
 
 ```python
 def authorize(action):

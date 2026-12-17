@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -101,6 +101,9 @@ export interface AppState {
   interrupted: Record<string, string>;
   /** Réglages publiés par le moteur ; absents avec un moteur qui ne les offre pas. */
   settings: Settings | undefined;
+  preparation?: Extract<Frame, { type: "sandbox_progress" }>;
+  testing?: Extract<Frame, { type: "sandbox_testing" }>;
+  sandboxTest?: Extract<Frame, { type: "sandbox_result" }>;
   /** Connexion par navigateur en cours ou tout juste finie, par fournisseur. */
   auth: Record<string, AuthProgress>;
   /** Dernières variables lues, par agent. Jamais conservées hors de la page. */

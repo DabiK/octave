@@ -1008,7 +1008,7 @@ export class AgentSession {
     if (owner) throw new AgentRunError("authorize est réservé au principal.");
     const launcher = this.options.childKernel;
     if (!launcher?.startAuthorized) {
-      throw new AgentRunError("authorize nécessite une sandbox compatible. Démarrez Octave avec OCTAVE_CHILD_SANDBOX=gondolin.");
+      throw new AgentRunError("authorize nécessite une sandbox compatible : choisir une VM Gondolin dans Réglages → Sandbox des sous-agents, ou démarrer Octave avec OCTAVE_CHILD_SANDBOX=gondolin.");
     }
     if (typeof encoded !== "string" || !encoded) throw new AgentRunError("Fonction authorize invalide.");
     return { encoded, start: launcher.startAuthorized.bind(launcher) };

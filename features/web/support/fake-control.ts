@@ -1,3 +1,5 @@
+import type { SandboxProfile } from "../../../src/child-sandbox.ts";
+import type { GondolinSetup } from "../../../src/infra/gondolin-setup.ts";
 // Faux réglages du moteur : fournisseurs, modèles et effort publiés à la page, sans connexion réelle ni clé.
 // La connexion à ChatGPT donne un lien d'autorisation fictif et n'aboutit que quand le scénario le décide.
 import { AgentRunError } from "../../../src/agent-run.ts";
@@ -25,6 +27,27 @@ export class FakeControl implements EngineControl {
   model: string;
   effort = "max";
   defaults: Preferences = {};
+  sandboxProfile?: SandboxProfile;
+  /** Faux : la session suit les réglages, sans OCTAVE_CHILD_SANDBOX. */
+  sandboxImposed = true;
+  imageReady = true;
+  startupError?: string;
+  setup: GondolinSetup = {
+    status: async () => [
+      { id: "guest", label: "Python Linux invité", ok: true },
+      { id: "image", label: "Image Alpine", ok: this.imageReady },
+    ],
+    prepare: async (signal, notify) => {
+      notify("Python Linux invité…");
+      notify("Image Alpine…");
+      await this.world.engine.wait("image Alpine");
+      signal.throwIfAborted();
+      this.imageReady = true;
+    },
+    // Le Python local démarre plus vite qu'une VM : le temps affiché dit quel profil a été essayé.
+    test: async profile => this.startupError ? { ok: false, error: this.startupError }
+      : profile === "local" ? { ok: true, launchMs: 10, readyMs: 140 } : { ok: true, launchMs: 600, readyMs: 1500 },
+  };
   connections: Record<string, Connection>;
   private held?: Promise<void>;
   private releaseHeld?: () => void;
@@ -48,6 +71,8 @@ export class FakeControl implements EngineControl {
       available, ...(available ? {} : { reason: "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
       models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
+      sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
+        default: this.defaults.childSandbox, checks: await this.setup.status() },
       defaults: this.defaults, storage: "~/.harness",
     };
   }
