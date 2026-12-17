@@ -108,6 +108,10 @@ When("j'ouvre l'accès rapide aux cellules", async function (this: OctaveWorld) 
   await new CellsPeekPanel(this.app.page).open();
 });
 
+When("je remonte en haut du fil", async function (this: OctaveWorld) {
+  await this.app.thread.scrollToTop();
+});
+
 // Vérifications.
 
 Then("le fil montre le texte en cours {texte}", async function (this: OctaveWorld, text: string) {
@@ -123,6 +127,14 @@ Then("le fil montre une seule réponse complète, de {texte} à {texte}", async 
   await expect(answer).toHaveCount(1);
   await expect(answer).toContainText(end);
   await expect(view.excerptNotices).toHaveCount(0);
+});
+
+Then("le fil est plus haut que sa zone, qui défile", async function (this: OctaveWorld) {
+  expect(await this.app.thread.overflowsItsArea()).toBe(true);
+});
+
+Then("la page elle-même ne défile pas : rien ne dépasse de la fenêtre", async function (this: OctaveWorld) {
+  expect(await this.app.pageOverflow()).toEqual({ vertical: 0, horizontal: 0 });
 });
 
 Then("le fil ne montre qu'une cellule", async function (this: OctaveWorld) {

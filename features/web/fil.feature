@@ -31,6 +31,17 @@ Fonctionnalité: Fil de la session
     Et le fil ne montre qu'une cellule
     Et la session est de nouveau au repos
 
+  Scénario: un fil plus haut que la fenêtre défile seul, sans faire défiler la page
+    Étant donné un agent qui écrit « Je relis » en direct puis répond longuement de « Analyse détaillée » à « Fin de l'analyse. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Et le premier ? »
+    Et l'agent finit le texte en cours
+    Alors le fil montre une seule réponse complète, de « Analyse détaillée » à « Fin de l'analyse. »
+    Et le fil est plus haut que sa zone, qui défile
+    Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
+    Quand je remonte en haut du fil
+    Alors la page elle-même ne défile pas : rien ne dépasse de la fenêtre
+
   Scénario: une cellule garde son code, son état et la sortie vue en direct
     Étant donné un tour passé avant l'ouverture qui a exécuté la cellule « print(open('elf.py').read()) »
     Et un agent qui exécute ses cellules puis répond « Fini. »

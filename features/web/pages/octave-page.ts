@@ -27,6 +27,17 @@ export class OctavePage {
   /** Titre de la session, en haut de la page : le premier message de la conversation. */
   get title() { return this.page.getByRole("heading", { level: 1 }); }
 
+  /**
+   * Ce qui dépasse de la fenêtre et ferait défiler la page elle-même, en pixels. Seules les zones de la page
+   * (barre latérale, fil, listes) défilent : la page entière tient dans la fenêtre, à 0 sur les deux axes.
+   */
+  async pageOverflow(): Promise<{ vertical: number; horizontal: number }> {
+    return this.page.evaluate(() => {
+      const root = document.scrollingElement ?? document.documentElement;
+      return { vertical: root.scrollHeight - root.clientHeight, horizontal: root.scrollWidth - root.clientWidth };
+    });
+  }
+
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /moteur/i }); }
 
