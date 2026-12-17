@@ -49,6 +49,11 @@ export class OctavePage {
     });
   }
 
+  /** Change la hauteur de la fenêtre, sans toucher à sa largeur. */
+  async setWindowHeight(height: number): Promise<void> {
+    await this.page.setViewportSize({ width: this.page.viewportSize()?.width ?? 1280, height });
+  }
+
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /moteur/i }); }
 

@@ -29,6 +29,9 @@ export class QuestionsPanel {
     this.respondButton = this.root.getByRole("button", { name: "Répondre", exact: true });
   }
 
+  /** Question affichée, quelle qu'elle soit : un seul groupe à la fois dans le panneau. */
+  get shown(): Locator { return this.root.getByRole("group"); }
+
   /** Question affichée, nommée par son texte. */
   question(text: string): Locator { return this.root.getByRole("group", { name: text, exact: true }); }
 

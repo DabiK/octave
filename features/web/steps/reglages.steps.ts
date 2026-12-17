@@ -20,6 +20,10 @@ Given("un moteur réglé sur le modèle {texte}, avec ChatGPT et OpenCode Go con
   bindControl(this, model, { openai: "oauth", "opencode-go": "key" });
 });
 
+Given("un moteur réglé sur le modèle {texte}, avec ChatGPT connecté et OpenCode Go encore à connecter", function (this: OctaveWorld, model: string) {
+  bindControl(this, model, { openai: "oauth" });
+});
+
 When("j'ouvre l'interface pour un premier lancement", async function (this: OctaveWorld) {
   // Le premier lancement remplace la session dès que les réglages arrivent : ils attendent que la page soit en direct.
   const control = controlOf(this);
