@@ -47,7 +47,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\n${identity === "main" ? "from harness_user import user\nfrom harness_ui import ui\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }, widgets = false) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\n${identity === "main" ? "from harness_user import user\n" : ""}${identity === "main" && widgets ? "from harness_ui import ui\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -181,7 +181,7 @@ export interface SessionOptions {
   onWorkerClosing?: (agent: Agent, id: string, runtime: PythonRuntime) => Promise<void>;
   /** Passive host-only observations. Callbacks must not throw or mutate values. */
   onTrace?: ReplObserver;
-  /** POC : ajoute à l'invite du principal la consigne des widgets (`ui`). La façade existe sans elle. */
+  /** POC : donne au principal la façade des widgets (`ui`) et sa consigne. Sans elle, `ui` n'existe pas et ses requêtes sont refusées. */
   widgets?: boolean;
 }
 
@@ -219,8 +219,8 @@ function traceHooks(options: SessionOptions, agentId: string) {
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
   readonly user = new UserChannel();
-  /** Widgets du principal : ils survivent au tour, et le journal n'en garde que les noms et les tailles. */
-  readonly widgets = new WidgetBoard(event => this.options.onTrace?.({ agentId: "main", ...event }));
+  /** Widgets du principal, absents sans `widgets: true` : ils survivent au tour, et le journal n'en garde que les noms et les tailles. */
+  readonly widgets: WidgetBoard | undefined;
   readonly subagents: SubagentPolicy;
   readonly runtime: PythonRuntime;
   readonly agent: Agent;
@@ -265,6 +265,7 @@ export class AgentSession {
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
+    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event })) : undefined;
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.reminders = this.remindersFor("main");
@@ -330,7 +331,7 @@ export class AgentSession {
       if (options.resumeSave) session.store = await ExecutionStore.open(options.resumeSave.directory);
       const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;
       const resumeBootstrap = options.resumeSave ? `\n${forkImport}\ndel _harness_fork` : "";
-      const boot = await runtime.execute(bootstrap(session.subagents, session.reminders) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
+      const boot = await runtime.execute(bootstrap(session.subagents, session.reminders, "main", undefined, session.widgets !== undefined) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
         const loaded = await runtime.execute(compactionBootstrap, signal, options.resume ? resumeCell : undefined);
@@ -640,7 +641,7 @@ export class AgentSession {
     this.checkpoints.clear();
     this.shared.close();
     this.mailbox.clear();
-    this.widgets.close();
+    this.widgets?.close();
     await this.agent.waitForIdle();
     if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Échec du nettoyage de session.");
   }
@@ -795,6 +796,7 @@ export class AgentSession {
     }
     if (typeof data.type === "string" && data.type.startsWith("ui.")) {
       if (owner) throw new AgentRunError("Widgets réservés au principal.");
+      if (!this.widgets) throw new AgentRunError("Widgets désactivés : le moteur de la GUI les active avec OCTAVE_WIDGETS=on.");
       return this.widgets.handle(data, signal);
     }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {

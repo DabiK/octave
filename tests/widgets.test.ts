@@ -67,12 +67,12 @@ assert await w.next_event(timeout=0.05) is None
 liste = await ui.list()
 assert liste[0]["title"] == "Essai" and liste[0]["pending"] == 0, liste`];
   const session = await AgentSession.start({ ...catalog, stream: (model) => reply(model, scripts.shift()) }, selector, undefined,
-    { cwd: dir, resourceDiscovery: "none", maxModelCalls: 2, onAgent: log.onAgent, onTrace: log.onTrace });
+    { cwd: dir, resourceDiscovery: "none", maxModelCalls: 2, widgets: true, onAgent: log.onAgent, onTrace: log.onTrace });
   t.after(async () => { try { await session.close(); log.finish("finished"); } finally { rmSync(dir, { recursive: true, force: true }); } });
   const frames: WidgetFrame[] = [];
-  session.widgets.connect(frame => {
+  session.widgets!.connect(frame => {
     frames.push(frame);
-    if (frame.op === "open") setTimeout(() => session.widgets.deliver(frame.widget.id, "choix", { k: "VALEUR-EVENEMENT" }), 20);
+    if (frame.op === "open") setTimeout(() => session.widgets!.deliver(frame.widget.id, "choix", { k: "VALEUR-EVENEMENT" }), 20);
   });
   await session.runTurn("montrer");
   const cells = session.runtime.captureHistory().outputs.map(([, cell]) => cell);
@@ -93,9 +93,9 @@ test("Un événement de widget non lu s'annonce au prochain appel du modèle", t
   const contexts: string[] = [];
   const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, `assert [e["name"] for e in w.events()] == ["clic"]`];
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
-    selector, undefined, { cwd: folder(t), resourceDiscovery: "none", maxModelCalls: 3 });
+    selector, undefined, { cwd: folder(t), resourceDiscovery: "none", maxModelCalls: 3, widgets: true });
   t.after(() => session.close());
-  session.widgets.connect(frame => { if (frame.op === "open") session.widgets.deliver(frame.widget.id, "clic", null); });
+  session.widgets!.connect(frame => { if (frame.op === "open") session.widgets!.deliver(frame.widget.id, "clic", null); });
   await session.runTurn("choisir");
   assert.equal(contexts.length, 3);
   assert.ok(!contexts[0]!.includes("Événement de widget en attente"));
@@ -108,13 +108,13 @@ test("Un clic reçu entre deux tours s'annonce au premier appel du tour suivant"
   const contexts: string[] = [];
   const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, undefined, `assert [e["name"] for e in w.events()] == ["clic"]`, undefined];
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
-    selector, undefined, { cwd: folder(t), resourceDiscovery: "none" });
+    selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
   let id = "";
-  session.widgets.connect(frame => { if (frame.op === "open") id = frame.widget.id; });
+  session.widgets!.connect(frame => { if (frame.op === "open") id = frame.widget.id; });
   await session.runTurn("montrer");
   assert.ok(id && !contexts.some(context => context.includes("Événement de widget en attente")));
-  session.widgets.deliver(id, "clic", null);
+  session.widgets!.deliver(id, "clic", null);
   await session.runTurn("et alors ?");
   assert.equal(contexts.length, 4);
   assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id), "avis au premier appel du tour suivant");
@@ -122,8 +122,8 @@ test("Un clic reçu entre deux tours s'annonce au premier appel du tour suivant"
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
-test("Sans interface web, ui.show refuse clairement et la consigne reste absente par défaut", timeout, async t => {
-  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none" });
+test("Sans interface web, ui.show refuse clairement", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
   const cell = await session.runtime.execute(`try:
     await ui.show("<p>x</p>")
@@ -131,9 +131,62 @@ test("Sans interface web, ui.show refuse clairement et la consigne reste absente
 except Exception as error:
     assert "Aucune interface web" in str(error), error`);
   assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
-  assert.ok(!session.agent.state.systemPrompt.includes("ui.show"));
   const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nassert "juste après un clic" in inspect.getdoc(ui.show) and "16 abonnements" in inspect.getdoc(ui.show)\nassert "ui.close(id)" in repr(ui)\nprint(ui)`);
   assert.match(help.stdout, /await ui\.show/);
+});
+
+test("Sans le drapeau des widgets, ui n'existe pas et le moteur de la GUI ne laisse passer aucun widget", timeout, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "octave-widgets-off-"));
+  const log = new SessionLog({ root: join(dir, "journal"), mode: "chat", model: selector, environment: {} });
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined,
+    { cwd: dir, resourceDiscovery: "none", onAgent: log.onAgent, onTrace: log.onTrace });
+  t.after(async () => { try { await session.close(); log.finish("finished"); } finally { rmSync(dir, { recursive: true, force: true }); } });
+  const hub = new EngineHub(session, log);
+  const peer = new Peer();
+  hub.attach(peer);
+  assert.equal(session.widgets, undefined);
+  assert.ok(!session.agent.state.systemPrompt.includes("ui.show"), "consigne absente");
+  const cell = await session.runtime.execute(`assert "ui" not in globals()
+from harness_ui import ui as importee
+try:
+    await importee.show("<p>x</p>", title="T")
+    raise AssertionError("accepté")
+except Exception as error:
+    assert "Widgets désactivés" in str(error), error`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  hub.handle(peer, JSON.stringify({ type: "widget_event", id: "e1", widget: "w1-0000", name: "clic", value: null }));
+  assert.deepEqual(peer.frames.filter(frame => frame.type === "widget"), [], "aucune trame de widget");
+  assert.ok(peer.frames.some(frame => frame.type === "ack" && frame.id === "e1" && frame.ok === false), "événement refusé");
+  assert.ok(!readFileSync(log.path, "utf8").includes("widget_shown"), "rien au journal");
+});
+
+test("Une variable ui de l'agent passe dans une branche et dans la reprise ; seule la façade des widgets est écartée", timeout, async t => {
+  for (const widgets of [false, true]) {
+    const dir = folder(t);
+    const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: dir, resourceDiscovery: "none", widgets });
+    try {
+      const cell = await session.runtime.execute(`import json, os, shutil, harness_fork
+def saved(target):
+    with open(os.path.join(target, "manifest.json")) as manifest:
+        return json.load(manifest)["savedNames"]
+def check(expected):
+    branch = harness_fork.snapshot()
+    try:
+        assert ("ui" in saved(branch["directory"])) is expected, saved(branch["directory"])
+        assert "ui" not in branch["skipped"], branch
+    finally:
+        shutil.rmtree(branch["directory"], ignore_errors=True)
+    resume = os.path.join(${JSON.stringify(dir)}, "reprise-" + str(expected))
+    os.makedirs(resume)
+    harness_fork.snapshot_for_resume(resume, False, False)
+    assert ("ui" in saved(resume)) is expected, saved(resume)
+if ${widgets ? "True" : "False"}:
+    check(False)
+ui = "VALEUR-UI"
+check(True)`);
+      assert.equal(cell.status, "ok", `widgets: ${widgets}\n` + cell.error?.traceback.join(""));
+    } finally { await session.close(); }
+  }
 });
 
 test("Le moteur renvoie les widgets ouverts à chaque page et remet leurs événements au principal", async t => {
@@ -319,7 +372,7 @@ test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et s
   t.after(() => session.close());
   assert.ok(session.agent.state.systemPrompt.includes("ui.show") && session.agent.state.systemPrompt.includes("ui.flow"), "consigne présente avec widgets: true");
   const frames: WidgetFrame[] = [];
-  session.widgets.connect(frame => frames.push(structuredClone(frame)));
+  session.widgets!.connect(frame => frames.push(structuredClone(frame)));
   const cell = await session.runtime.execute(`import asyncio
 from harness_ui import check_flow
 spec = {"title": "Connexion", "nodes": [{"id": "app", "label": "App"}, {"id": "api", "label": "API", "kind": "service", "color": "violet"}],
