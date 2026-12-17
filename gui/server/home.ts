@@ -1,5 +1,6 @@
 // Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
 // Le seul état propre au lanceur est la liste des dossiers déjà ouverts, gardée dans le dossier privé des réglages.
+import { SESSION_ID } from "../session-id.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -18,7 +19,7 @@ export interface Home { folders: RecentFolder[]; sessions: RecentSession[] }
 export interface SessionDefaults { model: string; effort: string }
 
 const FOLDERS_FILE = "dossiers.json", MAX_FOLDERS = 24, MAX_SESSIONS = 30, TITLE_SCAN_BYTES = 256 * 1024;
-export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export { SESSION_ID };
 
 /** Chemin saisi dans la page → dossier réel. Absolu ou commençant par `~`, existant, et un dossier. */
 export async function resolveFolder(input: unknown): Promise<string> {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { takePending } from "../../protocol/launcher.ts";
 import { CANCELLED } from "../../protocol/client.ts";
 import type { ConnectionStatus, EngineClient } from "../../protocol/client.ts";
 import { useDraft } from "../../hooks/index.ts";
@@ -11,7 +12,7 @@ import { EffortSelect, ModelSelect } from "../providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
-export function Composer({ state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
+export function Composer({ engine, state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
   onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
@@ -51,17 +52,17 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
     setNotice({ text: "Un widget propose ce message. Relis-le, puis envoie-le si tu es d’accord.", bad: false });
   }, [proposed]);
 
-  const submit = () => {
-    const message = text.trim();
+  const submit = (first?: string) => {
+    const message = first ?? text.trim();
     if (!message || waiting || closed || stopped) return;
     const mode = live ? (turn ? "steer" : "send") : "queued";
     setNotice(undefined);
     setWaiting(mode);
-    draft.show("");
+    if (!first) draft.show("");
     void (mode === "steer" ? client.steer(message) : client.send(message)).then(outcome => {
       setWaiting(undefined);
       if (outcome.ok) {
-        draft.forget();
+        if (!first) draft.forget();
         if (mode === "steer") onSteered?.(message);
         return;
       }
@@ -69,6 +70,14 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
       if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Ton message est revenu dans la zone de saisie.`, bad: true });
     });
   };
+  // Le premier message de l'accueil suit le même traitement des refus qu'un envoi depuis le fil.
+  const ready = live && session?.activity === "idle" && settings?.available === true && !waiting;
+  useEffect(() => {
+    if (!ready || !session) return;
+    const pending = takePending(engine, session.id);
+    if (pending) submit(pending);
+  }, [ready, session?.id]);
+
   const stop = () => {
     void client.interrupt().then(outcome => { if (!outcome.ok) setNotice({ text: outcome.reason, bad: true }); });
   };
@@ -125,7 +134,7 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
           <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
           <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
           <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
-            disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>
+            disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={() => submit()}><Send /></button>
         </div>
       </div>
     </section>

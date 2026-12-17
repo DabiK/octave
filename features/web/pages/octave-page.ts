@@ -1,5 +1,6 @@
 // Page object racine : la page de session d'Octave, ouverte par le lien à clé unique du lanceur.
 // Chaque zone de la page a son page object ; les étapes ne connaissent ni les classes CSS ni la structure du DOM.
+import { expect } from "playwright/test";
 import type { Page } from "playwright";
 import { ComposerPanel } from "./composer.ts";
 import { SidebarPanel } from "./sidebar.ts";
@@ -22,6 +23,16 @@ export class OctavePage {
   async goto(link: string): Promise<void> {
     await this.page.goto(link);
     await this.composer.waitLive();
+  }
+
+  async visit(address: string): Promise<void> {
+    await this.page.goto(new URL(address, this.page.url()).href);
+  }
+
+  async reload(): Promise<void> {
+    await this.page.reload();
+    // Le fil peut être masqué ou ouvert sur un agent sans zone de saisie.
+    await expect(this.sidebar.root.getByText("prête", { exact: true })).toBeVisible();
   }
 
   /** Titre de la session, en haut de la page : le premier message de la conversation. */

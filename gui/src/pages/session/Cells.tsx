@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { useNow } from "../../hooks/index.ts";
 import type { AppState, Cell } from "../../store/state.ts";
 import { CellCode, CellOutput, cellState } from "../../components/thread/CellParts.tsx";
@@ -6,20 +6,36 @@ import { CellCode, CellOutput, cellState } from "../../components/thread/CellPar
 interface Props {
   state: AppState;
   agentId: string;
-  selected: string | undefined;
+  selected: number | undefined;
   onAgent(agentId: string): void;
-  onSelect(cell: string): void;
+  onSelect(cell?: number): void;
 }
 
 export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
   const [errorsOnly, setErrorsOnly] = useState(false);
+  // Les cellules d'amorçage ne portent aucun numéro visible. Leur sélection reste locale à la liste.
+  const [host, setHost] = useState<string>();
   const [copied, setCopied] = useState(false);
   const all = state.cellOrder.map(key => state.cells[key]!).filter(Boolean);
   const now = useNow(all.some(cell => cell.status === "running"));
   const ofAgent = agentId ? all.filter(cell => cell.agentId === agentId) : all;
   const errors = ofAgent.filter(cell => cell.status === "error").length;
   const shown = (errorsOnly ? ofAgent.filter(cell => cell.status === "error") : ofAgent).toReversed();
-  const current: Cell | undefined = shown.find(cell => cell.key === selected) ?? shown[0];
+  const numbered = selected === undefined ? undefined : ofAgent.find(cell => cell.number === selected);
+  const current: Cell | undefined = selected !== undefined ? numbered : shown.find(cell => cell.key === host) ?? shown[0];
+  useEffect(() => {
+    // Précédent peut rouvrir une cellule masquée par le filtre.
+    if (numbered && numbered.status !== "error") setErrorsOnly(false);
+    if (selected !== undefined) setHost(undefined);
+  }, [selected, numbered?.status]);
+  const filterErrors = () => {
+    if (!errorsOnly && numbered && numbered.status !== "error") onSelect();
+    setErrorsOnly(!errorsOnly);
+  };
+  const select = (cell: Cell) => {
+    setHost(cell.host ? cell.key : undefined);
+    onSelect(cell.host ? undefined : cell.number);
+  };
   const name = (id: string) => state.agents[id]?.name ?? id;
   const copy = (code: string) => {
     void navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => setCopied(false));
@@ -33,7 +49,7 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
             <option value="">Tous les agents</option>
             {state.agentOrder.map(id => <option key={id} value={id}>{name(id)}</option>)}
           </select>
-          <button class={`chip ${errorsOnly ? "on" : ""}`} aria-pressed={errorsOnly} onClick={() => setErrorsOnly(!errorsOnly)}>Erreurs · {errors}</button>
+          <button class={`chip ${errorsOnly ? "on" : ""}`} aria-pressed={errorsOnly} onClick={filterErrors}>Erreurs · {errors}</button>
         </div>
         {shown.length === 0 && (
           <div class="empty left">
@@ -42,7 +58,7 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
           </div>
         )}
         {shown.map(cell => (
-          <button key={cell.key} class={`cell-row ${cell.key === current?.key ? "on" : ""}`} aria-current={cell.key === current?.key ? "true" : undefined} onClick={() => onSelect(cell.key)}>
+          <button key={cell.key} class={`cell-row ${cell.key === current?.key ? "on" : ""}`} aria-current={cell.key === current?.key ? "true" : undefined} onClick={() => select(cell)}>
             <span class="cell-number">{cell.number || "–"}</span>
             <span class="cell-name">
               <span class="ellipsis">{cell.label || (cell.host ? "cellule de l’hôte (amorçage)" : "cellule sans étiquette")}</span>

@@ -1,6 +1,7 @@
 // Accueil et lancement de sessions : demandes au lanceur local (gui/server), authentifiées par le secret de cette page.
 // Changer de session recharge la page sur un nouveau lien : chaque page n'est autorisée à joindre que son propre moteur.
 
+import { SESSION_ID } from "../../session-id.ts";
 import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
@@ -13,7 +14,7 @@ export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; curr
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const fields = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const sessionId = (value: unknown): value is string => text(value) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+const sessionId = (value: unknown): value is string => text(value) && SESSION_ID.test(value);
 
 /** Valide la réponse du lanceur ; une entrée mal formée est écartée, pas devinée. */
 export function parseHome(value: unknown): Home | undefined {
@@ -34,6 +35,17 @@ export function parseHome(value: unknown): Home | undefined {
 /** Message saisi sur l'accueil, à envoyer une fois la nouvelle page connectée à son moteur. */
 export const PENDING = "octave:premier-message";
 
+/** Le nom du moteur peut resservir après un redémarrage du lanceur. Vérifier aussi le journal quand le lien le nommait.
+ * Le message attend le direct, puis quitte le stockage avant l'envoi pour qu'un rechargement ne le double pas. */
+export function takePending(engine: string, session: string): string | undefined {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
+    if (!fields(saved) || !text(saved.text) || saved.engine !== engine || (saved.session && saved.session !== session)) return;
+    sessionStorage.removeItem(PENDING);
+    return saved.text;
+  } catch { return; }
+}
+
 /** Journal d'une session passée, relu sans moteur. */
 export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean }
 
@@ -45,46 +57,57 @@ export interface Launcher {
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
    */
-  open(folder: string, options?: { resume?: string; message?: string; model?: string; effort?: string }): Promise<void>;
+  open(folder: string, options?: { resume?: string; restoreView?: boolean; message?: string; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
-export function createLauncher(secret: string, navigate = (link: string) => location.assign(link)): Launcher {
+export function createLauncher(secret: string, navigate = (link: string, replace: boolean) => replace ? location.replace(link) : location.assign(link)): Launcher {
   const post = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
     if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Lanceur indisponible.");
     return response.json() as Promise<unknown>;
   };
   return {
-    async workflows() { return parseWorkflows(await post("api/workflows", {})); },
+    async workflows() { return parseWorkflows(await post("/api/workflows", {})); },
     async home() {
-      const home = parseHome(await post("api/home", {}));
+      const home = parseHome(await post("/api/home", {}));
       if (!home) throw new Error("Réponse du lanceur illisible.");
       return home;
     },
     async journal(sessionId) {
-      const reply = await post("api/journal", { session: sessionId });
+      const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
-      if (!fields(reply) || !session || !Array.isArray(reply.events)) throw new Error("Réponse du lanceur illisible.");
+      if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Réponse du lanceur illisible.");
       return { session, events: reply.events, truncated: reply.truncated === true };
     },
     async pickFolder(signal) {
-      const reply = await post("api/pick-folder", {}, signal);
+      const reply = await post("/api/pick-folder", {}, signal);
       if (fields(reply) && reply.cancelled === true) return undefined;
       if (!fields(reply) || !text(reply.folder)) throw new Error("Réponse du lanceur illisible.");
       return reply.folder;
     },
     async open(folder, options = {}) {
-      const reply = await post("api/start", { folder, ...(options.resume ? { resume: options.resume } : {}),
+      const current = options.restoreView ? location.href : undefined;
+      const reply = await post("/api/start", { folder, ...(options.resume ? { resume: options.resume } : {}),
         ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) });
       const link = fields(reply) && text(reply.link) ? reply.link : undefined;
-      if (!link || !link.startsWith(`${location.origin}/?moteur=`)) throw new Error("Réponse du lanceur illisible.");
-      const engine = new URL(link).searchParams.get("moteur");
+      if (!link || !(link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`))) throw new Error("Réponse du lanceur illisible.");
+      const target = new URL(link);
+      const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
       if (options.message?.trim() && engine) {
-        try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
+        const session = target.pathname.split("/")[2];
+        try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
       }
-      navigate(link);
+      // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.
+      if (current) {
+        if (location.href !== current) return;
+        if (target.pathname === `/sessions/${options.resume}`) {
+          target.pathname = location.pathname;
+          target.search = location.search;
+        }
+      }
+      navigate(target.href, !!current);
     },
   };
 }

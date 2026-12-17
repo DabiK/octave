@@ -109,11 +109,11 @@ When("j'ouvre l'adresse simple de la session {texte} dans un nouvel onglet", asy
 });
 
 When("je reviens à l'adresse simple de la page dans le même onglet", async function (this: OctaveWorld) {
-  await this.app.page.goto(plainAddress(this));
+  await this.app.visit(plainAddress(this));
 });
 
 When("je reviens à l'adresse simple de la session {texte} dans le même onglet", async function (this: OctaveWorld, title: string) {
-  await this.app.page.goto(plainAddress(this, homeLauncher(this).servedId(title)));
+  await this.app.visit(plainAddress(this, homeLauncher(this).servedId(title)));
 });
 
 When("j'ouvre l'adresse simple de la page dans un autre profil du navigateur", async function (this: OctaveWorld) {

@@ -30,6 +30,5 @@ Then("l'apparence des réglages indique le thème {texte}", async function (this
 });
 
 When("je recharge l'onglet de la page", async function (this: OctaveWorld) {
-  await this.app.page.reload();
-  await this.app.composer.waitLive();
+  await this.app.reload();
 });

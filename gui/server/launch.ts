@@ -5,7 +5,7 @@ import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
@@ -119,7 +119,19 @@ export class Engines implements Supervisor {
     this.picker = options.picker ?? createFolderPicker();
   }
 
-  access(id?: string): EngineAccess | undefined { return this.engines.get(id ?? "principal")?.access ?? (id ? undefined : this.engines.values().next().value?.access); }
+  access(id?: string): EngineAccess | undefined {
+    if (id !== undefined) return this.engines.get(id)?.access;
+    return this.engines.get("principal")?.access ?? [...this.engines.values()].find(item => item.access)?.access;
+  }
+
+  private serving(sessionId: string): Engine | undefined {
+    const live = [...this.engines.values()].filter(item => item.process.exitCode === null && item.process.signalCode === null);
+    return live.find(item => item.sessionId === sessionId) ?? live.find(item => item.resumed === sessionId);
+  }
+
+  engineForSession(sessionId: string): string | undefined {
+    return this.serving(sessionId)?.access?.id;
+  }
   get first(): Engine | undefined { return this.engines.values().next().value; }
 
   /** Lance un moteur : `principal` pour le premier, qui reprend les options de la ligne de commande. */
@@ -150,8 +162,17 @@ export class Engines implements Supervisor {
       const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1];
       if (!path || engine.access) return;
       try {
-        engine.access = readEngineAccess(path);
-        engine.sessionId = /([0-9a-f-]{36})[\\/]engine\.json$/.exec(path)?.[1];
+        const access = readEngineAccess(path);
+        const sessionId = basename(dirname(path));
+        if (SESSION_ID.test(sessionId)) engine.sessionId = sessionId;
+        // Avec --resume sans identifiant, seul le journal sait quelle session le moteur a choisie.
+        if (resumeAt >= 0 && !engine.resumed) {
+          try {
+            const { resumedFrom } = JSON.parse(readFileSync(join(dirname(path), "session.json"), "utf8"));
+            if (typeof resumedFrom === "string" && SESSION_ID.test(resumedFrom)) engine.resumed = resumedFrom;
+          } catch { /* Journal absent : seule la session courante est connue. */ }
+        }
+        engine.access = { ...access, id, sessionId: engine.sessionId };
         resolveReady(engine.access);
       }
       catch { rejectReady(new Error("Fichier de connexion du moteur illisible.")); child.kill("SIGTERM"); }
@@ -190,8 +211,7 @@ export class Engines implements Supervisor {
         throw new Error("Session inconnue dans ce dossier.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
-      const running = [...this.engines.values()].find(item => (item.sessionId === request.resume || item.resumed === request.resume)
-        && item.process.exitCode === null && item.process.signalCode === null);
+      const running = this.serving(request.resume);
       if (running) { await running.ready; return running.id; }
       flags.push("--resume", request.resume);
     }
@@ -220,7 +240,8 @@ async function main(): Promise<number> {
   const dist = fileURLToPath(new URL("../dist/", import.meta.url));
   if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
   let engines: Engines | undefined, stopping = false;
-  const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id), supervisor: {
+  const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id),
+    engineForSession: session => engines?.engineForSession(session), supervisor: {
     home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id),
     pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
   const say = (text: string) => process.stdout.write(`${text}\n`);
@@ -228,7 +249,7 @@ async function main(): Promise<number> {
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
   engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say });
   const present = createLinkOffer(options.open, say);
-  const offer = () => present(server.mintLink(engines!.first?.id ?? "principal"));
+  const offer = () => present(server.mintLink(engines!.access()?.id ?? "principal"));
   try {
     const first = engines.launch(process.cwd(), options.engine);
     const stop = (signal: NodeJS.Signals) => { stopping = true; void engines!.stop(signal); };

@@ -7,9 +7,10 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
+import { SESSION_ID } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
-export interface EngineAccess { url: string; token: string }
+export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string }
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
@@ -40,7 +41,35 @@ const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".j
 const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_PAGES = 64;
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
-export async function startGuiServer(options: { root: string; port?: number; engine(id?: string): EngineAccess | undefined; supervisor?: Supervisor }): Promise<GuiServer> {
+function escapeAttribute(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("'", "&#39;");
+}
+
+interface EngineDirectory {
+  engine(id?: string): EngineAccess | undefined;
+  /** Identifiant du moteur qui sert cette session ou, à défaut, qui l'a reprise. */
+  engineForSession?(sessionId: string): string | undefined;
+}
+
+/** Une seule résolution pour la politique de connexion et les indications publiques de la page. */
+export function resolvePage(url: URL, options: EngineDirectory) {
+  const [, prefix, requested] = url.pathname.split("/");
+  const session = prefix === "sessions" && requested && SESSION_ID.test(requested) ? requested : undefined;
+  const legacy = url.pathname === "/" ? url.searchParams.get("moteur") || undefined : undefined;
+  const target = session ? options.engineForSession?.(session) : undefined;
+  const selected = target ? options.engine(target) : undefined;
+  const access = legacy ? options.engine(legacy) : selected ?? options.engine();
+  const id = legacy ?? access?.id ?? (selected && target) ?? "principal";
+  const served = access?.sessionId && SESSION_ID.test(access.sessionId) ? access.sessionId : "";
+  const redirect = served && url.pathname === "/" ? `/sessions/${served}`
+    : served && session && selected && served !== session ? url.pathname.replace(session, served) + url.search : undefined;
+  const meta = `<meta name="octave-moteur" content="${escapeAttribute(id)}">
+<meta name="octave-session" content="${escapeAttribute(served)}">
+<meta name="octave-correspondance" content="${session === served ? "vivante" : "defaut"}">`;
+  return { url: access?.url ?? null, redirect, meta };
+}
+
+export async function startGuiServer(options: EngineDirectory & { root: string; port?: number; supervisor?: Supervisor }): Promise<GuiServer> {
   const root = resolve(options.root);
   // Un nouveau lancement invalide tous les droits de réouverture, même sur le même port.
   const signingKey = randomBytes(32);
@@ -49,9 +78,9 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   const pages = new Map<string, string>();
   let port = 0, origins: string[] = [];
 
-  function headers(extra: Record<string, string> = {}, engineId?: string): Record<string, string> {
+  function headers(extra: Record<string, string> = {}, url: string | null | undefined = options.engine()?.url): Record<string, string> {
     let engine = "";
-    try { const url = options.engine(engineId)?.url; if (url) engine = ` ws://${new URL(url).host}`; } catch { /* Adresse illisible : aucune connexion autorisée. */ }
+    try { if (url) engine = ` ws://${new URL(url).host}`; } catch { /* Adresse illisible : aucune connexion autorisée. */ }
     return { "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'${engine}; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "no-store", ...extra };
@@ -84,7 +113,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     return match;
   }
   const json = (response: ServerResponse, value: unknown, engineId?: string) =>
-    response.writeHead(200, headers({ "Content-Type": "application/json; charset=utf-8" }, engineId)).end(JSON.stringify(value));
+    response.writeHead(200, headers({ "Content-Type": "application/json; charset=utf-8" }, options.engine(engineId)?.url ?? null)).end(JSON.stringify(value));
 
   async function session(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const fields = await body(request, response, MAX_KEY_BODY);
@@ -153,7 +182,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Dossier, session, modèle ou effort invalide."); return; }
       const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
         fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) });
-      json(response, { link: mint(engine, String(request.headers.origin)) });
+      json(response, { engine, link: mint(engine, String(request.headers.origin)) });
     } catch (error) {
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Lancement impossible.");
     }
@@ -162,22 +191,30 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     const key = randomBytes(32).toString("hex");
     keys.set(key, { expires: Date.now() + KEY_TTL_MS, engine });
     if (keys.size > MAX_KEYS) keys.delete(keys.keys().next().value!);
-    // Une requête distincte force un vrai chargement : la nouvelle page reçoit la politique de contenu de son moteur.
-    return `${origins.includes(origin) ? origin : origins[0]}/?moteur=${encodeURIComponent(engine)}#cle=${key}`;
+    const sessionId = options.engine(engine)?.sessionId;
+    const address = sessionId && SESSION_ID.test(sessionId) ? `/sessions/${sessionId}` : `/?moteur=${encodeURIComponent(engine)}`;
+    return `${origins.includes(origin) ? origin : origins[0]}${address}#cle=${key}`;
   }
 
-  async function file(request: IncomingMessage, response: ServerResponse, pathname: string, engineId?: string): Promise<void> {
+  async function file(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Méthode refusée."); return; }
     let relative: string;
-    try { relative = decodeURIComponent(pathname); } catch { refuse(response, 400, "Chemin invalide."); return; }
+    try { relative = decodeURIComponent(url.pathname); } catch { refuse(response, 400, "Chemin invalide."); return; }
     if (relative.includes("\0")) { refuse(response, 400, "Chemin invalide."); return; }
-    const path = resolve(join(root, relative === "/" ? "index.html" : relative));
+    const fallback = !extname(relative) && !/^\/(api|assets)(\/|$)/.test(relative);
+    const path = resolve(join(root, fallback ? "index.html" : relative));
     const type = types[extname(path)];
     if (!path.startsWith(root + sep) || !type) { refuse(response, 404, "Introuvable."); return; }
+    const page = path === join(root, "index.html") ? resolvePage(url, options) : undefined;
+    if (page?.redirect) {
+      response.writeHead(302, headers({ Location: page.redirect }, page.url)).end();
+      return;
+    }
     let content: Buffer;
     try { content = await readFile(path); } catch { refuse(response, 404, "Introuvable."); return; }
+    if (page) content = Buffer.from(content.toString("utf8").replace(/<head>/i, head => head + "\n" + page.meta));
     const immutable: Record<string, string> = relative.startsWith("/assets/") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
-    response.writeHead(200, headers({ "Content-Type": type, "Content-Length": String(content.length), ...immutable }, engineId));
+    response.writeHead(200, headers({ "Content-Type": type, "Content-Length": String(content.length), ...immutable }, page?.url));
     response.end(request.method === "HEAD" ? undefined : content);
   }
 
@@ -193,12 +230,11 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     void (async () => {
       // Le contrôle de Host bloque le rebinding DNS : un autre nom qui pointe vers 127.0.0.1 n'obtient rien.
       if (request.headers.host !== `127.0.0.1:${port}` && request.headers.host !== `localhost:${port}`) { refuse(response, 403, "En-tête Host interdit."); return; }
-      let pathname: string, engineId: string | undefined;
+      let url: URL;
       try {
-        const url = new URL(request.url ?? "/", "http://127.0.0.1");
-        pathname = url.pathname;
-        engineId = url.searchParams.get("moteur") ?? undefined;
+        url = new URL(request.url ?? "/", "http://127.0.0.1");
       } catch { refuse(response, 400, "Chemin invalide."); return; }
+      const { pathname } = url;
       if (pathname === "/api/session") await session(request, response);
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");
@@ -206,7 +242,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);
-      else await file(request, response, pathname, engineId);
+      else await file(request, response, url);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });
   });
   const listening = once(server, "listening");
