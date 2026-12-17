@@ -8,7 +8,7 @@ export function Onboarding({ state, client, live, onDone }: { state: AppState; c
   const [step, setStep] = useState(1);
   const request = useRequest(client);
   const settings = state.settings;
-  if (!settings) return <div class="onboarding"><div class="wizard"><p class="muted">En attente des réglages du moteur…</p></div></div>;
+  if (!settings) return <main class="onboarding"><div class="wizard"><p class="muted">En attente des réglages du moteur…</p></div></main>;
   const connected = settings.providers.some(provider => provider.connection !== "none");
   const models = usableModels(settings).filter(model => model.connected);
   const busy = request.busy || state.session?.activity === "turn" || !live;
@@ -17,7 +17,7 @@ export function Onboarding({ state, client, live, onDone }: { state: AppState; c
     if (await request.run({ type: "configure", ...change })) await request.run({ type: "set_default", ...change });
   };
   return (
-    <div class="onboarding">
+    <main class="onboarding">
       <div class="wizard">
         <div class="wizard-top">
           <span class="brand-small">Octave</span>
@@ -74,6 +74,6 @@ export function Onboarding({ state, client, live, onDone }: { state: AppState; c
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

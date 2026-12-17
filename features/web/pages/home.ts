@@ -1,5 +1,6 @@
 // Page object de l'accueil, ouvert par « Nouvelle session » : question sur le dossier, menu du dossier, premier message,
-// modèle et effort de la nouvelle session. Les parties d'une entrée du menu n'ont pas de nom accessible, d'où les classes.
+// modèle et effort de la nouvelle session. Le nom d'un dossier récent et son nombre de sessions ne sont que des morceaux
+// du nom de son élément de menu, dont les enfants sont présentationnels : aucun rôle ne les désigne, d'où les classes.
 import type { Locator, Page } from "playwright";
 
 const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);

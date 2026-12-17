@@ -14,8 +14,8 @@ export class ConnectionView {
   /** Bouton du bandeau qui relance un essai sans attendre. */
   get retryButton(): Locator { return this.banner.getByRole("button", { name: "Réessayer maintenant" }); }
 
-  /** Zone de saisie entière : message, barre et avis. Aucun nom accessible ne la désigne. */
-  private get area(): Locator { return this.app.page.locator(".composer-wrap"); }
+  /** Zone de saisie entière : message, barre et avis. */
+  private get area(): Locator { return this.app.composer.area; }
 
   /** Texte qui remplace la saisie quand un message attend la reconnexion. */
   heldText(text: string): Locator { return this.area.getByText(text); }

@@ -26,11 +26,11 @@ if (location.hash) history.replaceState(null, "", location.pathname + location.s
 
 function Gate() {
   return (
-    <div class="gate">
+    <main class="gate">
       <div class="brand">Octave</div>
       <p>Ce navigateur n’a pas encore accès à cette session.</p>
       <p class="muted">Dans le terminal de <code>npm run gui</code>, appuie sur Entrée et ouvre le lien dans ce navigateur. Tu pourras ensuite réutiliser l’adresse tant que le lanceur reste ouvert.</p>
-    </div>
+    </main>
   );
 }
 

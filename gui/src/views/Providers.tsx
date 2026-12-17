@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 import type { EngineClient } from "../protocol/client.ts";
 import type { ControlRequest, ModelChoice, ProviderAccess, Settings } from "../protocol/frames.ts";
 import type { AuthProgress } from "../store/state.ts";
@@ -46,19 +46,22 @@ export function Provider({ provider, step, client, place, card }: {
   const connected = provider.connection === "oauth" || provider.connection === "key";
   const signingIn = step !== undefined && step.state !== "done" && step.state !== "failed";
   const input = `cle-${provider.id}`;
+  // Chaque fournisseur est un groupe nommé par son nom : ses boutons « Se connecter », « Retirer »… ont un contexte.
+  // Son état de connexion est un statut, annoncé quand il change.
+  const nameId = useId();
   const askKey = provider.method === "key" && (!connected || replacing);
   const saveKey = async () => {
     if (await request.run({ type: "set_key", provider: provider.id, key })) { setKey(""); setReplacing(false); }
   };
   return (
-    <div class={`provider ${card ? "card-like" : "row-like"} ${connected && card ? "on" : ""}`}>
+    <div class={`provider ${card ? "card-like" : "row-like"} ${connected && card ? "on" : ""}`} role="group" aria-labelledby={nameId}>
       <div class="provider-head">
         <div class="grow-wide">
-          <div class="provider-name">{provider.name}</div>
-          <div class="sub">{card ? about[provider.id] ?? "" : connectionLabel[provider.connection]}</div>
+          <div class="provider-name" id={nameId}>{provider.name}</div>
+          <div class="sub" role={card ? undefined : "status"}>{card ? about[provider.id] ?? "" : connectionLabel[provider.connection]}</div>
         </div>
         {card
-          ? <span class={`pill ${provider.connection === "none" ? "" : "good"}`}>{provider.connection !== "none" && <Check />}{signingIn ? "Connexion en cours…" : connectionLabel[provider.connection]}</span>
+          ? <span class={`pill ${provider.connection === "none" ? "" : "good"}`} role="status">{provider.connection !== "none" && <Check />}{signingIn ? "Connexion en cours…" : connectionLabel[provider.connection]}</span>
           : place && <span class="pill plain">Global · {place}</span>}
         {provider.method === "oauth" && !signingIn && (connected
           ? <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Déconnecter</button>

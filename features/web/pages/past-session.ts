@@ -1,5 +1,5 @@
 // Page object d'une session passée, relue depuis son journal sans moteur : son fil, son avis de lecture, sa reprise.
-// La vue n'a pas de nom accessible : elle se reconnaît à son avis, dans le seul <main> affiché.
+// La vue est le contenu principal nommé « Session passée ».
 import type { Locator, Page } from "playwright";
 
 export class PastSessionView {
@@ -11,20 +11,23 @@ export class PastSessionView {
   constructor(page: Page) {
     this.page = page;
     this.notice = page.getByText(/^Session passée, lue dans son journal/);
-    this.root = page.getByRole("main").filter({ has: this.notice });
+    this.root = page.getByRole("main", { name: "Session passée", exact: true });
     this.resumeButton = this.root.getByRole("button", { name: "Reprendre cette session", exact: true });
   }
 
   get title(): Locator { return this.root.getByRole("heading", { level: 1 }); }
 
-  userMessage(text: string): Locator { return this.root.locator(".thread .bubble").filter({ hasText: text }); }
+  /** Fil relu du journal. */
+  get thread(): Locator { return this.root.getByRole("region", { name: "Fil", exact: true }); }
 
-  answer(text: string): Locator { return this.root.locator(".thread .message.md:not(.streaming)").filter({ hasText: text }); }
+  userMessage(text: string): Locator { return this.thread.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
+
+  answer(text: string): Locator { return this.thread.getByRole("article", { name: "Réponse", exact: true }).filter({ hasText: text }); }
 
   /** En-tête d'une cellule : « Cellule 1 interrompue · 0 s ». */
   cell(number: number): Locator { return this.root.getByRole("button", { name: new RegExp(`^Cellule ${number}\\b`) }); }
 
-  /** État affiché à droite de l'en-tête d'une cellule. */
+  /** État affiché à droite de l'en-tête d'une cellule : un morceau du nom du bouton, d'où la classe. */
   cellState(number: number): Locator { return this.cell(number).locator(".step-meta"); }
 
   /** Ligne repliable « A délégué à testeur ». */

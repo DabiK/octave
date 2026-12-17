@@ -73,20 +73,20 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
   };
 
   if (waiting === "queued") return (
-    <div class="composer-wrap">
+    <section class="composer-wrap" aria-label="Zone de saisie">
       <div class="composer held">
         <span class="grow-wide">Ton message est gardé en brouillon et partira à la reconnexion.</span>
         <button class="btn" onClick={() => client.unqueue()}>Modifier</button>
         <span class="chip static warn-text">Hors ligne</span>
       </div>
-    </div>
+    </section>
   );
   const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
     : stopped ? "Moteur arrêté"
     : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
     : turn ? "Réoriente le tour en cours : l’agent lira ton message à sa prochaine décision" : "Écris un message";
   return (
-    <div class="composer-wrap">
+    <section class="composer-wrap" aria-label="Zone de saisie">
       {session?.save && <div class="notice muted" role="status">{session.save}</div>}
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
@@ -127,6 +127,6 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
             disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={submit}><Send /></button>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

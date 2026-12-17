@@ -119,6 +119,10 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .nav-empty.nested { padding-left: 34px; }
 .nav-row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .nav-state { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* Titres et listes de la barre : ils structurent la lecture à l'oreille sans rien changer à l'apparence. */
+h2.nav-title { margin: 0; font-weight: inherit; }
+.nav-folder-heading { display: flex; flex: 1; min-width: 0; margin: 0; font: inherit; }
+.nav-folders, .nav-sessions { display: flex; flex-direction: column; gap: 1px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--off); }
 .dot.run { background: var(--text); }
 .dot.done { background: var(--green); }

@@ -12,13 +12,11 @@ export class SettingsPage {
 
   section(name: string): Locator { return this.page.getByRole("navigation", { name: "Rubriques", exact: true }).getByRole("button", { name, exact: true }); }
 
-  /** Ligne d'un fournisseur ; elle n'a pas de nom accessible, d'où la classe. */
-  provider(name: string): Locator {
-    return this.page.locator(".settings .provider").filter({ has: this.page.getByText(name, { exact: true }) });
-  }
+  /** Ligne d'un fournisseur, groupe nommé par le fournisseur. */
+  provider(name: string): Locator { return this.page.getByRole("group", { name, exact: true }); }
 
   /** État écrit sous le nom du fournisseur : « Connecté », « Clé enregistrée », « Non connecté ». */
-  providerState(name: string): Locator { return this.provider(name).locator(".provider-head .sub").first(); }
+  providerState(name: string): Locator { return this.provider(name).getByRole("status"); }
 
   providerButton(name: string, button: string): Locator { return this.provider(name).getByRole("button", { name: button, exact: true }); }
 

@@ -46,7 +46,9 @@ export class VariablesPanel {
 
   /** Nom de la variable ouverte, en tête du détail : aucun rôle ni nom accessible, d'où la classe. */
   get detailTitle(): Locator { return this.detail.locator(".detail-title"); }
+  /** Type de la variable ouverte, pastille de texte simple à côté de son nom : aucun rôle, d'où la classe. */
   get detailType(): Locator { return this.detail.locator(".detail-head .chip"); }
+  /** Valeur de la variable ouverte, texte préformaté sans rôle : la balise `pre` la désigne. */
   get detailValue(): Locator { return this.detail.locator("pre"); }
   get detailEmpty(): Locator { return this.detail.getByText("Aucune variable ouverte", { exact: true }); }
   get detailFromBefore(): Locator { return this.detail.getByText(/^Contenu lu avant ce tour\./); }

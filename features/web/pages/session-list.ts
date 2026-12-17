@@ -1,62 +1,73 @@
 // Page object de la liste « Sessions » de la barre latérale : dossiers repliables, sessions et leurs sous-agents, recherche.
-// Il prolonge le page object partagé de la barre latérale ; les lignes n'ont pas de rôle de liste, d'où les classes.
+// Il prolonge le page object partagé de la barre latérale. Chaque dossier est un titre qui replie la liste de ses sessions,
+// chaque session déroule la liste de ses agents. Le titre et l'état d'une session ou d'un agent ne sont que des morceaux
+// du nom de son bouton : aucun rôle ne les désigne, d'où leurs classes.
 import type { Locator, Page } from "playwright";
 import type { SidebarPanel } from "./sidebar.ts";
 
-const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const exact = (text: string) => new RegExp(`^${escape(text)}$`);
+/** Nom d'un bouton de ligne : le titre, puis l'état écrit à sa droite s'il y en a un. */
+const startsWith = (text: string) => new RegExp(`^${escape(text)}( |$)`);
 
 export class SessionList {
   readonly page: Page;
   readonly root: Locator;
   readonly search: Locator;
+  private readonly sidebar: SidebarPanel;
 
   constructor(sidebar: SidebarPanel) {
     this.page = sidebar.page;
     this.root = sidebar.root;
+    this.sidebar = sidebar;
     this.search = sidebar.root.getByRole("searchbox", { name: "Rechercher une session" });
   }
 
-  /** Noms des dossiers, dans l'ordre de la barre. */
-  get folderNames(): Locator { return this.root.locator(".nav-group > .nav-folder .nav-folder-name > .ellipsis"); }
+  /** Noms des dossiers, dans l'ordre de la barre : les titres de la liste nommée par le titre « Sessions ». */
+  get folderNames(): Locator { return this.root.getByRole("list", { name: "Sessions", exact: true }).getByRole("heading", { level: 3 }); }
 
-  /** Bloc d'un dossier : son nom, son bouton de nouvelle session et ses sessions dépliées. */
+  /** Entrée d'un dossier : son titre, son bouton de nouvelle session et ses sessions dépliées. */
   folder(name: string): Locator {
-    return this.root.locator(".nav-group").filter({ has: this.page.locator(".nav-folder-name > .ellipsis").filter({ hasText: exact(name) }) });
+    return this.root.getByRole("listitem").filter({ has: this.page.getByRole("heading", { name, exact: true, level: 3 }) });
   }
 
-  /** Bouton du nom d'un dossier, qui le replie ou le déplie (`aria-expanded`). */
-  folderToggle(name: string): Locator { return this.folder(name).locator(".nav-folder-name"); }
+  /** Bouton du titre d'un dossier, qui le replie ou le déplie (`aria-expanded`). */
+  folderToggle(name: string): Locator { return this.root.getByRole("heading", { name, exact: true, level: 3 }).getByRole("button"); }
+
+  /** Listes des sessions dépliées : celle d'un dossier, ou toutes. */
+  private sessions(folder?: string): Locator {
+    return this.root.getByRole("list", { name: folder === undefined ? /^Sessions de / : `Sessions de ${folder}`, exact: true });
+  }
 
   /** Titres des sessions affichées dans un dossier, ou dans toute la liste. */
-  sessionTitles(folder?: string): Locator {
-    return (folder === undefined ? this.root : this.folder(folder)).locator(".nav-session > .nav-row.session .nav-open > .ellipsis");
-  }
+  sessionTitles(folder?: string): Locator { return this.sessions(folder).locator(".nav-open > .ellipsis"); }
 
   /** Titre d'une session affichée dans un dossier donné. */
   sessionIn(folder: string, title: string): Locator { return this.sessionTitles(folder).filter({ hasText: exact(title) }); }
 
-  /** Bloc d'une session : sa ligne et, dépliés sous elle, ses sous-agents. */
+  /** Entrée d'une session : sa ligne et, dépliés sous elle, ses sous-agents. */
   session(title: string): Locator {
-    return this.root.locator(".nav-session").filter({ has: this.page.locator(".nav-row.session .nav-open > .ellipsis").filter({ hasText: exact(title) }) });
+    return this.sessions().getByRole("listitem").filter({ has: this.page.locator(".nav-open > .ellipsis").filter({ hasText: exact(title) }) });
   }
 
-  /** Bouton qui ouvre la session : son fil, sa relecture ou sa page. */
-  sessionButton(title: string): Locator { return this.session(title).locator(".nav-row.session .nav-open"); }
+  /** Bouton qui ouvre la session : son fil, sa relecture ou sa page. Il précède les agents de la session. */
+  sessionButton(title: string): Locator { return this.session(title).getByRole("button", { name: startsWith(title) }).first(); }
 
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
 
+  /** Liste des sous-agents déroulés sous une session. */
+  private agents(title: string): Locator { return this.session(title).getByRole("list", { name: `Agents de ${title}`, exact: true }); }
+
   /** Noms des sous-agents déroulés sous une session, dans l'ordre. */
-  agentNames(title: string): Locator { return this.session(title).locator("button.nav-row > .ellipsis"); }
+  agentNames(title: string): Locator { return this.agents(title).locator(".ellipsis"); }
 
   /** Ligne d'un sous-agent sous une session. */
-  agent(title: string, name: string): Locator {
-    return this.session(title).locator("button.nav-row").filter({ has: this.page.locator(".ellipsis").filter({ hasText: exact(name) }) });
-  }
+  agent(title: string, name: string): Locator { return this.agents(title).getByRole("button", { name: startsWith(name) }); }
 
   /** État écrit à droite d'un sous-agent : « en cours », « terminé », « annulé »… */
   agentState(title: string, name: string): Locator { return this.agent(title, name).locator(".nav-state"); }
 
   /** Sous-agents de toute la liste encore affichés « en cours ». */
-  get runningAgents(): Locator { return this.root.locator("button.nav-row .nav-state").filter({ hasText: "en cours" }); }
+  get runningAgents(): Locator { return this.sidebar.agentLists.locator(".nav-state").filter({ hasText: "en cours" }); }
 }

@@ -15,11 +15,11 @@ export class AgentsView {
   /** Ligne d'un agent dans la barre latérale, sous la session. */
   row(name: string): Locator { return this.app.sidebar.agent(name); }
 
-  /** État affiché à droite de la ligne : « 1 cellule », « en cours », « terminé », « échec »… */
+  /** État affiché à droite de la ligne : « 1 cellule », « en cours », « terminé », « échec »… Un morceau du nom du bouton, d'où la classe. */
   rowState(name: string): Locator { return this.row(name).locator(".nav-state"); }
 
-  /** Noms des agents dans l'ordre de la barre latérale. */
-  get rowNames(): Locator { return this.app.sidebar.root.locator("button.nav-row .ellipsis"); }
+  /** Noms des agents dans l'ordre de la barre latérale : des morceaux du nom de chaque bouton, d'où la classe. */
+  get rowNames(): Locator { return this.app.sidebar.agentLists.getByRole("listitem").locator(".ellipsis"); }
 
   /** Retrait de la ligne, en pixels : un agent délégué par un worker est plus en retrait que lui. */
   async indent(name: string): Promise<number> {
@@ -32,12 +32,14 @@ export class AgentsView {
     return this.app.thread.root.getByRole("button", { name: new RegExp(`^${escape(label)}(\\s|$)`) });
   }
 
-  /** Carte de remise d'un agent dans le fil : « revue-contrat a terminé », « ouvrier a échoué »… */
-  handoff(name: string): Locator {
-    return this.app.thread.root.locator(".card").filter({ hasText: new RegExp(`^${escape(name)} (a terminé|a échoué|a été annulé|travaille)`) });
-  }
+  /** Carte de remise d'un agent dans le fil, article « Remise de … » : « revue-contrat a terminé », « ouvrier a échoué »… */
+  handoff(name: string): Locator { return this.app.thread.root.getByRole("article", { name: `Remise de ${name}`, exact: true }); }
 
-  /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. */
+  /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
+  instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Consigne", exact: true }).filter({ hasText: text }); }
+
+  /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. Elles n'ont pas de rôle
+   * commun : seule leur place d'enfant direct du fil les désigne toutes. */
   get entries(): Locator { return this.app.thread.root.locator(":scope > *"); }
 
   /** Titre de la page : « session › worker » pendant la lecture d'une conversation de worker. */

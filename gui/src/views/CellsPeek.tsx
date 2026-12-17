@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { useWorkflows } from "../store/workflows.ts";
 import type { Launcher } from "../protocol/launcher.ts";
@@ -6,7 +6,7 @@ import { plural } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import { peekCells } from "../store/state.ts";
 import type { AppState } from "../store/state.ts";
-import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
+import { CellCode, CellOutput, cellState, foldAttributes } from "./CellParts.tsx";
 import { ChevronDown, ChevronRight } from "./icons.tsx";
 import { PinnedWidgets, pinnedWidgets } from "./Widget.tsx";
 
@@ -27,6 +27,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
   const count = workflows.data?.runs.length;
   const active = workflows.data?.runs.filter(run => run.status === "running").length ?? 0;
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const ids = useId();
   const cells = peekCells(state, agentId);
   const running = cells.some(cell => cell.status === "running");
   const now = useNow(shown && running);
@@ -66,15 +67,16 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
             {cells.map(cell => {
               const unfolded = open[cell.key] ?? false;
               const bad = cell.status === "error";
+              const fold = foldAttributes(`${ids}-${cell.key}`, unfolded);
               return (
                 <div key={cell.key} class={`step ${unfolded ? "open" : ""} ${bad ? "bad" : ""}`}>
-                  <button class="step-head" aria-expanded={unfolded} onClick={() => setOpen({ ...open, [cell.key]: !unfolded })}>
+                  <button class="step-head" {...fold.head} onClick={() => setOpen({ ...open, [cell.key]: !unfolded })}>
                     <span class="chevron">{unfolded ? <ChevronDown /> : <ChevronRight />}</span>
                     <span class="ellipsis">Cellule {cell.number}{bad ? " en erreur" : ""}{cell.label ? ` · ${cell.label}` : ""}</span>
                     <span class="step-meta">{cellState(cell, now)}</span>
                   </button>
                   {unfolded && (
-                    <div class="step-body">
+                    <div class="step-body" {...fold.body}>
                       <CellCode cell={cell} />
                       <CellOutput cell={cell} />
                       <button class="link" onClick={() => onOpenCells(cell.agentId, cell.key)}>Ouvrir dans Cellules</button>

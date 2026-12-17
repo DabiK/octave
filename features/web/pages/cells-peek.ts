@@ -22,6 +22,6 @@ export class CellsPeekPanel {
     await expect(this.panel).toBeVisible();
   }
 
-  /** Titres des cellules listées, sans leur état : « Cellule 3 · conclure ». */
+  /** Titres des cellules listées, sans leur état : « Cellule 3 · conclure ». Un morceau du nom de chaque en-tête, d'où la classe. */
   get titles(): Locator { return this.panel.locator(".step-head .ellipsis"); }
 }

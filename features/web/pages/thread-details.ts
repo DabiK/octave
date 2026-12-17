@@ -1,5 +1,6 @@
 // Prolongement du page object du fil : texte en cours d'écriture, réponses complètes, détail des cellules dépliées
-// (code, état, sortie) et rechargement de la page. Les classes CSS servent là où la page n'a pas de nom accessible.
+// (code, état, sortie) et rechargement de la page. Le titre et l'état d'une cellule ne sont que des morceaux du nom
+// de son bouton d'en-tête : aucun rôle ne les désigne, d'où leurs classes.
 import type { Locator } from "playwright";
 import { expect } from "playwright/test";
 import { exactly } from "./markdown.ts";
@@ -16,10 +17,10 @@ export class ThreadDetails {
   }
 
   /** Réponse en cours d'écriture, relayée en direct avant que le journal ne publie le message. */
-  get streaming(): Locator { return this.thread.root.locator(".message.md.streaming"); }
+  get streaming(): Locator { return this.thread.root.getByRole("article", { name: "Réponse en cours", exact: true }); }
 
   /** Réponses complètes du fil, dans l'ordre. */
-  get answers(): Locator { return this.thread.root.locator(".message.md:not(.streaming)"); }
+  get answers(): Locator { return this.thread.root.getByRole("article", { name: "Réponse", exact: true }); }
 
   /** Dernière réponse complète du fil. */
   get lastAnswer(): Locator { return this.answers.last(); }
@@ -50,13 +51,15 @@ export class ThreadDetails {
   }
 
   /** Code de la cellule dépliée. */
-  code(number: number): Locator { return this.thread.cellBody(number).locator("pre.code:not(.output)"); }
+  code(number: number): Locator { return this.thread.cellBody(number).getByRole("figure", { name: "Code", exact: true }); }
 
   /** Fragment coloré du code de la cellule dépliée dont le texte est exactement `text`. */
   codeToken(number: number, text: string): Locator { return this.code(number).locator("span").filter({ hasText: exactly(text) }); }
 
-  /** Sortie affichée de la cellule dépliée, pour le canal choisi. */
-  output(number: number): Locator { return this.thread.cellBody(number).locator("pre.output"); }
+  /** Sortie affichée de la cellule dépliée : le panneau des canaux, nommé par le canal choisi s'il est donné. */
+  output(number: number, channel?: string): Locator {
+    return this.thread.cellBody(number).getByRole("tabpanel", channel === undefined ? {} : { name: channel, exact: true });
+  }
 
   /** Canaux de sortie proposés : « stdout », « erreur »… */
   channels(number: number): Locator {

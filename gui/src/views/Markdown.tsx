@@ -43,8 +43,11 @@ function block(node: Block, index: number): ComponentChildren {
   }
 }
 
-/** Réponse du modèle mise en forme. Le texte reste du texte : aucun HTML n'est interprété. */
-export function Markdown({ text, class: extra }: { text: string; class?: string }) {
+/**
+ * Réponse du modèle mise en forme. Le texte reste du texte : aucun HTML n'est interprété.
+ * `label` en fait un article ainsi nommé : dans le fil, un lecteur d'écran distingue la réponse du message qui la précède.
+ */
+export function Markdown({ text, class: extra, label }: { text: string; class?: string; label?: string }) {
   const tree = useMemo(() => parseMarkdown(text), [text]);
-  return <div class={`message md ${extra ?? ""}`}>{tree.map(block)}</div>;
+  return <div class={`message md ${extra ?? ""}`} role={label ? "article" : undefined} aria-label={label}>{tree.map(block)}</div>;
 }
