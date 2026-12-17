@@ -55,7 +55,8 @@ export function createHighlighter(spawn: () => HighlightWorker | undefined, budg
     const { job, timer } = current;
     clearTimeout(timer);
     current = undefined;
-    remember(job.key, tokens);
+    // Une version d'un bloc en cours que plus personne n'attend ne prend pas la place des blocs affichés.
+    if (job.listeners.size) remember(job.key, tokens);
     for (const listener of job.listeners) listener(tokens);
     pump();
   };
@@ -86,7 +87,11 @@ export function createHighlighter(spawn: () => HighlightWorker | undefined, budg
   return {
     cached: (lang, text) => {
       const key = keyOf(lang, text);
-      return cache.has(key) ? cache.get(key)! : undefined;
+      if (!cache.has(key)) return undefined;
+      // Un bloc relu par un rendu redevient le plus récent : les blocs affichés restent en mémoire.
+      const tokens = cache.get(key)!;
+      remember(key, tokens);
+      return tokens;
     },
     request(lang, text, done) {
       const key = keyOf(lang, text);

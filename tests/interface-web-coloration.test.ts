@@ -106,3 +106,19 @@ test("une demande remplacée avant son envoi n'est jamais colorée, et sans work
   await settled(10);
   assert.equal(plain, null);
 });
+
+test("les versions successives d'un bloc en cours n'évincent pas du cache les blocs déjà colorés", async () => {
+  const { spawn } = fakeWorkers();
+  const highlighter = createHighlighter(spawn, 30);
+  highlighter.request("python", "fini = True", () => {});
+  await settled(5);
+  assert.notEqual(highlighter.cached("python", "fini = True"), undefined);
+  // Un bloc qui s'écrit : chaque version remplace la précédente, que plus personne n'attend.
+  for (let length = 1; length <= 250; length++) {
+    const cancel = highlighter.request("python", "x".repeat(length), () => {});
+    cancel();
+    await Promise.resolve();
+  }
+  await settled(5);
+  assert.notEqual(highlighter.cached("python", "fini = True"), undefined, "le bloc affiché garde ses jetons");
+});
