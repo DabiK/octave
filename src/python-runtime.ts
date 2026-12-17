@@ -56,6 +56,22 @@ export interface RuntimeOptions {
 }
 export interface RuntimeHistory { sequence: number; outputs: [string, CellResult][] }
 
+const DEFAULT_READY_MS = 5_000;
+const seconds = (ms: number) => (ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 });
+
+/** Échec entre le lancement et ready. Porte l’attente et la taille de stderr, jamais son contenu. */
+export class PythonStartError extends Error {
+  override readonly name = "PythonStartError";
+  readonly stage = "ready" as const;
+  readonly elapsedMs: number;
+  readonly stderrChars: number;
+  constructor(message: string, elapsedMs: number, stderrChars: number, options?: ErrorOptions) {
+    super(message, options);
+    this.elapsedMs = elapsedMs;
+    this.stderrChars = stderrChars;
+  }
+}
+
 /** Processus et corrélation JSONL seulement ; l'exécution reste dans le runtime upstream. */
 export class PythonRuntime {
   readonly cwd: string;
@@ -83,6 +99,10 @@ export class PythonRuntime {
   readonly images = new ReplImages();
   readonly processNotices: string[] = [];
   private readonly outputs = new Map<string, CellResult>();
+  private stderrChars = 0;
+  private started = { launchMs: 0, readyMs: 0 };
+  /** Durées du lancement (environnement compris) et de l’attente de ready, pour le journal. */
+  get startup(): { readonly launchMs: number; readonly readyMs: number } { return this.started; }
   /**
    * Entre deux cellules de l'agent : `python_repl` l'attend après chaque cellule, avant de rendre son résultat.
    * Le kernel est alors libre et la cellule suivante ne peut pas encore partir. Absent, il ne coûte rien.
@@ -115,7 +135,7 @@ export class PythonRuntime {
     this.process.stdin.on("error", error => this.fail(error));
     // stderr natif est drainé sans le confondre avec les événements stderr JSONL.
     this.process.stderr.on("error", error => this.fail(error));
-    this.process.stderr.on("data", () => {});
+    this.process.stderr.on("data", chunk => { this.stderrChars += String(chunk).length; });
     const lines = createInterface({ input: this.process.stdout });
     lines.on("error", error => this.fail(error));
     lines.on("line", line => {
@@ -124,7 +144,9 @@ export class PythonRuntime {
         if (!event || typeof event.event !== "string") throw new Error("Événement JSONL invalide.");
         this.handle(event);
       } catch (error) {
-        this.fail(error instanceof Error ? error : new Error(String(error)));
+        // Le message de JSON.parse recopierait la ligne : une sortie Python qui ne doit pas atteindre le journal.
+        this.fail(error instanceof SyntaxError ? new Error("Ligne illisible sur la sortie standard de Python.")
+          : error instanceof Error ? error : new Error(String(error)));
         this.process.kill("SIGKILL");
       }
     });
@@ -140,24 +162,34 @@ export class PythonRuntime {
     const { launcher, launch } = kernel ?? { launcher: localKernel, launch: { agentId: "main", kind: "main" } };
     const signal = kernel?.launch.signal;
     signal?.throwIfAborted();
+    const launched = Date.now();
     const child = await launcher.start({ ...launch, cwd: directory });
     const runtime = new PythonRuntime(child, directory, displayChars, !kernel, onEvent, hostHandler, onCell);
+    const waiting = Date.now();
+    const timeout = child.readyTimeoutMs ?? DEFAULT_READY_MS;
     const stop = (error: Error) => {
       if (runtime.failure) return;
       runtime.fail(error);
       child.kill("SIGKILL");
     };
     const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Lancement Python annulé.", "AbortError"));
-    const deadline = setTimeout(() => stop(new Error("Python : délai de ready dépassé ; lancer npm run setup:python.")), 5_000);
+    const deadline = setTimeout(() => stop(new PythonStartError(child.readyTimeoutMs === undefined
+      ? "Python : délai de ready dépassé ; lancer npm run setup:python."
+      : `Python : pas prêt après ${seconds(timeout)} s, démarrage de la sandbox compris.`, timeout, runtime.stderrChars)), timeout);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     try {
       await runtime.ready;
       signal?.throwIfAborted();
+      runtime.started = { launchMs: waiting - launched, readyMs: Date.now() - waiting };
       return runtime;
     } catch (error) {
-      await runtime.close();
-      throw error;
+      const elapsed = Date.now() - waiting;
+      // L'erreur de démarrage passe avant celle de la fermeture (une VM qui ne s'arrête pas proprement, par exemple).
+      await runtime.close().catch(() => {});
+      // Une annulation reste une annulation ; un kernel mort avant ready dit combien il a écrit sur stderr.
+      if (error instanceof PythonStartError || signal?.aborted || !(error instanceof Error)) throw error;
+      throw new PythonStartError(error.message, elapsed, runtime.stderrChars, { cause: error });
     } finally {
       signal?.removeEventListener("abort", abort);
       clearTimeout(deadline);

@@ -4,9 +4,9 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { KernelLaunch, KernelProcess } from "../src/ports/kernel.ts";
-import { PythonRuntime } from "../src/python-runtime.ts";
+import { PythonRuntime, PythonStartError } from "../src/python-runtime.ts";
 
-function fakeKernel() {
+function fakeKernel(extra: Partial<KernelProcess> = {}) {
   const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
   const requests: object[] = [], signals: NodeJS.Signals[] = [];
   stdin.on("data", chunk => requests.push(JSON.parse(chunk.toString())));
@@ -18,7 +18,7 @@ function fakeKernel() {
     };
   });
   const child: KernelProcess = {
-    stdin, stdout, stderr, closed, exitCode: null, signalCode: null,
+    ...extra, stdin, stdout, stderr, closed, exitCode: null, signalCode: null,
     kill(signal) { signals.push(signal); return true; },
   };
   const launches: KernelLaunch[] = [];
@@ -84,6 +84,66 @@ for (const mode of ["annulation", "délai"] as const) {
     await assert.rejects(started, mode === "annulation" ? /Annulé/ : /délai de ready/);
   });
 }
+
+test("port Python : le kernel fixe son délai de ready ; l’échec dit l’étape, l’attente et la taille de stderr", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const kernel = fakeKernel({ readyTimeoutMs: 30_000 });
+  const started = kernel.start();
+  await setImmediate();
+  (kernel.child.stderr as PassThrough).write("trace privée");
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  assert.deepEqual(kernel.signals, [], "une VM a plus de 5 s pour démarrer");
+  t.mock.timers.tick(25_000);
+  await setImmediate();
+  assert.deepEqual(kernel.signals, ["SIGKILL"]);
+  kernel.finish();
+  const error = await started.then(() => assert.fail("ready attendu en échec"), (error: unknown) => error);
+  assert.ok(error instanceof PythonStartError);
+  assert.match(error.message, /pas prêt après 30 s, démarrage de la sandbox compris/);
+  assert.deepEqual([error.stage, error.stderrChars], ["ready", "trace privée".length]);
+  assert.doesNotMatch(error.message, /trace privée/);
+});
+
+test("port Python : un kernel mort avant ready garde son erreur même si la fermeture échoue", async () => {
+  const kernel = fakeKernel({ readyTimeoutMs: 30_000 });
+  const started = kernel.start();
+  await setImmediate();
+  kernel.finish(new Error("VM introuvable"));
+  const error = await started.then(() => assert.fail("ready attendu en échec"), (error: unknown) => error);
+  assert.ok(error instanceof PythonStartError, String(error));
+  assert.deepEqual([error.message, error.stage], ["VM introuvable", "ready"]);
+});
+
+test("port Python : un délai dépassé reste la cause quand la VM ne se ferme pas proprement", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const kernel = fakeKernel({ readyTimeoutMs: 30_000 });
+  const started = kernel.start();
+  await setImmediate();
+  t.mock.timers.tick(30_000);
+  await setImmediate();
+  kernel.finish(new Error("fermeture de la VM ratée"));
+  await assert.rejects(started, error => error instanceof PythonStartError && /pas prêt après 30 s/.test(error.message));
+});
+
+test("port Python : une ligne illisible sur stdout n’est pas recopiée dans l’erreur", async () => {
+  const kernel = fakeKernel();
+  const started = kernel.start();
+  (kernel.child.stdout as PassThrough).write("sortie-privée\n");
+  await setImmediate();
+  await setImmediate();
+  kernel.finish();
+  await assert.rejects(started, error => error instanceof Error && !error.message.includes("sortie-privée") && /illisible/.test(error.message));
+});
+
+test("port Python : un kernel prêt donne ses durées de lancement et d’attente", async () => {
+  const kernel = fakeKernel();
+  kernel.ready();
+  const runtime = await kernel.start();
+  assert.ok(Number.isSafeInteger(runtime.startup.launchMs) && Number.isSafeInteger(runtime.startup.readyMs));
+  kernel.finish();
+  await runtime.close();
+});
 
 test("port Python : la défaillance du processus rejette la cellule et remonte à la fermeture", async () => {
   const kernel = fakeKernel();

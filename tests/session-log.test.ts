@@ -146,6 +146,36 @@ test("journal Pi/Python réel : lecture concurrente depuis un autre processus, w
   } finally { release(); await session.close(); log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("échec d’un worker : étape, cause masquée et bornée, durées de démarrage du kernel", () => {
+  const root = directory();
+  const secret = "jeton-privé-42";
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: { CUSTOM_KEY: secret } });
+  try {
+    log.onTrace({ type: "kernel_started", agentId: "child:2", sandbox: "gondolin", launchMs: 41, readyMs: 1890, extra: secret });
+    log.onTrace({ type: "agent_settled", agentId: "child:1", durationMs: 5140, status: "error", resultStatus: null,
+      error: "Python de l’enfant indisponible.", phase: "kernel",
+      cause: { name: "PythonStartError", code: "ENOENT", stage: "ready", elapsedMs: 5000, stderrChars: 12,
+        message: `pas prêt ${secret}`, stack: `Error: pas prêt\n    at start (python-runtime.ts:151)\n${"x".repeat(SESSION_EXCERPT_CHARS)}` } });
+    log.onTrace({ type: "agent_settled", agentId: "child:3", durationMs: 5, status: "error", phase: "inconnue", cause: "texte libre" });
+    log.finish("finished");
+    const raw = readFileSync(log.path, "utf8");
+    const events = raw.trim().split("\n").map(line => JSON.parse(line));
+    const data = (type: string, agentId: string) => events.find(e => e.type === type && e.agentId === agentId)?.data;
+    assert.deepEqual(data("kernel_started", "child:2"), { sandbox: "gondolin", launchMs: 41, readyMs: 1890 });
+    const failed = data("agent_settled", "child:1");
+    assert.equal(failed.phase, "kernel");
+    assert.deepEqual({ ...failed.cause, message: undefined, stack: undefined },
+      { name: "PythonStartError", code: "ENOENT", stage: "ready", elapsedMs: 5000, stderrChars: 12, message: undefined, stack: undefined });
+    assert.match(failed.cause.message.text, /^pas prêt /);
+    assert.equal(failed.cause.stack.truncated, true);
+    assert.equal(failed.cause.stack.text.length, SESSION_EXCERPT_CHARS);
+    const unknown = data("agent_settled", "child:3");
+    assert.equal(unknown.phase, undefined, "une étape hors liste n’est pas recopiée");
+    assert.equal(unknown.cause, undefined, "une cause qui n’est pas un objet est ignorée");
+    assert.doesNotMatch(raw, /jeton-privé-42/);
+  } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("extraits bornés, redaction avant découpe et sérialisation, protocole et signatures omis", () => {
   const root = directory();
   const secret = 'secret-avec-"quote\\et\nnewline';

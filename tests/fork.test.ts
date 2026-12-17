@@ -12,9 +12,11 @@ import { AgentSession, FORK_NOTICE } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 import { ForkWorkspace } from "../src/fork-workspace.ts";
 import { localKernel } from "../src/infra/local-kernel.ts";
-import type { KernelLaunch } from "../src/ports/kernel.ts";
+import type { KernelLaunch, KernelProcess } from "../src/ports/kernel.ts";
+import { PassThrough } from "node:stream";
 import { childSandbox } from "../src/child-sandbox.ts";
 import { FORK_API } from "../src/agent-instructions.ts";
+import { SessionLog } from "../src/session-log.ts";
 
 const catalog = createModelAccess({ OPENCODE_GO_API_KEY: "test-only" });
 const selector = "opencode-go/deepseek-v4.1-flash";
@@ -433,6 +435,115 @@ ${finish("c.artifact['value']")}`)]);
     const expected = [true, false, true, true, false, false];
     assert.deepEqual([...decisions.values()], [expected, expected.map(() => false), expected]);
     assert.deepEqual(traced, [true, true, true], "les fermetures Python ne sortent pas sur la trace");
+  } finally { await session.close(); }
+});
+
+/** Kernel qui ne dit jamais ready ; il écrit sur stderr, dont seule la taille doit sortir. */
+function silentKernel(readyTimeoutMs: number): KernelProcess {
+  const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+  let done!: () => void;
+  const closed = new Promise<void>(resolve => { done = resolve; });
+  stderr.write("erreur-privée");
+  return { stdin, stdout, stderr, closed, exitCode: null, signalCode: null, readyTimeoutMs,
+    kill() { stdout.end(); stderr.end(); done(); return true; } };
+}
+
+test("démarrage enfant : la vraie cause remonte au parent et au journal, avec l’étape et les durées de lancement", { timeout: 30_000 }, async t => {
+  const traces: Record<string, unknown>[] = [];
+  const root = mkdtempSync(join(tmpdir(), "harness-fork-log-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "one-shot", model: selector });
+  let turns = 0;
+  const session = await AgentSession.start({ ...catalog, stream: guarded((model, context) => {
+    const request = lastUser(context.messages);
+    if (request === "parent" && ++turns === 1) return response(model, [cell("parent", `
+a = await task.run('muet')
+b = await task.run('normal')
+${finish("[a.status, a.error, b.status]")}`)]);
+    if (request === "parent" || context.messages.at(-1)?.role === "toolResult") {
+      return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    }
+    return response(model, [cell("child", finish("1"))]);
+  }) }, selector, undefined, { resourceDiscovery: "none", onAgent: log.onAgent, onTrace: event => { traces.push(event); log.onTrace(event); }, childKernel: {
+    sandbox: "essai",
+    async start(launch) { return launch.agentId === "child:1" ? silentKernel(100) : localKernel.start(launch); },
+  } });
+  try {
+    const answer = await session.runTurn("parent");
+    const [status, error, other] = JSON.parse(answer).artifact.value;
+    assert.deepEqual([status, other], ["error", "done"], answer);
+    assert.match(error, /^Python de l’enfant indisponible : Python : pas prêt après 0,1 s, démarrage de la sandbox compris\.$/);
+    const settled = traces.find(t => t.type === "agent_settled" && t.agentId === "child:1")!;
+    assert.equal(settled.phase, "kernel");
+    assert.deepEqual(settled.cause, { name: "PythonStartError", stage: "ready", elapsedMs: 100, stderrChars: "erreur-privée".length,
+      message: "Python : pas prêt après 0,1 s, démarrage de la sandbox compris.", stack: (settled.cause as { stack: string }).stack });
+    assert.match((settled.cause as { stack: string }).stack, /python-runtime\.ts/);
+    assert.doesNotMatch(JSON.stringify(traces), /erreur-privée/);
+    assert.equal(traces.some(t => t.type === "kernel_started" && t.agentId === "child:1"), false);
+    const started = traces.find(t => t.type === "kernel_started" && t.agentId === "child:2")!;
+    assert.equal(started.sandbox, "essai");
+    assert.ok(Number.isSafeInteger(started.launchMs) && Number.isSafeInteger(started.readyMs), JSON.stringify(started));
+    assert.equal(traces.find(t => t.type === "agent_settled" && t.agentId === "child:2")!.phase, undefined, "pas d’étape sans échec");
+    assert.ok(Number(settled.durationMs) < 4000, `échec rendu sans attendre le délai local de 5 s : ${String(settled.durationMs)} ms`);
+    await session.close();
+    log.finish("finished");
+    const journal = readFileSync(log.path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
+    const logged = journal.find(event => event.type === "agent_settled" && event.agentId === "child:1")!.data as Record<string, unknown>;
+    assert.equal(logged.phase, "kernel");
+    assert.match(JSON.stringify(logged.cause), /pas prêt après 0,1 s/);
+    assert.ok(journal.some(event => event.type === "kernel_started" && event.agentId === "child:2"));
+    assert.doesNotMatch(JSON.stringify(journal), /erreur-privée/);
+  } finally { await session.close(); }
+});
+
+/**
+ * Kernel prêt qui casse dès la première cellule, avec un message qui ne doit pas atteindre le journal :
+ * son entrée se ferme en erreur, ou la VM meurt et sa fermeture relance la même panne.
+ */
+function brokenKernel(mode: "stdin" | "exit" = "stdin"): KernelProcess {
+  const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+  let done!: () => void, lost!: (error: Error) => void;
+  const closed = new Promise<void>((resolve, reject) => { done = resolve; lost = reject; });
+  stdout.write(JSON.stringify({ event: "ready", protocol: 3, python: "test" }) + "\n");
+  stdin.once("data", () => {
+    const error = new Error("contenu-privé de la cellule");
+    if (mode === "stdin") stdin.destroy(error);
+    else { stdout.end(); stderr.end(); lost(error); }
+  });
+  return { stdin, stdout, stderr, closed, exitCode: null, signalCode: null,
+    kill() { stdout.end(); stderr.end(); done(); return true; } };
+}
+
+for (const mode of ["stdin", "exit"] as const) test(`échec enfant après le démarrage (${mode}) : étape et pile au journal, jamais le message, même si la fermeture échoue`, { timeout: 30_000 }, async t => {
+  const traces: Record<string, unknown>[] = [];
+  const root = mkdtempSync(join(tmpdir(), "harness-fork-log-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "one-shot", model: selector });
+  let turns = 0;
+  const session = await AgentSession.start({ ...catalog, stream: guarded((model, context) => {
+    const request = lastUser(context.messages);
+    if (request === "parent" && ++turns === 1) return response(model, [cell("parent", `
+a = await task.run('casse')
+${finish("[a.status, a.error]")}`)]);
+    return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+  }) }, selector, undefined, { resourceDiscovery: "none", onAgent: log.onAgent, onTrace: event => { traces.push(event); log.onTrace(event); }, childKernel: {
+    sandbox: "essai", async start() { return brokenKernel(mode); },
+  } });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.deepEqual(JSON.parse(answer).artifact.value, ["error", "Échec de l'agent enfant ou du runtime Python."]);
+    const settled = traces.find(t => t.type === "agent_settled" && t.agentId === "child:1")!;
+    assert.equal(settled.phase, "bootstrap");
+    const cause = settled.cause as Record<string, unknown>;
+    assert.deepEqual(Object.keys(cause).sort(), ["name", "stack"]);
+    assert.equal(cause.name, "Error");
+    assert.match(String(cause.stack), /^\s+at /, "la pile commence par un cadre, pas par le message");
+    assert.doesNotMatch(JSON.stringify(settled), /contenu-privé/);
+    await session.close();
+    log.finish("finished");
+    const journal = readFileSync(log.path, "utf8");
+    assert.match(journal, /"type":"agent_settled".*"phase":"bootstrap"/);
+    assert.doesNotMatch(journal, /contenu-privé/);
   } finally { await session.close(); }
 });
 

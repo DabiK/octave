@@ -10,6 +10,8 @@ export interface KernelProcess {
   readonly guestCwd?: string;
   readonly guestSnapshot?: string;
   readonly pid?: number;
+  /** Délai d’annonce ready, démarrage de l’environnement compris (une VM par exemple). 5 s par défaut. */
+  readonly readyTimeoutMs?: number;
   readonly exitCode: number | null;
   readonly signalCode: NodeJS.Signals | null;
   kill(signal: NodeJS.Signals): boolean;
@@ -29,6 +31,8 @@ export interface KernelLaunch {
 }
 
 export interface KernelLauncher {
+  /** Nom de l’environnement pour le journal (gondolin, gondolin-rw…). */
+  readonly sandbox?: string;
   start(launch: KernelLaunch): Promise<KernelProcess>;
   /** Lancement sans repli : l’adaptateur doit cumuler les droits hôte et ce filtre supplémentaire. */
   startAuthorized?(launch: KernelLaunch, authorize: Authorize): Promise<KernelProcess>;

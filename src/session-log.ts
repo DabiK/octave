@@ -87,6 +87,8 @@ function failureFields(value: unknown): { category?: string; httpStatus?: number
   return { category, ...(typeof retryAt === "number" && Number.isSafeInteger(retryAt) ? { retryAt } : {}), ...(typeof status === "number" && Number.isSafeInteger(status) ? { httpStatus: status } : {}) };
 }
 const names = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+const CHILD_PHASES = new Set(["authorize", "kernel", "bootstrap", "restore", "resources", "agent", "shutdown"]);
+const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const sharedRight = (item: unknown) => item === "read" || item === "append" || item === "write";
 
 /** Passive, synchronous, ordered writes. No stream deltas, model context, payload or raw Python protocol. */
@@ -170,6 +172,16 @@ export class SessionLog {
     // Redact before slicing, so a secret crossing the excerpt boundary cannot leak.
     const text = this.clean(value);
     return { text: text.slice(0, SESSION_EXCERPT_CHARS), truncated: text.length > SESSION_EXCERPT_CHARS, redactedChars: text.length };
+  }
+  /** Cause d’échec d’un worker : nom et code courts, nombres, message et pile en extraits masqués. */
+  private causeFields(value: unknown): { cause?: Record<string, unknown> } {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const { name, code, stage, elapsedMs, stderrChars, message, stack } = value as Record<string, unknown>;
+    const short = (text: unknown) => typeof text === "string" && text ? this.clean(text).slice(0, 120) : undefined;
+    const fields = { name: short(name), code: short(code), stage: stage === "ready" ? stage : undefined,
+      elapsedMs: count(elapsedMs), stderrChars: count(stderrChars),
+      message: typeof message === "string" ? this.excerpt(message) : undefined, stack: typeof stack === "string" && stack ? this.excerpt(stack) : undefined };
+    return { cause: Object.fromEntries(Object.entries(fields).filter(([, item]) => item !== undefined)) };
   }
   private rememberOrigin(key: string, turnId: string | null): void {
     this.origins.set(key, turnId);
@@ -383,10 +395,13 @@ export class SessionLog {
           this.record("worker_variables", event.unavailable === true ? { unavailable: true }
             : { names: variableNames, count: event.count, truncated: event.truncated }, agentId); break;
         }
+        case "kernel_started": this.record("kernel_started", { sandbox: typeof event.sandbox === "string" && /^[a-z0-9-]{1,32}$/.test(event.sandbox) ? event.sandbox : "autre",
+          launchMs: count(event.launchMs), readyMs: count(event.readyMs) }, agentId); break;
         case "agent_settled":
           this.flushPythonActivity(agentId);
           this.record("agent_settled", { status: event.status ?? "settled", durationMs: event.durationMs, resultStatus: event.resultStatus,
-            ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}), ...failureFields(event.failure) }, agentId);
+            ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}), ...failureFields(event.failure),
+            ...(typeof event.phase === "string" && CHILD_PHASES.has(event.phase) ? { phase: event.phase } : {}), ...this.causeFields(event.cause) }, agentId);
           this.calls.delete(agentId);
           if (agentId !== "main") { this.unsubscribers.get(agentId)?.(); this.unsubscribers.delete(agentId); this.origins.delete(`agent:${agentId}`); }
           break;

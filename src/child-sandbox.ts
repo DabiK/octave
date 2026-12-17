@@ -15,6 +15,7 @@ export async function childSandbox(profile: string | undefined): Promise<KernelL
     });
   }
   return {
+    sandbox: profile,
     start: launch => launcher(launch).start(launch),
     startAuthorized: (launch, authorize) => launcher(launch).startAuthorized(launch, authorize),
   };

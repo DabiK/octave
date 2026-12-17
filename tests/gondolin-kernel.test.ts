@@ -181,6 +181,7 @@ test("Gondolin traduit les lectures pour le filtre sans modifier les actions de 
     return action.type === "filesystem" && !posix.basename(action.path!).startsWith(".env")
       && ["read", "stat", "list"].includes(action.operation);
   });
+  assert.equal(child.readyTimeoutMs, 30_000, "le délai de ready couvre le démarrage de la VM");
   const options = vm.options();
   const provider = await router(options);
   const root = "/tmp/workspace", path = `${root}/texte`;
@@ -402,6 +403,7 @@ for (const profile of ["gondolin", "gondolin-rw"]) {
     const vm = fake(t);
     const launcher = await childSandbox(profile);
     assert.ok(launcher?.startAuthorized);
+    assert.equal(launcher.sandbox, profile, "le journal nomme la sandbox");
     const child = await launcher.startAuthorized(vm.launch, (_, action) => action.type !== "filesystem" || action.operation !== "stat");
     const options = vm.options();
     const provider = await router(options);
