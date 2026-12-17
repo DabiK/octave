@@ -3,26 +3,27 @@ import type { Locator, Page } from "playwright";
 
 export class ThreadPanel {
   readonly page: Page;
+  /** Région « Fil » affichée : celle de la session, d'un worker ou d'une session passée. */
   readonly root: Locator;
 
   constructor(page: Page) {
     this.page = page;
-    this.root = page.locator(".thread");
+    this.root = page.getByRole("region", { name: "Fil", exact: true });
   }
 
-  /** Bulle d'un message de l'utilisateur. */
-  userMessage(text: string): Locator { return this.root.locator(".bubble").filter({ hasText: text }); }
+  /** Message de l'utilisateur. */
+  userMessage(text: string): Locator { return this.root.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
 
   /** Réponse complète d'un agent, mise en forme en Markdown (le texte en cours d'écriture est à part). */
-  answer(text: string): Locator { return this.root.locator(".message.md:not(.streaming)").filter({ hasText: text }); }
+  answer(text: string): Locator { return this.root.getByRole("article", { name: "Réponse", exact: true }).filter({ hasText: text }); }
 
   /** En-tête repliable d'une cellule : « Cellule 2 », « Cellule 3 en erreur · … ». */
   cell(number: number): Locator {
     return this.root.getByRole("button", { name: new RegExp(`^Cellule ${number}\\b`) });
   }
 
-  /** Corps d'une cellule dépliée : code, sortie et lien vers Cellules. */
-  cellBody(number: number): Locator { return this.cell(number).locator("xpath=following-sibling::div[contains(@class,'step-body')]"); }
+  /** Corps d'une cellule dépliée : code, sortie et lien vers Cellules. Il porte le nom de son en-tête. */
+  cellBody(number: number): Locator { return this.root.getByRole("group", { name: new RegExp(`^Cellule ${number}\\b`) }); }
 
   /** Carte d'un tour arrêté par une erreur. */
   get failures(): Locator { return this.root.getByRole("alert").filter({ hasText: "Le tour s’est arrêté" }); }

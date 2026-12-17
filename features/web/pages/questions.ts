@@ -44,16 +44,19 @@ export class QuestionsPanel {
     await this.respondButton.click();
   }
 
+  /** Fil de la session, où restent les traces des questions closes. */
+  private get thread(): Locator { return this.page.getByRole("region", { name: "Fil", exact: true }); }
+
   /** Message d'avancement publié par l'agent dans le fil (`user.notify`) : « Étape 12 ». */
-  progress(text: string): Locator { return this.page.locator(".thread").getByText(text, { exact: true }); }
+  progress(text: string): Locator { return this.thread.getByText(text, { exact: true }); }
 
   /** Ligne du fil qui garde une question close : « Réponse transmise : « Version ? » ». */
   history(text: string, outcome: QuestionOutcome): Locator {
-    return this.page.locator(".thread").getByText(`${QUESTION_OUTCOMES[outcome]} : « ${text} »`, { exact: true });
+    return this.thread.getByText(`${QUESTION_OUTCOMES[outcome]} : « ${text} »`, { exact: true });
   }
 
   /** Toutes les lignes du fil qui gardent cette question, quelle que soit son issue. */
-  anyHistory(text: string): Locator { return this.page.locator(".thread").getByText(new RegExp(` : « ${escape(text)} »$`)); }
+  anyHistory(text: string): Locator { return this.thread.getByText(new RegExp(` : « ${escape(text)} »$`)); }
 }
 
 function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../store/state.ts";
-import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
+import { CellCode, CellOutput, cellState, foldAttributes } from "./CellParts.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
 import { WidgetCard } from "./Widget.tsx";
@@ -22,15 +22,16 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen(): vo
   const open = chosen ?? cell.status === "running";
   const bad = cell.status === "error";
   const title = `Cellule ${cell.number}${bad ? " en erreur" : ""}${cell.label ? ` · ${cell.label}` : ""}`;
+  const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""} ${bad ? "bad" : ""}`}>
-      <button class="step-head" aria-expanded={open} onClick={() => setChosen(!open)}>
+      <button class="step-head" {...fold.head} onClick={() => setChosen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span class="ellipsis">{title}</span>
         <span class="step-meta">{cellState(cell, now)}</span>
       </button>
       {open && (
-        <div class="step-body">
+        <div class="step-body" {...fold.body}>
           <CellCode cell={cell} />
           <CellOutput cell={cell} />
           <button class="link" onClick={onOpen}>Ouvrir dans Cellules</button>
@@ -42,14 +43,15 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen(): vo
 
 function Delegation({ agent }: { agent: AgentInfo }) {
   const [open, setOpen] = useState(false);
+  const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""}`}>
-      <button class="step-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span class="ellipsis">{agent.kind === "fork" ? "A ouvert la branche" : "A délégué à"} {agent.name}</span>
         <span class="step-meta">{agent.model}</span>
       </button>
-      {open && <div class="step-body"><p class="pre-wrap small">{agent.objective || "Objectif non journalisé."}</p></div>}
+      {open && <div class="step-body" {...fold.body}><p class="pre-wrap small">{agent.objective || "Objectif non journalisé."}</p></div>}
     </div>
   );
 }
@@ -118,7 +120,7 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
       const element = event.currentTarget;
       pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
     }}>
-      <div class="thread">
+      <section class="thread" aria-label="Fil">
         {empty && (
           <div class="empty">
             <div>{waiting ?? (main ? "Aucun message pour l’instant" : "Aucun message de cet agent pour l’instant")}</div>
@@ -128,15 +130,15 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
         {items.map(item => {
           switch (item.kind) {
             case "user": return (
-              <div key={item.key} class="bubble">
+              <article key={item.key} class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
                 {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
                 <span class="pre-wrap">{item.text}</span>
                 {item.truncated && <div class="muted small">Extrait du journal</div>}
-              </div>
+              </article>
             );
             case "assistant": return (
               <div key={item.key} class="column gap">
-                <Markdown text={item.text} />
+                <Markdown text={item.text} label="Réponse" />
                 {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
                 <Remise item={item} />
               </div>
@@ -176,12 +178,12 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
             <span class="pre-wrap">{item.text}</span>
           </div>
         ))}
-        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" /></div>}
+        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Réponse en cours" /></div>}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
           {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
           {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
         </>}
-      </div>
+      </section>
     </div>
   );
 }

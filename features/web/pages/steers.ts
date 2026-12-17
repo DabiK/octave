@@ -28,7 +28,7 @@ export class SteersView {
 
   /** Bulle d'une réorientation lue par l'agent pendant le tour, devenue un message ordinaire. */
   read(text: string): Locator {
-    return this.app.thread.root.locator(".bubble:not(.pending)").filter({ hasText: "Réorientation pendant le tour" }).filter({ hasText: text });
+    return this.app.thread.userMessage(text).filter({ hasText: "Réorientation pendant le tour" });
   }
 
   /** Avis de la saisie quand une réorientation non lue y revient. */
