@@ -1,31 +1,35 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { SIDEBAR_WIDTH, sidebarKey } from "../sidebar-width.ts";
 import type { SidebarWidthControl } from "../sidebar-width.ts";
 
 /** Poignée sur le bord droit de la barre latérale : glisser, flèches du clavier, double-clic pour la largeur d'origine. */
 export function SidebarResizer({ control }: { control: SidebarWidthControl }) {
-  const [width, setWidth] = useState(control.get());
-  const drag = useRef<{ x: number; width: number } | undefined>(undefined);
+  const [, redraw] = useState(0);
   const [dragging, setDragging] = useState(false);
-  useEffect(() => control.subscribe(setWidth), [control]);
+  useEffect(() => control.subscribe(() => redraw(tick => tick + 1)), [control]);
+  // La largeur affichée et sa borne suivent la fenêtre ; la préférence gardée ne change pas.
+  useEffect(() => {
+    const refit = () => control.refit();
+    addEventListener("resize", refit);
+    return () => removeEventListener("resize", refit);
+  }, [control]);
+  // Relâchement, annulation ou capture perdue : sans effet si aucun glissement n'est en cours.
   const end = () => {
-    if (!drag.current) return;
-    drag.current = undefined;
     setDragging(false);
-    control.set(control.get());
+    control.end();
   };
   return (
     <div class={`sidebar-resizer ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="Largeur de la barre latérale"
-      aria-valuemin={SIDEBAR_WIDTH.min} aria-valuemax={SIDEBAR_WIDTH.max} aria-valuenow={width} tabIndex={0}
+      aria-valuemin={SIDEBAR_WIDTH.min} aria-valuemax={control.max()} aria-valuenow={control.get()} tabIndex={0}
       title="Glisser pour élargir ou resserrer · double-clic : largeur d’origine"
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, width: control.get() };
+        control.begin(event.clientX);
         setDragging(true);
       }}
-      onPointerMove={event => { if (drag.current) control.preview(drag.current.width + event.clientX - drag.current.x); }}
+      onPointerMove={event => control.move(event.clientX)}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       onDblClick={() => control.reset()}
       onKeyDown={event => {

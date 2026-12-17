@@ -34,30 +34,51 @@ export function sidebarKey(key: string, width: number): number | undefined {
   }
 }
 
-/** Pose `--sidebar-width` sur la racine du document. `viewport` donne la largeur de la fenêtre au moment du réglage. */
+/**
+ * Pose `--sidebar-width` sur la racine du document. `viewport` donne la largeur de la fenêtre.
+ * La préférence gardée n'est bornée que par 200 et 480 : une fenêtre étroite la réduit à l'affichage, sans l'oublier.
+ */
 export function createSidebarWidth(root: Root, storage: Storage | undefined, viewport: () => number) {
-  let width = clampSidebarWidth(readSidebarWidth(storage), viewport());
+  let preference = readSidebarWidth(storage);
+  let drag: { x: number; width: number; moved: boolean } | undefined;
   const listeners = new Set<(width: number) => void>();
+  const get = () => clampSidebarWidth(preference, viewport());
+  const notify = () => { for (const listener of listeners) listener(get()); };
   const apply = (next: number) => {
-    width = clampSidebarWidth(next, viewport());
-    root.style.setProperty("--sidebar-width", `${width}px`);
-    for (const listener of listeners) listener(width);
+    preference = clampSidebarWidth(next, viewport());
+    root.style.setProperty("--sidebar-width", `${preference}px`);
+    notify();
   };
-  root.style.setProperty("--sidebar-width", `${width}px`);
+  const save = () => { try { storage?.setItem(KEY, String(preference)); } catch { /* Sans stockage, le choix vaut pour cette page. */ } };
+  root.style.setProperty("--sidebar-width", `${preference}px`);
   return {
-    get: () => width,
+    /** Largeur affichée : la préférence, réduite si la fenêtre ne laisse pas sa place au fil. */
+    get,
+    /** Largeur la plus grande que la fenêtre actuelle permet. */
+    max: () => clampSidebarWidth(Infinity, viewport()),
+    /** Début d'un glissement de la poignée, à l'abscisse du pointeur. */
+    begin(x: number) { drag = { x, width: get(), moved: false }; },
     /** Pendant le glissement : la barre suit le pointeur, rien n'est enregistré. */
-    preview: apply,
-    /** Fin du glissement ou touche : la largeur est gardée pour la prochaine ouverture. */
-    set(next: number) {
-      apply(next);
-      try { storage?.setItem(KEY, String(width)); } catch { /* Sans stockage, le choix vaut pour cette page. */ }
+    move(x: number) {
+      if (!drag) return;
+      if (x !== drag.x) drag.moved = true;
+      apply(drag.width + x - drag.x);
     },
+    /** Relâchement : la largeur n'est gardée que si la poignée a bougé. */
+    end() {
+      const moved = drag?.moved;
+      drag = undefined;
+      if (moved) save();
+    },
+    /** Touche : la largeur est réglée et gardée. */
+    set(next: number) { apply(next); save(); },
     /** Retour à la largeur d'origine, choix effacé. */
     reset() {
       apply(SIDEBAR_WIDTH.default);
       try { storage?.removeItem(KEY); } catch { /* Rien à effacer. */ }
     },
+    /** La fenêtre a changé de taille : la largeur affichée et sa borne suivent, la préférence reste. */
+    refit: notify,
     subscribe(listener: (width: number) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
 }
