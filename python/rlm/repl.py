@@ -917,19 +917,28 @@ _ATOM_IDS = frozenset(map(id, _ATOMS))
 _PLAIN_IDS = _ATOM_IDS | frozenset(map(id, (dict, list, set, frozenset, tuple, bytearray)))
 
 
+# Classes of the standard library whose objects rebuild from plain data, without code of the user.
+# A closed list: an object of another class may raise when it loads, such as an exception whose
+# __init__ wants other arguments than those it keeps.
+_VALUE_CLASSES = frozenset({
+    "datetime.date", "datetime.datetime", "datetime.time", "datetime.timedelta", "datetime.timezone",
+    "decimal.Decimal", "fractions.Fraction", "uuid.UUID", "re.Pattern",
+    "pathlib.PurePosixPath", "pathlib.PosixPath", "pathlib.PureWindowsPath", "pathlib.WindowsPath",
+    "collections.OrderedDict", "collections.Counter", "collections.deque",
+})
+
+
 def _loads_anywhere(obj: Any, kind: type) -> bool:
-    """Plain data, or an object, class or function of the standard library: loading it needs no
-    module of the project, no class of __main__ and runs no code of the user."""
+    """Plain data, an object of a class of _VALUE_CLASSES, or a class, function or module of the
+    standard library written by name: loading it runs no code of the user and cannot raise."""
     if id(kind) in _PLAIN_IDS:
         return True
     try:
         if isinstance(obj, types.ModuleType):
-            module = obj.__name__
-        elif isinstance(obj, (type, types.FunctionType, types.BuiltinFunctionType)):
-            module = obj.__module__
-        else:
-            module = kind.__module__
-        return module != "__main__" and module.partition(".")[0] in sys.stdlib_module_names
+            return obj.__name__.partition(".")[0] in sys.stdlib_module_names
+        if isinstance(obj, (type, types.FunctionType, types.BuiltinFunctionType)):
+            return obj.__module__.partition(".")[0] in sys.stdlib_module_names and _written_in_place(obj)
+        return f"{kind.__module__}.{kind.__qualname__}" in _VALUE_CLASSES and _written_in_place(kind)
     except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: it may fail to load
         return False
 
@@ -1011,9 +1020,10 @@ def _snapshot_state(
     (dill recurse=False), so a restored method reads and rebinds the variables of the kernel it
     is restored into. A name that fails to pickle is skipped alone.
 
-    A name that holds more than plain data and objects of the standard library may fail to load.
-    For each later name that refers inside it, a rescue record copies just the objects that later name uses: it loads even when
-    their owner does not. After the names come the index of the objects later names refer to,
+    A name that holds more than plain data, values of _VALUE_CLASSES and classes, functions and
+    modules of the standard library may fail to load. For each later name that refers inside it,
+    a rescue record copies just the objects that later name uses: it loads even when their owner
+    does not. After the names come the index of the objects later names refer to,
     and the rescue records, as far as the budget allows. Each name may take max_variable_bytes,
     shared objects counting for the first name that holds them; max_bytes bounds the file.
     path and manifest_path must not exist: callers write into a fresh private directory.

@@ -217,6 +217,20 @@ test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent"
   assert.match(notice, /non restaurées : raw, bag \(/);
 });
 
+test("une exception qui ne se relit pas n'emporte pas les objets de la bibliothèque standard qu'elle partage", limit, async t => {
+  // HTTPError se sauvegarde mais ne se relit pas. note et pol partagent avec elle la politique du module email :
+  // ils reviennent quand même.
+  const { notice } = await resumeAndRun(t, [
+    "import email.message, email.policy, urllib.error",
+    "err = urllib.error.HTTPError('u', 404, 'nf', email.message.Message(), None)",
+    "note = email.message.Message()", "pol = email.policy.compat32",
+  ].join("\n"), [
+    "assert 'err' not in globals()",
+    "assert isinstance(note, email.message.Message) and type(pol).__name__ == 'Compat32'", "print('EXCEPTION-OK')",
+  ].join("\n"), "EXCEPTION-OK");
+  assert.match(notice, /non restaurées : err \(/);
+});
+
 test("une classe d'un module disparu n'emporte pas les autres classes", limit, async t => {
   // Job dépend d'un module supprimé avant la reprise. Les dataclasses suivantes partagent avec elle des objets internes
   // de la bibliothèque standard : elles reviennent quand même.
