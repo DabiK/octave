@@ -123,7 +123,7 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
         </main>
       )}
       {page === "past" && launcher && past && (
-        <main class="main">
+        <main class="main" aria-label="Session passée">
           <Boundary name="Session passée">
             {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
               : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div>

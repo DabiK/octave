@@ -4,6 +4,8 @@ import { expect } from "playwright/test";
 
 export class ComposerPanel {
   readonly page: Page;
+  /** Zone de saisie entière : message, barre et avis. */
+  readonly area: Locator;
   readonly message: Locator;
   readonly sendButton: Locator;
   readonly steerButton: Locator;
@@ -11,6 +13,7 @@ export class ComposerPanel {
 
   constructor(page: Page) {
     this.page = page;
+    this.area = page.getByRole("region", { name: "Zone de saisie", exact: true });
     this.message = page.getByLabel("Message", { exact: true });
     this.sendButton = page.getByRole("button", { name: "Envoyer", exact: true });
     this.steerButton = page.getByRole("button", { name: "Réorienter", exact: true });
@@ -30,6 +33,6 @@ export class ComposerPanel {
 
   /** Avis affiché au-dessus de la saisie (refus, réorientation revenue…). */
   notice(text: string | RegExp): Locator {
-    return this.page.locator(".composer-wrap").getByText(text);
+    return this.area.getByText(text);
   }
 }

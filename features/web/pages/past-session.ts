@@ -1,5 +1,5 @@
 // Page object d'une session passée, relue depuis son journal sans moteur : son fil, son avis de lecture, sa reprise.
-// La vue n'a pas de nom accessible : elle se reconnaît à son avis, dans le seul <main> affiché.
+// La vue est le contenu principal nommé « Session passée ».
 import type { Locator, Page } from "playwright";
 
 export class PastSessionView {
@@ -11,7 +11,7 @@ export class PastSessionView {
   constructor(page: Page) {
     this.page = page;
     this.notice = page.getByText(/^Session passée, lue dans son journal/);
-    this.root = page.getByRole("main").filter({ has: this.notice });
+    this.root = page.getByRole("main", { name: "Session passée", exact: true });
     this.resumeButton = this.root.getByRole("button", { name: "Reprendre cette session", exact: true });
   }
 
