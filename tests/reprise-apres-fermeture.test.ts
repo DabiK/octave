@@ -310,7 +310,7 @@ test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", 
   ].join("\n");
   const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
   assert.equal(run.status, 0, run.stderr);
-  const [one, ten] = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as number[];
+  const [one, ten] = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as [number, number];
   assert.ok(ten < 2 * one, `pic pour une variable : ${one} octets ; pour dix : ${ten}`);
 });
 
