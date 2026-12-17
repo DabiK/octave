@@ -38,8 +38,13 @@ export type WidgetFrame =
 
 export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
 export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number }
+export type SandboxProfile = "local" | "gondolin" | "gondolin-rw";
+interface SandboxCheck { id: string; label: string; ok: boolean; detail?: string }
+export interface SandboxSettings { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] }
+export type SandboxResult = { ok: true; launchMs: number; readyMs: number } | { ok: false; error: string };
 /** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
 export interface Settings {
+  sandbox?: SandboxSettings;
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
@@ -100,6 +105,9 @@ export type AuthStep =
 
 export type Frame =
   | { type: "settings"; settings: Settings }
+  | { type: "sandbox_progress"; state: "running" | "done" | "failed"; message: string }
+  | { type: "sandbox_testing"; request: string; profile: SandboxProfile }
+  | { type: "sandbox_result"; request: string; profile: SandboxProfile; result: SandboxResult }
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }
   | { type: "variable"; request: string; agentId: string; value: PythonValue }
   | { type: "coordination"; request: string; coordination: Coordination }
@@ -130,7 +138,10 @@ export type Command =
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure" | "set_default"; id: string; model?: string; effort?: string; compactAt?: number }
+  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
+  | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
+  | { type: "sandbox_test"; id: string; profile: SandboxProfile }
   | { type: "login" | "logout"; id: string; provider: string }
   | { type: "login_input"; id: string; text: string }
   | { type: "set_key"; id: string; provider: string; key: string }
@@ -173,12 +184,24 @@ function widget(value: Fields): Frame | undefined {
 }
 
 const isHttp = (value: unknown): value is string => text(value) && /^https?:\/\//i.test(value);
+function profile(value: unknown): value is SandboxProfile {
+  return value === "local" || value === "gondolin" || value === "gondolin-rw";
+}
+function sandboxSettings(value: unknown): SandboxSettings | undefined {
+  if (!isFields(value) || !profile(value.session) || !Array.isArray(value.checks)) return;
+  const checks = value.checks.filter((item): item is SandboxCheck => isFields(item) && text(item.id) && text(item.label)
+    && typeof item.ok === "boolean" && (item.detail === undefined || text(item.detail)));
+  return { session: value.session, checks, ...(profile(value.default) ? { default: value.default } : {}),
+    ...(profile(value.override) ? { override: value.override } : {}) };
+}
+
 function settings(value: unknown): Settings | undefined {
   if (!isFields(value) || !text(value.model) || typeof value.effort !== "string" || typeof value.available !== "boolean") return;
   const providers = Array.isArray(value.providers) ? value.providers.filter((item): item is ProviderAccess => isFields(item) && text(item.id) && text(item.name)
     && (item.method === "oauth" || item.method === "key") && ["oauth", "key", "environment", "none"].includes(item.connection as string)) : [];
   const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
     && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
+  const sandbox = sandboxSettings(value.sandbox);
   const defaults = isFields(value.defaults) ? value.defaults : {}, policy = value.compaction;
   const compaction: Compaction | undefined = isFields(policy) && typeof policy.enabled === "boolean" && count(policy.window) ? { enabled: policy.enabled, window: policy.window,
     ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}), ...(count(policy.automatic) ? { automatic: policy.automatic } : {}),
@@ -190,7 +213,7 @@ function settings(value: unknown): Settings | undefined {
     defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
-    ...(compaction ? { compaction } : {}),
+    ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
   };
 }
 /** Jauge du contexte, telle que le journal et le moteur la donnent. */
@@ -336,6 +359,22 @@ export function parseFrame(raw: string): Frame | undefined {
       return { type: "trace", event: event as Fields & { type: string } };
     }
     case "settings": { const parsed = settings(value.settings); return parsed && { type: "settings", settings: parsed }; }
+    case "sandbox_progress":
+      if (text(value.message) && (value.state === "running" || value.state === "done" || value.state === "failed"))
+        return { type: "sandbox_progress", state: value.state, message: value.message };
+      return;
+    case "sandbox_testing":
+      if (profile(value.profile) && text(value.request)) return { type: "sandbox_testing", request: value.request, profile: value.profile };
+      return;
+    case "sandbox_result": {
+      const result = value.result;
+      if (!profile(value.profile) || !text(value.request) || !isFields(result)) return;
+      const base = { type: "sandbox_result" as const, profile: value.profile, request: value.request };
+      if (result.ok === true && count(result.launchMs) && count(result.readyMs))
+        return { ...base, result: { ok: true, launchMs: result.launchMs, readyMs: result.readyMs } };
+      if (result.ok === false && text(result.error)) return { ...base, result: { ok: false, error: result.error } };
+      return;
+    }
     case "auth": return auth(value);
     case "variables": {
       const parsed = snapshot(value.snapshot);

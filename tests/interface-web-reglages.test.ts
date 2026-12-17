@@ -367,3 +367,119 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
+
+test("la préférence de sandbox persiste et écarte les profils inconnus", t => {
+  const { root } = journal(t);
+  for (const childSandbox of ["local", "gondolin", "gondolin-rw"] as const) {
+    writePreferences(root, { childSandbox });
+    writePreferences(root, { effort: "high" });
+    assert.equal(readPreferences(root).childSandbox, childSandbox);
+  }
+  writeFileSync(join(root, "preferences.json"), JSON.stringify({ childSandbox: "autre", effort: "low" }));
+  assert.deepEqual(readPreferences(root), { effort: "low" });
+});
+
+test("le profil au démarrage suit la variable puis la préférence puis le profil local", async () => {
+  const { sandboxAtStartup } = await import("../src/child-sandbox.ts");
+  assert.deepEqual(sandboxAtStartup(undefined, undefined), { session: "local" });
+  assert.deepEqual(sandboxAtStartup(undefined, "gondolin-rw"), { session: "gondolin-rw" });
+  assert.deepEqual(sandboxAtStartup("local", "gondolin"), { session: "local", override: "local" });
+  // Une ligne `OCTAVE_CHILD_SANDBOX=` d'un .env vaut une variable absente : le moteur démarre.
+  assert.deepEqual(sandboxAtStartup("", "gondolin"), { session: "gondolin" });
+  assert.throws(() => sandboxAtStartup("autre", "gondolin"), /OCTAVE_CHILD_SANDBOX/);
+});
+
+test("le moteur vérifie, prépare et teste hors du tour et du journal, sans changer le profil actif", timeout, async t => {
+  const { root, log } = journal(t);
+  const access = { ...createModelAccess({}), async providers() { return []; }, async verifyAccess() { return { state: "verified" as const }; } };
+  const model = access.resolve("openai/gpt-4.1", { requireAuth: false });
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max"), interrupt() {}, async runTurn() { return "fini"; } };
+  const hub = new EngineHub(session, log);
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let checks = 0;
+  hub.bindControl(createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: root,
+    signal: new AbortController().signal, sandbox: { session: "local", override: "local" }, setup: {
+      async status() { checks++; return []; },
+      async prepare(_signal, notify) { notify("progression privée"); await waiting; },
+      async test(profile) { return { ok: false, error: "échec privé " + profile }; },
+    } }));
+  const peer = new Peer();
+  hub.attach(peer);
+  const send = (type: string, extra = {}) => hub.handle(peer, JSON.stringify({ type, id: type, ...extra }));
+  send("set_default", { childSandbox: "gondolin" });
+  await until(() => !!peer.ack("set_default"));
+  assert.equal(peer.ack("set_default")?.ok, true);
+  assert.deepEqual(peer.of("settings").at(-1)?.settings.sandbox, { session: "local", override: "local", default: "gondolin", checks: [] });
+  assert.equal(readPreferences(root).childSandbox, "gondolin");
+  const before = checks;
+  send("sandbox_prepare");
+  send("settings");
+  await until(() => !!peer.ack("settings"));
+  assert.ok(checks > before);
+  assert.ok(peer.raw.includes("progression privée"));
+  assert.equal(peer.ack("sandbox_prepare")?.ok, true);
+  release();
+  await until(() => peer.of("sandbox_progress").at(-1)?.state === "done");
+  // Le test attend la fin de la préparation : il essaierait sinon une VM à moitié installée.
+  send("sandbox_test", { profile: "gondolin" });
+  await until(() => !!peer.of("sandbox_result").length);
+  assert.ok(peer.raw.includes("échec privé gondolin"));
+  for (const frame of [...peer.of("sandbox_progress"), ...peer.of("sandbox_result")]) assert.deepEqual(parseFrame(JSON.stringify(frame)), frame);
+  assert.doesNotMatch(readFileSync(log.path, "utf8"), /progression privée|échec privé/);
+  send("set_default", { id: "invalide", childSandbox: "autre", effort: "high" });
+  assert.equal(peer.ack("invalide")?.ok, false);
+});
+
+test("le moteur accuse immédiatement les opérations longues de sandbox et permet d’annuler la préparation", timeout, async t => {
+  const { log } = journal(t);
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return "fini"; } }, log);
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  hub.bindControl(fakeControl({ setup: {
+    async prepare(signal, notify) {
+      notify("Installation…");
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()));
+      throw new Error("Préparation annulée.");
+    },
+    async test() { await waiting; return { ok: true, launchMs: 2000, readyMs: 11000 }; },
+  } }));
+  const peer = new Peer(), other = new Peer();
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "sandbox_prepare", id: "p" }));
+  assert.equal(peer.ack("p")?.ok, true);
+  hub.attach(other);
+  assert.equal(other.of("sandbox_progress").at(-1)?.message, "Installation…");
+  hub.handle(other, JSON.stringify({ type: "sandbox_prepare", id: "p2" }));
+  assert.equal(other.ack("p2")?.ok, false);
+  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "pendant", profile: "gondolin" }));
+  assert.equal(other.ack("pendant")?.ok, false, "pas de VM pendant une préparation");
+  hub.handle(other, JSON.stringify({ type: "sandbox_cancel", id: "c" }));
+  assert.equal(other.ack("c")?.ok, true);
+  await until(() => peer.of("sandbox_progress").at(-1)?.state === "failed");
+  assert.equal(peer.of("sandbox_progress").at(-1)?.message, "Préparation annulée.");
+  hub.handle(peer, JSON.stringify({ type: "sandbox_test", id: "t", profile: "gondolin" }));
+  assert.equal(peer.ack("t")?.ok, true);
+  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t2", profile: "gondolin-rw" }));
+  assert.equal(other.ack("t2")?.ok, false, "un seul test à la fois");
+  hub.handle(other, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
+  await hub.waitForTurn();
+  assert.ok(other.ack("s")?.ok);
+  assert.equal(peer.of("sandbox_result").length, 0);
+  finish();
+  await until(() => peer.of("sandbox_result").length === 1);
+  assert.equal(other.of("sandbox_result").length, 0);
+  const state = initialState();
+  for (const frame of peer.frames) {
+    const parsed = parseFrame(JSON.stringify(frame));
+    if (parsed) reduce(state, parsed);
+    if (frame.type === "sandbox_testing") assert.equal(state.testing?.request, "t");
+  }
+  assert.equal(state.testing, undefined);
+  assert.deepEqual(state.sandboxTest?.result, { ok: true, launchMs: 2000, readyMs: 11000 });
+  // La préparation lancée depuis un autre onglet n'efface pas le résultat affiché ici.
+  reduce(state, { type: "sandbox_progress", state: "running", message: "Image Alpine…" });
+  assert.deepEqual(state.sandboxTest?.result, { ok: true, launchMs: 2000, readyMs: 11000 });
+  hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t3", profile: "gondolin-rw" }));
+  assert.equal(other.ack("t3")?.ok, true, "le test fini libère le suivant");
+});

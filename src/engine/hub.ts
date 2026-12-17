@@ -44,6 +44,11 @@ export class EngineHub {
   private turnId?: string;
   private closing?: string;
   private control?: EngineControl;
+  private preparation?: { abort: AbortController; progress?: EngineMessage };
+  /** Un seul essai de VM à la fois par moteur : deux onglets ou un double clic n'en lancent pas deux. */
+  private sandboxTesting = false;
+  private readonly diagnosticSignal: AbortSignal;
+  private readonly diagnostics = new AbortController();
   private pythons?: EnginePythons;
   /** Clients qui suivent des variables en direct : par agent, l'identifiant de leur abonnement. */
   private readonly watchers = new Map<EnginePeer, Map<string, string>>();
@@ -57,6 +62,7 @@ export class EngineHub {
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.log = log;
     this.options = options;
+    this.diagnosticSignal = options.signal ? AbortSignal.any([options.signal, this.diagnostics.signal]) : this.diagnostics.signal;
     if (session) this.bindSession(session, options.unavailableReason);
     else this.unavailableReason = options.unavailableReason;
     this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
@@ -235,6 +241,47 @@ export class EngineHub {
     };
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
+      case "sandbox_prepare": {
+        if (!control.setup) { refuse("Préparation indisponible sur ce moteur."); return; }
+        if (this.preparation) { refuse("Une préparation est déjà en cours."); return; }
+        if (this.sandboxTesting) { refuse("Un test de la sandbox est en cours."); return; }
+        const current: NonNullable<EngineHub["preparation"]> = this.preparation = { abort: new AbortController() };
+        const signal = AbortSignal.any([current.abort.signal, this.diagnosticSignal]);
+        const notify = (state: "running" | "done" | "failed", message: string) => {
+          current.progress = { type: "sandbox_progress", state, message: this.log.mask(message) };
+          this.broadcast(current.progress);
+        };
+        // Les téléchargements et le démarrage d’une VM peuvent dépasser le délai d’accusé du client.
+        accept();
+        void control.setup.prepare(signal, message => notify("running", message))
+          .then(() => notify("done", "Préparation terminée."), error =>
+            notify("failed", error instanceof Error ? error.message : "Préparation impossible."))
+          .finally(() => { this.preparation = undefined; return this.publishSettings().catch(() => {}); });
+        return;
+      }
+      case "sandbox_cancel":
+        if (!this.preparation) { refuse("Aucune préparation en cours."); return; }
+        this.preparation.abort.abort();
+        accept();
+        return;
+      case "sandbox_test": {
+        if (!control.setup) { refuse("Test indisponible sur ce moteur."); return; }
+        if (this.preparation) { refuse("Préparation en cours : tester une fois terminée."); return; }
+        if (this.sandboxTesting) { refuse("Un test de la sandbox est déjà en cours."); return; }
+        const { profile } = command;
+        this.sandboxTesting = true;
+        accept();
+        this.send(peer, { type: "sandbox_testing", request: id, profile });
+        void control.setup.test(profile, this.diagnosticSignal)
+          .catch(() => ({ ok: false as const, error: "Test impossible." }))
+          .finally(() => { this.sandboxTesting = false; })
+          .then(result => {
+            if (!this.peers.has(peer)) return;
+            this.send(peer, { type: "sandbox_result", request: id, profile,
+              result: result.ok ? result : { ok: false, error: this.log.mask(result.error) } });
+          });
+        return;
+      }
       case "configure": {
         const { model, effort, compactAt } = command;
         if (this.pending) {
@@ -245,8 +292,8 @@ export class EngineHub {
         return;
       }
       case "set_default": {
-        const { model, effort, compactAt } = command;
-        settle(control.setDefault({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible.");
+        const { type: _type, id: _id, ...change } = command;
+        settle(control.setDefault(change), "Réglage impossible.");
         return;
       }
       case "logout": settle(control.logout(command.provider), "Déconnexion impossible."); return;
@@ -327,6 +374,7 @@ export class EngineHub {
     // Rejoués comme le journal, hors plafond du client lent : jusqu'à 32 widgets ouverts dépassent vite 1 Mio.
     for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }), false)) return;
     void this.publishSettings(peer).catch(() => {});
+    if (this.preparation?.progress) this.send(peer, this.preparation.progress);
     // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
     for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
     if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
@@ -417,6 +465,7 @@ export class EngineHub {
     this.closing = reason;
     this.unsubscribe();
     this.relay.close();
+    this.diagnostics.abort();
     this.login?.abort.abort();
     for (const peer of this.peers.keys()) {
       this.send(peer, { type: "closing", reason }, false);

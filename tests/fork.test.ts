@@ -358,6 +358,7 @@ ${finish(request === "branche" ? "seed + 1" : "1")}`)]);
 test("Une configuration inconnue ne relance pas les enfants sans isolation", async () => {
   assert.equal(await childSandbox(undefined), undefined);
   assert.equal(await childSandbox("local"), undefined);
+  assert.equal(await childSandbox(""), undefined, "variable vide : comme absente");
   await assert.rejects(childSandbox("gondlin"), /OCTAVE_CHILD_SANDBOX/);
 });
 

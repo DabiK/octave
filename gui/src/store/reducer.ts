@@ -393,6 +393,9 @@ function apply(state: AppState, frame: Frame): void {
       for (const widget of Object.values(state.widgets)) if (widget.phase === "open") widget.phase = "lost";
       // Une connexion par navigateur suivie avant la coupure n'est plus observable : son issue arrivera avec les réglages.
       state.auth = {};
+      state.preparation = undefined;
+      state.testing = undefined;
+      state.sandboxTest = undefined;
       break;
     }
     case "event": journal(state, frame.event); break;
@@ -420,6 +423,19 @@ function apply(state: AppState, frame: Frame): void {
       agent(state, "main").model = frame.settings.model;
       break;
     }
+    case "sandbox_progress":
+      state.preparation = frame;
+      break;
+    case "sandbox_testing":
+      state.testing = frame;
+      state.sandboxTest = undefined;
+      break;
+    case "sandbox_result":
+      if (!state.testing || state.testing.request === frame.request) {
+        state.testing = undefined;
+        state.sandboxTest = frame;
+      }
+      break;
     case "auth": {
       const { type: _type, provider, ...step } = frame;
       const previous = state.auth[provider], running = previous && previous.state !== "done" && previous.state !== "failed" && step.state !== "done" && step.state !== "failed";

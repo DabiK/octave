@@ -55,6 +55,12 @@ Chaque session écrit son journal dans `.harness-state/sessions` de son dossier,
 
 - **Réglages** : état de chaque fournisseur, connexion et déconnexion, quotas et consommation de chaque fournisseur connecté (ligne dépliable sous son nom, même contenu que le panneau de la zone de saisie), modèle et effort de la session, modèle et effort par défaut, seuil du compactage automatique de la session et par défaut. Chaque ligne dit où sa valeur est enregistrée.
 
+Dans **Réglages → Sandbox des sous-agents**, la première ligne indique le profil choisi au démarrage du moteur. La seconde enregistre le profil par défaut pour les prochaines sessions de tous les projets. Le choix initial est **Aucune (local)**. Avec Gondolin, choisissez un dossier en lecture seule ou en écriture. En écriture, un enfant peut modifier les fichiers du projet partagé sur l’hôte. Si `OCTAVE_CHILD_SANDBOX` impose un profil, la page le signale. Recharger la page conserve le moteur et son profil.
+
+**Vérifier** contrôle la plateforme, le Python du projet Octave, le Python Linux invité, l’image Alpine locale, le moteur de VM et `uv`, sans téléchargement ni démarrage de VM. **Préparer** apparaît quand le Python invité ou l’image manque. Le bouton lance leur téléchargement et la page affiche les étapes, avec la possibilité d’annuler. La préparation utilise le dossier d’Octave, quel que soit le projet ouvert.
+
+**Tester la sandbox** essaie le profil indiqué à côté du bouton. Il s’agit du profil par défaut, ou du profil de la session si le défaut est local. Si les deux sont locaux, le test lance un Python local. Un enfant exécute une cellule dans un dossier temporaire vide, lancé comme un vrai enfant de ce moteur : même image, même moteur de VM. Un seul test tourne à la fois, aucun pendant une préparation, et il s’interrompt après 90 s. La page affiche le temps de lancement et d’attente de Python réunis, ou le message d’échec. Ces opérations restent disponibles pendant un tour. Hors ligne, la page désactive les commandes. Avec une VM, le principal peut restreindre les accès d’un enfant avec `authorize=` (voir `help(task.spawn)`).
+
 La rubrique Apparence des réglages choisit le thème : Système (par défaut, suit le réglage clair ou sombre de l’ordinateur), Sombre ou Clair. Le choix reste dans ce navigateur.
 
 ### Suivre un workflow

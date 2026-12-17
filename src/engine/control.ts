@@ -1,3 +1,5 @@
+import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
+import { createGondolinSetup, type GondolinSetup, type SandboxCheck } from "../infra/gondolin-setup.ts";
 import { homedir } from "node:os";
 import { AgentRunError } from "../agent-run.ts";
 import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
@@ -19,6 +21,7 @@ export interface EngineSettings {
   providers: ProviderAccess[];
   models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
   defaults: Preferences;
+  sandbox?: { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] };
   /** Compactage automatique du principal : `compactAt` est le seuil en vigueur, `automatic` celui d'origine, `chosen` le choix de la session. Sans compaction, `enabled` est faux. */
   compaction?: { enabled: boolean; window: number; compactAt?: number; automatic?: number; chosen?: number };
   /** Dossier des réglages, abrégé avec `~`. */
@@ -34,6 +37,7 @@ export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotic
 /** Capacités de réglage que le moteur expose à ses clients. Chacune refuse avec `AgentRunError` et un message affichable. */
 export interface EngineControl {
   settings(): Promise<EngineSettings>;
+  setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
@@ -43,6 +47,8 @@ export interface EngineControl {
 
 export function createEngineControl(options: {
   access: ManagedModelAccess;
+  sandbox?: { session: SandboxProfile; override?: SandboxProfile };
+  setup?: GondolinSetup;
   session(): AgentSession | undefined;
   authDirectory: string;
   authStorageNotice?: string;
@@ -51,6 +57,8 @@ export function createEngineControl(options: {
   check?: ModelAccessCheck;
 }): EngineControl {
   const { access, signal } = options;
+  const setup = options.setup ?? createGondolinSetup();
+  const sandbox = options.sandbox ?? { session: "local" };
   let check = options.check;
   // Chaque changement d'accès périme les vérifications en cours : une réponse lente ne doit pas réécrire l'état d'après.
   let generation = 0;
@@ -63,6 +71,7 @@ export function createEngineControl(options: {
   const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
   const home = homedir();
   return {
+    setup,
     async settings() {
       const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
       let verified = check;
@@ -71,15 +80,17 @@ export function createEngineControl(options: {
         verified = await access.verifyAccess(model, signal);
         if (started === generation) check = verified;
       }
+      const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
+      const defaults = readPreferences(options.authDirectory);
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Accès au modèle indisponible." }),
-        providers: await access.providers(signal),
+        providers,
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
-        defaults: readPreferences(options.authDirectory),
+        defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
         compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
           ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: model.contextWindow },
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
@@ -93,6 +104,7 @@ export function createEngineControl(options: {
     },
     async setDefault(change) {
       storage();
+      if (change.childSandbox !== undefined && !isSandboxProfile(change.childSandbox)) throw new AgentRunError("Profil de sandbox invalide.");
       if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
       const { compactAt } = change;
