@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { followStore } from "../gui/src/hooks.ts";
+import { h, render } from "preact";
+import { act } from "preact/test-utils";
+import { followStore, useStore } from "../gui/src/hooks.ts";
 import { createStore } from "../gui/src/store/store.ts";
 
 test("la page rattrape l'état publié avant de s'abonner au store", () => {
@@ -20,3 +22,24 @@ test("la page rattrape l'état publié avant de s'abonner au store", () => {
   followStore(store, store.version, version => quiet.push(version))();
   assert.deepEqual(quiet, [], "rien à rattraper quand rien n'a changé depuis le rendu");
 });
+
+test("une vue rendue rattrape l'état publié entre son rendu et son abonnement", () => {
+  // Preact abonne la vue dans un effet, après son premier rendu : c'est cette fenêtre qui laissait la page « Hors ligne ».
+  const store = createStore();
+  const seen: number[] = [];
+  function View() { seen.push(useStore(store)); return null; }
+  act(() => {
+    render(h(View, {}), fakeParent());
+    store.setConnection({ phase: "live" });
+  });
+  assert.deepEqual(seen, [0, store.version], "la vue se redessine sur la version publiée avant son abonnement");
+});
+
+/** Parent minimal pour un rendu Preact sans navigateur : la vue ne rend rien, seul son cycle de vie compte. */
+function fakeParent(): Element {
+  const node = { nodeType: 1, childNodes: [] as unknown[], firstChild: null as unknown, ownerDocument: {}, namespaceURI: "http://www.w3.org/1999/xhtml",
+    insertBefore(child: unknown) { node.childNodes.push(child); node.firstChild = node.childNodes[0]; return child; },
+    appendChild(child: unknown) { return node.insertBefore(child); },
+    removeChild(child: unknown) { node.childNodes = node.childNodes.filter(other => other !== child); node.firstChild = node.childNodes[0] ?? null; return child; } };
+  return node as unknown as Element;
+}
