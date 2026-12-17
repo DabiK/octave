@@ -1,0 +1,94 @@
+// Aides de moteur du fil et du Markdown : tours clos comme ceux de la vraie session, texte écrit en direct,
+// cellules suivies pas à pas et journal préparé avant l'ouverture de la page.
+import { AgentRunError } from "../../../src/agent-run.ts";
+import type { FakeEngine, Turn } from "./fake-engine.ts";
+import type { OctaveWorld } from "./world.ts";
+
+/** Cellule Python d'un agent : son code, sa sortie ou son erreur, et un point d'attente facultatif avant sa fin. */
+export interface CellSpec {
+  code: string;
+  agentId?: string;
+  stdout?: string;
+  error?: { ename: string; evalue: string };
+  traceback?: string[];
+  /** Nom du point d'attente : la cellule reste en cours jusqu'à `engine.open(gate)`. */
+  gate?: string;
+}
+
+let counter = 0;
+
+/** Point d'attente du texte en cours : l'agent ne finit sa réponse qu'à l'étape « l'agent finit le texte en cours ». */
+export const LIVE_TEXT = "texte en cours";
+
+/** Clôt le tour comme la vraie session (`turn_settled`) : le message suivant ouvre un nouveau tour, pas une réorientation. */
+export function settleTurn(engine: FakeEngine): void {
+  engine.trace({ type: "turn_settled", agentId: "main", reusable: true } as never);
+}
+
+/** Script des tours de l'agent ; le faux moteur clôt chaque tour, réussi ou en échec. */
+export function playTurns(engine: FakeEngine, turn: Turn): void {
+  engine.turn = turn;
+}
+
+/** Échec d'un tour tel que le moteur le rend : sa raison complète part dans le résultat, le journal n'en garde qu'un extrait. */
+export function turnFailure(reason: string): Error { return new AgentRunError(reason); }
+
+const writers = new WeakMap<FakeEngine, Map<string, (event: unknown) => void>>();
+
+/** Texte en cours d'écriture d'un agent : relayé en direct par le hub, jamais journalisé. */
+export function writeLive(engine: FakeEngine, text: string, agentId = "main"): void {
+  const byAgent = writers.get(engine) ?? new Map<string, (event: unknown) => void>();
+  writers.set(engine, byAgent);
+  let emit = byAgent.get(agentId);
+  if (!emit) {
+    let listener: (event: unknown) => void = () => {};
+    engine.hub.onAgent({ subscribe(next: (event: unknown) => void) { listener = next; return () => {}; } } as never, agentId);
+    emit = event => listener(event);
+    byAgent.set(agentId, emit);
+  }
+  emit({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text }] } });
+}
+
+/** Cellule écrite par un agent : début (code), attente éventuelle, activité Python, fin. */
+export async function runCell(engine: FakeEngine, spec: CellSpec): Promise<void> {
+  const number = ++counter, agentId = spec.agentId ?? "main";
+  const cellId = `fil-cellule-${number}`, toolCallId = `fil-outil-${number}`;
+  engine.agentEvent({ type: "tool_execution_start", toolCallId, toolName: "python_repl", args: { code: spec.code } }, agentId);
+  engine.trace({ type: "cell_start", agentId, toolCallId, cellId, code: spec.code } as never);
+  if (spec.gate) await engine.wait(spec.gate);
+  // Le journal ne garde de la sortie que des compteurs ; le texte n'arrive à la page que par la trace de fin.
+  if (spec.stdout) engine.trace({ type: "runtime_event", agentId, toolCallId, cellId, event: { event: "stdout", text: spec.stdout } } as never);
+  const result = spec.error
+    ? { status: "error", stdout: spec.stdout ?? "", stderr: "", result: "", error: { ...spec.error, traceback: spec.traceback ?? [] } }
+    : { status: "ok", stdout: spec.stdout ?? "", stderr: "", result: "" };
+  engine.trace({ type: "cell_end", agentId, toolCallId, cellId, result } as never);
+  engine.agentEvent({ type: "tool_execution_end", toolCallId, toolName: "python_repl", isError: Boolean(spec.error) }, agentId);
+}
+
+/** Cellule d'amorçage lancée par l'hôte, hors de tout appel d'outil : le journal la note sans code. */
+export function hostCell(engine: FakeEngine, agentId = "main"): void {
+  const cellId = `fil-amorce-${++counter}`;
+  engine.trace({ type: "cell_start", agentId, cellId } as never);
+  engine.trace({ type: "cell_end", agentId, cellId, result: { status: "ok", stdout: "", stderr: "", result: "" } } as never);
+}
+
+/** Tour joué avant l'ouverture de la page : il n'existe plus que dans le journal. */
+export async function pastTurn(engine: FakeEngine, prompt: string, cells: CellSpec[], answer: string): Promise<void> {
+  engine.userMessage(prompt);
+  for (const cell of cells) await runCell(engine, cell);
+  engine.assistantMessage(answer);
+  settleTurn(engine);
+}
+
+/** Pile d'erreur si longue que la trace de fin dépasse ce que le direct transmet, même une fois chaque ligne bornée. */
+export function hugeTraceback(name: string): string[] {
+  return Array.from({ length: 30_000 }, (_, line) => `  File "<cellule>", line ${line + 1}, in ${name}\n`);
+}
+
+/** Cellules préparées par les étapes « sa cellule … » pour le tour de l'agent du scénario. */
+const plans = new WeakMap<OctaveWorld, CellSpec[]>();
+export function cellPlan(world: OctaveWorld): CellSpec[] {
+  let plan = plans.get(world);
+  if (!plan) { plan = []; plans.set(world, plan); }
+  return plan;
+}

@@ -1,0 +1,172 @@
+// Étapes du fil (fil.feature) : relecture du journal puis direct, texte en cours, cellules dépliées, échec d'un tour,
+// rechargement de la page et accès rapide aux cellules. Les étapes « … du fil » et « l'accès rapide … » sont propres à ce lot.
+import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
+import { expect } from "playwright/test";
+import { CellsPeekPanel } from "../pages/cells-peek.ts";
+import { ThreadDetails } from "../pages/thread-details.ts";
+import { LIVE_TEXT, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, turnFailure, writeLive } from "../support/fil.ts";
+import { admitWorker, settleWorker } from "../support/workers.ts";
+import type { OctaveWorld } from "../support/world.ts";
+
+const LONG_CELL = "cellule longue";
+
+const details = (world: OctaveWorld) => new ThreadDetails(world.app);
+const failure = (reason: string) => { const [ename, ...rest] = reason.split(": "); return { ename: ename!, evalue: rest.join(": ") }; };
+
+// Mise en place du moteur.
+
+Given("un tour passé avant l'ouverture : le message {texte}, une cellule et la réponse {texte}", async function (this: OctaveWorld, prompt: string, answer: string) {
+  await pastTurn(this.engine, prompt, [{ code: "# comparer les parseurs\nprint(compare())", stdout: "second\n" }], answer);
+});
+
+Given("un tour passé avant l'ouverture qui a exécuté la cellule {texte}", async function (this: OctaveWorld, code: string) {
+  await pastTurn(this.engine, "Lis le module", [{ code, stdout: "x".repeat(120) }], "Module lu.");
+});
+
+Given("un agent qui écrit {texte} en direct puis répond longuement de {texte} à {texte}", function (this: OctaveWorld, live: string, start: string, end: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    writeLive(engine, live);
+    await engine.wait(LIVE_TEXT);
+    // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive qu'avec la fin du tour.
+    return `${start} : ${"le second parseur ne lit chaque ligne qu'une fois. ".repeat(100)}${end}`;
+  });
+});
+
+Given("un agent qui exécute ses cellules puis répond {texte}", function (this: OctaveWorld, answer: string) {
+  const plan = cellPlan(this);
+  playTurns(this.engine, async (_prompt, engine) => {
+    for (const cell of plan) await runCell(engine, cell);
+    return answer;
+  });
+});
+
+Given("sa cellule longue {texte} qui affiche {texte}", function (this: OctaveWorld, code: string, stdout: string) {
+  cellPlan(this).push({ code, stdout: `${stdout}\n`, gate: LONG_CELL });
+});
+
+Given("sa cellule {texte} qui échoue sur {texte}", function (this: OctaveWorld, code: string, reason: string) {
+  cellPlan(this).push({ code, error: failure(reason) });
+});
+
+Given("sa cellule {texte} dont la pile d'erreur est trop volumineuse pour le direct", function (this: OctaveWorld, code: string) {
+  cellPlan(this).push({ code, error: { ename: "RecursionError", evalue: "maximum recursion depth exceeded" }, traceback: hugeTraceback(code) });
+});
+
+Given("un agent dont le premier tour échoue sur une longue raison, de {texte} à {texte}, puis qui répond {texte}", function (this: OctaveWorld, start: string, end: string, answer: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    // Plus longue que l'extrait du journal : seule la raison du résultat est complète.
+    if (engine.turns === 1) throw turnFailure(`${start} ${"Détail du refus du fournisseur. ".repeat(160)}${end}`);
+    return answer;
+  });
+});
+
+Given("ces cellules déjà exécutées dans la session :", async function (this: OctaveWorld, table: DataTable) {
+  const workers = new Map<string, string>();
+  this.engine.userMessage("Relis le module avec un worker");
+  for (const { agent, cellule } of table.hashes() as { agent: string; cellule: string }[]) {
+    if (agent === "hôte") { hostCell(this.engine); continue; }
+    let agentId = agent === "session" ? "main" : workers.get(agent);
+    if (!agentId) {
+      agentId = `child:${workers.size + 1}`;
+      admitWorker(this.engine, { id: agentId, name: agent, objective: `Relire pour la session` });
+      workers.set(agent, agentId);
+    }
+    const cell = { code: `# ${cellule}\nprint(${JSON.stringify(cellule)})`, stdout: `${cellule}\n`, agentId };
+    await runCell(this.engine, cell);
+  }
+  // Comme la vraie session : le tour attend la fin de ses workers avant sa réponse et sa clôture.
+  for (const agentId of workers.values()) settleWorker(this.engine, agentId, { status: "done", durationMs: 800, resultStatus: null });
+  this.engine.assistantMessage("Relu.");
+  settleTurn(this.engine);
+});
+
+// Actions.
+
+When("l'agent finit le texte en cours", function (this: OctaveWorld) {
+  this.engine.open(LIVE_TEXT);
+});
+
+When("la cellule longue se termine", function (this: OctaveWorld) {
+  this.engine.open(LONG_CELL);
+});
+
+When("je déplie les cellules du fil", async function (this: OctaveWorld) {
+  await details(this).unfoldAll();
+});
+
+When("je recharge la page du fil", async function (this: OctaveWorld) {
+  await details(this).reload();
+});
+
+When("j'ouvre l'accès rapide aux cellules", async function (this: OctaveWorld) {
+  await new CellsPeekPanel(this.app.page).open();
+});
+
+// Vérifications.
+
+Then("le fil montre le texte en cours {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(details(this).streaming).toHaveText(text);
+});
+
+Then("le fil ne montre plus de texte en cours", async function (this: OctaveWorld) {
+  await expect(details(this).streaming).toHaveCount(0);
+});
+
+Then("le fil montre une seule réponse complète, de {texte} à {texte}", async function (this: OctaveWorld, start: string, end: string) {
+  const view = details(this), answer = view.answers.filter({ hasText: start });
+  await expect(answer).toHaveCount(1);
+  await expect(answer).toContainText(end);
+  await expect(view.excerptNotices).toHaveCount(0);
+});
+
+Then("le fil ne montre qu'une cellule", async function (this: OctaveWorld) {
+  await expect(details(this).cellHeads).toHaveCount(1);
+});
+
+Then("la cellule {int} du fil est en cours", async function (this: OctaveWorld, number: number) {
+  await expect(details(this).state(number)).toHaveText(/^en cours/);
+});
+
+Then("la cellule {int} du fil montre son code {texte}", async function (this: OctaveWorld, number: number, code: string) {
+  await expect(details(this).code(number)).toHaveText(code);
+});
+
+Then("la cellule {int} du fil indique sa durée", async function (this: OctaveWorld, number: number) {
+  await expect(details(this).state(number)).toHaveText(/^\d+(,\d)? s$/);
+});
+
+Then("la cellule {int} du fil montre la sortie {texte} sur {texte}", async function (this: OctaveWorld, number: number, text: string, channel: string) {
+  const view = details(this);
+  await expect(view.channels(number)).toHaveText([channel]);
+  await expect(view.output(number)).toHaveText(text);
+});
+
+Then("la cellule {int} du fil est en erreur", async function (this: OctaveWorld, number: number) {
+  await expect(details(this).title(number)).toHaveText(/^Cellule \d+ en erreur\b/);
+  await expect(details(this).state(number)).toHaveText(/^erreur/);
+});
+
+Then("la cellule {int} du fil dit que sa sortie n'a pas été observée", async function (this: OctaveWorld, number: number) {
+  const view = details(this);
+  await expect(view.notice(number, /^Sortie non observée/)).toBeVisible();
+  await expect(view.output(number)).toHaveCount(0);
+});
+
+Then("la cellule {int} du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer", async function (this: OctaveWorld, number: number) {
+  const view = details(this);
+  await expect(view.notice(number, /^Sortie trop volumineuse pour le direct \([\d\u00a0\u202f ]+ octets\) : le moteur ne l’a pas transmise\.$/)).toBeVisible();
+  await expect(view.output(number)).toHaveCount(0);
+  await expect(view.channels(number)).toHaveCount(0);
+});
+
+Then("le fil montre un seul échec, dont la raison va de {texte} à {texte}", async function (this: OctaveWorld, start: string, end: string) {
+  const failures = details(this).failures;
+  await expect(failures).toHaveCount(1);
+  await expect(failures).toContainText(start);
+  await expect(failures).toContainText(end);
+});
+
+Then("l'accès rapide liste, de la plus récente à la plus ancienne :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(new CellsPeekPanel(this.app.page).titles).toHaveText(table.raw().map(([title]) => title!));
+});
