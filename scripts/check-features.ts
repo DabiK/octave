@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const SCENARIO = /^\s*(?:Scénario|Scenario|Plan du scénario|Schéma du scénario|Esquisse du scénario|Scenario Outline)\s*:\s*(.+?)\s*$/i;
 const TEST = /\b(?:test|it)(\.\w+)?\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/g;
 
-/** Titres de scénarios déclarés dans features/*.feature, hors docstrings. Absence de dossier ou de scénario = erreur. */
+/** Titres de scénarios déclarés dans les fichiers .feature d'un dossier, hors docstrings. Absence de dossier ou de scénario = erreur. */
 export function scenarios(featuresDir: string): { file: string; title: string }[] {
   const files = readdirSync(featuresDir).filter(name => name.endsWith(".feature")).sort();
   const found = files.flatMap(file => {
@@ -43,7 +43,8 @@ export function checkScenarios(featuresDir: string, testsDir: string) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL("../", import.meta.url));
   try {
-    const { declared, missing, duplicates } = checkScenarios(join(root, "features"), join(root, "tests"));
+    // Les scénarios de la TUI sont reliés à leurs tests par le titre ; ceux de la page web (features/web) s'exécutent par cucumber-js.
+    const { declared, missing, duplicates } = checkScenarios(join(root, "features", "tui"), join(root, "tests"));
     for (const { file, title } of missing) console.error(`Scénario sans test : ${file} · ${title}`);
     for (const { file, title } of duplicates) console.error(`Scénario en double : ${file} · ${title}`);
     console.log(`${declared.length - missing.length}/${declared.length} scénarios reliés à un test.`);

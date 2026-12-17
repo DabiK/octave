@@ -10,6 +10,7 @@
     "setup:browser": "scripts/bin/playwright-cli install-browser chromium --no-shell",
     "setup:python": "node scripts/setup-python.ts",
     "check:browser": "node --test tests/browser/playwright.test.ts",
+    "check:web": "cucumber-js",
     "start": "node --env-file-if-exists=.env.local src/cli.ts",
     "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
@@ -20,7 +21,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "node --test tests/*.test.ts",
-    "check": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && node --test tests/*.test.ts && node scripts/check-features.ts",
+    "check": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && node --test tests/*.test.ts && node scripts/check-features.ts && cucumber-js",
     "bench:suite": "node --env-file-if-exists=.env.local tools/bench/evaluate-cli.ts run",
     "bench:score": "node tools/bench/evaluate-cli.ts score",
     "bench:import": "node tools/bench/longbench-import.ts"
@@ -36,11 +37,13 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
+    "@cucumber/cucumber": "13.3.0",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
     "@types/node": "24.19.4",
     "@types/proper-lockfile": "4.1.4",
     "@types/ws": "8.18.2",
+    "playwright": "1.66.0-alpha-2026-12-10",
     "preact": "11.3.0",
     "typescript": "7.0.2",
     "vite": "8.4.4"

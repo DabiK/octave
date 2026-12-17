@@ -5,8 +5,19 @@ import type { Store } from "./store/store.ts";
 /** Redessine le composant à chaque notification du store. Les vues lisent ensuite `store.state`. */
 export function useStore(store: Store): number {
   const [, refresh] = useState(0);
-  useEffect(() => store.subscribe(() => refresh(store.version)), [store]);
+  const rendered = store.version;
+  useEffect(() => followStore(store, rendered, refresh), [store]);
   return store.version;
+}
+
+/**
+ * Abonne une vue au store et rattrape ce qui a été publié entre son rendu et l'abonnement : le client démarre juste
+ * après le premier rendu, et un passage en direct publié avant l'effet laisserait sinon la page « Hors ligne ».
+ */
+export function followStore(store: Store, rendered: number, refresh: (version: number) => void): () => void {
+  const unsubscribe = store.subscribe(() => refresh(store.version));
+  if (store.version !== rendered) refresh(store.version);
+  return unsubscribe;
 }
 
 /** Horloge qui avance tant que `active` est vrai, pour les comptes à rebours et les durées en cours. */

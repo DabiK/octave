@@ -1,0 +1,106 @@
+# language: fr
+Fonctionnalité: Fil de la session
+  La page suit la session de son moteur. Un message part de la zone de saisie, et le fil montre la demande,
+  les cellules exécutées et la réponse de l'agent, chacune une seule fois.
+
+  Scénario: un message envoyé reçoit sa cellule et sa réponse dans le fil
+    Étant donné un agent qui exécute une cellule affichant « 42 » puis répond « La réponse est 42. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Combien ? »
+    Alors le fil montre mon message « Combien ? »
+    Et le fil montre la cellule 1 terminée
+    Et le fil montre la réponse « La réponse est 42. »
+    Et la session est de nouveau au repos
+
+  Scénario: le fil se reconstruit depuis le journal puis suit le direct
+    Étant donné un tour passé avant l'ouverture : le message « Compare les deux parseurs », une cellule et la réponse « Le second est plus rapide. »
+    Et un agent qui écrit « Je relis » en direct puis répond longuement de « Analyse détaillée » à « Fin de l'analyse. »
+    Et l'interface ouverte sur la session
+    Alors le fil montre mon message « Compare les deux parseurs »
+    Et le fil montre la cellule 1 terminée
+    Et le fil montre la réponse « Le second est plus rapide. »
+    Et la session est de nouveau au repos
+    Quand j'envoie le message « Et le premier ? »
+    Alors le fil montre le texte en cours « Je relis »
+    Quand l'agent finit le texte en cours
+    Alors le fil ne montre plus de texte en cours
+    Et le fil montre une seule réponse complète, de « Analyse détaillée » à « Fin de l'analyse. »
+    Et le fil montre mon message « Compare les deux parseurs »
+    Et le fil montre mon message « Et le premier ? »
+    Et le fil montre la réponse « Le second est plus rapide. »
+    Et le fil ne montre qu'une cellule
+    Et la session est de nouveau au repos
+
+  Scénario: une cellule garde son code, son état et la sortie vue en direct
+    Étant donné un tour passé avant l'ouverture qui a exécuté la cellule « print(open('elf.py').read()) »
+    Et un agent qui exécute ses cellules puis répond « Fini. »
+    Et sa cellule longue « x = 6 * 7 » qui affiche « 42 »
+    Et sa cellule « import elf » qui échoue sur « ModuleNotFoundError: No module named 'elf' »
+    Et sa cellule « descendre() » dont la pile d'erreur est trop volumineuse pour le direct
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Calcule »
+    Alors la cellule 2 du fil est en cours
+    Et la cellule 2 du fil montre son code « x = 6 * 7 »
+    Quand la cellule longue se termine
+    Alors le fil montre la réponse « Fini. »
+    Quand je déplie les cellules du fil
+    Alors la cellule 1 du fil montre son code « print(open('elf.py').read()) »
+    Et la cellule 1 du fil dit que sa sortie n'a pas été observée
+    Et la cellule 2 du fil indique sa durée
+    Et la cellule 2 du fil montre la sortie « 42 » sur « stdout »
+    Et la cellule 3 du fil est en erreur
+    Et la cellule 3 du fil montre la sortie « ModuleNotFoundError: No module named 'elf' » sur « erreur »
+    Et la cellule 4 du fil est en erreur
+    Et la cellule 4 du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer
+
+  Scénario: un tour en échec s'affiche une seule fois
+    Étant donné un agent dont le premier tour échoue sur une longue raison, de « Accès au modèle refusé. » à « Fin du refus. », puis qui répond « De retour. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Bonjour »
+    Alors le fil montre un seul échec, dont la raison va de « Accès au modèle refusé. » à « Fin du refus. »
+    Et la session est de nouveau au repos
+    Quand je recharge la page du fil
+    Alors le fil montre un seul échec, dont la raison va de « Accès au modèle refusé. » à « Fin du refus. »
+    Quand j'envoie le message « Réessaie »
+    Alors le fil montre la réponse « De retour. »
+    Et le fil montre un seul échec, dont la raison va de « Accès au modèle refusé. » à « Fin du refus. »
+    Et la session est de nouveau au repos
+
+  Scénario: le fil reprend après une coupure ou un rechargement sans rien doubler
+    Étant donné une connexion entre la page et le moteur qui peut tomber
+    Et un agent qui exécute une cellule affichant « bonjour » puis répond « Réponse à bonjour »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « bonjour »
+    Alors le fil montre la réponse « Réponse à bonjour »
+    Quand la connexion au moteur tombe
+    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Quand le moteur redevient joignable
+    Alors le bandeau de connexion a disparu
+    Quand je déplie les cellules du fil
+    Alors le fil montre mon message « bonjour »
+    Et le fil ne montre qu'une cellule
+    Et la cellule 1 du fil montre la sortie « bonjour » sur « stdout »
+    Et le fil montre la réponse « Réponse à bonjour »
+    Quand je recharge la page du fil
+    Et je déplie les cellules du fil
+    Alors le fil montre mon message « bonjour »
+    Et le fil ne montre qu'une cellule
+    Et la cellule 1 du fil dit que sa sortie n'a pas été observée
+    Et le fil montre la réponse « Réponse à bonjour »
+
+  Scénario: l'accès rapide liste les cellules de l'agent affiché
+    Étant donné ces cellules déjà exécutées dans la session :
+      | agent     | cellule          |
+      | session   | lire les tests   |
+      | relecteur | relire le module |
+      | session   | conclure         |
+      | hôte      | amorcer Python   |
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accès rapide aux cellules
+    Alors l'accès rapide liste, de la plus récente à la plus ancienne :
+      | Cellule 3 · conclure       |
+      | Cellule 1 · lire les tests |
+    Quand j'ouvre l'agent « relecteur » dans la barre latérale
+    Et j'ouvre l'accès rapide aux cellules
+    Alors l'accès rapide liste, de la plus récente à la plus ancienne :
+      | Cellule 2 · relire le module |

@@ -3,6 +3,8 @@ import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
 import { OPAQUE_TYPE, sizeOf } from "../format.ts";
 import { useRequest } from "./Providers.tsx";
+import { DetailResizer } from "./DetailResizer.tsx";
+import type { DetailWidthControl } from "../detail-width.ts";
 
 
 const clock = (at: string) => { const date = new Date(at); return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("fr-FR"); };
@@ -11,8 +13,8 @@ const clock = (at: string) => { const date = new Date(at); return Number.isNaN(d
  * Variables du Python d'un agent, lues par une cellule interne du moteur, sans appel au modèle : à la demande au repos,
  * et pendant un tour à la fin de chaque cellule tant que cette vue est ouverte (abonnement `watch_variables`).
  */
-export function Variables({ state, client, live, agentId, onAgent }: {
-  state: AppState; client: EngineClient; live: boolean; agentId: string; onAgent(agentId: string): void;
+export function Variables({ state, client, live, agentId, onAgent, detailWidth }: {
+  state: AppState; client: EngineClient; live: boolean; agentId: string; onAgent(agentId: string): void; detailWidth?: DetailWidthControl;
 }) {
   const list = useRequest(client), detail = useRequest(client);
   const [copied, setCopied] = useState(false);
@@ -85,7 +87,8 @@ export function Variables({ state, client, live, agentId, onAgent }: {
         )}
         {snapshot && snapshot.omitted > 0 && <div class="sub pad-top">{snapshot.omitted} autre{snapshot.omitted > 1 ? "s" : ""} nom{snapshot.omitted > 1 ? "s" : ""} non listé{snapshot.omitted > 1 ? "s" : ""} : l’aperçu est borné.</div>}
       </section>
-      <section class="cell-detail" aria-label="Détail de la variable">
+      {detailWidth && <DetailResizer control={detailWidth} />}
+      <section class="cell-detail side" aria-label="Détail de la variable">
         {detail.error && <div class="sub bad-text" role="alert">{detail.error}</div>}
         {!shown ? <div class="empty"><div>Aucune variable ouverte</div><div class="sub">{snapshot?.closed ? "Le détail n’est plus lisible une fois le Python fermé."
           : turn ? "Le contenu d’une variable se lit au repos : pendant un tour, le Python n’est libre qu’un instant entre deux cellules, le temps de l’aperçu." : "Choisis un nom pour lire son contenu."}</div></div> : (

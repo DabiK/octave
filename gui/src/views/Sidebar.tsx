@@ -2,10 +2,10 @@ import type { ConnectionStatus } from "../protocol/client.ts";
 import { ago, folderName, plural } from "../format.ts";
 import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
-import { ChevronDown, ChevronRight, Gear, Plus } from "./icons.tsx";
+import { ChevronDown, ChevronRight, Gear, Plus, Search } from "./icons.tsx";
 import type { Home, Launcher } from "../protocol/launcher.ts";
-import { agentRows, sessionEntries, sessionRow } from "../store/sessions.ts";
-import type { SessionEntry } from "../store/sessions.ts";
+import { agentRows, folderGroups, folderOpen, sessionRow } from "../store/sessions.ts";
+import type { FolderGroup, SessionEntry } from "../store/sessions.ts";
 import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
 
@@ -28,7 +28,10 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   /** Session passée ouverte en lecture, son état relu, l'agent lu, son ouverture et le choix d'un de ses agents. */
   pastOpen?: string; pastState?: AppState; pastSelected?: string; onPast?(sessionId: string): void; onPastAgent?(agentId: string): void;
 }) {
-  const entries = sessionEntries(state, recent);
+  // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
+  const [query, setQuery] = useState("");
+  const searching = query.trim() !== "";
+  const groups = folderGroups(state, recent, { query, keep: pastOpen });
   const [opening, setOpening] = useState<string>();
   const [failure, setFailure] = useState<string>();
   // Repli choisi par session ; sans choix, seules la session de la page et la session relue sont dépliées.
@@ -39,6 +42,18 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     setFolds(now => ({ ...now, [entry.id]: next }));
     // Déplier une session passée la relit : ses agents viennent de son journal.
     if (next && entry.kind === "past" && entry.id !== pastOpen) open(entry);
+  };
+  // Repli choisi par dossier. Une recherche a ses propres replis, oubliés quand elle change : ceux d'avant reviennent quand le champ se vide.
+  const [folderFolds, setFolderFolds] = useState<Record<string, boolean>>({});
+  const [searchFolds, setSearchFolds] = useState<Record<string, boolean>>({});
+  const isFolderOpen = (group: FolderGroup) => folderOpen(group, { folds: searching ? searchFolds : folderFolds, searching, pastOpen });
+  const search = (next: string) => { setQuery(next); setSearchFolds({}); };
+  // Le + d'un dossier y lance un moteur neuf, puis ouvre sa page.
+  const openFolder = (path: string) => {
+    if (!launcher || opening) return;
+    setFailure(undefined);
+    setOpening(`dossier:${path}`);
+    launcher.open(path).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Lancement impossible."); setOpening(undefined); });
   };
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
@@ -68,6 +83,34 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       );
     });
   };
+  // Ligne d'une session, avec ses agents quand elle est dépliée.
+  const sessionLine = (entry: SessionEntry) => {
+    const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
+    const { foldable, on } = sessionRow(entry, {
+      agents: entry.kind === "current" ? agentRows(state).length : entry.id === pastOpen && pastState ? agentRows(pastState).length : undefined,
+      selected: entry.kind === "current" ? selected : entry.id === pastOpen ? pastSelected : undefined, folded: !isOpen(entry) });
+    const unfolded = foldable && isOpen(entry);
+    const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
+    return (
+      <div key={entry.id} class="nav-session">
+        <div class={`nav-row session ${on ? "on" : ""}`}>
+          {foldable ? (
+            <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Replier ${entry.title}` : `Déplier ${entry.title}`} onClick={() => toggle(entry)}>
+              {unfolded ? <ChevronDown /> : <ChevronRight />}
+            </button>
+          ) : <span class={`dot ${tone}`} aria-hidden="true" />}
+          <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
+            title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
+            aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
+            <span class="ellipsis">{opening === entry.id ? "Ouverture…" : entry.title}</span>
+            <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+          </button>
+        </div>
+        {unfolded && entry.kind === "current" && agentList(state, true)}
+        {unfolded && entry.kind === "past" && entry.id === pastOpen && (pastState ? agentList(pastState, false) : <div class="nav-empty nested">Lecture du journal…</div>)}
+      </div>
+    );
+  };
   const cwd = folderName(state.session?.cwd ?? "");
   return (
     <nav class="sidebar" aria-label="Sessions et agents">
@@ -75,32 +118,37 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />Nouvelle session</button>
         : <button class="nav-action" disabled title="Page ouverte sans le lanceur : relancez npm run gui"><Plus />Nouvelle session</button>}
       <div class="nav-title">Sessions</div>
+      <label class="nav-search">
+        <Search />
+        <input type="search" placeholder="Rechercher" aria-label="Rechercher une session" value={query} spellcheck={false} autocomplete="off"
+          onInput={event => search(event.currentTarget.value)}
+          onKeyDown={event => {
+            // Échap vide d'abord la recherche, sans fermer en même temps un panneau ouvert ; champ vide, il lui revient.
+            if (event.key !== "Escape" || !query) return;
+            event.preventDefault();
+            event.stopPropagation();
+            search("");
+          }} />
+      </label>
       <div class="nav-list">
-        {entries.length === 0 && <div class="nav-empty">Aucune session pour l’instant.</div>}
-        {entries.map(entry => {
-          const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
-          const { foldable, on } = sessionRow(entry, {
-            agents: entry.kind === "current" ? agentRows(state).length : entry.id === pastOpen && pastState ? agentRows(pastState).length : undefined,
-            selected: entry.kind === "current" ? selected : entry.id === pastOpen ? pastSelected : undefined, folded: !isOpen(entry) });
-          const unfolded = foldable && isOpen(entry);
-          const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
+        {groups.length === 0 && <div class="nav-empty">{searching ? "Aucune session ne correspond." : "Aucune session pour l’instant."}</div>}
+        {groups.map(group => {
+          const unfolded = isFolderOpen(group);
+          const launching = opening === `dossier:${group.path}`;
           return (
-            <div key={entry.id} class="nav-session">
-              <div class={`nav-row session ${on ? "on" : ""}`}>
-                {foldable ? (
-                  <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Replier ${entry.title}` : `Déplier ${entry.title}`} onClick={() => toggle(entry)}>
-                    {unfolded ? <ChevronDown /> : <ChevronRight />}
-                  </button>
-                ) : <span class={`dot ${tone}`} aria-hidden="true" />}
-                <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
-                  title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
-                  aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
-                  <span class="ellipsis">{opening === entry.id ? "Ouverture…" : entry.title}</span>
-                  <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+            <div key={group.path} class="nav-group">
+              <div class={`nav-folder ${launching ? "busy" : ""}`}>
+                <button class="nav-folder-name" aria-expanded={unfolded} title={group.path || undefined}
+                  onClick={() => (searching ? setSearchFolds : setFolderFolds)(now => ({ ...now, [group.path]: !unfolded }))}>
+                  <span class="ellipsis">{launching ? `${group.name} · ouverture…` : group.name}</span>
+                  {unfolded ? <ChevronDown /> : <ChevronRight />}
                 </button>
+                {launcher && group.path && (
+                  <button class="nav-folder-new" aria-label={`Nouvelle session dans ${group.name}`} title={`Nouvelle session dans ${group.path}`}
+                    disabled={opening !== undefined} onClick={() => openFolder(group.path)}><Plus /></button>
+                )}
               </div>
-              {unfolded && entry.kind === "current" && agentList(state, true)}
-              {unfolded && entry.kind === "past" && entry.id === pastOpen && (pastState ? agentList(pastState, false) : <div class="nav-empty nested">Lecture du journal…</div>)}
+              {unfolded && (group.entries.length ? group.entries.map(entry => sessionLine(entry)) : <div class="nav-empty nested">Aucune session récente.</div>)}
             </div>
           );
         })}

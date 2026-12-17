@@ -1,7 +1,7 @@
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { contextGauge, isFields } from "../protocol/frames.ts";
-import type { Fields, Frame, JournalEvent, TaskResult, UserEvent } from "../protocol/frames.ts";
+import type { Fields, Frame, JournalEvent, TaskResult, UserEvent, WidgetFrame } from "../protocol/frames.ts";
 import { initialState } from "./state.ts";
 import type { AgentInfo, AgentStatus, AppState, Cell, ThreadItem } from "./state.ts";
 
@@ -72,6 +72,33 @@ function byTool(state: AppState, agentId: string, data: Fields): Cell | undefine
 function byCell(state: AppState, agentId: string, cellId: unknown): Cell | undefined {
   return typeof cellId === "string" ? state.cells[state.byCell[pair(agentId, cellId)] ?? ""] : undefined;
 }
+/** Le widget se place sous la cellule qui l'a créé, après les widgets déjà rangés là ; sans cellule connue, en fin de fil. */
+function placeWidget(state: AppState, id: string, agentId: string, cellId: unknown): void {
+  const line = lineOf(state, agentId);
+  if (line.some(item => item.kind === "widget" && item.id === id)) return;
+  const item: ThreadItem = { kind: "widget", key: key(state, "t"), id };
+  const cell = byCell(state, agentId, cellId);
+  let index = cell ? line.findIndex(entry => entry.kind === "cell" && entry.cell === cell.key) : -1;
+  if (index < 0) { line.push(item); return; }
+  while (line[index + 1]?.kind === "widget") index++;
+  line.splice(index + 1, 0, item);
+}
+
+function widgetFrame(state: AppState, frame: WidgetFrame): void {
+  if (frame.op === "open") {
+    const { widget } = frame;
+    state.widgets[widget.id] = { id: widget.id, agentId: widget.agentId, cellId: widget.cellId, title: widget.title, html: widget.html, data: widget.data,
+      version: widget.version, pinned: widget.pinned, phase: "open" };
+    placeWidget(state, widget.id, widget.agentId, widget.cellId);
+    return;
+  }
+  const widget = state.widgets[frame.id];
+  if (!widget) return;
+  if (frame.op === "data") { if (frame.version > widget.version) { widget.data = frame.data; widget.version = frame.version; } }
+  else if (frame.op === "pin") widget.pinned = frame.pinned;
+  else { widget.phase = "closed"; widget.html = ""; widget.data = null; widget.pinned = false; }
+}
+
 function endCell(cell: Cell | undefined, status: Cell["status"], at: string): void {
   if (!cell || cell.status !== "running") return;
   cell.status = status;
@@ -87,6 +114,14 @@ function journal(state: AppState, event: JournalEvent): void {
     case "session_started":
       if (session && typeof data.cwd === "string") session.cwd = data.cwd;
       break;
+    // Le journal ne garde que le nom et la taille : la page le place, le contenu viendra du moteur s'il vit encore.
+    case "widget_shown": {
+      const id = str(data.widgetId);
+      if (!id) break;
+      state.widgets[id] ??= { id, agentId, cellId: str(data.cellId) ?? null, title: excerpt(data.title)?.text || "Widget", html: "", data: null, version: 0, pinned: false, phase: "lost" };
+      placeWidget(state, id, agentId, data.cellId);
+      break;
+    }
     case "resume_checkpoint":
     case "resume_saved":
       if (session) session.save = `Sauvegarde ${data.state === "complete" ? "complète" : "partielle"} · tour ${Number(data.turns) || 0}`;
@@ -343,6 +378,7 @@ function apply(state: AppState, frame: Frame): void {
       agent(state, "main").model = frame.model;
       // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.
       for (const item of state.thread) if (item.kind === "question" && item.state === "open") item.state = "lost";
+      for (const widget of Object.values(state.widgets)) if (widget.phase === "open") widget.phase = "lost";
       // Une connexion par navigateur suivie avant la coupure n'est plus observable : son issue arrivera avec les réglages.
       state.auth = {};
       break;
@@ -353,6 +389,7 @@ function apply(state: AppState, frame: Frame): void {
     // Les repères d'un tour ne valent plus au suivant.
     case "result": result(state, frame); state.liveVariables = {}; break;
     case "user": user(state, frame.event); break;
+    case "widget": widgetFrame(state, frame); break;
     case "agent": {
       const { event, agentId } = frame;
       if (event.type === "message_end") delete state.streaming[agentId];
@@ -439,6 +476,19 @@ function returnSteers(state: AppState): void {
 export function queueSteer(state: AppState, text: string): void {
   if (state.session?.activity !== "turn") return;
   state.pendingSteers.push({ key: `p${state.nextKey++}`, text });
+}
+
+/** Épinglage choisi dans la page ; le moteur peut le changer à son tour (`w.pin`). */
+export function pinWidget(state: AppState, id: string, pinned: boolean): void {
+  const widget = state.widgets[id];
+  if (widget?.phase === "open") widget.pinned = pinned;
+}
+
+/** Rend, une seule fois, les textes que les widgets ont proposés à la zone de saisie. */
+export function takeDrafts(state: AppState): string[] {
+  const texts = state.drafts;
+  state.drafts = [];
+  return texts;
 }
 
 /** Rend, une seule fois, les réorientations qu'un tour a fini sans lire. */

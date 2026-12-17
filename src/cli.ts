@@ -26,6 +26,7 @@ const usage = `Usage : npm --silent start -- "demande"
   --serve [--port N] [--allow-origin URL]… : lancer le moteur sur 127.0.0.1
   --resume [id] : reprendre une session fermée avec --chat ou --serve
   --compaction on|off : compaction du contexte dans le chat et le moteur (défaut on)
+  --model fournisseur/modèle, --effort niveau : modèle et effort de la session, avec --chat ou --serve (avant PI_MODEL et les préférences)
   --attach [dossier de session] : rejoindre le moteur (TUI dans un terminal, client ligne sinon)
   --sessions Lister les journaux locaux sans accès fournisseur
   --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
@@ -97,6 +98,8 @@ async function main(): Promise<void> {
   const debug = chat && args.includes("--debug");
   const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
   if (parsed.compaction && !chat && !serve) throw new AgentRunError("--compaction s’utilise avec --chat ou --serve.");
+  if ((parsed.model || parsed.effort) && !chat && !serve) throw new AgentRunError("--model et --effort s’utilisent avec --chat ou --serve.");
+  if (parsed.model && chatGPT) throw new AgentRunError("--model ne s’utilise pas avec --chatgpt : choisissez le modèle par /model.");
   if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const skippedResumes: string[] = [];
   let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
@@ -142,13 +145,14 @@ async function main(): Promise<void> {
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
   let selector = chatGPT
     ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : "openai/gpt-6.2-sol")
-    : process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
-  let effort: ModelThinkingLevel = resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
+    : parsed.model || process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
+  let effort: ModelThinkingLevel = parsed.effort ?? resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
   let invalidModel: string | undefined;
   if (serve) {
     try { const model = access.resolve(selector, { requireAuth: false }); selector = `${model.provider}/${model.id}`; }
     catch (error) {
-      if (!(error instanceof AgentRunError) || resumeBase) throw error;
+      // Un modèle demandé explicitement et inconnu arrête le lancement plutôt que d'en prendre un autre.
+      if (!(error instanceof AgentRunError) || resumeBase || parsed.model) throw error;
       invalidModel = error.message;
       selector = DEFAULT_MODEL;
     }
@@ -198,6 +202,8 @@ async function main(): Promise<void> {
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
+      // POC des widgets : la façade `ui` et sa consigne ne sont données qu'au moteur de la GUI, sur demande explicite.
+      ...(serve && process.env.OCTAVE_WIDGETS === "on" ? { widgets: true } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
       ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
         AbortSignal.any([signal, AbortSignal.timeout(5000)])) }

@@ -7,14 +7,17 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
+import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string }
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
   workflows?(engine: string): Promise<unknown>;
-  /** Lance un moteur dans `folder`, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
-  start(request: { folder: string; resume?: string }): Promise<string>;
+  /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
+  start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string>;
+  /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
+  pickFolder?(engine: string, signal: AbortSignal): Promise<string | undefined>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string): Promise<unknown>;
 }
@@ -32,7 +35,7 @@ export interface GuiServer {
 }
 
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".woff2": "font/woff2", ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
+  ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
 // Une clé tient en 1 Kio ; un lancement porte un chemin de 4 096 caractères au plus.
 const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_PAGES = 64;
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -49,7 +52,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   function headers(extra: Record<string, string> = {}, engineId?: string): Record<string, string> {
     let engine = "";
     try { const url = options.engine(engineId)?.url; if (url) engine = ` ws://${new URL(url).host}`; } catch { /* Adresse illisible : aucune connexion autorisée. */ }
-    return { "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'${engine}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    return { "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'${engine}; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "no-store", ...extra };
   }
@@ -117,7 +120,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
     const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
@@ -129,14 +132,27 @@ export async function startGuiServer(options: { root: string; port?: number; eng
         return;
       }
       if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
+      if (action === "pick") {
+        if (!supervisor.pickFolder) { refuse(response, 404, "Sélecteur de dossier indisponible : saisissez le chemin."); return; }
+        // La page fermée ou la requête abandonnée ferment la fenêtre : elle ne reste pas ouverte sans personne pour la lire.
+        const closed = new AbortController();
+        response.once("close", () => { if (!response.writableFinished) closed.abort(); });
+        if (request.socket.destroyed) closed.abort();
+        const folder = await supervisor.pickFolder(pages.get(page)!, closed.signal);
+        json(response, folder === undefined ? { cancelled: true } : { folder });
+        return;
+      }
       if (action === "journal") {
         if (typeof fields.session !== "string") { refuse(response, 400, "Session invalide."); return; }
         json(response, await supervisor.journal(fields.session));
         return;
       }
-      // La page ne donne qu'un dossier et, pour une reprise, un identifiant : le lanceur bâtit lui-même la commande.
-      if (typeof fields.folder !== "string" || (fields.resume !== undefined && typeof fields.resume !== "string")) { refuse(response, 400, "Dossier ou session invalide."); return; }
-      const engine = await supervisor.start({ folder: fields.folder, ...(fields.resume !== undefined ? { resume: fields.resume as string } : {}) });
+      // La page ne donne qu'un dossier et, pour une reprise, un identifiant ; pour une nouvelle session, un modèle et un effort au plus.
+      // Le lanceur valide chaque valeur et bâtit lui-même la commande.
+      const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
+      if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Dossier, session, modèle ou effort invalide."); return; }
+      const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
+        fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) });
       json(response, { link: mint(engine, String(request.headers.origin)) });
     } catch (error) {
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Lancement impossible.");
@@ -165,6 +181,14 @@ export async function startGuiServer(options: { root: string; port?: number; eng
     response.end(request.method === "HEAD" ? undefined : content);
   }
 
+  /** Cadre isolé des widgets : sa politique remplace celle de la page, il ne porte aucun secret. */
+  function widgetFrame(request: IncomingMessage, response: ServerResponse): void {
+    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Méthode refusée."); return; }
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": widgetFrameCsp(origins),
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
+    response.end(request.method === "HEAD" ? undefined : WIDGET_FRAME_HTML);
+  }
+
   const server = createServer((request, response) => {
     void (async () => {
       // Le contrôle de Host bloque le rebinding DNS : un autre nom qui pointe vers 127.0.0.1 n'obtient rien.
@@ -180,6 +204,8 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
+      else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
+      else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, pathname, engineId);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });
   });

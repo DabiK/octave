@@ -40,7 +40,7 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | --- | --- |
 | `{"type":"settings","id":"a"}` | Renvoie une trame `settings` à ce client, puis l’accusé. |
 | `{"type":"configure","id":"b","model":"openai/gpt-4.1","effort":"high"}` | Change le modèle, l’effort ou le seuil du compactage automatique du principal (`model`, `effort`, `compactAt`, au moins un). Refusé pendant un tour. L’historique et Python sont conservés. |
-| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle, l’effort ou le seuil de compactage (`compactAt`) des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide, ou un seuil à zéro, retire la préférence. `PI_MODEL` et une reprise passent avant le modèle préféré. |
+| `{"type":"set_default","id":"c","model":"…","effort":"…"}` | Enregistre le modèle, l’effort ou le seuil de compactage (`compactAt`) des prochaines sessions dans `preferences.json` du dossier des réglages. Une chaîne vide, ou un seuil à zéro, retire la préférence. `--model`, `PI_MODEL` et une reprise passent avant le modèle préféré ; `--effort` et une reprise, avant l’effort préféré. |
 | `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces ne proposent que `openai` (ChatGPT) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |

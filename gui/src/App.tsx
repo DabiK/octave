@@ -21,12 +21,16 @@ import { Home } from "./views/Home.tsx";
 import { PENDING } from "./protocol/launcher.ts";
 import type { Home as HomeData, Journal, Launcher } from "./protocol/launcher.ts";
 import { Past } from "./views/Past.tsx";
+import { WidgetHostContext } from "./views/Widget.tsx";
 import type { ThemeControl } from "./theme.ts";
+import type { SidebarWidthControl } from "./sidebar-width.ts";
+import { SidebarResizer } from "./views/SidebarResizer.tsx";
+import type { DetailWidthControl } from "./detail-width.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
 type Page = "session" | "settings" | "onboarding" | "home" | "past";
 
-export function App({ store, client, launcher, pending, theme }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl }) {
+export function App({ store, client, launcher, pending, theme, sidebar, detailWidth }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl }) {
   useStore(store);
   const { state, connection } = store;
   const [view, setView] = useState<View>("thread");
@@ -72,6 +76,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = agentId && agentId !== "main" ? state.agents[agentId] : undefined;
+  const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text) };
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
     : everLive.current ? undefined
@@ -99,6 +104,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           onPast={launcher ? openPast : undefined} onPastAgent={id => setAgentId(id === "main" ? "" : id)}
           onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
       </Boundary>
+      {sidebar && <SidebarResizer control={sidebar} />}
       {page === "settings" && (
         <main class="main">
           <Boundary name="Connexion">
@@ -112,7 +118,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
       {page === "home" && launcher && (
         <main class="main">
           <Boundary name="Accueil">
-            <Home launcher={launcher} home={home} error={homeError} onRefresh={readHome} onClose={() => setPage("session")} />
+            <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} />
           </Boundary>
         </main>
       )}
@@ -125,6 +131,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           </Boundary>
         </main>
       )}
+      <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page === "settings" || page === "home" || page === "past"}>
         <header class="topbar">
           <h1 class="title ellipsis">{child ? <><span class="muted">{state.title || "Nouvelle session"} › </span>{child.name}</> : state.title || "Nouvelle session"}</h1>
@@ -167,7 +174,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             </div>
           ) : (
             <Boundary name="Saisie">
-              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()} />
+              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                takeDrafts={() => store.takeDrafts()} />
             </Boundary>
           )}
         </div>
@@ -188,7 +196,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
         {view === "variables" && page === "session" && (
           <div class="view">
             <Boundary name="Variables">
-              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} />
+              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} detailWidth={detailWidth} />
             </Boundary>
           </div>
         )}
@@ -200,6 +208,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           </div>
         )}
       </main>
+      </WidgetHostContext.Provider>
     </div>
   );
 }

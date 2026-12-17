@@ -1,0 +1,109 @@
+# language: fr
+# Liste « Sessions » de la barre latérale : dossiers, sous-agents, recherche, et relecture d'une session passée.
+Fonctionnalité: Sessions dans la barre latérale
+  La barre latérale range les sessions par dossier, le dossier de la page en tête, et chaque session déroule ses
+  sous-agents. La recherche garde les sessions dont le titre ou le nom du dossier contient chacun des mots tapés,
+  sans tenir compte des majuscules ni des accents. Un clic sur une session passée la relit depuis son journal,
+  sans lancer de moteur, avec un bouton pour la reprendre.
+
+  Scénario: la page relit une session passée depuis son journal sans lancer de moteur
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
+    Alors la session passée « Résume le dépôt » montre le message « Résume le dépôt » et la réponse « Trois modules. »
+    Et la session passée se lit sans zone de saisie, avec le bouton « Reprendre cette session »
+
+  Scénario: une session arrêtée en plein travail se relit sans cellule ni worker en cours
+    Étant donné une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le parseur » dans la liste des sessions
+    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Et rien n'est plus affiché en cours dans la session passée
+
+  Scénario: la barre latérale range chaque session avec ses sous-agents
+    Étant donné la session de la page « Audit du dépôt », où le worker « lecteur » a lancé le worker « vérificateur »
+    Et ces sessions connues du lanceur :
+      | session      | dossier            | début      | état    |
+      | Ancienne     | dossier de la page | 2026-11-01 | passée  |
+      | Autre moteur | dossier de la page | 2026-11-20 | ouverte |
+      |              | dossier de la page | 2026-11-10 | passée  |
+    Et l'interface ouverte sur la session
+    Alors la liste des sessions montre dans le dossier de la page :
+      | Audit du dépôt       |
+      | Autre moteur         |
+      | Session sans message |
+      | Ancienne             |
+    Et sous la session « Audit du dépôt », la liste des sessions déroule « lecteur » puis « vérificateur »
+    Et la barre latérale montre « vérificateur » plus en retrait que « lecteur »
+    Et la liste des sessions marque la session « Autre moteur » « ouverte »
+
+  Plan du scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
+    Étant donné la session de la page « Audit du dépôt »
+    Et ces sessions connues du lanceur :
+      | session                  | dossier            | début      |
+      | Réparer la compaction    | dossier de la page | 2026-12-10 |
+      | Écrire la page d’accueil | site-vitrine       | 2026-12-09 |
+      |                          | site-vitrine       | 2026-12-08 |
+      | Revoir le Cœur du moteur | dossier de la page | 2026-12-07 |
+      | Écrire les notes         | carnet             | 2026-12-06 |
+    Et l'interface ouverte sur la session
+    Quand je cherche « <recherche> » dans la liste des sessions
+    Alors la liste des sessions ne montre que « <trouvées> »
+
+    Exemples:
+      | recherche     | trouvées                                   |
+      | ecrire        | Écrire la page d’accueil, Écrire les notes |
+      | ÉCRIRE notes  | Écrire les notes                           |
+      | vitrine       | Écrire la page d’accueil, Session sans message |
+      | d'accueil     | Écrire la page d’accueil                   |
+      | coeur         | Revoir le Cœur du moteur                   |
+      | dépôt         | Audit du dépôt                             |
+
+  Scénario: la recherche trouve une session trop ancienne pour la liste, qui reste dans son dossier une fois relue
+    Étant donné la session de la page « Audit du dépôt »
+    Et ces sessions connues du lanceur :
+      | session                     | dossier | début      | réponse       |
+      | Écrire les tests de reprise | carnet  | 2026-10-01 | Tests écrits. |
+    Et 15 sessions plus récentes dans le dossier « carnet »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « carnet » dans la liste des sessions
+    Alors la liste des sessions montre 15 sessions dans le dossier « carnet », sans « Écrire les tests de reprise »
+    Quand je cherche « reprise » dans la liste des sessions
+    Alors la liste des sessions ne montre que « Écrire les tests de reprise »
+    Quand j'ouvre la session « Écrire les tests de reprise » dans la liste des sessions
+    Et je vide la recherche de la liste des sessions
+    Alors la session passée « Écrire les tests de reprise » montre la réponse « Tests écrits. »
+    Et la liste des sessions montre 16 sessions dans le dossier « carnet », dont « Écrire les tests de reprise »
+
+  Scénario: la barre latérale range les sessions par dossier, le dossier de la page en tête
+    Étant donné la session de la page « Audit du dépôt »
+    Et ces sessions connues du lanceur :
+      | session          | dossier            | début      | réponse          |
+      | Page d’accueil   | site               | 2026-12-05 |                  |
+      | Relire les notes | notes              | 2026-12-04 |                  |
+      | Compaction       | dossier de la page | 2026-12-02 |                  |
+      | Vieille maquette | site               | 2026-11-20 | Maquette rendue. |
+    Et le dossier « vide », ouvert le 2026-12-03 sans session
+    Et l'interface ouverte sur la session
+    Alors la liste des sessions range les dossiers dans cet ordre :
+      | dossier de la page |
+      | site               |
+      | notes              |
+      | vide               |
+    Et la liste des sessions ne déplie que le dossier de la page, avec « Audit du dépôt » puis « Compaction »
+    Quand je cherche « site » dans la liste des sessions
+    Alors la liste des sessions range les dossiers dans cet ordre :
+      | site |
+    Et la liste des sessions montre déplié le dossier « site », avec « Page d’accueil » puis « Vieille maquette »
+    Quand je cherche « vide » dans la liste des sessions
+    Alors la liste des sessions range les dossiers dans cet ordre :
+      | vide |
+    Et la liste des sessions montre déplié le dossier « vide », avec « Aucune session récente. »
+    Quand je cherche « maquette » dans la liste des sessions
+    Et j'ouvre la session « Vieille maquette » dans la liste des sessions
+    Et je vide la recherche de la liste des sessions
+    Alors la session passée « Vieille maquette » montre la réponse « Maquette rendue. »
+    Et la liste des sessions ne déplie que le dossier de la page et le dossier « site »

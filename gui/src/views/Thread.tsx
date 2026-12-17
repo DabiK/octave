@@ -5,6 +5,7 @@ import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../sto
 import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
+import { WidgetCard } from "./Widget.tsx";
 
 interface Props {
   state: AppState;
@@ -154,6 +155,7 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
             }
             case "question": return <QuestionHistory key={item.key} item={item} />;
             case "notification": return <div key={item.key} class="aside">{item.text}</div>;
+            case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
             case "failure": return (
               <div key={item.key} class="card bad" role="alert">
                 <span class="bad-icon"><Warning /></span>

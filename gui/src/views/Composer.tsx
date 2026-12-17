@@ -3,18 +3,20 @@ import { CANCELLED } from "../protocol/client.ts";
 import type { ConnectionStatus, EngineClient } from "../protocol/client.ts";
 import { useDraft } from "../hooks.ts";
 import type { AppState } from "../store/state.ts";
+import { placeProposal } from "../store/widget-guard.ts";
 import { ContextGauge } from "./ContextPanel.tsx";
 import { ProviderGauge } from "./ProviderUsage.tsx";
 import { Send, Stop } from "./icons.tsx";
 import { EffortSelect, ModelSelect, useRequest } from "./Providers.tsx";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
-export function Composer({ state, connection, client, onSteered, takeReturnedSteers }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
-  onSteered?(text: string): void; takeReturnedSteers?(): string[] }) {
+export function Composer({ state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { state: AppState; connection: ConnectionStatus; client: EngineClient;
+  onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued">();
   const [notice, setNotice] = useState<{ text: string; bad: boolean }>();
+  const [offer, setOffer] = useState<string>();
   // Un seul panneau à la fois : contexte et fournisseur s'ouvrent au même endroit.
   const [panel, setPanel] = useState<"context" | "provider">();
   const live = connection.phase === "live", turn = session?.activity === "turn", closed = session?.activity === "closed";
@@ -33,6 +35,20 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
     draft.restore(texts.join("\n"));
     setNotice({ text: "Le tour s’est terminé avant de lire ta réorientation. Elle est revenue dans la zone de saisie : envoie-la pour lancer un nouveau tour.", bad: true });
   }, [returned]);
+
+  // Un widget propose un message : il arrive dans la zone de saisie, la personne décide de l'envoyer.
+  const proposed = state.drafts.length;
+  useEffect(() => {
+    if (!proposed) return;
+    const texts = takeDrafts?.() ?? [];
+    if (!texts.length) return;
+    // Une saisie en cours n'est jamais écrasée ni complétée : la proposition attend que la personne la reprenne.
+    const place = placeProposal(text, texts.at(-1)!);
+    if ("offer" in place) { setOffer(place.offer); setNotice(undefined); return; }
+    setOffer(undefined);
+    draft.set(place.fill);
+    setNotice({ text: "Un widget propose ce message. Relis-le, puis envoie-le si tu es d’accord.", bad: false });
+  }, [proposed]);
 
   const submit = () => {
     const message = text.trim();
@@ -74,6 +90,13 @@ export function Composer({ state, connection, client, onSteered, takeReturnedSte
       {session?.save && <div class="notice muted" role="status">{session.save}</div>}
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>{notice.text}</div>}
+      {offer !== undefined && (
+        <div class="notice muted" role="status">
+          Un widget propose « {offer.length > 80 ? `${offer.slice(0, 80)}…` : offer} ». Ta saisie est gardée.{" "}
+          <button class="link" onClick={() => { draft.set(offer); setOffer(undefined); }}>Remplacer ma saisie</button>{" · "}
+          <button class="link" onClick={() => setOffer(undefined)}>Ignorer</button>
+        </div>
+      )}
       <div class="composer">
         <label class="sr-only" for="message">Message</label>
         <textarea id="message" rows={2} value={text} placeholder={placeholder} disabled={closed || stopped}

@@ -1,0 +1,203 @@
+// Lanceur simulé de l'accueil et des sessions : dossiers retenus et journaux réels sur disque (gui/server/home.ts),
+// lignes de session aux dates choisies par le scénario, et moteurs simulés servis sous leur identifiant.
+// Il répond à une demande de lancement par un moteur simulé réglé sur cette demande ; la fenêtre de choix de dossier rend le dossier prévu.
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { After } from "@cucumber/cucumber";
+import { readHome, readJournal, rememberFolder } from "../../../gui/server/home.ts";
+import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
+import type { EngineAccess, Supervisor } from "../../../gui/server/static.ts";
+import { SessionLog } from "../../../src/session-log.ts";
+import { FakeControl } from "./fake-control.ts";
+import { FakeEngine } from "./fake-engine.ts";
+import type { OctaveWorld } from "./world.ts";
+
+const MODEL = "openai/gpt-essai";
+/** Nom réservé, dans les tableaux des scénarios, au dossier de la session de la page. */
+export const PAGE_FOLDER = "dossier de la page";
+
+/** Émetteur d'événements Pi vers un journal réel, comme le moteur pour chacun de ses agents. */
+export function agentEmitter(log: SessionLog, agentId = "main"): (event: unknown) => void {
+  let listener: (value: unknown) => void = () => {};
+  log.onAgent({ subscribe(next: (value: unknown) => void) { listener = next; return () => {}; } } as never, agentId);
+  return event => listener(event);
+}
+
+/**
+ * Tour terminé d'un moteur simulé, comme la session réelle l'écrit : message, travail éventuel, réponse, puis `turn_settled`.
+ * La session est ensuite au repos.
+ */
+export function settledTurn(engine: FakeEngine, message: string, work?: () => void): void {
+  engine.userMessage(message);
+  work?.();
+  engine.assistantMessage(`Réponse à ${message}`);
+  engine.trace({ type: "turn_settled", agentId: "main", durationMs: 0, resultStatus: null, reusable: true } as never);
+}
+
+/** Ce qu'un scénario écrit dans le journal d'une session passée. */
+export interface PastWork {
+  message?: string;
+  answer?: string;
+  /** Moteur arrêté pendant une cellule de la session et pendant ce worker : le journal s'arrête là, sans fin de session. */
+  stoppedDuring?: { worker: string };
+}
+
+/** Ligne de session choisie par le scénario : dossier, date et titre ; `live` quand un autre moteur la sert. */
+export interface ListedSession { title?: string; folder: string; startedAt: string; live?: boolean; status?: string }
+
+/** Demande de lancement reçue de la page, telle que le lanceur la lit. */
+export interface StartRequest { folder: string; resume?: string; model?: string; effort?: string }
+
+export class HomeLauncher implements Supervisor {
+  readonly root = realpathSync(mkdtempSync(join(tmpdir(), "octave-bdd-lanceur-")));
+  readonly settings = join(this.root, "reglages");
+  readonly environment = { HARNESS_SESSION_LOG_DIR: join(this.root, "journaux") };
+  private readonly world: OctaveWorld;
+  /** Journaux hors des dossiers retenus : seule leur ligne choisie les fait connaître du lanceur. */
+  private readonly loose = join(this.root, "journaux-isoles");
+  private readonly folders: RecentFolder[] = [];
+  private readonly rows: { session: RecentSession; live: boolean; log?: SessionLog }[] = [];
+  private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
+  private readonly open: SessionLog[] = [];
+  /** Modèle et effort annoncés pour une nouvelle session lancée sans choix. */
+  defaults?: { model: string; effort: string };
+  /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
+  picked?: string;
+
+  constructor(world: OctaveWorld) { this.world = world; }
+
+  /** Chemin d'un dossier de projet ; le dossier de la page est celui de son moteur. */
+  path(name: string): string {
+    if (name === PAGE_FOLDER) return this.world.engine.log.identity.cwd;
+    const path = join(this.root, "projets", name);
+    mkdirSync(path, { recursive: true });
+    return path;
+  }
+
+  /** Dossier ouvert maintenant par le lanceur, retenu comme le vrai dans `dossiers.json`. */
+  remember(name: string): string {
+    const path = this.path(name);
+    rememberFolder(this.settings, path);
+    return path;
+  }
+
+  /** Dossier listé avec sa date d'ouverture, sans journal. */
+  folder(name: string, openedAt: string): void {
+    this.folders.push({ path: this.path(name), openedAt, sessions: 0, active: 0 });
+  }
+
+  /** Journal réel d'une session dans un dossier retenu : l'accueil et la barre latérale la trouvent par ce journal. */
+  pastSession(folder: string, work: PastWork): string {
+    const log = new SessionLog({ cwd: this.remember(folder), mode: "chat", model: MODEL, environment: this.environment });
+    this.write(log, work);
+    return log.identity.sessionId;
+  }
+
+  /** Ligne choisie par le scénario ; avec `work`, un journal réel que la page relit quand on ouvre la session. */
+  list(row: ListedSession, work?: PastWork): string {
+    const log = work ? new SessionLog({ root: this.loose, cwd: this.path(row.folder), mode: "chat", model: MODEL, environment: {} }) : undefined;
+    if (log && work) this.write(log, work);
+    const session: RecentSession = { id: log?.identity.sessionId ?? crypto.randomUUID(), folder: this.path(row.folder), startedAt: row.startedAt,
+      status: row.status ?? "finished", model: MODEL, ...(row.title ? { title: row.title } : {}) };
+    this.rows.push({ session, live: row.live ?? false, ...(log ? { log } : {}) });
+    return session.id;
+  }
+
+  /** Session servie par un autre moteur simulé de ce lanceur, sous l'identifiant `id`. Il démarre avec la page. */
+  serve(id: string, engine: FakeEngine, row: Omit<ListedSession, "startedAt" | "live">): void {
+    if (this.world.gui) throw new Error("Un moteur du lanceur se prépare avant l'ouverture de l'interface.");
+    this.served.set(id, { engine, session: { id: engine.log.identity.sessionId, folder: this.path(row.folder), startedAt: engine.log.identity.startedAt,
+      status: "active", model: MODEL, ...(row.title ? { title: row.title } : {}) } });
+    const previous = this.world.beforeOpen;
+    this.world.beforeOpen = async page => {
+      await previous?.(page);
+      await engine.start(this.world.gui!.origins);
+    };
+  }
+
+  /** Identifiant du moteur qui sert la session titrée `title`. */
+  servedId(title: string): string {
+    for (const [id, item] of this.served) if (item.session.title === title) return id;
+    throw new Error(`Aucun moteur du lanceur ne sert la session « ${title} ».`);
+  }
+
+  access(id?: string): EngineAccess | undefined {
+    return id === undefined || id === "principal" ? this.world.engine.access : this.served.get(id)?.engine.access;
+  }
+
+  async home(engine: string): Promise<unknown> {
+    const real = await readHome(this.settings, this.environment);
+    const served = [...this.served.values()].map(item => item.session);
+    const sessions = [...real.sessions, ...served, ...this.rows.map(row => row.session)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const folders = [...real.folders, ...this.folders.filter(folder => !real.folders.some(item => item.path === folder.path))];
+    const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
+    const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
+    return { folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
+      live: [...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
+      ...(this.defaults ? { defaults: this.defaults } : {}) };
+  }
+
+  async journal(sessionId: string): Promise<unknown> {
+    const row = this.rows.find(item => item.session.id === sessionId);
+    if (!row?.log) return readJournal(this.settings, sessionId, this.environment);
+    const events = readFileSync(row.log.path, "utf8").split("\n").filter(line => line.trim()).map(line => JSON.parse(line) as unknown);
+    return { session: row.session, events, truncated: false };
+  }
+
+  async pickFolder(): Promise<string | undefined> { return this.picked; }
+
+  /**
+   * Une session servie par un moteur de ce lanceur s'ouvre dans sa page. Une nouvelle session démarre un moteur simulé,
+   * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Ce lanceur ne reprend aucune autre session.
+   */
+  async start(request: StartRequest): Promise<string> {
+    for (const [id, item] of this.served) if (item.session.id === request.resume) return id;
+    if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
+    const engine = new FakeEngine();
+    const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { openai: "oauth", "opencode-go": "key" });
+    control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
+    engine.hub.bindControl(control);
+    const id = `m${this.served.size + 1}`;
+    this.served.set(id, { engine, session: { id: engine.log.identity.sessionId, folder: request.folder, startedAt: engine.log.identity.startedAt,
+      status: "active", model: control.model } });
+    await engine.start(this.world.gui!.origins);
+    return id;
+  }
+
+  private write(log: SessionLog, work: PastWork): void {
+    const emit = agentEmitter(log);
+    if (work.message) emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: work.message }] } });
+    if (work.answer) emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: work.answer }], stopReason: "stop" } });
+    if (work.stoppedDuring) {
+      emit({ type: "tool_execution_start", toolCallId: "outil-1", toolName: "python_repl", args: { code: "analyser()" } });
+      log.onTrace({ type: "cell_start", agentId: "main", toolCallId: "outil-1", cellId: "cellule-1", code: "analyser()" } as never);
+      log.onTrace({ type: "child_admitted", agentId: "child:1", parentAgentId: "main", depth: 1, name: work.stoppedDuring.worker, kind: "spawn",
+        model: MODEL, objective: "Tester le parseur" } as never);
+      // Pas de fin de session : le moteur s'est arrêté là. Le journal se ferme seulement à la fin du scénario.
+      this.open.push(log);
+      return;
+    }
+    log.finish("finished");
+  }
+
+  async close(): Promise<void> {
+    for (const log of this.open) try { log.finish("cancelled"); } catch { /* Journal déjà fermé. */ }
+    for (const { engine } of this.served.values()) await engine.close().catch(() => {});
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+
+/** Lanceur simulé du scénario, branché avant l'ouverture : la page s'ouvre alors avec son secret de lanceur. */
+export function homeLauncher(world: OctaveWorld): HomeLauncher {
+  if (world.supervisor instanceof HomeLauncher) return world.supervisor;
+  if (world.supervisor) throw new Error("Un autre lanceur simulé est déjà branché sur ce scénario.");
+  const launcher = new HomeLauncher(world);
+  world.supervisor = launcher;
+  world.resolveEngine = id => launcher.access(id);
+  return launcher;
+}
+
+After(async function (this: OctaveWorld) {
+  if (this.supervisor instanceof HomeLauncher) await this.supervisor.close();
+});

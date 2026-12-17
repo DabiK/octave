@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import test from "node:test";
 import { readJournal, rememberFolder } from "../gui/server/home.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
-import { agentRows, sessionEntries, sessionRow } from "../gui/src/store/sessions.ts";
+import { agentRows, folderGroups, folderOpen, sessionEntries, sessionRow } from "../gui/src/store/sessions.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
@@ -105,4 +105,76 @@ test("la barre latérale range chaque session avec ses sous-agents", () => {
   assert.deepEqual(sessionRow(current!, { agents: 2, selected: "", folded: true }), { foldable: true, on: false }, "réglages ouverts : rien de surligné");
   assert.deepEqual(sessionRow(live!, { folded: true }), { foldable: false, on: false });
   assert.deepEqual(sessionRow(past!, { folded: true }), { foldable: true, on: false }, "session passée pas encore relue : ses agents restent à découvrir");
+});
+
+test("la recherche de la barre latérale filtre les sessions par titre et par dossier", () => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const state = replayJournal(id, "openai/gpt-essai", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-01T10:00:00.000Z", type: "user_message",
+    data: { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, agentId: "main" }]);
+  state.session = { ...state.session!, cwd: "/Users/moi/Octave" };
+  const row = (sessionId: string, folder: string, title?: string) => ({ id: sessionId, folder, startedAt: "2026-11-01", status: "finished", model: "m", ...(title ? { title } : {}) });
+  const home = { folders: [], live: [], currentSession: id, sessions: [
+    row("a", "/Users/moi/Octave", "Réparer la compaction"), row("b", "/Users/moi/site-vitrine", "Écrire la page d’accueil"),
+    row("c", "/Users/moi/site-vitrine"), row("d", "/Users/moi/Octave", "Écrire les tests de reprise"), row("e", "/Users/moi/Octave", "Revoir le Cœur du moteur")] };
+  const ids = (query: string, limit?: number) => sessionEntries(state, home, limit, query).map(entry => entry.id);
+  assert.deepEqual(ids(""), [id, "a", "b", "c", "d", "e"], "sans recherche, la liste ne change pas");
+  assert.deepEqual(ids("   "), [id, "a", "b", "c", "d", "e"]);
+  assert.deepEqual(ids("ecrire"), ["b", "d"], "sans tenir compte des majuscules ni des accents");
+  assert.deepEqual(ids("ÉCRIRE reprise"), ["d"], "chaque mot doit se trouver");
+  assert.deepEqual(ids("vitrine"), ["b", "c"], "le nom du dossier compte, même pour une session sans message");
+  assert.deepEqual(ids("octave"), [id, "a", "d", "e"], "la session de la page se cherche par son dossier");
+  assert.deepEqual(ids("d'accueil"), ["b"], "une apostrophe droite trouve l'apostrophe typographique");
+  assert.deepEqual(ids("D’ACCUEIL"), ["b"]);
+  assert.deepEqual(ids("coeur"), ["e"], "« oe » trouve « œ »");
+  assert.deepEqual(ids("dépôt"), [id]);
+  assert.deepEqual(ids("users"), [], "seul le nom du dossier compte, pas son chemin");
+  assert.deepEqual(ids("introuvable"), []);
+  assert.deepEqual(ids("", 1), [id, "a"]);
+  assert.deepEqual(ids("ecrire", 1), ["b"], "la limite s'applique après la recherche");
+  assert.deepEqual(ids("reprise", 1), ["d"], "une session trop ancienne pour la liste se trouve par la recherche");
+  // Le texte tapé se lit comme le reste de la barre, même hors focus.
+  const css = readFileSync(new URL("../gui/src/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.nav-search input \{[^}]*color: var\(--text\)/);
+});
+
+test("la barre latérale range les sessions par dossier, le dossier de la page en tête", () => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const state = replayJournal(id, "openai/gpt-essai", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-01T10:00:00.000Z", type: "user_message",
+    data: { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, agentId: "main" }]);
+  state.session = { ...state.session!, cwd: "/p/octave" };
+  const row = (sessionId: string, folder: string, startedAt: string, title?: string) => ({ id: sessionId, folder, startedAt, status: "finished", model: "m", ...(title ? { title } : {}) });
+  const home = {
+    folders: [{ path: "/p/octave", openedAt: "2026-11-01", sessions: 2, active: 1 }, { path: "/p/site", openedAt: "2026-11-01", lastAt: "2026-12-05", sessions: 2, active: 0 },
+      { path: "/p/vide", openedAt: "2026-12-03", sessions: 0, active: 0 }],
+    live: [], currentSession: id,
+    sessions: [row("b", "/p/site", "2026-12-05", "Page d’accueil"), row("d", "/p/notes", "2026-12-04", "Relire les notes"), row("a", "/p/octave", "2026-12-02", "Compaction"),
+      row(id, "/p/octave", "2026-12-01"), row("c", "/p/site/", "2026-11-20")],
+  };
+  const groups = (query?: string, limit?: number, keep?: string) => folderGroups(state, home, { query, limit, keep }).map(group => [group.name, group.current, group.entries.map(entry => entry.id)]);
+  assert.deepEqual(groups(), [["octave", true, [id, "a"]], ["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []]],
+    "le dossier de la page d'abord, puis du plus récemment actif au plus ancien ; un dossier sans session reste là pour en ouvrir une");
+  assert.deepEqual(folderGroups(state, home).map(group => group.path), ["/p/octave", "/p/site", "/p/notes", "/p/vide"], "un chemin terminé par une barre rejoint son dossier");
+  assert.deepEqual(groups("", 1), [["octave", true, [id, "a"]], ["site", false, ["b"]], ["notes", false, ["d"]], ["vide", false, []]], "la limite vaut par dossier");
+  assert.deepEqual(groups("", 1, "c"), [["octave", true, [id, "a"]], ["site", false, ["b", "c"]], ["notes", false, ["d"]], ["vide", false, []]],
+    "la session relue reste dans son dossier au-delà de la limite");
+  assert.deepEqual(groups("site"), [["site", false, ["b", "c"]]], "le nom du dossier trouve toutes ses sessions");
+  assert.deepEqual(groups("accueil"), [["site", false, ["b"]]]);
+  assert.deepEqual(groups("vide"), [["vide", false, []]], "un dossier sans session se trouve par son nom");
+  assert.deepEqual(groups("introuvable"), []);
+  // Sans lanceur, seule la session de la page, sous son dossier.
+  assert.deepEqual(folderGroups(state, undefined).map(group => [group.path, group.entries.map(entry => entry.id)]), [["/p/octave", [id]]]);
+  // Avant que le moteur ne donne son dossier, celui du lanceur sert.
+  const early = { ...state, session: { ...state.session!, cwd: "" } };
+  assert.deepEqual(folderGroups(early, { ...home, current: "/p/octave" }).slice(0, 1).map(group => [group.path, group.current, group.entries.map(entry => entry.id)]),
+    [["/p/octave", true, [id, "a"]]], "pas de dossier inconnu au chargement");
+
+  // Repli : au départ, le dossier de la page et celui de la session relue sont dépliés ; pendant une recherche, tous le sont.
+  const [octave, site, notes] = folderGroups(state, home);
+  const open = (folds: Record<string, boolean>, searching: boolean, pastOpen?: string) =>
+    [octave!, site!, notes!].map(group => folderOpen(group, { folds, searching, pastOpen }));
+  assert.deepEqual(open({}, false), [true, false, false]);
+  assert.deepEqual(open({}, false, "d"), [true, false, true]);
+  assert.deepEqual(open({ "/p/octave": false, "/p/site": true }, false), [false, true, false], "le choix de l'utilisateur l'emporte");
+  assert.deepEqual(open({}, true), [true, true, true]);
+  assert.deepEqual(open({ "/p/site": false }, true), [true, false, true]);
 });
