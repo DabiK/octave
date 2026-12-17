@@ -152,6 +152,15 @@ code { font-family: var(--mono); font-size: 0.92em; }
 /* Fil */
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .thread { width: 100%; max-width: 760px; margin: 0 auto; padding: 32px 24px 16px; display: flex; flex-direction: column; gap: 18px; }
+/* Un message et ses actions (Copier) : le message de l'utilisateur à droite, la réponse à gauche. */
+.turn.user { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.msg-actions { display: flex; gap: 2px; margin: -2px -6px 0; }
+.turn.assistant .msg-actions { align-self: flex-start; }
+.icon-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; color: var(--faint); cursor: pointer; }
+.icon-btn:hover { color: var(--text); background: var(--hover); }
+.icon-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.icon-btn.done { color: var(--green); }
+.icon-btn.failed { color: var(--red); }
 .bubble { align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 14px; background: var(--raised); font-size: 15px; }
 .message { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Réponses en Markdown */
