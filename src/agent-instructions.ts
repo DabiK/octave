@@ -12,8 +12,8 @@ const diskInstruction = "Chaque agent a son propre Python et le même accès au 
 // Adapter la requête, et non le transcript sauvegardé : une reprise peut changer de profil,
 // et un fork reçoit exactement les messages du principal, pas une nouvelle invite.
 export function sandboxInstructions(prompt: string, role: "parent" | "child"): string {
-  const limits = "Les enfants ne partagent pas l’accès au disque du principal. Leur dossier peut être en lecture seule et leur réseau restreint. Ils ne peuvent ni déléguer ni utiliser repl.image.";
-  const filter = " Comme principal, tu peux restreindre un enfant avec authorize=fonction sur task.spawn, task.run ou task.fork si la sandbox le permet. Seul True autorise, sans élargir les droits de l’hôte. Voir help(task.spawn).";
+  const limits = "Les enfants ne partagent pas l’accès au disque du principal : ils ne voient que leur dossier. Ils ne peuvent ni déléguer ni utiliser repl.image.";
+  const filter = " Comme principal, tu peux restreindre un enfant avec authorize=fonction sur task.spawn, task.run ou task.fork si la sandbox le permet. Sans filtre, un enfant de la VM Gondolin modifie son dossier et accède au web public. Seul True autorise, sans élargir les droits de l’hôte. Voir help(task.spawn).";
   const current = prompt.replace(diskInstruction, role === "parent" ? limits + filter : limits);
   return role === "parent" ? current : current.replace(imageInstruction,
     "Tu es dans un environnement enfant isolé. Travaille avec les chemins relatifs du dossier invité, pas les chemins absolus du parent. repl.image est indisponible.");

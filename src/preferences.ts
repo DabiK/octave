@@ -1,4 +1,4 @@
-import { isSandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
+import { isSandboxProfile, sandboxProfile, type SandboxProfile } from "./child-sandbox.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,8 @@ export function readPreferences(directory: string): Preferences {
     if (!data || typeof data !== "object" || Array.isArray(data)) return {};
     const { childSandbox, model, effort, compactAt, modelRetries, modelRetryMaxWait } = data as Record<string, unknown>;
     const count = (value: unknown, min: number, max: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
-    return { ...(isSandboxProfile(childSandbox) ? { childSandbox } : {}),
+    const sandbox = sandboxProfile(childSandbox);
+    return { ...(sandbox ? { childSandbox: sandbox } : {}),
       ...(typeof model === "string" && model ? { model } : {}), ...(typeof effort === "string" && effort ? { effort } : {}),
       ...(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT ? { compactAt } : {}),
       ...(count(modelRetries, 0, MAX_MODEL_RETRIES) ? { modelRetries: modelRetries as number } : {}),

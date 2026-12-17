@@ -1,31 +1,29 @@
 import { AgentRunError } from "./agent-run.ts";
-import type { KernelLaunch, KernelLauncher } from "./ports/kernel.ts";
+import type { KernelLauncher } from "./ports/kernel.ts";
 
-export type SandboxProfile = "local" | "gondolin" | "gondolin-rw";
+/** Profils des enfants : local, ou une micro-VM Gondolin en accès complet que seul `authorize=` restreint. */
+export type SandboxProfile = "local" | "gondolin";
 export function isSandboxProfile(value: unknown): value is SandboxProfile {
-  return value === "local" || value === "gondolin" || value === "gondolin-rw";
+  return value === "local" || value === "gondolin";
+}
+/** `gondolin-rw`, ancien profil en écriture, se lit comme `gondolin`, qui donne désormais l’accès complet. */
+export function sandboxProfile(value: unknown): SandboxProfile | undefined {
+  const name = value === "gondolin-rw" ? "gondolin" : value;
+  return isSandboxProfile(name) ? name : undefined;
 }
 
 /** Profil d'un moteur au démarrage : la variable, sinon la préférence, sinon local. Une variable vide vaut absente. */
 export function sandboxAtStartup(override?: string, preferred?: SandboxProfile): { session: SandboxProfile; override?: SandboxProfile } {
   if (!override) return { session: preferred ?? "local" };
-  if (!isSandboxProfile(override)) throw new AgentRunError("OCTAVE_CHILD_SANDBOX : local, gondolin ou gondolin-rw attendu.");
-  return { session: override, override };
+  const profile = sandboxProfile(override);
+  if (!profile) throw new AgentRunError("OCTAVE_CHILD_SANDBOX : local ou gondolin attendu.");
+  return { session: profile, override: profile };
 }
 
 /** Composition de la CLI et du diagnostic : le moteur ne connaît ni le SDK ni ses profils. */
 export async function childSandbox(profile: string | undefined): Promise<KernelLauncher | undefined> {
   if (sandboxAtStartup(profile).session === "local") return undefined;
   const { gondolinKernel } = await import("./infra/gondolin-kernel.ts");
-  function launcher(launch: KernelLaunch) {
-    return gondolinKernel({
-      readonly: profile === "gondolin" && !launch.isolatedRoot,
-      authorize: (_agent, action) => action.type === "filesystem",
-    });
-  }
-  return {
-    sandbox: profile,
-    start: launch => launcher(launch).start(launch),
-    startAuthorized: (launch, authorize) => launcher(launch).startAuthorized(launch, authorize),
-  };
+  // Accès complet au dossier de l’enfant et au réseau : seul le filtre `authorize=` du principal restreint.
+  return gondolinKernel({ authorize: () => true });
 }

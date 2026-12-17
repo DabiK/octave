@@ -37,10 +37,12 @@ def _remaining(deadline):
 def _socket(host, port, deadline):
     # Connexion directe à l'adresse contrôlée, même après redirection.
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    for _, _, _, _, address in addresses:
-        ip = ip_address(address[0])
-        if not ip.is_global or ip.is_multicast:
-            raise ValueError("Adresse réseau non publique")
+    # Dans une VM, le DNS rend une adresse fictive et l'hôte refuse lui-même les adresses internes.
+    if os.environ.get("HARNESS_NETWORK_GUARD") != "host":
+        for _, _, _, _, address in addresses:
+            ip = ip_address(address[0])
+            if not ip.is_global or ip.is_multicast:
+                raise ValueError("Adresse réseau non publique")
     failure = None
     for family, kind, protocol, _, address in addresses:
         sock = socket.socket(family, kind, protocol)

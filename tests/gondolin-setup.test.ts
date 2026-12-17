@@ -81,14 +81,14 @@ test("le test lance l’enfant comme un vrai, sans chemin imposé, exécute une 
   const host = await setup({ start: async (...args: unknown[]) => {
     assert.equal(args.length, 3, "ni image ni moteur de VM imposés : ceux d’un vrai enfant");
     const [profile, cwd, abort] = args as [string, string, AbortSignal];
-    assert.equal(profile, "gondolin-rw");
+    assert.equal(profile, "gondolin");
     assert.equal(abort.aborted, false);
     directory = cwd;
     assert.deepEqual(readdirSync(cwd), []);
     return { startup: { launchMs: 100, readyMs: 2000 }, async execute(code) { executed = !!code; return { status: "ok" }; },
       async close() { closed = existsSync(cwd); } };
   } });
-  assert.deepEqual(await host.test("gondolin-rw", signal), { ok: true, launchMs: 100, readyMs: 2000 });
+  assert.deepEqual(await host.test("gondolin", signal), { ok: true, launchMs: 100, readyMs: 2000 });
   assert.ok(executed && closed && !existsSync(directory));
 });
 
