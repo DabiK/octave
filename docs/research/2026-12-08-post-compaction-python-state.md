@@ -52,10 +52,9 @@ son callback est lié explicitement à `session.runtime`.
   sont pas coupés : ils sont omis. Les noms privés ignorés ne font pas partie
   de ce compte. La notice complète est bornée à 4608 unités UTF-16 ; la politique
   existante d'expurgation des credentials s'applique aussi à cette notice.
-- Le protocole upstream `list_names` est volontairement laissé intact : son
-  résultat n'est pas borné, son filtre exclut certains noms publics réservés et
-  emploie `isinstance(str)`, insuffisant pour éviter les méthodes de sous-classes.
-  Aucune modification vendor ni copie de code Rust n'est nécessaire.
+- Le protocole upstream `list_names` était laissé intact à cette date. Il a été
+  retiré du kernel le 17 décembre 2026, faute d'appelant. Aucune modification
+  vendor ni copie de code Rust n'était nécessaire.
 - La cellule d'inspection est refusée si une cellule ou un `host_request` est
   actif, y compris une requête provenant d'une tâche Python détachée. Le compteur
   hôte est libéré en `finally`. L'inspection dispose d'un délai local de 5 s et

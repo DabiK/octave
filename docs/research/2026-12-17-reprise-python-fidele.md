@@ -180,29 +180,42 @@ La sauvegarde sur disque reste donc nécessaire comme repli. C'est un lot d'arch
 
 ## Suite donnée le 17 décembre
 
-A1 est mis en œuvre, sous une forme plus simple que prévu. La sauvegarde regroupe les noms liés, avec le même parcours que le prototype. Chaque groupe est sérialisé d'un seul tenant, avec `dill` en `recurse=False`.
+A1 est mis en œuvre, sans le regroupement que proposait le prototype.
 
-- **Plus de rattachement après coup.** Une fonction ou une méthode de `__main__` est sérialisée avec une référence au namespace. Au rechargement, elle retrouve le namespace vivant. `_revive_with_live_globals` est donc retiré.
-- **Un nom fautif n'emporte pas son groupe.** Le parcours repère les ressources vivantes connues : socket, connexion `sqlite3`, thread, `Future`, générateur, coroutine. Le groupe où le pickle en atteindrait une n'est pas sérialisé en vain. Ses noms qui l'atteignent sont écartés, et le reste est regroupé et sauvegardé de nouveau. Le parcours ne descend pas sous un objet qui se sérialise par son propre `__reduce__` ou `__getstate__` : une exception garde sa place même si sa trace mène à des frames, et une classe qui laisse son socket de côté est sauvegardée. Pour un objet que le parcours ne connaît pas, comme `itertools.count`, les noms du groupe sont essayés un par un.
-- **Un objet qui refuse l'inspection reste une feuille.** C'est le cas d'un `weakref.proxy` mort, qui lève dès qu'on lit sa classe. Sans cette règle, il faisait échouer toute la copie Python à chaque sauvegarde.
-- **Rechargement isolé.** Un groupe qui ne se relit pas ne perd que ses noms.
+**Version retenue : un pickle par nom, avec références persistantes.**
+
+- **Ordre :** chaque nom est sérialisé à part, dans l'ordre du namespace, avec `dill` en `recurse=False`.
+- **Liens :** un objet déjà sérialisé par un nom précédent est écrit comme une référence persistante vers lui (`persistent_id`). Ce n'est plus une copie, donc les liens tiennent sans regroupement.
+- **Objets écrits dans chaque pickle :** atomes, modules, et classes et fonctions retrouvées par leur nom. Ils ne créent aucune dépendance entre noms.
+- **Plus de rattachement après coup.** Une fonction de `__main__` est sérialisée avec une référence au namespace, et retrouve le namespace vivant au rechargement. `_revive_with_live_globals` est retiré.
+- **Rechargement dans l'ordre.** Chaque nom est lié au namespace dès qu'il est chargé : une fonction de `__reduce__` ou un `__setstate__` trouve les noms précédents. Un nom qui ne se charge pas ne perd que lui-même et les noms qui renvoient à ses objets.
+- **Échecs isolés.** Un nom qui ne se sérialise pas est écarté seul. Les noms qui dépassent le budget total sont écartés un à un, et les autres restent.
 - **Retirés aussi :** les requêtes de protocole `snapshot`, `restore` et `list_names`, que l'hôte n'envoyait jamais, et la copie finale sur fin de stdin.
 - **Ancien format :** une copie Python d'avant ce changement n'est plus relue. La conversation reprend, et la notice nomme toutes les variables comme non restaurées.
 
-Mesures sur la sonde de la section « Expérience locale », par le vrai chemin du kernel :
+**Pourquoi pas de groupes.** Une première version regroupait les noms liés et sérialisait chaque groupe d'un seul tenant. La relecture distincte y a trouvé des défauts que les références persistantes évitent :
 
-- Identité des alias, `isinstance`, globales vivantes des méthodes et identité d'une fonction rangée dans des conteneurs : tous corrects.
+- un objet partagé par hasard, comme `()`, ou le dict d'un module, liait des noms indépendants ;
+- un groupe qui ne se relisait pas emportait tous ses noms ;
+- le code exécuté au chargement ne trouvait pas les noms du même groupe.
+
+**Mesures par le vrai chemin du kernel, sur la sonde de la section « Expérience locale » :**
+
+- Identité des alias, `isinstance`, globales vivantes des méthodes, identité d'une fonction rangée dans des conteneurs, méthode liée d'une liste : tous corrects.
 - Écartés et signalés : les mêmes noms qu'avant (générateur, `itertools.count`, socket, connexion `sqlite3`, thread, `Future`, variable de plus de 16 Mio).
 - Restent faux sans signal : `Popen` (rendu `poll() == 0` alors que le processus vit encore, orphelin), le contenu d'un `lru_cache` (vidé), la trace d'une exception et le fichier ouvert (rendu fermé).
 
-| Charge de la section « Coût de la sauvegarde », N = 120 000 | avant | après |
+| Dix listes de 120 000 dicts, mesurées l'une après l'autre sur la même machine | `main` | après |
 |---|---|---|
-| sauvegarde | 7,3 s | 8,8 à 9,2 s |
-| restauration | 1,3 s | 0,19 s |
+| sauvegarde, charge de la section « Coût de la sauvegarde » | 7,3 s | 9,6 à 10,2 s |
+| restauration, même charge | 1,3 s | 0,26 s |
+| sauvegarde, avec un socket rangé dans une liste qui tient les dix | 10,3 s | 9,6 s |
 
-Sur les mêmes dix listes, sans les `bytes`, la sauvegarde prend 8,6 à 9,2 s. Avec un socket rangé dans une liste qui tient les dix, elle prend 12,9 à 13,7 s. Le groupe n'est plus sérialisé en vain, et le surcoût de 4 s vient des parcours supplémentaires. Avant cette détection, la même charge prenait 28 s, proche du délai de 30 s d'une cellule.
+Le surcoût de la sauvegarde vient de `persistent_id`, que le pickler Python de `dill` appelle pour chaque objet. Désactiver le ramasse-miettes pendant la sauvegarde n'y change rien. Une liste de dix millions de flottants, écartée pour sa taille, culmine à 0,43 Gio de mémoire résidente, contre 0,46 Gio avant.
 
-Cinq scénarios ont été ajoutés à [reprise-apres-fermeture.feature](../../features/reprise-apres-fermeture.feature). Ceux sur l'identité et sur les liens échouaient avant la modification.
+**Limite connue.** Une classe qui se rencontre elle-même pendant sa propre sérialisation ne se recharge pas. C'est le cas de `Base` quand un `__init_subclass__` range ses sous-classes dans une liste de `Base`. `dill` l'écrit alors par son nom, `__main__.Base`, qui n'existe pas encore au chargement. `Base`, ses sous-classes et leurs instances sont signalées non restaurées ; les autres noms reviennent.
+
+Neuf scénarios ont été ajoutés à [reprise-apres-fermeture.feature](../../features/reprise-apres-fermeture.feature).
 
 ## Limites de cette note
 
