@@ -198,7 +198,7 @@ test("Gondolin traduit les lectures pour le filtre sans modifier les actions de 
   await file.close();
   const operations = (actions: KernelAction[]) => actions.map(a => a.type === "filesystem" && a.operation);
   assert.deepEqual(operations(host), ["readdir", "lstat", "stat", "access", "open", "read", "truncate"]);
-  assert.deepEqual(operations(filtered), ["list", "stat", "stat", "stat", "read", "read", "truncate"]);
+  assert.deepEqual(operations(filtered), ["list", "stat", "stat", "stat", "read", "read", "write"]);
   assert.deepEqual(filtered[4], { type: "filesystem", operation: "read", path, flags: "r" });
   await assert.rejects(provider.open(`${root}/.env.local`, "r"), denied);
   await assert.rejects(provider.lstat(`${root}/.env.local`), denied);
@@ -233,8 +233,9 @@ test("Gondolin contrôle les deux noms d’un renommage ou d’un lien, avec un 
   for (const operation of ["rename", "link"] as const) {
     await assert.rejects(provider[operation]!(oldPath, newPath), { code: "EACCES" });
     const raw = { type: "filesystem", operation, oldPath, newPath };
-    assert.deepEqual(host.splice(0), [raw]);
-    assert.deepEqual(filtered.splice(0), [{ ...raw, path: oldPath }, { ...raw, path: newPath }]);
+    assert.deepEqual(host.splice(0), [raw], "l’hôte garde le nom brut de l’opération");
+    const write = { ...raw, operation: "write" };
+    assert.deepEqual(filtered.splice(0), [{ ...write, path: oldPath }, { ...write, path: newPath }]);
   }
   assert.equal(existsSync(join(vm.launch.cwd, ".env")), false);
   writeFileSync(join(vm.launch.cwd, ".env"), "privé");
@@ -242,6 +243,44 @@ test("Gondolin contrôle les deux noms d’un renommage ou d’un lien, avec un 
   assert.deepEqual(filtered.map(a => a.type === "filesystem" && a.path), [newPath, oldPath]);
   await provider.rename(oldPath, "/tmp/workspace/autre");
   assert.equal(readFileSync(join(vm.launch.cwd, "autre"), "utf8"), "abc");
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin range toute modification sous write : refuser write arrête aussi suppression, renommage et création", async t => {
+  const vm = fake(t);
+  const seen = new Set<string>();
+  const child = await gondolinKernel({ authorize: allow }).startAuthorized(vm.launch, (_, action) => {
+    if (action.type !== "filesystem") return false;
+    seen.add(action.operation);
+    return action.operation !== "write";
+  });
+  const provider = await router(vm.options());
+  const cwd = vm.launch.cwd, root = "/tmp/workspace", path = `${root}/texte`, denied = { code: "EACCES" };
+  writeFileSync(join(cwd, "texte"), "abc");
+  mkdirSync(join(cwd, "dossier"));
+  await provider.readdir(root);
+  await provider.lstat(path);
+  await provider.stat(path);
+  await provider.access!(path);
+  const file = await provider.open(path, "r");
+  await file.read(Buffer.alloc(3), 0, 3, 0);
+  await assert.rejects(file.write(Buffer.from("x"), 0, 1, 0), denied);
+  await assert.rejects(file.truncate(0), denied);
+  await file.close();
+  await assert.rejects(provider.open(path, "w"), denied);
+  await assert.rejects(provider.writeFile!(path, "x"), denied);
+  await assert.rejects(provider.unlink(path), denied);
+  await assert.rejects(provider.rename(path, `${root}/autre`), denied);
+  await assert.rejects(provider.link!(path, `${root}/double`), denied);
+  await assert.rejects(provider.symlink!("texte", `${root}/lien`), denied);
+  await assert.rejects(provider.chmod!(path, 0o777), denied);
+  await assert.rejects(provider.mkdir(`${root}/neuf`), denied);
+  await assert.rejects(provider.rmdir(`${root}/dossier`), denied);
+  assert.equal(readFileSync(join(cwd, "texte"), "utf8"), "abc");
+  assert.ok(existsSync(join(cwd, "dossier")));
+  for (const name of ["autre", "double", "lien", "neuf"]) assert.equal(existsSync(join(cwd, name)), false, name);
+  assert.deepEqual([...seen].sort(), ["list", "read", "stat", "write"], "le filtre ne voit que quatre catégories");
   vm.finish();
   await child.closed;
 });

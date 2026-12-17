@@ -60,10 +60,10 @@ async def authorize(a):
     await asyncio.sleep(0)
     if a.type == 'http':
         return (a.method, a.origin, a.pathname) == ('GET', 'https://exemple.test', '/doc')
-    return (a.operation == 'rename' and a.path is None and a.old_path.name == 'a'
+    return (a.operation == 'write' and a.path is None and a.old_path.name == 'a'
             and a.new_path.as_posix() == '/projet/b')`, t.signal);
   t.after(() => evaluator.close());
-  const rename = { type: "filesystem", operation: "rename", oldPath: "/projet/a", newPath: "/projet/b" } as const;
+  const rename = { type: "filesystem", operation: "write", oldPath: "/projet/a", newPath: "/projet/b" } as const;
   const actions = Array.from({ length: 32 }, () => [http, { ...http, method: "POST" }, rename,
     { ...rename, newPath: "/projet/.env" }]).flat();
   assert.deepEqual(await Promise.all(actions.map(a => evaluator.authorize(agent, a))),
