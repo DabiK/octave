@@ -33,19 +33,21 @@ When("le système impose ses couleurs en contraste forcé", async function (this
   await expect.poll(() => new BrandView(this.app.page).forcedColors(), { message: "contraste forcé" }).toBe(true);
 });
 
-// En contraste forcé, le navigateur peint les fonds de la couleur de la page : un logo peint par son fond y disparaîtrait.
-// Le logo garde ici la couleur du texte du thème, pas celle que le système impose au texte : on vérifie qu'il se détache du fond.
-Then(/^en contraste forcé, (la barre latérale|la page d'accès|le premier lancement) montre encore le logo d'Octave devant son nom, (clair sur fond sombre|foncé sur fond clair)$/,
+// En contraste forcé, le navigateur peint les fonds de la couleur de la page et impose sa couleur au texte : le logo, peint
+// par son fond, doit prendre cette couleur imposée, ni celle du fond (il disparaîtrait), ni celle du texte du thème.
+Then(/^en contraste forcé, (la barre latérale|la page d'accès|le premier lancement) montre le logo d'Octave devant son nom dans la couleur imposée au texte, (clair sur fond sombre|foncé sur fond clair)$/,
   async function (this: OctaveWorld, place: Place, contrast: string) {
     const view = new BrandView(this.app.page);
     expect(await view.forcedColors()).toBe(true);
+    const imposed = await view.imposedTextColor();
     const brand = view.at(place);
     await expect(brand).toHaveText("Octave");
     const light = contrast.startsWith("clair");
+    // L'écart montre, en cas d'échec, quelle couleur le logo ou le texte a gardée.
     await expect.poll(async () => {
       const look: BrandLook = await BrandView.look(brand);
-      const logo = luminance(look.logoColor), text = luminance(look.textColor), ground = luminance(look.background);
-      const apart = (value: number) => light ? value - ground > 0.5 && ground < 0.5 : ground - value > 0.5 && ground >= 0.5;
-      return look.logo && apart(logo) && apart(text);
-    }, { message: `logo ${contrast} en contraste forcé` }).toBe(true);
+      const text = luminance(look.textColor), ground = luminance(look.background);
+      const apart = light ? text - ground > 0.5 && ground < 0.5 : ground - text > 0.5 && ground >= 0.5;
+      return { logo: look.logo, logoColor: look.logoColor, textColor: look.textColor, apart };
+    }, { message: `logo ${contrast} en contraste forcé` }).toEqual({ logo: true, logoColor: imposed, textColor: imposed, apart: true });
   });
