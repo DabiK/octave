@@ -160,7 +160,7 @@ except Exception as error:
   assert.ok(!readFileSync(log.path, "utf8").includes("widget_shown"), "rien au journal");
 });
 
-test("Une variable ui de l'agent passe dans une branche et dans la reprise ; seule la façade des widgets est écartée", timeout, async t => {
+test("Une variable ui de l'agent entre dans les copies de branche et de reprise ; seule la façade des widgets en est écartée", timeout, async t => {
   for (const widgets of [false, true]) {
     const dir = folder(t);
     const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: dir, resourceDiscovery: "none", widgets });

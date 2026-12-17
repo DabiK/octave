@@ -36,7 +36,7 @@ await w.pin(True); await w.close(); await ui.list()
 - **Lien avec l'outil d'attente.** `wait_any` accepte une poignée de widget, car `w.wait()` équivaut à `next_event()`.
 - **Événements en attente.** Un événement non lu s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). L'agent n'a donc jamais à bloquer une cellule en attendant un clic.
 - **Durée de vie.** Un widget survit au tour : seules les attentes en cours sont annulées en fin de tour. Le moteur garde le HTML et la dernière donnée en mémoire, et les renvoie à toute page qui se connecte, comme les questions ouvertes.
-- **Sans interface.** `ui.show` refuse clairement quand aucune interface ne peut afficher de widget, par exemple en `npm start`.
+- **Sans interface.** La façade n'existe qu'avec `OCTAVE_WIDGETS=on`, pour le moteur de la GUI : en `npm start` ou dans le terminal, `ui` n'existe pas. Si aucune page n'est branchée au moteur, `ui.show` refuse clairement.
 
 ## Côté page : l'objet `octave`
 
@@ -226,6 +226,8 @@ Un second relecteur a lu les commits que personne n'avait relus et le comporteme
 
 - `1829dd41d` (`fix`) n'a de test que pour son texte d'aide. Le contrôle du focus, l'appel de `placeProposal`, la limite d'abonnements et le débit des erreurs vivent dans la vue et ne sont pas testés hors navigateur.
 - La remise hors plafond d'une page qui revient repousse la coupure du client lent à la trame suivante. Sur un vrai socket, une page coupée qui revient reçoit de nouveau tous ses widgets. Ce n'est pas vérifié.
+- L'invite n'est pas recalculée à la reprise. Une session lancée avec le drapeau puis reprise sans lui garde la consigne des widgets, alors que `ui` n'existe plus ; dans l'autre sens, la façade existe sans consigne.
+- Avec le drapeau, une variable `ui` de l'agent est sauvegardée, mais la façade la remplace à la reprise, car le bootstrap passe après la restauration. `reminder` suit la même règle.
 
 ### Limites connues
 
