@@ -18,6 +18,37 @@ Fonctionnalité: Reprise d'une session après fermeture (lot L2)
     Alors le premier message envoyé au principal nomme cette variable comme non restaurée
     Et le journal de la nouvelle session enregistre la reprise avec la liste des noms non restaurés
 
+  Scénario: les classes, les méthodes et les objets partagés reviennent à l'identique
+    Étant donné une session dont l'espace Python contient une classe définie en cellule, une instance, une fonction rangée dans une liste et deux noms pour une même liste
+    Quand on la relance avec --resume
+    Alors l'instance est encore une instance de sa classe et ses méthodes lisent et modifient les variables vivantes
+    Et la fonction rangée dans la liste est la même fonction
+    Et les deux noms désignent encore la même liste
+
+  Scénario: une valeur non sérialisable n'emporte que les noms qui en dépendent
+    Étant donné une session dont une liste partagée par deux noms est aussi rangée avec un socket dans une troisième variable
+    Et une autre liste partagée de la même façon est rangée avec un compteur itertools.count
+    Quand on la relance avec --resume
+    Alors seules les variables qui contiennent le socket ou le compteur sont signalées comme non restaurées
+    Et les noms partagés désignent encore la même liste
+
+  Scénario: un objet qui laisse lui-même sa ressource vivante de côté est restauré
+    Étant donné une session dont une instance garde un socket mais ne sauvegarde que ses autres champs
+    Et dont une variable garde une exception levée
+    Quand on la relance avec --resume
+    Alors aucune variable n'est signalée comme non restaurée
+
+  Scénario: un objet qui refuse l'inspection ne bloque pas la sauvegarde
+    Étant donné une session dont l'espace Python contient un weakref.proxy mort et une valeur ordinaire
+    Quand on la relance avec --resume
+    Alors la valeur ordinaire est restaurée
+
+  Scénario: une copie Python d'un ancien format reprend la conversation et nomme les variables perdues
+    Étant donné une session dont la copie Python a été écrite dans un format que le kernel ne relit plus
+    Quand on la relance avec --resume
+    Alors le tour se déroule normalement
+    Et le premier message envoyé au principal nomme chaque variable sauvegardée comme non restaurée
+
   Scénario: un échec de sauvegarde ne casse pas le tour
     Étant donné une session dont la sauvegarde de reprise ne peut pas s'écrire
     Quand un tour se termine

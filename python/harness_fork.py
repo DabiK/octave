@@ -1,7 +1,6 @@
-"""Namespace copy for forks, on the vendor snapshot/restore functions.
+"""Namespace copy for forks and resume, on the kernel's _snapshot_state/_restore_state.
 
-Called from inside a cell: the fork request itself runs in the parent's cell,
-so the copy cannot go through the kernel's queued snapshot request.
+Called from inside a cell: the fork request itself runs in the parent's cell.
 """
 import json
 import os
@@ -22,13 +21,10 @@ def _namespace():
 
 
 def _write_snapshot(directory, excluded=()):
-    namespace = _namespace()
-    if excluded:
-        namespace = {name: value for name, value in namespace.items() if isinstance(name, str) and name not in excluded}
+    # The live namespace itself: the grouping walk stops at it, functions keep it as their globals.
     with file_guard.suppress():
         result = _repl._snapshot_state(
-            namespace, os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'),
-            _repl.DEFAULT_SNAPSHOT_MAX_BYTES, _repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, False)
+            _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'), set(excluded))
     if 'error' in result:
         raise RuntimeError(f"copie Python impossible ({result['error']})")
     return result
@@ -73,11 +69,12 @@ def snapshot():
 
 
 def restore(directory, report_path=None):
-    """Load a snapshot and return its report to the host."""
+    """Load a snapshot and return its report to the host. An unreadable copy loses all its names."""
     with file_guard.suppress():
         result = _repl._restore_state(_namespace(), os.path.join(directory, 'state.bin'))
-    if 'error' in result or result.get('reason'):
-        raise RuntimeError(f"fork: restauration impossible ({result.get('error') or result.get('reason')})")
+        if 'error' in result:
+            with open(os.path.join(directory, 'manifest.json')) as manifest:
+                result = {'restored': [], 'failed': [{'name': name} for name in json.load(manifest)['savedNames']]}
     report = {'restored': len(result['restored']), 'failed': [row['name'] for row in result['failed'] if row['name'] not in FACADES]}
     if report_path is None:
         report['failed'] = report['failed'][:64]
