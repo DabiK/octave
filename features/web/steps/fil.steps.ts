@@ -149,7 +149,7 @@ Then("la cellule {int} du fil indique sa durée", async function (this: OctaveWo
 Then("la cellule {int} du fil montre la sortie {texte} sur {texte}", async function (this: OctaveWorld, number: number, text: string, channel: string) {
   const view = details(this);
   await expect(view.channels(number)).toHaveText([channel]);
-  await expect(view.output(number)).toHaveText(text);
+  await expect(view.output(number, channel)).toHaveText(text);
 });
 
 Then("la cellule {int} du fil est en erreur", async function (this: OctaveWorld, number: number) {

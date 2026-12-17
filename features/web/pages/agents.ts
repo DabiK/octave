@@ -19,7 +19,7 @@ export class AgentsView {
   rowState(name: string): Locator { return this.row(name).locator(".nav-state"); }
 
   /** Noms des agents dans l'ordre de la barre latérale : des morceaux du nom de chaque bouton, d'où la classe. */
-  get rowNames(): Locator { return this.app.sidebar.agentLists.locator(".ellipsis"); }
+  get rowNames(): Locator { return this.app.sidebar.agentLists.getByRole("listitem").locator(".ellipsis"); }
 
   /** Retrait de la ligne, en pixels : un agent délégué par un worker est plus en retrait que lui. */
   async indent(name: string): Promise<number> {

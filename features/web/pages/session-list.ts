@@ -23,8 +23,8 @@ export class SessionList {
     this.search = sidebar.root.getByRole("searchbox", { name: "Rechercher une session" });
   }
 
-  /** Noms des dossiers, dans l'ordre de la barre. */
-  get folderNames(): Locator { return this.root.getByRole("heading", { level: 3 }); }
+  /** Noms des dossiers, dans l'ordre de la barre : les titres de la liste nommée par le titre « Sessions ». */
+  get folderNames(): Locator { return this.root.getByRole("list", { name: "Sessions", exact: true }).getByRole("heading", { level: 3 }); }
 
   /** Entrée d'un dossier : son titre, son bouton de nouvelle session et ses sessions dépliées. */
   folder(name: string): Locator {

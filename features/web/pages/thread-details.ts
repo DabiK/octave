@@ -56,8 +56,10 @@ export class ThreadDetails {
   /** Fragment coloré du code de la cellule dépliée dont le texte est exactement `text`. */
   codeToken(number: number, text: string): Locator { return this.code(number).locator("span").filter({ hasText: exactly(text) }); }
 
-  /** Sortie affichée de la cellule dépliée : le panneau du canal choisi. */
-  output(number: number): Locator { return this.thread.cellBody(number).getByRole("tabpanel"); }
+  /** Sortie affichée de la cellule dépliée : le panneau des canaux, nommé par le canal choisi s'il est donné. */
+  output(number: number, channel?: string): Locator {
+    return this.thread.cellBody(number).getByRole("tabpanel", channel === undefined ? {} : { name: channel, exact: true });
+  }
 
   /** Canaux de sortie proposés : « stdout », « erreur »… */
   channels(number: number): Locator {
