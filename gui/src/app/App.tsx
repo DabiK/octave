@@ -19,25 +19,27 @@ import { Variables } from "../pages/session/Variables.tsx";
 import { Lots } from "../pages/session/Lots.tsx";
 import { Branches } from "../pages/session/Branches.tsx";
 import { Home } from "../pages/Home.tsx";
-import { PENDING } from "../protocol/launcher.ts";
-import type { Home as HomeData, Journal, Launcher } from "../protocol/launcher.ts";
+import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { Past } from "../pages/Past.tsx";
 import { WidgetHostContext } from "../components/thread/Widget.tsx";
 import type { ThemeControl } from "../preferences/theme.ts";
 import type { SidebarWidthControl } from "../preferences/sidebar-width.ts";
 import { SidebarResizer } from "../components/layout/SidebarResizer.tsx";
 import type { DetailWidthControl } from "../preferences/detail-width.ts";
+import { NotFound } from "../pages/NotFound.tsx";
+import { navigate } from "./history.ts";
+import { useOtherSession, usePageRoute } from "./session-route.ts";
+import type { SessionRoute, View } from "./route.ts";
 
-type View = "thread" | "cells" | "variables" | "lots" | "branches";
-type Page = "session" | "settings" | "onboarding" | "home" | "past";
-
-export function App({ store, client, launcher, pending, theme, sidebar, detailWidth }: { store: Store; client: EngineClient; launcher?: Launcher; pending?: string; theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl }) {
+export function App({ engine, initialSession, matched, store, client, launcher, theme, sidebar, detailWidth }: {
+  engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
+  theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl;
+}) {
   useStore(store);
   const { state, connection } = store;
-  const [view, setView] = useState<View>("thread");
-  const [agentId, setAgentId] = useState("");
-  const [cell, setCell] = useState<string>();
-  const [page, setPage] = useState<Page>("session");
+  const route = usePageRoute(matched, state.session?.id);
+  const sessionId = state.session?.id ?? initialSession;
+  const [onboarding, setOnboarding] = useState(false);
   const offered = useRef(false);
   const [home, setHome] = useState<HomeData>();
   const [homeError, setHomeError] = useState<string>();
@@ -48,17 +50,24 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
   };
   // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
   useEffect(readHome, [launcher, state.session?.activity === "turn"]);
-  const openHome = () => { setPage("home"); readHome(); };
-  // Session passée lue dans son journal, sans moteur.
-  const [past, setPast] = useState<{ id: string; journal?: Journal; error?: string }>();
-  const openPast = (id: string) => {
-    if (!launcher) return;
-    setPast({ id }); setPage("past"); setAgentId("");
-    launcher.journal(id).then(journal => setPast(now => now?.id === id ? { id, journal } : now),
-      cause => setPast(now => now?.id === id ? { id, error: cause instanceof Error ? cause.message : "Journal illisible." } : now));
-  };
+  const openHome = () => { navigate({ page: "home" }); readHome(); };
+  const openSettings = () => navigate({ page: "settings" });
+  const past = useOtherSession(route, sessionId, launcher, home, homeError);
   // Relue une fois par journal, partagée par la barre latérale (ses agents) et la vue de lecture.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
+  const threadAgent = route.page === "session" && route.view === "thread" ? route.agentId : undefined;
+  const source = past ? pastState : connection.phase === "live" ? state : undefined;
+  const missingAgent = threadAgent && threadAgent !== "main" && source && !Object.hasOwn(source.agents, threadAgent);
+  const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher);
+  const page = unknown ? "unknown" : past ? "past" : route.page === "root" ? "session" : route.page;
+  // Le fil masqué garde son agent, son défilement et ses widgets pendant la consultation d'une autre page.
+  const lastSession = useRef<SessionRoute | undefined>(undefined);
+  if (route.page === "session" && page === "session") lastSession.current = route;
+  const { view = "thread", agentId = "", cell } = lastSession.current ?? {};
+  const openThread = (agent?: string, id = sessionId) => {
+    if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
+  };
+  const returnToSession = () => openThread();
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien, et le titre de la conversation.
   const lineage = useLineage(launcher, state.session?.resumedFrom, state.session?.id, connection.phase === "live");
   const title = (continuesConversation(state) ? lineage.title : undefined) || state.title;
@@ -67,55 +76,54 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
-  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setPage("onboarding"); } }, [unconnected]);
-  useEffect(() => { document.title = title ? `${title} · Octave` : "Octave"; }, [title]);
-  // Premier message saisi sur l'accueil : envoyé une fois, quand le moteur de cette page peut l'accepter.
-  const sentPending = useRef(!pending?.trim());
-  const ready = live && state.session?.activity === "idle" && state.settings?.available === true;
-  useEffect(() => {
-    if (!ready || sentPending.current || !pending) return;
-    sentPending.current = true;
-    void client.send(pending).then(outcome => { if (outcome.ok) try { sessionStorage.removeItem(PENDING); } catch { /* Rien à effacer. */ } });
-  }, [ready]);
+  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding(true); } }, [unconnected]);
+  const pageTitle = page === "past" ? past?.journal?.session.title || pastState?.title
+    : page === "settings" ? "Réglages" : page === "home" ? "Nouvelle session" : page === "unknown" ? "Adresse inconnue" : title;
+  useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
-  const child = agentId && agentId !== "main" ? state.agents[agentId] : undefined;
+  const child = agentId && agentId !== "main" && Object.hasOwn(state.agents, agentId) ? state.agents[agentId] : undefined;
   const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text) };
-  const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
+  const openView = (view: View, agent = agentId, cell?: number) => {
+    if (view === "thread") { openThread(agent); return; }
+    if (sessionId) navigate({ page: "session", sessionId, view, agentId: agent || undefined, cell });
+  };
+  const openCells = (agent: string, key?: string) => openView("cells", agent, key ? state.cells[key]?.number : undefined);
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
     : everLive.current ? undefined
     : connection.phase === "offline" ? "Moteur injoignable pour l’instant"
     : connection.phase === "replaying" ? "Relecture du journal…" : connection.phase === "connecting" ? "Connexion au moteur…" : undefined;
   const tab = (id: View, label: string) => (
-    <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>
+    <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => openView(id)}>{label}</button>
   );
-  if (page === "onboarding") return (
-    <div class="app column">
-      <Boundary name="Connexion">
-        <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
-      </Boundary>
-      <Boundary name="Connexion aux fournisseurs">
-        <Onboarding state={state} client={client} live={live} onDone={() => setPage("session")} />
-      </Boundary>
-    </div>
-  );
-  return (
-    <div class="app">
+  return (<>
+    {onboarding && (
+      <div class="app column">
+        <Boundary name="Connexion">
+          <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
+        </Boundary>
+        <Boundary name="Connexion aux fournisseurs">
+          <Onboarding state={state} client={client} live={live} onDone={() => setOnboarding(false)} />
+        </Boundary>
+      </div>
+    )}
+    <div class="app" hidden={onboarding}>
       <Boundary name="Agents">
         <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
-          pastOpen={page === "past" ? past?.id : undefined} pastState={pastState} pastSelected={page === "past" ? agentId || "main" : undefined}
-          onPast={launcher ? openPast : undefined} onPastAgent={id => setAgentId(id === "main" ? "" : id)}
-          onSelect={id => { setPage("session"); setAgentId(id === "main" ? "" : id); setView("thread"); }} onSettings={() => setPage("settings")} />
+          pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
+          onPast={id => openThread(undefined, id)} onPastAgent={id => openThread(id, past?.id)}
+          onSelect={id => openThread(id)} onSettings={openSettings} />
       </Boundary>
       {sidebar && <SidebarResizer control={sidebar} />}
-      {page === "settings" && (
+      {page === "unknown" && <NotFound onReturn={returnToSession} />}
+      {route.page === "settings" && (
         <main class="main">
           <Boundary name="Connexion">
             <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
           </Boundary>
           <Boundary name="Réglages">
-            <Settings state={state} client={client} live={live} theme={theme} />
+            <Settings section={route.section} state={state} client={client} live={live} theme={theme} />
           </Boundary>
         </main>
       )}
@@ -129,14 +137,14 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Session passée">
           <Boundary name="Session passée">
-            {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={agentId || "main"} onClose={() => setPage("session")} />
+            {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent || "main"} onClose={returnToSession} />
               : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div>
-                {past.error && <button class="btn" onClick={() => setPage("session")}>Fermer</button>}</div>}
+                {past.error && <button class="btn" onClick={returnToSession}>Fermer</button>}</div>}
           </Boundary>
         </main>
       )}
       <WidgetHostContext.Provider value={widgetHost}>
-      <main class="main" hidden={page === "settings" || page === "home" || page === "past"}>
+      <main class="main" hidden={page !== "session"}>
         <header class="topbar">
           <h1 class="title ellipsis">{child ? <><span class="muted">{title || "Nouvelle session"} › </span>{child.name}</> : title || "Nouvelle session"}</h1>
           <div class="grow" />
@@ -161,7 +169,7 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">
               <span class="grow-wide">{state.settings.reason ?? "Aucun accès au modèle."}</span>
-              <button class="btn" onClick={() => setPage(unconnected ? "onboarding" : "settings")}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
+              <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
             </div>
           )}
           <Boundary name="Questions">
@@ -173,12 +181,12 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
               {state.session?.activity === "turn" && (
                 <button class="btn" onClick={() => { void client.interrupt(); }}>Arrêter le tour</button>
               )}
-              <button class="btn" onClick={() => setAgentId("")}>Revenir à la session</button>
+              <button class="btn" onClick={returnToSession}>Revenir à la session</button>
               <button class="btn" onClick={() => openCells(child.id)}>Ses cellules</button>
             </div>
           ) : (
             <Boundary name="Saisie">
-              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+              <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                 takeDrafts={() => store.takeDrafts()} />
             </Boundary>
           )}
@@ -200,19 +208,19 @@ export function App({ store, client, launcher, pending, theme, sidebar, detailWi
         {view === "variables" && page === "session" && (
           <div class="view">
             <Boundary name="Variables">
-              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={setAgentId} detailWidth={detailWidth} />
+              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={agent => openView("variables", agent)} detailWidth={detailWidth} />
             </Boundary>
           </div>
         )}
         {view === "cells" && (
           <div class="view">
             <Boundary name="Cellules">
-              <Cells state={state} agentId={agentId} selected={cell} onAgent={setAgentId} onSelect={setCell} />
+              <Cells state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
             </Boundary>
           </div>
         )}
       </main>
       </WidgetHostContext.Provider>
     </div>
-  );
+  </>);
 }

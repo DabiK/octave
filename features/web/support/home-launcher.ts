@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import { After } from "@cucumber/cucumber";
 import { readHome, readJournal, rememberFolder } from "../../../gui/server/home.ts";
 import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
-import type { EngineAccess, Supervisor } from "../../../gui/server/static.ts";
+import type { Supervisor } from "../../../gui/server/static.ts";
 import { SessionLog } from "../../../src/session-log.ts";
 import { FakeControl } from "./fake-control.ts";
 import { FakeEngine } from "./fake-engine.ts";
@@ -131,6 +131,7 @@ export class HomeLauncher implements Supervisor {
   /** Session servie par un autre moteur simulé de ce lanceur, sous l'identifiant `id`. Il démarre avec la page. */
   serve(id: string, engine: FakeEngine, row: Omit<ListedSession, "startedAt" | "live">): void {
     if (this.world.gui) throw new Error("Un moteur du lanceur se prépare avant l'ouverture de l'interface.");
+    this.world.engines.set(id, engine);
     this.served.set(id, { engine, session: { id: engine.log.identity.sessionId, folder: this.path(row.folder), startedAt: engine.log.identity.startedAt,
       status: "active", model: MODEL, ...(row.title ? { title: row.title } : {}) } });
     const previous = this.world.beforeOpen;
@@ -146,10 +147,6 @@ export class HomeLauncher implements Supervisor {
     throw new Error(`Aucun moteur du lanceur ne sert la session « ${title} ».`);
   }
 
-  access(id?: string): EngineAccess | undefined {
-    return id === undefined || id === "principal" ? this.world.engine.access : this.served.get(id)?.engine.access;
-  }
-
   async home(engine: string): Promise<unknown> {
     const real = await readHome(this.settings, this.environment);
     const served = [...this.served.values()].map(item => item.session);
@@ -158,7 +155,7 @@ export class HomeLauncher implements Supervisor {
     const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
     return { folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
-      live: [...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
+      live: [this.world.engine.log.identity.sessionId, ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
       ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
 
@@ -176,13 +173,17 @@ export class HomeLauncher implements Supervisor {
    * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Ce lanceur ne reprend aucune autre session.
    */
   async start(request: StartRequest): Promise<string> {
-    for (const [id, item] of this.served) if (item.session.id === request.resume) return id;
+    if (request.resume) {
+      const id = this.world.engineForSession(request.resume);
+      if (id) return id;
+    }
     if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
     const engine = new FakeEngine();
     const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { openai: "oauth", "opencode-go": "key" });
     control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
     engine.hub.bindControl(control);
     const id = `m${this.served.size + 1}`;
+    this.world.engines.set(id, engine);
     this.served.set(id, { engine, session: { id: engine.log.identity.sessionId, folder: request.folder, startedAt: engine.log.identity.startedAt,
       status: "active", model: control.model } });
     await engine.start(this.world.gui!.origins);
@@ -225,7 +226,6 @@ export function homeLauncher(world: OctaveWorld): HomeLauncher {
   if (world.supervisor) throw new Error("Un autre lanceur simulé est déjà branché sur ce scénario.");
   const launcher = new HomeLauncher(world);
   world.supervisor = launcher;
-  world.resolveEngine = id => launcher.access(id);
   return launcher;
 }
 

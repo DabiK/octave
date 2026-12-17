@@ -1,3 +1,5 @@
+import { navigate } from "../../app/history.ts";
+import type { Section } from "../../app/route.ts";
 import { Sandbox } from "./Sandbox.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
@@ -13,8 +15,7 @@ import { ProviderAnalytics, useProviderUsage } from "../../components/providers/
 const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["sandbox", "Sandbox des sous-agents"], ["appearance", "Apparence"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
-export function Settings({ state, client, live, theme }: { state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
-  const [section, setSection] = useState<(typeof sections)[number][0]>("providers");
+export function Settings({ state, client, live, theme, section = "providers" }: { section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
   const request = useRequest(client);
@@ -24,7 +25,7 @@ export function Settings({ state, client, live, theme }: { state: AppState; clie
   return (
     <div class="settings">
       <nav class="settings-nav" aria-label="Rubriques">
-        {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>)}
+        {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => navigate({ page: "settings", section: id }, { replace: id === section })}>{label}</button>)}
       </nav>
       <section class="settings-body">
         <h1 class="settings-title">Réglages</h1>

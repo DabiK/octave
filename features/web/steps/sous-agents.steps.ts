@@ -73,7 +73,7 @@ const plan = (world: OctaveWorld) => {
   return found;
 };
 const view = (world: OctaveWorld) => new AgentsView(world.app);
-const idOf = (world: OctaveWorld, name: string) => plan(world).byName(name).id;
+export const idOf = (world: OctaveWorld, name: string) => plan(world).byName(name).id;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 Given("un principal qui lance pendant son tour :", function (this: OctaveWorld, table: DataTable) {

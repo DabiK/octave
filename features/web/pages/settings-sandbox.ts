@@ -3,7 +3,7 @@ import { SettingsPage } from "./settings.ts";
 
 export class SandboxSettings extends SettingsPage {
   async open(app: OctavePage, reload = false) {
-    if (reload) { await this.page.reload(); await app.composer.waitLive(); }
+    if (reload) await app.reload();
     await app.sidebar.settings.click();
     await this.section("Sandbox des sous-agents").click();
   }

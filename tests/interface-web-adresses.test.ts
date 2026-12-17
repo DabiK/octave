@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { resolvePage, startGuiServer } from "../gui/server/static.ts";
+import type { EngineAccess } from "../gui/server/static.ts";
+import { createLauncher, takePending } from "../gui/src/protocol/launcher.ts";
+import { formatRoute, parseRoute } from "../gui/src/app/route.ts";
+import { markReload, otherSessionStep } from "../gui/src/app/session-route.ts";
+
+const first = "11111111-1234-1234-1234-123456789abc";
+const second = "22222222-1234-1234-1234-123456789abc";
+const previous = "33333333-1234-1234-1234-123456789abc";
+const base = `/sessions/${second}`;
+const agent = "child:1/été ?#&+";
+const encoded = encodeURIComponent(agent);
+
+test("chaque vue retrouve son adresse, sa section, son agent et son numéro de cellule", () => {
+  for (const address of ["/", "/?moteur=m2", "/sessions/new", base, `${base}/agents/${encoded}`, `${base}/cells`,
+    `${base}/cells?agent=`, `${base}/cells?agent=${encoded}`, `${base}/cells/2`, `${base}/cells/2?agent=main`,
+    `${base}/variables`, `${base}/variables?agent=${encoded}`, `${base}/lots`, `${base}/branches`,
+    "/settings", "/settings/providers", "/settings/model", "/settings/sandbox", "/settings/appearance"]) {
+    const url = new URL(address, "http://localhost");
+    const route = parseRoute(url.pathname, url.search);
+    assert.notEqual(route.page, "unknown", address);
+    assert.equal(formatRoute(route), address);
+  }
+  assert.deepEqual(parseRoute(`${base}/agents/${encoded}`, ""), { page: "session", view: "thread", sessionId: second, agentId: agent });
+  assert.deepEqual(parseRoute(`${base}/cells/42`, `?agent=${encoded}`), { page: "session", view: "cells", sessionId: second, agentId: agent, cell: 42 });
+});
+
+test("une adresse mal formée ou une vue inconnue ne désigne aucune session", () => {
+  for (const path of ["/inconnue", "/sessions", "/sessions/m2", "/sessions/new/cells", `/sessions/${second.slice(1)}`,
+    `${base}/autre`, `${base}/agents/`, `${base}/agents/%zz`, `${base}/agents/a/b`, `${base}/cells/0`, `${base}/cells/-1`,
+    `${base}/cells/2.5`, `${base}/cells/2/suite`, `${base}/lots/abc`, "/settings/inconnu", "/settings/model/suite"]) {
+    const route = parseRoute(path, "?agent=main");
+    assert.equal(route.page, "unknown", path);
+    assert.equal(formatRoute(route), path + "?agent=main");
+  }
+});
+
+function directoryFixture() {
+  const engines: Record<string, EngineAccess> = {
+    principal: { id: "principal", sessionId: first, url: "ws://127.0.0.1:5001/", token: "a".repeat(64) },
+    m2: { id: "m2", sessionId: second, url: "ws://127.0.0.1:5002/", token: "b".repeat(64) },
+  };
+  const directory = {
+    engine: (id = "principal") => engines[id],
+    engineForSession: (session: string) => session === second || session === previous ? "m2" : session === first ? "principal" : undefined,
+  };
+  return { engines, directory };
+}
+
+test("la résolution d'une adresse sépare l'identité publique du moteur et ses secrets", () => {
+  const { engines, directory } = directoryFixture();
+  const page = (path: string) => resolvePage(new URL(path, "http://localhost"), directory);
+  assert.equal(page("/").redirect, `/sessions/${first}`);
+  assert.equal(page("/?moteur=m2").redirect, base);
+  assert.equal(page(`/sessions/${previous}/cells/2?agent=a%2Fb`).redirect, base + "/cells/2?agent=a%2Fb");
+  const live = page(base + "/lots?moteur=principal");
+  assert.equal(live.url, engines.m2!.url);
+  assert.match(live.meta, /content="m2".*content="vivante"/s);
+  assert.ok(!JSON.stringify(live).includes(engines.m2!.token));
+  const past = page(`/sessions/${crypto.randomUUID()}`);
+  assert.equal(past.url, engines.principal!.url);
+  assert.match(past.meta, /content="defaut"/);
+  assert.equal(page("/settings").url, engines.principal!.url);
+  assert.match(page("/?moteur=m%22%3E%3Cscript%3E%26").meta, /content="m&quot;&gt;&lt;script&gt;&amp;"/);
+  assert.equal(page("/?moteur=absent").url, null);
+  delete engines.principal;
+  assert.equal(page("/").redirect, undefined);
+});
+
+async function serve(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "octave-adresses-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "index.html"), "<!doctype html><head><title>Octave</title></head><body>Page</body>");
+  const { engines, directory } = directoryFixture();
+  const server = await startGuiServer({ root, ...directory });
+  t.after(() => server.close());
+  const origin = server.origins[0]!;
+  const get = (path: string, method = "GET") => fetch(origin + path, { method, redirect: "manual" });
+  return { server, engines, origin, get };
+}
+
+test("les vues et adresses inconnues reçoivent la page, les fichiers et les API absents restent introuvables", async t => {
+  const { get } = await serve(t);
+  for (const path of ["/sessions/new", "/settings/model", "/inconnu", "/sessions/faux/cells", `/sessions/${crypto.randomUUID()}/lots`]) {
+    const page = await get(path);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy")!, /connect-src 'self' ws:\/\/127\.0\.0\.1:5001;/);
+    assert.match(await page.text(), /<meta name="octave-correspondance" content="defaut">.*<body>Page/s);
+    const head = await get(path, "HEAD");
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), page.headers.get("content-length"));
+    assert.equal(await head.text(), "");
+  }
+  for (const path of ["/assets/absent", "/assets/absent.js", "/absent.xyz", "/api/absente"]) assert.equal((await get(path)).status, 404);
+});
+
+test("la CSP et les trois indications publiques désignent uniquement le moteur de l'adresse", async t => {
+  const { get, engines } = await serve(t);
+  const page = await get(`${base}/cells/1?moteur=principal`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-security-policy")!, /connect-src 'self' ws:\/\/127\.0\.0\.1:5002;/);
+  const body = await page.text();
+  assert.match(body, /<head>\s*<meta name="octave-moteur" content="m2">/);
+  assert.ok(body.includes(`<meta name="octave-session" content="${second}">`));
+  assert.match(body, /<meta name="octave-correspondance" content="vivante">.*<\/head>/s);
+  for (const { token } of Object.values(engines)) assert.ok(!body.includes(token));
+  const escaped = await get("/?moteur=" + encodeURIComponent('m"><script>&'));
+  assert.equal(escaped.status, 200);
+  assert.match(await escaped.text(), /content="m&quot;&gt;&lt;script&gt;&amp;"/);
+  assert.match(escaped.headers.get("content-security-policy")!, /connect-src 'self';/);
+});
+
+test("la racine, les anciens liens et les reprises redirigent vers le journal servi", async t => {
+  const { get, engines } = await serve(t);
+  const suffix = "/cells/3?agent=child%3A1%2F2&x=abc";
+  for (const [path, destination] of [["/", `/sessions/${first}`], ["/?moteur=m2", base], [`/sessions/${previous}${suffix}`, base + suffix]] as const) {
+    const page = await get(path);
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.get("location"), destination);
+    assert.equal(page.headers.get("cache-control"), "no-store");
+  }
+  delete engines.principal;
+  assert.equal((await get("/")).status, 200);
+});
+
+test("le lien d'ouverture porte la session connue, sinon le moteur, et sa clé reste dans le fragment", async t => {
+  const { server, engines, origin } = await serve(t);
+  const link = new URL(server.mintLink("m2"));
+  assert.equal(link.origin, origin);
+  assert.equal(link.pathname + link.search, base);
+  assert.match(link.hash, /^#cle=[a-f0-9]{64}$/);
+  assert.ok(!link.href.includes(engines.m2!.token));
+  delete engines.m2!.sessionId;
+  assert.match(server.mintLink("m2"), /\/\?moteur=m2#cle=[a-f0-9]{64}$/);
+});
+
+test("le premier message est réservé au moteur et au journal lancés, même après réutilisation du nom du moteur", async t => {
+  const origin = "http://127.0.0.1:5000", hash = "#cle=" + "a".repeat(64);
+  const location = new URL(origin + base + "/cells/3?agent=a%2Fb");
+  const saved = new Map<string, string>();
+  const storage = { getItem: (key: string) => saved.get(key), setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key) };
+  for (const [name, value] of Object.entries({ location, sessionStorage: storage })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => { if (original) Object.defineProperty(globalThis, name, original); else Reflect.deleteProperty(globalThis, name); });
+  }
+  let link = origin + base + hash;
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    assert.equal(path, "/api/start");
+    return Response.json({ engine: "m2", link });
+  });
+  const calls: [string, boolean][] = [];
+  const launcher = createLauncher("secret", (url, replace) => { calls.push([url, replace]); });
+  await launcher.open("/projet", { message: "Bonjour" });
+  assert.equal(takePending("principal", second), undefined);
+  assert.equal(takePending("m2", first), undefined);
+  assert.equal(takePending("m2", second), "Bonjour");
+  assert.equal(takePending("m2", second), undefined);
+  await launcher.open("/projet", { resume: second, restoreView: true });
+  assert.deepEqual(calls, [[link, false], [location.href + hash, true]]);
+  link = origin + "/?moteur=m2" + hash;
+  await launcher.open("/projet");
+  assert.deepEqual(calls.at(-1), [link, false]);
+  link = "http://ailleurs.test" + base + hash;
+  await assert.rejects(launcher.open("/projet"), /illisible/);
+});
+
+/** Stockage de session en mémoire, comme sessionStorage. */
+function memoryStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
+  const values = new Map<string, string>();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); } };
+}
+
+test("une session vivante sur un autre moteur se rouvre une seule fois par adresse, puis se relit dans son journal", () => {
+  const storage = memoryStorage();
+  const mark = (address: string) => () => markReload(storage, address);
+  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "open");
+  // Retombée sur la même adresse : pas de boucle, la page relit le journal.
+  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "read");
+  // Une autre adresse a droit à son propre essai.
+  assert.equal(otherSessionStep(true, true, mark(base)), "open");
+});
+
+test("une session sans moteur vivant se relit dans son journal, sans consommer l'essai de rechargement", () => {
+  const storage = memoryStorage();
+  let marked = 0;
+  assert.equal(otherSessionStep(false, true, () => { marked++; return markReload(storage, base); }), "read");
+  assert.equal(marked, 0);
+  assert.equal(storage.getItem("octave:changement-session"), null);
+});
+
+test("sans lanceur, la page recharge l'adresse une fois, puis la dit inconnue", () => {
+  const storage = memoryStorage();
+  assert.equal(otherSessionStep(false, false, () => markReload(storage, base)), "assign");
+  assert.equal(otherSessionStep(false, false, () => markReload(storage, base)), "unknown");
+});
+
+test("sans stockage de session, la page ne recharge jamais vers une autre session", () => {
+  assert.equal(markReload(undefined, base), false);
+  const refusing = { getItem(): string | null { throw new Error("refusé"); }, setItem(): void { throw new Error("refusé"); } };
+  assert.equal(markReload(refusing, base), false);
+  assert.equal(otherSessionStep(true, true, () => markReload(refusing, base)), "read");
+  assert.equal(otherSessionStep(true, false, () => markReload(undefined, base)), "unknown");
+});

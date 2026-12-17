@@ -54,6 +54,7 @@ Given("la session de la page reprend une session dont le journal a disparu", asy
 });
 
 Given("la session de la page reprend une session, sans lanceur", async function (this: OctaveWorld) {
+  this.withoutLauncher = true;
   await resumePage(this, crypto.randomUUID());
 });
 

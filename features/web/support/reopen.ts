@@ -27,6 +27,13 @@ function gui(world: OctaveWorld): GuiServer {
 
 /** Adresse sans fragment, donc sans clé, du moteur `engine` : celle que la page garde après son ouverture. */
 export function plainAddress(world: OctaveWorld, engine = "principal", origin = 0): string {
+  // Le favori de la page garde l'identifiant initial même si son moteur est remplacé.
+  const sessionId = engine === "principal" ? world.engine.log.identity.sessionId : world.resolveEngine(engine)?.sessionId;
+  if (!sessionId) throw new Error("Session du moteur inconnue.");
+  return `${gui(world).origins[origin]}/sessions/${sessionId}`;
+}
+
+export function legacyAddress(world: OctaveWorld, engine = "principal", origin = 0): string {
   return `${gui(world).origins[origin]}/?moteur=${encodeURIComponent(engine)}`;
 }
 
@@ -56,16 +63,16 @@ export async function openInOtherProfile(world: OctaveWorld, url: string): Promi
 export async function replacePageEngine(world: OctaveWorld): Promise<void> {
   const engine = new FakeEngine();
   onCleanup(world, () => engine.close());
-  const access = await engine.start(gui(world).origins);
-  const previous = world.resolveEngine;
-  world.resolveEngine = id => id === undefined || id === "principal" ? access : previous(id);
+  await engine.start(gui(world).origins);
+  world.engines.set("principal", engine);
 }
 
 /** Arrête le serveur de la page puis le relance sur le même port, avec les mêmes moteurs : sa clé de signature est neuve. */
 export async function restartLauncher(world: OctaveWorld): Promise<void> {
   const old = gui(world), root = builtPageRoot();
   await old.close();
-  world.gui = await startGuiServer({ root, port: old.port, engine: id => world.resolveEngine(id), supervisor: world.supervisor });
+  world.gui = await startGuiServer({ root, port: old.port, engine: id => world.resolveEngine(id),
+    engineForSession: session => world.engineForSession(session), supervisor: world.supervisor });
 }
 
 /** Navigateur qui refuse le stockage local à chaque page du profil, comme un réglage de confidentialité strict. */

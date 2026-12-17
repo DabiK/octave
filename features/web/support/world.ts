@@ -11,6 +11,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from "playw
 import { startGuiServer } from "../../../gui/server/static.ts";
 import type { EngineAccess, GuiServer, Supervisor } from "../../../gui/server/static.ts";
 import { OctavePage } from "../pages/octave-page.ts";
+import { homeLauncher } from "./home-launcher.ts";
 import { FakeEngine } from "./fake-engine.ts";
 
 setDefaultTimeout(20_000);
@@ -40,14 +41,23 @@ AfterAll(async () => {
 
 export class OctaveWorld extends World {
   engine!: FakeEngine;
-  /** Lanceur simulé, pour l'accueil et les sessions passées ; absent, la page s'ouvre sans lanceur. */
+  withoutLauncher = false;
   supervisor?: Supervisor;
   /** Options du contexte Chromium (thème, stockage…), à régler avant l'ouverture. */
   contextOptions: BrowserContextOptions = {};
   /** Préparation de l'onglet avant le chargement du lien : `routeWebSocket`, `addInitScript`… */
   beforeOpen?: (page: Page) => Promise<void>;
   /** Moteur remis par le serveur de la page pour l'identifiant demandé ; le faux moteur du scénario par défaut. */
-  resolveEngine: (id?: string) => EngineAccess | undefined = () => this.engine.access;
+  engines = new Map<string, FakeEngine>();
+  resolveEngine(id = "principal"): EngineAccess | undefined {
+    const engine = this.engines.get(id);
+    return engine?.access && { ...engine.access, id, sessionId: engine.log.identity.sessionId };
+  }
+  engineForSession(session: string): string | undefined {
+    const live = [...this.engines].filter(([, engine]) => engine.access);
+    return (live.find(([, engine]) => engine.log.identity.sessionId === session)
+      ?? live.find(([, engine]) => engine.log.identity.resumedFrom === session))?.[0];
+  }
   gui?: GuiServer;
   context?: BrowserContext;
   page?: Page;
@@ -55,7 +65,10 @@ export class OctaveWorld extends World {
 
   /** Démarre le serveur de la page et le moteur, puis ouvre le lien à clé unique comme le lanceur. */
   async openInterface(): Promise<OctavePage> {
-    this.gui = await startGuiServer({ root: dist, engine: id => this.resolveEngine(id), supervisor: this.supervisor });
+    this.engines.set("principal", this.engine);
+    if (!this.withoutLauncher && !this.supervisor) homeLauncher(this);
+    this.gui = await startGuiServer({ root: dist, engine: id => this.resolveEngine(id),
+      engineForSession: session => this.engineForSession(session), supervisor: this.supervisor });
     await this.engine.start(this.gui.origins);
     this.context = await browser!.newContext({ locale: "fr-FR", ...this.contextOptions });
     this.page = await this.context.newPage();

@@ -142,7 +142,7 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
 
   return (
     <div class="widget-body">
-      <iframe ref={frame} class="widget-frame" src="./widget-frame.html" sandbox="allow-scripts" title={widget.title} style={{ height: `${height}px` }} />
+      <iframe ref={frame} class="widget-frame" src="/widget-frame.html" sandbox="allow-scripts" title={widget.title} style={{ height: `${height}px` }} />
       {errors.length > 0 && <div class="widget-errors" role="alert">{errors.map((error, index) => <div key={index}>{error}</div>)}</div>}
     </div>
   );

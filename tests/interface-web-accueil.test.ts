@@ -79,7 +79,8 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
   assert.deepEqual(parseHome(JSON.parse(home.body)), { folders: [], sessions: [], current: "principal", live: [] });
   const start = await post("/api/start", { launcher: first.launcher, folder: base });
   assert.equal(start.status, 200);
-  const link = (JSON.parse(start.body) as { link: string }).link;
+  const { link, engine } = JSON.parse(start.body) as { link: string; engine: string };
+  assert.equal(engine, "m1");
   assert.match(link, new RegExp(`^${origin}/\\?moteur=m1#cle=[0-9a-f]{64}$`));
   assert.deepEqual(started, [{ folder: base }]);
   const page = await http(server.port, "/?moteur=m1");
@@ -150,6 +151,8 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   const home = await engines.home(id) as { current?: string; currentSession?: string; live: string[]; folders: { path: string }[] };
   assert.equal(home.current, project);
   assert.ok(home.currentSession && home.live.includes(home.currentSession));
+  assert.equal(engines.engineForSession(home.currentSession), id);
+  assert.equal(other?.sessionId, home.currentSession);
   assert.ok(home.folders.some(folder => folder.path === project), "le dossier lancé est retenu");
   assert.equal(await engines.start({ folder: project, resume: home.currentSession }), id, "une session ouverte n'est pas reprise deux fois");
   await assert.rejects(engines.start({ folder: root, resume: home.currentSession }), /Session inconnue/, "la session appartient à son dossier");
