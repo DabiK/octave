@@ -21,14 +21,22 @@ Given("un agent qui demande {texte} avec les options {texte} et {texte}, puis r�
     };
   });
 
-Given("un agent qui demande {texte}, puis attend la fin de son tour", function (this: OctaveWorld, text: string) {
-  const desk = questionDesk(this);
-  this.engine.turn = async (_prompt, engine) => {
-    desk.ask(text);
+/** Tour qui pose une question, puis attend la fin du tour sans lire de réponse. */
+function askThenWait(world: OctaveWorld, text: string, options: string[] = []): void {
+  const desk = questionDesk(world);
+  world.engine.turn = async (_prompt, engine) => {
+    desk.ask(text, options);
     await engine.wait("fin du tour");
     desk.expireAll();
     return "Tour terminé sans réponse.";
   };
+}
+
+Given("un agent qui demande {texte}, puis attend la fin de son tour", function (this: OctaveWorld, text: string) { askThenWait(this, text); });
+
+Given("un agent qui demande {texte} parmi {int} longues options, puis attend la fin de son tour", function (this: OctaveWorld, text: string, count: number) {
+  const detail = " — garder la version relue, signée et archivée avec ses annexes, ses tableaux et ses notes de revue".repeat(3);
+  askThenWait(this, text, Array.from({ length: count }, (_, index) => `rapport-trimestriel-${index + 1}.pdf${detail}`));
 });
 
 function askTwo(world: OctaveWorld, first: string, options: string[], second: string, notices: number): void {
