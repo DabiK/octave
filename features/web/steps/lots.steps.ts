@@ -8,6 +8,8 @@ import type { OctaveWorld } from "../support/world.ts";
 
 const rights = { lecture: "read", ajout: "append", écriture: "write" } as const;
 const lots = (world: OctaveWorld) => new LotsPanel(world.app);
+/** Temps relatif affiché, à une minute près : l'horloge tourne entre la préparation et la lecture. Motif « (3|4|5) » pour 4. */
+const aroundMinutes = (minutes: number) => `(${[minutes - 1, minutes, minutes + 1].filter(value => value > 0).join("|")})`;
 
 Given("une équipe où la session a lancé le worker {texte}", function (this: OctaveWorld, name: string) {
   coordinationOf(this.engine).agent(name);
@@ -76,9 +78,9 @@ Then("le panneau des lots montre les droits de {texte} : {texte} et {texte}", as
   await expect(row).toContainText(second);
 });
 
-Then("le panneau des lots montre le message {texte} de la session à {texte}, reçu il y a quelques minutes", async function (this: OctaveWorld, text: string, to: string) {
+Then("le panneau des lots montre le message {texte} de la session à {texte}, reçu il y a {int} minutes à une minute près", async function (this: OctaveWorld, text: string, to: string, minutes: number) {
   const panel = lots(this);
-  await expect(panel.entryLine(panel.messages, text)).toHaveText(new RegExp(`^session → ${to} · il y a \\d+ min$`));
+  await expect(panel.entryLine(panel.messages, text)).toHaveText(new RegExp(`^session → ${to} · il y a ${aroundMinutes(minutes)} min$`));
 });
 
 Then("le panneau des lots montre la progression {texte} de {texte}", async function (this: OctaveWorld, text: string, worker: string) {
@@ -86,9 +88,9 @@ Then("le panneau des lots montre la progression {texte} de {texte}", async funct
   await expect(panel.entryLine(panel.messages, text)).toHaveText(`${worker} · progression`);
 });
 
-Then("le panneau des lots dit que le rappel {texte} de la session tombe dans quelques minutes", async function (this: OctaveWorld, message: string) {
+Then("le panneau des lots dit que le rappel {texte} de la session tombe dans {int} minutes à une minute près", async function (this: OctaveWorld, message: string, minutes: number) {
   const panel = lots(this);
-  await expect(panel.entryLine(panel.reminders, message)).toHaveText(/^session · dans \d+ min$/);
+  await expect(panel.entryLine(panel.reminders, message)).toHaveText(new RegExp(`^session · dans ${aroundMinutes(minutes)} min$`));
 });
 
 Then("le panneau des lots dit que le rappel {texte} de la session tombe {texte}", async function (this: OctaveWorld, message: string, due: string) {

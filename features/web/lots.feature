@@ -28,8 +28,8 @@ Fonctionnalité: Lots partagés de l'équipe
       | T2  | Rejouer les tests  | réservé | session      | v2      |
     Et le panneau des lots montre l'espace « infos » en version 3
     Et le panneau des lots montre les droits de « revue » : « jobs : écriture » et « infos : ajout »
-    Et le panneau des lots montre le message « Garder parse_sections. » de la session à « revue », reçu il y a quelques minutes
+    Et le panneau des lots montre le message « Garder parse_sections. » de la session à « revue », reçu il y a 4 minutes à une minute près
     Et le panneau des lots montre la progression « Index vérifiés. » de « revue »
-    Et le panneau des lots dit que le rappel « Relire le contrat » de la session tombe dans quelques minutes
+    Et le panneau des lots dit que le rappel « Relire le contrat » de la session tombe dans 3 minutes à une minute près
     Et le panneau des lots dit que le rappel « Voir T2 » de la session tombe « au changement de jobs · T2 »
     Et le panneau des lots dit que le rappel « Conclure » de la session tombe « avant la remise »
