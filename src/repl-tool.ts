@@ -1,4 +1,5 @@
 import type { UserChannel } from "./user-channel.ts";
+import type { WidgetBoard } from "./widgets.ts";
 import type { Reminders } from "./reminders.ts";
 import type { CompactionService } from "./compaction/service.ts";
 import { randomUUID } from "node:crypto";
@@ -134,6 +135,10 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   sourceRequest?: string;
   /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
   user?: UserChannel;
+  /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
+  widgets?: WidgetBoard;
+  /** Ajoute la consigne des widgets à l'invite du principal (POC, désactivé par défaut). */
+  widgetPrompt?: boolean;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
@@ -170,6 +175,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (initial) {
       const userNotice = options.user?.notice();
       if (userNotice) notices.push(userNotice);
+      const widgetNotice = options.widgets?.notice();
+      if (widgetNotice) notices.push(widgetNotice);
       runtime.images.enabled = currentModel.input.includes("image");
       if (runtime.processNotices.length) notices.push(runtime.processNotices.splice(0).join("\n"));
     }
@@ -227,7 +234,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       thinkingLevel: policy.effectiveThinkingLevel,
       messages: (options.resume ?? options.fork)?.messages,
       systemPrompt: options.fork || options.resume?.messages.length ? undefined : agentInstructions(role, {
-        displayChars: runtime.displayChars, completion: !!options.completion, reminders: !!options.reminders,
+        displayChars: runtime.displayChars, completion: !!options.completion, reminders: !!options.reminders, widgets: !!options.widgetPrompt,
         objective: options.compaction?.options.objective, resources: options.resourcePrompt, sourceRequest: options.sourceRequest,
       }),
       tools: [pythonReplTool(runtime, observe, options.begin)],

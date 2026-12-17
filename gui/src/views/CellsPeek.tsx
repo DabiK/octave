@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { useWorkflows } from "../store/workflows.ts";
 import type { Launcher } from "../protocol/launcher.ts";
@@ -8,10 +8,19 @@ import { peekCells } from "../store/state.ts";
 import type { AppState } from "../store/state.ts";
 import { CellCode, CellOutput, cellState } from "./CellParts.tsx";
 import { ChevronDown, ChevronRight } from "./icons.tsx";
+import { PinnedWidgets, pinnedWidgets } from "./Widget.tsx";
 
 /** Accès rapide aux cellules de l'agent affiché, flottant en haut à droite du fil. Chaque cellule se déplie sur place. */
 export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { launcher?: Launcher; visible: boolean; state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
-  const [panel, setPanel] = useState<"cells" | "workflows">();
+  const [panel, setPanel] = useState<"cells" | "workflows" | "widgets">();
+  // Un widget nouvellement épinglé (par l'agent ou dans le fil) ouvre son panneau.
+  const pinned = pinnedWidgets(state).length;
+  const previousPinned = useRef(pinned);
+  useEffect(() => {
+    if (pinned > previousPinned.current) setPanel("widgets");
+    else if (!pinned && panel === "widgets") setPanel(undefined);
+    previousPinned.current = pinned;
+  }, [pinned]);
   const shown = panel === "cells";
   const tracking = panel === "workflows";
   const workflows = useWorkflows(visible ? launcher : undefined, tracking, state.session?.activity === "turn");
@@ -32,6 +41,8 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
   return (
     <div class="peek">
       <div class="peek-actions">
+      {pinned > 0 && <button class={`btn peek-toggle ${panel === "widgets" ? "on" : ""}`} aria-expanded={panel === "widgets"}
+        onClick={() => setPanel(panel === "widgets" ? undefined : "widgets")}>Widgets · {pinned}</button>}
       {launcher && <button class={`btn peek-toggle ${tracking ? "on" : ""}`} aria-expanded={tracking}
         onClick={() => setPanel(tracking ? undefined : "workflows")}>
         {active > 0 && <span class="peek-dot" aria-hidden="true" />}Workflows{count !== undefined ? " · " + count : ""}
@@ -40,6 +51,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
         {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
       </button>
       </div>
+      {panel === "widgets" && <PinnedWidgets state={state} onClose={() => setPanel(undefined)} />}
       {tracking && <WorkflowPanel state={state} {...workflows} onClose={() => setPanel(undefined)} />}
       {shown && (
         <section class="peek-panel" aria-label="Cellules de l’agent">

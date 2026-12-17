@@ -21,6 +21,7 @@ import { Home } from "./views/Home.tsx";
 import { PENDING } from "./protocol/launcher.ts";
 import type { Home as HomeData, Journal, Launcher } from "./protocol/launcher.ts";
 import { Past } from "./views/Past.tsx";
+import { WidgetHostContext } from "./views/Widget.tsx";
 import type { ThemeControl } from "./theme.ts";
 
 type View = "thread" | "cells" | "variables" | "lots" | "branches";
@@ -72,6 +73,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = agentId && agentId !== "main" ? state.agents[agentId] : undefined;
+  const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text) };
   const openCells = (agent: string, key?: string) => { setAgentId(agent); setCell(key); setView("cells"); };
   const waiting = connection.phase === "stopped" ? "Moteur arrêté"
     : everLive.current ? undefined
@@ -125,6 +127,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           </Boundary>
         </main>
       )}
+      <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page === "settings" || page === "home" || page === "past"}>
         <header class="topbar">
           <h1 class="title ellipsis">{child ? <><span class="muted">{state.title || "Nouvelle session"} › </span>{child.name}</> : state.title || "Nouvelle session"}</h1>
@@ -167,7 +170,8 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
             </div>
           ) : (
             <Boundary name="Saisie">
-              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()} />
+              <Composer state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                takeDrafts={() => store.takeDrafts()} />
             </Boundary>
           )}
         </div>
@@ -200,6 +204,7 @@ export function App({ store, client, launcher, pending, theme }: { store: Store;
           </div>
         )}
       </main>
+      </WidgetHostContext.Provider>
     </div>
   );
 }

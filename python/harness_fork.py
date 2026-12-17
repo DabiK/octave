@@ -21,6 +21,11 @@ def _namespace():
     return sys.modules['__main__'].__dict__
 
 
+def _ui_facade():
+    """The widgets facade exists only when the GUI engine enables it; an agent variable named ui is kept."""
+    return 'harness_ui' in sys.modules and _namespace().get('ui') is sys.modules['harness_ui'].ui
+
+
 def _write_snapshot(directory, excluded=()):
     namespace = _namespace()
     if excluded:
@@ -38,6 +43,8 @@ def snapshot_for_resume(directory, team, compaction):
     rebound = (*FACADES, 'sys', 'bind_shared', 'SharedConflict', 'SharedPermissionError', 'SharedValueError')
     if 'harness_reminder' in sys.modules and _namespace().get('reminder') is sys.modules['harness_reminder'].reminder:
         rebound += ('reminder',)
+    if _ui_facade():
+        rebound += ('ui',)
     if team:
         rebound += ('team',)
     if compaction:
@@ -64,7 +71,7 @@ def snapshot():
     """Copy the public names of the live namespace into a private directory."""
     directory = tempfile.mkdtemp(prefix='harness-fork-')
     try:
-        result = _write_snapshot(directory, ("process", "user", "web", "wait_any"))
+        result = _write_snapshot(directory, ("process", "user", "web", "wait_any") + (("ui",) if _ui_facade() else ()))
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise

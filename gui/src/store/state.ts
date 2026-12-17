@@ -51,6 +51,9 @@ export interface Cell {
 }
 
 export type QuestionState = "open" | "answered" | "expired" | "lost";
+/** POC des widgets. `lost` : connu par le journal ou d'avant une coupure, sans contenu ; le moteur renvoie les ouverts. */
+export interface WidgetInfo { id: string; agentId: string; cellId: string | null; title: string; html: string; data: unknown; version: number; pinned: boolean;
+  phase: "open" | "closed" | "lost" }
 export type ThreadItem =
   | { kind: "user"; key: string; turnId: string | null; text: string; truncated: boolean; steer: boolean }
   | { kind: "assistant"; key: string; turnId: string | null; text: string; truncated: boolean; task?: TaskResult }
@@ -59,6 +62,7 @@ export type ThreadItem =
   | { kind: "handoff"; key: string; agentId: string }
   | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
   | { kind: "notification"; key: string; text: string }
+  | { kind: "widget"; key: string; id: string }
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "note"; key: string; text: string };
@@ -116,6 +120,10 @@ export interface AppState {
   pendingSteers: { key: string; text: string }[];
   /** Réorientations qu'un tour a fini sans lire : la zone de saisie les reprend. */
   returnedSteers: string[];
+  /** Widgets de la session, par identifiant. Leur contenu ne vit que dans la page. */
+  widgets: Record<string, WidgetInfo>;
+  /** Textes qu'un widget propose à la zone de saisie : la personne les envoie elle-même. */
+  drafts: string[];
   nextKey: number;
 }
 
@@ -124,7 +132,7 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], nextKey: 0 };
+    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
 }
 
 /** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */

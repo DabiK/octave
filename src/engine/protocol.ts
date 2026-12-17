@@ -9,6 +9,7 @@ import type { VariablesSnapshot } from "./pythons.ts";
 import type { AgentSession } from "../session.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { ProviderUsage } from "../provider-usage.ts";
+import type { WidgetFrame } from "../widgets.ts";
 export type Coordination = ReturnType<AgentSession["coordination"]>;
 export type Branch = ReturnType<AgentSession["branches"]>[number];
 /** Ce que le moteur offre des branches isolées de la session. */
@@ -21,7 +22,9 @@ export interface EngineBranches {
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
 export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string }
-  | { type: "answer"; id: string; question: string; text: string } | EngineControlCommand;
+  | { type: "answer"; id: string; question: string; text: string }
+  /** POC des widgets : événement `octave.emit` d'un widget, remis au Python du principal. */
+  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown } | EngineControlCommand;
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
   | { type: "configure" | "set_default"; id: string; model?: string; effort?: string; compactAt?: number }
@@ -45,6 +48,7 @@ export type EngineLiveMessage =
 
 export type EngineMessage =
   | { type: "user"; event: UserEvent }
+  | ({ type: "widget" } & WidgetFrame)
   | { type: "hello"; protocol: 1; schemaVersion: 1; sessionId: string; model: string; activity: EngineActivity }
   | { type: "event"; event: SessionEvent }
   | { type: "live"; seq: number }
@@ -74,6 +78,8 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "interrupt") return { type: "interrupt", id };
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;
+  if (value.type === "widget_event" && typeof fields.widget === "string" && typeof fields.name === "string")
+    return { type: "widget_event", id, widget: fields.widget, name: fields.name, value: fields.value ?? null };
   if (value.type === "settings" || value.type === "login_cancel") return { type: value.type, id };
   // `compactAt` : seuil du compactage automatique en jetons ; zéro rend le seuil d'origine.
   const compactAt = fields.compactAt;
