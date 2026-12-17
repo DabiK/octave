@@ -3,6 +3,7 @@
 import { Given, Then } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import { expectColoredTokens, textColors } from "../pages/code-colors.ts";
 import { MarkdownView } from "../pages/markdown.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { LIVE_TEXT, playTurns, writeLive } from "../support/fil.ts";
@@ -83,6 +84,18 @@ Then("la colonne {texte} du tableau est alignée à droite", async function (thi
 
 Then("la réponse montre le bloc de code {word} {texte}", async function (this: OctaveWorld, lang: string, code: string) {
   await expect(answer(this).codeBlockText(lang)).toHaveText(code);
+});
+
+Then("le bloc de code {word} de la réponse montre {texte}, {texte}, {texte} et {texte} chacun dans sa couleur, lisible sur son fond",
+  async function (this: OctaveWorld, lang: string, a: string, b: string, c: string, d: string) {
+    const view = answer(this);
+    await expectColoredTokens(view.codeBlockText(lang), [a, b, c, d].map(text => view.codeToken(lang, text)));
+  });
+
+Then("le bloc de code sans langage de la réponse reste d'une seule couleur", async function (this: OctaveWorld) {
+  const block = answer(this).plainCodeBlock;
+  await expect(block).toBeVisible();
+  expect(await textColors(block)).toHaveLength(1);
 });
 
 Then("la réponse montre tel quel le texte {texte}", async function (this: OctaveWorld, text: string) {

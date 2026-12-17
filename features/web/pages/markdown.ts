@@ -41,6 +41,12 @@ export class MarkdownView {
     return this.root.locator("pre").filter({ has: this.root.page().locator(".md-lang", { hasText: exactly(lang) }) });
   }
   codeBlockText(lang: string): Locator { return this.codeBlock(lang).locator("code"); }
+  /** Fragment coloré d'un bloc de code dont le texte est exactement `text`. */
+  codeToken(lang: string, text: string): Locator { return this.codeBlockText(lang).locator("span").filter({ hasText: exactly(text) }); }
+  /** Code du premier bloc écrit sans langage. */
+  get plainCodeBlock(): Locator {
+    return this.root.locator("pre").filter({ hasNot: this.root.page().locator(".md-lang") }).first().locator("code");
+  }
 
   get links(): Locator { return this.root.getByRole("link"); }
   link(name: string): Locator { return this.root.getByRole("link", { name, exact: true }); }

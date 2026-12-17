@@ -53,6 +53,15 @@ Fonctionnalité: Fil de la session
     Et la cellule 4 du fil est en erreur
     Et la cellule 4 du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer
 
+  Scénario: le code d'une cellule est coloré comme du Python
+    Étant donné un agent qui exécute ses cellules puis répond « Fini. »
+    Et sa cellule « for n in range(3): print(n, "ok")  # trois tours » qui affiche « 0 ok »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Boucle »
+    Alors le fil montre la réponse « Fini. »
+    Quand je déplie les cellules du fil
+    Alors le code de la cellule 1 du fil montre « for », « 3 », « "ok" » et « # trois tours » chacun dans sa couleur, lisible sur son fond
+
   Scénario: un tour en échec s'affiche une seule fois
     Étant donné un agent dont le premier tour échoue sur une longue raison, de « Accès au modèle refusé. » à « Fin du refus. », puis qui répond « De retour. »
     Et l'interface ouverte sur la session

@@ -2,6 +2,7 @@
 // (code, état, sortie) et rechargement de la page. Les classes CSS servent là où la page n'a pas de nom accessible.
 import type { Locator } from "playwright";
 import { expect } from "playwright/test";
+import { exactly } from "./markdown.ts";
 import type { OctavePage } from "./octave-page.ts";
 import type { ThreadPanel } from "./thread.ts";
 
@@ -50,6 +51,9 @@ export class ThreadDetails {
 
   /** Code de la cellule dépliée. */
   code(number: number): Locator { return this.thread.cellBody(number).locator("pre.code:not(.output)"); }
+
+  /** Fragment coloré du code de la cellule dépliée dont le texte est exactement `text`. */
+  codeToken(number: number, text: string): Locator { return this.code(number).locator("span").filter({ hasText: exactly(text) }); }
 
   /** Sortie affichée de la cellule dépliée, pour le canal choisi. */
   output(number: number): Locator { return this.thread.cellBody(number).locator("pre.output"); }
