@@ -294,6 +294,26 @@ test("le budget total garde les variables qui y tiennent", limit, () => {
   assert.equal(result.saved.length + result.skipped.length, 11);
 });
 
+test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", limit, () => {
+  // Pic tracé par tracemalloc : dix variables de 5 000 dicts ne doivent pas coûter dix fois une seule.
+  const script = [
+    "import json, os, sys, tempfile, tracemalloc, types", "sys.path.insert(0, 'python')", "from rlm import repl",
+    "def peak(count):",
+    "    ns = {f't{k}': [{'id': i, 'nom': f'ligne {i}'} for i in range(5000)] for k in range(count)}",
+    "    folder = tempfile.mkdtemp()",
+    "    tracemalloc.start()",
+    "    repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'))",
+    "    top = tracemalloc.get_traced_memory()[1]",
+    "    tracemalloc.stop()",
+    "    return top",
+    "print(json.dumps([peak(1), peak(10)]))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const [one, ten] = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as number[];
+  assert.ok(ten < 2 * one, `pic pour une variable : ${one} octets ; pour dix : ${ten}`);
+});
+
 test("une copie Python d'un ancien format reprend la conversation et nomme les variables perdues", limit, async t => {
   const { start, load } = setup(t);
   let calls = 0;

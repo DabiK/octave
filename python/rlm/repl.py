@@ -957,8 +957,8 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         if fh.tell() + key_len + 8 > size or key_len > max_bytes:
             raise ValueError("truncated snapshot record")
         key = json.loads(fh.read(key_len))
-        # A name, or a rescue record ([owner, user]).
-        if not (type(key) is str or (type(key) is list and len(key) == 2
+        # A name, the index of shared objects (null), or a rescue record ([owner, user]).
+        if not (type(key) is str or key is None or (type(key) is list and len(key) == 2
                                                      and all(type(part) is int and part >= 0 for part in key))):
             raise ValueError("unknown snapshot record key")
         raw_len = fh.read(8)
@@ -995,9 +995,9 @@ def _snapshot_state(
 
     A name that holds more than plain data may fail to load. For each later name that refers
     inside it, a rescue record copies just the objects that later name uses: it loads even when
-    their owner does not. The rescue records come after the names, as far as the budget allows.
-    Each name may take max_variable_bytes, shared objects counting for the first name that holds
-    them; max_bytes bounds the file.
+    their owner does not. After the names come the index of the objects later names refer to,
+    and the rescue records, as far as the budget allows. Each name may take max_variable_bytes,
+    shared objects counting for the first name that holds them; max_bytes bounds the file.
     path and manifest_path must not exist: callers write into a fresh private directory.
     """
     import datetime
@@ -1013,14 +1013,16 @@ def _snapshot_state(
     skipped: list[dict[str, str]] = []
     budget = max_bytes - len(_SNAPSHOT_MAGIC)
     # id -> saved name position << 32 | memo index, for every object a saved name pickled: plain
-    # ints, which the garbage collector does not track. The memos stay alive with their objects
-    # until the end, so no id is reused by another object meanwhile.
+    # ints, which the garbage collector does not track. alive keeps those objects until the end,
+    # so no id is reused by another object meanwhile.
     shared: dict[int, int] = {}
-    memos: list[dict[int, Any]] = []
+    alive: list[Any] = []
     roots: list[int] = []  # memo index of each saved value, -1 if it has none
     risky: list[bool] = []  # the saved name holds more than plain data, or refers to such a name
+    later: dict[int, set[int]] = {}  # position -> memo indices that later names refer to
     rescue: dict[tuple[int, int], dict[int, Any]] = {}  # (owner, user) -> objects of owner that user refers to
     hits: dict[int, Any] = {}
+    refcount = sys.getrefcount
 
     class Pickler(dill.Pickler):
         # Called for every object pickled: lookups bound as locals.
@@ -1057,6 +1059,7 @@ def _snapshot_state(
         risk = False
         for hit, obj in hits.items():
             owner, index = hit >> 32, hit & 0xFFFFFFFF
+            later.setdefault(owner, set()).add(index)
             if risky[owner]:
                 risk = True
                 if index != roots[owner]:
@@ -1065,9 +1068,12 @@ def _snapshot_state(
             kind = type(obj)
             if id(kind) not in _PLAIN_IDS:
                 risk = True
-            if kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj)):
+            # Held by the memo, this loop and the call: an object with a single other holder, its
+            # parent here, is reached by no other name. Only the others can be shared.
+            if (obj is value or refcount(obj) > 4) and (
+                    kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj))):
                 shared[id(obj)] = position << 32 | index
-        memos.append(pickler.memo)
+                alive.append(obj)
         roots.append(pickler.memo.get(id(value), (-1,))[0])
         risky.append(risk)
         blob = buffer.getvalue()
@@ -1075,9 +1081,13 @@ def _snapshot_state(
         budget -= 12 + len(key) + len(blob)
     hits.clear()
 
-    # The names come first in the budget: without its rescue record, a name fails along with the
-    # name whose objects it uses.
+    # The names come first in the budget; without these records, a restore keeps every object
+    # and a name fails along with the name whose objects it uses.
     extras: list[tuple[bytes, bytes]] = []
+    index = json.dumps({str(owner): sorted(indices) for owner, indices in later.items()}).encode("utf-8")
+    if len(index) <= min(max_variable_bytes, budget - 16):
+        extras.append((b"null", index))
+        budget -= 16 + len(index)
     for (owner, user), objects in rescue.items():
         key = json.dumps([owner, user]).encode("utf-8")
         cap = min(max_variable_bytes, budget - 12 - len(key))
@@ -1193,6 +1203,13 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
 
     names = [(key, blob) for key, blob in records if type(key) is str]
     rescues = {(key[0], key[1]): blob for key, blob in records if type(key) is list}
+    keep: dict[int, set[int]] | None = None  # without the index, every object stays
+    for key, blob in records:
+        if key is None:
+            try:
+                keep = {int(owner): {int(index) for index in indices} for owner, indices in json.loads(blob).items()}
+            except Exception:  # noqa: BLE001
+                keep = None
     memos: list[dict[int, Any] | None] = [None] * len(names)
     rescued: dict[tuple[int, int], dict[int, Any]] = {}
     failed: dict[str, str] = {}
@@ -1235,7 +1252,8 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
         except Exception as err:  # noqa: BLE001 - this name alone fails
             failed[name] = f"{type(err).__name__}: {_safe_str(err)[:200]}"
             return
-        memos[position] = loader.memo.copy()
+        memo = loader.memo.copy()
+        memos[position] = memo if keep is None else {index: memo[index] for index in keep.get(position, ()) if index in memo}
         failed.pop(name, None)
 
     for position in range(len(names)):
