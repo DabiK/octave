@@ -50,11 +50,11 @@ function setup(t: TestContext) {
     try { for (const close of cleanup) await close(); }
     finally { rmSync(root, { recursive: true, force: true }); }
   });
-  const load = (id?: string) => loadResume(root, process.cwd(), id);
+  const load = (id?: string, cwd = process.cwd()) => loadResume(root, cwd, id);
   async function start(stream: StreamFn, options: SessionOptions = {}, mode: "chat" | "one-shot" = "chat") {
     const from = options.resume?.transcript;
     const model = from?.model ?? selector;
-    const log = new SessionLog({ root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
+    const log = new SessionLog({ cwd: options.cwd, root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
       environment: {}, secrets: options.secrets });
     let session: AgentSession | undefined;
     const close = async () => { try { await session?.close(); } finally { log.finish("finished"); } };
@@ -126,10 +126,10 @@ test("une variable non sérialisable est signalée", limit, async t => {
 });
 
 /** Un premier tour exécute `before`, la session reprise exécute `after` : la reprise doit l'imprimer sans erreur. */
-async function resumeAndRun(t: TestContext, before: string, after: string, marker: string) {
+async function resumeAndRun(t: TestContext, before: string, after: string, marker: string, cwd?: string) {
   const { start, load } = setup(t);
   let calls = 0;
-  const old = await start(model => ++calls === 1 ? cell(model, before) : reply(model, "Prêt"));
+  const old = await start(model => ++calls === 1 ? cell(model, before) : reply(model, "Prêt"), { cwd });
   await old.session.runTurn("Prépare l'état");
   await old.close();
   let notice = "", result = "";
@@ -140,7 +140,7 @@ async function resumeAndRun(t: TestContext, before: string, after: string, marke
     }
     result = JSON.stringify(context.messages.at(-1));
     return reply(model, "Vérifié");
-  }, { resume: await load(old.id) });
+  }, { cwd, resume: await load(old.id, cwd) });
   await next.session.runTurn("Vérifie l'état");
   assert.match(result, new RegExp(marker), result);
   return { old, notice };
@@ -198,6 +198,20 @@ test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent"
     "assert isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
   ].join("\n"), "ISOLE-OK");
   assert.match(notice, /non restaurées : raw, bag \(/);
+});
+
+test("une classe d'un module du dossier de lancement est restaurée", limit, async t => {
+  // Le dossier de lancement entre dans sys.path au bootstrap : la restauration, qui le précède, doit déjà y importer.
+  const cwd = mkdtempSync(join(tmpdir(), "harness-reprise-cwd-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "outils.py"), "class Outil:\n    pass\n\ndef fabrique():\n    def interne():\n        return 7\n    return interne\n");
+  const { notice } = await resumeAndRun(t, [
+    "import dataclasses, outils", "@dataclasses.dataclass", "class Tache:", "    outil: outils.Outil",
+    "tache = Tache(outils.Outil())", "rappel = outils.fabrique()", "rappels = [rappel]",
+  ].join("\n"), [
+    "assert isinstance(tache.outil, outils.Outil) and rappel() == 7", "print('DOSSIER-OK')",
+  ].join("\n"), "DOSSIER-OK", cwd);
+  assert.doesNotMatch(notice, /non restaurées/);
 });
 
 test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", limit, async t => {

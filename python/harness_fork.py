@@ -21,7 +21,7 @@ def _namespace():
 
 
 def _write_snapshot(directory, excluded=()):
-    # The live namespace itself: the grouping walk stops at it, functions keep it as their globals.
+    # The live namespace itself: functions keep it as their globals.
     with file_guard.suppress():
         result = _repl._snapshot_state(
             _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'), set(excluded))
@@ -70,11 +70,18 @@ def snapshot():
 
 def restore(directory, report_path=None):
     """Load a snapshot and return its report to the host. A copy of an older format loses all its names."""
-    with file_guard.suppress():
-        result = _repl._restore_state(_namespace(), os.path.join(directory, 'state.bin'))
-        if result.get('error') == 'unknown snapshot format':
-            with open(os.path.join(directory, 'manifest.json')) as manifest:
-                result = {'restored': [], 'failed': [{'name': name} for name in json.load(manifest)['savedNames']]}
+    path = sys.path
+    try:
+        # Le dossier de lancement n'entre dans sys.path qu'au bootstrap, qui suit : ses modules s'importent déjà ici.
+        if os.getcwd() not in path:
+            sys.path = [*path, os.getcwd()]
+        with file_guard.suppress():
+            result = _repl._restore_state(_namespace(), os.path.join(directory, 'state.bin'))
+            if result.get('error') == 'unknown snapshot format':
+                with open(os.path.join(directory, 'manifest.json')) as manifest:
+                    result = {'restored': [], 'failed': [{'name': name} for name in json.load(manifest)['savedNames']]}
+    finally:
+        sys.path = path
     if 'error' in result:
         raise RuntimeError(f"fork: restauration impossible ({result['error']})")
     report = {'restored': len(result['restored']), 'failed': [row['name'] for row in result['failed'] if row['name'] not in FACADES]}
