@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { parsePatch } from "../../lib/format.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
-import { useRequest } from "../../components/providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 /** Branches isolées des workers : diff avec le point de départ, puis intégration au projet ou abandon. */
 export function Branches({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {

@@ -4,10 +4,9 @@ import type { AgentInfo, AppState } from "../../store/state.ts";
 import { agentStatusLabel } from "../../store/reducer.ts";
 import { ChevronDown, ChevronRight, Gear, Plus, Search } from "../content/icons.tsx";
 import type { Home, Launcher } from "../../protocol/launcher.ts";
-import { agentRows, folderGroups, folderOpen, sessionRow } from "../../store/sessions.ts";
+import { agentRows, folderGroups, folderOpen, sessionRow, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
 import { useId, useState } from "preact/hooks";
-import { SESSION_STATUS } from "../../pages/Home.tsx";
 
 /** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {

@@ -3,7 +3,7 @@ import { useNow } from "../../hooks/index.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import { ago, reminderDue } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
-import { useRequest } from "../../components/providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 const rightLabel = { read: "lecture", append: "ajout", write: "écriture" } as const;
 

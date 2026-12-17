@@ -1,6 +1,7 @@
 import { useId, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
-import type { ControlRequest, ModelChoice, ProviderAccess, Settings } from "../../protocol/frames.ts";
+import { useRequest } from "../../hooks/use-request.ts";
+import type { ModelChoice, ProviderAccess, Settings } from "../../protocol/frames.ts";
 import type { AuthProgress } from "../../store/state.ts";
 import { Check } from "../content/icons.tsx";
 
@@ -17,23 +18,6 @@ export const EFFORT_CHOICES = ["off", "minimal", "low", "medium", "high", "xhigh
 export const effortLabel: Record<string, string> = {
   off: "Aucun", minimal: "Minimal", low: "Faible", medium: "Moyen", high: "Élevé", xhigh: "Très élevé", max: "Max",
 };
-
-/** Envoie une commande de réglage et garde le refus du moteur pour l'afficher. */
-export function useRequest(client: EngineClient): { busy: boolean; error: string | undefined; run(command: ControlRequest): Promise<boolean> } {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  return {
-    busy, error,
-    async run(command) {
-      setBusy(true);
-      setError(undefined);
-      const outcome = await client.request(command);
-      setBusy(false);
-      if (!outcome.ok) setError(outcome.reason);
-      return outcome.ok;
-    },
-  };
-}
 
 /** Un fournisseur : son état, puis le moyen de s'y connecter ou de s'en déconnecter. `place` est l'endroit où la connexion est enregistrée. */
 export function Provider({ provider, step, client, place, card }: {

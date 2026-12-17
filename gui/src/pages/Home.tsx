@@ -5,8 +5,6 @@ import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { EFFORT_CHOICES, EffortSelect, ModelSelect, effortLabel } from "../components/providers/Providers.tsx";
 import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
 
-export const SESSION_STATUS: Record<string, string> = { active: "active", finished: "terminée", error: "échouée", cancelled: "interrompue",
-  stale: "arrêtée", crashed: "arrêtée", log_error: "journal illisible" };
 
 const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
 

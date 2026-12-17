@@ -2,7 +2,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { PART_UNIT, compactionChoices, contextRows, formatPercent, formatTokens, gaugeLabel } from "../../lib/context.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
-import { useRequest } from "./Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 /** Choix du seuil de compactage automatique : le seuil d'origine, puis des paliers sous lui. */
 export function CompactSelect({ id, value, automatic, origin, disabled, onChange }: {

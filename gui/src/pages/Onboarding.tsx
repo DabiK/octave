@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { EngineClient } from "../protocol/client.ts";
 import type { AppState } from "../store/state.ts";
-import { Provider, effortLabel, usableModels, useRequest } from "../components/providers/Providers.tsx";
+import { Provider, effortLabel, usableModels } from "../components/providers/Providers.tsx";
+import { useRequest } from "../hooks/use-request.ts";
 
 /** Premier lancement : connecter un fournisseur, puis choisir le modèle et l'effort par défaut. */
 export function Onboarding({ state, client, live, onDone }: { state: AppState; client: EngineClient; live: boolean; onDone(): void }) {

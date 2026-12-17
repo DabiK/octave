@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
 import { OPAQUE_TYPE, sizeOf } from "../../lib/format.ts";
-import { useRequest } from "../../components/providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 import { DetailResizer } from "../../components/layout/DetailResizer.tsx";
 import type { DetailWidthControl } from "../../preferences/detail-width.ts";
 

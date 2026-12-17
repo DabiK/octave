@@ -7,7 +7,8 @@ import { placeProposal } from "../../store/widget-guard.ts";
 import { ContextGauge } from "../providers/ContextPanel.tsx";
 import { ProviderGauge } from "../providers/ProviderUsage.tsx";
 import { Send, Stop } from "../content/icons.tsx";
-import { EffortSelect, ModelSelect, useRequest } from "../providers/Providers.tsx";
+import { EffortSelect, ModelSelect } from "../providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, et arrête le tour. */
 export function Composer({ state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { state: AppState; connection: ConnectionStatus; client: EngineClient;

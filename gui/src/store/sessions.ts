@@ -3,6 +3,10 @@ import { folderName } from "../lib/format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
+/** Statut d'une session du lanceur, tel que l'accueil et la barre latérale le disent. */
+export const SESSION_STATUS: Record<string, string> = { active: "active", finished: "terminée", error: "échouée", cancelled: "interrompue",
+  stale: "arrêtée", crashed: "arrêtée", log_error: "journal illisible" };
+
 /** Sessions montrées par dossier, en plus de celle de la page ; les plus anciennes restent sur l'accueil et se trouvent par la recherche. */
 export const SIDEBAR_SESSIONS = 15;
 

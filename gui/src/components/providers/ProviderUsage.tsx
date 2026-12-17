@@ -4,7 +4,7 @@ import type { ProviderUsage } from "../../protocol/frames.ts";
 import { providerChip, providerView } from "../../lib/provider-usage.ts";
 import type { QuotaRow } from "../../lib/provider-usage.ts";
 import type { AppState } from "../../store/state.ts";
-import { useRequest } from "./Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 /**
  * Relit l'analytique tant que `enabled` : au départ, puis à chaque changement d'activité ou de modèle ; avec `detailed` (panneau ouvert),

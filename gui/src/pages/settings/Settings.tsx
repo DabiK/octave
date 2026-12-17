@@ -6,7 +6,8 @@ import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
 import { formatTokens } from "../../lib/context.ts";
 import { CompactSelect } from "../../components/providers/ContextPanel.tsx";
-import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider, effortLabel, useRequest } from "../../components/providers/Providers.tsx";
+import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider, effortLabel } from "../../components/providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
 const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["sandbox", "Sandbox des sous-agents"], ["appearance", "Apparence"]] as const;

@@ -1,7 +1,7 @@
 import type { EngineClient } from "../../protocol/client.ts";
 import type { SandboxProfile, SandboxResult } from "../../protocol/frames.ts";
 import type { AppState } from "../../store/state.ts";
-import { useRequest } from "../../components/providers/Providers.tsx";
+import { useRequest } from "../../hooks/use-request.ts";
 
 const labels: Record<SandboxProfile, string> = {
   local: "Aucune (local)",
