@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+import { parseSubagentsArgs } from "../src/cli-options.ts";
+import { writePreferences } from "../src/preferences.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -361,4 +366,39 @@ test("Une correction du moteur précède la remise sans ouvrir un deuxième tour
   assert.equal(events().filter(e => e.type === "user_message").length, 2);
   command(hub, peer, { type: "steer", id: "late", text: "trop tard" });
   assert.ok(peer.frames.some(f => f.type === "ack" && f.id === "late" && !f.ok));
+});
+
+test("le moteur démarre sur le modèle et l'effort donnés au lancement", { timeout: 60_000 }, async t => {
+  assert.deepEqual(parseSubagentsArgs(["--model", "openai/gpt-4o", "--effort", "low", "--serve"]), { args: ["--serve"], subagents: "enabled", model: "openai/gpt-4o", effort: "low" });
+  for (const args of [["--model"], ["--model", "--serve"], ["--effort", "énorme"], ["--effort", "low", "--effort", "high"], ["--model", "a/b", "--model", "a/c"]])
+    assert.throws(() => parseSubagentsArgs(args), /Usage/, args.join(" "));
+
+  const root = mkdtempSync(join(tmpdir(), "harness-moteur-choix-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writePreferences(join(root, "auth"), { model: "openai/gpt-4.1", effort: "medium" });
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const env = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
+    HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  const run = (args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8", timeout: 30_000 });
+
+  const engine = spawn(process.execPath, [cli, "--serve", "--model", "openai/gpt-4o-mini", "--effort", "low"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { engine.kill("SIGKILL"); });
+  const file = await new Promise<string>((done, fail) => {
+    createInterface({ input: engine.stdout! }).on("line", line => { const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1]; if (path) done(path); });
+    engine.once("exit", code => fail(new Error(`moteur sorti (${code})`)));
+  });
+  const access = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
+  const socket = new WebSocket(`${access.url}?token=${access.token}`);
+  t.after(() => socket.terminate());
+  const settings = await new Promise<{ model: string; effort: string }>((done, fail) => {
+    socket.on("message", data => { const frame = JSON.parse(String(data)) as { type: string; settings?: { model: string; effort: string } }; if (frame.type === "settings") done(frame.settings!); });
+    socket.on("error", fail);
+  });
+  assert.deepEqual({ model: settings.model, effort: settings.effort }, { model: "openai/gpt-4o-mini", effort: "low" }, "avant PI_MODEL et les préférences");
+
+  const unknown = run(["--serve", "--model", "openai/modele-inexistant"]);
+  assert.notEqual(unknown.status, 0);
+  assert.match(unknown.stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/, "un modèle demandé et inconnu ne se rabat pas sur le défaut");
+  assert.match(run(["--effort", "low", "demande"]).stderr, /--model et --effort s’utilisent avec --chat ou --serve/);
+  assert.match(run(["--chat", "--chatgpt", "--model", "openai/gpt-4o"]).stderr, /--model ne s’utilise pas avec --chatgpt/);
 });

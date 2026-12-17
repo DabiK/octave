@@ -117,7 +117,7 @@ export function App({ store, client, launcher, pending, theme, sidebar }: { stor
       {page === "home" && launcher && (
         <main class="main">
           <Boundary name="Accueil">
-            <Home launcher={launcher} home={home} error={homeError} onRefresh={readHome} onClose={() => setPage("session")} />
+            <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} />
           </Boundary>
         </main>
       )}

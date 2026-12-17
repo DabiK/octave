@@ -9,14 +9,17 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
-import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder } from "./home.ts";
+import { EFFORT_LEVELS } from "../../src/models.ts";
+import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder, sessionDefaults } from "./home.ts";
+import { createFolderPicker } from "./pick-folder.ts";
+import type { FolderPicker } from "./pick-folder.ts";
 import { startGuiServer } from "./static.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
 const usage = `Usage : npm run gui -- [--port N] [--no-open] [options du moteur]
   --port N    Port local de l’interface (défaut : un port libre)
   --no-open   Afficher le lien au lieu d’ouvrir le navigateur
-  Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2`;
+  Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model fournisseur/modèle, --effort niveau`;
 
 export function parseGuiArgs(args: string[]): { port?: number; open: boolean; engine: string[] } {
   const engine: string[] = [];
@@ -70,6 +73,26 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
 /** Au-delà, une nouvelle session demande de relancer le lanceur : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
 
+/** Sélecteur `fournisseur/modèle` : le moteur vérifie ensuite qu'il est au catalogue. Jamais une option (`--…`). */
+const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][\w.:/-]{0,127}$/;
+
+/**
+ * Choix de modèle et d'effort d'une nouvelle session, validés puis remplaçant ceux de la ligne de commande.
+ * Une reprise garde son modèle et son effort : ni la page ni la ligne de commande n'en changent.
+ */
+export function choiceFlags(flags: string[], request: { resume?: string; model?: string; effort?: string }): string[] {
+  const without = (names: string[]) => flags.filter((arg, index) => !names.includes(arg) && !names.includes(flags[index - 1] ?? ""));
+  if (request.resume !== undefined) {
+    if (request.model !== undefined || request.effort !== undefined) throw new Error("Une session reprise garde son modèle et son effort.");
+    return without(["--model", "--effort"]);
+  }
+  if (request.model === undefined && request.effort === undefined) return flags;
+  if (request.model !== undefined && !MODEL_ID.test(request.model)) throw new Error("Modèle invalide.");
+  if (request.effort !== undefined && !EFFORT_LEVELS.some(level => level === request.effort)) throw new Error("Effort invalide.");
+  return [...without([...(request.model !== undefined ? ["--model"] : []), ...(request.effort !== undefined ? ["--effort"] : [])]),
+    ...(request.model !== undefined ? ["--model", request.model] : []), ...(request.effort !== undefined ? ["--effort", request.effort] : [])];
+}
+
 /**
  * Moteurs lancés par l'interface : un par dossier ou reprise demandée. Chaque moteur reçoit les origines de l'interface
  * et le fichier `.env.local` du dossier d'où le lanceur est parti, jamais celui du projet ouvert.
@@ -80,11 +103,14 @@ export class Engines implements Supervisor {
   private stopping = false;
   private readonly cli = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
   private readonly envFile: string;
-  private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string; max?: number };
+  private readonly options: { origins: string[]; settings: string; flags?: string[]; say?: (line: string) => void; environment?: NodeJS.ProcessEnv; startMs?: number; envFile?: string; max?: number;
+    picker?: FolderPicker };
+  private readonly picker: FolderPicker;
 
   constructor(options: Engines["options"]) {
     this.options = options;
     this.envFile = resolve(options.envFile ?? ".env.local");
+    this.picker = options.picker ?? createFolderPicker();
   }
 
   access(id?: string): EngineAccess | undefined { return this.engines.get(id ?? "principal")?.access ?? (id ? undefined : this.engines.values().next().value?.access); }
@@ -137,14 +163,22 @@ export class Engines implements Supervisor {
   async home(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
     return { ...await readHome(this.options.settings, this.options.environment), current: current?.folder, currentSession: current?.sessionId,
-      live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId) };
+      live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId),
+      defaults: sessionDefaults({ flags: this.options.flags, environment: this.options.environment, envFile: this.envFile, settings: this.options.settings }) };
+  }
+
+  /** Fenêtre de choix de dossier du système, ouverte sur le dossier de la page qui la demande. */
+  pickFolder(engine: string, signal?: AbortSignal): Promise<string | undefined> {
+    // Une fenêtre ouverte pendant l'arrêt retiendrait le serveur jusqu'à son délai.
+    if (this.stopping) return Promise.reject(new Error("Lanceur en cours d’arrêt."));
+    return this.picker.pick(this.engines.get(engine)?.folder, signal);
   }
 
   journal(sessionId: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.options.environment); }
 
-  async start(request: { folder: string; resume?: string }): Promise<string> {
+  async start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string> {
     const folder = await resolveFolder(request.folder);
-    const flags = [...(this.options.flags ?? [])];
+    const flags = choiceFlags([...(this.options.flags ?? [])], request);
     if (request.resume !== undefined) {
       // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert jamais de chemin.
       if (!SESSION_ID.test(request.resume) || !(await folderSessions(folder, this.options.environment)).sessions.some(item => item.id === request.resume))
@@ -169,6 +203,7 @@ export class Engines implements Supervisor {
   /** Arrête tous les moteurs et attend leur sortie. */
   async stop(signal: NodeJS.Signals = "SIGTERM"): Promise<void> {
     this.stopping = true;
+    this.picker.close();
     const running = [...this.engines.values()].filter(engine => engine.process.exitCode === null && engine.process.signalCode === null);
     for (const engine of running) engine.process.kill(signal);
     await Promise.all(running.map(engine => engine.exited));
@@ -181,7 +216,8 @@ async function main(): Promise<number> {
   if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id), supervisor: {
-    home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id) } });
+    home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id),
+    pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
   const say = (text: string) => process.stdout.write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));

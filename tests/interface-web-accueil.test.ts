@@ -3,15 +3,21 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync }
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { readHome, rememberFolder } from "../gui/server/home.ts";
-import { createLinkOffer, Engines } from "../gui/server/launch.ts";
+import WebSocket from "ws";
+import { readHome, rememberFolder, sessionDefaults } from "../gui/server/home.ts";
+import { choiceFlags, createLinkOffer, Engines } from "../gui/server/launch.ts";
+import { createFolderPicker, folderDialogs, runDialog } from "../gui/server/pick-folder.ts";
+import type { DialogOutcome } from "../gui/server/pick-folder.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import type { EngineAccess } from "../gui/server/static.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { pageAccess } from "../gui/src/protocol/access.ts";
+import { DEFAULT_MODEL } from "../src/models.ts";
+import { writePreferences } from "../src/preferences.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const timeout = { timeout: 60_000 };
@@ -255,4 +261,179 @@ test("Entrée donne un lien utilisable dans un autre navigateur", async () => {
   const manual = createLinkOffer(false, line => printed.push(line), async () => assert.fail("Ouverture inattendue"));
   await manual(first);
   assert.ok(printed[2]?.includes(first));
+});
+
+test("le lanceur ouvre la fenêtre de choix de dossier du système pour une page autorisée", timeout, async t => {
+  const base = temporary(t), dist = join(base, "dist");
+  mkdirSync(dist);
+  writeFileSync(join(dist, "index.html"), "<!doctype html><title>Octave</title>");
+  const engines: Record<string, EngineAccess> = { principal: { url: "ws://127.0.0.1:4999/", token: "a".repeat(64) } };
+  const asked: string[] = [];
+  let next: (signal: AbortSignal) => Promise<string | undefined> = async () => base;
+  const supervisor = { async home() { return { folders: [], sessions: [], live: [] }; }, async journal() { return {}; }, async start() { return "principal"; },
+    pickFolder(engine: string, signal: AbortSignal) { asked.push(engine); return next(signal); } };
+  const server = await startGuiServer({ root: dist, engine: id => engines[id ?? "principal"], supervisor });
+  t.after(() => server.close());
+  const origin = server.origins[0]!;
+  const post = (path: string, body: unknown) => http(server.port, path, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const { launcher } = JSON.parse((await post("/api/session", { key: /#cle=([0-9a-f]{64})$/.exec(server.mintLink("principal"))![1] })).body) as { launcher: string };
+
+  assert.deepEqual([(await post("/api/pick-folder", {})).status, (await post("/api/pick-folder", { launcher: "c".repeat(64) })).status], [403, 403]);
+  assert.deepEqual(asked, [], "aucune fenêtre pour une page sans secret");
+
+  const chosen = await post("/api/pick-folder", { launcher });
+  assert.deepEqual([chosen.status, JSON.parse(chosen.body)], [200, { folder: base }]);
+  assert.deepEqual(asked, ["principal"], "la fenêtre part du moteur de la page");
+  next = async () => undefined;
+  assert.deepEqual(JSON.parse((await post("/api/pick-folder", { launcher })).body), { cancelled: true });
+  next = async () => { throw new Error("Un sélecteur de dossier est déjà ouvert."); };
+  const failed = await post("/api/pick-folder", { launcher });
+  assert.deepEqual([failed.status, failed.body], [422, "Un sélecteur de dossier est déjà ouvert."]);
+
+  // Une page qui abandonne sa demande ferme la fenêtre.
+  let aborted: () => void = () => {};
+  const closed = new Promise<void>(done => { aborted = done; });
+  next = signal => new Promise(done => { signal.addEventListener("abort", () => { aborted(); done(undefined); }, { once: true }); });
+  const pending = request({ host: "127.0.0.1", port: server.port, path: "/api/pick-folder", method: "POST", headers: { Origin: origin, "Content-Type": "application/json" } });
+  pending.on("error", () => {});
+  pending.end(JSON.stringify({ launcher }));
+  await until(() => asked.length === 4);
+  pending.destroy();
+  await closed;
+
+  const bare = await startGuiServer({ root: dist, engine: id => engines[id ?? "principal"], supervisor: { ...supervisor, pickFolder: undefined } });
+  t.after(() => bare.close());
+  const reply = await http(bare.port, "/api/session", { method: "POST", headers: { Origin: bare.origins[0]!, "Content-Type": "application/json" },
+    body: JSON.stringify({ key: /#cle=([0-9a-f]{64})$/.exec(bare.mintLink("principal"))![1] }) });
+  const refused = await http(bare.port, "/api/pick-folder", { method: "POST", headers: { Origin: bare.origins[0]!, "Content-Type": "application/json" },
+    body: JSON.stringify({ launcher: (JSON.parse(reply.body) as { launcher: string }).launcher }) });
+  assert.equal(refused.status, 404, "sans sélecteur, la page saisit le chemin");
+});
+
+test("la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'annule", timeout, async t => {
+  const root = temporary(t), file = join(root, "note.txt"), start = join(root, "départ ; \"x\"");
+  mkdirSync(start);
+  writeFileSync(file, "x");
+  const calls: { command: string; args: string[]; signal: AbortSignal }[] = [];
+  let reply: (signal: AbortSignal) => Promise<DialogOutcome> = async () => ({ code: 0, stdout: `${root}/\n`, stderr: "" });
+  const picker = createFolderPicker({ platform: "darwin", run: (command, args, signal) => { calls.push({ command, args, signal }); return reply(signal); } });
+
+  assert.equal(await picker.pick(start), root, "le chemin rendu par la fenêtre, résolu");
+  const script = calls[0]!.args.filter((_, index, args) => args[index - 1] === "-e");
+  assert.equal(calls[0]!.command, "osascript");
+  assert.ok(script.length > 0 && script.every(line => !line.includes(start)), "le dossier de départ n'entre pas dans le script");
+  assert.equal(calls[0]!.args.at(-1), start, "il arrive en argument");
+  reply = async () => ({ code: 1, stdout: "", stderr: "execution error: User canceled. (-128)" });
+  assert.equal(await picker.pick(), undefined, "annuler ne rend rien");
+  reply = async () => ({ code: 0, stdout: `${file}\n`, stderr: "" });
+  await assert.rejects(picker.pick(), /pas un dossier/);
+  reply = async () => ({ code: 0, stdout: `${join(root, "disparu")}\n`, stderr: "" });
+  await assert.rejects(picker.pick(), /introuvable/);
+  reply = async () => ({ code: 1, stdout: "", stderr: "execution error: autre (-1700)" });
+  await assert.rejects(picker.pick(), /a échoué/);
+
+  // Une fenêtre à la fois ; la page qui abandonne, l'arrêt du lanceur ou le délai la ferment.
+  reply = signal => new Promise(done => signal.addEventListener("abort", () => done({ code: null, stdout: "", stderr: "" }), { once: true }));
+  const left = new AbortController();
+  const first = picker.pick(undefined, left.signal);
+  await assert.rejects(picker.pick(), /déjà ouvert/);
+  left.abort();
+  assert.equal(await first, undefined);
+  assert.ok(calls.at(-1)!.signal.aborted, "la fenêtre est fermée");
+  const second = picker.pick();
+  picker.close();
+  assert.equal(await second, undefined, "l'arrêt du lanceur ferme la fenêtre");
+  assert.equal(await createFolderPicker({ platform: "darwin", timeoutMs: 20, run: (_command, _args, signal) => reply(signal) }).pick(), undefined, "une fenêtre oubliée se ferme seule");
+  reply = async () => ({ code: 0, stdout: `${root}\n`, stderr: "" });
+  assert.equal(await picker.pick(), root, "un nouveau choix reste possible");
+
+  // Linux : zenity, puis kdialog s'il manque ; ailleurs, le chemin se saisit.
+  const tried: string[] = [];
+  const display = { DISPLAY: ":0" };
+  const linux = createFolderPicker({ platform: "linux", environment: display, run: async command => { tried.push(command); return command === "zenity" ? { code: null, stdout: "", stderr: "", missing: true } : { code: 0, stdout: `${root}\n`, stderr: "" }; } });
+  assert.equal(await linux.pick(start), root);
+  assert.deepEqual(tried, ["zenity", "kdialog"]);
+  assert.deepEqual(folderDialogs("linux", start).map(dialog => dialog.args.at(-1)), [`--filename=${start}/`, start]);
+  await assert.rejects(createFolderPicker({ platform: "linux", environment: display, run: async () => ({ code: null, stdout: "", stderr: "", missing: true }) }).pick(), /Aucun sélecteur/);
+  await assert.rejects(createFolderPicker({ platform: "linux", environment: {}, run: async () => assert.fail("aucune fenêtre sans affichage") }).pick(), /Pas d’affichage/);
+  await assert.rejects(createFolderPicker({ platform: "win32", run: async () => assert.fail("aucune fenêtre") }).pick(), /Pas de sélecteur/);
+
+  // Le script AppleScript se compile, sans ouvrir de fenêtre.
+  if (process.platform === "darwin") {
+    const compiled = spawnSync("osacompile", [...folderDialogs("darwin").flatMap(dialog => dialog.args), "-o", join(root, "choix.scpt")], { encoding: "utf8" });
+    assert.equal(compiled.status, 0, compiled.stderr);
+  }
+  // L'exécution réelle, sans fenêtre : sortie lue, commande absente reconnue.
+  assert.deepEqual(await runDialog(process.execPath, ["-e", "process.stdout.write('/tmp\\n')"], new AbortController().signal), { code: 0, stdout: "/tmp\n", stderr: "" });
+  assert.equal((await runDialog(join(root, "absente"), [], new AbortController().signal)).missing, true);
+});
+
+test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut", { timeout: 120_000 }, async t => {
+  const root = temporary(t), project = join(root, "projet"), auth = join(root, "auth"), envFile = join(root, ".env.local");
+  mkdirSync(project);
+  // Défauts annoncés : options du moteur, PI_MODEL de l'environnement puis du fichier, préférences, réglage d'origine.
+  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "max" });
+  writePreferences(auth, { model: "openai/gpt-4.1", effort: "low" });
+  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: "openai/gpt-4.1", effort: "low" });
+  writeFileSync(envFile, "PI_MODEL=gpt-4.1-mini\n");
+  assert.deepEqual(sessionDefaults({ environment: {}, envFile, settings: auth }), { model: "openai/gpt-4.1-mini", effort: "low" }, "sans fournisseur : OpenAI");
+  assert.equal(sessionDefaults({ environment: { PI_MODEL: "openai/modele-inexistant" }, settings: auth }).model, DEFAULT_MODEL, "comme le moteur, un PI_MODEL inconnu laisse le réglage d'origine");
+  assert.equal(sessionDefaults({ environment: { PI_MODEL: "openai/gpt-4o" }, envFile, settings: auth }).model, "openai/gpt-4o", "l'environnement passe avant le fichier");
+  assert.deepEqual(sessionDefaults({ flags: ["--model", "openai/gpt-4o-mini", "--effort", "high"], environment: { PI_MODEL: "openai/gpt-4o" }, settings: auth }),
+    { model: "openai/gpt-4o-mini", effort: "high" });
+  writePreferences(auth, { model: "openai/modele-inexistant", effort: "énorme" });
+  assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "max" }, "une préférence inconnue ne s'annonce pas");
+  assert.deepEqual(parseHome({ folders: [], sessions: [], live: [], defaults: { model: "openai/gpt-4o", effort: "high" } })?.defaults, { model: "openai/gpt-4o", effort: "high" });
+  assert.equal(parseHome({ folders: [], sessions: [], live: [], defaults: { model: 3 } })?.defaults, undefined);
+
+  // Le choix remplace celui de la ligne de commande ; il ne vaut ni pour une reprise ni hors du catalogue des efforts.
+  // Une reprise garde son modèle et son effort, même lancée avec --model ou --effort.
+  assert.deepEqual(choiceFlags(["--compaction", "off"], {}), ["--compaction", "off"]);
+  assert.deepEqual(choiceFlags(["--model", "openai/a", "--effort", "low", "--compaction", "off"], { resume: "x" }), ["--compaction", "off"]);
+  assert.deepEqual(choiceFlags(["--model", "openai/a", "--compaction", "off"], { model: "openai/b", effort: "low" }), ["--compaction", "off", "--model", "openai/b", "--effort", "low"]);
+  for (const [request, reason] of [[{ resume: "x", model: "openai/b" }, /reprise/], [{ model: "--resume" }, /Modèle invalide/], [{ model: "sans-fournisseur" }, /Modèle invalide/],
+    [{ effort: "énorme" }, /Effort invalide/]] as const) assert.throws(() => choiceFlags([], request), reason);
+
+  // La page transmet son choix tel quel : le lanceur seul le valide.
+  const dist = join(root, "dist"), started: unknown[] = [];
+  mkdirSync(dist);
+  writeFileSync(join(dist, "index.html"), "<!doctype html><title>Octave</title>");
+  const server = await startGuiServer({ root: dist, engine: () => ({ url: "ws://127.0.0.1:4999/", token: "a".repeat(64) }), supervisor: {
+    async home() { return {}; }, async journal() { return {}; }, async start(request) { started.push(request); return "principal"; } } });
+  t.after(() => server.close());
+  const post = (path: string, body: unknown) => http(server.port, path, { method: "POST", headers: { Origin: server.origins[0]!, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const { launcher } = JSON.parse((await post("/api/session", { key: /#cle=([0-9a-f]{64})$/.exec(server.mintLink("principal"))![1] })).body) as { launcher: string };
+  assert.equal((await post("/api/start", { launcher, folder: project, model: "openai/gpt-4o", effort: "low" })).status, 200);
+  assert.deepEqual((await Promise.all([post("/api/start", { launcher, folder: project, model: 3 }), post("/api/start", { launcher, folder: project, effort: ["low"] })])).map(reply => reply.status), [400, 400]);
+  assert.deepEqual(started, [{ folder: project, model: "openai/gpt-4o", effort: "low" }]);
+
+  // Un vrai moteur démarre sur le choix, avant PI_MODEL et les préférences.
+  writePreferences(auth, { model: "openai/gpt-4.1", effort: "medium" });
+  const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
+    HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: auth, environment, envFile: join(root, "absent.env") });
+  t.after(async () => { await engines.stop("SIGKILL"); });
+  assert.deepEqual((await engines.home("principal") as { defaults: unknown }).defaults, { model: selector, effort: "medium" }, "l'accueil annonce le défaut du moteur");
+  const settings = async (id: string) => {
+    const access = engines.access(id)!;
+    const socket = new WebSocket(`${access.url}?token=${access.token}`);
+    t.after(() => socket.terminate());
+    return new Promise<{ model: string; effort: string }>((done, fail) => {
+      socket.on("message", data => { const frame = JSON.parse(String(data)) as { type: string; settings?: { model: string; effort: string } }; if (frame.type === "settings") done(frame.settings!); });
+      socket.on("error", fail);
+    });
+  };
+  const chosen = await engines.start({ folder: project, model: "openai/gpt-4o-mini", effort: "low" });
+  assert.deepEqual(await settings(chosen).then(({ model, effort }) => ({ model, effort })), { model: "openai/gpt-4o-mini", effort: "low" });
+  const plain = await engines.start({ folder: project });
+  assert.deepEqual(await settings(plain).then(({ model, effort }) => ({ model, effort })), { model: selector, effort: "medium" }, "sans choix, le défaut annoncé");
+
+  const children = (engines as unknown as { engines: Map<string, unknown> }).engines, before = children.size;
+  await assert.rejects(engines.start({ folder: project, model: "openai/modele-inexistant" }), /Modèle inconnu/, "un modèle inconnu arrête le lancement");
+  await assert.rejects(engines.start({ folder: project, effort: "énorme" }), /Effort invalide/);
+  const session = (await engines.home(chosen) as { currentSession: string }).currentSession;
+  await assert.rejects(engines.start({ folder: project, resume: session, model: "openai/gpt-4o" }), /reprise/);
+  await until(() => children.size === before);
+  await engines.stop();
+  await assert.rejects(engines.pickFolder(chosen), /arrêt/, "aucune fenêtre ne s'ouvre pendant l'arrêt du lanceur");
 });

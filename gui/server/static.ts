@@ -14,8 +14,10 @@ export interface EngineAccess { url: string; token: string }
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
   workflows?(engine: string): Promise<unknown>;
-  /** Lance un moteur dans `folder`, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
-  start(request: { folder: string; resume?: string }): Promise<string>;
+  /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
+  start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string>;
+  /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
+  pickFolder?(engine: string, signal: AbortSignal): Promise<string | undefined>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string): Promise<unknown>;
 }
@@ -118,7 +120,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
     const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
@@ -130,14 +132,27 @@ export async function startGuiServer(options: { root: string; port?: number; eng
         return;
       }
       if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
+      if (action === "pick") {
+        if (!supervisor.pickFolder) { refuse(response, 404, "Sélecteur de dossier indisponible : saisissez le chemin."); return; }
+        // La page fermée ou la requête abandonnée ferment la fenêtre : elle ne reste pas ouverte sans personne pour la lire.
+        const closed = new AbortController();
+        response.once("close", () => { if (!response.writableFinished) closed.abort(); });
+        if (request.socket.destroyed) closed.abort();
+        const folder = await supervisor.pickFolder(pages.get(page)!, closed.signal);
+        json(response, folder === undefined ? { cancelled: true } : { folder });
+        return;
+      }
       if (action === "journal") {
         if (typeof fields.session !== "string") { refuse(response, 400, "Session invalide."); return; }
         json(response, await supervisor.journal(fields.session));
         return;
       }
-      // La page ne donne qu'un dossier et, pour une reprise, un identifiant : le lanceur bâtit lui-même la commande.
-      if (typeof fields.folder !== "string" || (fields.resume !== undefined && typeof fields.resume !== "string")) { refuse(response, 400, "Dossier ou session invalide."); return; }
-      const engine = await supervisor.start({ folder: fields.folder, ...(fields.resume !== undefined ? { resume: fields.resume as string } : {}) });
+      // La page ne donne qu'un dossier et, pour une reprise, un identifiant ; pour une nouvelle session, un modèle et un effort au plus.
+      // Le lanceur valide chaque valeur et bâtit lui-même la commande.
+      const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
+      if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Dossier, session, modèle ou effort invalide."); return; }
+      const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
+        fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) });
       json(response, { link: mint(engine, String(request.headers.origin)) });
     } catch (error) {
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Lancement impossible.");
@@ -189,6 +204,7 @@ export async function startGuiServer(options: { root: string; port?: number; eng
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
+      else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, pathname, engineId);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });

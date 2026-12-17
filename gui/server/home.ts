@@ -4,11 +4,17 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, ren
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { parseEnv } from "node:util";
+import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
+import type { ModelAccess } from "../../src/models.ts";
+import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, listSessions, sessionLogRoot } from "../../src/session-log.ts";
 
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[] }
+/** Modèle et effort d'une nouvelle session lancée sans choix. */
+export interface SessionDefaults { model: string; effort: string }
 
 const FOLDERS_FILE = "dossiers.json", MAX_FOLDERS = 24, MAX_SESSIONS = 30, TITLE_SCAN_BYTES = 256 * 1024;
 export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -23,6 +29,33 @@ export async function resolveFolder(input: unknown): Promise<string> {
   try { path = await realpath(resolve(expanded)); } catch { throw new Error("Dossier introuvable."); }
   if (!statSync(path).isDirectory()) throw new Error("Ce chemin n’est pas un dossier.");
   return path;
+}
+
+/** Catalogue des modèles, sans identifiants : il suffit pour savoir si un sélecteur existe. */
+let catalogue: ModelAccess | undefined;
+function known(selector: string): string | undefined {
+  try { const model = (catalogue ??= createModelAccess({})).resolve(selector, { requireAuth: false }); return `${model.provider}/${model.id}`; }
+  catch { return undefined; }
+}
+
+/**
+ * Ce que le moteur prendra pour une nouvelle session sans choix, dans le même ordre que lui : options transmises au moteur,
+ * PI_MODEL (l'environnement passe avant `envFile`, comme pour --env-file), préférences, puis réglage d'origine.
+ * Comme le moteur, une préférence absente du catalogue est écartée, et un PI_MODEL inconnu laisse place au réglage d'origine.
+ */
+export function sessionDefaults(options: { flags?: string[]; environment?: NodeJS.ProcessEnv; envFile?: string; settings: string }): SessionDefaults {
+  const flags = options.flags ?? [], environment = options.environment ?? process.env;
+  const flag = (name: string) => { const at = flags.indexOf(name); return at >= 0 ? flags[at + 1]?.trim() : undefined; };
+  let file: Record<string, string> = {};
+  try { if (options.envFile) file = parseEnv(readFileSync(options.envFile, "utf8")) as Record<string, string>; } catch { /* Fichier absent ou illisible : ignoré, comme --env-file-if-exists. */ }
+  const preferences = readPreferences(options.settings);
+  const explicit = flag("--model"), fromEnvironment = (environment.PI_MODEL ?? file.PI_MODEL)?.trim();
+  // Un modèle demandé par option et inconnu arrête le lancement : il est annoncé tel quel.
+  const model = explicit ? known(explicit) ?? explicit
+    : fromEnvironment ? known(fromEnvironment) ?? DEFAULT_MODEL
+    : (preferences.model && known(preferences.model)) || DEFAULT_MODEL;
+  const effort = EFFORT_LEVELS.find(level => level === (flag("--effort") ?? preferences.effort)) ?? "max";
+  return { model, effort };
 }
 
 function readFolders(directory: string): { path: string; openedAt: string }[] {

@@ -43,3 +43,26 @@ Fonctionnalité: Accueil, choix du dossier et sessions récentes dans l'interfac
   Scénario: Entrée donne un lien utilisable dans un autre navigateur
     Quand le premier lien a ouvert le navigateur par défaut et que je demande un autre accès
     Alors le terminal affiche le nouveau lien sans l’ouvrir à ma place
+
+  Scénario: le lanceur ouvre la fenêtre de choix de dossier du système pour une page autorisée
+    Étant donné un lanceur qui sert l'interface
+    Quand une page sans son secret demande la fenêtre de choix de dossier
+    Alors elle est refusée sans ouvrir de fenêtre
+    Quand une page autorisée la demande
+    Alors elle reçoit le dossier choisi, l'annulation ou la raison d'un échec
+    Et la fenêtre se ferme si la page abandonne sa demande
+
+  Scénario: la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'annule
+    Étant donné la fenêtre du système, simulée
+    Quand on choisit un dossier, un fichier, ou qu'on annule
+    Alors seul un dossier existant revient, et l'annulation ne rend rien
+    Et une seule fenêtre est ouverte à la fois, fermée par l'arrêt du lanceur ou passé un délai
+    Et le dossier de départ n'entre jamais dans le texte du script
+
+  Scénario: une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut
+    Étant donné un lanceur sans identifiants de modèle et un modèle par défaut dans l'environnement
+    Quand la page lance une session avec un modèle et un effort choisis
+    Alors le moteur démarre sur ce modèle et cet effort, avant PI_MODEL et les préférences
+    Quand la page lance une session sans choix
+    Alors l'accueil annonce le modèle et l'effort que le moteur prendra
+    Et un modèle inconnu, un effort invalide ou un choix sur une reprise sont refusés sans session lancée

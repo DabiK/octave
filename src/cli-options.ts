@@ -7,15 +7,19 @@ import type { ModelRetryPolicy } from "./model-retry.ts";
 import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
 import { MAX_MODEL_RETRIES, MAX_MODEL_RETRY_WAIT } from "./preferences.ts";
+import { EFFORT_LEVELS } from "./models.ts";
 
 /** Options precede the positional request; its text is preserved verbatim. */
-export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number } {
+export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number;
+  /** Modèle et effort choisis au lancement : ils passent avant PI_MODEL, la reprise et les préférences. */
+  model?: string; effort?: (typeof EFFORT_LEVELS)[number] } {
   const args: string[] = [];
   let subagents: SubagentPolicy = "enabled", seen = false;
   let maxDepth: 1 | 2 | undefined;
   let resume: { id?: string } | undefined;
   let compaction: CompactMode | undefined;
   const retry: { modelRetries?: number; modelRetryMaxWait?: number } = {};
+  const choice: { model?: string; effort?: (typeof EFFORT_LEVELS)[number] } = {};
   for (let i = 0; i < input.length; i++) {
     const arg = input[i]!;
     if (!arg.startsWith("--")) { args.push(...input.slice(i)); break; }
@@ -47,6 +51,14 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
       retry[key] = retryNumber(arg, input[++i], key);
       continue;
     }
+    if (arg === "--model" || arg === "--effort") {
+      const value = input[++i], effort = EFFORT_LEVELS.find(level => level === value);
+      if (arg === "--model" ? choice.model !== undefined || !value?.trim() || value.startsWith("--") : choice.effort !== undefined || !effort)
+        throw new AgentRunError(arg === "--model" ? "Usage : --model fournisseur/modèle (une seule fois)." : `Usage : --effort ${EFFORT_LEVELS.join("|")} (une seule fois).`);
+      if (arg === "--model") choice.model = value!.trim();
+      else choice.effort = effort;
+      continue;
+    }
     if (arg !== "--subagents") { args.push(arg); continue; }
     const value = input[++i];
     if (seen || !["on", "off"].includes(value ?? "")) throw new AgentRunError("Usage : --subagents on|off (une seule fois, avant la demande).");
@@ -54,7 +66,7 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     seen = true;
   }
   return { args, subagents, ...(maxDepth ? { maxDepth } : {}), ...(resume ? { resume, ...(seen ? { subagentsExplicit: true } : {}) } : {}),
-    ...(compaction ? { compaction } : {}), ...retry };
+    ...(compaction ? { compaction } : {}), ...retry, ...choice };
 }
 
 function retryNumber(name: string, raw: string | undefined, key: "modelRetries" | "modelRetryMaxWait"): number {
