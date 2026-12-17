@@ -77,7 +77,12 @@ Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_res
 
   Un objet tenu par son seul parent n'est atteint par aucun autre nom. La table d'identité reste ainsi petite, même pour de grandes listes de dicts. Le compte de `sys.getrefcount` d'un objet à parent unique est étalonné au début de chaque sauvegarde, par le même code, sur une liste témoin. Ce compte dépend en effet de la façon dont l'interpréteur charge la variable de boucle : une référence empruntée compte un de moins.
 - **Objets jamais partagés :** les atomes, les tuples d'atomes, les modules, et les classes et fonctions que `dill` retrouve par leur nom sont écrits dans chaque pickle. Une fonction imbriquée d'un module, que `dill` recopie, est partagée comme un objet ordinaire.
-- **Copies de secours :** un nom « à risque » peut échouer à la relecture. Il contient autre chose que des données simples (dict, list, set, tuple, atomes) et des objets, classes ou fonctions de la bibliothèque standard, ou il renvoie à un nom à risque. Un `datetime` ne rend donc pas un nom à risque ; une classe de `__main__` ou un module du projet, si. Pour chaque nom suivant qui désigne l'intérieur d'un nom à risque, un enregistrement de secours copie les seuls objets que ce nom utilise.
+- **Copies de secours :** un nom « à risque » peut échouer à la relecture. Un nom est sûr s'il ne contient que :
+  - des données simples (dict, list, set, tuple, atomes) ;
+  - des valeurs d'une liste fermée de classes de la bibliothèque standard (`_VALUE_CLASSES` : dates, `Decimal`, `Fraction`, `UUID`, chemins, motifs `re`, `deque`, `OrderedDict`, `Counter`) ;
+  - des classes, fonctions et modules de la bibliothèque standard, écrits par leur nom.
+
+  Tout autre objet rend son nom à risque : une instance d'une autre classe, même de la bibliothèque standard, peut échouer à la relecture, comme une `HTTPError` dont le `__init__` attend d'autres arguments que ceux qu'elle garde. Un nom qui renvoie à un nom à risque l'est aussi. Classer sûr un objet à risque ferait perdre en silence des noms voisins ; l'inverse coûte seulement une copie. Pour chaque nom suivant qui désigne l'intérieur d'un nom à risque, un enregistrement de secours copie les seuls objets que ce nom utilise.
 - **Globales vivantes :** `dill` tourne en `recurse=False`, donc une fonction ou une méthode de `__main__` garde le namespace vivant comme globales.
 - **Échec :** un nom qui ne se sérialise pas est écarté seul.
 - **Plafonds :** chaque nom peut peser 16 Mio, un objet partagé comptant pour le premier nom qui le tient. Le fichier entier est plafonné à 256 Mio. Les noms passent d'abord : ceux qui ne tiennent plus dans ce budget sont écartés, et les enregistrements annexes ne prennent que ce qui reste.

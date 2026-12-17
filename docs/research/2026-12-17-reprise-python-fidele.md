@@ -188,7 +188,7 @@ A1 est mis en œuvre, sans le regroupement que proposait le prototype.
 - **Liens :** un objet déjà sérialisé par un nom précédent est écrit comme une référence persistante vers lui (`persistent_id`). Ce n'est plus une copie, donc les liens tiennent sans regroupement.
 - **Table d'identité réduite :** seuls la valeur d'un nom, les objets tenus par plus d'une référence et les cibles de références faibles y entrent. Un objet tenu par son seul parent n'est atteint par aucun autre nom. Le compte d'un objet à parent unique est étalonné à chaque sauvegarde.
 - **Objets écrits dans chaque pickle :** atomes, modules, et classes et fonctions que `dill` retrouve par leur nom. Ils ne créent aucune dépendance entre noms.
-- **Copies de secours :** un nom peut désigner l'intérieur d'un nom précédent qui pourrait échouer à la relecture, parce qu'il contient plus que des données et des objets de la bibliothèque standard. Le fichier garde alors une copie des seuls objets que ce nom utilise. Si le nom précédent est perdu après la seconde passe, le suivant se relit avec cette copie.
+- **Copies de secours :** un nom peut désigner l'intérieur d'un nom précédent qui pourrait échouer à la relecture, parce qu'il contient plus que des données, des valeurs d'une liste fermée de classes (dates, `Decimal`, chemins…) et des classes ou fonctions de la bibliothèque standard. Le fichier garde alors une copie des seuls objets que ce nom utilise. Si le nom précédent est perdu après la seconde passe, le suivant se relit avec cette copie.
 - **Plus de rattachement après coup.** Une fonction de `__main__` est sérialisée avec une référence au namespace, et retrouve le namespace vivant au rechargement. `_revive_with_live_globals` est retiré.
 - **Rechargement dans l'ordre.** Chaque nom est lié au namespace dès qu'il est chargé : une fonction de `__reduce__` ou un `__setstate__` trouve les noms précédents. Un nom n'échoue que si un objet qu'il atteint lui-même ne se relit pas.
 - **Dossier de lancement :** il entre dans `sys.path` dès la restauration, qui précède le bootstrap. Les modules du projet s'importent donc déjà.
@@ -213,6 +213,8 @@ Une troisième relecture a confirmé ces corrections, puis trouvé quatre défau
 - **Seuil fragile :** le seuil du compteur de références était écrit en dur. Le même code, déplacé dans une fonction, charge la variable de boucle par référence empruntée sous 3.14, et chaque compte baisse de un : plus aucun objet intérieur n'était partagé. Le seuil est maintenant étalonné.
 - **Référence faible :** `w = weakref.ref(cache['k'])` revenait morte, comme sur `main`.
 - **Copies inutiles :** un `datetime` suffisait à rendre un nom « à risque ». Sur 150 000 lignes datées et cinq vues, les copies de secours pesaient 34,5 Mo sur 48,5 Mo.
+
+La quatrième relecture a confirmé ces corrections, puis trouvé un défaut dans la dernière : toute la bibliothèque standard comptait comme sûre. Or une instance de certaines de ses classes se sauvegarde sans se relire, comme une `HTTPError` construite à la main. Son nom ne recevait plus de copie de secours, et des noms sans lien, qui partageaient avec elle la politique du module `email`, tombaient avec elle. Seules les valeurs d'une liste fermée de classes comptent maintenant comme sûres, avec les classes, fonctions et modules de la bibliothèque standard écrits par leur nom. Sur 86 objets de la bibliothèque standard, le balayage du relecteur ne trouve plus de nom voisin perdu.
 
 **Mesures par le vrai chemin du kernel, sur la sonde de la section « Expérience locale » :**
 
