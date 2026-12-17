@@ -21,10 +21,40 @@ function contains(root: string, path: string) {
   return path === root || path.startsWith(root === "/" ? root : `${root}/`);
 }
 
-function vmOptions({ authorize, image, readonly }: Options, { agentId, kind, cwd, snapshot, isolatedRoot }: KernelLaunch): VMOptions {
-  async function allowed(action: KernelAction) {
-    try { return await authorize({ agentId, kind, cwd }, action) === true; }
+type FileAction = Extract<KernelAction, { type: "filesystem" }>;
+
+function portableOperation({ operation, flags }: FileAction) {
+  switch (operation) {
+    case "open":
+      // Le RPC convertit les drapeaux Linux en modes Node avant le hook.
+      // Seuls les modes explicitement en lecture seule valent une lecture.
+      return flags === "r" || flags === "rs" || flags === "sr" || flags === 0 ? "read" : "write";
+    case "readFile": case "readlink": return "read";
+    case "writeFile": return "write";
+    case "lstat": case "access": case "realpath": case "statfs": return "stat";
+    case "readdir": return "list";
+    default: return operation;
+  }
+}
+
+function vmOptions({ authorize, image, readonly }: Options,
+  { agentId, kind, cwd, snapshot, isolatedRoot }: KernelLaunch, filter?: Authorize): VMOptions {
+  async function permits(rule: Authorize, action: KernelAction) {
+    try { return await rule({ agentId, kind, cwd }, action) === true; }
     catch { return false; }
+  }
+
+  async function allowed(action: KernelAction) {
+    if (!await permits(authorize, action)) return false;
+    if (filter === undefined) return true;
+    if (action.type === "http") return permits(filter, action);
+    const operation = portableOperation(action);
+    // rename et link : les deux noms doivent passer le même contrôle sur path.
+    let granted = true;
+    for (const path of [action.path, action.oldPath, action.newPath]) {
+      if (path && !await permits(filter, { ...action, operation, path })) granted = false;
+    }
+    return granted;
   }
 
   // En 0.14 le routeur et les handles remontent les chemins absolus invités,
@@ -32,7 +62,7 @@ function vmOptions({ authorize, image, readonly }: Options, { agentId, kind, cwd
   async function before(context: VfsHookContext) {
     // En 0.14 le routeur retire le handle avant close : refuser release ferait fuir le descripteur hôte.
     if (context.op === "release") return;
-    const action: Extract<KernelAction, { type: "filesystem" }> = { type: "filesystem", operation: context.op };
+    const action: FileAction = { type: "filesystem", operation: context.op };
     for (const key of ["path", "oldPath", "newPath"] as const) {
       const path = context[key] && normalizeVfsPath(context[key]);
       if (path && contains(guestRoot, path)) action[key] = path;
@@ -147,18 +177,17 @@ function run(vm: VM, { signal, snapshot, cwd, isolatedRoot }: KernelLaunch): Ker
   };
 }
 
-export function gondolinKernel(options: Options): KernelLauncher {
-  return {
-    async start(launch) {
+export function gondolinKernel(options: Options): Required<KernelLauncher> {
+  async function start(launch: KernelLaunch, filter?: Authorize) {
+    launch.signal?.throwIfAborted();
+    const vm = await VM.create(vmOptions(options, launch, filter));
+    try {
       launch.signal?.throwIfAborted();
-      const vm = await VM.create(vmOptions(options, launch));
-      try {
-        launch.signal?.throwIfAborted();
-        return run(vm, launch);
-      } catch (error) {
-        await vm.close();
-        throw error;
-      }
-    },
-  };
+      return run(vm, launch);
+    } catch (error) {
+      await vm.close();
+      throw error;
+    }
+  }
+  return { start, startAuthorized: start };
 }

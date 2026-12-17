@@ -1,4 +1,5 @@
 import type { KernelLauncher } from "./ports/kernel.ts";
+import { startAuthorizer } from "./infra/python-authorizer.ts";
 import { ForkWorkspace } from "./fork-workspace.ts";
 import { UserChannel } from "./user-channel.ts";
 import { WidgetBoard } from "./widgets.ts";
@@ -64,6 +65,11 @@ export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, check
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
 export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. La délégation y est indisponible.";
+
+interface ChildFilter {
+  encoded: string;
+  start: NonNullable<KernelLauncher["startAuthorized"]>;
+}
 
 interface Snapshot { directory: string; skipped: string[] }
 /** Frozen fork base: transcript, REPL numbering/outputs and a Python namespace copy on disk. */
@@ -900,14 +906,15 @@ export class AgentSession {
       }
       case "task.checkpoint": return this.checkpoint(data);
       case "task.fork": {
-        if (data.workspace === undefined || data.workspace === "shared") return this.fork(data);
+        const filter = this.childFilter(data.authorize, owner);
+        if (data.workspace === undefined || data.workspace === "shared") return this.fork(data, filter);
         if (data.workspace !== "isolated") throw new AgentRunError("workspace doit valoir shared ou isolated.");
         return this.workspaceOperation(async () => {
           signal.throwIfAborted();
           const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
           try {
             signal.throwIfAborted();
-            return this.fork(data, workspace);
+            return this.fork(data, filter, workspace);
           } catch (error) { await workspace.dispose(); throw error; }
         });
       }
@@ -930,7 +937,7 @@ export class AgentSession {
         });
       }
       case "task.spawn":
-      case "rlm.run": return this.spawn(data, owner);
+      case "rlm.run": return this.spawn(data, this.childFilter(data.authorize, owner), owner);
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,
@@ -972,7 +979,19 @@ export class AgentSession {
     return name;
   }
 
-  private spawn(data: Record<string, unknown>, owner?: Child) {
+  private childFilter(encoded: unknown, owner?: Child): ChildFilter | undefined {
+    if (encoded === undefined) return;
+    // Le désérialiseur exécute du Python côté hôte. Ne jamais accepter de code d’un enfant.
+    if (owner) throw new AgentRunError("authorize est réservé au principal.");
+    const launcher = this.options.childKernel;
+    if (!launcher?.startAuthorized) {
+      throw new AgentRunError("authorize nécessite une sandbox compatible. Démarrez Octave avec OCTAVE_CHILD_SANDBOX=gondolin.");
+    }
+    if (typeof encoded !== "string" || !encoded) throw new AgentRunError("Fonction authorize invalide.");
+    return { encoded, start: launcher.startAuthorized.bind(launcher) };
+  }
+
+  private spawn(data: Record<string, unknown>, filter?: ChildFilter, owner?: Child) {
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Options spawn invalides.");
@@ -1014,7 +1033,7 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
-    child.done = this.runChild(child, data.prompt);
+    child.done = this.runChild(child, data.prompt, filter);
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}` };
   }
 
@@ -1036,7 +1055,7 @@ export class AgentSession {
     return { name: data.name, skipped: base.snapshot.skipped };
   }
 
-  private fork(data: Record<string, unknown>, workspace?: ForkWorkspace) {
+  private fork(data: Record<string, unknown>, filter?: ChildFilter, workspace?: ForkWorkspace) {
     if (!this.acceptingChildren) throw new AgentRunError("Aucune demande en cours ; anciens enfants indisponibles.");
     if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Objectif de branche vide ou trop long.");
     const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
@@ -1061,21 +1080,28 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
-    child.done = this.runChild(child, data.objective, { base, owned });
+    child.done = this.runChild(child, data.objective, filter, { base, owned });
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
-  private async runChild(child: Child, prompt: string, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
+  private async runChild(child: Child, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.request;
+    let authorizer: Awaited<ReturnType<typeof startAuthorizer>> | undefined;
     const reminders = child.reminders = this.remindersFor(child.id);
     try {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
-      const launcher = this.options.childKernel;
-      const leaf = !!fork || !!launcher || child.depth >= (this.options.maxDepth ?? 2);
+      let launcher = this.options.childKernel;
       child.launch = new AbortController();
+      if (filter) {
+        try { authorizer = await startAuthorizer(filter.encoded, child.launch.signal); }
+        catch { throw new AgentRunError("Impossible de démarrer la fonction authorize de l’enfant."); }
+        const { authorize } = authorizer;
+        launcher = { start: launch => filter.start(launch, authorize) };
+      }
+      const leaf = !!fork || !!launcher || child.depth >= (this.options.maxDepth ?? 2);
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
           if (child.status !== "running") throw new AgentRunError("Agent inactif.");
@@ -1095,7 +1121,7 @@ export class AgentSession {
           isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory,
         } },
       });
-      child.launch = undefined;
+      if (!authorizer) child.launch = undefined;
       if (child.status === "cancelled") return;
       const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
       const boot = await child.runtime.execute(childBootstrap);
@@ -1162,8 +1188,10 @@ export class AgentSession {
       for (const descendant of descendants) this.cancel(descendant);
       await Promise.all(descendants.map(descendant => descendant.done));
       if (this.options.onTrace && !child.variablesObserved) await this.inspectWorkerVariables(child);
-      try { await child.runtime?.close(); }
-      catch {
+      try {
+        try { await child.runtime?.close(); }
+        finally { await authorizer?.close(); }
+      } catch {
         if (child.status !== "cancelled") {
           child.status = "error";
           child.error = "Échec de fermeture du Python enfant.";

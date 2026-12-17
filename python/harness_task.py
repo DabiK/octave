@@ -151,6 +151,7 @@ class Task(TaskLifecycle):
         return """task — déléguer :
   r = await task.run('mission')                  worker vierge, attend sa Remise
   h = await task.spawn('mission')                worker vierge en parallèle, puis r = await task.wait(h)
+  authorize=fonction sur spawn, run et fork    filtre facultatif du principal, sandbox compatible requise ; help(task.spawn)
   h = await task.fork('mission')                 branche avec cette conversation et tes variables (principal seul)
   h = await task.fork('mission', workspace='isolated')   puis task.diff(h), task.merge(h) ou task.discard(h)
   await task.list()                              enfants directs et statuts ; task.collect(h) lit sans attendre
@@ -161,7 +162,7 @@ il rend la Soumission (r.pending) ; une erreur dans le lot annule la remise.
 Détail d'une méthode : help(task.spawn)."""
 
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
-                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False):
+                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
         """Démarrer un agent avec un Python neuf et rendre sa poignée sans attendre.
 
         Sans objectif, transmettre la demande exacte. Modèle et effort hérités par défaut.
@@ -169,6 +170,21 @@ Détail d'une méthode : help(task.spawn)."""
         cwd choisit un dossier existant, relatif au dossier initial du parent ou absolu.
         Choisir team_brief dès le lancement pour rendre la mission visible à l’équipe.
         access={'donnees': 'read'} accorde la lecture d’un espace partagé.
+
+        authorize(action) est un filtre facultatif du principal, pour spawn, run et fork.
+        Sandbox compatible obligatoire si fourni. Seul True autorise, dans les limites de l’hôte.
+        La fonction (def ou async def) est copiée au lancement et exécutée côté hôte dans un Python
+        dédié, pas dans ton REPL. Au-delà de 2 s par décision, le filtre cesse de donner des accords.
+        Utilise une fonction autonome, rapide et sans effets de bord, sans secret ni appel à task.
+        Fichier : action.type == 'filesystem', action.path est un PurePosixPath invité,
+        action.operation vaut notamment 'read', 'stat', 'list' ou 'write'. Liens et renommages :
+        action.old_path et action.new_path si disponibles. HTTP : action.type == 'http',
+        action.method, action.origin et action.pathname. Aucun contenu, en-tête ou paramètre de requête.
+        Exemple :
+            def authorize(action):
+                return (action.type == 'filesystem' and not action.path.name.startswith('.env')
+                        and action.operation in {'read', 'stat', 'list'})
+            h = await task.spawn('Analyse le projet', authorize=authorize)
         """
         if objective is None:
             objective = await self.request()
@@ -185,6 +201,9 @@ Détail d'une méthode : help(task.spawn)."""
         prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
         options = dict(name=name, access=access, team_brief=team_brief, model=model, thinking=thinking)
         data = {'prompt': prompt, 'kwargs': {k: v for k, v in options.items() if v is not None}, 'keep': keep}
+        if authorize is not None:
+            from harness_authorize import encode
+            data['authorize'] = encode(authorize)
         if cwd is not None:
             data['cwd'] = str(cwd)
         if name is None:
@@ -203,7 +222,7 @@ Détail d'une méthode : help(task.spawn)."""
         return record(payload['children'])
 
     async def run(self, objective=None, **options):
-        """Lancer puis attendre un agent. Même signature que spawn, même remise que wait."""
+        """Lancer puis attendre un agent. Options de spawn, dont authorize (help(task.spawn)), et remise de wait."""
         return await self.wait(await self.spawn(objective, **options))
 
     async def checkpoint(self, name):
@@ -218,9 +237,10 @@ Détail d'une méthode : help(task.spawn)."""
             raise
         return record(payload)
 
-    async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None, workspace='shared'):
+    async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None, workspace='shared', authorize=None):
         """Copier la conversation et le Python du principal, maintenant ou au checkpoint at.
-        La branche ne délègue pas. access et team_brief ont le même sens que pour spawn.
+        La branche ne délègue pas. access, team_brief et authorize ont le même sens que pour spawn.
+        Voir help(task.spawn). Le filtre ne retire pas les données déjà héritées par la branche.
         workspace='isolated' copie le projet Git au moment du fork, même avec at.
         Après wait, utiliser diff puis merge ou discard avant la fin du tour.
         Les noms non copiés figurent dans la liste skipped de la poignée.
@@ -231,8 +251,13 @@ Détail d'une méthode : help(task.spawn)."""
             raise ValueError("workspace : 'shared' ou 'isolated' requis.")
         if at is not None and not isinstance(at, str):
             at = at.name
+        if authorize is not None:
+            from harness_authorize import encode
+            authorize = encode(authorize)
         snapshot = harness_fork.snapshot() if at is None else None
         args = {'objective': objective, 'at': at, 'workspace': workspace, 'snapshot': snapshot, 'access': access if access is not None else {}}
+        if authorize is not None:
+            args['authorize'] = authorize
         if name is None:
             args['defaultName'] = _worker_name(objective)
         else:
