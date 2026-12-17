@@ -8,6 +8,7 @@ import { resolvePage, startGuiServer } from "../gui/server/static.ts";
 import type { EngineAccess } from "../gui/server/static.ts";
 import { createLauncher, takePending } from "../gui/src/protocol/launcher.ts";
 import { formatRoute, parseRoute } from "../gui/src/app/route.ts";
+import { markReload, otherSessionStep } from "../gui/src/app/session-route.ts";
 
 const first = "11111111-1234-1234-1234-123456789abc";
 const second = "22222222-1234-1234-1234-123456789abc";
@@ -169,4 +170,42 @@ test("le premier message est réservé au moteur et au journal lancés, même ap
   assert.deepEqual(calls.at(-1), [link, false]);
   link = "http://ailleurs.test" + base + hash;
   await assert.rejects(launcher.open("/projet"), /illisible/);
+});
+
+/** Stockage de session en mémoire, comme sessionStorage. */
+function memoryStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } {
+  const values = new Map<string, string>();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); } };
+}
+
+test("une session vivante sur un autre moteur se rouvre une seule fois par adresse, puis se relit dans son journal", () => {
+  const storage = memoryStorage();
+  const mark = (address: string) => () => markReload(storage, address);
+  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "open");
+  // Retombée sur la même adresse : pas de boucle, la page relit le journal.
+  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "read");
+  // Une autre adresse a droit à son propre essai.
+  assert.equal(otherSessionStep(true, true, mark(base)), "open");
+});
+
+test("une session sans moteur vivant se relit dans son journal, sans consommer l'essai de rechargement", () => {
+  const storage = memoryStorage();
+  let marked = 0;
+  assert.equal(otherSessionStep(false, true, () => { marked++; return markReload(storage, base); }), "read");
+  assert.equal(marked, 0);
+  assert.equal(storage.getItem("octave:changement-session"), null);
+});
+
+test("sans lanceur, la page recharge l'adresse une fois, puis la dit inconnue", () => {
+  const storage = memoryStorage();
+  assert.equal(otherSessionStep(false, false, () => markReload(storage, base)), "assign");
+  assert.equal(otherSessionStep(false, false, () => markReload(storage, base)), "unknown");
+});
+
+test("sans stockage de session, la page ne recharge jamais vers une autre session", () => {
+  assert.equal(markReload(undefined, base), false);
+  const refusing = { getItem(): string | null { throw new Error("refusé"); }, setItem(): void { throw new Error("refusé"); } };
+  assert.equal(markReload(refusing, base), false);
+  assert.equal(otherSessionStep(true, true, () => markReload(refusing, base)), "read");
+  assert.equal(otherSessionStep(true, false, () => markReload(undefined, base)), "unknown");
 });

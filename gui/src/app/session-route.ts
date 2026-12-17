@@ -19,12 +19,24 @@ export function usePageRoute(matched: boolean, sessionId?: string): Route {
 }
 
 const REDIRECT = "octave:changement-session";
-function canReload(address: string): boolean {
+type Marks = Pick<Storage, "getItem" | "setItem">;
+
+/** Retient qu'on a déjà rechargé vers `address` : un second essai vers la même adresse est refusé. Sans stockage, aucun rechargement. */
+export function markReload(storage: Marks | undefined, address: string): boolean {
   try {
-    if (sessionStorage.getItem(REDIRECT) === address) return false;
-    sessionStorage.setItem(REDIRECT, address);
+    if (!storage || storage.getItem(REDIRECT) === address) return false;
+    storage.setItem(REDIRECT, address);
     return true;
   } catch { return false; } // Sans marqueur, ne pas risquer de boucle.
+}
+
+/**
+ * Adresse d'une session que le moteur de la page ne sert pas. Vivante ailleurs (ou sans lanceur pour le savoir) : on la rouvre
+ * sur son moteur, une seule fois par adresse (`mark`). Sinon on la relit dans son journal ; sans lanceur, l'adresse est inconnue.
+ */
+export function otherSessionStep(live: boolean, hasLauncher: boolean, mark: () => boolean): "open" | "assign" | "read" | "unknown" {
+  if ((live || !hasLauncher) && mark()) return hasLauncher ? "open" : "assign";
+  return hasLauncher ? "read" : "unknown";
 }
 
 type Reading = { id: string; journal?: Journal; error?: string; unknown?: boolean };
@@ -51,15 +63,18 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
     const read = async () => {
       let journal: Journal | undefined;
       try {
-        if (address && canReload(address)) {
-          if (!launcher) { location.assign(address); return; }
+        let storage: Marks | undefined;
+        try { storage = sessionStorage; } catch { /* Stockage refusé : aucun rechargement. */ }
+        const step = otherSessionStep(!!live, !!launcher, () => markReload(storage, formatRoute(route)));
+        if (step === "assign") { location.assign(formatRoute(route)); return; }
+        if (step === "unknown" || !launcher) { setReading({ id, unknown: true }); return; }
+        if (step === "open") {
           // La liste des conversations récentes peut omettre un moteur toujours vivant.
           const project = folder ?? (journal = await launcher.journal(id)).session.folder;
           if (!active) return;
           try { await launcher.open(project, { resume: id, restoreView: true }); return; }
           catch { /* Si le moteur vient de disparaître, tenter la lecture du journal. */ }
         }
-        if (!launcher) { setReading({ id, unknown: true }); return; }
         journal ??= await launcher.journal(id);
         if (active) setReading({ id, journal });
       } catch (cause) {
