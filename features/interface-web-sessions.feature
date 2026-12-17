@@ -20,3 +20,9 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
     Quand la barre latérale les liste
     Alors une seule liste « Sessions » commence par la session de la page, puis les autres de la plus récente à la plus ancienne
     Et chaque session déroule directement ses sous-agents avec leur profondeur, sans ligne « principal »
+
+  Scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
+    Étant donné la session de la page et des sessions passées dans plusieurs dossiers
+    Quand l'utilisateur tape des mots dans la recherche des sessions
+    Alors seules restent les sessions dont le titre ou le nom du dossier contient chacun de ces mots, sans tenir compte des majuscules ni des accents
+    Et la recherche parcourt aussi les sessions trop anciennes pour la liste

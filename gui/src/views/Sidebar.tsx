@@ -2,9 +2,9 @@ import type { ConnectionStatus } from "../protocol/client.ts";
 import { ago, folderName, plural } from "../format.ts";
 import type { AgentInfo, AppState } from "../store/state.ts";
 import { agentStatusLabel } from "../store/reducer.ts";
-import { ChevronDown, ChevronRight, Gear, Plus } from "./icons.tsx";
+import { ChevronDown, ChevronRight, Gear, Plus, Search } from "./icons.tsx";
 import type { Home, Launcher } from "../protocol/launcher.ts";
-import { agentRows, sessionEntries, sessionRow } from "../store/sessions.ts";
+import { SIDEBAR_SESSIONS, agentRows, sessionEntries, sessionRow } from "../store/sessions.ts";
 import type { SessionEntry } from "../store/sessions.ts";
 import { useState } from "preact/hooks";
 import { SESSION_STATUS } from "./Home.tsx";
@@ -28,7 +28,9 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   /** Session passée ouverte en lecture, son état relu, l'agent lu, son ouverture et le choix d'un de ses agents. */
   pastOpen?: string; pastState?: AppState; pastSelected?: string; onPast?(sessionId: string): void; onPastAgent?(agentId: string): void;
 }) {
-  const entries = sessionEntries(state, recent);
+  // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
+  const [query, setQuery] = useState("");
+  const entries = sessionEntries(state, recent, SIDEBAR_SESSIONS, query);
   const [opening, setOpening] = useState<string>();
   const [failure, setFailure] = useState<string>();
   // Repli choisi par session ; sans choix, seules la session de la page et la session relue sont dépliées.
@@ -75,8 +77,14 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />Nouvelle session</button>
         : <button class="nav-action" disabled title="Page ouverte sans le lanceur : relancez npm run gui"><Plus />Nouvelle session</button>}
       <div class="nav-title">Sessions</div>
+      <label class="nav-search">
+        <Search />
+        <input type="search" placeholder="Rechercher" aria-label="Rechercher une session" value={query} spellcheck={false} autocomplete="off"
+          onInput={event => setQuery(event.currentTarget.value)}
+          onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); } }} />
+      </label>
       <div class="nav-list">
-        {entries.length === 0 && <div class="nav-empty">Aucune session pour l’instant.</div>}
+        {entries.length === 0 && <div class="nav-empty">{query.trim() ? "Aucune session ne correspond." : "Aucune session pour l’instant."}</div>}
         {entries.map(entry => {
           const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
           const { foldable, on } = sessionRow(entry, {

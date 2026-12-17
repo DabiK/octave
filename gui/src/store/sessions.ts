@@ -1,4 +1,5 @@
 // Arbre de la barre latérale : une seule liste de sessions, chacune avec les sous-agents qu’elle a lancés.
+import { folderName } from "../format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
@@ -13,15 +14,31 @@ export interface SessionEntry {
   session?: RecentSession;
 }
 
-/** La session de cette page d'abord, puis les autres, les plus récentes en premier, sans doublon. */
-export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS): SessionEntry[] {
+/** Texte comparé sans majuscules ni accents. */
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr");
+
+/**
+ * La session de cette page d'abord, puis les autres, les plus récentes en premier, sans doublon.
+ * `query` garde les sessions dont le titre ou le nom du dossier contient chacun de ses mots ; la limite s'applique après.
+ */
+export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS, query = ""): SessionEntry[] {
   const currentId = home?.currentSession ?? state.session?.id;
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const matches = (title: string, folder: string | undefined) => {
+    const text = fold(`${title} ${folderName(folder ?? "")}`);
+    return words.every(word => text.includes(word));
+  };
   const out: SessionEntry[] = [];
-  if (currentId) out.push({ id: currentId, kind: "current", title: state.title || "Nouvelle session" });
+  const title = state.title || "Nouvelle session";
+  if (currentId && matches(title, state.session?.cwd ?? home?.sessions.find(session => session.id === currentId)?.folder)) out.push({ id: currentId, kind: "current", title });
+  let others = 0;
   for (const session of home?.sessions ?? []) {
-    if (out.length >= limit + (currentId ? 1 : 0)) break;
+    if (others >= limit) break;
     if (session.id === currentId || out.some(entry => entry.id === session.id)) continue;
-    out.push({ id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session sans message", session });
+    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session sans message", session };
+    if (!matches(entry.title, session.folder)) continue;
+    out.push(entry);
+    others++;
   }
   return out;
 }

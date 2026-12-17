@@ -106,3 +106,27 @@ test("la barre latérale range chaque session avec ses sous-agents", () => {
   assert.deepEqual(sessionRow(live!, { folded: true }), { foldable: false, on: false });
   assert.deepEqual(sessionRow(past!, { folded: true }), { foldable: true, on: false }, "session passée pas encore relue : ses agents restent à découvrir");
 });
+
+test("la recherche de la barre latérale filtre les sessions par titre et par dossier", () => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const state = replayJournal(id, "openai/gpt-essai", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-01T10:00:00.000Z", type: "user_message",
+    data: { excerpt: { text: "Audit du dépôt", truncated: false, redactedChars: 0 } }, agentId: "main" }]);
+  state.session = { ...state.session!, cwd: "/Users/moi/Octave" };
+  const row = (sessionId: string, folder: string, title?: string) => ({ id: sessionId, folder, startedAt: "2026-11-01", status: "finished", model: "m", ...(title ? { title } : {}) });
+  const home = { folders: [], live: [], currentSession: id, sessions: [
+    row("a", "/Users/moi/Octave", "Réparer la compaction"), row("b", "/Users/moi/site-vitrine", "Écrire la page d’accueil"),
+    row("c", "/Users/moi/site-vitrine"), row("d", "/Users/moi/Octave", "Écrire les tests de reprise")] };
+  const ids = (query: string, limit?: number) => sessionEntries(state, home, limit, query).map(entry => entry.id);
+  assert.deepEqual(ids(""), [id, "a", "b", "c", "d"], "sans recherche, la liste ne change pas");
+  assert.deepEqual(ids("   "), [id, "a", "b", "c", "d"]);
+  assert.deepEqual(ids("ecrire"), ["b", "d"], "sans tenir compte des majuscules ni des accents");
+  assert.deepEqual(ids("ÉCRIRE reprise"), ["d"], "chaque mot doit se trouver");
+  assert.deepEqual(ids("vitrine"), ["b", "c"], "le nom du dossier compte, même pour une session sans message");
+  assert.deepEqual(ids("octave"), [id, "a", "d"], "la session de la page se cherche par son dossier");
+  assert.deepEqual(ids("dépôt"), [id]);
+  assert.deepEqual(ids("users"), [], "seul le nom du dossier compte, pas son chemin");
+  assert.deepEqual(ids("introuvable"), []);
+  assert.deepEqual(ids("", 1), [id, "a"]);
+  assert.deepEqual(ids("ecrire", 1), ["b"], "la limite s'applique après la recherche");
+  assert.deepEqual(ids("reprise", 1), ["d"], "une session trop ancienne pour la liste se trouve par la recherche");
+});
