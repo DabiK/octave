@@ -209,7 +209,7 @@ test("une classe d'un module du dossier de lancement est restaurée", limit, asy
     "import dataclasses, outils", "@dataclasses.dataclass", "class Tache:", "    outil: outils.Outil",
     "tache = Tache(outils.Outil())", "rappel = outils.fabrique()", "rappels = [rappel]",
   ].join("\n"), [
-    "assert isinstance(tache.outil, outils.Outil) and rappel() == 7", "print('DOSSIER-OK')",
+    "assert isinstance(tache.outil, outils.Outil) and rappel() == 7", "assert rappels[0] is rappel, 'fonction dupliquée'", "print('DOSSIER-OK')",
   ].join("\n"), "DOSSIER-OK", cwd);
   assert.doesNotMatch(notice, /non restaurées/);
 });

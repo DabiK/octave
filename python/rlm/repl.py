@@ -927,7 +927,13 @@ def _written_in_place(obj: Any) -> bool:
             return True
         if kind is types.BuiltinFunctionType:
             return isinstance(obj.__self__, types.ModuleType)
-        return (isinstance(obj, type) or kind is types.FunctionType) and obj.__module__ != "__main__"
+        if isinstance(obj, type) or kind is types.FunctionType:
+            # dill writes by name only what it finds by name: a nested function is copied.
+            found: Any = sys.modules.get(obj.__module__) if obj.__module__ != "__main__" else None
+            for part in obj.__qualname__.split("."):
+                found = getattr(found, part, None)
+            return found is obj
+        return False
     except Exception:  # noqa: BLE001 - e.g. a dead weakref.proxy: share it, never inspect it again
         return False
 
