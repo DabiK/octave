@@ -21,6 +21,12 @@ Fonctionnalité: Marque de la page
     Quand le système impose ses couleurs en contraste forcé
     Alors en contraste forcé, la page d'accès montre le logo d'Octave devant son nom dans la couleur imposée au texte, clair sur fond sombre
 
+  Scénario: le logo d'Octave accompagne son nom même quand un dossier s'appelle aussi Octave
+    Étant donné un système réglé en sombre
+    Et le dossier « Octave », ouvert le 2026-12-01 sans session
+    Et l'interface ouverte sur la session
+    Alors la barre latérale montre le logo d'Octave devant son nom, clair sur fond sombre
+
   Scénario: le premier lancement montre le logo d'Octave devant son nom
     Étant donné un système réglé en clair
     Et un moteur dont aucun fournisseur n'est connecté

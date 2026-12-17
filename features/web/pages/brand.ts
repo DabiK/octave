@@ -1,5 +1,5 @@
 // Page object de la marque : logo d'Octave devant son nom (barre latérale, page d'accès, premier lancement) et icône de l'onglet.
-// Le logo, dessiné avant le nom par la feuille de style, est décoratif : le nom se trouve par son texte, dans sa zone de la page.
+// Le logo, dessiné avant le nom par la feuille de style, est décoratif : aucun rôle ne désigne la marque.
 import type { Locator, Page } from "playwright";
 
 /** Ce que montre un nom d'Octave : son texte, son logo, la couleur du logo, celle du texte et celle du fond. */
@@ -12,9 +12,10 @@ export class BrandView {
 
   /** Nom d'Octave d'un endroit de la page. */
   at(place: "la barre latérale" | "la page d'accès" | "le premier lancement"): Locator {
-    // La page d'accès et le premier lancement occupent chacun seuls le contenu principal de la page.
-    const zone = place === "la barre latérale" ? this.page.getByRole("navigation", { name: "Sessions et agents" }) : this.page.getByRole("main");
-    return zone.getByText("Octave", { exact: true });
+    // Dans la barre latérale, un dossier, une session ou un agent peut aussi s'appeler « Octave » : la marque y garde sa classe.
+    if (place === "la barre latérale") return this.page.getByRole("navigation", { name: "Sessions et agents" }).locator(".brand");
+    // La page d'accès et le premier lancement occupent chacun seuls le contenu principal de la page, sans autre « Octave ».
+    return this.page.getByRole("main").getByText("Octave", { exact: true });
   }
 
   /** Logo dessiné avant le nom : visible s'il a une taille et un masque d'image ; couleur du fond la plus proche. */
