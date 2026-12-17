@@ -178,7 +178,8 @@ Détail d'une méthode : help(task.spawn)."""
         Utilise une fonction autonome, rapide et sans effets de bord, sans secret ni appel à task.
         Fichier : action.type == 'filesystem', action.path est un PurePosixPath invité
         écrit avec les noms du disque (sur macOS, .ENV arrive en .env),
-        action.operation vaut notamment 'read', 'stat', 'list' ou 'write'. Liens et renommages :
+        action.operation vaut exactement 'read', 'stat', 'list' ou 'write' ; toute modification
+        (écrire, tronquer, créer, supprimer, renommer, lier, dossiers, droits) vaut 'write'. Liens et renommages :
         action.old_path et action.new_path si disponibles. HTTP : action.type == 'http',
         action.method, action.origin et action.pathname. Aucun contenu, en-tête ou paramètre de requête.
         Exemple :

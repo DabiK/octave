@@ -24,17 +24,18 @@ function contains(root: string, path: string) {
 
 type FileAction = Extract<KernelAction, { type: "filesystem" }>;
 
+/** Quatre catégories seulement. Tout ce qui n’est pas une lecture connue modifie : write. */
 function portableOperation({ operation, flags }: FileAction) {
   switch (operation) {
     case "open":
       // Le RPC convertit les drapeaux Linux en modes Node avant le hook.
       // Seuls les modes explicitement en lecture seule valent une lecture.
       return flags === "r" || flags === "rs" || flags === "sr" || flags === 0 ? "read" : "write";
-    case "readFile": case "readlink": return "read";
-    case "writeFile": return "write";
-    case "lstat": case "access": case "realpath": case "statfs": return "stat";
+    case "read": case "readFile": case "readlink": return "read";
+    case "stat": case "lstat": case "access": case "realpath": case "statfs": return "stat";
     case "readdir": return "list";
-    default: return operation;
+    // Écriture, troncature, suppression, renommage, liens, dossiers, droits et opérations futures.
+    default: return "write";
   }
 }
 
