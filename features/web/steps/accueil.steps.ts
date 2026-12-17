@@ -1,18 +1,23 @@
 // Étapes de l'accueil et de la réouverture de la page par son adresse simple (features/web/accueil.feature).
 // Les étapes de réouverture servent aussi au thème et à la largeur de la barre latérale.
+import { basename } from "node:path";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
+import { ComposerSettings } from "../pages/composer-settings.ts";
 import { HomePanel } from "../pages/home.ts";
 import { PageAccessView } from "../pages/page-access.ts";
 import { FakeEngine } from "../support/fake-engine.ts";
 import { PAGE_FOLDER, homeLauncher } from "../support/home-launcher.ts";
+import type { StartRequest } from "../support/home-launcher.ts";
 import { openInNewTab, openInOtherProfile, plainAddress, refuseStorage, replacePageEngine, restartLauncher } from "../support/reopen.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const home = (world: OctaveWorld) => new HomePanel(world.app.page);
 const access = (world: OctaveWorld) => new PageAccessView(world.app.page);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Nom affiché d'un dossier ; le dossier de la page porte le nom du dossier de son moteur. */
+const shown = (world: OctaveWorld, folder: string) => folder === PAGE_FOLDER ? basename(world.engine.log.identity.cwd) : folder;
 
 Given("le dossier {texte} ouvert, avec une session terminée commencée par {texte}", function (this: OctaveWorld, folder: string, message: string) {
   homeLauncher(this).pastSession(folder, { message });
@@ -37,16 +42,66 @@ When("j'ouvre l'accueil", async function (this: OctaveWorld) {
   await expect(home(this).root).toBeVisible();
 });
 
-Then("l'accueil liste ces dossiers récents :", async function (this: OctaveWorld, table: DataTable) {
-  const rows = table.hashes();
-  await expect(home(this).folderNames).toHaveText(rows.map(row => row.dossier!));
-  for (const row of rows) await expect(HomePanel.details(home(this).folder(row.dossier!))).toHaveText(new RegExp(`^${escape(row.sessions!)}( · |$)`));
+Given("un lanceur qui annonce pour une nouvelle session le modèle {texte} et l'effort {texte}", function (this: OctaveWorld, model: string, effort: string) {
+  homeLauncher(this).defaults = { model, effort };
 });
 
-Then("l'accueil liste ces sessions récentes :", async function (this: OctaveWorld, table: DataTable) {
+Given("la fenêtre de choix de dossier du système, où l'on choisira le dossier {texte}", function (this: OctaveWorld, folder: string) {
+  const launcher = homeLauncher(this);
+  launcher.picked = launcher.path(folder);
+});
+
+Then(/^l'accueil propose de créer dans (?:le dossier de la page|le dossier « ([^»]*) »)$/, async function (this: OctaveWorld, folder: string | null) {
+  await expect(home(this).question).toHaveText(`Que voulez-vous créer dans ${shown(this, folder ?? PAGE_FOLDER)} ?`);
+});
+
+When("j'ouvre le menu du dossier de l'accueil", async function (this: OctaveWorld) {
+  await home(this).folderButton.click();
+  await expect(home(this).folderMenu).toBeVisible();
+});
+
+Then("le menu du dossier de l'accueil liste ces dossiers récents :", async function (this: OctaveWorld, table: DataTable) {
   const rows = table.hashes();
-  await expect(home(this).sessionTitles).toHaveText(rows.map(row => row.session!));
-  for (const row of rows) await expect(HomePanel.details(home(this).session(row.session!))).toHaveText(new RegExp(`^${escape(row.dossier!)} · .+ · ${escape(row.état!)}$`));
+  await expect(home(this).recentFolderNames).toHaveText(rows.map(row => row.dossier!));
+  for (const row of rows) await expect(HomePanel.sessionCount(home(this).recentFolder(row.dossier!))).toHaveText(new RegExp(`^${escape(row.sessions!)}( · |$)`));
+});
+
+When("je choisis le dossier récent {texte} dans le menu de l'accueil", async function (this: OctaveWorld, folder: string) {
+  await home(this).recentFolder(folder).click();
+});
+
+When("je choisis un dossier dans la fenêtre du système depuis l'accueil", async function (this: OctaveWorld) {
+  await home(this).folderButton.click();
+  await home(this).pickFolder.click();
+});
+
+Then("l'accueil annonce le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
+  await expect(ComposerSettings.chosen(home(this).model)).toHaveText(model);
+  await expect(ComposerSettings.chosen(home(this).effort)).toHaveText(effort);
+});
+
+When("je choisis sur l'accueil le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
+  await home(this).model.selectOption({ label: model });
+  await home(this).effort.selectOption({ label: effort });
+});
+
+When("je lance depuis l'accueil la session {texte}", async function (this: OctaveWorld, message: string) {
+  await home(this).message.fill(message);
+  await home(this).start.click();
+});
+
+/** Dernière demande de lancement reçue par le lanceur simulé, une fois arrivée. */
+async function lastStart(world: OctaveWorld, expected: StartRequest): Promise<void> {
+  await expect.poll(() => homeLauncher(world).starts.at(-1), { message: "demande de lancement reçue par le lanceur" }).toEqual(expected);
+}
+
+Then("le lanceur reçoit une nouvelle session dans le dossier {texte}, sur le modèle {texte} et l'effort {texte}",
+  async function (this: OctaveWorld, folder: string, model: string, effort: string) {
+    await lastStart(this, { folder: homeLauncher(this).path(folder), model, effort });
+  });
+
+Then("le lanceur reçoit une nouvelle session dans le dossier {texte}, sans modèle ni effort", async function (this: OctaveWorld, folder: string) {
+  await lastStart(this, { folder: homeLauncher(this).path(folder) });
 });
 
 When("je rouvre l'adresse simple de la page dans un nouvel onglet", async function (this: OctaveWorld) {

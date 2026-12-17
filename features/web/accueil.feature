@@ -1,23 +1,48 @@
 # language: fr
 # Accueil de la page et réouverture par l'adresse simple, tels que les voit la personne devant le navigateur.
 Fonctionnalité: Accueil et réouverture de la page
-  L'accueil, ouvert par « Nouvelle session », liste les dossiers déjà ouverts et les sessions de leurs journaux,
-  titrées par leur premier message. Après un premier accès par le lien du lanceur, le même navigateur rouvre la page
-  par son adresse simple tant que le lanceur et le moteur vivent. Chaque moteur a son propre droit de réouverture ;
+  L'accueil, ouvert par « Nouvelle session », demande ce qu'on veut créer dans un dossier : celui de la page, un dossier
+  récent de son menu, avec son nombre de sessions, ou celui choisi dans la fenêtre du système. Il annonce le modèle et
+  l'effort que prendra une session lancée sans choix, et transmet au lanceur ceux qu'on choisit. Après un premier accès
+  par le lien du lanceur, le même navigateur rouvre la page par son adresse simple tant que le lanceur et le moteur vivent. Chaque moteur a son propre droit de réouverture ;
   une autre origine, un autre profil, un moteur remplacé ou un lanceur redémarré n'en ont pas.
 
-  Scénario: l'accueil liste les dossiers et les sessions récents tirés des journaux
+  Scénario: l'accueil propose les dossiers récents tirés des journaux, et la barre latérale leurs sessions
     Étant donné le dossier « projet-a » ouvert, avec une session terminée commencée par « Compare les deux parseurs »
     Et le dossier « projet-b » ouvert ensuite, sans session
     Et l'interface ouverte sur la session
     Quand j'ouvre l'accueil
-    Alors l'accueil liste ces dossiers récents :
+    Alors l'accueil propose de créer dans le dossier de la page
+    Quand j'ouvre le menu du dossier de l'accueil
+    Alors le menu du dossier de l'accueil liste ces dossiers récents :
       | dossier  | sessions  |
       | projet-b | 0 session |
       | projet-a | 1 session |
-    Et l'accueil liste ces sessions récentes :
-      | session                   | dossier  | état     |
-      | Compare les deux parseurs | projet-a | terminée |
+    Quand je choisis le dossier récent « projet-a » dans le menu de l'accueil
+    Alors l'accueil propose de créer dans le dossier « projet-a »
+    Quand je déplie le dossier « projet-a » dans la liste des sessions
+    Alors la liste des sessions montre dans le dossier « projet-a » :
+      | Compare les deux parseurs |
+
+  Plan du scénario: une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et un lanceur qui annonce pour une nouvelle session le modèle « openai/gpt-essai-pro » et l'effort « high »
+    Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « site »
+    Et l'interface ouverte sur la session
+    Quand j'ouvre l'accueil
+    Alors l'accueil annonce le modèle « Par défaut · gpt-essai-pro » et l'effort « Par défaut · Élevé »
+    Quand je choisis un dossier dans la fenêtre du système depuis l'accueil
+    Alors l'accueil propose de créer dans le dossier « site »
+    Quand je choisis sur l'accueil le modèle « <modèle> » et l'effort « <effort> »
+    Et je lance depuis l'accueil la session « Prépare le site »
+    Alors le lanceur reçoit une nouvelle session dans le dossier « site », <demande>
+    Et l'onglet est en direct sur la session « Prépare le site »
+    Et le fil montre la réponse « Réponse à Prépare le site »
+
+    Exemples:
+      | modèle                     | effort             | demande                                                |
+      | gpt-essai                  | Faible             | sur le modèle « openai/gpt-essai » et l'effort « low » |
+      | Par défaut · gpt-essai-pro | Par défaut · Élevé | sans modèle ni effort                                  |
 
   Scénario: le même navigateur rouvre l'adresse simple de la page tant que le lanceur et le moteur vivent
     Étant donné l'interface ouverte sur la session

@@ -111,6 +111,10 @@ Then("la liste des sessions montre dans le dossier de la page :", async function
   await expect(list(this).sessionTitles(folderName(this, PAGE_FOLDER))).toHaveText(table.raw().map(([title]) => title!));
 });
 
+Then("la liste des sessions montre dans le dossier {texte} :", async function (this: OctaveWorld, folder: string, table: DataTable) {
+  await expect(list(this).sessionTitles(folder)).toHaveText(table.raw().map(([title]) => title!));
+});
+
 Then("la liste des sessions ne montre que {texte}", async function (this: OctaveWorld, titles: string) {
   await expect(list(this).sessionTitles()).toHaveText(titles.split(", "));
 });

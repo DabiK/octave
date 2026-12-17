@@ -1,5 +1,6 @@
 // Lanceur simulé de l'accueil et des sessions : dossiers retenus et journaux réels sur disque (gui/server/home.ts),
 // lignes de session aux dates choisies par le scénario, et moteurs simulés servis sous leur identifiant.
+// Il retient chaque demande de lancement et y répond par un moteur simulé ; la fenêtre de choix de dossier rend le dossier prévu.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -8,6 +9,7 @@ import { readHome, readJournal, rememberFolder } from "../../../gui/server/home.
 import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
 import type { EngineAccess, Supervisor } from "../../../gui/server/static.ts";
 import { SessionLog } from "../../../src/session-log.ts";
+import { FakeControl } from "./fake-control.ts";
 import { FakeEngine } from "./fake-engine.ts";
 import type { OctaveWorld } from "./world.ts";
 
@@ -33,6 +35,9 @@ export interface PastWork {
 /** Ligne de session choisie par le scénario : dossier, date et titre ; `live` quand un autre moteur la sert. */
 export interface ListedSession { title?: string; folder: string; startedAt: string; live?: boolean; status?: string }
 
+/** Demande de lancement reçue de la page, telle que le lanceur la lit. */
+export interface StartRequest { folder: string; resume?: string; model?: string; effort?: string }
+
 export class HomeLauncher implements Supervisor {
   readonly root = realpathSync(mkdtempSync(join(tmpdir(), "octave-bdd-lanceur-")));
   readonly settings = join(this.root, "reglages");
@@ -44,6 +49,12 @@ export class HomeLauncher implements Supervisor {
   private readonly rows: { session: RecentSession; live: boolean; log?: SessionLog }[] = [];
   private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
   private readonly open: SessionLog[] = [];
+  /** Modèle et effort annoncés pour une nouvelle session lancée sans choix. */
+  defaults?: { model: string; effort: string };
+  /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
+  picked?: string;
+  /** Demandes de lancement reçues, dans l'ordre. */
+  readonly starts: StartRequest[] = [];
 
   constructor(world: OctaveWorld) { this.world = world; }
 
@@ -112,8 +123,10 @@ export class HomeLauncher implements Supervisor {
     const sessions = [...real.sessions, ...served, ...this.rows.map(row => row.session)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const folders = [...real.folders, ...this.folders.filter(folder => !real.folders.some(item => item.path === folder.path))];
     const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
-    return { folders, sessions, ...(current ? { currentSession: current } : {}),
-      live: [...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)] };
+    const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
+    return { folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
+      live: [...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
+      ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
 
   async journal(sessionId: string): Promise<unknown> {
@@ -123,10 +136,25 @@ export class HomeLauncher implements Supervisor {
     return { session: row.session, events, truncated: false };
   }
 
-  /** Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; ce lanceur simulé n'en lance pas d'autre. */
-  async start(request: { folder: string; resume?: string }): Promise<string> {
+  async pickFolder(): Promise<string | undefined> { return this.picked; }
+
+  /**
+   * Une session servie par un moteur de ce lanceur s'ouvre dans sa page. Une nouvelle session démarre un moteur simulé,
+   * réglé comme le ferait le vrai lanceur : le modèle et l'effort choisis, sinon ceux annoncés. Ce lanceur ne reprend aucune autre session.
+   */
+  async start(request: StartRequest): Promise<string> {
+    this.starts.push(request);
     for (const [id, item] of this.served) if (item.session.id === request.resume) return id;
-    throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
+    if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
+    const engine = new FakeEngine();
+    const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { openai: "oauth", "opencode-go": "key" });
+    control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
+    engine.hub.bindControl(control);
+    const id = `m${this.served.size + 1}`;
+    this.served.set(id, { engine, session: { id: engine.log.identity.sessionId, folder: request.folder, startedAt: engine.log.identity.startedAt,
+      status: "active", model: control.model } });
+    await engine.start(this.world.gui!.origins);
+    return id;
   }
 
   private write(log: SessionLog, work: PastWork): void {
