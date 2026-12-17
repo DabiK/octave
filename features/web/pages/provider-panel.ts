@@ -18,7 +18,8 @@ export class ProviderPanel {
   /** Élément du panneau dont le texte entier est `text`. */
   text(text: string | RegExp): Locator { return this.root.getByText(text, { exact: true }); }
 
-  // Une fenêtre de quota n'a pas de nom accessible : son libellé et son détail se lisent dans les classes du panneau.
+  // Le libellé et le détail d'une fenêtre de quota sont du texte simple sur une ligne, et sa barre a déjà son nom
+  // (« 5 heures : 43 % utilisés ») : aucun rôle ne les sépare, d'où les classes du panneau.
   /** Libellés des fenêtres affichées, « limite atteinte » compris, dans l'ordre. */
   get windowLabels(): Locator { return this.root.locator(".usage-window .usage-line > span:first-child"); }
   /** Détails des fenêtres affichées : part utilisée ou restant, puis remise à zéro. */
