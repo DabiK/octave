@@ -120,7 +120,13 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
         <Search />
         <input type="search" placeholder="Rechercher" aria-label="Rechercher une session" value={query} spellcheck={false} autocomplete="off"
           onInput={event => setQuery(event.currentTarget.value)}
-          onKeyDown={event => { if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); } }} />
+          onKeyDown={event => {
+            // Échap vide d'abord la recherche, sans fermer en même temps un panneau ouvert ; champ vide, il lui revient.
+            if (event.key !== "Escape" || !query) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery("");
+          }} />
       </label>
       <div class="nav-list">
         {groups.length === 0 && <div class="nav-empty">{searching ? "Aucune session ne correspond." : "Aucune session pour l’instant."}</div>}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,20 +115,26 @@ test("la recherche de la barre latérale filtre les sessions par titre et par do
   const row = (sessionId: string, folder: string, title?: string) => ({ id: sessionId, folder, startedAt: "2026-11-01", status: "finished", model: "m", ...(title ? { title } : {}) });
   const home = { folders: [], live: [], currentSession: id, sessions: [
     row("a", "/Users/moi/Octave", "Réparer la compaction"), row("b", "/Users/moi/site-vitrine", "Écrire la page d’accueil"),
-    row("c", "/Users/moi/site-vitrine"), row("d", "/Users/moi/Octave", "Écrire les tests de reprise")] };
+    row("c", "/Users/moi/site-vitrine"), row("d", "/Users/moi/Octave", "Écrire les tests de reprise"), row("e", "/Users/moi/Octave", "Revoir le Cœur du moteur")] };
   const ids = (query: string, limit?: number) => sessionEntries(state, home, limit, query).map(entry => entry.id);
-  assert.deepEqual(ids(""), [id, "a", "b", "c", "d"], "sans recherche, la liste ne change pas");
-  assert.deepEqual(ids("   "), [id, "a", "b", "c", "d"]);
+  assert.deepEqual(ids(""), [id, "a", "b", "c", "d", "e"], "sans recherche, la liste ne change pas");
+  assert.deepEqual(ids("   "), [id, "a", "b", "c", "d", "e"]);
   assert.deepEqual(ids("ecrire"), ["b", "d"], "sans tenir compte des majuscules ni des accents");
   assert.deepEqual(ids("ÉCRIRE reprise"), ["d"], "chaque mot doit se trouver");
   assert.deepEqual(ids("vitrine"), ["b", "c"], "le nom du dossier compte, même pour une session sans message");
-  assert.deepEqual(ids("octave"), [id, "a", "d"], "la session de la page se cherche par son dossier");
+  assert.deepEqual(ids("octave"), [id, "a", "d", "e"], "la session de la page se cherche par son dossier");
+  assert.deepEqual(ids("d'accueil"), ["b"], "une apostrophe droite trouve l'apostrophe typographique");
+  assert.deepEqual(ids("D’ACCUEIL"), ["b"]);
+  assert.deepEqual(ids("coeur"), ["e"], "« oe » trouve « œ »");
   assert.deepEqual(ids("dépôt"), [id]);
   assert.deepEqual(ids("users"), [], "seul le nom du dossier compte, pas son chemin");
   assert.deepEqual(ids("introuvable"), []);
   assert.deepEqual(ids("", 1), [id, "a"]);
   assert.deepEqual(ids("ecrire", 1), ["b"], "la limite s'applique après la recherche");
   assert.deepEqual(ids("reprise", 1), ["d"], "une session trop ancienne pour la liste se trouve par la recherche");
+  // Le texte tapé se lit comme le reste de la barre, même hors focus.
+  const css = readFileSync(new URL("../gui/src/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.nav-search input \{[^}]*color: var\(--text\)/);
 });
 
 test("la barre latérale range les sessions par dossier, le dossier de la page en tête", () => {
