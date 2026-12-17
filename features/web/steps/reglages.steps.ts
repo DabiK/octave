@@ -112,3 +112,17 @@ Then(/^les réglages refusent pour (ChatGPT|OpenCode Go) : « ([^»]*) »$/, asy
 Then(/^les réglages montrent (ChatGPT|OpenCode Go) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
   await expect(settings(this).providerState(provider)).toHaveText(state);
 });
+
+When("j'ouvre les réglages du modèle", async function (this: OctaveWorld) {
+  await this.app.sidebar.settings.click();
+  await settings(this).section("Modèle, effort et contexte").click();
+  await expect(settings(this).title).toBeVisible();
+});
+
+Then("les réglages du modèle proposent seulement {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string) {
+  await expect.poll(() => settings(this).choiceLabels()).toEqual([first, second]);
+});
+
+Then("les réglages du modèle renvoient à la zone de saisie pour régler la session", async function (this: OctaveWorld) {
+  await expect(settings(this).body.getByText("Le modèle, l’effort et le seuil de compactage de cette session se règlent depuis la zone de saisie et son panneau Contexte.", { exact: true })).toBeVisible();
+});

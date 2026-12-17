@@ -21,4 +21,12 @@ export class SettingsPage {
   providerButton(name: string, button: string): Locator { return this.provider(name).getByRole("button", { name: button, exact: true }); }
 
   providerAlert(name: string): Locator { return this.provider(name).getByRole("alert"); }
+
+  /** Corps de la rubrique ouverte. */
+  get body(): Locator { return this.page.locator(".settings-body"); }
+
+  /** Libellés des listes de choix de la rubrique ouverte, dans l'ordre de la page. */
+  async choiceLabels(): Promise<string[]> {
+    return this.body.getByRole("combobox").evaluateAll(fields => fields.map(field => (field as HTMLSelectElement).labels?.[0]?.textContent?.trim() ?? ""));
+  }
 }

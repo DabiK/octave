@@ -6,9 +6,8 @@ import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
 import type { Theme, ThemeControl } from "../../preferences/theme.ts";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
-import { formatTokens } from "../../lib/context.ts";
 import { CompactSelect } from "../../components/providers/ContextPanel.tsx";
-import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider, effortLabel } from "../../components/providers/Providers.tsx";
+import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider } from "../../components/providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
@@ -20,7 +19,6 @@ export function Settings({ state, client, live, theme, section = "providers" }: 
   useEffect(() => theme?.subscribe(setChosen), [theme]);
   const request = useRequest(client);
   const settings = state.settings, compaction = settings?.compaction;
-  const turn = state.session?.activity === "turn";
   const usage = useProviderUsage(state, client, live && section === "providers");
   return (
     <div class="settings">
@@ -64,17 +62,7 @@ export function Settings({ state, client, live, theme, section = "providers" }: 
         {settings && section === "model" && (
           <>
             <h2 class="settings-heading">Modèle et effort</h2>
-            <div class="provider row-like"><div class="provider-head">
-              <div class="grow-wide"><label class="provider-name" for="reglage-modele">Modèle de cette session</label><div class="sub">{turn ? "Modifiable à la fin du tour." : "Les workers en héritent."}</div></div>
-              <span class="pill plain">Cette session</span>
-              <ModelSelect id="reglage-modele" value={settings.model} settings={settings} disabled={turn || request.busy || !live} onChange={model => request.run({ type: "configure", model })} />
-            </div></div>
-            <div class="provider row-like"><div class="provider-head">
-              <div class="grow-wide"><label class="provider-name" for="reglage-effort">Effort de cette session</label>
-                <div class="sub">{settings.effectiveEffort === settings.effort ? "Effort de raisonnement de la session." : `Ce modèle applique « ${effortLabel[settings.effectiveEffort] ?? settings.effectiveEffort} ».`}</div></div>
-              <span class="pill plain">Cette session</span>
-              <EffortSelect id="reglage-effort" value={settings.effort} levels={settings.efforts} disabled={turn || request.busy || !live} onChange={effort => request.run({ type: "configure", effort })} />
-            </div></div>
+            <p class="sub">Le modèle, l’effort et le seuil de compactage de cette session se règlent depuis la zone de saisie et son panneau Contexte.</p>
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><label class="provider-name" for="defaut-modele">Modèle par défaut</label><div class="sub">Pour les prochaines sessions, dans tous tes projets.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
@@ -87,17 +75,6 @@ export function Settings({ state, client, live, theme, section = "providers" }: 
             </div></div>
             <h2 class="settings-heading">Compactage automatique</h2>
             {!compaction && <p class="sub pad-top">Ce moteur ne publie pas le réglage du compactage automatique.</p>}
-            {compaction && (compaction.enabled && compaction.automatic !== undefined ? (
-              <div class="provider row-like"><div class="provider-head">
-                <div class="grow-wide"><label class="provider-name" for="reglage-seuil">Seuil de cette session</label>
-                  <div class="sub">{turn ? "Modifiable à la fin du tour." : `Le contexte est résumé dès ${formatTokens(compaction.compactAt ?? compaction.automatic)} jetons, sur une fenêtre de ${formatTokens(compaction.window)}.`}</div></div>
-                <span class="pill plain">Cette session</span>
-                <CompactSelect id="reglage-seuil" value={compaction.chosen} automatic={compaction.automatic} origin={`Seuil d’origine · ${formatTokens(compaction.automatic)}`}
-                  disabled={turn || request.busy || !live} onChange={compactAt => request.run({ type: "configure", compactAt })} />
-              </div></div>
-            ) : (
-              <p class="sub pad-top">Compaction désactivée pour cette session (--compaction off) : il n’y a pas de seuil à régler ici.</p>
-            ))}
             {compaction && (
               <div class="provider row-like"><div class="provider-head">
                 <div class="grow-wide"><label class="provider-name" for="defaut-seuil">Seuil par défaut</label><div class="sub">Pour les prochaines sessions ; la fenêtre de leur modèle le borne.</div></div>
