@@ -135,14 +135,14 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
                   <span class="pre-wrap">{item.text}</span>
                   {item.truncated && <div class="muted small">Extrait du journal</div>}
                 </div>
-                <div class="msg-actions"><CopyButton text={item.text} label="Copier le message" /></div>
+                <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier le message"} /></div>
               </div>
             );
             case "assistant": return (
               <div key={item.key} class="column gap turn assistant">
                 <Markdown text={item.text} />
                 {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
-                {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label="Copier la réponse" /></div>}
+                {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier la réponse"} /></div>}
                 <Remise item={item} />
               </div>
             );

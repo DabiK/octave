@@ -5,7 +5,7 @@ import type { Locator, Page } from "playwright";
 import type { OctavePage } from "./octave-page.ts";
 import type { ThreadPanel } from "./thread.ts";
 
-const ANY_STATE = /^(Copier le message|Copier la réponse|Copié|Copie impossible)$/;
+const ANY_STATE = /^(Copier le message|Copier la réponse|Copier l’extrait|Copié|Copie impossible)$/;
 
 export class MessageCopy {
   readonly page: Page;
@@ -20,6 +20,11 @@ export class MessageCopy {
   ofMessage(text: string): Locator {
     return this.thread.root.locator(".turn.user").filter({ has: this.page.locator(".bubble", { hasText: text }) })
       .getByRole("button", { name: ANY_STATE });
+  }
+
+  /** Texte affiché de mon message, sans la mention « Extrait du journal ». */
+  shownMessage(text: string): Locator {
+    return this.thread.root.locator(".turn.user .bubble").filter({ hasText: text }).locator(".pre-wrap");
   }
 
   /** Bouton de copie sous la réponse complète qui contient `text`. */

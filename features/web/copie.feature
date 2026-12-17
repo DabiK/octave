@@ -3,7 +3,8 @@
 Fonctionnalité: Copier un message du fil
   Sous chaque message envoyé et sous chaque réponse complète de l'agent, un bouton copie le texte dans le
   presse-papiers : le Markdown source d'une réponse, le texte tel quel d'un message. Le bouton confirme la copie,
-  ou dit qu'elle est impossible. Le texte encore en cours d'écriture n'a pas de bouton.
+  ou dit qu'elle est impossible. Le texte encore en cours d'écriture n'a pas de bouton. Un message réduit à l'extrait
+  du journal se copie tel qu'il s'affiche, et son bouton le dit.
 
   Scénario: copier une réponse donne son Markdown source
     Étant donné un agent qui répond en Markdown :
@@ -64,3 +65,15 @@ Fonctionnalité: Copier un message du fil
     Quand j'envoie le message « Copie »
     Et je copie la réponse « Réponse à copier. »
     Alors la réponse « Réponse à copier. » dit que la copie est impossible
+
+  Scénario: un message réduit à l'extrait du journal annonce que sa copie est partielle
+    Étant donné un agent qui répond en Markdown :
+      """
+      Reçu.
+      """
+    Et le presse-papiers autorisé pour la page
+    Et l'interface ouverte sur la session
+    Quand j'envoie un message de 5000 caractères qui commence par « Journal à analyser : »
+    Alors mon message « Journal à analyser : » propose de copier seulement l'extrait
+    Quand je copie mon message « Journal à analyser : »
+    Alors le presse-papiers contient le texte affiché de mon message « Journal à analyser : », plus court que le message envoyé
