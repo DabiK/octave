@@ -29,6 +29,7 @@ import time
 import traceback
 import types
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -1023,11 +1024,11 @@ def _snapshot_state(
     later: dict[int, set[int]] = {}  # position -> memo indices that later names refer to
     rescue: dict[tuple[int, int], dict[int, Any]] = {}  # (owner, user) -> objects of owner that user refers to
     hits: dict[int, Any] = {}
-    refcount = sys.getrefcount
+    refcount, weakrefs = sys.getrefcount, weakref.getweakrefcount
 
     def scan(memo: dict[int, Any], value: Any, position: int, single: int) -> tuple[bool, int]:
-        """Register the objects of a memo that a later name may refer to: value and an object held
-        by more than `single` references here. Return whether
+        """Register the objects of a memo that a later name may refer to: value, an object held by
+        more than `single` references here, and the target of a weak reference. Return whether
         one of them may fail to load, and the highest count among the objects other than value.
         A position below 0 only counts."""
         risk, most = False, 0
@@ -1038,7 +1039,8 @@ def _snapshot_state(
                 most = count
             if id(kind) not in _PLAIN_IDS:
                 risk = True
-            if position >= 0 and (obj is value or count > single) and (
+            if position >= 0 and (obj is value or count > single or (
+                    kind is not dict and kind is not list and weakrefs(obj))) and (
                     kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj))):
                 shared[id(obj)] = position << 32 | index
                 alive.append(obj)
