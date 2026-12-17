@@ -10,8 +10,11 @@ export class SidebarPanel {
     this.root = page.getByRole("navigation", { name: "Sessions et agents" });
   }
 
+  /** Listes des agents déroulées sous les sessions : « Agents de … ». */
+  get agentLists(): Locator { return this.root.getByRole("list", { name: /^Agents de / }); }
+
   /** Ligne d'un agent (principal ou worker) dont le texte contient `name`. */
-  agent(name: string): Locator { return this.root.locator("button.nav-row").filter({ hasText: name }); }
+  agent(name: string): Locator { return this.agentLists.getByRole("button").filter({ hasText: name }); }
 
   get settings(): Locator { return this.root.getByRole("button", { name: "Réglages", exact: true }); }
   /** Bouton général ; chaque dossier a aussi le sien, « Nouvelle session dans … ». */

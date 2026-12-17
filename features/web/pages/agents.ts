@@ -15,11 +15,11 @@ export class AgentsView {
   /** Ligne d'un agent dans la barre latérale, sous la session. */
   row(name: string): Locator { return this.app.sidebar.agent(name); }
 
-  /** État affiché à droite de la ligne : « 1 cellule », « en cours », « terminé », « échec »… */
+  /** État affiché à droite de la ligne : « 1 cellule », « en cours », « terminé », « échec »… Un morceau du nom du bouton, d'où la classe. */
   rowState(name: string): Locator { return this.row(name).locator(".nav-state"); }
 
-  /** Noms des agents dans l'ordre de la barre latérale. */
-  get rowNames(): Locator { return this.app.sidebar.root.locator("button.nav-row .ellipsis"); }
+  /** Noms des agents dans l'ordre de la barre latérale : des morceaux du nom de chaque bouton, d'où la classe. */
+  get rowNames(): Locator { return this.app.sidebar.agentLists.locator(".ellipsis"); }
 
   /** Retrait de la ligne, en pixels : un agent délégué par un worker est plus en retrait que lui. */
   async indent(name: string): Promise<number> {
