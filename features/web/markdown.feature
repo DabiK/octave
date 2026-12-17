@@ -3,6 +3,7 @@
 Fonctionnalité: Réponses en Markdown dans le fil
   Le fil met en forme les réponses de l'agent écrites en Markdown : titres, listes, gras, italique, code, tableaux,
   citations et liens. Le HTML d'une réponse reste du texte, et seuls les liens http, https et mailto sont cliquables.
+  Le code d'un bloc dont le langage est connu est coloré, lisible en sombre comme en clair.
   Une réponse encore en cours d'écriture reste lisible.
 
   Scénario: le fil met en forme le Markdown d'une réponse sans exécuter de HTML
@@ -108,3 +109,40 @@ Fonctionnalité: Réponses en Markdown dans le fil
     Quand j'envoie le message « Encore »
     Alors la réponse montre les 40000 « *a » tels quels, sans gras ni italique
     Et la page reste réactive après cette réponse
+
+  Plan du scénario: le fil colore le code d'une réponse selon son langage, en <thème>
+    Étant donné un système réglé en <thème>
+    Et un agent qui répond en Markdown :
+      """
+      ```python
+      def total(prix):  # somme
+          return sum(prix) + 1 if prix else "vide"
+      ```
+
+      ```
+      def sans_langage(): pass
+      ```
+      """
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Code »
+    Alors le bloc de code python de la réponse montre « def », « # somme », « "vide" » et « 1 » chacun dans sa couleur, lisible sur son fond
+    Et le bloc de code sans langage de la réponse reste d'une seule couleur
+
+    Exemples:
+      | thème  |
+      | sombre |
+      | clair  |
+
+  Plan du scénario: le fil reste utilisable devant un bloc de code piégé pour la coloration, en <langage>
+    Étant donné un agent qui répond par un bloc de code <langage> fait de « <motif> » répété <fois> fois
+    Et un navigateur qui mesure les gels de la page
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Encore »
+    Alors la réponse montre le bloc de code <langage> fait des <fois> « <motif> »
+    Et la page reste réactive après cette réponse
+    Et la page n'a jamais gelé plus de 2 secondes
+
+    Exemples:
+      | langage | motif    | fois  |
+      | bash    | ${       | 12000 |
+      | xml     | <script> | 3700  |

@@ -4,6 +4,7 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { CellsPeekPanel } from "../pages/cells-peek.ts";
+import { expectColoredTokens } from "../pages/code-colors.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { LIVE_TEXT, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
@@ -43,6 +44,10 @@ Given("un agent qui exécute ses cellules puis répond {texte}", function (this:
 
 Given("sa cellule longue {texte} qui affiche {texte}", function (this: OctaveWorld, code: string, stdout: string) {
   cellPlan(this).push({ code, stdout: `${stdout}\n`, gate: LONG_CELL });
+});
+
+Given("sa cellule {texte} qui affiche {texte}", function (this: OctaveWorld, code: string, stdout: string) {
+  cellPlan(this).push({ code, stdout: `${stdout}\n` });
 });
 
 Given("sa cellule {texte} qui échoue sur {texte}", function (this: OctaveWorld, code: string, reason: string) {
@@ -131,6 +136,11 @@ Then("la cellule {int} du fil est en cours", async function (this: OctaveWorld, 
 Then("la cellule {int} du fil montre son code {texte}", async function (this: OctaveWorld, number: number, code: string) {
   await expect(details(this).code(number)).toHaveText(code);
 });
+
+Then("le code de la cellule {int} du fil montre {texte}, {texte}, {texte} et {texte} chacun dans sa couleur, lisible sur son fond",
+  async function (this: OctaveWorld, number: number, a: string, b: string, c: string, d: string) {
+    await expectColoredTokens(details(this).code(number), [a, b, c, d].map(text => details(this).codeToken(number, text)));
+  });
 
 Then("la cellule {int} du fil indique sa durée", async function (this: OctaveWorld, number: number) {
   await expect(details(this).state(number)).toHaveText(/^\d+(,\d)? s$/);
