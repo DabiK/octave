@@ -91,7 +91,7 @@ Les quatre fichiers de [QuixBugs](https://github.com/jkoppel/QuixBugs/tree/4257f
 | `find_first_in_sorted` | 1 456 appels, quatre valeurs recherchées par liste triée, doublons compris |
 | `invoice` | 808 appels, mêmes arrondis et libellés, contrôle syntaxique de la délégation à invoice |
 
-Les vérifications portent aussi sur les signatures publiques. Elles ne prouvent ni la complexité asymptotique ni la correction sur toutes les entrées. Voir les [scénarios](../../features/factory.feature) et les [tests hors réseau](../../tests/factory-showcase.test.ts).
+Les vérifications portent aussi sur les signatures publiques. Elles ne prouvent ni la complexité asymptotique ni la correction sur toutes les entrées. Voir les [tests hors réseau](../../tests/factory-showcase.test.ts).
 
 ## Observer le travail depuis le chat
 
