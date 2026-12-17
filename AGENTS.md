@@ -4,10 +4,11 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 
 ## Commandes
 
-- `npm run setup:python` une fois : crée `.venv/` (CPython 3.14.2 et `dill`, via `uv`).
-- `npm run check` avant chaque commit : typecheck, tests, puis lien scénarios-tests. Les tests lancent de vrais kernels Python mais n'appellent ni réseau ni modèle. Lancez une seule suite à la fois sur la machine : deux suites en parallèle font échouer les tests de délai. Un échec qui se reproduit sur une suite lancée seule est réel.
-- Le harnais (moteur, session, lanceur, Python) se teste par des tests unitaires et d'intégration `node:test`, sans Gherkin.
-- `features/*.feature` ne décrit que les interfaces (page web, TUI), en Gherkin français. Chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
+- `npm run setup:python` une fois : crée `.venv/` (CPython 3.14.2 et `dill`, via `uv`). `npm run setup:browser` une fois : installe Chromium pour les scénarios de la page web.
+- `npm run check` avant chaque commit : typecheck, tests, lien des scénarios de la TUI, puis scénarios de la page web dans Chromium. Les tests lancent de vrais kernels Python et un vrai navigateur, mais n'appellent ni réseau ni modèle. Lancez une seule suite à la fois sur la machine : deux suites en parallèle font échouer les tests de délai. Un échec qui se reproduit sur une suite lancée seule est réel.
+- Le Gherkin ne décrit que les interfaces, en français ; le harnais (moteur, session, lanceur, serveur local, Python) se teste en `node:test`, sans `.feature`.
+  - `features/web/*.feature` : la page web, du point de vue de la personne devant elle. cucumber-js les exécute dans Chromium (`npm run check:web` ; un seul fichier : `npx cucumber-js -p cible features/web/fil.feature`). Les étapes (`features/web/steps`) n'agissent et ne vérifient que par les page objects (`features/web/pages`), face à un faux moteur bâti sur le vrai journal, le vrai hub et le vrai serveur (`features/web/support`). Une étape absente ou ambiguë fait échouer la suite.
+  - `features/tui/*.feature` : chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
 - `npm run chat` (TUI), `npm run gui` (interface web) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
 
 ## Architecture

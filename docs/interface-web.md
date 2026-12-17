@@ -116,4 +116,4 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 | `gui/src/views/` | Vues Preact. Elles ne lisent que le store. |
 | `gui/server/` | Lanceur (`npm run gui`) et serveur local des fichiers construits. |
 
-Le client et le réducteur se testent sans navigateur (`tests/interface-web.test.ts`). Les vues sont typées par `gui/tsconfig.json`, que `npm run check` vérifie. `npm run gui:build` construit `gui/dist/` avec Vite.
+Le client et le réducteur se testent sans navigateur (`tests/interface-web*.test.ts`). Ce que la page montre se vérifie dans Chromium par les scénarios de `features/web/` (`npm run check:web`), face à un faux moteur. Les vues sont typées par `gui/tsconfig.json`, que `npm run check` vérifie. `npm run gui:build` construit `gui/dist/` avec Vite.
