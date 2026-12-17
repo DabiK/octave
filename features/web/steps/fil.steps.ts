@@ -6,7 +6,7 @@ import { expect } from "playwright/test";
 import { CellsPeekPanel } from "../pages/cells-peek.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { LIVE_TEXT, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, turnFailure, writeLive } from "../support/fil.ts";
-import { admitWorker } from "../support/workers.ts";
+import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const LONG_CELL = "cellule longue";
@@ -75,6 +75,8 @@ Given("ces cellules déjà exécutées dans la session :", async function (this:
     const cell = { code: `# ${cellule}\nprint(${JSON.stringify(cellule)})`, stdout: `${cellule}\n`, agentId };
     await runCell(this.engine, cell);
   }
+  // Comme la vraie session : le tour attend la fin de ses workers avant sa réponse et sa clôture.
+  for (const agentId of workers.values()) settleWorker(this.engine, agentId, { status: "done", durationMs: 800, resultStatus: null });
   this.engine.assistantMessage("Relu.");
   settleTurn(this.engine);
 });
