@@ -1184,10 +1184,11 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
     """Load every name of a snapshot into ns, in order, binding each as soon as it loads: code that
     runs while a later name loads (a __reduce__ function, a __setstate__) finds the earlier ones.
 
-    A reference to an object of an earlier name resolves to the object that name loaded. When that
-    name failed, the rescue record of the referring name supplies a copy of the objects it uses: a
-    name fails only if an object it reaches does not load. The failed names are tried once more at
-    the end, for a name they needed that comes later in the file.
+    A reference to an object of an earlier name resolves to the object that name loaded. The failed
+    names are tried once more at the end, in order, for a name they needed that comes later in the
+    file. In that final pass only, a reference to a name still lost takes the rescue record of the
+    referring name, a copy of the objects it uses: a name fails only if an object it reaches does
+    not load.
     """
     try:
         import dill
@@ -1216,21 +1217,24 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
 
     class Loader(_snapshot_unpickler(dill)):
         before = 0  # references must point to an earlier name
+        rescue = False  # an owner that failed is final: take the rescue copy
 
         def persistent_load(self, pid: Any) -> Any:
             owner, index = divmod(pid, 1 << 32) if type(pid) is int else (-1, 0)
             if not 0 <= owner < self.before:
                 raise pickle.UnpicklingError("refers to an unknown name")
             table = memos[owner]
-            if table is None:
+            if table is None and self.rescue:
                 table = salvage(owner, self.before)
+            if table is None:
+                raise pickle.UnpicklingError(f"refers to {names[owner][0]}, not restored")
             if index not in table:
                 raise pickle.UnpicklingError(f"refers to {names[owner][0]}, not restored")
             return table[index]
 
-    def read(blob: bytes, before: int) -> tuple[Any, Any]:
+    def read(blob: bytes, before: int, rescue: bool) -> tuple[Any, Any]:
         loader = Loader(io.BytesIO(blob), ignore=True)
-        loader.before = before
+        loader.before, loader.rescue = before, rescue
         return loader.load(), loader
 
     def salvage(owner: int, user: int) -> dict[int, Any]:
@@ -1238,17 +1242,17 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
             rescued[(owner, user)] = {}
             if (owner, user) in rescues:
                 try:
-                    objects = read(rescues[(owner, user)], owner)[0]
+                    objects = read(rescues[(owner, user)], owner, True)[0]
                 except Exception:  # noqa: BLE001 - user then fails along with owner
                     objects = None
                 if type(objects) is dict:
                     rescued[(owner, user)] = objects
         return rescued[(owner, user)]
 
-    def load(position: int) -> None:
+    def load(position: int, rescue: bool) -> None:
         name, blob = names[position]
         try:
-            ns[name], loader = read(blob, position)
+            ns[name], loader = read(blob, position, rescue)
         except Exception as err:  # noqa: BLE001 - this name alone fails
             failed[name] = f"{type(err).__name__}: {_safe_str(err)[:200]}"
             return
@@ -1256,11 +1260,13 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
         memos[position] = memo if keep is None else {index: memo[index] for index in keep.get(position, ()) if index in memo}
         failed.pop(name, None)
 
+    # The second pass is final, in order: an owner retried before the names that use its objects
+    # either loads or is lost, and only then do they take their rescue copies.
     for position in range(len(names)):
-        load(position)
+        load(position, False)
     for position, (name, _) in enumerate(names):
         if name in failed:
-            load(position)
+            load(position, True)
     restored = sorted(name for position, (name, _) in enumerate(names) if memos[position] is not None)
     return {"restored": restored, "failed": [{"name": name, "reason": why} for name, why in failed.items()]}
 

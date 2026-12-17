@@ -188,6 +188,20 @@ test("une classe reconstruite au chargement retrouve les noms dont elle dépend"
   assert.doesNotMatch(notice, /non restaurées/);
 });
 
+test("un nom relu à la seconde passe garde ses liens avec les noms suivants", limit, async t => {
+  // result, d'abord None, garde sa place avant json : son __setstate__ échoue au premier passage et réussit au second.
+  // Les noms suivants doivent alors désigner ses objets, pas une copie de secours.
+  const { notice } = await resumeAndRun(t, [
+    "result = None", "import json", "class Settings:", "    def __init__(self):", "        self.data = {'k': [1]}",
+    "    def __setstate__(self, state):", "        self.__dict__.update(state)", "        self.parsed = json.loads('1')",
+    "result = Settings()", "alias = result.data",
+  ].join("\n"), [
+    "assert isinstance(result, Settings), 'instance détachée de sa classe'", "assert alias is result.data, 'copie de secours prise à tort'",
+    "print('SECONDE-OK')",
+  ].join("\n"), "SECONDE-OK");
+  assert.doesNotMatch(notice, /non restaurées/);
+});
+
 test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent", limit, async t => {
   // Un fichier ouvert par descripteur se sauvegarde mais refuse de se relire. items, défini après bag, désigne une liste
   // rangée dans bag : il revient, et seuls raw et bag, qui contient le fichier, sont perdus.
