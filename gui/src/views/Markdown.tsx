@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import { parseMarkdown } from "../markdown.ts";
 import type { Block, Inline } from "../markdown.ts";
+import { Highlighted } from "./Code.tsx";
 
 function inline(nodes: Inline[]): ComponentChildren {
   return nodes.map((node, index) => {
@@ -24,7 +25,7 @@ function block(node: Block, index: number): ComponentChildren {
       return <Tag key={index} class={`md-h${node.level}`}>{inline(node.children)}</Tag>;
     }
     case "paragraph": return <p key={index}>{inline(node.children)}</p>;
-    case "code": return <pre key={index} class="md-code">{node.lang && <span class="md-lang">{node.lang}</span>}<code>{node.text}</code></pre>;
+    case "code": return <pre key={index} class="md-code">{node.lang && <span class="md-lang">{node.lang}</span>}<code><Highlighted lang={node.lang} text={node.text} /></code></pre>;
     case "rule": return <hr key={index} />;
     case "quote": return <blockquote key={index}>{node.children.map(block)}</blockquote>;
     case "list": {

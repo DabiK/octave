@@ -3,6 +3,7 @@
 // de son bouton d'en-tête : aucun rôle ne les désigne, d'où leurs classes.
 import type { Locator } from "playwright";
 import { expect } from "playwright/test";
+import { exactly } from "./markdown.ts";
 import type { OctavePage } from "./octave-page.ts";
 import type { ThreadPanel } from "./thread.ts";
 
@@ -51,6 +52,9 @@ export class ThreadDetails {
 
   /** Code de la cellule dépliée. */
   code(number: number): Locator { return this.thread.cellBody(number).getByRole("figure", { name: "Code", exact: true }); }
+
+  /** Fragment coloré du code de la cellule dépliée dont le texte est exactement `text`. */
+  codeToken(number: number, text: string): Locator { return this.code(number).locator("span").filter({ hasText: exactly(text) }); }
 
   /** Sortie affichée de la cellule dépliée : le panneau du canal choisi. */
   output(number: number): Locator { return this.thread.cellBody(number).getByRole("tabpanel"); }

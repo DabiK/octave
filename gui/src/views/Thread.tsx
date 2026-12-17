@@ -3,6 +3,7 @@ import { formatDuration, plural, retryNotice } from "../format.ts";
 import { useNow } from "../hooks.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../store/state.ts";
 import { CellCode, CellOutput, cellState, foldAttributes } from "./CellParts.tsx";
+import { CopyButton } from "./CopyButton.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "./icons.tsx";
 import { WidgetCard } from "./Widget.tsx";
@@ -130,16 +131,20 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main" }: 
         {items.map(item => {
           switch (item.kind) {
             case "user": return (
-              <article key={item.key} class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
-                {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
-                <span class="pre-wrap">{item.text}</span>
-                {item.truncated && <div class="muted small">Extrait du journal</div>}
-              </article>
+              <div key={item.key} class="turn user">
+                <article class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
+                  {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
+                  <span class="pre-wrap">{item.text}</span>
+                  {item.truncated && <div class="muted small">Extrait du journal</div>}
+                </article>
+                <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier le message"} /></div>
+              </div>
             );
             case "assistant": return (
-              <div key={item.key} class="column gap">
+              <div key={item.key} class="column gap turn assistant">
                 <Markdown text={item.text} label="Réponse" />
                 {item.truncated && <div class="muted small">{main ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
+                {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier la réponse"} /></div>}
                 <Remise item={item} />
               </div>
             );

@@ -1,6 +1,7 @@
 import { useId, useState } from "preact/hooks";
 import { elapsed, formatDuration } from "../format.ts";
 import type { Cell } from "../store/state.ts";
+import { Highlighted } from "./Code.tsx";
 
 const channelOrder = ["stdout", "result", "stderr", "erreur"];
 
@@ -34,9 +35,7 @@ export function CellCode({ cell }: { cell: Cell }) {
       : "Code non journalisé pour cette cellule."}</p>;
   return (
     <>
-      <pre class="code" role="figure" aria-label="Code">{cell.code.split("\n").map((line, index) => (
-        <span key={index} class={line.trimStart().startsWith("#") ? "comment" : undefined}>{line}{"\n"}</span>
-      ))}</pre>
+      <pre class="code" role="figure" aria-label="Code"><Highlighted lang="python" text={cell.code} /></pre>
       {cell.codeTruncated && <div class="muted small pad-top">Extrait du journal : le code complet dépasse 4 096 unités.</div>}
     </>
   );

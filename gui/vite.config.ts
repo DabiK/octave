@@ -7,4 +7,6 @@ export default defineConfig({
   base: "./",
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
   build: { outDir: "dist", emptyOutDir: true, target: "es2023", sourcemap: false },
+  // Le worker de coloration (gui/src/highlight-worker.ts) est un module servi par la page, comme ses scripts.
+  worker: { format: "es" },
 });

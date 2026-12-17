@@ -24,12 +24,15 @@ test("le logo d'Octave accompagne son nom et suit le thème", async t => {
   assert.ok(mark.length < 4096, "inclus en data: sous la limite de Vite");
 
   // Posé en masque devant le nom, il prend la couleur du texte du thème, claire ou sombre.
-  const before = /\.brand::before, \.brand-small::before \{([^}]*)\}/.exec(text("src/styles.css"))?.[1];
+  const styles = text("src/styles.css");
+  const before = /\.brand::before, \.brand-small::before \{([^}]*)\}/.exec(styles)?.[1];
   assert.ok(before, "symbole devant le nom");
   assert.match(before, /background: currentColor/);
-  // En contraste forcé, le navigateur remplace les fonds par celui de la page : le symbole garde la couleur imposée au texte.
-  assert.match(before, /forced-color-adjust: none/);
   assert.match(before, /mask: url\("\.\/assets\/octave-mark\.png"\)/);
+  // En contraste forcé, le navigateur remplacerait son fond par celui de la page : le symbole sort de cet ajustement.
+  // Hors ajustement, currentColor y garderait la couleur du texte du thème : il prend celle que le système impose au texte.
+  assert.match(before, /forced-color-adjust: none/);
+  assert.match(styles, /@media \(forced-colors: active\) \{ \.brand::before, \.brand-small::before \{ background: CanvasText; \} \}/);
   // Barre latérale, page d'accès et premier lancement portent le nom avec ces classes.
   assert.match(text("src/views/Sidebar.tsx"), /<div class="brand">.*Octave/);
   assert.match(text("src/main.tsx"), /<div class="brand">Octave<\/div>/);

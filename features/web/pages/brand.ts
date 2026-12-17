@@ -36,6 +36,18 @@ export class BrandView {
   /** Vrai quand la page s'affiche en contraste forcé : le navigateur impose alors ses couleurs. */
   async forcedColors(): Promise<boolean> { return this.page.evaluate(() => matchMedia("(forced-colors: active)").matches); }
 
+  /** Couleur que le système impose au texte en contraste forcé (CanvasText), lue sur un témoin posé puis retiré aussitôt. */
+  async imposedTextColor(): Promise<string> {
+    return this.page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "CanvasText";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+  }
+
   /** Icône déclarée pour l'onglet, chargée comme le navigateur la chargerait : type, largeur et hauteur de l'image. */
   async tabIcon(): Promise<{ type: string; width: number; height: number }> {
     return this.page.evaluate(async () => {

@@ -3,6 +3,9 @@
   --text: #EDEDEA; --muted: #A1A19B; --faint: #6F6F6A; --off: #4A4A46;
   --green: #4CC38A; --red: #F08A80; --red-line: #5A2F2B; --amber: #E8B45A;
   --hover: #212120; --hover-soft: #1F1F1E;
+  /* Coloration du code : chaque teinte garde un contraste d'au moins 4,5 sur --panel, le fond des blocs de code. */
+  --code-keyword: #FF7B72; --code-string: #A5D6FF; --code-comment: #8B949E; --code-number: #79C0FF;
+  --code-function: #D2A8FF; --code-type: #FFA657; --code-tag: #7EE787; --code-removed: #FFA198;
   --sans: "Geist Variable", system-ui, sans-serif; --mono: "Geist Mono Variable", ui-monospace, monospace;
   color-scheme: dark;
 }
@@ -12,6 +15,8 @@
   --text: #1B1B1A; --muted: #6A6A66; --faint: #71716C; --off: #A8A8A2;
   --green: #1F7A50; --red: #B3372F; --red-line: #F0CFCB; --amber: #C2410C;
   --hover: #F3F3F0; --hover-soft: #F5F5F2;
+  --code-keyword: #CF222E; --code-string: #0A3069; --code-comment: #5F6872; --code-number: #0550AE;
+  --code-function: #8250DF; --code-type: #953800; --code-tag: #116329; --code-removed: #82071E;
   color-scheme: light;
 }
 /* Avant le script : un système en clair ne voit pas d'abord la page sombre. */
@@ -21,6 +26,8 @@
     --text: #1B1B1A; --muted: #6A6A66; --faint: #71716C; --off: #A8A8A2;
     --green: #1F7A50; --red: #B3372F; --red-line: #F0CFCB; --amber: #C2410C;
     --hover: #F3F3F0; --hover-soft: #F5F5F2;
+    --code-keyword: #CF222E; --code-string: #0A3069; --code-comment: #5F6872; --code-number: #0550AE;
+    --code-function: #8250DF; --code-type: #953800; --code-tag: #116329; --code-removed: #82071E;
     color-scheme: light;
   }
 }
@@ -64,9 +71,11 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .sidebar-resizer:focus-visible { outline: none; }
 .sidebar-resizer:focus-visible::after { background: var(--text); }
 .app:has(> .sidebar-resizer.dragging) { cursor: col-resize; user-select: none; }
-/* Marque : le symbole du logo, posé en masque, prend la couleur du texte du thème. */
+/* Marque : le symbole du logo, posé en masque, prend la couleur du texte du thème. En contraste forcé, le navigateur
+   peindrait son fond de la couleur de la page : il sort de cet ajustement et prend la couleur imposée au texte. */
 .brand, .brand-small { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; line-height: 1; }
 .brand::before, .brand-small::before { content: ""; flex: none; width: 24px; height: 24px; background: currentColor; forced-color-adjust: none; mask: url("./assets/octave-mark.png") center / contain no-repeat; }
+@media (forced-colors: active) { .brand::before, .brand-small::before { background: CanvasText; } }
 .brand { padding: 4px 10px 16px; }
 .nav-action { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 13.5px; text-align: left; }
 .nav-action.plain { border-color: transparent; background: transparent; }
@@ -149,6 +158,15 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 /* Fil */
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .thread { width: 100%; max-width: 760px; margin: 0 auto; padding: 32px 24px 16px; display: flex; flex-direction: column; gap: 18px; }
+/* Un message et ses actions (Copier) : le message de l'utilisateur à droite, la réponse à gauche. */
+.turn.user { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.msg-actions { display: flex; gap: 2px; margin: -2px -6px 0; }
+.turn.assistant .msg-actions { align-self: flex-start; }
+.icon-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; color: var(--faint); cursor: pointer; }
+.icon-btn:hover { color: var(--text); background: var(--hover); }
+.icon-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.icon-btn.done { color: var(--green); }
+.icon-btn.failed { color: var(--red); }
 .bubble { align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 14px; background: var(--raised); font-size: 15px; }
 .message { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Réponses en Markdown */
@@ -195,7 +213,18 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--panel); }
 .step.bad .step-body { border-top-color: var(--red-line); }
 .code { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--text); overflow-x: auto; white-space: pre; tab-size: 4; }
-.code .comment { color: var(--muted); }
+/* Jetons de highlight.js (classes hljs-*), rendus en <span> par la vue Code. */
+.hljs-keyword, .hljs-doctag, .hljs-template-tag, .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-meta .hljs-string { color: var(--code-string); }
+.hljs-comment, .hljs-code, .hljs-formula { color: var(--code-comment); font-style: italic; }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-attribute, .hljs-meta, .hljs-operator, .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id, .hljs-section { color: var(--code-number); }
+.hljs-title, .hljs-title.class_, .hljs-title.function_ { color: var(--code-function); }
+.hljs-built_in, .hljs-symbol, .hljs-bullet { color: var(--code-type); }
+.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo, .hljs-addition { color: var(--code-tag); }
+.hljs-deletion { color: var(--code-removed); }
+.hljs-subst { color: var(--text); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong, .hljs-section { font-weight: 600; }
 .code.output { color: var(--muted); max-height: 420px; overflow-y: auto; }
 .code.output.bad { color: var(--red); }
 
