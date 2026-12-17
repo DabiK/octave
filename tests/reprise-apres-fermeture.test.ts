@@ -152,13 +152,15 @@ test("les classes, les méthodes et les objets partagés reviennent à l'identiq
     "class Compteur:", "    def lire(self): return limit", "    def appeler(self): return helper()",
     "    def avancer(self):", "        global k", "        k += 1", "        return k",
     "c = Compteur()", "def f(): return 1", "handlers = [f]", "a = [1]", "b = a", "pile = []", "empiler = pile.append",
+    "cfg = {'x': [1]}", "sous = cfg['x']",
   ].join("\n"), [
     "limit = 99", "def helper(): return 'nouveau'",
     "assert isinstance(c, Compteur), 'instance détachée de sa classe'",
     "assert c.lire() == 99 and c.appeler() == 'nouveau', 'méthodes liées à une copie des globales'",
     "assert c.avancer() == 1 and k == 1, 'global modifiée dans une copie'",
     "assert handlers[0] is f, 'fonction dupliquée'", "assert a is b, 'alias perdu'",
-    "empiler(1)", "assert pile == [1], 'méthode liée détachée de sa liste'", "print('IDENTIQUE')",
+    "empiler(1)", "assert pile == [1], 'méthode liée détachée de sa liste'",
+    "assert sous is cfg['x'], 'objet intérieur dupliqué'", "print('IDENTIQUE')",
   ].join("\n"), "IDENTIQUE");
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
 });

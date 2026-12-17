@@ -916,6 +916,7 @@ _ATOM_IDS = frozenset(map(id, _ATOMS))
 _PLAIN_IDS = _ATOM_IDS | frozenset(map(id, (dict, list, set, frozenset, tuple, bytearray)))
 
 
+
 def _written_in_place(obj: Any) -> bool:
     """Objects every pickle writes for itself: atoms, tuples of atoms, modules, and the classes and
     functions found by name. Two names never share them, so one never depends on the other's load."""
@@ -1024,6 +1025,25 @@ def _snapshot_state(
     hits: dict[int, Any] = {}
     refcount = sys.getrefcount
 
+    def scan(memo: dict[int, Any], value: Any, position: int, single: int) -> tuple[bool, int]:
+        """Register the objects of a memo that a later name may refer to: value and an object held
+        by more than `single` references here. Return whether
+        one of them may fail to load, and the highest count among the objects other than value.
+        A position below 0 only counts."""
+        risk, most = False, 0
+        for index, obj in memo.values():
+            count = refcount(obj)
+            kind = type(obj)
+            if obj is not value and count > most:
+                most = count
+            if id(kind) not in _PLAIN_IDS:
+                risk = True
+            if position >= 0 and (obj is value or count > single) and (
+                    kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj))):
+                shared[id(obj)] = position << 32 | index
+                alive.append(obj)
+        return risk, most
+
     class Pickler(dill.Pickler):
         # Called for every object pickled: lookups bound as locals.
         def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id, seen: Any = hits) -> Any:
@@ -1038,6 +1058,13 @@ def _snapshot_state(
         def persistent_id(self, obj: Any) -> Any:
             hit = shared.get(id(obj))
             return hit if hit is not None and hit >> 32 < self.owner else None
+
+    # The count of an object held by its parent alone, read by the same code: it depends on how
+    # the interpreter loads the loop variable (a borrowed reference counts one less).
+    probe = [[]]
+    pickler = Pickler(io.BytesIO(), protocol=5, recurse=False)
+    pickler.dump(probe)
+    single = scan(pickler.memo, probe, -1, 0)[1]
 
     for name in names:
         value = ns[name]
@@ -1064,16 +1091,9 @@ def _snapshot_state(
                 risk = True
                 if index != roots[owner]:
                     rescue.setdefault((owner, position), {})[index] = obj
-        for index, obj in pickler.memo.values():
-            kind = type(obj)
-            if id(kind) not in _PLAIN_IDS:
-                risk = True
-            # Held by the memo, this loop and the call: an object with a single other holder, its
-            # parent here, is reached by no other name. Only the others can be shared.
-            if (obj is value or refcount(obj) > 4) and (
-                    kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj))):
-                shared[id(obj)] = position << 32 | index
-                alive.append(obj)
+        # An object held by its parent alone is reached by no other name: it is never shared.
+        if scan(pickler.memo, value, position, single)[0]:
+            risk = True
         roots.append(pickler.memo.get(id(value), (-1,))[0])
         risky.append(risk)
         blob = buffer.getvalue()
