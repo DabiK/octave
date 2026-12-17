@@ -26,3 +26,9 @@ Fonctionnalité: Sessions dans la barre latérale de l'interface web
     Quand l'utilisateur tape des mots dans la recherche des sessions
     Alors seules restent les sessions dont le titre ou le nom du dossier contient chacun de ces mots, sans tenir compte des majuscules ni des accents
     Et la recherche parcourt aussi les sessions trop anciennes pour la liste
+
+  Scénario: la barre latérale range les sessions par dossier, le dossier de la page en tête
+    Étant donné des sessions dans trois dossiers, dont celui de la page, et un dossier ouvert sans session
+    Quand la barre latérale les range
+    Alors chaque dossier regroupe ses sessions, le dossier de la page d'abord, puis les autres du plus récemment actif au plus ancien
+    Et la recherche ne garde que les dossiers qui ont une session trouvée ou dont le nom correspond
