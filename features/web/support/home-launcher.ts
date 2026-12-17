@@ -24,6 +24,17 @@ export function agentEmitter(log: SessionLog, agentId = "main"): (event: unknown
   return event => listener(event);
 }
 
+/**
+ * Tour terminé d'un moteur simulé, comme la session réelle l'écrit : message, travail éventuel, réponse, puis `turn_settled`.
+ * La session est ensuite au repos.
+ */
+export function settledTurn(engine: FakeEngine, message: string, work?: () => void): void {
+  engine.userMessage(message);
+  work?.();
+  engine.assistantMessage(`Réponse à ${message}`);
+  engine.trace({ type: "turn_settled", agentId: "main", durationMs: 0, resultStatus: null, reusable: true } as never);
+}
+
 /** Ce qu'un scénario écrit dans le journal d'une session passée. */
 export interface PastWork {
   message?: string;

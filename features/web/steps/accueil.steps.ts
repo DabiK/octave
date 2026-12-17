@@ -8,7 +8,7 @@ import { ComposerSettings } from "../pages/composer-settings.ts";
 import { HomePanel } from "../pages/home.ts";
 import { PageAccessView } from "../pages/page-access.ts";
 import { FakeEngine } from "../support/fake-engine.ts";
-import { PAGE_FOLDER, homeLauncher } from "../support/home-launcher.ts";
+import { PAGE_FOLDER, homeLauncher, settledTurn } from "../support/home-launcher.ts";
 import type { StartRequest } from "../support/home-launcher.ts";
 import { openInNewTab, openInOtherProfile, plainAddress, refuseStorage, replacePageEngine, restartLauncher } from "../support/reopen.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -29,7 +29,7 @@ Given("le dossier {texte} ouvert ensuite, sans session", function (this: OctaveW
 
 Given("une autre session {texte} servie par un second moteur du lanceur", function (this: OctaveWorld, title: string) {
   const engine = new FakeEngine();
-  engine.userMessage(title);
+  settledTurn(engine, title);
   homeLauncher(this).serve("m1", engine, { title, folder: PAGE_FOLDER });
 });
 

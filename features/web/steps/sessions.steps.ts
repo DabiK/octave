@@ -5,8 +5,8 @@ import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { PastSessionView } from "../pages/past-session.ts";
 import { SessionList } from "../pages/session-list.ts";
-import { PAGE_FOLDER, homeLauncher } from "../support/home-launcher.ts";
-import { admitWorker } from "../support/workers.ts";
+import { PAGE_FOLDER, homeLauncher, settledTurn } from "../support/home-launcher.ts";
+import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const list = (world: OctaveWorld) => new SessionList(world.app.sidebar);
@@ -25,14 +25,17 @@ Given("une session passée {texte} du dossier {texte}, arrêtée pendant une cel
 
 Given("la session de la page {texte}", function (this: OctaveWorld, title: string) {
   homeLauncher(this);
-  this.engine.userMessage(title);
+  settledTurn(this.engine, title);
 });
 
 Given("la session de la page {texte}, où le worker {texte} a lancé le worker {texte}", function (this: OctaveWorld, title: string, first: string, second: string) {
   homeLauncher(this);
-  this.engine.userMessage(title);
-  admitWorker(this.engine, { id: "child:1", name: first, depth: 1 });
-  admitWorker(this.engine, { id: "child:2", name: second, parent: "child:1", depth: 2 });
+  settledTurn(this.engine, title, () => {
+    admitWorker(this.engine, { id: "child:1", name: first, depth: 1 });
+    admitWorker(this.engine, { id: "child:2", name: second, parent: "child:1", depth: 2 });
+    settleWorker(this.engine, "child:2", { status: "done" });
+    settleWorker(this.engine, "child:1", { status: "done" });
+  });
 });
 
 // Colonnes : session (vide : sans message), dossier, début (AAAA-MM-JJ), état (passée ou ouverte), réponse (journal relu à l'ouverture).
