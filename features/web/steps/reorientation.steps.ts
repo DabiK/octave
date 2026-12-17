@@ -9,10 +9,10 @@ import type { OctaveWorld } from "../support/world.ts";
 const steers = (world: OctaveWorld) => new SteersView(world.app);
 
 Given("un agent dont le tour attend sa prochaine décision", function (this: OctaveWorld) {
-  steerInbox(this);
+  const inbox = steerInbox(this);
   this.engine.turn = async (_prompt, engine) => {
     await engine.wait("fin du tour");
-    return "MR relue.";
+    return inbox.finishTurn("MR relue.");
   };
 });
 
