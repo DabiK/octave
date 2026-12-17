@@ -15,7 +15,7 @@ export type Turn = (prompt: string, engine: FakeEngine) => Promise<string>;
 
 export class FakeEngine {
   readonly root = mkdtempSync(join(tmpdir(), "octave-bdd-moteur-"));
-  readonly log = new SessionLog({ root: this.root, model: "openai/gpt-essai", mode: "chat", environment: {} });
+  readonly log: SessionLog;
   readonly hub: EngineHub;
   /** Adresse et jeton du moteur, une fois démarré : le serveur de la page les remet à la page qui a échangé sa clé. */
   access?: EngineAccess;
@@ -28,7 +28,9 @@ export class FakeEngine {
   private cells = 0;
   private extra: Partial<FakeSession> = {};
 
-  constructor() {
+  /** `resumedFrom` : la session que ce moteur reprend, comme `--resume`. */
+  constructor(options: { resumedFrom?: string } = {}) {
+    this.log = new SessionLog({ root: this.root, model: "openai/gpt-essai", mode: "chat", environment: {}, ...(options.resumedFrom ? { resumedFrom: options.resumedFrom } : {}) });
     this.hub = new EngineHub(this.session(), this.log);
   }
 

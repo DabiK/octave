@@ -24,6 +24,9 @@ export class OctavePage {
     await this.composer.waitLive();
   }
 
+  /** Titre de la session, en haut de la page : le premier message de la conversation. */
+  get title() { return this.page.getByRole("heading", { level: 1 }); }
+
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /moteur/i }); }
 

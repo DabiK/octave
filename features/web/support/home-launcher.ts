@@ -41,6 +41,19 @@ export interface PastWork {
   answer?: string;
   /** Moteur arrêté pendant une cellule de la session et pendant ce worker : le journal s'arrête là, sans fin de session. */
   stoppedDuring?: { worker: string };
+  /** Session reprise par celle-ci, comme `--resume` : son journal s'ouvre sur le bilan de la reprise. */
+  resumed?: Resumed;
+  /** Cellule terminée du principal, entre le message et la réponse. */
+  cell?: string;
+}
+
+/** Bilan d'une reprise, tel que la session l'écrit à son ouverture. */
+export interface Resumed { from: string; turns: number; messages: number; restored: number }
+
+/** Trace `session_resumed` d'une reprise, comme la session réelle l'émet. */
+export function resumedTrace(resumed: Resumed) {
+  return { type: "session_resumed", from: resumed.from, lineageId: resumed.from, messages: resumed.messages, turns: resumed.turns,
+    restored: resumed.restored, failed: [], python: "python", ms: 1, lastUser: "", lastAssistant: "" } as never;
 }
 
 /** Ligne de session choisie par le scénario : dossier, date et titre ; `live` quand un autre moteur la sert. */
@@ -60,6 +73,8 @@ export class HomeLauncher implements Supervisor {
   private readonly rows: { session: RecentSession; live: boolean; log?: SessionLog }[] = [];
   private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
   private readonly open: SessionLog[] = [];
+  /** Sessions passées écrites par le scénario, par premier message. */
+  private readonly byMessage = new Map<string, string>();
   /** Modèle et effort annoncés pour une nouvelle session lancée sans choix. */
   defaults?: { model: string; effort: string };
   /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
@@ -89,9 +104,18 @@ export class HomeLauncher implements Supervisor {
 
   /** Journal réel d'une session dans un dossier retenu : l'accueil et la barre latérale la trouvent par ce journal. */
   pastSession(folder: string, work: PastWork): string {
-    const log = new SessionLog({ cwd: this.remember(folder), mode: "chat", model: MODEL, environment: this.environment });
+    const log = new SessionLog({ cwd: this.remember(folder), mode: "chat", model: MODEL, environment: this.environment,
+      ...(work.resumed ? { resumedFrom: work.resumed.from } : {}) });
     this.write(log, work);
+    if (work.message && !work.resumed) this.byMessage.set(work.message, log.identity.sessionId);
     return log.identity.sessionId;
+  }
+
+  /** Identifiant de la session passée ouverte par le message `message`. */
+  pastId(message: string): string {
+    const id = this.byMessage.get(message);
+    if (!id) throw new Error(`Aucune session passée ouverte par « ${message} » dans ce scénario.`);
+    return id;
   }
 
   /** Ligne choisie par le scénario ; avec `work`, un journal réel que la page relit quand on ouvre la session. */
@@ -166,8 +190,15 @@ export class HomeLauncher implements Supervisor {
   }
 
   private write(log: SessionLog, work: PastWork): void {
+    if (work.resumed) log.onTrace(resumedTrace(work.resumed));
     const emit = agentEmitter(log);
     if (work.message) emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: work.message }] } });
+    if (work.cell) {
+      emit({ type: "tool_execution_start", toolCallId: "outil-1", toolName: "python_repl", args: { code: work.cell } });
+      log.onTrace({ type: "cell_start", agentId: "main", toolCallId: "outil-1", cellId: "cellule-1", code: work.cell } as never);
+      log.onTrace({ type: "cell_end", agentId: "main", toolCallId: "outil-1", cellId: "cellule-1", result: { status: "ok", stdout: "" } } as never);
+      emit({ type: "tool_execution_end", toolCallId: "outil-1", toolName: "python_repl", isError: false });
+    }
     if (work.answer) emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: work.answer }], stopReason: "stop" } });
     if (work.stoppedDuring) {
       emit({ type: "tool_execution_start", toolCallId: "outil-1", toolName: "python_repl", args: { code: "analyser()" } });

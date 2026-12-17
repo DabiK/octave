@@ -4,9 +4,11 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { readJournal, rememberFolder } from "../gui/server/home.ts";
+import { conversations, folderSessions, readJournal, rememberFolder } from "../gui/server/home.ts";
+import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
+import { loadLineage } from "../gui/src/store/lineage.ts";
 import { agentRows, folderGroups, folderOpen, sessionEntries, sessionRow } from "../gui/src/store/sessions.ts";
 import { SessionLog } from "../src/session-log.ts";
 
@@ -177,4 +179,96 @@ test("la barre latérale range les sessions par dossier, le dossier de la page e
   assert.deepEqual(open({ "/p/octave": false, "/p/site": true }, false), [false, true, false], "le choix de l'utilisateur l'emporte");
   assert.deepEqual(open({}, true), [true, true, true]);
   assert.deepEqual(open({ "/p/site": false }, true), [true, false, true]);
+});
+
+test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-lignee-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const settings = join(root, "reglages"), project = join(root, "projet");
+  mkdirSync(project);
+  const environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const first = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment });
+  first.finish("finished");
+  const second = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment, resumedFrom: first.identity.sessionId });
+  second.finish("finished");
+  rememberFolder(settings, project);
+
+  const listed = (await folderSessions(project, environment)).sessions;
+  assert.equal(listed.find(item => item.id === second.identity.sessionId)?.resumedFrom, first.identity.sessionId);
+  assert.equal(listed.find(item => item.id === first.identity.sessionId)?.resumedFrom, undefined, "une session neuve ne vient d'aucune autre");
+  assert.equal((await readJournal(settings, second.identity.sessionId, environment)).session.resumedFrom, first.identity.sessionId);
+  assert.equal((await readJournal(settings, first.identity.sessionId, environment)).session.resumedFrom, undefined);
+
+  // La page garde l'origine telle quelle, et écarte une origine qui n'est pas un identifiant de session.
+  const row = { id: second.identity.sessionId, folder: project, startedAt: "2026-12-01", status: "finished", model: "m" };
+  assert.equal(parseHome({ folders: [], sessions: [{ ...row, resumedFrom: first.identity.sessionId }] })?.sessions[0]?.resumedFrom, first.identity.sessionId);
+  assert.equal(parseHome({ folders: [], sessions: [{ ...row, resumedFrom: "../x" }] })?.sessions[0]?.resumedFrom, undefined);
+});
+
+test("la page remonte la lignée d'une session reprise jusqu'à la session d'origine", async () => {
+  const journal = (id: string, resumedFrom?: string, truncated = false) => ({ session: { id, folder: "/p", startedAt: "2026-12-01", status: "finished", model: "m",
+    ...(resumedFrom ? { resumedFrom } : {}) }, events: [], truncated });
+  const known = new Map([["a", journal("a")], ["b", journal("b", "a", true)], ["c", journal("c", "b")], ["x", journal("x", "y")], ["boucle", journal("boucle", "boucle")]]);
+  const asked: string[] = [];
+  const read = async (id: string) => { asked.push(id); const found = known.get(id); if (!found) throw new Error("Session inconnue."); return found; };
+
+  const lineage = await loadLineage(read, "c");
+  assert.deepEqual(lineage.journals.map(item => item.session.id), ["a", "b", "c"], "la plus ancienne d'abord");
+  assert.equal(lineage.missing, undefined);
+  assert.deepEqual(asked, ["c", "b", "a"]);
+
+  const broken = await loadLineage(read, "x");
+  assert.deepEqual(broken.journals.map(item => item.session.id), ["x"], "le fil relu jusque-là reste montré");
+  assert.equal(broken.missing, "Fil plus ancien indisponible : Session inconnue.");
+
+  assert.deepEqual((await loadLineage(read, "boucle")).journals.map(item => item.session.id), ["boucle"], "une boucle ne relit pas deux fois la même session");
+  const capped = await loadLineage(read, "c", 2);
+  assert.deepEqual(capped.journals.map(item => item.session.id), ["b", "c"]);
+  assert.equal(capped.missing, "Fil plus ancien non relu : plus de 2 reprises.");
+  assert.deepEqual((await loadLineage(read, undefined)).journals, [], "une session neuve n'a pas de fil précédent");
+  assert.deepEqual((await loadLineage(read, "c", undefined, "b")).journals.map(item => item.session.id), ["c"], "la session de la page n'est jamais son propre ancêtre");
+  const offline = await loadLineage(async () => { throw new TypeError("Failed to fetch"); }, "c");
+  assert.equal(offline.missing, "Fil plus ancien indisponible : lanceur injoignable.", "une coupure ne montre pas le message du navigateur");
+});
+
+test("la barre latérale ne garde que la dernière reprise d'une conversation, sous le titre de son premier message", () => {
+  const row = (id: string, startedAt: string, options: { title?: string; resumedFrom?: string; status?: string } = {}) => ({ id, folder: "/p", startedAt,
+    status: options.status ?? "finished", model: "m", ...(options.title ? { title: options.title } : {}), ...(options.resumedFrom ? { resumedFrom: options.resumedFrom } : {}) });
+  const ids = (list: ReturnType<typeof row>[]) => conversations(list).map(session => [session.id, session.title ?? ""]);
+  const chain = [row("d", "2026-12-04", { title: "Autre sujet" }), row("c", "2026-12-03", { title: "Ajoute la doc", resumedFrom: "b" }),
+    row("b", "2026-12-02", { title: "Continue avec les tests", resumedFrom: "a" }), row("a", "2026-12-01", { title: "Résume le dépôt" })];
+  assert.deepEqual(ids(chain), [["d", "Autre sujet"], ["c", "Résume le dépôt"]],
+    "les sessions reprises depuis s'effacent devant la dernière, titrée par le premier message de la conversation");
+  assert.deepEqual(ids([row("e", "2026-12-06", { title: "Branche", resumedFrom: "a" }), ...chain]).map(([id]) => id), ["e", "d", "c"],
+    "deux reprises d'une même session restent deux conversations");
+  assert.deepEqual(ids([row("e", "2026-12-06", { resumedFrom: "c" }), ...chain]).map(([id]) => id), ["e", "d", "c"],
+    "une reprise abandonnée avant tout message ne masque pas la session qu'elle reprenait, qui reste à reprendre");
+  assert.deepEqual(ids([row("e", "2026-12-06", { resumedFrom: "c" }), ...chain])[0], ["e", ""], "ni ne prend son titre");
+  assert.deepEqual(ids([row("e", "2026-12-06", { resumedFrom: "c", status: "active" }), ...chain]), [["e", "Résume le dépôt"], ["d", "Autre sujet"]],
+    "une reprise dont le moteur tourne continue la conversation avant son premier message");
+  assert.deepEqual(ids([row("x", "2026-12-06", { title: "Boucle", resumedFrom: "x" })]), [["x", "Boucle"]], "une session qui se reprendrait elle-même ne s'efface pas");
+
+  // La page : la session reprise par la sienne s'efface aussi, et la sienne prend le titre de la conversation.
+  const id = "11111111-2222-4333-8444-555555555555";
+  const resumed = replayJournal(id, "openai/gpt-essai", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-05T10:00:00.000Z", type: "session_resumed",
+    data: { from: "c", messages: 4, turns: 2, restored: 3, failed: ["modele"], python: "python" } }]);
+  assert.equal(resumed.session?.resumedFrom, "c");
+  const entries = (state: typeof resumed, sessions: ReturnType<typeof row>[]) => sessionEntries(state, { folders: [], live: [], currentSession: id, sessions })
+    .map(entry => [entry.id, entry.title]);
+  // Relue sans moteur, la session est close ; sa page la montre vivante, au repos.
+  const live = { ...resumed, session: { ...resumed.session!, activity: "idle" as const } };
+  assert.deepEqual(entries(live, conversations(chain)), [[id, "Résume le dépôt"], ["d", "Autre sujet"]]);
+  assert.deepEqual(entries(resumed, conversations(chain)), [[id, "Nouvelle session"], ["d", "Autre sujet"], ["c", "Résume le dépôt"]],
+    "arrêtée avant son premier message, la session de la page laisse la session reprise à reprendre");
+  assert.deepEqual(entries(live, conversations([row(id, "2026-12-05", { resumedFrom: "c", status: "active" }), ...chain])), [[id, "Résume le dépôt"], ["d", "Autre sujet"]],
+    "le titre donné par le lanceur sert quand la lignée n'est plus listée");
+
+  // La note de reprise dit ce que le Python relancé a retrouvé.
+  const note = (data: Record<string, unknown>) => replayJournal(id, "m", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-05T10:00:00.000Z",
+    type: "session_resumed", data: { from: "c", messages: 4, turns: 2, ...data } }]).thread.map(item => item.kind === "note" ? item.text : "");
+  assert.deepEqual(note({ restored: 3, failed: ["modele"], python: "python" }),
+    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 3 variables restaurées, 1 non restaurée."]);
+  assert.deepEqual(note({ restored: 1, failed: [], python: "python" }), ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 1 variable restaurée."]);
+  assert.deepEqual(note({ restored: 0, failed: [], python: null }),
+    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier."]);
 });

@@ -27,24 +27,54 @@ const containsAll = (text: string, words: string[]) => { const folded = fold(tex
 const trimFolder = (path: string) => path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
 
 /**
- * La session de cette page d'abord, puis les autres, les plus récentes en premier, sans doublon.
+ * Titre de la conversation que continue la session de la page, reprise de `from` : le premier message de la plus ancienne
+ * session de sa lignée encore listée. Le lanceur a déjà titré ainsi chaque reprise qu'il liste, et effacé les sessions reprises.
+ */
+function conversationTitle(home: Home | undefined, from: string): string | undefined {
+  const byId = new Map((home?.sessions ?? []).map(session => [session.id, session]));
+  const seen = new Set<string>();
+  let title: string | undefined, next: string | undefined = from;
+  while (next !== undefined && !seen.has(next)) {
+    seen.add(next);
+    const session = byId.get(next);
+    if (!session) break;
+    if (session.title) title = session.title;
+    next = session.resumedFrom;
+  }
+  return title;
+}
+
+/**
+ * La session de cette page d'abord, puis les autres, les plus récentes en premier, sans doublon. Le lanceur ne liste qu'une
+ * ligne par conversation ; la session reprise par celle de la page s'efface aussi, la page montrant son fil au-dessus du sien.
  * `query` garde les sessions dont le titre ou le nom du dossier contient chacun de ses mots ; la limite s'applique après.
  */
+/**
+ * La session de la page continue-t-elle la conversation qu'elle a reprise ? Oui dès son premier message, ou tant que son moteur
+ * tourne. Arrêtée avant, elle n'a rien sauvegardé : la session reprise reste à reprendre, et garde sa ligne et son titre.
+ */
+export function continuesConversation(state: AppState): boolean {
+  return Boolean(state.session?.resumedFrom) && (Boolean(state.title) || state.session?.activity !== "closed");
+}
+
 export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS, query = ""): SessionEntry[] {
   const currentId = home?.currentSession ?? state.session?.id;
   const words = searchWords(query);
   const matches = (entry: SessionEntry) => containsAll(`${entry.title} ${folderName(entry.folder)}`, words);
   const out: SessionEntry[] = [];
+  const currentRow = home?.sessions.find(session => session.id === currentId);
+  const currentOrigin = continuesConversation(state) ? state.session?.resumedFrom : undefined;
   if (currentId) {
     // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
-    const folder = trimFolder(state.session?.cwd || home?.current || home?.sessions.find(session => session.id === currentId)?.folder || "");
-    const current: SessionEntry = { id: currentId, kind: "current", title: state.title || "Nouvelle session", folder };
+    const folder = trimFolder(state.session?.cwd || home?.current || currentRow?.folder || "");
+    const title = (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "Nouvelle session";
+    const current: SessionEntry = { id: currentId, kind: "current", title, folder };
     if (matches(current)) out.push(current);
   }
   let others = 0;
   for (const session of home?.sessions ?? []) {
     if (others >= limit) break;
-    if (session.id === currentId || out.some(entry => entry.id === session.id)) continue;
+    if (session.id === currentId || session.id === currentOrigin || out.some(entry => entry.id === session.id)) continue;
     const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session sans message", folder: trimFolder(session.folder), session };
     if (!matches(entry)) continue;
     out.push(entry);

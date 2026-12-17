@@ -5,7 +5,8 @@ import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { PastSessionView } from "../pages/past-session.ts";
 import { SessionList } from "../pages/session-list.ts";
-import { PAGE_FOLDER, homeLauncher, settledTurn } from "../support/home-launcher.ts";
+import { FakeEngine } from "../support/fake-engine.ts";
+import { PAGE_FOLDER, homeLauncher, resumedTrace, settledTurn } from "../support/home-launcher.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -21,6 +22,45 @@ Given("une session passée {texte} du dossier {texte}, qui a répondu {texte}", 
 Given("une session passée {texte} du dossier {texte}, arrêtée pendant une cellule et pendant le worker {texte}",
   function (this: OctaveWorld, message: string, folder: string, worker: string) {
     homeLauncher(this).pastSession(folder, { message, stoppedDuring: { worker } });
+  });
+
+Given("la session de la page reprend la session {texte}, avec {int} variables Python restaurées", async function (this: OctaveWorld, message: string, restored: number) {
+  const from = homeLauncher(this).pastId(message);
+  await this.engine.close();
+  this.engine = new FakeEngine({ resumedFrom: from });
+  this.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored }));
+});
+
+Given("une session passée {texte} du dossier {texte}, qui a exécuté la cellule {texte} puis répondu {texte}",
+  function (this: OctaveWorld, message: string, folder: string, cell: string, answer: string) {
+    homeLauncher(this).pastSession(folder, { message, cell, answer });
+  });
+
+Given("une reprise de la session {texte} du dossier {texte}, fermée avant tout message", function (this: OctaveWorld, origin: string, folder: string) {
+  const launcher = homeLauncher(this);
+  launcher.pastSession(folder, { resumed: { from: launcher.pastId(origin), turns: 1, messages: 2, restored: 1 } });
+});
+
+/** Moteur de la page relancé comme par `--resume` de `from` : un nouveau journal, ouvert sur le bilan de la reprise. */
+async function resumePage(world: OctaveWorld, from: string): Promise<void> {
+  await world.engine.close();
+  world.engine = new FakeEngine({ resumedFrom: from });
+  world.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored: 0 }));
+}
+
+Given("la session de la page reprend une session dont le journal a disparu", async function (this: OctaveWorld) {
+  homeLauncher(this);
+  await resumePage(this, crypto.randomUUID());
+});
+
+Given("la session de la page reprend une session, sans lanceur", async function (this: OctaveWorld) {
+  await resumePage(this, crypto.randomUUID());
+});
+
+Given("une reprise passée de la session {texte} du dossier {texte}, où j'ai demandé {texte} et l'agent a répondu {texte}",
+  function (this: OctaveWorld, origin: string, folder: string, message: string, answer: string) {
+    const launcher = homeLauncher(this);
+    launcher.pastSession(folder, { message, answer, resumed: { from: launcher.pastId(origin), turns: 1, messages: 2, restored: 1 } });
   });
 
 Given("la session de la page {texte}", function (this: OctaveWorld, title: string) {
@@ -170,4 +210,42 @@ Then("rien n'est plus affiché en cours dans la session passée", async function
   await expect(past(this).notice).toBeVisible();
   await expect(past(this).running).toHaveCount(0);
   await expect(list(this).runningAgents).toHaveCount(0);
+});
+
+Then("le fil montre, avant la reprise, le message {texte} et la réponse {texte}", async function (this: OctaveWorld, message: string, answer: string) {
+  await expect(this.app.thread.earlierMessage(message)).toHaveCount(1);
+  await expect(this.app.thread.earlierAnswer(answer)).toHaveCount(1);
+});
+
+When("je déplie la cellule {int} d'avant la reprise", async function (this: OctaveWorld, number: number) {
+  await this.app.thread.earlierCell(number).click();
+});
+
+Then("la cellule {int} d'avant la reprise montre son code {texte}, sans lien vers Cellules", async function (this: OctaveWorld, number: number, code: string) {
+  const body = this.app.thread.earlierCellBody(number);
+  await expect(body).toContainText(code);
+  await expect(this.app.thread.earlierCellLink(number)).toHaveCount(0);
+});
+
+Then("le fil dit {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(this.app.thread.note(text)).toBeVisible();
+});
+
+Then("le fil ne montre rien d'avant la reprise", async function (this: OctaveWorld) {
+  await expect(this.app.thread.entries.first()).toBeVisible();
+  await expect(this.app.thread.earlier).toHaveCount(0);
+  await expect(this.app.thread.note("Lecture du fil avant la reprise…")).toHaveCount(0);
+});
+
+Then("le fil montre, dans cet ordre :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(this.app.thread.entries).toContainText(table.raw().map(([text]) => text!));
+});
+
+Then("la session passée {texte} montre, dans cet ordre :", async function (this: OctaveWorld, title: string, table: DataTable) {
+  await expect(past(this).title).toHaveText(title);
+  await expect(past(this).entries).toContainText(table.raw().map(([text]) => text!));
+});
+
+Then("la session s'intitule {texte}", async function (this: OctaveWorld, title: string) {
+  await expect(this.app.title).toHaveText(title);
 });

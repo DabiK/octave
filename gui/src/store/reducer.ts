@@ -113,6 +113,7 @@ function journal(state: AppState, event: JournalEvent): void {
   switch (type) {
     case "session_started":
       if (session && typeof data.cwd === "string") session.cwd = data.cwd;
+      if (session && typeof data.resumedFrom === "string" && data.resumedFrom) session.resumedFrom = data.resumedFrom;
       break;
     // Le journal ne garde que le nom et la taille : la page le place, le contenu viendra du moteur s'il vit encore.
     case "widget_shown": {
@@ -132,10 +133,21 @@ function journal(state: AppState, event: JournalEvent): void {
         ? "Conversation sauvegardée. Copie Python indisponible."
         : `Sauvegarde en échec. Dernier tour enregistré · ${Number(data.turns) || 0}.` });
       break;
-    case "session_resumed":
+    case "session_resumed": {
+      if (session && typeof data.from === "string" && data.from) session.resumedFrom = data.from;
       if (typeof data.warning === "string") state.thread.push({ kind: "note", key: key(state, "t"), text: data.warning });
-      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${Number(data.turns) || 0} tours et ${Number(data.messages) || 0} messages retrouvés.` });
+      // Ce que la reprise a rechargé : la conversation, puis les variables du Python relancé (`python: null` : copie absente).
+      const count = (value: unknown, word: string, agreed = "") => {
+        const n = Number(value) || 0;
+        return `${n} ${word}${n > 1 ? "s" : ""}${agreed ? ` ${agreed}${n > 1 ? "s" : ""}` : ""}`;
+      };
+      const failed = Array.isArray(data.failed) ? data.failed.length : 0;
+      const python = data.python === null ? " · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier"
+        : data.python === "python" ? ` · Python relancé, ${count(data.restored, "variable", "restaurée")}${failed ? `, ${failed} non restaurée${failed > 1 ? "s" : ""}` : ""}`
+        : "";
+      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${count(data.turns, "tour")} et ${count(data.messages, "message")} retrouvés${python}.` });
       break;
+    }
     case "agent_created": case "agent_configured": {
       const info = agent(state, agentId);
       if (typeof data.model === "string") info.model = data.model;

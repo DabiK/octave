@@ -10,7 +10,8 @@ import type { ModelAccess } from "../../src/models.ts";
 import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, listSessions, sessionLogRoot } from "../../src/session-log.ts";
 
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string }
+/** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; resumedFrom?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 export interface Home { folders: RecentFolder[]; sessions: RecentSession[] }
 /** Modèle et effort d'une nouvelle session lancée sans choix. */
@@ -75,6 +76,11 @@ export function rememberFolder(directory: string, path: string, now = new Date()
   renameSync(temporary, target);
 }
 
+/** Session reprise par celle-ci, si son identité en nomme une valide. */
+function origin(identity: { resumedFrom?: unknown }): { resumedFrom?: string } {
+  return typeof identity.resumedFrom === "string" && SESSION_ID.test(identity.resumedFrom) ? { resumedFrom: identity.resumedFrom } : {};
+}
+
 /** Premier message de l'utilisateur, tel que le journal l'a gardé (extrait borné et masqué). */
 export function sessionTitle(root: string, id: string): string | undefined {
   let descriptor: number | undefined;
@@ -102,15 +108,45 @@ export async function folderSessions(folder: string, environment: NodeJS.Process
   const listed = await listSessions(root).catch(() => []);
   return { root, sessions: listed.filter(item => resolve(item.identity.cwd) === folder).map(item => {
     const title = sessionTitle(root, item.identity.sessionId);
-    return { id: item.identity.sessionId, folder, startedAt: item.identity.startedAt, status: item.status, model: item.identity.model, ...(title ? { title } : {}) };
+    return { id: item.identity.sessionId, folder, startedAt: item.identity.startedAt, status: item.status, model: item.identity.model, ...(title ? { title } : {}),
+      ...origin(item.identity) };
   }) };
+}
+
+/** Reprises remontées au plus pour titrer une conversation, comme la page relit au plus 32 journaux. */
+const CONVERSATION_DEPTH = 32;
+
+/**
+ * Une ligne par conversation. Une reprise qui a reçu son premier message, ou dont le moteur tourne encore, continue la session
+ * qu'elle a reprise : celle-ci s'efface, et la reprise prend le titre du premier message de la conversation. Une reprise
+ * abandonnée avant tout message (rien à reprendre sur disque) ne masque rien : la session d'origine reste à reprendre.
+ */
+export function conversations(sessions: RecentSession[]): RecentSession[] {
+  const byId = new Map(sessions.map(session => [session.id, session]));
+  const continues = (session: RecentSession) => session.resumedFrom !== undefined && session.resumedFrom !== session.id
+    && (session.title !== undefined || session.status === "active");
+  const continued = new Set(sessions.filter(continues).map(session => session.resumedFrom));
+  return sessions.filter(session => !continued.has(session.id)).map(session => {
+    if (!continues(session)) return session;
+    let title = session.title, next = session.resumedFrom;
+    const seen = new Set([session.id]);
+    while (next !== undefined && !seen.has(next) && seen.size <= CONVERSATION_DEPTH) {
+      seen.add(next);
+      const origin = byId.get(next);
+      if (!origin) break;
+      if (origin.title) title = origin.title;
+      next = origin.resumedFrom;
+    }
+    return title ? { ...session, title } : session;
+  });
 }
 
 export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env): Promise<Home> {
   const folders: RecentFolder[] = [], sessions: RecentSession[] = [];
   for (const entry of readFolders(directory)) {
     try { if (!statSync(entry.path).isDirectory()) continue; } catch { continue; }
-    const listed = (await folderSessions(entry.path, environment)).sessions;
+    // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
+    const listed = conversations((await folderSessions(entry.path, environment)).sessions);
     folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: listed[0].startedAt } : {}),
       active: listed.filter(item => item.status === "active").length });
     sessions.push(...listed);
@@ -137,7 +173,7 @@ export async function readJournal(directory: string, sessionId: unknown, environ
     if (resolve(inspection.identity.cwd) !== entry.path) continue;
     const title = sessionTitle(root, sessionId);
     const session: RecentSession = { id: sessionId, folder: entry.path, startedAt: inspection.identity.startedAt, status: inspection.status,
-      model: inspection.identity.model, ...(title ? { title } : {}) };
+      model: inspection.identity.model, ...(title ? { title } : {}), ...origin(inspection.identity) };
     const path = join(root, sessionId, "events.jsonl");
     let text: string, start: number;
     try {
