@@ -24,7 +24,7 @@ L'ordre proposé :
 - **Où.** `resume/<génération>/` contient `python/state.bin`, `python/manifest.json`, `transcript.json`, `history.json` (les 64 dernières sorties de cellules) et `integrity.json`. Les pointeurs `current.json` et `previous.json` désignent les générations. `previous.json` ne retient qu'une copie « complète », c'est-à-dire sans aucun nom écarté ([session-resume.ts:274](../../src/session-resume.ts#L274), [:450](../../src/session-resume.ts#L450)).
 - **Restauration.** Un kernel neuf exécute [`_restore_state`](https://github.com/DabiK/octave/blob/dbe13a9da/python/rlm/repl.py#L1313). [`_revive_with_live_globals`](https://github.com/DabiK/octave/blob/dbe13a9da/python/rlm/repl.py#L1127) rattache ensuite les fonctions de `__main__` au namespace vivant, puis les façades sont réinstallées. L'avis donné au modèle précise : « Les workers, checkpoints et l'espace partagé de la session précédente sont fermés » ([session.ts:350](../../src/session.ts#L350)).
 - **Fermeture du kernel.** Le kernel a son propre dossier (`TMPDIR`, `XDG_CACHE/CONFIG/DATA/STATE_HOME`), supprimé à la fermeture ([kernel-environment.ts:34](../../src/kernel-environment.ts#L34), [:64](../../src/kernel-environment.ts#L64)). Les groupes de processus journalisés sont tués ([kernel-environment.ts:44](../../src/kernel-environment.ts#L44)) et la session Playwright est fermée ([python-runtime.ts:124](../../src/python-runtime.ts#L124)).
-- **Moteur détaché.** `--serve` garde le kernel vivant quand un client se ferme ([moteur-detache.feature](../../features/moteur-detache.feature)). La reprise depuis le disque ne sert donc qu'après l'arrêt ou la mort de l'hôte.
+- **Moteur détaché.** `--serve` garde le kernel vivant quand un client se ferme ([moteur-detache.test.ts](../../tests/moteur-detache.test.ts)). La reprise depuis le disque ne sert donc qu'après l'arrêt ou la mort de l'hôte.
 - **Runtime.** `python/rlm/repl.py` appartient au dépôt depuis le 16 décembre et peut être modifié comme le reste ([PROVENANCE.md](../../python/rlm/PROVENANCE.md)).
 
 ## Expérience locale
@@ -186,18 +186,26 @@ A1 est mis en œuvre, sans le regroupement que proposait le prototype.
 
 - **Ordre :** chaque nom est sérialisé à part, dans l'ordre du namespace, avec `dill` en `recurse=False`.
 - **Liens :** un objet déjà sérialisé par un nom précédent est écrit comme une référence persistante vers lui (`persistent_id`). Ce n'est plus une copie, donc les liens tiennent sans regroupement.
-- **Objets écrits dans chaque pickle :** atomes, modules, et classes et fonctions retrouvées par leur nom. Ils ne créent aucune dépendance entre noms.
+- **Table d'identité réduite :** seuls la valeur d'un nom et les objets tenus par au moins deux références y entrent. Un objet tenu par son seul parent n'est atteint par aucun autre nom.
+- **Objets écrits dans chaque pickle :** atomes, modules, et classes et fonctions que `dill` retrouve par leur nom. Ils ne créent aucune dépendance entre noms.
+- **Copies de secours :** un nom peut désigner l'intérieur d'un nom précédent qui contient plus que des données simples. Le fichier garde alors une copie des seuls objets qu'il utilise. Si le nom précédent ne se relit pas, le suivant se relit avec cette copie.
 - **Plus de rattachement après coup.** Une fonction de `__main__` est sérialisée avec une référence au namespace, et retrouve le namespace vivant au rechargement. `_revive_with_live_globals` est retiré.
-- **Rechargement dans l'ordre.** Chaque nom est lié au namespace dès qu'il est chargé : une fonction de `__reduce__` ou un `__setstate__` trouve les noms précédents. Un nom qui ne se charge pas ne perd que lui-même et les noms qui renvoient à ses objets.
+- **Rechargement dans l'ordre.** Chaque nom est lié au namespace dès qu'il est chargé : une fonction de `__reduce__` ou un `__setstate__` trouve les noms précédents. Un nom n'échoue que si un objet qu'il atteint lui-même ne se relit pas.
+- **Dossier de lancement :** il entre dans `sys.path` dès la restauration, qui précède le bootstrap. Les modules du projet s'importent donc déjà.
 - **Échecs isolés.** Un nom qui ne se sérialise pas est écarté seul. Les noms qui dépassent le budget total sont écartés un à un, et les autres restent.
 - **Retirés aussi :** les requêtes de protocole `snapshot`, `restore` et `list_names`, que l'hôte n'envoyait jamais, et la copie finale sur fin de stdin.
 - **Ancien format :** une copie Python d'avant ce changement n'est plus relue. La conversation reprend, et la notice nomme toutes les variables comme non restaurées.
 
-**Pourquoi pas de groupes.** Une première version regroupait les noms liés et sérialisait chaque groupe d'un seul tenant. La relecture distincte y a trouvé des défauts que les références persistantes évitent :
+**Ce que deux relectures distinctes ont changé.** La première version regroupait les noms liés et sérialisait chaque groupe d'un seul tenant. Elle avait trois défauts :
 
 - un objet partagé par hasard, comme `()`, ou le dict d'un module, liait des noms indépendants ;
 - un groupe qui ne se relisait pas emportait tous ses noms ;
 - le code exécuté au chargement ne trouvait pas les noms du même groupe.
+
+Les références persistantes ont corrigé ces trois défauts, mais la deuxième relecture en a trouvé de nouveaux :
+
+- **Propriété d'un objet :** un objet appartenait au premier nom qui l'atteignait. Si ce nom ne se relisait pas, les noms suivants qui désignaient cet objet tombaient aussi, même sans lien avec la cause. Les dataclasses partagent ainsi des objets internes de `reprlib` et de `dill` : une dataclass dont le module avait disparu emportait toutes les suivantes. Les copies de secours corrigent ce défaut.
+- **Mémoire :** la sauvegarde gardait la mémoire de chaque pickle jusqu'à la fin. Son pic doublait, à 3,7 Gio contre 1,8 Gio sur `main`.
 
 **Mesures par le vrai chemin du kernel, sur la sonde de la section « Expérience locale » :**
 
@@ -205,17 +213,25 @@ A1 est mis en œuvre, sans le regroupement que proposait le prototype.
 - Écartés et signalés : les mêmes noms qu'avant (générateur, `itertools.count`, socket, connexion `sqlite3`, thread, `Future`, variable de plus de 16 Mio).
 - Restent faux sans signal : `Popen` (rendu `poll() == 0` alors que le processus vit encore, orphelin), le contenu d'un `lru_cache` (vidé), la trace d'une exception et le fichier ouvert (rendu fermé).
 
-| Dix listes de 120 000 dicts, mesurées l'une après l'autre sur la même machine | `main` | après |
+Les mesures ci-dessous ont été prises sur une machine chargée par d'autres processus : le temps écoulé d'un même essai y varie du simple au double. Le temps processeur, moins sensible à cette charge, sert donc de référence.
+
+| 18 listes de 200 000 dicts, 157 Mo de pickle | `main` | après |
 |---|---|---|
-| sauvegarde, charge de la section « Coût de la sauvegarde » | 7,3 s | 9,6 à 10,2 s |
-| restauration, même charge | 1,3 s | 0,26 s |
-| sauvegarde, avec un socket rangé dans une liste qui tient les dix | 10,3 s | 9,6 s |
+| sauvegarde, temps processeur (création des données comprise) | 26,9 s | 31,1 s |
+| sauvegarde, pic de mémoire résidente | 1,80 Gio | 1,80 Gio |
+| restauration, temps processeur | 7,5 s | 2,5 s |
+| restauration, pic de mémoire résidente | 2,17 Gio | 2,17 Gio |
 
-Le surcoût de la sauvegarde vient de `persistent_id`, que le pickler Python de `dill` appelle pour chaque objet. Désactiver le ramasse-miettes pendant la sauvegarde n'y change rien. Une liste de dix millions de flottants, écartée pour sa taille, culmine à 0,43 Gio de mémoire résidente, contre 0,46 Gio avant.
+Le surcoût de la sauvegarde vient de `persistent_id`, que le pickler Python de `dill` appelle pour chaque objet. Désactiver le ramasse-miettes pendant la sauvegarde n'y change rien.
 
-**Limite connue.** Une classe qui se rencontre elle-même pendant sa propre sérialisation ne se recharge pas. C'est le cas de `Base` quand un `__init_subclass__` range ses sous-classes dans une liste de `Base`. `dill` l'écrit alors par son nom, `__main__.Base`, qui n'existe pas encore au chargement. `Base`, ses sous-classes et leurs instances sont signalées non restaurées ; les autres noms reviennent.
+**Limites connues :**
 
-Neuf scénarios ont été ajoutés à [reprise-apres-fermeture.feature](../../features/reprise-apres-fermeture.feature).
+- **Classe qui se rencontre elle-même :** une telle classe ne se recharge pas pendant sa propre sérialisation. C'est le cas de `Base` quand un `__init_subclass__` range ses sous-classes dans une liste de `Base`. `dill` l'écrit alors par son nom, `__main__.Base`, qui n'existe pas encore au chargement. `Base`, ses sous-classes et leurs instances sont signalées non restaurées ; les autres noms reviennent.
+- **Hooks de création de classe :** une classe de `__main__` est recréée au chargement, donc son `__init_subclass__` s'exécute de nouveau. S'il écrit dans un objet restauré, son effet y figure deux fois, sans signal : une liste `['Sub']` revient `['Sub', 'Sub']`. Ne pas exécuter ces hooks priverait les bibliothèques qui y enregistrent leurs classes d'un enregistrement que la reprise doit refaire.
+- **Dict d'une instance :** `state = obj.__dict__` revient détaché de l'objet. C'est la sémantique de `pickle`, comme sur `main`.
+- **Copie de secours :** elle ne rend que les objets qu'un nom suivant désigne. Deux noms qui désignent le même objet d'un nom en échec reçoivent chacun leur copie. Une copie qui ne tient plus dans le budget total est omise : le nom suivant échoue alors avec le précédent.
+
+Chacun de ces cas a son test dans [reprise-apres-fermeture.test.ts](../../tests/reprise-apres-fermeture.test.ts).
 
 ## Limites de cette note
 
