@@ -912,6 +912,8 @@ class _CappedWriter:
 _ATOMS = (int, float, complex, str, bytes, bool, type(None), type(Ellipsis), type(NotImplemented))
 # Compared by identity: a metaclass may redefine __eq__, even to raise.
 _ATOM_IDS = frozenset(map(id, _ATOMS))
+# Plain data: a pickle made only of these loads wherever Python runs.
+_PLAIN_IDS = _ATOM_IDS | frozenset(map(id, (dict, list, set, frozenset, tuple, bytearray)))
 
 
 def _written_in_place(obj: Any) -> bool:
@@ -938,14 +940,14 @@ def _written_in_place(obj: Any) -> bool:
         return False
 
 
-def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> list[tuple[str, bytes]]:
+def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> list[tuple[Any, bytes]]:
     """Framing damage is a corrupt snapshot: a restore error, never a partial namespace.
     Length fields are bounds-checked before their reads, so a corrupt header cannot force a huge
     allocation or a sparse multi-gigabyte file an OOM."""
     fh.seek(0, os.SEEK_END)
     size = fh.tell()
     fh.seek(len(_SNAPSHOT_MAGIC))
-    records: list[tuple[str, bytes]] = []
+    records: list[tuple[Any, bytes]] = []
     total = 0
     while fh.tell() < size:
         header = fh.read(4)
@@ -954,9 +956,11 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         key_len = int.from_bytes(header, "little")
         if fh.tell() + key_len + 8 > size or key_len > max_bytes:
             raise ValueError("truncated snapshot record")
-        name = json.loads(fh.read(key_len))
-        if not isinstance(name, str):
-            raise ValueError("snapshot record name is not a string")
+        key = json.loads(fh.read(key_len))
+        # A name, or a rescue record ([owner, user]).
+        if not (type(key) is str or (type(key) is list and len(key) == 2
+                                                     and all(type(part) is int and part >= 0 for part in key))):
+            raise ValueError("unknown snapshot record key")
         raw_len = fh.read(8)
         blob_len = int.from_bytes(raw_len, "little")
         if len(raw_len) < 8 or fh.tell() + blob_len > size:
@@ -969,7 +973,7 @@ def _read_snapshot_records(fh: Any, max_bytes: int, max_variable_bytes: int) -> 
         blob = fh.read(blob_len)
         if len(blob) < blob_len:
             raise ValueError("truncated snapshot record")
-        records.append((name, blob))
+        records.append((key, blob))
     return records
 
 
@@ -987,10 +991,14 @@ def _snapshot_state(
     not copied: two names keep sharing it, an instance keeps its class, a function stored in a
     list stays the same function. Functions keep the live namespace as their globals
     (dill recurse=False), so a restored method reads and rebinds the variables of the kernel it
-    is restored into. A name that fails to pickle is skipped alone. Each name may take
-    max_variable_bytes, shared objects counting for the first name that holds them; max_bytes
-    bounds the file. path and manifest_path must not exist: callers write into a fresh private
-    directory.
+    is restored into. A name that fails to pickle is skipped alone.
+
+    A name that holds more than plain data may fail to load. For each later name that refers
+    inside it, a rescue record copies just the objects that later name uses: it loads even when
+    their owner does not. The rescue records come after the names, as far as the budget allows.
+    Each name may take max_variable_bytes, shared objects counting for the first name that holds
+    them; max_bytes bounds the file.
+    path and manifest_path must not exist: callers write into a fresh private directory.
     """
     import datetime
 
@@ -1004,24 +1012,40 @@ def _snapshot_state(
     records: list[tuple[bytes, bytes]] = []
     skipped: list[dict[str, str]] = []
     budget = max_bytes - len(_SNAPSHOT_MAGIC)
-    # id -> record << 32 | memo index, for every object a saved name pickled: plain ints, which the
-    # garbage collector does not track. The memos stay alive with their objects until the end, so no
-    # id is reused by another object meanwhile.
+    # id -> saved name position << 32 | memo index, for every object a saved name pickled: plain
+    # ints, which the garbage collector does not track. The memos stay alive with their objects
+    # until the end, so no id is reused by another object meanwhile.
     shared: dict[int, int] = {}
     memos: list[dict[int, Any]] = []
+    roots: list[int] = []  # memo index of each saved value, -1 if it has none
+    risky: list[bool] = []  # the saved name holds more than plain data, or refers to such a name
+    rescue: dict[tuple[int, int], dict[int, Any]] = {}  # (owner, user) -> objects of owner that user refers to
+    hits: dict[int, Any] = {}
 
     class Pickler(dill.Pickler):
         # Called for every object pickled: lookups bound as locals.
-        def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id) -> Any:
-            return lookup(identity(obj))
+        def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id, seen: Any = hits) -> Any:
+            hit = lookup(identity(obj))
+            if hit is not None:
+                seen[hit] = obj
+            return hit
+
+    class RescuePickler(dill.Pickler):
+        owner = 0
+
+        def persistent_id(self, obj: Any) -> Any:
+            hit = shared.get(id(obj))
+            return hit if hit is not None and hit >> 32 < self.owner else None
 
     for name in names:
+        value = ns[name]
         key = json.dumps(name).encode("utf-8")
         cap = min(max_variable_bytes, budget - 12 - len(key))
         buffer = io.BytesIO()
         pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        hits.clear()
         try:
-            pickler.dump(ns[name])
+            pickler.dump(value)
         except Exception as err:  # noqa: BLE001 - skip this name, keep the others
             if not isinstance(err, _SnapshotSizeLimitExceeded):
                 why = f"{type(err).__name__}: {_safe_str(err)[:200]}"
@@ -1029,15 +1053,45 @@ def _snapshot_state(
                 why = "exceeds per-variable snapshot size cap" if cap == max_variable_bytes else "exceeds aggregate snapshot size cap"
             skipped.append({"name": name, "reason": why})
             continue
-        position = len(records) << 32
+        position = len(records)
+        risk = False
+        for hit, obj in hits.items():
+            owner, index = hit >> 32, hit & 0xFFFFFFFF
+            if risky[owner]:
+                risk = True
+                if index != roots[owner]:
+                    rescue.setdefault((owner, position), {})[index] = obj
         for index, obj in pickler.memo.values():
             kind = type(obj)
+            if id(kind) not in _PLAIN_IDS:
+                risk = True
             if kind is dict or kind is list or (id(kind) not in _ATOM_IDS and not _written_in_place(obj)):
-                shared[id(obj)] = position | index
+                shared[id(obj)] = position << 32 | index
         memos.append(pickler.memo)
+        roots.append(pickler.memo.get(id(value), (-1,))[0])
+        risky.append(risk)
         blob = buffer.getvalue()
         records.append((key, blob))
         budget -= 12 + len(key) + len(blob)
+    hits.clear()
+
+    # The names come first in the budget: without its rescue record, a name fails along with the
+    # name whose objects it uses.
+    extras: list[tuple[bytes, bytes]] = []
+    for (owner, user), objects in rescue.items():
+        key = json.dumps([owner, user]).encode("utf-8")
+        cap = min(max_variable_bytes, budget - 12 - len(key))
+        if cap <= 0:
+            break
+        buffer = io.BytesIO()
+        pickler = RescuePickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        pickler.owner = owner
+        try:
+            pickler.dump(objects)
+        except Exception:  # noqa: BLE001 - without its rescue, user fails along with owner
+            continue
+        extras.append((key, buffer.getvalue()))
+        budget -= 12 + len(key) + len(extras[-1][1])
 
     def private_file(target: str) -> Any:
         return open(target, "xb", opener=lambda file, flags: os.open(file, flags, 0o600))
@@ -1046,7 +1100,7 @@ def _snapshot_state(
     try:
         with private_file(path) as fh:
             fh.write(_SNAPSHOT_MAGIC)
-            for key, blob in records:
+            for key, blob in records + extras:
                 fh.write(len(key).to_bytes(4, "little") + key + len(blob).to_bytes(8, "little"))
                 fh.write(blob)
                 total += 12 + len(key) + len(blob)
@@ -1120,9 +1174,10 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
     """Load every name of a snapshot into ns, in order, binding each as soon as it loads: code that
     runs while a later name loads (a __reduce__ function, a __setstate__) finds the earlier ones.
 
-    A reference to an object of an earlier name resolves to the object that name loaded. A name
-    that fails loses only itself and the names that refer to its objects. The failed names are
-    tried once more at the end, for a name they needed that comes later in the file.
+    A reference to an object of an earlier name resolves to the object that name loaded. When that
+    name failed, the rescue record of the referring name supplies a copy of the objects it uses: a
+    name fails only if an object it reaches does not load. The failed names are tried once more at
+    the end, for a name they needed that comes later in the file.
     """
     try:
         import dill
@@ -1136,34 +1191,59 @@ def _restore_state(ns: dict[str, Any], path: str) -> dict[str, Any]:
     except Exception as err:  # noqa: BLE001 - a corrupt snapshot restores nothing
         return {"error": f"load failed: {_safe_str(err)}"}
 
-    memos: list[dict[int, Any] | None] = [None] * len(records)
+    names = [(key, blob) for key, blob in records if type(key) is str]
+    rescues = {(key[0], key[1]): blob for key, blob in records if type(key) is list}
+    memos: list[dict[int, Any] | None] = [None] * len(names)
+    rescued: dict[tuple[int, int], dict[int, Any]] = {}
     failed: dict[str, str] = {}
 
-    def load(position: int) -> None:
-        name, blob = records[position]
+    class Loader(_snapshot_unpickler(dill)):
+        before = 0  # references must point to an earlier name
 
-        class Loader(_snapshot_unpickler(dill)):
-            def persistent_load(self, pid: Any) -> Any:
-                where, index = divmod(pid, 1 << 32)
-                if type(where) is not int or not 0 <= where < position or memos[where] is None:
-                    raise pickle.UnpicklingError(f"refers to {records[where][0] if type(where) is int and 0 <= where < len(records) else 'an unknown name'}, not restored")
-                return memos[where][index]
+        def persistent_load(self, pid: Any) -> Any:
+            owner, index = divmod(pid, 1 << 32) if type(pid) is int else (-1, 0)
+            if not 0 <= owner < self.before:
+                raise pickle.UnpicklingError("refers to an unknown name")
+            table = memos[owner]
+            if table is None:
+                table = salvage(owner, self.before)
+            if index not in table:
+                raise pickle.UnpicklingError(f"refers to {names[owner][0]}, not restored")
+            return table[index]
 
+    def read(blob: bytes, before: int) -> tuple[Any, Any]:
         loader = Loader(io.BytesIO(blob), ignore=True)
+        loader.before = before
+        return loader.load(), loader
+
+    def salvage(owner: int, user: int) -> dict[int, Any]:
+        if (owner, user) not in rescued:
+            rescued[(owner, user)] = {}
+            if (owner, user) in rescues:
+                try:
+                    objects = read(rescues[(owner, user)], owner)[0]
+                except Exception:  # noqa: BLE001 - user then fails along with owner
+                    objects = None
+                if type(objects) is dict:
+                    rescued[(owner, user)] = objects
+        return rescued[(owner, user)]
+
+    def load(position: int) -> None:
+        name, blob = names[position]
         try:
-            ns[name] = loader.load()
+            ns[name], loader = read(blob, position)
         except Exception as err:  # noqa: BLE001 - this name alone fails
             failed[name] = f"{type(err).__name__}: {_safe_str(err)[:200]}"
             return
         memos[position] = loader.memo.copy()
         failed.pop(name, None)
 
-    for position in range(len(records)):
+    for position in range(len(names)):
         load(position)
-    for position, (name, _) in enumerate(records):
+    for position, (name, _) in enumerate(names):
         if name in failed:
             load(position)
-    restored = sorted(name for position, (name, _) in enumerate(records) if memos[position] is not None)
+    restored = sorted(name for position, (name, _) in enumerate(names) if memos[position] is not None)
     return {"restored": restored, "failed": [{"name": name, "reason": why} for name, why in failed.items()]}
 
 

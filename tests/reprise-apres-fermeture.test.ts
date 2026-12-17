@@ -189,15 +189,33 @@ test("une classe reconstruite au chargement retrouve les noms dont elle dépend"
 });
 
 test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent", limit, async t => {
-  // Un fichier ouvert par descripteur se sauvegarde mais refuse de se relire : seuls raw et bag, qui le contient, sont perdus.
+  // Un fichier ouvert par descripteur se sauvegarde mais refuse de se relire. items, défini après bag, désigne une liste
+  // rangée dans bag : il revient, et seuls raw et bag, qui contient le fichier, sont perdus.
   const { notice } = await resumeAndRun(t, [
     "import os, tempfile", "raw = os.fdopen(tempfile.mkstemp()[0], 'r+')",
-    "class Item: pass", "items = [Item()]", "bag = [items, raw]", "class Other: pass", "other = Other()", "empty = ()",
+    "class Item: pass", "bag = [[Item(), Item()], raw]", "items = bag[0]", "class Other: pass", "other = Other()", "empty = ()",
   ].join("\n"), [
     "assert 'raw' not in globals() and 'bag' not in globals()",
-    "assert isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
+    "assert len(items) == 2 and isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
   ].join("\n"), "ISOLE-OK");
   assert.match(notice, /non restaurées : raw, bag \(/);
+});
+
+test("une classe d'un module disparu n'emporte pas les autres classes", limit, async t => {
+  // Job dépend d'un module supprimé avant la reprise. Les dataclasses suivantes partagent avec elle des objets internes
+  // de la bibliothèque standard : elles reviennent quand même.
+  const { notice } = await resumeAndRun(t, [
+    "import dataclasses, os, shutil, sys, tempfile", "lib = tempfile.mkdtemp()",
+    "with open(os.path.join(lib, 'disparu.py'), 'w') as source: source.write('class Piece:\\n    pass\\n')",
+    "sys.path.insert(0, lib)", "import disparu",
+    "@dataclasses.dataclass", "class Job:", "    piece: disparu.Piece", "job = Job(disparu.Piece())",
+    "@dataclasses.dataclass", "class Order:", "    id: int", "orders = [Order(1), Order(2)]",
+    "sys.path.remove(lib)", "shutil.rmtree(lib)", "del lib, source",
+  ].join("\n"), [
+    "assert 'Job' not in globals() and 'job' not in globals()",
+    "assert isinstance(orders[1], Order) and orders[1] == Order(2) and repr(orders[0]) == 'Order(id=1)'", "print('CLASSES-OK')",
+  ].join("\n"), "CLASSES-OK");
+  assert.match(notice, /non restaurées : disparu, Job, job \(/);
 });
 
 test("une classe d'un module du dossier de lancement est restaurée", limit, async t => {
