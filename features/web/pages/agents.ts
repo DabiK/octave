@@ -48,6 +48,11 @@ export class AgentsView {
 
   get backToSession(): Locator { return this.page.getByRole("button", { name: "Revenir à la session", exact: true }); }
 
+  /** Ligne d'activité en bas du fil : « Réflexion… » pour la session, « ouvrier travaille… » pour un worker. */
+  activityLine(text: string): Locator {
+    return text === "Réflexion…" ? this.app.thread.thinking : this.app.thread.root.getByText(text, { exact: true });
+  }
+
   /** Ligne d'attente d'un nouvel essai, en bas du fil de l'agent concerné. */
   get retryNotice(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: /^Nouvel essai / }); }
 }

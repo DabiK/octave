@@ -104,9 +104,9 @@ Then("la réponse libre contient encore {texte}", async function (this: OctaveWo
 });
 
 Then("le fil montre le message d'avancement {texte} mais plus {texte} à l'écran", async function (this: OctaveWorld, last: string, first: string) {
-  const thread = this.app.thread.root;
-  await expect(thread.getByText(last, { exact: true })).toBeInViewport();
-  await expect(thread.getByText(first, { exact: true })).not.toBeInViewport();
+  const questions = panel(this);
+  await expect(questions.progress(last)).toBeInViewport();
+  await expect(questions.progress(first)).not.toBeInViewport();
 });
 
 Then(/^le fil garde la question « ([^»]*) » (répondue|expirée|close pendant la coupure)$/, async function (this: OctaveWorld, text: string, outcome: QuestionOutcome) {

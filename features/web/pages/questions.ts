@@ -44,6 +44,9 @@ export class QuestionsPanel {
     await this.respondButton.click();
   }
 
+  /** Message d'avancement publié par l'agent dans le fil (`user.notify`) : « Étape 12 ». */
+  progress(text: string): Locator { return this.page.locator(".thread").getByText(text, { exact: true }); }
+
   /** Ligne du fil qui garde une question close : « Réponse transmise : « Version ? » ». */
   history(text: string, outcome: QuestionOutcome): Locator {
     return this.page.locator(".thread").getByText(`${QUESTION_OUTCOMES[outcome]} : « ${text} »`, { exact: true });
