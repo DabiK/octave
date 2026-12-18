@@ -865,7 +865,9 @@ export class AgentSession {
     if (typeof data.type === "string" && data.type.startsWith("decide.")) {
       signal.throwIfAborted();
       if (this.stopped || (owner && owner.status !== "running")) throw new AgentRunError("decide : agent inactif ou session fermée.");
-      return this.decisions.handle(parentId, owner ? owner.runtime?.activeCellId : this.runtime.activeCellId, data, signal);
+      // Une requête détachée (gestionnaire de widget) n'appartient pas à la cellule qui tourne : pas de rattachement.
+      const cell = data.detached === true ? undefined : owner ? owner.runtime?.activeCellId : this.runtime.activeCellId;
+      return this.decisions.handle(parentId, cell, data, signal);
     }
     if (typeof data.type === "string" && data.type.startsWith("team.")) {
       signal.throwIfAborted();

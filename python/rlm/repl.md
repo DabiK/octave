@@ -61,7 +61,7 @@ Both paths end with an `error` event (`ename` `KeyboardInterrupt`) and `done` wi
 
 ## Host bridge
 
-`await rlm.repl.host_request(data)` ships a `host_request` event with a runtime-minted id and awaits the matching `host_reply`, returning its `data` dict verbatim. Replies are routed on the reader thread like `interrupt` — never through the request queue, since the awaiting cell is itself the in-flight execute. Replies for unknown ids, or for a request whose awaiting cell was cancelled, are dropped. `rlm.repl.is_active()` reports whether the process is serving the protocol (importing the module does not count).
+`await rlm.repl.host_request(data)` ships a `host_request` event with a runtime-minted id and awaits the matching `host_reply`, returning its `data` dict verbatim. Replies are routed on the reader thread like `interrupt` — never through the request queue, since the awaiting cell is itself the in-flight execute. Replies for unknown ids, or for a request whose awaiting cell was cancelled, are dropped. `rlm.repl.is_active()` reports whether the process is serving the protocol (importing the module does not count). A task created with `context=rlm.repl.detached_context()` belongs to the kernel, not to a cell: it has no cell id, and its requests carry `"detached": true`, so the host binds them to the kernel's lifetime instead of the cell running when they arrive.
 
 ## Copie du namespace
 

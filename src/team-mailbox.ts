@@ -88,7 +88,7 @@ export class TeamMailbox {
         return null;
       }
       case "team.send": {
-        if (Object.keys(data).some(key => !["type", "to", "text"].includes(key))) throw new AgentRunError("team.send : seuls to et text sont acceptés.");
+        if (Object.keys(data).some(key => !["type", "to", "text", "detached"].includes(key))) throw new AgentRunError("team.send : seuls to et text sont acceptés.");
         const peer = peers.find(member => member.id === data.to && member.status === "running");
         if (!peer) throw new AgentRunError("Destinataire indisponible ou hors équipe.");
         const count = this.sent.get(actor) ?? 0;

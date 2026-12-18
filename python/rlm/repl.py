@@ -79,6 +79,22 @@ _current_cell: contextvars.ContextVar[str | None] = contextvars.ContextVar("_cur
 _current_cell_execution: contextvars.ContextVar[_CellExecution | None] = contextvars.ContextVar(
     "_current_cell_execution", default=None
 )
+# Work that belongs to the kernel, not to a cell (a widget's handler): its host
+# requests say so, and the host binds them to the kernel's lifetime instead of
+# the cell that happens to run when they arrive.
+_detached: contextvars.ContextVar[bool] = contextvars.ContextVar("_detached", default=False)
+
+
+def detached_context() -> contextvars.Context:
+    """A fresh context for a task that outlives any cell: no cell id, no
+    completion barrier, and host requests marked detached."""
+    context = contextvars.Context()
+    context.run(_detached.set, True)
+    return context
+
+
+def _host_data(data: dict[str, Any]) -> dict[str, Any]:
+    return {**data, "detached": True} if _detached.get() else data
 # Running cell body tasks by request id. A backgrounded cell keeps its entry
 # while a newer cell runs beside it; both share the loop at await points.
 _active: dict[str, asyncio.Task[Any]] = {}
@@ -301,6 +317,7 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("repl runtime is not serving")
     if _host_closed:
         raise RuntimeError("host connection closed; host_request cannot be answered")
+    data = _host_data(data)
     _check_payload("host_request", data)
     rid = uuid.uuid4().hex
     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
@@ -322,6 +339,7 @@ def host_request_sync(data: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("repl runtime is not serving")
     if _host_closed:
         raise RuntimeError("host connection closed; host_request cannot be answered")
+    data = _host_data(data)
     _check_payload("host_request", data)
     rid = uuid.uuid4().hex
     slot: list[Any] = [threading.Event(), None]
