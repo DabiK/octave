@@ -7,8 +7,9 @@
   "main": "main.mjs",
   "scripts": {
     "start": "npm --prefix .. run --silent gui:build && node start.mjs --cwd \"$INIT_CWD\"",
-    "package": "electron-packager . Octave --out=out --overwrite --no-asar --app-bundle-id=local.octave.desktop --ignore=^/out --ignore=^/test --ignore=^/start\\\\.mjs --ignore=^/rules\\\\.d\\\\.mts --ignore=^/\\\\.gitignore",
-    "test": "npm --prefix .. run --silent gui:build && node --test --test-concurrency=1 \"test/*.test.mjs\""
+    "package": "node package.mjs",
+    "test": "npm --prefix .. run --silent gui:build && node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "icon": "node icon/make-icon.mjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

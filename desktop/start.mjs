@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const desktop = dirname(fileURLToPath(import.meta.url));
 /** Code de l'app copié tel quel par `npm run package` : l'app empaquetée ne sert que s'il n'a pas changé, ni la version d'Electron. */
-const APP_FILES = ["main.mjs", "rules.mjs"];
+const APP_FILES = ["main.mjs", "rules.mjs", "icon/octave.png"];
 
 function packagedApp() {
   if (process.platform !== "darwin") return undefined;

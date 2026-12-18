@@ -11,6 +11,9 @@ import { externalLink, findHome, linkFromLine, navigationAllowed, nodeCommand, p
 app.setName("Octave");
 app.enableSandbox();
 
+/** Icône d'Octave (icon/make-icon.mjs) : Dock en développement, fenêtre sous Linux et Windows. L'app empaquetée a la sienne. */
+const ICON = join(import.meta.dirname, "icon", "octave.png");
+
 /** Origine du lanceur, fixée par son premier lien : http://127.0.0.1:port. */
 let origin;
 let window;
@@ -53,7 +56,7 @@ function startLauncher({ node, launch, folder, args }) {
 
 function openWindow(link) {
   window = new BrowserWindow({
-    width: 1280, height: 860, minWidth: 640, minHeight: 480, show: false, title: "Octave",
+    width: 1280, height: 860, minWidth: 640, minHeight: 480, show: false, title: "Octave", ...(process.platform === "darwin" ? {} : { icon: ICON }),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
       webviewTag: false, webSecurity: true, allowRunningInsecureContent: false, navigateOnDragDrop: false, spellcheck: false, safeDialogs: true },
   });
@@ -104,6 +107,7 @@ if (plan) {
       permissionAllowed(origin, permission, details.requestingUrl ?? requestingOrigin, details.isMainFrame));
     permissions.setDevicePermissionHandler(() => false);
     permissions.on("will-download", event => event.preventDefault());
+    if (!app.isPackaged) app.dock?.setIcon(ICON);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" }] : [{ role: "fileMenu" }]),
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
