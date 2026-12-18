@@ -17,7 +17,8 @@ Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--force] [--offl
   --sans-chromium  Ne pas installer le Chromium de Playwright (vérifications web, navigateur des agents).
                    Ces deux options sont retenues pour octave update et octave doctor ; relancez sans elles pour les retirer.
   --force          Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
-  --offline        N'écrire que la commande, sans rien télécharger ni préparer (aussi : OCTAVE_INSTALL_OFFLINE=1).
+  --offline        N'écrire que la commande, sans rien télécharger ni préparer ni changer les choix retenus
+                   (aussi : OCTAVE_INSTALL_OFFLINE=1).
                    octave doctor dira ensuite ce qui manque.
 Sans --offline, l'installation finit par un bilan et échoue si un élément manque.
 Variables : OCTAVE_BIN_DIR (dossier de la commande, défaut ~/.local/bin), OCTAVE_NODE (Node à figer, défaut celui du PATH).
@@ -40,6 +41,11 @@ for arg in "$@"; do
     *) printf 'install.sh : option inconnue « %s ».\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
 done
+# Sans préparation, les options de saut ne seraient ni appliquées ni retenues : mieux vaut le dire que les ignorer.
+if [ -n "$offline" ] && [ -n "$skip" ]; then
+  printf 'install.sh : --offline n'"'"'écrit que la commande ; --sans-gondolin et --sans-chromium n'"'"'y ont aucun effet, pas même sur les choix retenus. Relancez sans --offline.\n' >&2
+  exit 2
+fi
 
 # Valeurs entre apostrophes pour sh : une apostrophe devient '\''. Boucle plutôt que ${//}, que Bash 3.2 traite mal ici.
 quote() {

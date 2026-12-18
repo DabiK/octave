@@ -361,10 +361,16 @@ process.exitCode = Number(process.env.BILAN ?? 0);
   assert.deepEqual(journal().at(-1), `prepare ${JSON.stringify([copy, "--retenir"])}`, "relancée sans option, l'installation les retire");
 
   rmSync(log);
-  const offline = run(["--offline", "--sans-chromium"]);
+  const offline = run(["--offline"]);
   assert.equal(offline.status, 0, offline.stderr);
   assert.deepEqual(journal(), [], "ni npm ni préparation");
   assert.match(offline.stdout, /Sans réseau : .*Gondolin et Chromium sautés\. octave doctor dira ce qui manque\./);
+  // Sans préparation, une option de saut ne serait pas retenue : refusée plutôt qu'ignorée, avant d'écrire quoi que ce soit.
+  rmSync(join(root, "bin"), { recursive: true });
+  const ignored = run(["--sans-chromium"], { OCTAVE_INSTALL_OFFLINE: "1" });
+  assert.equal(ignored.status, 2);
+  assert.match(ignored.stderr, /--offline n'écrit que la commande ; --sans-gondolin et --sans-chromium n'y ont aucun effet/);
+  assert.ok(!existsSync(join(root, "bin")), "rien d'écrit");
 });
 
 // Dépôts git temporaires, sans la configuration de la machine : origine nue, poste qui publie, copie d'Octave à mettre à jour.
