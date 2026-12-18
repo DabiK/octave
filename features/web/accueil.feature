@@ -13,6 +13,7 @@ Fonctionnalité: Accueil et réouverture de la page
     Et l'interface ouverte sur la session
     Quand j'ouvre l'accueil
     Alors l'accueil propose de créer dans le dossier de la page
+    Et la saisie de l'accueil s'écrit en 16 px
     Quand j'ouvre le menu du dossier de l'accueil
     Alors le menu du dossier de l'accueil liste ces dossiers récents :
       | dossier  | sessions  |
