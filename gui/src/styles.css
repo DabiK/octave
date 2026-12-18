@@ -223,6 +223,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step-meta { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .step-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--panel); }
 .step.bad .step-body { border-top-color: var(--red-line); }
+.message.md.thinking-text { font-size: 14px; color: var(--muted); }
 .code { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--text); overflow-x: auto; white-space: pre; tab-size: 4; }
 /* Jetons de highlight.js (classes hljs-*), rendus en <span> par la vue Code. */
 .hljs-keyword, .hljs-doctag, .hljs-template-tag, .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: var(--code-keyword); }
@@ -481,3 +482,22 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .widget-errors { margin-top: 6px; color: var(--red); font: 12px/1.4 var(--mono); white-space: pre-wrap; }
 /* Dans le panneau des épinglés, colonne flex de hauteur bornée : un widget garde sa hauteur et c'est la liste qui défile. */
 .peek-list > .widget { flex: none; }
+/* Widgets épinglés : un onglet par widget, un seul affiché, mis en page à la largeur de son contenu puis mis à l'échelle.
+   La largeur du panneau est posée par la page ; elle ne dépasse pas la place du fil. La gouttière stable garde les marges constantes. */
+.widgets-panel { position: relative; max-width: 100%; }
+.widgets-panel .peek-list { scrollbar-gutter: stable; }
+.widgets-panel .peek-bar { gap: 10px; padding: 6px 12px 6px 10px; }
+.widget-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.widget-tab { flex: none; max-width: 180px; padding: 3px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.widget-tab:hover { background: var(--hover); color: var(--text); }
+.widget-tab[aria-selected="true"] { border-color: var(--line-strong); background: var(--raised); color: var(--text); }
+.widget-tab:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.widget-scaler { overflow: hidden; }
+.widget-scaler > .widget-frame { transform-origin: 0 0; }
+.widgets-resizer { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 8px; cursor: ew-resize; touch-action: none; }
+.widgets-resizer::after { content: ""; position: absolute; top: 10px; bottom: 10px; left: 2px; width: 2px; border-radius: 1px; background: transparent; }
+.widgets-resizer:hover::after, .widgets-panel.dragging .widgets-resizer::after { background: var(--line-strong); }
+.widgets-resizer:focus-visible { outline: none; }
+.widgets-resizer:focus-visible::after { background: var(--text); }
+.widgets-panel.dragging { cursor: ew-resize; user-select: none; }
+.widgets-panel.dragging .widget-frame { pointer-events: none; }

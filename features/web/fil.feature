@@ -39,6 +39,23 @@ Fonctionnalité: Fil de la session
     Et le fil ne montre qu'une cellule
     Et la session est de nouveau au repos
 
+  Scénario: la réflexion de l'agent arrive repliée, se déplie à la demande et ne survit pas au rechargement
+    Étant donné un agent qui réfléchit « Je compare les deux parseurs » en direct, exécute une cellule puis répond « Le second. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lequel ? »
+    Alors le fil montre une réflexion en cours, repliée
+    Et le fil n'affiche pas le texte « Je compare les deux parseurs »
+    Quand je déplie la réflexion du fil
+    Alors la réflexion du fil montre « Je compare les deux parseurs »
+    Quand l'agent finit sa réflexion
+    Alors le fil montre la réponse « Le second. »
+    Et la réflexion du fil est terminée et précède la cellule 1
+    Et la session est de nouveau au repos
+    Quand je recharge la page du fil
+    Alors le fil montre la réponse « Le second. »
+    Et le fil montre la cellule 1 terminée
+    Et le fil ne montre aucune réflexion
+
   Scénario: une cellule garde son code, son état et la sortie vue en direct
     Étant donné un tour passé avant l'ouverture qui a exécuté la cellule « print(open('elf.py').read()) »
     Et un agent qui exécute ses cellules puis répond « Fini. »

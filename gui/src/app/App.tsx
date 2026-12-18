@@ -26,14 +26,15 @@ import type { ThemeControl } from "../preferences/theme.ts";
 import type { SidebarWidthControl } from "../preferences/sidebar-width.ts";
 import { SidebarResizer } from "../components/layout/SidebarResizer.tsx";
 import type { DetailWidthControl } from "../preferences/detail-width.ts";
+import type { WidgetScaleControl } from "../preferences/widget-scale.ts";
 import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
 import type { SessionRoute, View } from "./route.ts";
 
-export function App({ engine, initialSession, matched, store, client, launcher, theme, sidebar, detailWidth }: {
+export function App({ engine, initialSession, matched, store, client, launcher, theme, sidebar, detailWidth, widgetScale }: {
   engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
-  theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl;
+  theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl; widgetScale?: WidgetScaleControl;
 }) {
   useStore(store);
   const { state, connection } = store;
@@ -83,7 +84,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = agentId && agentId !== "main" && Object.hasOwn(state.agents, agentId) ? state.agents[agentId] : undefined;
-  const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text) };
+  const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale };
   const openView = (view: View, agent = agentId, cell?: number) => {
     if (view === "thread") { openThread(agent); return; }
     if (sessionId) navigate({ page: "session", sessionId, view, agentId: agent || undefined, cell });

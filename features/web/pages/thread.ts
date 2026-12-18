@@ -13,6 +13,9 @@ export class ThreadPanel {
     this.root = page.getByRole("region", { name: "Fil", exact: true });
   }
 
+  /** Widget affiché dans le fil, désigné par son titre. */
+  widget(title: string): Locator { return this.root.getByRole("region", { name: `Widget ${title}`, exact: true }); }
+
   /** Fil des sessions reprises, relu dans leurs journaux, au-dessus de celui de la session. */
   get earlier(): Locator { return this.root.getByRole("group", { name: "Avant la reprise", exact: true }); }
 
@@ -28,6 +31,9 @@ export class ThreadPanel {
 
   /** Lien « Ouvrir dans Cellules » d'une cellule dépliée du fil d'avant la reprise. */
   earlierCellLink(number: number): Locator { return this.earlierCellBody(number).getByRole("button", { name: "Ouvrir dans Cellules" }); }
+
+  /** Texte visible n'importe où dans le fil, même en partie d'un bloc. */
+  text(value: string): Locator { return this.root.getByText(value); }
 
   /** Note du fil : raccord de reprise, avis de lecture… */
   note(text: string): Locator { return this.root.getByText(text, { exact: true }); }

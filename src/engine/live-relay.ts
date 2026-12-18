@@ -43,7 +43,7 @@ function projectAgent(event: AgentEvent): ChatAgentEvent | undefined {
     case "agent_start": return { type: event.type };
     case "message_start": case "message_update": case "message_end": {
       if (event.message.role !== "assistant") return;
-      return { type: event.type, message: publicAssistant(event.message) };
+      return { type: event.type, message: liveAssistant(event.message) };
     }
     case "tool_execution_start": return { type: event.type, toolName: event.toolName };
     case "tool_execution_end": return { type: event.type, toolName: event.toolName, isError: event.isError };
@@ -54,6 +54,19 @@ function publicAssistant(message: Extract<AgentMessage, { role: "assistant" }>) 
   const { role, usage, stopReason } = message;
   return { role, usage, stopReason,
     content: message.content.flatMap(block => block.type === "text" ? [{ type: block.type, text: block.text }] : []) };
+}
+
+/**
+ * Message en cours pour les seules trames `agent` : le texte, plus la réflexion lisible que le fournisseur a rendue
+ * (souvent un résumé). Jamais sa signature ni un bloc masqué. Ces trames ne passent pas par le journal.
+ */
+function liveAssistant(message: Extract<AgentMessage, { role: "assistant" }>) {
+  const { role, usage, stopReason } = message;
+  type Block = { type: "text"; text: string } | { type: "thinking"; thinking: string };
+  return { role, usage, stopReason, content: message.content.flatMap((block): Block[] =>
+    block.type === "text" ? [{ type: block.type, text: block.text }]
+    : block.type === "thinking" && !block.redacted && block.thinking.trim() ? [{ type: block.type, thinking: block.thinking }]
+    : []) };
 }
 
 function projectTrace(event: TraceEvent, runtime: RuntimeEvent | undefined, agentId: string): TraceEvent | undefined {
