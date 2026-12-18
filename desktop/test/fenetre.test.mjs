@@ -207,7 +207,9 @@ test("une app tuée sans prévenir n'abandonne ni lanceur ni moteur", timeout, a
 });
 
 test("un signal au seul point d'entrée ferme la fenêtre et arrête lanceur et moteur", timeout, async t => {
+  // ELECTRON_RUN_AS_NODE, héritée d'un hôte bâti sur Electron, ne doit pas faire tourner l'app comme un simple Node.
   const box = sandbox(t);
+  box.env.ELECTRON_RUN_AS_NODE = "1";
   // Comme `octave --gui` l'appellera : le signal vise ce PID, pas le groupe du terminal.
   const entry = startEntry(box);
   const tree = await engineStarted(t, entry);

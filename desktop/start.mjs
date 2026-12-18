@@ -36,6 +36,8 @@ if (!packaged && !development) {
   process.exit(1);
 }
 const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: process.env.OCTAVE_HOME?.trim() || resolve(desktop, "..") };
+// Héritée d'un hôte bâti sur Electron, elle ferait tourner l'app comme un simple Node.
+delete env.ELECTRON_RUN_AS_NODE;
 // L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.
 // Electron ne prend qu'un signal en douceur, comme Cmd+Q ; le suivant le tue.
 const child = packaged
