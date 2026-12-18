@@ -1,0 +1,207 @@
+// Essai de bout en bout de la fenêtre : la vraie app Electron, le vrai lanceur, un vrai moteur et son Python.
+// Aucun message n'est envoyé : aucun modèle n'est appelé. Prérequis : npm ci à la racine, npm --prefix desktop ci, page construite.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright";
+
+const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
+const electron = String(createRequire(import.meta.url)("electron"));
+const timeout = { timeout: 120_000 };
+
+/** Dossier de travail, connexions et journaux jetables, sans clé ni modèle imposé : le moteur démarre sans réseau. */
+function sandbox(t) {
+  const root = mkdtempSync(join(tmpdir(), "octave-fenetre-"));
+  const project = join(root, "projet"), auth = join(root, "auth");
+  mkdirSync(project);
+  mkdirSync(auth, { mode: 0o700 });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
+    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" };
+  // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
+  for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_ENV_FILE", "ELECTRON_RUN_AS_NODE"]) delete env[name];
+  return { root, project, env, profile: join(root, "profil") };
+}
+
+/** Lance l'app comme `electron desktop --cwd projet`, avec un profil Chromium jetable. */
+async function launch(t, box, extra = []) {
+  const app = await _electron.launch({ executablePath: electron, args: [`--user-data-dir=${box.profile}`, desktop, "--cwd", box.project, ...extra], env: box.env, timeout: 60_000 });
+  const child = app.process();
+  const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await app.close().catch(() => {}); });
+  return { app, child, exited };
+}
+
+/** Descendants d'un processus (lanceur, moteur, kernels Python, aides d'Electron), relevés avant l'arrêt. */
+function descendants(root) {
+  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).trim().split("\n")
+    .map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+  const found = [], queue = [root];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const row of rows) if (row.ppid === parent) { found.push(row); queue.push(row.pid); }
+  }
+  return found;
+}
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+async function allGone(pids, ms = 30_000) {
+  const deadline = Date.now() + ms;
+  while (pids.some(alive) && Date.now() < deadline) await sleep(200);
+  return pids.filter(alive);
+}
+
+/** Processus du lanceur et de ses moteurs sous l'app, une fois la page ouverte. */
+function harnessProcesses(child) {
+  const tree = descendants(child.pid);
+  const launcher = tree.filter(row => row.command.includes("gui/server/launch.ts"));
+  const engines = tree.filter(row => row.command.includes("src/cli.ts") && row.command.includes("--serve"));
+  assert.equal(launcher.length, 1, "un lanceur sous l'app");
+  assert.ok(engines.length >= 1, "au moins un moteur sous le lanceur");
+  return { tree, launcher, engines };
+}
+
+/** Page du fil d'une session en direct : adresse /sessions/…, clé retirée, zone de saisie présente. */
+async function threadPage(app) {
+  const page = await app.firstWindow();
+  await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
+  await page.getByRole("region", { name: "Zone de saisie", exact: true }).waitFor({ timeout: 60_000 });
+  return page;
+}
+
+test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, moteur et kernels à sa fermeture", timeout, async t => {
+  const box = sandbox(t);
+  const { app, child, exited } = await launch(t, box);
+  const page = await threadPage(app);
+  const origin = new URL(page.url()).origin;
+  assert.equal(await app.evaluate(({ app }) => app.getName()), "Octave");
+  const { tree, launcher, engines } = harnessProcesses(child);
+  assert.equal(launcher[0].command.includes("--link-json"), true);
+
+  // Lien target=_blank : le navigateur du système (simulé ici), jamais une fenêtre Electron ; seulement http(s).
+  const stubbed = await app.evaluate(({ shell }) => {
+    globalThis.opened = [];
+    shell.openExternal = async url => { globalThis.opened.push(url); };
+    return shell.openExternal.toString().includes("opened");
+  });
+  assert.equal(stubbed, true, "ouverture externe simulée avant tout clic");
+  await page.evaluate(() => {
+    const links = [["web", "https://exemple.test/doc"], ["fichier", "file:///etc/hosts"], ["script", "javascript:void(0)"], ["schema", "vscode://file/etc/hosts"]];
+    for (const [index, [id, href]] of links.entries()) {
+      const link = Object.assign(document.createElement("a"), { id: `essai-${id}`, href, target: "_blank", rel: "noopener noreferrer", textContent: id });
+      link.style.cssText = `position:fixed;top:${8 + 28 * index}px;left:8px;z-index:99999;background:#fff;padding:2px;`;
+      document.body.append(link);
+    }
+  });
+  for (const id of ["web", "fichier", "script", "schema"]) { t.diagnostic(`clic ${id}`); await page.click(`#essai-${id}`, { noWaitAfter: true }); }
+  await sleep(500);
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://exemple.test/doc"]);
+  assert.equal(app.windows().length, 1);
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+
+  // Permissions : le presse-papiers en écriture pour la page (boutons Copier), rien d'autre.
+  const saved = await app.evaluate(({ clipboard }) => clipboard.readText());
+  t.after(() => child.exitCode === null && app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved).catch(() => {}));
+  t.diagnostic("presse-papiers");
+  await page.click("body", { position: { x: 400, y: 300 }, noWaitAfter: true });
+  const written = `octave-essai-${process.pid}`;
+  await page.evaluate(text => navigator.clipboard.writeText(text), written);
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), written);
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved);
+  assert.equal(await page.evaluate(() => Notification.requestPermission()), "denied");
+  assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: "geolocation" })).state), "denied");
+  await assert.rejects(page.evaluate(() => navigator.clipboard.readText()));
+
+  // Navigation hors de l'origine du lanceur : bloquée, que la page la demande ou qu'un lien sans cible la porte.
+  const current = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getURL());
+  const thread = await current();
+  t.diagnostic("navigations bloquées");
+  for (const target of ["https://exemple.test/", "file:///etc/hosts", "http://localhost:1/"]) {
+    await page.evaluate(url => { location.assign(url); }, target);
+    await sleep(400);
+    assert.equal(await current(), thread, target);
+  }
+  await page.evaluate(() => { const link = document.querySelector("#essai-web"); link.removeAttribute("target"); link.click(); });
+  await sleep(400);
+  assert.equal(await current(), thread);
+
+  // La page change de moteur en naviguant dans la même origine.
+  t.diagnostic("navigation permise");
+  await page.evaluate(url => { location.assign(url); }, `${origin}/?moteur=inconnu`);
+  const deadline = Date.now() + 10_000;
+  while (!(await current()).startsWith(`${origin}/?moteur=inconnu`) && Date.now() < deadline) await sleep(200);
+  assert.ok((await current()).startsWith(`${origin}/?moteur=inconnu`), await current());
+
+  // Fermer la fenêtre arrête le lanceur, qui arrête ses moteurs et leurs kernels ; l'app attend puis quitte.
+  const pids = tree.map(row => row.pid);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  const { code } = await exited;
+  assert.equal(code, 0);
+  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "lanceur et moteur arrêtés");
+  assert.deepEqual(await allGone(pids), [], "aucun processus de la fenêtre ne survit");
+});
+
+test("Cmd+Q attend l'arrêt du lanceur et de ses moteurs avant de quitter", timeout, async t => {
+  const box = sandbox(t);
+  const { app, child, exited } = await launch(t, box, ["--compaction", "off"]);
+  await threadPage(app);
+  const { tree, engines } = harnessProcesses(child);
+  assert.ok(engines[0].command.includes("--compaction off"), "options transmises au moteur");
+  await app.evaluate(({ app }) => app.quit());
+  assert.equal((await exited).code, 0);
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+});
+
+test("une app tuée sans prévenir n'abandonne ni lanceur ni moteur", timeout, async t => {
+  const box = sandbox(t);
+  const { app, child, exited } = await launch(t, box);
+  await threadPage(app);
+  const { launcher, engines, tree } = harnessProcesses(child);
+  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
+  process.kill(child.pid, "SIGKILL");
+  await exited;
+  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "l'entrée standard du lanceur s'est fermée : il arrête ses moteurs");
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+});
+
+test("un signal au seul point d'entrée ferme la fenêtre et arrête lanceur et moteur", timeout, async t => {
+  const box = sandbox(t);
+  // Comme `octave --gui` l'appellera : le signal vise ce PID, pas le groupe du terminal.
+  const child = spawn(process.execPath, [join(desktop, "start.mjs"), "--cwd", box.project, `--user-data-dir=${box.profile}`], { env: box.env, stdio: ["ignore", "ignore", "pipe"] });
+  const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
+  let stderr = "";
+  await new Promise((done, fail) => {
+    child.stderr.on("data", chunk => { stderr += chunk; if (/Fichier de connexion : /.test(stderr)) done(); });
+    child.once("exit", () => fail(new Error(`point d'entrée sorti : ${stderr}`)));
+  });
+  await sleep(1000);
+  const tree = descendants(child.pid);
+  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
+  assert.equal(tree.filter(row => row.command.includes("gui/server/launch.ts")).length, 1);
+  assert.ok(tree.some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")));
+  child.kill("SIGINT");
+  assert.deepEqual(await exited, { code: 0, signal: null });
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  assert.doesNotMatch(stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+});
+
+test("si le lanceur échoue, l'app quitte sans fenêtre et l'erreur reste au terminal", timeout, async t => {
+  const box = sandbox(t);
+  // Le point d'entrée documenté, comme `octave --gui` l'appellera.
+  const child = spawn(process.execPath, [join(desktop, "start.mjs"), "--cwd", box.project, "--model", "openai/modele-inexistant"],
+    { env: box.env, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  child.stdout.resume();
+  const code = await new Promise(done => child.once("exit", done));
+  assert.notEqual(code, 0);
+  assert.match(stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/);
+  assert.doesNotMatch(stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+});
