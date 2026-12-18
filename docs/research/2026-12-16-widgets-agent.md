@@ -33,6 +33,7 @@ await w.update({"fait": 3, "total": 8})   # remplace data, le widget reçoit on(
 async def choisir(e):                      # e = {'name', 'value', 'at'}
     await w.update({"choix": e["value"]})
 
+w.wake_on("approfondir")                   # ce clic, hors tour et sans gestionnaire, ouvre un tour (wake=[…] dans ui.show)
 e = await w.next_event(timeout=None)       # pendant la cellule seulement ; None à expiration
 w.events()                                 # vide la file sans attendre
 await w.pin(True); await w.close(); await ui.list()
@@ -40,7 +41,7 @@ await w.pin(True); await w.close(); await ui.list()
 
 - **Lien avec l'outil d'attente.** `wait_any` accepte une poignée de widget, car `w.wait()` équivaut à `next_event()`.
 - **Gestionnaires.** `w.on(nom, f)` installe dans le kernel une écoute qui répond seule à `octave.emit(nom, …)`, voir « Gestionnaires autonomes » plus bas.
-- **Événements en attente.** Un événement qu'aucun gestionnaire ne prend et qu'aucune cellule n'attend s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). Hors tour, cet appel n'arrive qu'au prochain message de la personne.
+- **Événements en attente.** Un événement qu'aucun gestionnaire ne prend et qu'aucune cellule n'attend s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). Hors tour, cet appel n'arrive qu'au prochain message de la personne, sauf pour un nom de réveil, voir « Réveil par un widget » plus bas.
 - **Durée de vie.** Un widget survit au tour, et ses gestionnaires avec lui : seules les attentes des cellules finissent avec elles. Le moteur garde le HTML et la dernière donnée en mémoire, et les renvoie à toute page qui se connecte, comme les questions ouvertes.
 - **Sans interface.** La façade n'existe que dans un moteur lancé avec `--widgets on`, ce que fait le lanceur de la GUI depuis le 17 décembre 2026 (`OCTAVE_WIDGETS=off` la coupe, `OCTAVE_WIDGETS=on` l'impose à `npm run serve`) : en `npm start`, dans le chat ou dans un moteur détaché rejoint par la TUI, `ui` n'existe pas. Si aucune page n'est branchée au moteur, `ui.show` refuse clairement.
 
@@ -94,8 +95,8 @@ Le cadre fournit aussi des styles prêts, aux couleurs de l'interface : `button`
 ## Protocole (extension additive à la v1)
 
 - **Trame du moteur.** `{type:"widget", op:"open"|"data"|"pin"|"close", ...}`, masquée et limitée à 256 Kio. Les mises à jour rapides fusionnent : seule la dernière part.
-- **Commande de la page.** `{type:"widget_event", id, widget, name, value}`, suivie d'un accusé.
-- **Journal.** `widget_shown` : `widgetId`, `cellId`, extrait masqué du titre, `htmlChars`. Il ne contient jamais le HTML, la donnée ni les événements. Une session relue sans moteur affiche « contenu non conservé » à la bonne place.
+- **Commande de la page.** `{type:"widget_event", id, widget, name, value, gesture?}`, suivie d'un accusé. `gesture: true` dit que la page a vu l'événement suivre un clic ou une touche dans le cadre ; un ancien client ne l'envoie pas, et ses événements ne réveillent jamais l'agent.
+- **Journal.** `widget_shown` : `widgetId`, `cellId`, extrait masqué du titre, `htmlChars`. Il ne contient jamais le HTML, la donnée ni les événements. Une session relue sans moteur affiche « contenu non conservé » à la bonne place. Un tour réveillé par un widget a `turn_started.data.origin: "widget"` et, à la place de `user_message`, un `widget_wake` : `widgets: [{widgetId, events}]`, des ids et des compteurs seulement.
 
 ## Consigne
 
@@ -249,7 +250,22 @@ Un second relecteur a lu les commits que personne n'avait relus et le comporteme
 
 **Relecture.** Un relecteur distinct a reçu le diff, le critère et `AGENTS.md`. Il a bloqué sur l'interruption d'une cellule sans rapport : le premier correctif ne protégeait que l'attente déjà posée, pas `ui.fault` ni l'attente reposée ensuite, et l'écoute pouvait mourir en laissant une file sans lecteur. Il a aussi relevé l'inventaire des noms bloqué par l'écoute, `w.off` dans un gestionnaire qui annulait son propre travail, et un avis d'échec non borné. Chaque point est corrigé avec un test qui échouait avant. Restent deux courses étroites, sans test : un clic déjà remis à l'écoute quand `w.off()` l'annule, et un clic dont le nom est retiré pendant son transit, sont perdus.
 
-**Non retenu.** Réveiller l'agent à chaque clic coûterait un tour de modèle par clic, et un widget pourrait relancer l'agent sans message de la personne. Un réveil que l'agent demanderait, widget par widget, reste possible plus tard. Il demanderait une origine de tour distincte d'un message de la personne et un garde-fou contre un `emit` sur minuterie.
+**Non retenu.** Réveiller l'agent à chaque clic coûterait un tour de modèle par clic, et un widget pourrait relancer l'agent sans message de la personne. Le réveil reste donc une option : l'agent la demande nom par nom, sur un widget, avec une origine de tour distincte d'un message de la personne et un garde-fou contre un `emit` sur minuterie. Voir « Réveil par un widget ».
+
+### Réveil par un widget (18 déc. 2026)
+
+**Constat.** Un gestionnaire `w.on` ne suffit pas quand un clic a besoin du modèle : approfondir un point, réécrire, choisir la suite. Hors tour, ce clic attendait le message suivant de la personne. Or le widget doit pouvoir tourner seul, et parfois il n'a pas besoin de l'agent : réveiller à chaque clic n'est pas un comportement par défaut. C'est une primitive que l'agent choisit.
+
+**Choix.**
+
+- **Opt-in par nom.** `ui.show(…, wake=['nom'])`, `w.wake_on('nom')` et `w.wake_off(nom)` (requête `ui.wake`). `'*'` vise tout événement sans gestionnaire. `ui.list()` montre `wake`. Sans nom choisi, rien ne change. Un nom retiré ne réveille plus, même pour un clic déjà reçu. `ui.flow` n'a pas l'option : son schéma n'émet aucun événement.
+- **Quand.** Seul un événement de ce nom qui ne trouve ni gestionnaire `w.on`, ni cellule en attente (`next_event`), demande le réveil. Moteur au repos : il ouvre un tour (`EngineHub`). Pendant un tour : le clic est repris dans ce tour, comme une réponse tardive à une question (`lateAnswer` dans `repl-tool.ts`), sauf si une remise `task.finish` est prête : un clic ne corrige pas la demande, la remise part telle quelle. S'il arrive après la dernière décision du tour, ou pendant le lot d'une remise, le moteur ouvre un tour réveillé à sa fin. Un tour réveillé qui ne démarre pas (session fermée entre-temps, registre de reprise indisponible) rend ses widgets à l'avis du prochain appel du modèle, sans nouveau réveil. Session fermée ou accès au modèle absent (`unavailableReason`) : l'événement reste en file et s'annonce au prochain message. Une interruption de la personne éteint le réveil en attente ; l'événement, lui, reste annoncé au tour suivant.
+- **Origine.** Le texte du tour vient de l'hôte : `[Réveil par widget · w1-… (3) · la personne a agi dans le widget hors de ton tour ; ce n'est pas un message de sa part · …]`, des ids et des compteurs, jamais le nom ni la valeur d'un événement. Le moteur marque le journal juste avant le tour (`SessionLog.markWake`) : le premier message du tour devient `widget_wake` au lieu de `user_message`, et `turn_started` porte `origin: "widget"`. Les lecteurs existants ignorent le type inconnu ; aucun ne prend le réveil pour un message de la personne, ni pour le titre de la session. La page en fait une note : « Tour lancé par le widget « Analyse » (3 événements), sans message de ta part ». La TUI rattachée l'annonce de même et verrouille sa saisie pendant le tour. Un message de la personne pendant ce tour reste une réorientation.
+- **Garde-fous de coût.** Un réveil suit un geste réel : la page joint `gesture: true` à l'événement quand son activation utilisateur est récente et que le focus est dans le cadre, comme pour `octave.draft`. Le cadre ne peut pas l'affirmer lui-même. Une minuterie ne réveille donc jamais l'agent. Le moteur attend 250 ms après le premier clic avant d'ouvrir le tour, pour que la rafale y entre ; un clic plus tardif est repris dans ce tour. Il sépare deux tours réveillés de 10 s au moins. L'activation du navigateur dure environ 5 s : un `emit` sur minuterie qui tombe dans cette fenêtre, juste après un vrai clic, passe pour un geste. Il peut ajouter quelques appels au tour en cours, ou un tour réveillé de plus, jamais une suite sans fin. Un réveil repris pendant un tour respecte le plafond d'appels du tour.
+
+**Relecture.** Un relecteur distinct a reçu le diff, le critère et `AGENTS.md`. Il a bloqué sur une remise perdue : un clic de réveil pendant le lot d'un `task.finish` effaçait la remise prête, comme une réponse de la personne, et le modèle, rappelé, répondait en texte. Il a aussi relevé un tour annoncé aux pages qui pouvait ne jamais démarrer ni rendre de résultat, une annonce perdue quand le tour réveillé échoue avant son premier message, un `wake` de `ui.flow` sans effet, un nom retiré qui réveillait encore et la TUI rattachée qui ne voyait pas le tour. Chaque point est corrigé avec un test qui échouait avant.
+
+**Limites.** Hors du journal, la session traite le texte du réveil comme la demande du tour : un worker lancé pendant ce tour le reçoit comme « Demande utilisateur source », et la reprise le montre comme dernier message. Ce texte dit lui-même qu'il ne vient pas de la personne, et il ne cite que des ids et des compteurs. Un réveil en attente ne part pas tout seul quand l'accès au modèle revient : il s'annonce au prochain message. La page ne montre pas un réveil différé par l'intervalle, et ne peut pas l'annuler.
 
 ### Limites connues
 
