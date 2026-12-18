@@ -723,13 +723,18 @@ test("bin/prepare.ts retient les options de l'installation pour update et doctor
 });
 
 test("les vérifications web et le navigateur des agents attendent le même Playwright", () => {
-  // setup:browser installe le Chromium de @playwright/cli ; cucumber et le bilan lisent celui de playwright.
+  // setup:browser installe le Chromium de @playwright/cli, qui charge playwright-core ; cucumber et le bilan lisent celui
+  // de playwright. C'est playwright-core qui fixe la révision de Chromium : une seule copie, de la même version, partout.
   const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   const lock = JSON.parse(readFileSync(join(repo, "package-lock.json"), "utf8")).packages;
   const version = manifest.devDependencies.playwright;
-  assert.equal(lock["node_modules/@playwright/cli"].dependencies.playwright, version);
-  assert.equal(lock["node_modules/playwright"].version, version);
-  assert.equal(lock["node_modules/@playwright/cli/node_modules/playwright"], undefined, "une seule copie de playwright");
+  for (const name of ["playwright", "playwright-core"]) {
+    assert.equal(lock["node_modules/@playwright/cli"].dependencies[name], version, `@playwright/cli → ${name}`);
+    assert.equal(lock[`node_modules/${name}`].version, version, name);
+    assert.equal(lock[`node_modules/@playwright/cli/node_modules/${name}`], undefined, `une seule copie de ${name}`);
+  }
+  assert.equal(lock["node_modules/playwright"].dependencies["playwright-core"], version, "playwright → playwright-core");
+  assert.equal(lock["node_modules/playwright/node_modules/playwright-core"], undefined);
 });
 
 test("les étapes de préparation lancent npm sans toucher au verrou, et interrogent le Python d’Octave isolé", t => {
