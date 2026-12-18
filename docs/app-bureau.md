@@ -36,14 +36,14 @@ Le point d’entrée accepte les options de `npm run gui --`, et `--cwd dossier`
 
 | Option | Effet |
 | --- | --- |
-| `--cwd dossier` | Dossier de travail de la première session. Par défaut, le dossier courant. |
+| `--cwd dossier` | Dossier de travail de la première session. Par défaut, le dossier courant, sauf la racine `/` (app ouverte par le Finder) : la fenêtre refuse alors de démarrer. |
 | `--port N`, `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au lanceur, comme avec `npm run gui --`. |
 
 Exemple : `node ~/octave/desktop/start.mjs --resume --model openai/gpt-4.1`. `--no-open` et `--link-json` sont réservées à la fenêtre, qui les passe toujours au lanceur.
 
 `npm --prefix <dépôt>/desktop start -- [options]` reconstruit d’abord la page, puis ouvre la fenêtre sur le dossier d’où `npm` a été lancé.
 
-La fenêtre s’ouvre une fois le moteur prêt. Le terminal garde les messages du lanceur et du moteur, et les erreurs `[erreur] …`. Le lien à clé n’y est jamais affiché.
+La fenêtre s’ouvre une fois le moteur prêt. Le terminal garde les messages du lanceur et du moteur, et les erreurs `[erreur] …`. Le lien à clé n’y est jamais affiché : la fenêtre masque la clé dans ses erreurs, dans les avertissements d’Electron et dans les lignes du lanceur qu’elle recopie.
 
 ### Node et dépôt
 
@@ -53,12 +53,13 @@ Le lanceur et ses moteurs tournent sur le vrai Node, jamais sur le binaire d’E
 | --- | --- | --- |
 | `OCTAVE_NODE` | Node qui lance le lanceur. | `start.mjs` donne le Node qui l’exécute ; lancée autrement, la fenêtre prend `node` du `PATH`. |
 | `OCTAVE_HOME` | Dépôt d’Octave. | `start.mjs` donne son propre dépôt ; lancée autrement, la fenêtre remonte depuis l’app jusqu’au dossier qui contient `desktop/` et `gui/server/launch.ts`. |
+| `OCTAVE_ENV_FILE` | Fichier des clés que le lanceur donne à ses moteurs. | `start.mjs` donne `<dépôt>/.env.local`, jamais celui du projet ouvert. Sans elle, le lanceur lit le `.env.local` de son dossier : la racine du dépôt avec `npm run gui`. |
 
-La commande `octave` exporte ces deux variables, et `OCTAVE_ENV_FILE`. La fenêtre transmet tout l’environnement au lanceur sans le lire.
+La commande `octave` exporte ces trois variables. La fenêtre transmet tout l’environnement au lanceur sans le lire. `start.mjs` retire `ELECTRON_RUN_AS_NODE`, qu’un hôte bâti sur Electron peut laisser dans l’environnement et qui ferait tourner l’app comme un simple Node.
 
 ### Canal machine du lanceur
 
-Avec `--link-json`, le lanceur écrit chaque lien sur une ligne JSON de sa sortie standard, `{"link": "http://127.0.0.1:port/…#cle=…"}`, et rien d’autre. Les lignes pour la personne passent par sa sortie d’erreur. Il s’arrête avec ses moteurs quand son entrée standard se ferme : la fenêtre la garde ouverte tant qu’elle vit, même si elle est tuée sans prévenir.
+Avec `--link-json`, le lanceur écrit chaque lien sur une ligne JSON de sa sortie standard, `{"link": "http://127.0.0.1:port/…#cle=…"}`, et rien d’autre. Les lignes pour la personne passent par sa sortie d’erreur. Il s’arrête avec ses moteurs quand son entrée standard se ferme : la fenêtre la garde ouverte tant qu’elle vit, même si elle est tuée sans prévenir. Un lien que la fenêtre refuse (autre hôte, port implicite comme `--port 80`) l’arrête en échec : `[erreur] Le lanceur a donné un lien que la fenêtre refuse.`
 
 ## Empaqueter
 
@@ -68,7 +69,7 @@ En développement, le Dock et la barre des menus de macOS affichent « Electron 
 npm --prefix desktop run package
 ```
 
-La commande (`desktop/package.mjs`) écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs`, `rules.mjs` et icône, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`.
+La commande (`desktop/package.mjs`) écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs`, `rules.mjs` et icône, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`. L’empaquetage reprend Electron dans le cache de `npm --prefix desktop ci`, avec les sommes de contrôle du paquet installé : il ne télécharge rien.
 
 ### Icône
 
@@ -86,7 +87,7 @@ La page affiche des widgets écrits par l’agent. La fenêtre reste donc verrou
 
 - `sandbox` et `contextIsolation` actifs, ni `nodeIntegration`, ni preload, ni `<webview>` ;
 - l’origine reste `http://127.0.0.1:port` : les contrôles Host, Origin et jeton du serveur local ne changent pas ;
-- la navigation (`will-navigate`, redirections, cadres) reste dans l’origine du lanceur, où la page change de moteur en naviguant. Les widgets restent dans leur cadre ;
+- la navigation (`will-navigate`, redirections) reste dans l’origine du lanceur, où la page change de moteur en naviguant. Un cadre ne charge que cette origine ou un cadre vide (`about:blank`, `srcdoc`) : les widgets restent dans leur cadre ;
 - un lien `target=_blank` (liens du fil, page de connexion ChatGPT) s’ouvre dans le navigateur du système s’il est en `http` ou `https`, sans identifiants dans l’adresse. La fenêtre refuse tous les autres et n’ouvre jamais de seconde fenêtre ;
 - les permissions sont refusées, sauf l’écriture dans le presse-papiers par le cadre principal de la page (boutons Copier). Les périphériques et les téléchargements sont refusés.
 
@@ -94,8 +95,11 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 
 ## Durée de vie
 
-- Fermer la fenêtre, **Cmd+Q**, **Ctrl+C** dans le terminal, ou un signal au processus de `start.mjs` : la fenêtre envoie SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels Python. L’app attend sa sortie, puis quitte avec son code.
-- Si le lanceur s’arrête ou échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app.
+- Fermer la fenêtre, **Cmd+Q**, **Ctrl+C** dans le terminal, ou un signal (SIGINT, SIGTERM, SIGHUP) au processus de `start.mjs` : la fenêtre envoie SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels Python. L’app attend sa sortie, puis quitte avec son code.
+- `start.mjs` lance l’app dans son propre groupe de processus : Ctrl+C n’atteint que lui, et il relaie le signal à l’app. Electron traite le premier signal comme Cmd+Q ; le suivant tue l’app.
+- Un Cmd+Q pendant un arrêt commencé depuis plus d’une seconde et demie (fenêtre fermée, premier Cmd+Q, signal ou échec) quitte sans attendre un lanceur qui tarde (`[erreur] Le lanceur ne s’est pas encore arrêté…`). Le lanceur arrête alors ses moteurs à la fermeture de son entrée standard, comme quand l’app meurt d’un second signal.
+- Si le lanceur s’arrête ou échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app. Un lanceur tué par un signal que la fenêtre n’a pas envoyé fait quitter l’app en échec (`[erreur] Lanceur arrêté par …`).
+- Si la page du lanceur ne se charge pas, la fenêtre arrête le lanceur et quitte en échec : `[erreur] Page du lanceur injoignable (ERR_…)`.
 - Une app tuée sans prévenir ferme l’entrée standard du lanceur, qui arrête ses moteurs.
 - Deux dossiers ouverts en même temps donnent deux apps, chacune avec son lanceur.
 
@@ -107,10 +111,11 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 npm --prefix desktop test
 ```
 
-Il reconstruit la page, puis vérifie que la fenêtre charge le fil et qu’un lien `target=_blank` n’ouvre aucune fenêtre (le navigateur du système est simulé). Il vérifie aussi que la navigation vers une autre origine est bloquée, que le presse-papiers et les permissions suivent leurs règles, et que la fermeture, Cmd+Q, un signal ou une app tuée arrêtent le lanceur et les processus du moteur (PID vérifiés). Comme les autres suites, lancez-le seul sur la machine.
+Il reconstruit la page, puis vérifie que la fenêtre charge le fil et qu’un lien `target=_blank` n’ouvre aucune fenêtre (le navigateur du système est simulé). Une autre origine est un vrai serveur local : la navigation, une redirection et un cadre vers elle n’y envoient aucune requête. Il vérifie aussi que le presse-papiers et les permissions suivent leurs règles, et que la fermeture, Cmd+Q, Ctrl+C, un signal ou une app tuée arrêtent le lanceur et les processus du moteur (PID vérifiés). Il vérifie enfin les arrêts en échec : lanceur tué, page qui ne se charge pas (port refusé par Chromium, clé absente du terminal), lien refusé, et second Cmd+Q face à un lanceur figé. Le moteur lit le fichier de clés d’`OCTAVE_ENV_FILE`, et l’app empaquetée se construit réseau coupé. Le presse-papiers du système est rendu tel qu’il était. Playwright vient des dépendances de la racine. Comme les autres suites, lancez-le seul sur la machine.
 
 ## Limites de la v1
 
 - Pas de lancement depuis le Dock ou le Finder sans projet : l’app attend un dossier de travail et un terminal, et une app ouverte par le Finder n’a pas le `PATH` du terminal.
 - Pas de signature de développeur ni de notarisation : l’app ne se distribue pas, elle se construit sur la machine qui l’utilise. Déplacée hors du dépôt, elle a besoin d’`OCTAVE_HOME`.
 - Une fenêtre par lanceur.
+- `start.mjs` tué sans prévenir (SIGKILL) laisse la fenêtre ouverte, dans son propre groupe de processus : la fermer arrête le lanceur et ses moteurs.
