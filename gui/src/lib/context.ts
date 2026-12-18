@@ -9,6 +9,17 @@ export function formatTokens(tokens: number): string {
   return tokens < 999_950 ? `${number(tokens / 1000, 1)} k` : `${number(tokens / 1_000_000, 2)} M`;
 }
 
+const COMPACTED_BY = new Map([["user", "à ta demande"], ["agent", "par l’agent"], ["net", "automatiquement"], ["overflow", "après un dépassement de la fenêtre"]]);
+const REFUSAL = new Map([["no_compactable_groups", "historique trop court"], ["summary_timeout", "délai de synthèse dépassé"]]);
+
+/** Ligne du fil après une compaction du principal : qui l'a voulue et ce qu'elle a donné, ou pourquoi elle a été refusée. */
+export function compactionNote(item: { trigger: string; before?: ContextGauge; after?: ContextGauge; instructions?: boolean; refused?: string }): string {
+  if (item.refused !== undefined) return `Compaction refusée : ${REFUSAL.get(item.refused) ?? "synthèse non publiée"}.`;
+  const by = COMPACTED_BY.get(item.trigger), { before, after } = item;
+  const sizes = after ? ` · ${before && before.tokens > after.tokens ? `${formatTokens(before.tokens)} → ` : ""}${formatTokens(after.tokens)} jetons` : "";
+  return `Contexte compacté${by ? ` ${by}` : ""}${item.instructions ? item.trigger === "user" ? ", avec ta consigne" : ", avec une consigne" : ""}${sizes}`;
+}
+
 export const formatPercent = (percent: number) => `${number(percent, percent < 10 ? 1 : 0)} %`;
 
 /** Indicateur de la zone de saisie : jetons utilisés, fenêtre et part occupée ; le seul pourcentage si le journal n'a rien d'autre. */
