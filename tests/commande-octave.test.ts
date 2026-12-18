@@ -11,7 +11,7 @@ import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
 import { RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runnerVersion, wantedFrom } from "../bin/prepare.ts";
 import type { PrepareSteps, Probe } from "../bin/prepare.ts";
-import { PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
+import { PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
 import type { UpdateOptions } from "../bin/update.ts";
 import { Engines } from "../gui/server/launch.ts";
 import { createGondolinSetup } from "../src/infra/gondolin-setup.ts";
@@ -485,6 +485,21 @@ test("octave update avance main, garde les fichiers non suivis, puis npm ci et b
   assert.equal(copy.head(), local);
   assert.ok(copy.lines.includes("main a des commits locaux absents de origin/main : rien à récupérer."));
   assert.deepEqual(copy.calls, ["npm ci", "prepare"]);
+});
+
+test("octave update lance npm ci avec les dépendances facultatives, puis le bin/prepare.ts récupéré, et rend son code", t => {
+  const home = temporary(t), tools = join(home, "node-bin"), node = join(tools, "node");
+  mkdirSync(tools);
+  mkdirSync(join(home, "bin"));
+  symlinkSync(process.execPath, node);
+  writeFileSync(join(tools, "npm"), "#!/bin/sh\necho \"$*\" > \"$(dirname \"$0\")/npm-appel\"\n", { mode: 0o755 });
+  writeFileSync(join(home, "bin/prepare.ts"), "import { writeFileSync } from \"node:fs\";\n"
+    + "writeFileSync(\"prepare-appel\", JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 3;\n");
+  const steps = defaultSteps(home, node, { PATH: "/usr/bin:/bin" });
+  steps.dependencies();
+  assert.equal(readFileSync(join(tools, "npm-appel"), "utf8").trim(), "ci --no-audit --no-fund --include=optional", "un omit=optional ne saute pas le moteur de VM");
+  assert.equal(steps.prepare(["--sans-chromium"]), 3);
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "prepare-appel"), "utf8")), ["--sans-chromium"], "lancé depuis le dépôt, avec les options");
 });
 
 // Une machine simulée pour le bilan : les vraies lignes de Réglages → Sandbox (createGondolinSetup), avec des dépendances injectées.
