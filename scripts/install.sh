@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installe la commande `octave` : dépendances (npm ci), puis un petit script dans ${OCTAVE_BIN_DIR:-$HOME/.local/bin} qui fige
 # le chemin de Node et celui de ce dépôt, puis bin/prepare.ts : moteur de VM, Python, page, Gondolin et Chromium, et le bilan.
-# Relancer ce script est sans risque : il ne refait que ce qui manque et ne remplace que la commande qu'il a lui-même écrite.
+# Relancer ce script est sans risque : il refait npm ci et la page, le reste seulement s'il manque, et ne remplace que la
+# commande qu'il a lui-même écrite. Les options de saut sont retenues pour octave update et octave doctor.
 # Bash 3.2 (macOS) suffit.
 set -euo pipefail
 # Un CDPATH exporté ferait imprimer leur dossier aux cd des substitutions ci-dessous.

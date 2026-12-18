@@ -1,6 +1,6 @@
 // Préparation d'Octave après `npm ci`, lancée par scripts/install.sh et `octave update` : moteur de VM, Python du projet,
-// page, Gondolin et Chromium, chacun seulement s'il manque, puis un bilan. `octave doctor` lance ce script avec --bilan :
-// le bilan seul, sans rien installer. Code de sortie 1 si un élément exigé manque.
+// Gondolin et Chromium seulement s'ils manquent, la page toujours, puis un bilan. `octave doctor` lance ce script avec
+// --bilan : le bilan seul, sans rien installer. Code de sortie 1 si un élément exigé manque.
 // Lancé en processus séparé après une mise à jour : c'est le code tout juste récupéré qui décide quoi préparer.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -134,8 +134,8 @@ export function formatReadiness(lines: readonly ReadinessLine[]): string {
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /**
- * Prépare ce qui manque, dans l'ordre où chaque étape en a besoin, puis rend le bilan. Une étape qui échoue est signalée
- * et n'arrête pas les suivantes : le bilan dit ensuite tout ce qui manque.
+ * Prépare ce qui manque et reconstruit la page, dans l'ordre où chaque étape en a besoin, puis rend le bilan. Une étape
+ * qui échoue est signalée et n'arrête pas les suivantes : le bilan dit ensuite tout ce qui manque.
  */
 export async function prepareOctave(home: string, wanted: Wanted, steps: PrepareSteps, probe: Probe, say: (line: string) => void): Promise<ReadinessLine[]> {
   const attempt = (name: string, step: () => void) => {

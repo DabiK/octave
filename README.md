@@ -170,7 +170,7 @@ octave --chat --chatgpt
 
 `scripts/install.sh` installs the dependencies (`npm ci`), then writes the `octave` command to `~/.local/bin` (set `OCTAVE_BIN_DIR=…` for another folder). The command pins the paths of Node and of this repository, so it works from any folder, even where Node is not on the PATH (Node installed with nvm, for instance). If that folder is not on your PATH, the script prints the line to add. It never replaces another `octave` command, such as GNU Octave, nor, without `--force`, the command of another Octave copy that still exists. Run it again after moving the repository or changing Node.
 
-The script then prepares everything else, skipping what is already ready:
+The script then prepares the rest. It always rebuilds the page, and redoes the other items only when they are missing:
 
 - the Gondolin VM engine, an optional dependency that npm can skip without an error: the script then reinstalls it;
 - Python (`npm run setup:python`);
@@ -178,7 +178,7 @@ The script then prepares everything else, skipping what is already ready:
 - the [Gondolin micro-VM](#sandbox-children-in-a-micro-vm) for subagents (`npm run setup:gondolin`);
 - Playwright’s Chromium, for the web checks and the agents’ browser (`npm run setup:browser`).
 
-It ends with a report, the same as `octave doctor`: each item is « Prêt » (ready), or « Manquant » (missing) with the command to run. The install fails if anything is missing. `--sans-gondolin` and `--sans-chromium` leave out the micro-VM or Chromium. On Linux, install QEMU yourself: the report gives the command. On a platform Gondolin does not support, the micro-VM is only a warning.
+It ends with a report, the same as `octave doctor`: each item is « Prêt » (ready), or « Manquant » (missing) with the command to run. The install fails if anything is missing. `--sans-gondolin` and `--sans-chromium` leave out the micro-VM or Chromium. These choices are kept for `octave update` and `octave doctor`; run the install again without them to drop them. Except on Apple Silicon Macs, install QEMU yourself: the report gives the command (Homebrew on Intel Macs, apt or dnf on Linux). On a platform Gondolin does not support, the micro-VM is only a warning.
 
 The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [run `octave` from that project](docs/guide.md#travailler-sur-un-autre-projet).
 
@@ -191,7 +191,7 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave doctor` | Report of what is ready and what is missing, without installing anything |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
 
-`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci` and rebuilds the page. It rebuilds Python when its recipe changed or it no longer responds, Gondolin when an item is no longer ready, and Chromium when the Playwright version expects another one. It ends with the same report as the install. `--sans-gondolin` and `--sans-chromium` only apply to the update you pass them to. It never modifies your own untracked or ignored files, such as `.env.local`. It only rebuilds `node_modules`, `.venv` (keeping the Gondolin guest Python) and `gui/dist`, and only completes the Gondolin and Chromium downloads. Close Octave first, since they are rebuilt under any open session. The `npm run …` commands still work from the repository.
+`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci` and rebuilds the page. It rebuilds Python when its recipe changed or it no longer responds, Gondolin when an item is no longer ready, and Chromium when the Playwright version expects another one. It ends with the same report as the install and follows the skip options the install kept. `--sans-gondolin` and `--sans-chromium` add to them for that update only. It never modifies your own untracked or ignored files, such as `.env.local`. It only rebuilds `node_modules`, `.venv` (keeping the Gondolin guest Python) and `gui/dist`, and only completes the Gondolin and Chromium downloads. Close Octave first, since they are rebuilt under any open session. The `npm run …` commands still work from the repository.
 
 ### Try it in two messages
 
