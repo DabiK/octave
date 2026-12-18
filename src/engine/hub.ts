@@ -1,5 +1,6 @@
 import type { UserEvent } from "../user-channel.ts";
-import type { WidgetFrame } from "../widgets.ts";
+import { WIDGET_WAKE_INTERVAL_MS, WIDGET_WAKE_SETTLE_MS } from "../widgets.ts";
+import type { WidgetFrame, WidgetWake } from "../widgets.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
@@ -23,7 +24,11 @@ export interface EnginePeer {
   buffered(): number;
 }
 type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact">>;
-interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
+interface HubOptions {
+  maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
+  /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
+  wakeSettleMs?: number; wakeIntervalMs?: number;
+}
 
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
 export const BRANCH_DIFF_BYTES = 256 * 1024;
@@ -58,6 +63,9 @@ export class EngineHub {
   private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
+  /** Début du dernier tour réveillé par un widget, et l'attente du suivant. */
+  private lastWake = -Infinity;
+  private wakeTimer?: ReturnType<typeof setTimeout>;
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
     this.log = log;
@@ -84,7 +92,7 @@ export class EngineHub {
     this.session = session;
     this.unavailableReason = unavailableReason;
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
-    session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)));
+    session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)), () => this.wake());
   }
 
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
@@ -402,7 +410,7 @@ export class EngineHub {
     if (command.type === "widget_event") {
       try {
         if (!this.session?.widgets) throw new AgentRunError("Widgets indisponibles sur ce moteur.");
-        this.session.widgets.deliver(command.widget, command.name, command.value);
+        this.session.widgets.deliver(command.widget, command.name, command.value, command.gesture === true);
         this.send(peer, { type: "ack", id: command.id, ok: true });
       } catch (error) {
         this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? error.message : "Événement refusé." });
@@ -413,6 +421,8 @@ export class EngineHub {
     const { id } = command;
     if (command.type === "interrupt") {
       const pending = this.pending;
+      // La personne arrête le travail : un clic en attente de réveil n'en relance pas un autre, il s'annoncera au tour suivant.
+      if (pending) { this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
       if (pending) queueMicrotask(() => { if (this.pending === pending) this.session?.interrupt(); });
       this.send(peer, { type: "ack", id, ok: true });
       return;
@@ -466,16 +476,43 @@ export class EngineHub {
     }
     this.command = { id: requestId, text: command.text, receipt: admission?.row };
     if (admission) this.log.accept(id);
+    this.startTurn(session, command.text, admission?.row);
+    this.send(peer, { type: "ack", id, ok: true });
+  }
+
+  private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake): void {
     this.turnId = undefined;
     // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
-    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, command.text, admission?.row));
-    this.send(peer, { type: "ack", id, ok: true });
+    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, text, receipt, wake));
+  }
+
+  /**
+   * Un widget demande le réveil de l'agent. Le tour s'ouvre au repos seulement : pendant un tour, le clic est repris à sa fin ;
+   * sans accès au modèle ou session fermée, il reste en file. Un délai regroupe la rafale, un intervalle sépare deux réveils.
+   */
+  private wake(): void {
+    const session = this.session, widgets = session?.widgets;
+    if (!session || !widgets?.wakePending || this.wakeTimer || this.activity !== "idle" || this.unavailableReason) return;
+    const settle = this.options.wakeSettleMs ?? WIDGET_WAKE_SETTLE_MS, interval = this.options.wakeIntervalMs ?? WIDGET_WAKE_INTERVAL_MS;
+    const delay = Math.max(settle, this.lastWake + interval - Date.now());
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = undefined;
+      if (this.activity !== "idle" || this.unavailableReason || this.session !== session) return;
+      // Pris maintenant : un tour annoncé aux pages (activité « turn ») a toujours un résultat.
+      const wake = widgets.takeWake();
+      if (!wake) return;
+      this.lastWake = Date.now();
+      this.startTurn(session, wake.text, undefined, wake);
+    }, delay);
+    this.wakeTimer.unref?.();
   }
 
   async waitForTurn(): Promise<void> { await this.pending; }
 
   close(reason: string): void {
     this.closing = reason;
+    clearTimeout(this.wakeTimer);
+    this.wakeTimer = undefined;
     this.unsubscribe();
     this.relay.close();
     this.diagnostics.abort();
@@ -486,17 +523,23 @@ export class EngineHub {
     }
   }
 
-  private async runTurn(session: EngineSession, text: string, receipt?: Receipt): Promise<void> {
+  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake): Promise<void> {
     let result: EngineResult;
+    // Le journal marque le tour comme venu des widgets, à la place d'un message de la personne.
+    if (wake) this.log.markWake(wake.widgets);
     try {
       const answer = await session.runTurn(text, this.options.signal, receipt);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
       const reason = error instanceof AgentRunError ? error.message : "Échec de la requête.";
+      // Un tour réveillé qui n'a pas démarré rend ses widgets à l'avis du prochain appel du modèle.
+      if (wake && this.turnId === undefined) session.widgets?.announce(wake.widgets.map(widget => widget.id));
       const turnId = this.turnId ?? this.fallbackTurnId();
       this.log.turnFailed(reason, turnId);
       result = { type: "result", turnId, ok: false, reason: this.log.mask(reason) };
+    } finally {
+      if (wake) this.log.markWake(undefined);
     }
     const seq = this.log.lastSeq;
     const previous = this.results.get(seq);
@@ -505,6 +548,8 @@ export class EngineHub {
     this.pending = undefined;
     this.command = undefined;
     this.broadcast(result);
+    // Un clic arrivé après la dernière lecture du tour n'attend pas le message suivant de la personne.
+    this.wake();
   }
 
   private fallbackTurnId(): string { return `${this.log.identity.sessionId}:${randomUUID()}`; }

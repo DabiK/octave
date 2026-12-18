@@ -133,7 +133,8 @@ export type Command =
   | { type: "send" | "steer"; id: string; text: string }
   | { type: "interrupt"; id: string }
   | { type: "answer"; id: string; question: string; text: string }
-  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown }
+  /** `gesture` : l'événement suit un clic ou une touche dans le cadre ; seul un tel événement peut réveiller l'agent. */
+  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown; gesture?: true }
   | ControlCommand;
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =

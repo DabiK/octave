@@ -61,6 +61,10 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
     setErrors(list => [...list.slice(-3), message.slice(0, 300)]);
   };
 
+  // Geste récent ET focus dans ce cadre : une frappe dans la zone de saisie ou un clic ailleurs active aussi la page,
+  // mais ne vient pas de ce widget. Le cadre ne peut pas l'affirmer lui-même : c'est la page qui le constate.
+  const gesture = () => navigator.userActivation?.isActive === true && document.activeElement === frame.current;
+
   // Branché dans le même passage que l'insertion de l'iframe : son « ready » ne peut pas arriver avant l'écouteur.
   useLayoutEffect(() => {
     const listener = (event: MessageEvent) => {
@@ -93,15 +97,13 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
           emits.current.push(now);
           const refusal = emitRefusal(message.value);
           if (refusal) { report(refusal); break; }
-          void host.client.widgetEvent(current.current.id, String(message.name).slice(0, 64), message.value ?? null)
+          // Le geste accompagne l'événement : seul un événement qui suit un geste peut réveiller l'agent, jamais une minuterie.
+          void host.client.widgetEvent(current.current.id, String(message.name).slice(0, 64), message.value ?? null, gesture())
             .then(outcome => { if (!outcome.ok) report(outcome.reason); });
           break;
         }
         case "draft": {
-          // Geste récent ET focus dans ce cadre : une frappe dans la zone de saisie ou un clic ailleurs active aussi la page,
-          // mais ne vient pas de ce widget.
-          const gesture = navigator.userActivation?.isActive === true && document.activeElement === frame.current;
-          const now = Date.now(), refusal = draftRefusal(message.text, gesture, lastDraft.current, now);
+          const now = Date.now(), refusal = draftRefusal(message.text, gesture(), lastDraft.current, now);
           if (refusal) { report(refusal); break; }
           lastDraft.current = now;
           // Le focus quitte le cadre : un autre brouillon demande qu'il y revienne. L'activation dure encore quelques secondes,

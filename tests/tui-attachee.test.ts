@@ -297,6 +297,20 @@ test("un message envoyé par un autre client s'affiche dans la TUI", timeout, as
   assert.deepEqual(client.sockets[0]!.socket.commands, []);
 });
 
+test("un tour lancé par un widget s'affiche dans la TUI sans passer pour un message de la personne", timeout, async t => {
+  const { hub, log, connect, tui } = await engine(t, model => response(model, [text("réponse au widget")]));
+  const client = tui(), peer = connect();
+  await client.ready();
+  // Comme le moteur avant un tour réveillé : le premier message du tour vient de l'hôte, le journal le marque.
+  log.markWake([{ id: "w1-abcd", events: 2 }]);
+  send(hub, peer, "[Réveil par widget · w1-abcd (2)]");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("réponse au widget"), "réponse affichée");
+  assert.match(client.screen.output, /Tour lancé par un widget, sans message de votre part\./);
+  assert.match(client.screen.output, /requête en cours/);
+  assert.doesNotMatch(client.screen.output, /Réveil par widget/);
+});
+
 test("la TUI envoie un message puis arrête le tour", timeout, async t => {
   let calls = 0;
   const { hub, session, tui } = await engine(t, model => ++calls === 1

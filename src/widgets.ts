@@ -21,6 +21,8 @@ export type WidgetFrame =
   | { op: "pin"; id: string; pinned: boolean }
   | { op: "close"; id: string };
 export interface WidgetEvent { name: string; value: unknown; at: string }
+/** Réveil demandé par des widgets : le texte du tour, venu de l'hôte, et ses ids et compteurs. Jamais un nom ni une valeur d'événement. */
+export interface WidgetWake { text: string; widgets: { id: string; events: number }[] }
 /** Trace journalisée à l'affichage : des noms et des tailles, jamais le contenu. */
 export interface WidgetShown { type: "widget_shown"; widgetId: string; cellId: string | null; title: string; htmlChars: number; dataChars: number }
 
@@ -33,6 +35,10 @@ export const MAX_WIDGET_EVENTS = 256;
 export const MAX_FAULT_NAMES = 8;
 /** Intervalle minimal entre deux trames de donnée d'un même widget : la dernière gagne. */
 export const WIDGET_DATA_INTERVAL_MS = 50;
+/** Délai avant un tour réveillé : une rafale de clics y entre tout entière. */
+export const WIDGET_WAKE_SETTLE_MS = 250;
+/** Intervalle minimal entre deux tours réveillés, plus long que l'activation d'un geste dans le navigateur (5 s). */
+export const WIDGET_WAKE_INTERVAL_MS = 10_000;
 
 /** Gestionnaire Python d'un widget (`w.on`) : il prend ses noms d'événement, même hors tour, et les traite sans le modèle. */
 interface Listener {
@@ -47,12 +53,22 @@ interface Entry {
   dropped: number;
   waiters: Set<(event?: WidgetEvent) => void>;
   listener?: Listener;
+  /** Noms qui réveillent l'agent (`*` : tous), choisis par lui. Vide : aucun clic ne le réveille. */
+  wake: Set<string>;
   /** Échecs du gestionnaire depuis le dernier avis : nom d'événement → type d'erreur et compte. */
   faults: Map<string, { error: string; count: number }>;
   /** Événements perdus depuis le dernier avis parce que la file du gestionnaire était pleine. */
   overflow: number;
   timer?: ReturnType<typeof setTimeout>;
   sentAt: number;
+}
+
+/** Liste de noms d'événement envoyée par Python (`ui.listen`, `ui.wake`, `ui.show`). */
+function eventNames(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 64 || value.some(name => typeof name !== "string" || !name.trim() || name.length > 64)) {
+    throw new AgentRunError("Liste de 64 noms d'événement au plus requise, de 64 caractères chacun.");
+  }
+  return value.map(name => (name as string).trim());
 }
 
 function jsonChars(value: unknown, what: string, max: number): number {
@@ -70,14 +86,47 @@ export class WidgetBoard {
   private readonly suffix = randomUUID().slice(0, 4);
   private readonly entries = new Map<string, Entry>();
   private readonly unread = new Set<string>();
+  /** Widgets dont un clic attend le réveil de l'agent, avec les noms de ces clics : sous-ensemble de `unread`. */
+  private readonly woken = new Map<string, Set<string>>();
   private emit?: (frame: WidgetFrame) => void;
+  private wake?: () => void;
   private readonly onShown?: (event: WidgetShown) => void;
   constructor(onShown?: (event: WidgetShown) => void) { this.onShown = onShown; }
 
-  /** Une interface capable d'afficher des widgets se branche ici ; sans elle, `ui.show` refuse. */
-  connect(emit: (frame: WidgetFrame) => void) { this.emit = emit; }
+  /**
+   * Une interface capable d'afficher des widgets se branche ici ; sans elle, `ui.show` refuse.
+   * `wake` : appelé quand un clic demande le réveil de l'agent ; le moteur décide s'il ouvre un tour.
+   */
+  connect(emit: (frame: WidgetFrame) => void, wake?: () => void) { this.emit = emit; this.wake = wake; }
 
   get hasUnread() { return this.unread.size > 0; }
+
+  /** Un clic choisi par l'agent attend son réveil : ni gestionnaire, ni cellule, ni avis au modèle ne l'a encore pris. */
+  get wakePending() { return this.woken.size > 0; }
+
+  /**
+   * Prend le réveil en attente pour ouvrir un tour : ses widgets ne s'annoncent plus au modèle, puisque le texte du tour
+   * les cite. Leurs événements restent à lire.
+   */
+  takeWake(): WidgetWake | undefined {
+    const widgets = [...this.woken.keys()].flatMap(id => {
+      const entry = this.entries.get(id);
+      return entry ? [{ id, events: entry.events.length }] : [];
+    });
+    this.woken.clear();
+    if (!widgets.length) return;
+    for (const { id } of widgets) this.unread.delete(id);
+    const parts = widgets.map(({ id, events }) => `${id} (${events})`).join(", ");
+    return { widgets, text: `[Réveil par widget · ${parts} · la personne a agi dans le widget hors de ton tour ; ce n'est pas un message de sa part · w.events() ou await w.next_event() sur la poignée]` };
+  }
+
+  /** Renonce au réveil en attente (la personne a interrompu le tour) ; les événements s'annonceront au tour suivant. */
+  cancelWake() { this.woken.clear(); }
+
+  /** Un tour réveillé n'a pas démarré : ses widgets s'annonceront au prochain appel du modèle, sans nouveau réveil. */
+  announce(ids: readonly string[]) {
+    for (const id of ids) if (this.entries.get(id)?.events.length) this.unread.add(id);
+  }
 
   /** Widgets ouverts, pour une page qui se connecte ou revient. */
   list(): WidgetState[] { return [...this.entries.values()].map(entry => entry.state); }
@@ -90,6 +139,7 @@ export class WidgetBoard {
         return entry ? `${id} (${entry.events.length})` : id;
       });
       this.unread.clear();
+      this.woken.clear();
       notices.push(`[Événement de widget en attente · ${parts.join(", ")} · w.events() ou await w.next_event() sur la poignée ; w.on(nom, f) y répond seul, même après ton tour]`);
     }
     for (const entry of this.entries.values()) {
@@ -109,8 +159,11 @@ export class WidgetBoard {
     return notices.length ? notices.join("\n") : undefined;
   }
 
-  /** Événement venu de la page. Ce n'est pas un message de la personne : l'agent en décide. */
-  deliver(id: string, name: unknown, value: unknown) {
+  /**
+   * Événement venu de la page. Ce n'est pas un message de la personne : l'agent en décide.
+   * `gesture` : la page l'a vu suivre un clic ou une touche dans le cadre. Seul un tel événement peut réveiller l'agent.
+   */
+  deliver(id: string, name: unknown, value: unknown, gesture = false) {
     const entry = this.entries.get(id);
     if (!entry) throw new AgentRunError("Widget inconnu ou fermé.");
     if (typeof name !== "string" || !name.trim() || name.length > 64) throw new AgentRunError("Nom d'événement de 64 caractères au plus requis.");
@@ -129,6 +182,12 @@ export class WidgetBoard {
     entry.events.push(event);
     if (entry.events.length > MAX_WIDGET_EVENTS) { entry.events.shift(); entry.dropped++; }
     this.unread.add(id);
+    // Une minuterie (`emit` sans geste) ne réveille jamais l'agent : chaque tour réveillé suit un geste de la personne.
+    if (gesture && (entry.wake.has(event.name) || entry.wake.has("*"))) {
+      const names = this.woken.get(id) ?? new Set<string>();
+      this.woken.set(id, names.add(event.name));
+      this.wake?.();
+    }
   }
 
   close() {
@@ -139,6 +198,7 @@ export class WidgetBoard {
     }
     this.entries.clear();
     this.unread.clear();
+    this.woken.clear();
   }
 
   private get(id: unknown): Entry {
@@ -182,12 +242,13 @@ export class WidgetBoard {
         if (typeof title !== "string" || !title.trim() || title.length > 120) throw new AgentRunError("Titre de 120 caractères au plus requis.");
         const dataChars = jsonChars(data.data ?? null, "data", WIDGET_CONTENT_CHARS);
         if (html.length + dataChars > WIDGET_CONTENT_CHARS) throw new AgentRunError(`HTML et data : ${WIDGET_CONTENT_CHARS} caractères au plus ensemble.`);
+        const wake = data.wake === undefined || data.wake === null ? [] : eventNames(data.wake);
         const state: WidgetState = { id: `w${++this.next}-${this.suffix}`, agentId, cellId: typeof data.cell === "string" ? data.cell : null, title: title.trim(),
           html, data: data.data ?? null, pinned: data.pin === true, version: 1, createdAt: new Date().toISOString() };
-        this.entries.set(state.id, { state, events: [], dropped: 0, waiters: new Set(), faults: new Map(), overflow: 0, sentAt: 0 });
+        this.entries.set(state.id, { state, events: [], dropped: 0, waiters: new Set(), wake: new Set(wake), faults: new Map(), overflow: 0, sentAt: 0 });
         this.emit({ op: "open", widget: state });
         this.onShown?.({ type: "widget_shown", widgetId: state.id, cellId: state.cellId, title: state.title, htmlChars: html.length, dataChars });
-        return { id: state.id, title: state.title };
+        return { id: state.id, title: state.title, wake };
       }
       case "ui.update": {
         const entry = this.get(data.id);
@@ -213,22 +274,31 @@ export class WidgetBoard {
         entry.listener?.waiter?.();
         this.entries.delete(entry.state.id);
         this.unread.delete(entry.state.id);
+        this.woken.delete(entry.state.id);
         this.emit?.({ op: "close", id: entry.state.id });
         return true;
       }
       case "ui.list": return this.list().map(({ id, title, pinned, version, cellId }) => {
         const entry = this.entries.get(id)!;
-        return { id, title, pinned, version, cellId, pending: entry.events.length, handlers: [...entry.listener?.names ?? []] };
+        return { id, title, pinned, version, cellId, pending: entry.events.length, handlers: [...entry.listener?.names ?? []], wake: [...entry.wake] };
       });
+      case "ui.wake": {
+        const entry = this.get(data.id);
+        entry.wake = new Set(eventNames(data.names));
+        // Un nom retiré ne réveille plus, même pour un clic déjà reçu : ce clic attend le tour suivant, comme les autres.
+        const names = this.woken.get(entry.state.id);
+        if (names && !entry.wake.has("*")) {
+          for (const name of names) if (!entry.wake.has(name)) names.delete(name);
+          if (!names.size) this.woken.delete(entry.state.id);
+        }
+        return true;
+      }
       case "ui.listen": {
         const entry = this.get(data.id);
-        const names = data.names;
-        if (!Array.isArray(names) || names.length > 64 || names.some(name => typeof name !== "string" || !name.trim() || name.length > 64)) {
-          throw new AgentRunError("Liste de 64 noms d'événement au plus requise, de 64 caractères chacun.");
-        }
+        const names = eventNames(data.names);
         if (!names.length) { this.stopListening(entry); return true; }
         const listener = entry.listener ??= { names: new Set(), inbox: [] };
-        listener.names = new Set(names.map(name => (name as string).trim()));
+        listener.names = new Set(names);
         // Un nom qui n'est plus pris rend ses événements en file à l'agent.
         const kept = listener.inbox.filter(event => listener.names.has(event.name) || listener.names.has("*"));
         this.queue(entry, listener.inbox.filter(event => !kept.includes(event)));
@@ -272,6 +342,7 @@ export class WidgetBoard {
       case "ui.read": {
         const entry = this.get(data.id);
         this.unread.delete(entry.state.id);
+        this.woken.delete(entry.state.id);
         const events = entry.events.splice(0), dropped = entry.dropped;
         entry.dropped = 0;
         return { events, dropped };
@@ -279,6 +350,7 @@ export class WidgetBoard {
       case "ui.wait": {
         const entry = this.get(data.id);
         this.unread.delete(entry.state.id);
+        this.woken.delete(entry.state.id);
         const first = entry.events.shift();
         if (first) return first;
         return new Promise<WidgetEvent>((resolve, reject) => {
