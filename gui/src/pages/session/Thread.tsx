@@ -57,7 +57,7 @@ function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span class="ellipsis">Réflexion</span>
-        <span class="step-meta">{item.live ? "en cours" : plural(words, "mot")}</span>
+        <span class="step-meta">{item.live ? "en cours" : item.partial ? "incomplète" : plural(words, "mot")}</span>
       </button>
       {open && (
         <div class="step-body" {...fold.body}>

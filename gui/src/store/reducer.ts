@@ -68,7 +68,7 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
   if (text) {
     const line = lineOf(state, agentId);
     const item = current?.key === undefined ? undefined : line.find(entry => entry.key === current.key);
-    if (item?.kind === "thinking") { item.text = text; item.live = true; }
+    if (item?.kind === "thinking") { item.text = text; item.live = true; item.partial = false; }
     else {
       const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
       const at = Math.min(current?.at ?? line.length, line.length);
@@ -231,7 +231,8 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     // Un nouvel appel au modèle clôt l'attente du précédent (une compaction ne se termine par aucun message d'assistant).
-    case "model_started": if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
+    // Il clôt aussi la réflexion du message précédent : rien d'un nouvel appel ne doit s'écrire dans sa section.
+    case "model_started": endThinking(state, agentId); if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
     case "agent_settled": {
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
       delete state.streaming[agentId];
@@ -434,10 +435,11 @@ function apply(state: AppState, frame: Frame): void {
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
-      // Coupure : les sections en cours se figent ; si leur message continue, sa prochaine trame les reprend.
+      // Coupure : les sections en cours se figent, incomplètes. Si leur message continue, sa prochaine trame les reprend ;
+      // s'il s'est terminé pendant la coupure, le `model_started` de l'appel suivant, relu dans le journal, les clôt.
       for (const [id, current] of Object.entries(state.thinking)) {
         const item = (id === "main" ? state.thread : state.conversations[id])?.find(entry => entry.key === current.key);
-        if (item?.kind === "thinking") item.live = false;
+        if (item?.kind === "thinking" && item.live) { item.live = false; item.partial = true; }
       }
       agent(state, "main").model = frame.model;
       // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.

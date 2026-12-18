@@ -22,7 +22,7 @@ function start(): AppState {
   reduce(state, event(1, "user_message", "main", { excerpt: excerpt("Lequel ?") }));
   return state;
 }
-const kinds = (items: ThreadItem[]) => items.map(item => item.kind === "thinking" ? `thinking:${item.live ? "live" : "done"}` : item.kind);
+const kinds = (items: ThreadItem[]) => items.map(item => item.kind === "thinking" ? `thinking:${item.live ? "live" : item.partial ? "partial" : "done"}` : item.kind);
 const thoughts = (items: ThreadItem[]) => items.flatMap(item => item.kind === "thinking" ? [item.text] : []);
 
 test("la réflexion en direct forme une seule section par message, avant la réponse", () => {
@@ -37,7 +37,8 @@ test("la réflexion en direct forme une seule section par message, avant la rép
   reduce(state, event(2, "assistant_message", "main", { excerpt: excerpt("Le second.") }));
   reduce(state, live("message_end", [thinking("Je compare les deux parseurs."), thinking("Le second lit moins."), text("Le second.")]));
   assert.deepEqual(kinds(state.thread), ["user", "thinking:done", "assistant"]);
-  // Le message suivant ouvre sa propre section.
+  // L'appel suivant, annoncé par le journal, ouvre sa propre section.
+  reduce(state, event(3, "model_started", "main", { callId: "c2", purpose: "agent" }));
   reduce(state, live("message_start", []));
   reduce(state, live("message_update", [thinking("Je vérifie.")]));
   assert.deepEqual(kinds(state.thread), ["user", "thinking:done", "assistant", "thinking:live"]);
@@ -80,11 +81,27 @@ test("une coupure fige la section, et la reprise du même message la poursuit sa
   reduce(state, live("message_start", []));
   reduce(state, live("message_update", [thinking("Avant la coupure")]));
   reduce(state, hello);
-  assert.deepEqual(kinds(state.thread), ["user", "thinking:done"]);
+  assert.deepEqual(kinds(state.thread), ["user", "thinking:partial"]);
   reduce(state, { type: "live", seq: 1 } as unknown as Frame);
   reduce(state, live("message_update", [thinking("Avant la coupure, puis après")]));
   assert.deepEqual(kinds(state.thread), ["user", "thinking:live"]);
   assert.deepEqual(thoughts(state.thread), ["Avant la coupure, puis après"]);
   reduce(state, { type: "result", turnId: "s1:1", ok: true, text: "Fini." } as unknown as Frame);
   assert.deepEqual(kinds(state.thread), ["user", "thinking:done", "assistant"]);
+});
+
+test("une coupure pendant laquelle le message se termine clôt sa section, et l'appel suivant en ouvre une autre après la cellule", () => {
+  const state = start();
+  reduce(state, event(2, "model_started", "main", { callId: "c1", purpose: "agent" }));
+  reduce(state, live("message_start", []));
+  reduce(state, live("message_update", [thinking("Pensée du message 1")]));
+  reduce(state, hello);
+  // Relu dans le journal : la fin du message 1, sa cellule, puis le début de l'appel suivant.
+  reduce(state, event(3, "assistant_message", "main", { excerpt: excerpt("") }));
+  reduce(state, event(4, "tool_started", "main", { toolName: "python_repl", toolCallId: "t1", code: excerpt("print(1)") }));
+  reduce(state, event(5, "model_started", "main", { callId: "c2", purpose: "agent" }));
+  reduce(state, { type: "live", seq: 5 } as unknown as Frame);
+  reduce(state, live("message_update", [thinking("Pensée du message 2")]));
+  assert.deepEqual(kinds(state.thread), ["user", "thinking:partial", "cell", "thinking:live"]);
+  assert.deepEqual(thoughts(state.thread), ["Pensée du message 1", "Pensée du message 2"]);
 });

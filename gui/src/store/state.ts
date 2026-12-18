@@ -66,8 +66,11 @@ export type ThreadItem =
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "note"; key: string; text: string }
-  /** Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas. */
-  | { kind: "thinking"; key: string; text: string; live: boolean };
+  /**
+   * Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas.
+   * `partial` : figée par une coupure avant la fin de son message, son texte peut être tronqué.
+   */
+  | { kind: "thinking"; key: string; text: string; live: boolean; partial?: boolean };
 
 export interface AppState {
   session: { id: string; save?: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;
