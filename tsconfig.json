@@ -12,5 +12,5 @@
     "outDir": "dist",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "features/**/*.ts", "tools/**/*.ts", "gui/server/**/*.ts", "gui/vite.config.ts"]
+  "include": ["src/**/*.ts", "bin/**/*.ts", "tests/**/*.ts", "features/**/*.ts", "tools/**/*.ts", "gui/server/**/*.ts", "gui/vite.config.ts"]
 }

@@ -17,7 +17,7 @@ npm run setup:browser  # facultatif pour les missions sans navigateur
 npm run chatgpt
 ```
 
-`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état. Réservez ce dossier à Octave.
+`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état ; il garde le Python invité de Gondolin (`.venv/guest`). Réservez ce dossier à Octave.
 
 ### Première connexion ChatGPT
 
@@ -154,13 +154,14 @@ La [compaction](compaction.md) est active dans le chat et le moteur. Par défaut
 
 ### Travailler sur un autre projet
 
-Le répertoire courant devient celui du Python et des commandes. Pour lancer Octave depuis le projet cible :
+Le répertoire courant devient celui du Python et des commandes. Lancez Octave depuis le projet cible :
 
 ```sh
-OCTAVE_DIR=/chemin/vers/octave
 cd /chemin/du/projet
-node "$OCTAVE_DIR/src/cli.ts" --chat --chatgpt
+octave --chat --chatgpt
 ```
+
+La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface web sur ce dossier. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
 
 À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
 
@@ -172,7 +173,7 @@ Quand la délégation est active, Octave ajoute son guide `shared-repl` au catal
 
 ### Vérifier une interface web
 
-`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. Pour préparer Chromium, lancez `npm run setup:browser` à la racine d’Octave, y compris après un changement de version de Playwright. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
+`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. `scripts/install.sh` et `octave update` préparent Chromium s’il manque, y compris après un changement de version de Playwright. Sans la commande `octave`, lancez `npm run setup:browser` à la racine d’Octave. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
 
 Pour vérifier cette installation, `npm run check:browser` ouvre deux pages `about:blank` indépendantes depuis deux Python et vérifie leur état. Ce contrôle facultatif ne sollicite aucun modèle et reste séparé de `npm run check`.
 
