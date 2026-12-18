@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../../lib/format.ts";
+import { compactionNote } from "../../lib/context.ts";
 import { useNow } from "../../hooks/index.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../../store/state.ts";
@@ -181,6 +182,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
     case "note": return <div key={item.key} class="aside">{item.text}</div>;
     case "thinking": return <ThinkingStep key={item.key} item={item} />;
+    case "compaction": return <div key={item.key} class="aside">{compactionNote(item)}</div>;
   }
 }
 

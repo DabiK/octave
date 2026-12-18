@@ -159,17 +159,40 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
 
 ## Démarrage
 
-Sur macOS ou Linux, installez Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
+Sur macOS ou Linux, installez Git, Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
 
 ```sh
 git clone https://github.com/DabiK/octave.git
 cd octave
-npm ci
-npm run setup:python
-npm run chatgpt
+scripts/install.sh
+octave --chat --chatgpt
 ```
 
-Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez Octave depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
+`scripts/install.sh` installe les dépendances (`npm ci`), puis écrit la commande `octave` dans `~/.local/bin` (`OCTAVE_BIN_DIR=…` pour un autre dossier). Cette commande fige le chemin de Node et celui du dépôt : elle marche depuis n’importe quel dossier, même là où Node n’est pas dans le PATH (Node installé par nvm, par exemple). Si ce dossier manque au PATH, le script donne la ligne à ajouter. Il ne remplace jamais une autre commande `octave`, comme celle de GNU Octave, ni sans `--force` celle d’une autre copie d’Octave encore présente. Relancez-le après avoir déplacé le dépôt ou changé de Node.
+
+Le script prépare ensuite le reste. Il reconstruit toujours la page, et ne refait les autres éléments que s’ils manquent :
+
+- le moteur de VM de Gondolin, une dépendance facultative que npm peut sauter sans erreur : le script le réinstalle alors ;
+- Python (`npm run setup:python`) ;
+- la page de l’interface web ;
+- la [fenêtre de bureau](docs/app-bureau.md) : Electron (`npm --prefix desktop ci`, puis son binaire), et sous macOS l’app « Octave », avec son nom et son icône dans le Dock ;
+- la [micro-VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental) des sous-agents (`npm run setup:gondolin`) ;
+- le Chromium de Playwright, pour les vérifications web et le navigateur des agents (`npm run setup:browser`).
+
+Il finit par un bilan, le même que `octave doctor` : chaque élément y est « Prêt », ou « Manquant » avec la commande à lancer. L’installation échoue si un élément manque. `--sans-gondolin`, `--sans-chromium` et `--sans-bureau` laissent de côté la micro-VM, Chromium ou la fenêtre de bureau. Ces choix sont retenus pour `octave update` et `octave doctor` ; relancez l’installation sans eux pour les retirer. `--offline` n’écrit que la commande : il refuse ces options et ne change pas les choix retenus. Hors Mac Apple Silicon, installez QEMU vous-même : le bilan donne la commande (Homebrew sur Mac Intel, apt ou dnf sous Linux). Sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n’est qu’un avertissement.
+
+Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez `octave` depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
+
+| Commande | Effet |
+| --- | --- |
+| `octave` | Chat dans le terminal, avec les clés du `.env.local` d’Octave (comme `npm run chat`) |
+| `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
+| `octave --gui` | [Interface](docs/interface-web.md) dans la [fenêtre Octave](docs/app-bureau.md) ; sa première session travaille dans le dossier courant. `--navigateur` l’ouvre dans le navigateur |
+| `octave update` | Mise à jour d’Octave |
+| `octave doctor` | Bilan : ce qui est prêt et ce qui manque, sans rien installer |
+| `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --chat --resume`, `octave --sessions`, `octave "demande"`) |
+
+`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci` et reconstruit la page. Il refait Python si sa recette a changé ou s’il ne répond plus, la fenêtre de bureau si les versions épinglées de `desktop/` ou le code de l’app ont changé, Gondolin si un élément n’est plus prêt, et Chromium si la version de Playwright en attend un autre. Il finit par le même bilan que l’installation et suit les options de saut qu’elle a retenues. `--sans-gondolin`, `--sans-chromium` et `--sans-bureau` en ajoutent pour cette seule mise à jour. Il ne modifie aucun fichier non suivi ou ignoré qui vous appartient, comme `.env.local`. Il ne refait que `node_modules`, `desktop/node_modules`, l’app de `desktop/out`, le `.venv` (en gardant le Python invité de Gondolin) et `gui/dist`, et ne complète que les téléchargements de Gondolin, de Chromium et d’Electron. Fermez Octave avant, car ils sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
 
 ### Essayez en deux messages
 
@@ -374,7 +397,7 @@ Lancez le [moteur détaché](docs/guide.md#moteur-détaché) avec `npm run serve
 
 ## Isoler les enfants dans une micro-VM (expérimental)
 
-Par défaut, tous les kernels restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Réglages → Sandbox des sous-agents** dans la page web.
+Par défaut, tous les kernels restent locaux. Pour isoler les enfants de `task.spawn`, `task.run` et `task.fork` avec [Gondolin](https://github.com/earendil-works/gondolin), ouvrez **Réglages → Sandbox des sous-agents** dans la page web. `scripts/install.sh` et `octave update` ont déjà préparé Gondolin (moteur de VM, Python Linux invité et image Alpine), sauf avec `--sans-gondolin`.
 
 1. Cliquez sur **Vérifier** pour contrôler les prérequis locaux. Si le Python Linux ou l’image Alpine manque, **Préparer** lance le téléchargement. Vous pouvez suivre les étapes et annuler.
 2. Choisissez **VM Gondolin** comme sandbox par défaut pour les prochaines sessions. Le choix reste dans `preferences.json` et s’applique à tous les projets.
@@ -388,7 +411,7 @@ npm run setup:gondolin
 OCTAVE_CHILD_SANDBOX=gondolin npm run chat
 ```
 
-La préparation télécharge l’image Alpine et un CPython Linux 3.14.2 compatible avec les copies Python du parent. Répétez-la après avoir recréé `.venv`. Sur Mac Apple Silicon, Octave utilise krun. Sur les autres plateformes compatibles avec le SDK 0.14, prévoyez QEMU.
+La préparation télécharge l’image Alpine et un CPython Linux 3.14.2 compatible avec les copies Python du parent. `npm run setup:python` garde ce CPython, et `octave doctor` dit si un élément manque. Sur Mac Apple Silicon, Octave utilise krun. Sur les autres plateformes compatibles avec le SDK 0.14, prévoyez QEMU : le bilan donne la commande à lancer.
 
 - `gondolin` : l’enfant tourne dans une micro-VM avec un **accès complet** à son dossier, monté dans `/tmp/workspace`. Ses écritures touchent immédiatement l’hôte, et il peut envoyer des requêtes HTTP(S) vers des adresses publiques. Il ne voit rien d’autre de la machine. Seul un filtre `authorize=` du principal le restreint. L’ancien nom `gondolin-rw` désigne ce même profil.
 - `local` ou absence de tout réglage : comportement habituel. Un échec de la sandbox ne relance pas l’enfant en local.

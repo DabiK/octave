@@ -41,6 +41,9 @@ export class ThreadPanel {
   /** Messages, réponses et notes du fil, dans l'ordre de la page. */
   get entries(): Locator { return this.root.locator("article, [role=article], .aside"); }
 
+  /** Tous les messages de l'utilisateur du fil. */
+  get userMessages(): Locator { return this.root.getByRole("article", { name: "Ton message", exact: true }); }
+
   /** Message de l'utilisateur. */
   userMessage(text: string): Locator { return this.root.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }); }
 

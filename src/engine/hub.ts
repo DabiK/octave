@@ -22,7 +22,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact">>;
 interface HubOptions { maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string }
 
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
@@ -209,6 +209,19 @@ export class EngineHub {
       try { context = this.context(); } catch { refused("Lecture du contexte échouée."); return; }
       if (!this.send(peer, wireCopy({ type: "context", request: command.id, context }, text => this.log.mask(text)) as EngineMessage)) return;
       this.send(peer, { type: "ack", id: command.id, ok: true });
+      return;
+    }
+    if (command.type === "compact") {
+      // État JavaScript seulement, comme une réorientation : possible pendant un tour. La consigne n'est ni journalisée ni renvoyée.
+      const session = this.session;
+      try {
+        if (this.activity === "closed") throw new AgentRunError("Session fermée.");
+        if (!session?.compact) throw new AgentRunError("Compaction indisponible sur ce moteur.");
+        session.compact(command.instructions);
+        this.send(peer, { type: "ack", id: command.id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? this.log.mask(error.message) : "Compaction refusée." });
+      }
       return;
     }
     if (command.type === "provider_usage") {

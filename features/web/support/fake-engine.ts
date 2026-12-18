@@ -21,6 +21,8 @@ export class FakeEngine {
   access?: EngineAccess;
   /** Tour par défaut : une réponse sans cellule. */
   turn: Turn = async prompt => `Réponse à ${prompt}`;
+  /** Dernier appel du modèle d'un tour, juste avant la réponse du principal : une compaction demandée s'y fait. */
+  beforeAnswer?: () => void;
   turns = 0;
   private readonly emitters = new Map<string, (event: unknown) => void>();
   private readonly gates = new Map<string, { promise: Promise<void>; open(): void }>();
@@ -113,6 +115,7 @@ export class FakeEngine {
     this.userMessage(prompt);
     try {
       const answer = await this.turn(prompt, this);
+      this.beforeAnswer?.();
       this.assistantMessage(answer);
       return answer;
     } finally {

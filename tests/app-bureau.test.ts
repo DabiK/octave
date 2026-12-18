@@ -1,0 +1,139 @@
+// App de bureau (desktop/) : canal machine du lanceur et règles pures de la fenêtre Electron, testés sans Electron.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
+import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
+
+const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
+
+test("avec --link-json, le lanceur donne chaque lien sur une ligne JSON sans ouvrir de navigateur", async () => {
+  assert.deepEqual(parseGuiArgs(["--no-open", "--link-json", "--resume", "abc"]), { port: undefined, open: false, linkJson: true, engine: ["--resume", "abc"] });
+  assert.equal(parseGuiArgs([]).linkJson, false);
+  const printed: string[] = [];
+  const offer = createLinkOffer("json", line => printed.push(line), async () => assert.fail("Navigateur ouvert"));
+  const next = link.replace(/a{64}$/, "b".repeat(64));
+  await offer(link);
+  await offer(next);
+  assert.deepEqual(printed.map(line => JSON.parse(line)), [{ link }, { link: next }], "une ligne JSON par lien, le premier compris");
+  assert.deepEqual(printed.map(linkFromLine), [link, next], "la fenêtre lit ce que le lanceur écrit");
+});
+
+test("la fenêtre ne retient qu'un lien local du lanceur", () => {
+  assert.equal(linkFromLine(JSON.stringify({ link })), link);
+  for (const line of ["Ouvrez ce lien (valable une fois, dix minutes) :", link, "{", "null", "[]", JSON.stringify({ link: 3 }),
+    JSON.stringify({ link: link.replace("127.0.0.1", "localhost") }), JSON.stringify({ link: link.replace("http:", "https:") }),
+    JSON.stringify({ link: link.replace(":5123", "") }), JSON.stringify({ link: link.split("#")[0] }),
+    JSON.stringify({ link: link.replace("http://", "http://moi@") }), JSON.stringify({ link: "file:///etc/passwd#cle=x" })])
+    assert.equal(linkFromLine(line), undefined, line);
+  // Un lien refusé reste une ligne du canal machine : la fenêtre échoue sans l'afficher.
+  for (const line of [JSON.stringify({ link }), JSON.stringify({ link: link.replace(":5123", ":80") }), JSON.stringify({ link: 3 }), '{"link": null}'])
+    assert.equal(isLinkLine(line), true, line);
+  for (const line of ["Ouvrez ce lien :", link, "{", "null", "[]", '["link"]', JSON.stringify({ lien: link }), "3"]) assert.equal(isLinkLine(line), false, line);
+});
+
+test("la fenêtre ne navigue que dans l'origine du lanceur et n'ouvre ailleurs que des liens web", () => {
+  const origin = "http://127.0.0.1:5123";
+  for (const url of [`${origin}/`, `${origin}/sessions/abc#cle=1`, `${origin}/?moteur=m1`]) assert.equal(navigationAllowed(origin, url), true, url);
+  for (const url of ["http://127.0.0.1:5124/", "http://localhost:5123/", "https://127.0.0.1:5123/", "https://exemple.test/", "file:///etc/passwd",
+    "javascript:alert(1)", "data:text/html,<p>", "about:blank", "chrome://settings", "pas une adresse"])
+    assert.equal(navigationAllowed(origin, url), false, url);
+  assert.equal(externalLink("https://exemple.test/doc?q=1#x"), "https://exemple.test/doc?q=1#x");
+  assert.equal(externalLink("http://exemple.test"), "http://exemple.test/");
+  for (const url of ["javascript:alert(1)", "file:///Applications/Calculator.app", "data:text/html,<p>", "mailto:a@exemple.test", "vscode://file/etc",
+    "smb://serveur/partage", "about:blank", "https://moi:secret@exemple.test/", "pas une adresse", ""])
+    assert.equal(externalLink(url), undefined, url);
+});
+
+test("la fenêtre refuse toute permission sauf l'écriture du presse-papiers par la page du lanceur", () => {
+  const origin = "http://127.0.0.1:5123";
+  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", `${origin}/sessions/abc`, true), true);
+  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", `${origin}/widget-frame.html`, false), false, "un widget, même servi par le lanceur");
+  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", "null", true), false, "origine opaque");
+  assert.equal(permissionAllowed(origin, "clipboard-sanitized-write", "https://exemple.test/", true), false);
+  for (const permission of ["clipboard-read", "notifications", "media", "geolocation", "fullscreen", "openExternal", "fileSystem", "pointerLock", "hid"])
+    assert.equal(permissionAllowed(origin, permission, `${origin}/`, true), false, permission);
+  assert.equal(permissionAllowed(undefined, "clipboard-sanitized-write", `${origin}/`, true), false, "avant le premier lien, rien");
+});
+
+test("la fenêtre transmet au lanceur les options de npm run gui et trouve node et le dépôt", () => {
+  const app = "/depot/desktop";
+  assert.deepEqual(windowArgs(["/Electron", app, "--resume", "abc", "--model", "openai/gpt-4.1"], true), { launcher: ["--resume", "abc", "--model", "openai/gpt-4.1"] });
+  assert.deepEqual(windowArgs(["/Electron", "--inspect=0", "--remote-debugging-port=0", app, "--cwd", "/projet", "--effort", "low"], true),
+    { folder: "/projet", launcher: ["--effort", "low"] }, "options de Playwright avant le chemin de l'app");
+  assert.deepEqual(windowArgs(["/Octave", "-psn_0_1234", "--inspect=0", "--user-data-dir=/tmp/profil", "--compaction", "off"], false), { launcher: ["--compaction", "off"] }, "app empaquetée");
+  assert.deepEqual(windowArgs(["/Octave", "--port", "4100"], false), { launcher: ["--port", "4100"] });
+  for (const argv of [["/Octave", "--cwd"], ["/Octave", "--cwd", "--resume"], ["/Octave", "--cwd", "/a", "--cwd", "/b"]])
+    assert.throws(() => windowArgs(argv, false), /--cwd/, argv.join(" "));
+  for (const reserved of ["--no-open", "--link-json"]) assert.throws(() => windowArgs(["/Octave", reserved], false), /réservée/, reserved);
+
+  const repo = new Set(["/depot/gui/server/launch.ts", "/depot/desktop/package.json"]);
+  const exists = (path: string) => repo.has(path);
+  assert.equal(findHome({}, "/depot/desktop", exists), "/depot");
+  assert.equal(findHome({}, "/depot/desktop/out/Octave-darwin-arm64/Octave.app/Contents/Resources/app", exists), "/depot", "app empaquetée dans le dépôt");
+  assert.equal(findHome({ OCTAVE_HOME: "/ailleurs" }, "/depot/desktop", () => true), "/ailleurs");
+  assert.equal(findHome({ OCTAVE_HOME: " " }, "/depot/desktop", exists), "/depot", "valeur vide ignorée");
+  assert.equal(findHome({}, "/Applications/Octave.app/Contents/Resources/app", exists), undefined);
+  assert.equal(nodeCommand({}), "node");
+  assert.equal(nodeCommand({ OCTAVE_NODE: "/opt/node/bin/node" }), "/opt/node/bin/node");
+});
+
+test("la fenêtre n'écrit jamais la clé du lien au terminal", () => {
+  const key = "c".repeat(64);
+  const warning = `Failed to load URL: http://127.0.0.1:6000/?moteur=principal#cle=${key} with error: ERR_UNSAFE_PORT`;
+  assert.equal(maskKey(warning), "Failed to load URL: http://127.0.0.1:6000/?moteur=principal#cle=… with error: ERR_UNSAFE_PORT");
+  assert.equal(maskKey(`'${link}' et "${link}"`).includes("a".repeat(8)), false, "entre guillemets aussi");
+  assert.equal(maskKey(new Error(`x ${link}`)).includes("#cle=a"), false);
+  assert.equal(maskKey("Rien à masquer."), "Rien à masquer.");
+});
+
+test("sans --cwd, la fenêtre travaille dans le dossier courant, jamais à la racine", () => {
+  assert.equal(workFolder(undefined, "/projet"), "/projet");
+  assert.equal(workFolder("sous/dossier", "/projet"), "/projet/sous/dossier");
+  assert.equal(workFolder("/ailleurs", "/"), "/ailleurs", "--cwd vaut même lancé depuis la racine");
+  assert.throws(() => workFolder(undefined, "/"), /--cwd/, "app ouverte depuis le Finder");
+});
+
+test("l'état de l'app se lit sans Electron : binaire déjà téléchargé, versions épinglées, app empaquetée à jour", t => {
+  const desktop = mkdtempSync(join(tmpdir(), "octave-bureau-"));
+  t.after(() => rmSync(desktop, { recursive: true, force: true }));
+  const write = (file: string, content: string) => { mkdirSync(dirname(join(desktop, file)), { recursive: true }); writeFileSync(join(desktop, file), content); };
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.8.2", "@electron/packager": "20.3.1" } }));
+  for (const file of APP_FILES) write(file, `contenu de ${file}`);
+  assert.deepEqual([electronBinary(desktop), dependenciesReady(desktop), windowAvailable(desktop, "darwin", "arm64")], [undefined, false, false], "rien d'installé");
+
+  // npm --prefix desktop ci pose le paquet electron, mais pas son binaire : Electron le télécharge à part.
+  write("node_modules/electron/package.json", JSON.stringify({ version: "45.8.2" }));
+  write("node_modules/@electron/packager/package.json", JSON.stringify({ version: "20.3.1" }));
+  assert.deepEqual([electronBinary(desktop), dependenciesReady(desktop), windowAvailable(desktop, "linux", "x64")], [undefined, false, false],
+    "sans binaire, la fenêtre n'est pas disponible : la lancer le téléchargerait");
+  write("node_modules/electron/path.txt", "Electron.app/Contents/MacOS/Electron");
+  assert.equal(electronBinary(desktop), undefined, "path.txt seul : téléchargement interrompu");
+  write("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron", "");
+  assert.equal(electronBinary(desktop), join(desktop, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"));
+  assert.deepEqual([dependenciesReady(desktop), windowAvailable(desktop, "linux", "x64")], [true, true]);
+  // Une version épinglée changée (octave update) : les dépendances sont à refaire.
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.9.0", "@electron/packager": "20.3.1" } }));
+  assert.equal(dependenciesReady(desktop), false);
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.8.2", "@electron/packager": "20.3.1" } }));
+
+  // L'app « Octave » : macOS seulement, à jour tant que son code copié et sa version d'Electron sont ceux du dépôt.
+  assert.deepEqual(packagedApp(desktop, "linux", "x64"), { state: "unsupported" });
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "absent" });
+  const app = "out/Octave-darwin-arm64/Octave.app";
+  write(`${app}/Contents/MacOS/Octave`, "");
+  for (const file of APP_FILES) write(`${app}/Contents/Resources/app/${file}`, `contenu de ${file}`);
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "stale" }, "sans fichier version");
+  write("out/Octave-darwin-arm64/version", "45.8.2\n");
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "current", binary: join(desktop, `${app}/Contents/MacOS/Octave`) });
+  assert.deepEqual(packagedApp(desktop, "darwin", "x64"), { state: "absent" }, "l'app d'une autre architecture ne sert pas");
+  write("main.mjs", "main.mjs changé");
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "stale" });
+  // Une app à jour suffit à la fenêtre, même sans le binaire de développement.
+  write(`${app}/Contents/Resources/app/main.mjs`, "main.mjs changé");
+  rmSync(join(desktop, "node_modules"), { recursive: true });
+  assert.deepEqual([windowAvailable(desktop, "darwin", "arm64"), windowAvailable(desktop, "linux", "x64")], [true, false]);
+});

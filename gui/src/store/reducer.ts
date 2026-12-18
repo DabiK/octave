@@ -306,9 +306,21 @@ function journal(state: AppState, event: JournalEvent): void {
       if (main && session && typeof data.percent === "number") { session.contextPercent = data.percent; session.gauge = contextGauge(data); }
       break;
     case "compaction_finished": {
+      if (!main) break;
       // La mesure d'après compaction vaut jusqu'au prochain appel du modèle.
-      const after = main && session ? contextGauge(data.after) : undefined;
-      if (after) { session!.contextPercent = after.percent; session!.gauge = after; }
+      const after = contextGauge(data.after);
+      if (after && session) { session.contextPercent = after.percent; session.gauge = after; }
+      // Les journaux du 11 au 12 décembre écrivaient l'événement à chaque appel de synthèse, refus compris, sans déclencheur : aucune ligne.
+      const trigger = str(data.trigger);
+      if (trigger) state.thread.push({ kind: "compaction", key: key(state, "t"), trigger, before: contextGauge(data.before), after, instructions: data.instructions === true });
+      break;
+    }
+    case "compaction_refused": {
+      // Seul le refus d'une demande de la personne s'affiche : les essais automatiques se répètent sans rien lui demander.
+      // `superseded` : une demande plus récente a pris sa place, elle aura son propre résultat.
+      const reason = excerpt(data.reason)?.text;
+      if (!main || data.trigger !== "user" || reason === "superseded") break;
+      state.thread.push({ kind: "compaction", key: key(state, "t"), trigger: "user", refused: reason ?? "" });
       break;
     }
     case "tool_started": {

@@ -545,6 +545,14 @@ export class AgentSession {
     return { tokens, window, percent: window > 0 ? Math.round(tokens / window * 100) : 0, source: "estimate", parts, compaction: { enabled: false } };
   }
 
+  /** Synthèse demandée au nom de l'utilisateur, au repos ou pendant un tour : elle a lieu au prochain appel du principal. */
+  compact(instructions?: string): void {
+    if (this.closed) throw new AgentRunError("Session fermée.");
+    if (!this.compaction) throw new AgentRunError("Compaction désactivée pour cette session.");
+    try { this.compaction.request("user", instructions); }
+    catch (error) { throw new AgentRunError((error as Error).message); }
+  }
+
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
   async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt): Promise<string> {
     if (this.active) throw new AgentRunError("Une demande est déjà en cours.");

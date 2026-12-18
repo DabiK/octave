@@ -276,6 +276,13 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .composer.held { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-color: var(--line); color: var(--muted); }
 .composer textarea { border: 0; resize: none; background: transparent; font-size: 16px; outline: none; max-height: 40vh; field-sizing: content; min-height: 2lh; }
 .composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cmd-menu { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; gap: 2px; }
+.cmd-menu li { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.cmd-menu li.on { background: var(--raised); }
+.cmd-menu li:hover:not(.on) { background: var(--hover); }
+.cmd-name { font-family: var(--mono); font-size: 13px; }
+.cmd-arg { font-family: var(--mono); font-size: 12.5px; color: var(--faint); }
+.cmd-menu .sub { margin-left: auto; padding-left: 12px; text-align: right; }
 .meta { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meta.push { margin-left: auto; }
 .round { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
