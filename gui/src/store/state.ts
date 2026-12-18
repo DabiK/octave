@@ -70,7 +70,12 @@ export type ThreadItem =
    * Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas.
    * `partial` : figée par une coupure avant la fin de son message, son texte peut être tronqué.
    */
-  | { kind: "thinking"; key: string; text: string; live: boolean; partial?: boolean };
+  | { kind: "thinking"; key: string; text: string; live: boolean; partial?: boolean }
+  /**
+   * Compaction du principal : `trigger` dit qui l'a voulue (`user`, `agent`, `net`, `overflow`) ; `instructions`, qu'une consigne
+   * l'a guidée ; `refused`, le motif d'un refus.
+   */
+  | { kind: "compaction"; key: string; trigger: string; before?: ContextGauge; after?: ContextGauge; instructions?: boolean; refused?: string };
 
 export interface AppState {
   session: { id: string; save?: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;

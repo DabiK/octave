@@ -149,6 +149,7 @@ export type ControlCommand =
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
   | { type: "coordination" | "context" | "provider_usage"; id: string }
+  | { type: "compact"; id: string; instructions?: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" };

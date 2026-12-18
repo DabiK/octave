@@ -44,7 +44,13 @@ conserver. L’archive masque les secrets avant de transmettre et de conserver
 la consigne. Si plusieurs demandes sont en attente, la dernière prévaut.
 
 Dans le chat local, `/compact garde les chemins` demande la même opération au
-nom de l’utilisateur. `/compact status` affiche l’état de la compaction.
+nom de l’utilisateur. `/compact status` affiche l’état de la compaction. Dans
+l’interface web, `/compact` et sa consigne passent par la commande moteur
+`compact` (voir [le protocole](protocole-moteur.md)) ; le fil dit ensuite ce que
+la synthèse a donné, ou pourquoi elle a été refusée. `/compact status` y ouvre
+la répartition du contexte, comme `/context`. Une demande reçue pendant une
+synthèse en cours la remplace : la synthèse en cours n’est pas publiée, même si
+elle a déjà coûté son appel au modèle.
 
 | Variable | Réglage |
 | --- | --- |

@@ -39,6 +39,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "variables"; id: string; agentId: string }
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "coordination" | "context" | "provider_usage"; id: string }
+  | { type: "compact"; id: string; instructions?: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" }
@@ -107,6 +108,9 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
   if (value.type === "watch_variables" && agentId && typeof fields.on === "boolean") return { type: "watch_variables", id, agentId, on: fields.on };
   if (value.type === "coordination" || value.type === "context" || value.type === "provider_usage") return { type: value.type, id };
+  // Consigne facultative pour le résumeur : sa longueur est vérifiée par la compaction, qui en donne la raison.
+  if (value.type === "compact" && (fields.instructions === undefined || typeof fields.instructions === "string"))
+    return { type: "compact", id, ...(fields.instructions !== undefined ? { instructions: fields.instructions as string } : {}) };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };
   if (value.type === "branch_settle" && agentId && (fields.action === "merge" || fields.action === "discard")) return { type: "branch_settle", id, agentId, action: fields.action };
