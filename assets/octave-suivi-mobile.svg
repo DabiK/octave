@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="470" viewBox="0 0 480 470" role="img" aria-labelledby="title desc">
+  <title id="title">Un flux tracé par @observe</title>
+  <desc id="desc">Les étapes que @observe enregistre pour le flux de l’usine logicielle, avec leur catégorie et leur durée. L’exploration du bug, deux tours de développement avec Sol et deux revues sont terminés. Le troisième tour, avec Astra, tourne.</desc>
+  <defs><pattern id="stripes" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#4a3c1e"/><rect width="5" height="10" fill="#ffcf7a" fill-opacity=".55"/></pattern></defs>
+  <rect width="480" height="470" rx="18" fill="#17182b"/>
+  <path d="M0 60 H480" stroke="#42405b"/>
+  <path d="M25 23 H37 M31 30 H45 M31 37 H49 M26 23 V37 H31 M26 30 H31" stroke="#96ead2" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="61" y="37" text-anchor="start" font-size="22" fill="#f3f2ff" font-weight="600">@observe</text>
+    <text x="454" y="37" text-anchor="end" font-size="17" fill="#ccc8e2">En cours</text>
+    <path d="M460 74 V356" stroke="#ffcf7a" stroke-opacity=".6" stroke-dasharray="3 4"/>
+    <path d="M38 103 V334" stroke="#3c3a58" stroke-width="1.5"/>
+    <circle cx="38" cy="94" r="9" fill="none" stroke="#ffcf7a" stroke-width="2" stroke-dasharray="4 3"/><circle cx="38" cy="94" r="3.5" fill="#ffcf7a"/>
+    <text x="56" y="99" text-anchor="start" font-size="15" fill="#f3f2ff" font-weight="600">Usine logicielle</text>
+    <rect x="300.0" y="88.0" width="160.0" height="12" rx="6.0" fill="url(#stripes)" stroke="#ffcf7a" stroke-opacity=".7"/>
+    <rect x="14" y="116" width="452" height="36" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="60" cy="134" r="9" fill="#193337" stroke="#528f89"/><path d="M56 134 L59 137 L64 131" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="78" y="139" text-anchor="start" font-size="13" fill="#f3f2ff">Explorer · bug</text>
+    <rect x="301.6" y="129.0" width="25.599999999999966" height="10" rx="5.0" fill="#91e4ce" fill-opacity="1"/>
+    <circle cx="60" cy="174" r="9" fill="#193337" stroke="#528f89"/><path d="M56 174 L59 177 L64 171" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="78" y="179" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.2-sol</text>
+    <rect x="327.2" y="169.0" width="36.80000000000001" height="10" rx="5.0" fill="#91e4ce" fill-opacity="1"/>
+    <rect x="14" y="196" width="452" height="36" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="60" cy="214" r="9" fill="#193337" stroke="#528f89"/><path d="M56 214 L59 217 L64 211" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="78" y="219" text-anchor="start" font-size="13" fill="#f3f2ff">Revue</text>
+    <rect x="364.0" y="209.0" width="16.0" height="10" rx="5.0" fill="#e6c86e" fill-opacity="1"/>
+    <circle cx="60" cy="254" r="9" fill="#193337" stroke="#528f89"/><path d="M56 254 L59 257 L64 251" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="78" y="259" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.2-sol</text>
+    <rect x="380.0" y="249.0" width="27.19999999999999" height="10" rx="5.0" fill="#91e4ce" fill-opacity="1"/>
+    <rect x="14" y="276" width="452" height="36" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="60" cy="294" r="9" fill="#193337" stroke="#528f89"/><path d="M56 294 L59 297 L64 291" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="78" y="299" text-anchor="start" font-size="13" fill="#f3f2ff">Revue</text>
+    <rect x="407.2" y="289.0" width="14.400000000000034" height="10" rx="5.0" fill="#e6c86e" fill-opacity="1"/>
+    <circle cx="60" cy="334" r="9" fill="none" stroke="#ffcf7a" stroke-width="2" stroke-dasharray="4 3"/><circle cx="60" cy="334" r="3.5" fill="#ffcf7a"/>
+    <text x="78" y="339" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.3-astra</text>
+    <rect x="421.6" y="329.0" width="38.39999999999998" height="10" rx="5.0" fill="url(#stripes)" stroke="#ffcf7a" stroke-opacity=".7"/>
+    <path d="M300 356 H460" stroke="#42405b"/>
+    <text x="300" y="374" text-anchor="start" font-size="12" fill="#8f8aa8">début</text>
+    <text x="460" y="374" text-anchor="end" font-size="12" fill="#ffcf7a">maintenant</text>
+    <text x="240" y="420" text-anchor="middle" font-size="13" fill="#ccc8e2">L’agent suit ses workers :</text>
+    <text x="240" y="442" text-anchor="middle" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">task.list() · task.collect(h) · task.steer(h, …)</text>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="640" viewBox="0 0 480 640" role="img" aria-labelledby="title desc">
+  <title id="title">Un filtre de permissions par worker</title>
+  <desc id="desc">Un relecteur tourne dans une micro-VM Gondolin. Chaque accès à un fichier et chaque requête HTTP passent par son filtre read_only(), évalué sur l’hôte. Lire le code et lister les tests sont autorisés. Écrire un fichier, lire .env et appeler GitLab sont refusés.</desc>
+  <rect width="480" height="640" rx="18" fill="#17182b"/>
+  <path d="M0 60 H480" stroke="#42405b"/>
+  <path d="M25 22 L34 30 L25 38 M39 38 H49" stroke="#96ead2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="61" y="37" text-anchor="start" font-size="22" fill="#f3f2ff" font-family="ui-monospace, monospace" font-weight="600">python_repl</text>
+    <text x="454" y="37" text-anchor="end" font-size="17" fill="#ccc8e2">Un filtre par worker</text>
+    <rect x="20" y="80" width="440" height="128" rx="20" fill="#1b1a2e" fill-opacity=".55" stroke="#6d6a8a" stroke-dasharray="6 6"/>
+    <path d="M35.5 99 v-3.5 a4.5 4.5 0 0 1 9 0 v3.5" stroke="#ccc8e2" stroke-width="2" fill="none"/><rect x="33.5" y="99" width="13" height="10" rx="2" fill="#ccc8e2"/>
+    <text x="56" y="106" text-anchor="start" font-size="13" fill="#ccc8e2">VM Gondolin</text>
+    <rect x="130" y="116" width="220" height="76" rx="14" fill="#302b48" stroke="#78699d"/>
+    <text x="240" y="144" text-anchor="middle" font-size="14" fill="#c7baff" font-family="ui-monospace, monospace">/tmp/workspace</text>
+    <text x="240" y="172" text-anchor="middle" font-size="18" fill="#f3f2ff" font-weight="600">Relecteur</text>
+    <path d="M240 192 V226" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M234 220 L240 227 L246 220" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <rect x="130" y="230" width="220" height="76" rx="14" fill="#36311f" stroke="#a8924f"/>
+    <text x="240" y="260" text-anchor="middle" font-size="14" fill="#ffe08a" font-family="ui-monospace, monospace">read_only(action)</text>
+    <text x="240" y="286" text-anchor="middle" font-size="13" fill="#d9cfa6">évalué sur l’hôte</text>
+    <rect x="20" y="332" width="440" height="36" rx="10" fill="#1c1c30" stroke="#3c3a58"/>
+    <text x="34" y="355" text-anchor="start" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">read</text>
+    <text x="84" y="355" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">src/parser.ts</text>
+    <text x="420" y="355" text-anchor="end" font-size="12" fill="#96ead2">autorisé</text>
+    <path d="M434 350 L438 354 L446 345" stroke="#96ead2" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <rect x="20" y="378" width="440" height="36" rx="10" fill="#1c1c30" stroke="#3c3a58"/>
+    <text x="34" y="401" text-anchor="start" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">list</text>
+    <text x="84" y="401" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">tests/</text>
+    <text x="420" y="401" text-anchor="end" font-size="12" fill="#96ead2">autorisé</text>
+    <path d="M434 396 L438 400 L446 391" stroke="#96ead2" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <rect x="20" y="424" width="440" height="36" rx="10" fill="#1c1c30" stroke="#3c3a58"/>
+    <text x="34" y="447" text-anchor="start" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">write</text>
+    <text x="84" y="447" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">src/parser.ts</text>
+    <text x="420" y="447" text-anchor="end" font-size="12" fill="#ff9fb0">lecture seule</text>
+    <path d="M435 437 L445 447 M445 437 L435 447" stroke="#ff9fb0" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <rect x="20" y="470" width="440" height="36" rx="10" fill="#1c1c30" stroke="#3c3a58"/>
+    <text x="34" y="493" text-anchor="start" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">read</text>
+    <text x="84" y="493" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">.env</text>
+    <text x="420" y="493" text-anchor="end" font-size="12" fill="#ff9fb0">secret</text>
+    <path d="M435 483 L445 493 M445 483 L435 493" stroke="#ff9fb0" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <rect x="20" y="516" width="440" height="36" rx="10" fill="#1c1c30" stroke="#3c3a58"/>
+    <text x="34" y="539" text-anchor="start" font-size="13" fill="#ccc8e2" font-family="ui-monospace, monospace">POST</text>
+    <text x="84" y="539" text-anchor="start" font-size="13" fill="#f3f2ff" font-family="ui-monospace, monospace">gitlab.com/api</text>
+    <text x="420" y="539" text-anchor="end" font-size="12" fill="#ff9fb0">pas de réseau</text>
+    <path d="M435 529 L445 539 M445 529 L435 539" stroke="#ff9fb0" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+    <text x="240" y="594" text-anchor="middle" font-size="13" fill="#ccc8e2">Seul True autorise.</text>
+    <text x="240" y="616" text-anchor="middle" font-size="13" fill="#ccc8e2">Une erreur, un délai dépassé ou toute autre réponse refuse.</text>
+  </g>
+</svg>

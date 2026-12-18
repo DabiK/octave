@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="424" viewBox="0 0 960 424" role="img" aria-labelledby="title desc">
+  <title id="title">Un flux tracé par @observe</title>
+  <desc id="desc">Les étapes que @observe enregistre pour le flux de l’usine logicielle, avec leur catégorie et leur durée. L’exploration du bug, deux tours de développement avec Sol et deux revues sont terminés. Le troisième tour, avec Astra, tourne.</desc>
+  <defs><pattern id="stripes" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#4a3c1e"/><rect width="5" height="10" fill="#ffcf7a" fill-opacity=".55"/></pattern></defs>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#aaa0f3" opacity=".16"/>
+    </pattern>
+    <linearGradient id="bg" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="424" rx="18" fill="url(#bg)"/>
+  <rect y="64" width="960" height="346" fill="url(#grid)"/>
+  <path d="M0 64 H960" stroke="#42405b"/>
+  <path d="M31 25 H43 M37 32 H51 M37 39 H55 M32 25 V39 H37 M32 32 H37" stroke="#96ead2" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="69" y="39" text-anchor="start" font-size="21" fill="#f3f2ff" font-weight="600">@observe</text>
+    <text x="928" y="39" text-anchor="end" font-size="17" fill="#ccc8e2">Usine logicielle · en cours</text>
+    <path d="M900 84 V354" stroke="#ffcf7a" stroke-opacity=".6" stroke-dasharray="3 4"/>
+    <circle cx="46" cy="104" r="9" fill="none" stroke="#ffcf7a" stroke-width="2" stroke-dasharray="4 3"/><circle cx="46" cy="104" r="3.5" fill="#ffcf7a"/>
+    <text x="66" y="109" text-anchor="start" font-size="16" fill="#f3f2ff" font-weight="600">Usine logicielle</text>
+    <rect x="470.0" y="97.0" width="430.0" height="14" rx="7.0" fill="url(#stripes)" stroke="#ffcf7a" stroke-opacity=".7"/>
+    <rect x="28" y="125" width="904" height="34" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="72" cy="142" r="9" fill="#193337" stroke="#528f89"/><path d="M68 142 L71 145 L76 139" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="92" y="147" text-anchor="start" font-size="15" fill="#f3f2ff">Explorer · bug</text>
+    <text x="452" y="147" text-anchor="end" font-size="12" fill="#96ead2" font-family="ui-monospace, monospace">step</text>
+    <rect x="474.3" y="136.0" width="68.80000000000001" height="12" rx="6.0" fill="#91e4ce" fill-opacity="1"/>
+    <rect x="28" y="163" width="904" height="34" rx="8" fill="#ffffff" fill-opacity="0"/>
+    <circle cx="72" cy="180" r="9" fill="#193337" stroke="#528f89"/><path d="M68 180 L71 183 L76 177" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="92" y="185" text-anchor="start" font-size="15" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.2-sol</text>
+    <text x="452" y="185" text-anchor="end" font-size="12" fill="#96ead2" font-family="ui-monospace, monospace">step</text>
+    <rect x="543.1" y="174.0" width="98.89999999999998" height="12" rx="6.0" fill="#91e4ce" fill-opacity="1"/>
+    <rect x="28" y="201" width="904" height="34" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="72" cy="218" r="9" fill="#193337" stroke="#528f89"/><path d="M68 218 L71 221 L76 215" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="92" y="223" text-anchor="start" font-size="15" fill="#f3f2ff">Revue</text>
+    <text x="452" y="223" text-anchor="end" font-size="12" fill="#ffe08a" font-family="ui-monospace, monospace">validation</text>
+    <rect x="642.0" y="212.0" width="43.0" height="12" rx="6.0" fill="#e6c86e" fill-opacity="1"/>
+    <rect x="28" y="239" width="904" height="34" rx="8" fill="#ffffff" fill-opacity="0"/>
+    <circle cx="72" cy="256" r="9" fill="#193337" stroke="#528f89"/><path d="M68 256 L71 259 L76 253" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="92" y="261" text-anchor="start" font-size="15" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.2-sol</text>
+    <text x="452" y="261" text-anchor="end" font-size="12" fill="#96ead2" font-family="ui-monospace, monospace">step</text>
+    <rect x="685.0" y="250.0" width="73.10000000000002" height="12" rx="6.0" fill="#91e4ce" fill-opacity="1"/>
+    <rect x="28" y="277" width="904" height="34" rx="8" fill="#ffffff" fill-opacity=".03"/>
+    <circle cx="72" cy="294" r="9" fill="#193337" stroke="#528f89"/><path d="M68 294 L71 297 L76 291" stroke="#96ead2" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="92" y="299" text-anchor="start" font-size="15" fill="#f3f2ff">Revue</text>
+    <text x="452" y="299" text-anchor="end" font-size="12" fill="#ffe08a" font-family="ui-monospace, monospace">validation</text>
+    <rect x="758.1" y="288.0" width="38.69999999999993" height="12" rx="6.0" fill="#e6c86e" fill-opacity="1"/>
+    <rect x="28" y="315" width="904" height="34" rx="8" fill="#ffffff" fill-opacity="0"/>
+    <circle cx="72" cy="332" r="9" fill="none" stroke="#ffcf7a" stroke-width="2" stroke-dasharray="4 3"/><circle cx="72" cy="332" r="3.5" fill="#ffcf7a"/>
+    <text x="92" y="337" text-anchor="start" font-size="15" fill="#f3f2ff" font-family="ui-monospace, monospace">Dev · openai/gpt-6.3-astra</text>
+    <text x="452" y="337" text-anchor="end" font-size="12" fill="#96ead2" font-family="ui-monospace, monospace">step</text>
+    <rect x="796.8" y="326.0" width="103.20000000000005" height="12" rx="6.0" fill="url(#stripes)" stroke="#ffcf7a" stroke-opacity=".7"/>
+    <path d="M46 113 V332 " stroke="#3c3a58" stroke-width="1.5"/>
+    <path d="M470 356 H900" stroke="#42405b"/>
+    <text x="470" y="374" text-anchor="start" font-size="12" fill="#8f8aa8">début</text>
+    <text x="900" y="374" text-anchor="end" font-size="12" fill="#ffcf7a">maintenant</text>
+    <text x="480" y="404" text-anchor="middle" font-size="14" fill="#ccc8e2">Depuis Python, l’agent suit ses workers : task.list() · task.collect(h) · task.steer(h, …)</text>
+  </g>
+</svg>
