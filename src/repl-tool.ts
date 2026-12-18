@@ -247,9 +247,13 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ...(options.completion ? { finishTurn: async (turn, signal) => {
       if (turn.toolResults.length && !signal?.aborted) await options.afterBatch?.();
       // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
-      const lateAnswer = options.user?.hasUnread && (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
+      const late = (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
         && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);
-      if ((agent.hasQueuedMessages() || lateAnswer) && !signal?.aborted) {
+      const lateAnswer = options.user?.hasUnread && late;
+      // Un clic de widget qui demande le réveil de l'agent (`wake`) est repris dans le tour, mais ne corrige pas la demande :
+      // une remise prête part telle quelle, et le moteur ouvre le tour réveillé après celui-ci.
+      const lateWake = options.widgets?.wakePending && late && !options.completion!.submitted;
+      if ((agent.hasQueuedMessages() || lateAnswer || lateWake) && !signal?.aborted) {
         options.completion!.reset();
         return { action: "continue" };
       }

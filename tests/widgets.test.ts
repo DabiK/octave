@@ -20,7 +20,8 @@ import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { draftRefusal, emitRefusal, placeProposal, withinRate } from "../gui/src/store/widget-guard.ts";
 import { clampWidgetScale, createWidgetScale, minWidgetScale, readWidgetScale, widgetLayoutWidth, widgetScaleKey, widgetScaleRange } from "../gui/src/preferences/widget-scale.ts";
-import { widgetLabels } from "../gui/src/store/widget-labels.ts";
+import { wakeLine, widgetLabels } from "../gui/src/store/widget-labels.ts";
+import { AgentRunError } from "../src/agent-run.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
@@ -511,6 +512,284 @@ test("Le moteur renvoie les widgets ouverts à chaque page et remet leurs évén
   assert.deepEqual(read.events.map(event => [event.name, event.value]), [["choix", { a: 1 }]]);
   assert.deepEqual(parseCommand(JSON.stringify({ type: "widget_event", id: "x", widget: "w1", name: "n" })), { type: "widget_event", id: "x", widget: "w1", name: "n", value: null });
   assert.ok(!readFileSync(log.path, "utf8").includes("choix"), "les événements n'entrent pas au journal");
+});
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+async function until(condition: () => boolean, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!condition() && Date.now() < deadline) await pause(10);
+  assert.ok(condition(), "condition jamais remplie");
+}
+
+/** Session factice du hub : son tour passe par le vrai journal, comme celui de Pi, et peut attendre une porte. */
+function wakeSession(log: SessionLog, widgets: WidgetBoard) {
+  let emit: (event: unknown) => void = () => {};
+  log.onAgent({ subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+  const prompts: string[] = [], starts: number[] = [];
+  let gate: Promise<void> | undefined;
+  const session = { closed: false, interrupted: 0, widgets, interrupt() { session.interrupted++; }, async runTurn(prompt: string) {
+    prompts.push(prompt);
+    starts.push(Date.now());
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: prompt }] } });
+    try {
+      await gate;
+      emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "vu" }], stopReason: "stop" } });
+      return "vu";
+    } finally { log.onTrace({ type: "turn_settled", agentId: "main", durationMs: 1, resultStatus: null, reusable: true } as never); }
+  } };
+  return { session, prompts, starts, hold() { let open = () => {}; gate = new Promise(resolve => { open = resolve; }); return () => { gate = undefined; open(); }; } };
+}
+const journalOf = (log: SessionLog) => readFileSync(log.path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { type: string; turnId: string | null; data: Record<string, unknown> });
+const wakeEvent = (id: string, widget: string, name: string, value: unknown, gesture = true) => JSON.stringify({ type: "widget_event", id, widget, name, value, ...(gesture ? { gesture } : {}) });
+
+test("Le tableau des widgets ne demande le réveil que pour un nom choisi, après un geste, quand ni gestionnaire ni cellule ne prend l'événement", async () => {
+  const board = new WidgetBoard();
+  let wakes = 0;
+  board.connect(() => {}, () => wakes++);
+  const signal = new AbortController().signal;
+  const { id, wake } = board.handle({ type: "ui.show", html: "<p>x</p>", wake: ["analyser"] }, signal) as { id: string; wake: string[] };
+  assert.deepEqual(wake, ["analyser"]);
+  board.deliver(id, "analyser", "minuterie");
+  board.deliver(id, "autre", 1, true);
+  assert.deepEqual([wakes, board.wakePending], [0, false], "sans geste ou hors des noms choisis, pas de réveil");
+  board.handle({ type: "ui.listen", id, names: ["analyser"] }, signal);
+  board.deliver(id, "analyser", 2, true);
+  board.handle({ type: "ui.listen", id, names: [] }, signal);
+  assert.deepEqual([wakes, board.wakePending], [0, false], "pris par un gestionnaire, puis rendu à son arrêt, l'événement ne réveille pas");
+  board.handle({ type: "ui.read", id }, signal);
+  const waiting = board.handle({ type: "ui.wait", id }, signal) as Promise<{ value: unknown }>;
+  board.deliver(id, "analyser", 3, true);
+  assert.equal((await waiting).value, 3);
+  assert.deepEqual([wakes, board.wakePending], [0, false], "une cellule qui attend le prend");
+  for (const value of ["VALEUR-SECRETE", 5, 6]) board.deliver(id, "analyser", value, true);
+  assert.ok(wakes >= 1 && board.wakePending);
+  const taken = board.takeWake();
+  assert.deepEqual(taken?.widgets, [{ id, events: 3 }]);
+  assert.equal(taken?.text, `[Réveil par widget · ${id} (3) · la personne a agi dans le widget hors de ton tour ; ce n'est pas un message de sa part · w.events() ou await w.next_event() sur la poignée]`);
+  assert.equal(board.takeWake(), undefined, "une rafale, un seul réveil");
+  assert.equal(board.notice(), undefined, "le réveil porte déjà l'annonce de ses événements");
+  assert.equal((board.handle({ type: "ui.read", id }, signal) as { events: unknown[] }).events.length, 3, "les événements restent à lire");
+  board.deliver(id, "analyser", 7, true);
+  board.handle({ type: "ui.read", id }, signal);
+  assert.equal(board.wakePending, false, "les lire éteint le réveil");
+  board.deliver(id, "analyser", 8, true);
+  assert.ok(board.notice());
+  assert.equal(board.wakePending, false, "l'avis au modèle aussi");
+  board.deliver(id, "analyser", 9, true);
+  board.cancelWake();
+  assert.equal(board.wakePending, false);
+  assert.match(board.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(2\\)`), "le réveil annulé laisse ses événements à l'agent");
+  board.handle({ type: "ui.read", id }, signal);
+  board.handle({ type: "ui.wake", id, names: ["analyser", "relancer"] }, signal);
+  board.deliver(id, "analyser", 9.5, true);
+  board.handle({ type: "ui.wake", id, names: ["relancer"] }, signal);
+  assert.equal(board.wakePending, false, "un nom retiré n'éveille plus, même pour un clic déjà reçu");
+  board.deliver(id, "relancer", 9.6, true);
+  board.handle({ type: "ui.wake", id, names: ["relancer", "autre"] }, signal);
+  assert.equal(board.wakePending, true, "un nom gardé garde son réveil");
+  board.handle({ type: "ui.read", id }, signal);
+  assert.equal(board.handle({ type: "ui.wake", id, names: [] }, signal), true);
+  board.deliver(id, "analyser", 10, true);
+  assert.equal(board.wakePending, false, "sans nom choisi, plus de réveil");
+  board.handle({ type: "ui.wake", id, names: ["*"] }, signal);
+  board.deliver(id, "nimporte", 11, true);
+  assert.equal(board.wakePending, true, "'*' : tout événement sans preneur");
+  assert.deepEqual((board.handle({ type: "ui.list" }, signal) as { wake: string[] }[])[0]!.wake, ["*"]);
+  board.handle({ type: "ui.close", id }, signal);
+  assert.equal(board.wakePending, false, "un widget fermé ne réveille plus");
+  const other = board.handle({ type: "ui.show", html: "<p>y</p>" }, signal) as { id: string; wake: string[] };
+  assert.deepEqual(other.wake, []);
+  assert.throws(() => board.handle({ type: "ui.wake", id: other.id, names: "analyser" }, signal), /64 noms/);
+  assert.throws(() => board.handle({ type: "ui.show", html: "<p>z</p>", wake: [""] }, signal), /64 noms/);
+});
+
+test("Un clic qui réveille l'agent ouvre un seul tour au repos, venu du widget au journal, sans le nom ni la valeur de l'événement", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-widgets-reveil-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  t.after(() => { try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const widgets = new WidgetBoard();
+  const { session, prompts } = wakeSession(log, widgets);
+  const hub = new EngineHub(session, log, { wakeSettleMs: 0, wakeIntervalMs: 0 });
+  const peer = new Peer();
+  hub.attach(peer);
+  const { id } = widgets.handle({ type: "ui.show", html: "<p>x</p>", title: "Analyse", wake: ["analyser"] }, new AbortController().signal) as { id: string };
+  hub.handle(peer, wakeEvent("e1", id, "analyser", "VALEUR-MINUTERIE", false));
+  hub.handle(peer, wakeEvent("e2", id, "autre", null));
+  await pause(30);
+  assert.equal(prompts.length, 0, "une minuterie ou un nom non choisi ne lance aucun tour");
+  for (const n of [3, 4, 5]) hub.handle(peer, wakeEvent(`e${n}`, id, "analyser", "VALEUR-SECRETE"));
+  assert.deepEqual(peer.frames.slice(-3).map(frame => frame.type === "ack" && frame.ok), [true, true, true]);
+  await until(() => prompts.length === 1);
+  await hub.waitForTurn();
+  await pause(30);
+  assert.equal(prompts.length, 1, "une rafale, un seul tour");
+  assert.match(prompts[0]!, new RegExp(`^\\[Réveil par widget · ${id} \\(5\\) · `));
+  assert.ok(peer.frames.some(frame => frame.type === "result" && frame.ok && frame.text === "vu"), "le tour réveillé rend son résultat aux pages");
+  hub.handle(peer, JSON.stringify({ type: "send", id: "m1", text: "Et maintenant ?" }));
+  await hub.waitForTurn();
+  const journal = journalOf(log), turns = journal.filter(event => event.type === "turn_started");
+  assert.deepEqual(turns.map(event => event.data.origin ?? null), ["widget", null], "seul le tour réveillé a une origine");
+  const woken = journal.find(event => event.type === "widget_wake");
+  assert.deepEqual(woken?.data, { widgets: [{ widgetId: id, events: 5 }] });
+  assert.equal(woken?.turnId, turns[0]!.turnId);
+  assert.deepEqual(journal.filter(event => event.type === "user_message").map(event => [(event.data.excerpt as { text: string }).text, event.turnId]),
+    [["Et maintenant ?", turns[1]!.turnId]], "le réveil n'est jamais un message de la personne");
+  const text = readFileSync(log.path, "utf8");
+  for (const leak of ["analyser", "VALEUR", "Réveil par widget"]) assert.ok(!text.includes(leak), `${leak} absent du journal`);
+});
+
+test("Un clic de réveil pendant un tour est repris à sa fin, après un débit minimal ; une interruption l'éteint ; fermé ou sans accès, il reste en file", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-widgets-reveil-tour-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  t.after(() => { try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const widgets = new WidgetBoard();
+  const fake = wakeSession(log, widgets);
+  const hub = new EngineHub(fake.session, log, { wakeSettleMs: 0, wakeIntervalMs: 300 });
+  const peer = new Peer();
+  hub.attach(peer);
+  const signal = new AbortController().signal;
+  const { id } = widgets.handle({ type: "ui.show", html: "<p>x</p>", title: "Analyse", wake: ["analyser"] }, signal) as { id: string };
+  let open = fake.hold();
+  hub.handle(peer, JSON.stringify({ type: "send", id: "m1", text: "long" }));
+  await until(() => fake.prompts.length === 1);
+  hub.handle(peer, wakeEvent("e1", id, "analyser", 1));
+  await pause(30);
+  assert.equal(fake.prompts.length, 1, "pas de second tour pendant le premier");
+  open();
+  await until(() => fake.prompts.length === 2);
+  assert.match(fake.prompts[1]!, /^\[Réveil par widget · /, "le clic est repris à la fin du tour");
+  await hub.waitForTurn();
+  hub.handle(peer, wakeEvent("e2", id, "analyser", 2));
+  await until(() => fake.prompts.length === 3);
+  assert.ok(fake.starts[2]! - fake.starts[1]! >= 290, `deux réveils séparés d'au moins le débit minimal (${fake.starts[2]! - fake.starts[1]!} ms)`);
+  await hub.waitForTurn();
+
+  open = fake.hold();
+  hub.handle(peer, JSON.stringify({ type: "send", id: "m2", text: "encore" }));
+  await until(() => fake.prompts.length === 4);
+  hub.handle(peer, wakeEvent("e3", id, "analyser", 3));
+  hub.handle(peer, JSON.stringify({ type: "interrupt", id: "i1" }));
+  await until(() => fake.session.interrupted === 1);
+  open();
+  await hub.waitForTurn();
+  await pause(400);
+  assert.equal(fake.prompts.length, 4, "une interruption éteint le réveil en attente");
+  // Le faux agent ne lit jamais ses événements : les deux clics des réveils précédents attendent encore avec celui-ci.
+  assert.match(widgets.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(3\\)`), "son événement reste pour le tour suivant");
+  widgets.handle({ type: "ui.read", id }, signal);
+
+  const blocked = new EngineHub(fake.session, log, { wakeSettleMs: 0, wakeIntervalMs: 0, unavailableReason: "Aucun accès au modèle." });
+  blocked.attach(peer);
+  hub.close("Remplacé.");
+  blocked.handle(peer, wakeEvent("e4", id, "analyser", 4));
+  await pause(30);
+  fake.session.closed = true;
+  blocked.bindSession(fake.session);
+  blocked.handle(peer, wakeEvent("e5", id, "analyser", 5));
+  await pause(30);
+  assert.equal(fake.prompts.length, 4, "sans accès ou session fermée, aucun tour");
+  assert.deepEqual((widgets.handle({ type: "ui.read", id }, signal) as { events: { value: unknown }[] }).events.map(event => event.value), [4, 5], "les clics restent en file");
+  blocked.close("Fin du test.");
+});
+
+test("La page montre un tour lancé par un widget comme une note, jamais comme un message de la personne", () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+  const event = (n: number, turnId: string, type: string, data: Record<string, unknown>) => ({ type: "event", event: { schemaVersion: 1, sessionId: "s", seq: n, at: at(n), turnId, type, agentId: "main", data } });
+  const state = initialState();
+  const frames: unknown[] = [
+    { type: "hello", protocol: 1, schemaVersion: 1, sessionId: "s", model: "m", activity: "idle" },
+    event(1, "s:1", "widget_shown", { widgetId: "w1-ab", cellId: null, title: { text: "Analyse", truncated: false }, htmlChars: 8 }),
+    event(2, "s:2", "turn_started", { origin: "widget" }),
+    event(3, "s:2", "widget_wake", { widgets: [{ widgetId: "w1-ab", events: 3 }] }),
+  ];
+  for (const raw of frames) reduce(state, parseFrame(JSON.stringify(raw))!);
+  assert.deepEqual(state.thread.map(item => item.kind), ["widget", "wake"]);
+  assert.deepEqual(state.thread[1], { kind: "wake", key: state.thread[1]!.key, turnId: "s:2", widgets: [{ id: "w1-ab", events: 3 }] });
+  assert.equal(state.title, "", "un réveil ne titre pas la session");
+  reduce(state, parseFrame(JSON.stringify(event(4, "s:2", "user_message", { excerpt: { text: "plutôt ceci", truncated: false } })))!);
+  const steer = state.thread.at(-1);
+  assert.ok(steer?.kind === "user" && steer.steer, "un message de la personne pendant le tour réveillé est une réorientation");
+  assert.equal(wakeLine([{ title: "Analyse", events: 3 }]), "Tour lancé par le widget « Analyse » (3 événements), sans message de ta part");
+  assert.equal(wakeLine([{ title: "A", events: 1 }, { title: "B", events: 2 }]), "Tour lancé par les widgets « A » (1 événement) et « B » (2 événements), sans message de ta part");
+  assert.deepEqual(parseCommand(wakeEvent("x", "w1", "n", null)), { type: "widget_event", id: "x", widget: "w1", name: "n", value: null, gesture: true });
+});
+
+test("L'agent choisit les noms qui le réveillent, et un clic reçu pendant sa réponse finale le relance dans le même tour", timeout, async t => {
+  const contexts: string[] = [];
+  let id = "";
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Analyse", wake=["analyser"])
+assert w.wake_on("relancer") is w
+assert w.wake_off("analyser") is w
+assert [x["wake"] for x in await ui.list()] == [["relancer"]]
+w.wake_on("analyser")
+assert "wake" in ui.show.__doc__ and "wake_on" in repr(w) and "wake=" in repr(ui), repr(w)
+assert [x["wake"] for x in await ui.list()] == [["analyser", "relancer"]]`];
+  const session: AgentSession = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    contexts.push(JSON.stringify(context.messages));
+    // Le clic arrive pendant la réponse finale, une fois son avis calculé : sans reprise, il attendrait le prochain message.
+    if (contexts.length === 2) session.widgets!.deliver(id, "analyser", null, true);
+    return reply(model, scripts.shift());
+  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  session.widgets!.connect(frame => { if (frame.op === "open" && !id) id = frame.widget.id; });
+  assert.ok(session.agent.state.systemPrompt.includes("wake=['nom']"), "la consigne présente le réveil");
+  await session.runTurn("montrer");
+  assert.equal(session.runtime.captureHistory().outputs.at(0)?.[1].status, "ok", session.runtime.captureHistory().outputs.at(0)?.[1].error?.traceback.join(""));
+  assert.equal(contexts.length, 3, "le clic relance le modèle dans le même tour");
+  assert.ok(contexts[2]!.includes(`Événement de widget en attente · ${id} (1)`));
+});
+
+// Relecture : un clic de réveil ne corrige pas la demande, alors qu'une réponse tardive de la personne invalide la remise.
+test("Un clic de réveil pendant le lot d'une remise la laisse partir, et le réveil attend la fin du tour", timeout, async t => {
+  const contexts: string[] = [];
+  let id = "";
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Analyse", wake=["analyser"])`,
+    `await task.finish(dict(status='done', artifact={'answer': 'REMISE'}, checks=[], remaining=[]))`];
+  const session: AgentSession = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    contexts.push(JSON.stringify(context.messages));
+    if (contexts.length === 2) session.widgets!.deliver(id, "analyser", null, true);
+    return reply(model, scripts.shift());
+  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  session.widgets!.connect(frame => { if (frame.op === "open" && !id) id = frame.widget.id; });
+  await session.runTurn("montrer");
+  assert.equal(contexts.length, 2, "aucun appel de plus");
+  assert.deepEqual(session.result?.artifact, { answer: "REMISE" }, "la remise est transmise");
+  assert.equal(session.widgets!.wakePending, true, "le réveil reste pour le moteur, à la fin du tour");
+});
+
+test("Un tour réveillé a toujours son résultat, même quand ses événements sont lus avant son départ ; s'il ne démarre pas, ils s'annoncent au tour suivant", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-widgets-reveil-depart-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  t.after(() => { try { log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const widgets = new WidgetBoard();
+  const fake = wakeSession(log, widgets);
+  const hub = new EngineHub(fake.session, log, { wakeSettleMs: 0, wakeIntervalMs: 0 });
+  let release = () => {};
+  const inspection = new Promise<void>(resolve => { release = resolve; });
+  hub.bindPythons({ watch() {}, idle: () => inspection } as never);
+  const peer = new Peer();
+  hub.attach(peer);
+  const signal = new AbortController().signal;
+  const { id } = widgets.handle({ type: "ui.show", html: "<p>x</p>", title: "Analyse", wake: ["analyser"] }, signal) as { id: string };
+  hub.handle(peer, wakeEvent("e1", id, "analyser", 1));
+  await pause(30);
+  const late = new Peer();
+  hub.attach(late);
+  assert.equal(late.frames[0]?.type === "hello" && late.frames[0].activity, "turn", "une page qui arrive voit le tour annoncé");
+  widgets.handle({ type: "ui.read", id }, signal);
+  release();
+  await hub.waitForTurn();
+  assert.equal(fake.prompts.length, 1, "le tour annoncé a lieu");
+  assert.ok(late.frames.some(frame => frame.type === "result"), "et rend son résultat");
+
+  const failing = { ...fake.session, async runTurn() { throw new AgentRunError("Session fermée."); } };
+  hub.bindSession(failing);
+  hub.handle(peer, wakeEvent("e2", id, "analyser", 2));
+  await until(() => peer.frames.some(frame => frame.type === "result" && !frame.ok));
+  assert.equal(journalOf(log).filter(event => event.type === "widget_wake").length, 1, "pas de réveil au journal pour un tour non démarré");
+  assert.match(widgets.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(1\\)`), "ses événements s'annoncent au tour suivant");
+  assert.equal(widgets.wakePending, false, "sans relancer de réveil");
 });
 
 test("Une page qui revient reçoit ses widgets même quand son tampon dépasse le plafond du client lent", t => {

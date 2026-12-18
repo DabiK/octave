@@ -76,5 +76,7 @@ export class TaskCompletion {
   }
 
   get result(): TaskResult | undefined { return this.accepted; }
+  /** Une remise attend la fin du lot pour être acceptée. */
+  get submitted(): boolean { return this.pending !== undefined; }
   assertSuccess(): void { if (this.failure) throw new AgentRunError(this.failure); }
 }

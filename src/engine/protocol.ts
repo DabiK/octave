@@ -26,7 +26,8 @@ export type EngineActivity = "idle" | "turn" | "closed";
 export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string }
   | { type: "answer"; id: string; question: string; text: string }
   /** POC des widgets : événement `octave.emit` d'un widget, remis au Python du principal. */
-  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown } | EngineControlCommand;
+  /** `gesture` : la page a vu l'événement suivre un clic ou une touche dans le cadre ; seul un tel événement réveille l'agent. */
+  | { type: "widget_event"; id: string; widget: string; name: string; value: unknown; gesture?: true } | EngineControlCommand;
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
@@ -88,7 +89,7 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;
   if (value.type === "widget_event" && typeof fields.widget === "string" && typeof fields.name === "string")
-    return { type: "widget_event", id, widget: fields.widget, name: fields.name, value: fields.value ?? null };
+    return { type: "widget_event", id, widget: fields.widget, name: fields.name, value: fields.value ?? null, ...(fields.gesture === true ? { gesture: true as const } : {}) };
   if (value.type === "settings" || value.type === "login_cancel") return { type: value.type, id };
   if (value.type === "sandbox_prepare" || value.type === "sandbox_cancel") return { type: value.type, id };
   if (value.type === "sandbox_test" && isSandboxProfile(fields.profile)) return { type: value.type, id, profile: fields.profile };

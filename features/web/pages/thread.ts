@@ -1,5 +1,5 @@
 // Page object du fil de la session : messages, cellules, délégations, remises, échecs.
-import type { Locator, Page } from "playwright";
+import type { FrameLocator, Locator, Page } from "playwright";
 import { expect } from "playwright/test";
 import { scrollAreaOf } from "./scroll-area.ts";
 
@@ -15,6 +15,12 @@ export class ThreadPanel {
 
   /** Widget affiché dans le fil, désigné par son titre. */
   widget(title: string): Locator { return this.root.getByRole("region", { name: `Widget ${title}`, exact: true }); }
+
+  /** Contenu du widget du fil, dans son cadre isolé : ce que la personne y voit et y clique. */
+  widgetContent(title: string): FrameLocator { return this.widget(title).frameLocator("iframe"); }
+
+  /** Notes des tours lancés par un widget, et non par un message de la personne. */
+  get wakes(): Locator { return this.root.getByRole("note", { name: "Tour lancé par un widget", exact: true }); }
 
   /** Fil des sessions reprises, relu dans leurs journaux, au-dessus de celui de la session. */
   get earlier(): Locator { return this.root.getByRole("group", { name: "Avant la reprise", exact: true }); }

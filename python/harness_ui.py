@@ -19,7 +19,9 @@ _SDK = """Kit JavaScript du widget (objet global octave) :
     'lots'      {lots: [{board, id, version, owner, state, title}], spaces: [{name, version}]}
 - octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus). Un gestionnaire w.on(nom, f) y répond
   aussitôt, même après la fin de ton tour et sans toi (garde-le court : un calcul long passe par await asyncio.to_thread) ;
-  sinon lis-le avec await w.next_event() pendant ta cellule, ou il t'est annoncé à ton prochain tour.
+  sinon lis-le avec await w.next_event() pendant ta cellule, ou il t'est annoncé à ton prochain tour. Ce tour attend le
+  message suivant de la personne, sauf pour un nom de réveil (ui.show(…, wake=['nom']) ou w.wake_on('nom')) : un clic ou
+  une touche dans le widget t'ouvre alors un tour sans elle, au plus un toutes les 10 s, et un emit sur minuterie jamais.
 - octave.draft(texte) : propose un texte dans la zone de saisie, seulement juste après un clic ou une touche dans le widget
   (un toutes les 2 s) ; il remplit une zone vide, sinon la personne choisit de le reprendre, et l'envoie elle-même.
 - octave.flow(élément | sélecteur, spec) : dessine un schéma de flux pas à pas (même spec que ui.flow) ; rend {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|None), pulse(from, to, label)}.
@@ -32,6 +34,15 @@ Sa hauteur suit son contenu. Il peut être remonté à tout moment : tire tout s
 
 
 _NAME = re.compile(r"^\S(?:.{0,62}\S)?$")
+
+
+def _wake_names(wake):
+    """Noms de réveil de ui.show, contrôlés avant l'envoi."""
+    if wake is None:
+        return []
+    if isinstance(wake, str) or not all(isinstance(name, str) and _NAME.match(name) for name in wake):
+        raise ValueError("wake : liste de noms d'événement de 1 à 64 caractères, par exemple wake=['analyser']")
+    return sorted(set(wake))
 _ERRORS_KEPT = 20
 
 
@@ -42,6 +53,7 @@ class Widget:
         self.id = info["id"]
         self.title = info["title"]
         self._handlers = {}
+        self._wake = set(info.get("wake") or ())
         self._listener = None
         self._errors = collections.deque(maxlen=_ERRORS_KEPT)
 
@@ -50,7 +62,8 @@ class Widget:
 
     def __repr__(self):
         return (f"Widget(id={self.id!r}, title={self.title!r}) : @w.on('nom') def f(e): … répond seul, même après ton tour ; "
-                "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(nom), w.errors(), await w.pin(True), await w.close()")
+                "w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour ; "
+                "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(nom), w.wake_off(nom), w.errors(), await w.pin(True), await w.close()")
 
     def on(self, name, handler=None):
         """Répondre seul aux octave.emit(name, …) du widget : handler(e) reçoit {'name', 'value', 'at'}.
@@ -89,6 +102,31 @@ class Widget:
         if not handlers and listener is not None and listener is not asyncio.current_task():
             self._listener = None
             listener.cancel()
+
+    def wake_on(self, name):
+        """Te réveiller pour un tour quand la personne déclenche octave.emit(name, …) d'un clic ou d'une touche dans le widget.
+
+        Pour un clic qui a besoin de toi (le modèle) et qu'un gestionnaire w.on ne suffit pas à traiter. L'événement doit
+        arriver hors de ton tour, sans gestionnaire ni cellule en attente : un tour s'ouvre alors, que le fil montre comme
+        lancé par le widget, jamais comme un message de la personne ; son texte cite l'id du widget et le nombre
+        d'événements, que tu lis par w.events(). Pendant ton tour, le clic est repris avant sa fin. Une rafale donne un seul
+        tour, deux réveils sont séparés de 10 s au moins, et un emit sans geste (minuterie) ne réveille jamais : chaque réveil
+        coûte un tour de modèle. name='*' : tout événement sans gestionnaire. Rend le widget.
+        """
+        if not isinstance(name, str) or not _NAME.match(name):
+            raise ValueError("nom d'événement de 1 à 64 caractères requis, ou '*' pour tous")
+        names = self._wake | {name}
+        host_request_sync("ui.wake", {"id": self.id, "names": sorted(names)})
+        self._wake = names
+        return self
+
+    def wake_off(self, name=None):
+        """Ne plus te réveiller sur name, ou sur aucun nom sans argument : ses clics, même déjà reçus, attendent ton prochain
+        tour. Rend le widget."""
+        names = set() if name is None else self._wake - {name}
+        host_request_sync("ui.wake", {"id": self.id, "names": sorted(names)})
+        self._wake = names
+        return self
 
     def errors(self):
         """Échecs récents des gestionnaires (20 au plus) : liste de {'name', 'at', 'error'}, error étant la trace."""
@@ -355,15 +393,19 @@ class UI:
     def __repr__(self):
         return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
                 "@w.on('nom') def f(e): … répond seul à octave.emit, même après ton tour ; "
+                "ui.show(…, wake=['nom']) ou w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour ; "
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
                 "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
                 "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
 
-    async def show(self, html, title="Widget", data=None, pin=False):
-        return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id()}))
+    async def show(self, html, title="Widget", data=None, pin=False, wake=None):
+        return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id(),
+                                                     "wake": _wake_names(wake)}))
 
     show.__doc__ = ("Afficher un widget : html est un fragment (div, svg, style, script) rendu dans une iframe isolée, "
-                    "sous la cellule courante. data (JSON) est sa donnée initiale. Rend une poignée Widget.\n\n" + _SDK)
+                    "sous la cellule courante. data (JSON) est sa donnée initiale. wake : noms d'événement qui te réveillent "
+                    "pour un tour quand la personne clique hors de ton tour (voir w.wake_on) ; sans wake, aucun clic ne te "
+                    "réveille. Rend une poignée Widget.\n\n" + _SDK)
 
     async def flow(self, spec, title=None, step=None, pin=False):
         problems = check_flow(spec)
@@ -383,7 +425,8 @@ class UI:
                     "une erreur cite l'étape et les ids en cause. Rend une poignée FlowWidget (goto, status, redraw).\n\n" + FLOW_SPEC)
 
     async def list(self):
-        """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus), handlers (noms pris par w.on)."""
+        """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus), handlers (noms pris par w.on),
+        wake (noms qui te réveillent)."""
         return await host_request("ui.list", {})
 
     async def close(self, widget_id):

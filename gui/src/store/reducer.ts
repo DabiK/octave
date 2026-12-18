@@ -277,12 +277,20 @@ function journal(state: AppState, event: JournalEvent): void {
     case "session_finished":
       if (session) session.activity = "closed";
       break;
+    // Tour réveillé par des widgets : l'hôte l'a ouvert, la personne n'a rien écrit. Il ne titre pas la session.
+    case "widget_wake": {
+      if (!main || !Array.isArray(data.widgets)) break;
+      const widgets = data.widgets.flatMap(entry => isFields(entry) && typeof entry.widgetId === "string"
+        ? [{ id: entry.widgetId, events: typeof entry.events === "number" ? entry.events : 0 }] : []);
+      if (widgets.length) state.thread.push({ kind: "wake", key: key(state, "t"), turnId, widgets });
+      break;
+    }
     case "user_message": {
       const message = excerpt(data.excerpt);
       if (!message) break;
       if (!main) { lineOf(state, agentId).push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false }); break; }
-      // Un second message sous le même tour est une réorientation (`steer`).
-      const steer = turnId !== null && state.thread.some(item => item.kind === "user" && item.turnId === turnId);
+      // Un second message sous le même tour est une réorientation (`steer`), comme un message pendant un tour réveillé.
+      const steer = turnId !== null && state.thread.some(item => (item.kind === "user" || item.kind === "wake") && item.turnId === turnId);
       // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
       if (steer) settleSteer(state, message.text, message.truncated);
       state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });

@@ -9,6 +9,7 @@ import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
 import { WidgetCard, WidgetHostContext } from "../../components/thread/Widget.tsx";
+import { wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
   state: AppState;
@@ -169,6 +170,11 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     case "question": return <QuestionHistory key={item.key} item={item} />;
     case "notification": return <div key={item.key} class="aside">{item.text}</div>;
     case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
+    case "wake": return (
+      <div key={item.key} class="aside" role="note" aria-label="Tour lancé par un widget">
+        {wakeLine(item.widgets.map(({ id, events }) => ({ title: state.widgets[id]?.title ?? id, events })))}
+      </div>
+    );
     case "failure": return (
       <div key={item.key} class="card bad" role={archived ? undefined : "alert"}>
         <span class="bad-icon"><Warning /></span>
