@@ -24,10 +24,10 @@ export function measure(world: OctaveWorld, value: Gauge, agentId = "main"): voi
   if (agentId === "main") gauges.set(world, value);
 }
 
-/** Compaction terminée du principal : la jauge d'après vaut jusqu'au prochain appel du modèle. */
-export function compact(world: OctaveWorld, after: Gauge): void {
+/** Compaction terminée du principal : la jauge d'après vaut jusqu'au prochain appel du modèle. Sans mesure antérieure, la jauge d'avant est celle d'après. */
+export function compact(world: OctaveWorld, after: Gauge, trigger: "net" | "user" = "net", instructions = false): void {
   const before = gauges.get(world) ?? after;
-  world.engine.trace({ type: "compaction_finished", agentId: "main", durationMs: 1200, requestedOutputTokens: 4000, trigger: "net", before, after, instructions: false } as never);
+  world.engine.trace({ type: "compaction_finished", agentId: "main", durationMs: 1200, requestedOutputTokens: 4000, trigger, before, after, instructions } as never);
   gauges.set(world, after);
 }
 
