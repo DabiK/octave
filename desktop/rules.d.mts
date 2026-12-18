@@ -8,3 +8,4 @@ export function windowArgs(argv: readonly string[], defaultApp: boolean | undefi
 export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean): string | undefined;
 export function nodeCommand(env: Record<string, string | undefined>): string;
 export function maskKey(text: unknown): string;
+export function workFolder(folder: string | undefined, cwd: string): string;

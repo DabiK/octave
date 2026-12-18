@@ -4,9 +4,9 @@
 import { app, BrowserWindow, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "./rules.mjs";
+import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -34,7 +34,7 @@ function prepare() {
   const options = windowArgs(process.argv, process.defaultApp);
   const home = findHome(process.env, app.getAppPath(), existsSync);
   if (!home) throw new Error("Dépôt d’Octave introuvable : définissez OCTAVE_HOME.");
-  const folder = resolve(options.folder ?? process.cwd());
+  const folder = workFolder(options.folder, process.cwd());
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`Dossier de travail introuvable : ${folder}`);
   return { node: nodeCommand(process.env), launch: join(home, "gui/server/launch.ts"), folder, args: options.launcher };
 }

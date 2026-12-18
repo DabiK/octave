@@ -77,6 +77,12 @@ export function windowArgs(argv, defaultApp) {
   return folder === undefined ? { launcher } : { folder, launcher };
 }
 
+/** Dossier de travail : `--cwd`, sinon le dossier courant, mais jamais la racine par défaut (app ouverte depuis le Finder). */
+export function workFolder(folder, cwd) {
+  if (folder === undefined && resolve(cwd) === "/") throw new Error("Aucun dossier de travail : lancez la fenêtre depuis un projet, ou avec --cwd.");
+  return resolve(cwd, folder ?? ".");
+}
+
 /** Le dépôt d'Octave : OCTAVE_HOME (exportée par la commande octave), sinon le dossier parent qui contient desktop/ et le lanceur. */
 export function findHome(env, start, exists) {
   if (env.OCTAVE_HOME?.trim()) return resolve(env.OCTAVE_HOME);

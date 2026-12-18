@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
-import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "../desktop/rules.mjs";
+import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
 
@@ -84,4 +84,11 @@ test("la fenêtre n'écrit jamais la clé du lien au terminal", () => {
   assert.equal(maskKey(`'${link}' et "${link}"`).includes("a".repeat(8)), false, "entre guillemets aussi");
   assert.equal(maskKey(new Error(`x ${link}`)).includes("#cle=a"), false);
   assert.equal(maskKey("Rien à masquer."), "Rien à masquer.");
+});
+
+test("sans --cwd, la fenêtre travaille dans le dossier courant, jamais à la racine", () => {
+  assert.equal(workFolder(undefined, "/projet"), "/projet");
+  assert.equal(workFolder("sous/dossier", "/projet"), "/projet/sous/dossier");
+  assert.equal(workFolder("/ailleurs", "/"), "/ailleurs", "--cwd vaut même lancé depuis la racine");
+  assert.throws(() => workFolder(undefined, "/"), /--cwd/, "app ouverte depuis le Finder");
 });
