@@ -322,6 +322,28 @@ else: assert False`];
   for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
 });
 
+test("Un sous-agent ne peut ni questionner ni notifier la personne", async t => {
+  let mainId: string | undefined;
+  const child = [`assert "user" not in globals()
+from harness_user import user
+for op in (user.ask("Version ?", options=["V2", "V3"]), user.notify("Information")):
+    try: await op
+    except RuntimeError as e: assert "réservé au principal" in str(e), e
+    else: assert False
+await task.finish(dict(status="done", artifact="refusé", checks=[], remaining=[]))`];
+  const main = [`r = await task.wait(await task.spawn("demander"))
+assert (r.status, r.artifact) == ("done", "refusé"), r`];
+  const session = await AgentSession.start({ ...catalog, stream(model, _context, options) {
+    return reply(model, (options?.sessionId === mainId ? main : child).shift());
+  } }, selector, undefined, { cwd: folder(t), maxModelCalls: 4, onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; } });
+  t.after(() => session.close());
+  const seen: string[] = [];
+  session.user.connect(event => seen.push(event.type), true);
+  await session.runTurn("tester");
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+  assert.deepEqual(seen, []);
+});
+
 test("Une réponse reçue pendant la dernière décision précède la remise", async t => {
   for (const structured of [false, true]) {
     let calls = 0;
