@@ -12,6 +12,14 @@ Fonctionnalité: Fil de la session
     Et le fil montre la réponse « La réponse est 42. »
     Et la session est de nouveau au repos
 
+  Scénario: le fil et la zone de saisie s'écrivent en 16 px
+    Étant donné un agent qui exécute une cellule affichant « 42 » puis répond « La réponse est 42. »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Combien ? »
+    Alors mon message « Combien ? » s'écrit en 16 px
+    Et la réponse « La réponse est 42. » s'écrit en 16 px
+    Et la zone de saisie s'écrit en 16 px
+
   Scénario: le fil se reconstruit depuis le journal puis suit le direct
     Étant donné un tour passé avant l'ouverture : le message « Compare les deux parseurs », une cellule et la réponse « Le second est plus rapide. »
     Et un agent qui écrit « Je relis » en direct puis répond longuement de « Analyse détaillée » à « Fin de l'analyse. »

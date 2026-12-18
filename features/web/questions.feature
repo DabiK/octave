@@ -9,6 +9,7 @@ Fonctionnalité: Questions de l'agent pendant le tour
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Prépare la publication »
     Alors le panneau des questions montre « Quelle version ? » avec les options « V2 » et « V3 »
+    Et la question « Quelle version ? » s'écrit en 16 px
     Quand je choisis l'option « V3 »
     Alors le panneau des questions est fermé
     Et le fil garde la question « Quelle version ? » répondue

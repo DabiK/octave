@@ -5,6 +5,7 @@ import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { CellsPeekPanel } from "../pages/cells-peek.ts";
 import { expectColoredTokens } from "../pages/code-colors.ts";
+import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { LIVE_TEXT, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
@@ -123,6 +124,22 @@ Then("le fil montre une seule réponse complète, de {texte} à {texte}", async 
   await expect(answer).toHaveCount(1);
   await expect(answer).toContainText(end);
   await expect(view.excerptNotices).toHaveCount(0);
+});
+
+Then("mon message {texte} s'écrit en {int} px", async function (this: OctaveWorld, text: string, size: number) {
+  const message = this.app.thread.userMessage(text);
+  await expect(message).toHaveCount(1);
+  expect(await fontSize(message)).toBe(size);
+});
+
+Then("la réponse {texte} s'écrit en {int} px", async function (this: OctaveWorld, text: string, size: number) {
+  const answer = this.app.thread.answer(text);
+  await expect(answer).toHaveCount(1);
+  expect(await fontSize(answer)).toBe(size);
+});
+
+Then("la zone de saisie s'écrit en {int} px", async function (this: OctaveWorld, size: number) {
+  expect(await fontSize(this.app.composer.message)).toBe(size);
 });
 
 Then("le fil ne montre qu'une cellule", async function (this: OctaveWorld) {

@@ -3,6 +3,7 @@
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { QuestionsPanel } from "../pages/questions.ts";
+import { fontSize } from "../pages/text-size.ts";
 import type { QuestionOutcome } from "../pages/questions.ts";
 import { questionDesk, releaseQuestions } from "../support/questions.ts";
 import type { OctaveWorld } from "../support/world.ts";
@@ -85,6 +86,12 @@ Then("le panneau des questions montre {texte} avec les options {texte} et {texte
   const questions = panel(this);
   await expect(questions.question(text)).toBeVisible();
   await expect(questions.options).toHaveText([a, b]);
+});
+
+Then("la question {texte} s'écrit en {int} px", async function (this: OctaveWorld, text: string, size: number) {
+  const question = panel(this).questionText(text);
+  await expect(question).toBeVisible();
+  expect(await fontSize(question)).toBe(size);
 });
 
 Then("le panneau des questions montre {texte}", async function (this: OctaveWorld, text: string) {

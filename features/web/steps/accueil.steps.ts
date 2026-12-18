@@ -7,6 +7,7 @@ import { expect } from "playwright/test";
 import { ComposerSettings } from "../pages/composer-settings.ts";
 import { HomePanel } from "../pages/home.ts";
 import { PageAccessView } from "../pages/page-access.ts";
+import { fontSize } from "../pages/text-size.ts";
 import { FakeEngine } from "../support/fake-engine.ts";
 import { controlOf } from "../support/fake-control.ts";
 import { PAGE_FOLDER, homeLauncher, settledTurn } from "../support/home-launcher.ts";
@@ -64,6 +65,12 @@ Then(/^l'accueil propose de créer dans (?:le dossier de la page|le dossier « (
 When("j'ouvre le menu du dossier de l'accueil", async function (this: OctaveWorld) {
   await home(this).folderButton.click();
   await expect(home(this).folderMenu).toBeVisible();
+});
+
+Then("la saisie de l'accueil s'écrit en {int} px", async function (this: OctaveWorld, size: number) {
+  const message = home(this).message;
+  await expect(message).toBeVisible();
+  expect(await fontSize(message)).toBe(size);
 });
 
 Then("le menu du dossier de l'accueil liste ces dossiers récents :", async function (this: OctaveWorld, table: DataTable) {
