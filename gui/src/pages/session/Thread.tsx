@@ -51,7 +51,7 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
 function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }> }) {
   const [open, setOpen] = useState(false);
   const fold = foldAttributes(useId(), open);
-  const words = item.text.split(/\s+/).filter(Boolean).length;
+  const words = useMemo(() => item.text.split(/\s+/).filter(Boolean).length, [item.text]);
   return (
     <div class={`step thinking ${open ? "open" : ""}`}>
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
