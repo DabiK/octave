@@ -20,8 +20,10 @@ let window;
 let launcher;
 /** Arrêt demandé (fenêtre fermée, Cmd+Q, signal) : le lanceur arrête ses moteurs, puis l'app quitte. */
 let quitting = false;
-/** Code de sortie d'un arrêt que la fenêtre décide sur un échec. */
-let failure;
+/** Moment de la première demande d'arrêt, et code de sortie d'un arrêt que la fenêtre décide sur un échec. */
+let quittingSince = 0, failure;
+/** Un Cmd+Q venu ce délai après la première demande d'arrêt (fermeture, Cmd+Q, signal, échec) quitte sans attendre le lanceur. Plus tôt, c'est la même demande, faite deux fois. */
+const FORCE_AFTER_MS = 1500;
 
 const fail = message => process.stderr.write(`[erreur] ${maskKey(message)}\n`);
 // Les avertissements de Node et d'Electron (« Failed to load URL … ») passent au terminal sans la clé du lien.
@@ -85,13 +87,21 @@ function openWindow(link) {
 
 const running = () => launcher !== undefined && launcher.exitCode === null && launcher.signalCode === null;
 
-/** Fenêtre fermée, Cmd+Q, signal ou échec : SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels ; l'app quitte à sa sortie. */
+/** Fenêtre fermée ou échec : SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels ; l'app quitte à sa sortie. */
 function stop(status) {
   failure ??= status;
   if (quitting) return;
   quitting = true;
+  quittingSince = Date.now();
   if (running()) launcher.kill("SIGTERM");
   else app.exit(failure ?? 0);
+}
+
+/** Cmd+Q. Répété pendant un arrêt qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture de son entrée standard. */
+function quit() {
+  if (!quitting || !running() || Date.now() - quittingSince < FORCE_AFTER_MS) { stop(); return; }
+  fail("Le lanceur ne s’est pas encore arrêté : la fenêtre quitte sans l’attendre, il arrêtera ses moteurs de lui-même.");
+  app.exit(1);
 }
 
 app.on("web-contents-created", (_event, contents) => {
@@ -113,7 +123,7 @@ app.on("web-contents-created", (_event, contents) => {
 // Electron change le premier SIGINT, SIGTERM ou SIGHUP en app.quit(), comme Cmd+Q, sans passer par process.on ;
 // le signal suivant tue l'app, et le lanceur s'arrête alors à la fermeture de son entrée standard.
 app.on("before-quit", event => {
-  if (running()) { event.preventDefault(); stop(); }
+  if (running()) { event.preventDefault(); quit(); }
 });
 app.on("window-all-closed", () => stop());
 

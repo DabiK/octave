@@ -332,3 +332,31 @@ test("un lien refusé arrête l'app en échec, et la sortie du lanceur passe san
   assert.match(entry.output.stdout, /Lien pour un autre navigateur : http:\/\/127\.0\.0\.1:5000\/#cle=…/);
   assert.doesNotMatch(entry.output.stdout + entry.output.stderr, /secret-essai/, "la clé ne s'affiche jamais");
 });
+
+/** Lanceur de remplacement qui ignore SIGTERM : il sert une page et ne s'arrête qu'à la fermeture de son entrée standard. */
+const FROZEN_LAUNCHER = `import { createServer } from "node:http";
+process.on("SIGTERM", () => {});
+const server = createServer((_request, response) => {
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.end("<!doctype html><title>essai</title><p>Lanceur figé</p>");
+});
+server.listen(0, "127.0.0.1", () => process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:" + server.address().port + "/#cle=essai" }) + "\\n"));
+process.stdin.once("end", () => process.exit(0)).resume();
+`;
+
+test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la fermeture de son entrée", timeout, async t => {
+  const box = sandbox(t);
+  const home = fakeHome(box, FROZEN_LAUNCHER);
+  const { app, child, exited, output } = await launch(t, { ...box, env: { ...box.env, OCTAVE_HOME: home, OCTAVE_NODE: process.execPath } });
+  await (await app.firstWindow()).getByText("Lanceur figé").waitFor({ timeout: 30_000 });
+  const [launcher] = descendants(child.pid).filter(row => row.command.includes("gui/server/launch.ts"));
+  t.after(() => { if (alive(launcher.pid)) process.kill(launcher.pid, "SIGKILL"); });
+  await app.evaluate(({ app }) => app.quit());
+  await sleep(2500);
+  assert.equal(alive(launcher.pid), true, "SIGTERM ignoré : le lanceur tourne encore");
+  assert.equal(child.exitCode, null, "l'app l'attend");
+  await app.evaluate(({ app }) => app.quit()).catch(() => {});
+  assert.deepEqual(await Promise.race([exited, sleep(10_000).then(() => "toujours ouverte")]), { code: 1, signal: null });
+  assert.match(output.stderr, /\[erreur\] Le lanceur ne s’est pas encore arrêté/);
+  assert.deepEqual(await allGone([launcher.pid], 10_000), [], "entrée standard fermée : le lanceur s'arrête");
+});
