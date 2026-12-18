@@ -180,7 +180,7 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 | `octave update` | Mise à jour d’Octave |
 | `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --chat --resume`, `octave --sessions`, `octave "demande"`) |
 
-`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci`, refait Python si sa recette a changé ou s’il ne répond plus, et reconstruit la page. Il ne touche jamais aux fichiers non suivis ou ignorés, comme `.env.local`. Fermez Octave avant : les dépendances, Python et la page sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
+`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci`, refait Python si sa recette a changé ou s’il ne répond plus, et reconstruit la page. Il ne modifie aucun fichier non suivi ou ignoré qui vous appartient, comme `.env.local` : il ne refait que `node_modules`, le `.venv` (en gardant le Python invité de Gondolin) et `gui/dist`. Fermez Octave avant, car ils sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
 
 ### Essayez en deux messages
 

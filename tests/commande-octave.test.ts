@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
@@ -450,4 +450,30 @@ test("octave update interroge le Python d’Octave isolé, depuis le dépôt, qu
   assert.deepEqual(readFileSync(join(home, ".venv/bin/appel"), "utf8").trim().split("\n"), [home, "-I", "-c", "import dill"]);
   // Sans uv dans le PATH, la préparation de Python dit quoi faire au lieu de laisser setup:python échouer sur ENOENT.
   assert.throws(() => defaultSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
+});
+
+test("setup:python garde le Python invité de Gondolin et tamponne le .venv, même quand uv échoue", { timeout: 30_000 }, t => {
+  // Copie de la recette et de ce qu'elle importe, lancée avec un faux uv : le vrai .venv du dépôt n'est pas touché.
+  const root = temporary(t), tools = join(root, "outils");
+  for (const file of ["scripts/setup-python.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  mkdirSync(tools);
+  writeFileSync(join(tools, "uv"), `#!/bin/sh
+[ -f "$(dirname "$0")/echec" ] && exit 2
+if [ "$1" = venv ]; then rm -rf .venv; mkdir -p .venv/bin; fi
+exit 0
+`, { mode: 0o755 });
+  mkdirSync(join(root, ".venv/guest/bin"), { recursive: true });
+  writeFileSync(join(root, ".venv/guest/bin/python3"), "invité");
+  writeFileSync(join(root, ".venv/ancien"), "");
+  const setup = () => spawnSync(process.execPath, [join(root, "scripts/setup-python.ts")], { cwd: root, encoding: "utf8", env: { PATH: [tools, "/usr/bin", "/bin"].join(delimiter) } });
+  const ok = setup();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(!existsSync(join(root, ".venv/ancien")), "le .venv est bien recréé");
+  assert.equal(readFileSync(join(root, ".venv/guest/bin/python3"), "utf8"), "invité");
+  assert.equal(readFileSync(join(root, PYTHON_STAMP), "utf8").trim(), pythonRecipe(root));
+  assert.ok(!existsSync(join(root, ".harness-state/venv-guest")));
+  writeFileSync(join(tools, "echec"), "");
+  const failed = setup();
+  assert.notEqual(failed.status, 0);
+  assert.equal(readFileSync(join(root, ".venv/guest/bin/python3"), "utf8"), "invité", "remis même après un échec");
 });

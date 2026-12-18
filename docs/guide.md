@@ -17,7 +17,7 @@ npm run setup:browser  # facultatif pour les missions sans navigateur
 npm run chatgpt
 ```
 
-`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état. Réservez ce dossier à Octave.
+`setup:python` recrée le dossier `.venv/` d’Octave avec CPython 3.14.2 et installe `dill==0.4.1` pour les copies d’état ; il garde le Python invité de Gondolin (`.venv/guest`). Réservez ce dossier à Octave.
 
 ### Première connexion ChatGPT
 

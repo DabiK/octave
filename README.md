@@ -180,7 +180,7 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave update` | Update Octave |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
 
-`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci`, rebuilds Python when its recipe changed or it no longer responds, and rebuilds the page. It never touches untracked or ignored files, such as `.env.local`. Close Octave first: dependencies, Python and the page are rebuilt under any open session. The `npm run …` commands still work from the repository.
+`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci`, rebuilds Python when its recipe changed or it no longer responds, and rebuilds the page. It never modifies your own untracked or ignored files, such as `.env.local`: it only rebuilds `node_modules`, `.venv` (keeping the Gondolin guest Python) and `gui/dist`. Close Octave first, since they are rebuilt under any open session. The `npm run …` commands still work from the repository.
 
 ### Try it in two messages
 
