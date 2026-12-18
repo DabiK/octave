@@ -452,28 +452,38 @@ test("octave update interroge le Python d’Octave isolé, depuis le dépôt, qu
   assert.throws(() => defaultSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
 });
 
-test("setup:python garde le Python invité de Gondolin et tamponne le .venv, même quand uv échoue", { timeout: 30_000 }, t => {
+test("setup:python garde le Python invité de Gondolin, même interrompu, et tamponne le .venv", { timeout: 30_000 }, t => {
   // Copie de la recette et de ce qu'elle importe, lancée avec un faux uv : le vrai .venv du dépôt n'est pas touché.
   const root = temporary(t), tools = join(root, "outils");
   for (const file of ["scripts/setup-python.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
   mkdirSync(tools);
+  // Faux uv : note ses arguments ; « echec » le fait échouer, « tuer » tue setup-python pendant qu'il tourne, comme un Ctrl+C.
   writeFileSync(join(tools, "uv"), `#!/bin/sh
+echo "$*" >> "$(dirname "$0")/appels"
+[ -f "$(dirname "$0")/tuer" ] && { kill -TERM $PPID; sleep 1; }
 [ -f "$(dirname "$0")/echec" ] && exit 2
-if [ "$1" = venv ]; then rm -rf .venv; mkdir -p .venv/bin; fi
+if [ "$1" = venv ]; then mkdir -p .venv/bin; fi
 exit 0
 `, { mode: 0o755 });
   mkdirSync(join(root, ".venv/guest/bin"), { recursive: true });
   writeFileSync(join(root, ".venv/guest/bin/python3"), "invité");
   writeFileSync(join(root, ".venv/ancien"), "");
   const setup = () => spawnSync(process.execPath, [join(root, "scripts/setup-python.ts")], { cwd: root, encoding: "utf8", env: { PATH: [tools, "/usr/bin", "/bin"].join(delimiter) } });
+  const guest = () => readFileSync(join(root, ".venv/guest/bin/python3"), "utf8");
   const ok = setup();
   assert.equal(ok.status, 0, ok.stderr);
-  assert.ok(!existsSync(join(root, ".venv/ancien")), "le .venv est bien recréé");
-  assert.equal(readFileSync(join(root, ".venv/guest/bin/python3"), "utf8"), "invité");
+  assert.ok(!existsSync(join(root, ".venv/ancien")), "le .venv est vidé avant d'être recréé");
+  assert.equal(guest(), "invité");
   assert.equal(readFileSync(join(root, PYTHON_STAMP), "utf8").trim(), pythonRecipe(root));
-  assert.ok(!existsSync(join(root, ".harness-state/venv-guest")));
+  assert.match(readFileSync(join(tools, "appels"), "utf8"), /^venv .*--allow-existing/m);
+  assert.doesNotMatch(readFileSync(join(tools, "appels"), "utf8"), /--clear/, "--clear effacerait l'invité");
   writeFileSync(join(tools, "echec"), "");
-  const failed = setup();
-  assert.notEqual(failed.status, 0);
-  assert.equal(readFileSync(join(root, ".venv/guest/bin/python3"), "utf8"), "invité", "remis même après un échec");
+  assert.notEqual(setup().status, 0);
+  assert.equal(guest(), "invité", "gardé après un échec d'uv");
+  assert.ok(!existsSync(join(root, PYTHON_STAMP)), "pas de tampon pour un .venv raté");
+  rmSync(join(tools, "echec"));
+  writeFileSync(join(tools, "tuer"), "");
+  const killed = setup();
+  assert.equal(killed.signal, "SIGTERM");
+  assert.equal(guest(), "invité", "gardé en place quand setup:python est tué pendant uv");
 });
