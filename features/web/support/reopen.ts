@@ -61,7 +61,7 @@ export async function openInOtherProfile(world: OctaveWorld, url: string): Promi
 
 /** Un nouveau moteur remplace celui de la session de la page, comme après son redémarrage : autre adresse, autre jeton. */
 export async function replacePageEngine(world: OctaveWorld): Promise<void> {
-  const engine = new FakeEngine();
+  const engine = new FakeEngine({ cwd: world.engine.log.identity.cwd });
   onCleanup(world, () => engine.close());
   await engine.start(gui(world).origins);
   world.engines.set("principal", engine);

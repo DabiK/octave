@@ -7,11 +7,29 @@ import inspect
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import uuid
 
 _scope = ContextVar("octave_observation", default=None)
+_SESSION_ID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
+
+
+def _private_directory(folder):
+    missing = []
+    current = folder
+    while not current.exists():
+        missing.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
 
 
 class _Run:
@@ -19,7 +37,10 @@ class _Run:
 
     def __init__(self):
         folder = Path.cwd() / ".harness-state" / "workflows"
-        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        session = os.environ.get("OCTAVE_SESSION_ID")
+        if session and _SESSION_ID.fullmatch(session):
+            folder = folder / session
+        _private_directory(folder)
         self.lock = threading.RLock()
         self.count = 0
         self.file = open(folder / (uuid.uuid4().hex + ".jsonl"), "x", encoding="utf-8",

@@ -10,14 +10,15 @@ const run = promisify(execFile);
 const pending = new Map<string, Promise<unknown>>();
 
 /** Un lecteur fourni par le lanceur, aucune commande ni chemin choisi par la page. */
-export async function readWorkflows(folder: string): Promise<unknown> {
-  if (!["workflows", "factory"].some(name => existsSync(join(folder, ".harness-state", name)))) return { runs: [], ignored: 0 };
-  const existing = pending.get(folder);
+export async function readWorkflows(folder: string, sessionIds: readonly string[]): Promise<unknown> {
+  if (!["workflows", "factory"].some(name => existsSync(join(folder, ".harness-state", name)))) return { runs: [], ignored: 0, archived: 0 };
+  const key = JSON.stringify([folder, sessionIds]);
+  const existing = pending.get(key);
   if (existing) return existing;
-  const result = run(python, ["-IS", script, folder], { timeout: 3500, maxBuffer: 2_000_000, env: {} })
+  const result = run(python, ["-IS", script, folder, ...sessionIds], { timeout: 3500, maxBuffer: 2_000_000, env: {} })
     .then(({ stdout }) => JSON.parse(stdout) as unknown)
     .catch(() => { throw new Error("Lecture des workflows indisponible."); })
-    .finally(() => pending.delete(folder));
-  pending.set(folder, result);
+    .finally(() => pending.delete(key));
+  pending.set(key, result);
   return result;
 }

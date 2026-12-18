@@ -41,6 +41,8 @@ AfterAll(async () => {
 
 export class OctaveWorld extends World {
   engine!: FakeEngine;
+  /** Dossier réel du projet de la page, isolé par scénario et commun à ses moteurs successifs. */
+  project?: string;
   withoutLauncher = false;
   supervisor?: Supervisor;
   /** Options du contexte Chromium (thème, stockage…), à régler avant l'ouverture. */
@@ -88,7 +90,8 @@ export class OctaveWorld extends World {
 setWorldConstructor(OctaveWorld);
 
 Before(function (this: OctaveWorld) {
-  this.engine = new FakeEngine();
+  this.project = mkdtempSync(join(tmpdir(), "octave-bdd-projet-"));
+  this.engine = new FakeEngine({ cwd: this.project });
 });
 
 After(async function (this: OctaveWorld, { result }) {
@@ -98,7 +101,10 @@ After(async function (this: OctaveWorld, { result }) {
     try { await this.context?.close(); }
     finally {
       try { await this.gui?.close(); }
-      finally { await this.engine.close(); }
+      finally {
+        try { await this.engine.close(); }
+        finally { if (this.project) rmSync(this.project, { recursive: true, force: true }); }
+      }
     }
   }
 });

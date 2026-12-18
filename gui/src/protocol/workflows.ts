@@ -12,7 +12,7 @@ export type Workflow = {
   id: string; name: string; origin: "factory" | "python"; model?: string | null; started: number; status: Status;
   steps: Step[]; previous?: Step[]; truncated: boolean; pause?: boolean;
 };
-export type Workflows = { runs: Workflow[]; ignored: number };
+export type Workflows = { runs: Workflow[]; ignored: number; archived: number };
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string" && v.length <= 6400;
 const status = (v: unknown): v is Status => text(v) && Object.hasOwn(labels, v);
@@ -33,7 +33,8 @@ function valid(v: unknown): v is Workflow {
     && (v.previous === undefined || Array.isArray(v.previous) && v.previous.every(step));
 }
 export function parseWorkflows(value: unknown): Workflows {
-  if (!record(value) || !Array.isArray(value.runs) || !count(value.ignored)) throw new Error("Liste des workflows illisible.");
+  if (!record(value) || !Array.isArray(value.runs) || !count(value.ignored)
+    || (value.archived !== undefined && !count(value.archived))) throw new Error("Liste des workflows illisible.");
   const runs = value.runs.filter(valid);
-  return { runs, ignored: value.ignored + value.runs.length - runs.length };
+  return { runs, ignored: value.ignored + value.runs.length - runs.length, archived: value.archived ?? 0 };
 }

@@ -191,15 +191,16 @@ export function WorkflowPanel({ data, error, onClose, state }: { state: AppState
   const selected = all.find(run => identity(run) === id);
   const runs = all.filter(run => filter === "all" || run.status === filter ||
     (filter === "issues" && ["interrupted", "failed"].includes(run.status)));
-  return <section class="peek-panel wf-panel" aria-label="Workflows du dossier">
+  return <section class="peek-panel wf-panel" aria-label="Workflows de la conversation">
     <header class="wf-header">
-      {selected ? <button class="wf-back" onClick={() => setId("")}>← Tous les workflows</button> : <strong>Workflows du dossier</strong>}
+      {selected ? <button class="wf-back" onClick={() => setId("")}>← Tous les workflows</button> : <strong>Workflows de la conversation</strong>}
       <span class="grow" />
       <span class="wf-meta wf-live" role="status">{error ? "Hors ligne" : data ? "Suivi actif" : "Lecture…"}</span>
       <button class="wf-close" aria-label="Fermer les workflows" onClick={onClose}>×</button>
     </header>
     {error && <div class="wf-next">Actualisation impossible. Les informations affichées peuvent être anciennes.</div>}
     {!!data?.ignored && <div class="wf-next">Exécutions indisponibles ou hors limite · {data.ignored}</div>}
+    {!!data?.archived && <div class="wf-meta wf-archived">{data.archived === 1 ? "1 exécution hors session archivée" : data.archived + " exécutions hors session archivées"}</div>}
     {selected ? <Detail key={identity(selected)} run={selected} state={state} /> : <>
       {all.length > 0 && <div class="wf-tools">
         <span>{all.length} exécution{all.length > 1 ? "s" : ""}</span>
