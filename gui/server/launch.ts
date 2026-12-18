@@ -80,8 +80,32 @@ export function createLinkOffer(auto: boolean | "json", say: (line: string) => v
   };
 }
 
-/** `sessionId` : la session que le moteur écrit ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
-interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
+/** Reprises relues au plus pour une conversation, comme `LINEAGE_LIMIT` de la page. */
+const CONVERSATION_LIMIT = 32;
+
+/** La session du moteur et les sessions qu’elle reprend, lues dans `session.json`, sans boucle. */
+export function conversationChain(sessionsRoot: string, sessionId: string | undefined): string[] {
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return [];
+  const chain: string[] = [], seen = new Set<string>();
+  let next: unknown = sessionId;
+  while (typeof next === "string" && SESSION_ID.test(next) && !seen.has(next) && chain.length < CONVERSATION_LIMIT) {
+    seen.add(next);
+    chain.push(next);
+    try {
+      const identity = JSON.parse(readFileSync(join(sessionsRoot, next, "session.json"), "utf8")) as { resumedFrom?: unknown } | null;
+      next = identity?.resumedFrom;
+    } catch { break; }
+  }
+  return chain;
+}
+
+/** Exécutions du dossier qui appartiennent à la conversation de `sessionId`, lue sous la racine des journaux réelle. */
+export async function conversationWorkflows(folder: string, sessionId: string | undefined, sessionsRoot: string | undefined): Promise<unknown> {
+  return readWorkflows(folder, sessionsRoot ? conversationChain(sessionsRoot, sessionId) : []);
+}
+
+/** `sessionId` : la session que le moteur écrit ; `sessionsRoot` : racine réelle de ses journaux ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
+interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
 
 /** Au-delà, une nouvelle session demande de relancer le lanceur : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -171,12 +195,15 @@ export class Engines implements Supervisor {
       if (!path || engine.access) return;
       try {
         const access = readEngineAccess(path);
-        const sessionId = basename(dirname(path));
+        // Le fichier de connexion est `<racine des journaux>/<session>/engine.json`.
+        const sessionDirectory = dirname(path);
+        const sessionId = basename(sessionDirectory);
+        engine.sessionsRoot = dirname(sessionDirectory);
         if (SESSION_ID.test(sessionId)) engine.sessionId = sessionId;
         // Avec --resume sans identifiant, seul le journal sait quelle session le moteur a choisie.
         if (resumeAt >= 0 && !engine.resumed) {
           try {
-            const { resumedFrom } = JSON.parse(readFileSync(join(dirname(path), "session.json"), "utf8"));
+            const { resumedFrom } = JSON.parse(readFileSync(join(sessionDirectory, "session.json"), "utf8"));
             if (typeof resumedFrom === "string" && SESSION_ID.test(resumedFrom)) engine.resumed = resumedFrom;
           } catch { /* Journal absent : seule la session courante est connue. */ }
         }
@@ -191,7 +218,7 @@ export class Engines implements Supervisor {
   async workflows(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
     if (!current) throw new Error("Session indisponible.");
-    return readWorkflows(current.folder);
+    return conversationWorkflows(current.folder, current.sessionId, current.sessionsRoot);
   }
 
   async home(engine: string): Promise<unknown> {

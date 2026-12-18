@@ -146,7 +146,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
 
 ### Watch it, steer it
 
-`@observe` records each call as a step in `.harness-state/workflows`, with its kind, status and timing. In the web page (`npm run gui`), the **Workflows** panel lists these steps live, including those that raised or were interrupted.
+`@observe` records each call as a step in `.harness-state/workflows/<session>/` when it runs in an Octave session that keeps a save (chat, web page), `.harness-state/workflows/` otherwise, with its kind, status and timing. In the web page (`npm run gui`), the **Workflows** panel lists these steps live, including those that raised or were interrupted.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/en/octave-workflows-mobile.svg">

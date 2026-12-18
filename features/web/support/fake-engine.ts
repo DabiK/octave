@@ -30,9 +30,9 @@ export class FakeEngine {
   private cells = 0;
   private extra: Partial<FakeSession> = {};
 
-  /** `resumedFrom` : la session que ce moteur reprend, comme `--resume`. */
-  constructor(options: { resumedFrom?: string } = {}) {
-    this.log = new SessionLog({ root: this.root, model: "openai/gpt-essai", mode: "chat", environment: {}, ...(options.resumedFrom ? { resumedFrom: options.resumedFrom } : {}) });
+  /** `resumedFrom` : la session que ce moteur reprend, comme `--resume`. `cwd` : dossier réel des sessions du scénario. */
+  constructor(options: { resumedFrom?: string; cwd?: string } = {}) {
+    this.log = new SessionLog({ root: this.root, ...(options.cwd ? { cwd: options.cwd } : {}), model: "openai/gpt-essai", mode: "chat", environment: {}, ...(options.resumedFrom ? { resumedFrom: options.resumedFrom } : {}) });
     this.hub = new EngineHub(this.session(), this.log);
   }
 

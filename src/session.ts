@@ -362,7 +362,10 @@ export class AgentSession {
       options.onTrace?.(event);
     } } : options, "main");
     const resumeStarted = options.resume ? performance.now() : 0;
-    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, { displayChars: options.replDisplayChars });
+    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, {
+      displayChars: options.replDisplayChars,
+      ...(options.resumeSave ? { sessionId: options.resumeSave.sessionId } : {}),
+    });
     try {
       const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project", options.subagents === "enabled");
       signal?.throwIfAborted();
@@ -1170,6 +1173,7 @@ export class AgentSession {
         throw new AgentRunError("Agent enfant leaf : délégation récursive et services hôte indisponibles.");
       }, child.cwd, hooks.observe, {
         displayChars: this.options.replDisplayChars,
+        ...(this.options.resumeSave ? { sessionId: this.options.resumeSave.sessionId } : {}),
         kernel: launcher && { launcher, launch: {
           agentId: child.id, kind: fork ? "fork" : "spawn", signal: child.launch.signal,
           isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory,

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,28 @@ def perform(step, name, model, original, saved, feedback, lock, candidate):
         return agent(step, name, model, source, dict(diff=diff, tests=saved["validate"]), lock)
     return dict(ok=True, diff=diff, sha256=hashlib.sha256(source.encode()).hexdigest(),
                 tests=saved["validate"]["count"], review=saved["review"]["reason"])
+
+
+def record_session(folder):
+    session = os.environ.get("OCTAVE_SESSION_ID", "")
+    if not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", session):
+        return
+    path = folder / "sessions"
+    try:
+        try:
+            regular = stat.S_ISREG(path.lstat().st_mode)
+        except FileNotFoundError:
+            regular = None
+        if regular is False:
+            return
+        if regular and session in {line.strip() for line in path.read_text(encoding="utf-8").splitlines()}:
+            return
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
+            stream.write(session + "\n")
+    except (OSError, UnicodeError):
+        return
 
 
 def initialize(db, args):
@@ -284,6 +307,7 @@ def main():
             db.execute("UPDATE run SET pause=1")
             emit(id=args.id, pause_requested=True)
         else:
+            record_session(path)
             drive(db, args, owner.fileno())
 
 

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { localKernel, localKernelRoot } from "./infra/local-kernel.ts";
+import { SESSION_ID_PATTERN } from "./session-log.ts";
 import type { KernelLaunch, KernelLauncher, KernelProcess } from "./ports/kernel.ts";
 import { ReplImages } from "./repl-images.ts";
 
@@ -53,6 +54,7 @@ const INTERRUPT_GRACE_MS = 4_000;
 export interface RuntimeOptions {
   displayChars?: number;
   kernel?: { launcher: KernelLauncher; launch: Omit<KernelLaunch, "cwd"> };
+  sessionId?: string;
 }
 export interface RuntimeHistory { sequence: number; outputs: [string, CellResult][] }
 
@@ -157,13 +159,17 @@ export class PythonRuntime {
     if (!Number.isSafeInteger(displayChars) || displayChars < 1024 || displayChars > MAX_CELL_CHARS) {
       throw new Error(`displayChars : 1024..${MAX_CELL_CHARS} unités UTF-16 requises.`);
     }
+    const sessionId = options.sessionId;
+    if (sessionId !== undefined && (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId))) {
+      throw new Error("sessionId : UUID complet requis.");
+    }
     const directory = resolve(cwd ?? localKernelRoot);
     const { kernel } = options;
     const { launcher, launch } = kernel ?? { launcher: localKernel, launch: { agentId: "main", kind: "main" } };
     const signal = kernel?.launch.signal;
     signal?.throwIfAborted();
     const launched = Date.now();
-    const child = await launcher.start({ ...launch, cwd: directory });
+    const child = await launcher.start({ ...launch, cwd: directory, ...(sessionId !== undefined ? { sessionId } : {}) });
     const runtime = new PythonRuntime(child, directory, displayChars, !kernel, onEvent, hostHandler, onCell);
     const waiting = Date.now();
     const timeout = child.readyTimeoutMs ?? DEFAULT_READY_MS;

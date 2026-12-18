@@ -29,7 +29,7 @@ Given("le dossier {texte} ouvert ensuite, sans session", function (this: OctaveW
 });
 
 Given("une autre session {texte} servie par un second moteur du lanceur", function (this: OctaveWorld, title: string) {
-  const engine = new FakeEngine();
+  const engine = new FakeEngine({ cwd: this.engine.log.identity.cwd });
   settledTurn(engine, title);
   homeLauncher(this).serve("m1", engine, { title, folder: PAGE_FOLDER });
 });

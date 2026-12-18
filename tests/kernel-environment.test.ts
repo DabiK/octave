@@ -10,6 +10,7 @@ import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
 import { PythonRuntime } from "../src/python-runtime.ts";
 import type { RuntimeEvent } from "../src/python-runtime.ts";
 import { AgentSession } from "../src/session.ts";
+import { SessionLog } from "../src/session-log.ts";
 import { createModelAccess } from "../src/models.ts";
 
 const boot = `import sys\nsys.path.insert(0, ${JSON.stringify(resolve("python"))})\nfrom harness_shell import bash, environment`;
@@ -43,7 +44,7 @@ import os, json, pathlib, subprocess, tempfile
 assert os.environ['HOME'] == ${JSON.stringify(home)}
 assert os.getcwd() == os.path.realpath(${JSON.stringify(cwd)})
 assert os.path.expanduser('~') == os.environ['HOME']
-for key in ('HARNESS_TEST_SECRET', 'HARNESS_TEST_ARBITRARY', 'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'NODE_OPTIONS'):
+for key in ('HARNESS_TEST_SECRET', 'HARNESS_TEST_ARBITRARY', 'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'NODE_OPTIONS', 'OCTAVE_SESSION_ID'):
     assert key not in os.environ
 assert os.environ['PYTHONPATH'] != '/must-not-inherit'
 info = environment()
@@ -249,6 +250,74 @@ function cell(model: Model<Api>, code: string) {
   queueMicrotask(() => { stream.push({ type: "done", reason: "toolUse", message }); stream.end(); });
   return stream;
 }
+
+test("session Pi hors ligne : le Python de la session et son shell portent OCTAVE_SESSION_ID", posix, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-session-id-"));
+  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel modèle"); } },
+    "openai/gpt-4.1-mini", undefined, { resourceDiscovery: "none", subagents: "disabled",
+      resumeSave: { directory: log.directory, sessionId: log.identity.sessionId } });
+  try {
+    const sessionId = log.identity.sessionId;
+    const result = await session.runtime.execute(`
+import os, json, subprocess, sys
+assert os.environ['OCTAVE_SESSION_ID'] == ${JSON.stringify(sessionId)}
+child = json.loads(subprocess.check_output([sys.executable, '-c', 'import os,json; print(json.dumps(os.environ.get("OCTAVE_SESSION_ID")))'], text=True))
+assert child == ${JSON.stringify(sessionId)}
+r = await bash('printf "%s" "$OCTAVE_SESSION_ID"')
+assert r.exit_code == 0 and r.output == ${JSON.stringify(sessionId)}
+`);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+  } finally {
+    await session.close();
+    try { log.finish("finished"); } catch { /* journal déjà fermé */ }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("un worker de la session voit OCTAVE_SESSION_ID du parent et le transmet à son shell", posix, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harness-worker-session-id-"));
+  const log = new SessionLog({ root: directory, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const sessionId = log.identity.sessionId;
+  const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const reply = (model: Model<Api>, code?: string, text = "fini") => {
+    const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), usage,
+      content: code ? [{ type: "toolCall", id: "appel", name: "python_repl", arguments: { code } }] : [{ type: "text", text }],
+      stopReason: code ? "toolUse" : "stop" };
+    const events = createAssistantMessageEventStream();
+    queueMicrotask(() => { events.push({ type: "done", reason: code ? "toolUse" : "stop", message }); events.end(); });
+    return events;
+  };
+  const workerCode = `import os
+assert os.environ["OCTAVE_SESSION_ID"] == ${JSON.stringify(sessionId)}
+r = await bash('printf "%s" "$OCTAVE_SESSION_ID"')
+assert r.exit_code == 0 and r.output == ${JSON.stringify(sessionId)}
+await task.finish(dict(status="done", artifact={"session": os.environ["OCTAVE_SESSION_ID"]}, checks=[], remaining=[]))`;
+  const mainCode = `h = await task.spawn("relève la variable", name="worker")
+row = await task.wait(h)
+assert row.status == "done", repr(row)
+assert row.artifact["session"] == ${JSON.stringify(sessionId)}, repr(row)
+print("WORKER_OK")`;
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const request = JSON.stringify(context.messages.find(message => message.role === "user"));
+    const main = request.includes("Vérifie le worker");
+    const finished = context.messages.some(message => message.role === "toolResult");
+    return finished ? reply(model, undefined, main ? "Vérifié." : "Terminé.") : reply(model, main ? mainCode : workerCode);
+  } }, "openai/gpt-4.1-mini", undefined, { resourceDiscovery: "none", subagents: "enabled",
+    resumeSave: { directory: log.directory, sessionId } });
+  try {
+    assert.equal(await session.run("Vérifie le worker"), "Vérifié.");
+    const failed = session.agent.state.messages.filter(message => message.role === "toolResult" && message.isError);
+    assert.deepEqual(failed, []);
+  } finally {
+    await session.close();
+    try { log.finish("finished"); } catch { /* journal déjà fermé */ }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("session Pi hors ligne : bash/environment préchargés parent et enfant, outil unique et traces", posix, async () => {
   const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });

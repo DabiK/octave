@@ -4,6 +4,7 @@ import fcntl
 import json
 import heapq
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -11,9 +12,16 @@ import sys
 from contextlib import closing
 
 STATE = Path(sys.argv[1]).resolve() / ".harness-state"
+SESSION_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+CONVERSATION = set()
+for raw in sys.argv[2:]:
+    if not SESSION_ID.fullmatch(raw):
+        sys.exit("Identifiant de session invalide.")
+    CONVERSATION.add(raw)
 STEPS = {"baseline": "Diagnostic", "implement": "Modification", "validate": "Validation",
          "review": "Revue", "deliver": "Livraison"}
 LIMIT = 64
+SESSIONS_LIMIT = 64_000
 
 
 def busy(handle):
@@ -28,6 +36,26 @@ def busy(handle):
 def safe(path, limit):
     if path.resolve() != path or not path.is_file() or path.stat().st_size > limit or path.stat().st_nlink != 1:
         raise ValueError()
+
+
+def safe_directory(path):
+    return path.resolve() == path and not path.is_symlink() and path.is_dir()
+
+
+def sessions_of(folder):
+    path = folder / "sessions"
+    with os.scandir(folder) as entries:
+        entry = next((item for item in entries if item.name == "sessions"), None)
+    if entry is None:
+        return None
+    safe(path, SESSIONS_LIMIT)
+    text = path.read_text(encoding="utf-8")
+    found = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if SESSION_ID.fullmatch(line):
+            found.add(line)
+    return found
 
 
 def observed(path):
@@ -134,28 +162,95 @@ def factory(folder):
 
 
 def read():
-    runs, ignored = [], 0
-    for directory, pattern, reader in (("workflows", r"[a-f0-9]{32}\.jsonl", observed),
-                                       ("factory", r"[a-z0-9][a-z0-9_-]{0,63}", factory)):
-        folder = STATE / directory
-        if folder.resolve() != folder or not folder.is_dir():
-            continue
+    runs, ignored, archived = [], 0, 0
+    workflows = STATE / "workflows"
+    if safe_directory(workflows):
         latest = []
-        for path in folder.iterdir():
-            if not re.fullmatch(pattern, path.name) or path.is_symlink():
-                continue
-            try:
-                modified = (path / "state.db" if reader is factory else path).lstat().st_mtime_ns
-            except OSError:
-                ignored += 1
-                continue
-            heapq.heappush(latest, (modified, path))
-            if len(latest) > LIMIT:
-                heapq.heappop(latest)
-                ignored += 1
+        with os.scandir(workflows) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.name in CONVERSATION:
+                    if not entry.is_dir(follow_symlinks=False) or path.resolve() != path:
+                        continue
+                    try:
+                        with os.scandir(path) as files:
+                            for file in files:
+                                if not re.fullmatch(r"[a-f0-9]{32}\.jsonl", file.name) or file.is_symlink():
+                                    continue
+                                if not file.is_file(follow_symlinks=False):
+                                    ignored += 1
+                                    continue
+                                try:
+                                    modified = file.stat(follow_symlinks=False).st_mtime_ns
+                                except OSError:
+                                    ignored += 1
+                                    continue
+                                heapq.heappush(latest, (modified, Path(file.path)))
+                                if len(latest) > LIMIT:
+                                    heapq.heappop(latest)
+                                    ignored += 1
+                    except OSError:
+                        ignored += 1
+                elif re.fullmatch(r"[a-f0-9]{32}\.jsonl", entry.name):
+                    if entry.is_symlink():
+                        continue
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            archived += 1
+                        else:
+                            ignored += 1
+                    except OSError:
+                        ignored += 1
         for _, path in latest:
             try:
-                run = reader(path)
+                run = observed(path)
+                if not math.isfinite(run["started"]):
+                    raise ValueError()
+                json.dumps(run, allow_nan=False)
+                runs.append(run)
+            except (TypeError, KeyError, ValueError, IndexError, AttributeError, OSError, sqlite3.Error, RecursionError):
+                ignored += 1
+    factory_root = STATE / "factory"
+    if safe_directory(factory_root):
+        latest = []
+        with os.scandir(factory_root) as entries:
+            for entry in entries:
+                if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", entry.name) or entry.is_symlink():
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    ignored += 1
+                    continue
+                path = Path(entry.path)
+                try:
+                    sessions = sessions_of(path)
+                except (TypeError, KeyError, ValueError, IndexError, AttributeError, OSError, UnicodeError):
+                    ignored += 1
+                    continue
+                if not sessions:
+                    # Sans registre ou sans session valide : exécution hors session, si c'en est une.
+                    try:
+                        os.stat(path / "state.db", follow_symlinks=False)
+                    except OSError:
+                        continue
+                    archived += 1
+                    continue
+                if not sessions & CONVERSATION:
+                    continue
+                try:
+                    modified = os.stat(path / "state.db", follow_symlinks=False).st_mtime_ns
+                except OSError:
+                    ignored += 1
+                    continue
+                heapq.heappush(latest, (modified, path))
+                if len(latest) > LIMIT:
+                    heapq.heappop(latest)
+                    ignored += 1
+        for _, path in latest:
+            try:
+                run = factory(path)
                 if not math.isfinite(run["started"]):
                     raise ValueError()
                 json.dumps(run, allow_nan=False)
@@ -170,7 +265,7 @@ def read():
             ignored += len(runs) - index
             runs = runs[:index]
             break
-    return dict(runs=runs, ignored=ignored)
+    return dict(runs=runs, ignored=ignored, archived=archived)
 
 
 print(json.dumps(read()))

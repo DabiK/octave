@@ -1,12 +1,13 @@
 // Lanceur simulé de l'accueil et des sessions : dossiers retenus et journaux réels sur disque (gui/server/home.ts),
 // lignes de session aux dates choisies par le scénario, et moteurs simulés servis sous leur identifiant.
 // Il répond à une demande de lancement par un moteur simulé réglé sur cette demande ; la fenêtre de choix de dossier rend le dossier prévu.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { After } from "@cucumber/cucumber";
 import { readHome, readJournal, rememberFolder } from "../../../gui/server/home.ts";
 import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
+import { conversationWorkflows } from "../../../gui/server/launch.ts";
 import type { Supervisor } from "../../../gui/server/static.ts";
 import { SessionLog } from "../../../src/session-log.ts";
 import { FakeControl } from "./fake-control.ts";
@@ -182,6 +183,20 @@ export class HomeLauncher implements Supervisor {
     return { session: row.session, events, truncated: false };
   }
 
+  /** Le vrai lecteur lit le dossier réel de la session servie ; sa lignée est celle du lanceur, lue dans les journaux. */
+  async workflows(engine: string): Promise<unknown> {
+    const active = this.world.engines.get(engine);
+    if (!active) throw new Error("Session indisponible.");
+    const identity = active.log.identity;
+    const sessionsRoot = this.environment.HARNESS_SESSION_LOG_DIR;
+    const directory = join(sessionsRoot, identity.sessionId);
+    if (!existsSync(join(directory, "session.json"))) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      writeFileSync(join(directory, "session.json"), readFileSync(join(active.log.directory, "session.json")), { mode: 0o600 });
+    }
+    return conversationWorkflows(identity.cwd, identity.sessionId, sessionsRoot);
+  }
+
   async pickFolder(): Promise<string | undefined> { return this.picked; }
 
   /**
@@ -194,7 +209,7 @@ export class HomeLauncher implements Supervisor {
       if (id) return id;
     }
     if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
-    const engine = new FakeEngine();
+    const engine = new FakeEngine({ cwd: request.folder });
     const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { openai: "oauth", "opencode-go": "key" });
     control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
     engine.hub.bindControl(control);

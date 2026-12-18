@@ -36,8 +36,9 @@ When("le journal de {texte} répond", function (this: OctaveWorld, message: stri
 
 Given("la session de la page reprend la session {texte}, avec {int} variables Python restaurées", async function (this: OctaveWorld, message: string, restored: number) {
   const from = homeLauncher(this).pastId(message);
+  const cwd = this.engine.log.identity.cwd;
   await this.engine.close();
-  this.engine = new FakeEngine({ resumedFrom: from });
+  this.engine = new FakeEngine({ resumedFrom: from, cwd });
   this.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored }));
 });
 
@@ -53,8 +54,9 @@ Given("une reprise de la session {texte} du dossier {texte}, fermée avant tout 
 
 /** Moteur de la page relancé comme par `--resume` de `from` : un nouveau journal, ouvert sur le bilan de la reprise. */
 async function resumePage(world: OctaveWorld, from: string): Promise<void> {
+  const cwd = world.engine.log.identity.cwd;
   await world.engine.close();
-  world.engine = new FakeEngine({ resumedFrom: from });
+  world.engine = new FakeEngine({ resumedFrom: from, cwd });
   world.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored: 0 }));
 }
 
