@@ -2,7 +2,7 @@
 // Aucun message n'est envoyé : aucun modèle n'est appelé. Prérequis : npm ci à la racine, npm --prefix desktop ci, page construite.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -364,16 +364,19 @@ test("le point d'entrée donne au lanceur le Node, le dépôt et ses clés, et r
     OCTAVE_ENV_FILE: join(box.env.OCTAVE_HOME, ".env.local"), ELECTRON_RUN_AS_NODE: null }, "les clés du dépôt, jamais celles du projet");
 });
 
-test("le point d'entrée résout OCTAVE_HOME et OCTAVE_ENV_FILE depuis le dossier de la commande", timeout, async t => {
+test("le point d'entrée résout OCTAVE_NODE, OCTAVE_HOME et OCTAVE_ENV_FILE depuis le dossier de la commande", timeout, async t => {
   const box = sandbox(t);
   fakeHome(box, ENV_LAUNCHER);
+  mkdirSync(join(box.root, "bin"));
+  symlinkSync(process.execPath, join(box.root, "bin", "node"));
   // Chemins relatifs au dossier de la commande ; le lanceur tourne, lui, dans le projet.
-  Object.assign(box.env, { OCTAVE_HOME: "octave", OCTAVE_ENV_FILE: "cles.env" });
+  Object.assign(box.env, { OCTAVE_NODE: "./bin/node", OCTAVE_HOME: "octave", OCTAVE_ENV_FILE: "cles.env" });
   const entry = startEntry(box, [], { cwd: box.root });
   assert.deepEqual(await entry.exited, { code: 3, signal: null }, entry.output.stderr);
   const line = entry.output.stderr.split("\n").find(text => text.startsWith("ENV "));
   const root = realpathSync(box.root);
   const received = JSON.parse(line.slice(4));
+  assert.equal(received.OCTAVE_NODE, join(root, "bin", "node"));
   assert.equal(received.OCTAVE_HOME, join(root, "octave"));
   assert.equal(received.OCTAVE_ENV_FILE, join(root, "cles.env"), "jamais <projet>/cles.env");
 });

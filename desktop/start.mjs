@@ -37,8 +37,10 @@ if (!packaged && !development) {
 }
 // Chemins résolus depuis le dossier de la commande : le lanceur, lui, tourne dans le dossier de travail.
 const home = resolve(process.env.OCTAVE_HOME?.trim() || join(desktop, ".."));
+// Un nom nu (`node`) reste à chercher dans le PATH ; un chemin est résolu.
+const node = process.env.OCTAVE_NODE?.trim() || process.execPath;
 // Comme `octave --gui` : les clés du dépôt (.env.local), jamais celles du projet ouvert.
-const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: home,
+const env = { ...process.env, OCTAVE_NODE: /[\\/]/.test(node) ? resolve(node) : node, OCTAVE_HOME: home,
   OCTAVE_ENV_FILE: resolve(process.env.OCTAVE_ENV_FILE?.trim() || join(home, ".env.local")) };
 // Héritée d'un hôte bâti sur Electron, elle ferait tourner l'app comme un simple Node.
 delete env.ELECTRON_RUN_AS_NODE;
