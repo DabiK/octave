@@ -183,10 +183,25 @@ test("decide n'accepte qu'un modèle de décision", () => {
   assert.throws(() => access.resolveClassifier("opencode-go/inconnu"), /Modèle de décision inconnu du catalogue Pi : opencode-go\/inconnu\. Voir await decide\.models\(\)\./);
   assert.throws(() => access.resolveClassifier("jev-1.14"), /provider\/id/);
   assert.throws(() => access.resolveClassifier("anthropic/jev"), /Fournisseur non configuré/);
-  // Même contrôle d'accès que resolve.
+  // Accès contrôlé comme pour resolve, avec un message propre à decide.
   assert.throws(() => access.resolveClassifier("openai/gpt-6-luna"), /OPENAI_API_KEY absente/);
   assert.equal(access.resolveClassifier("openai/gpt-6-luna", { requireAuth: false }).type, "classifier");
   assert.throws(() => createModelAccess().resolveClassifier(decisionModel), /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
+});
+
+test("Sans accès, decide nomme le modèle, le fournisseur et la clé, sans conseil réservé aux agents", () => {
+  const refusal = (access: ReturnType<typeof createModelAccess>, selector: string) => {
+    try { access.resolveClassifier(selector); } catch (error) { return (error as Error).message; }
+    return assert.fail(`${selector} accepté sans accès`);
+  };
+  const go = refusal(createModelAccess(), decisionModel);
+  assert.equal(go, "decide : opencode-go/jev-1.14 indisponible : OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente pour le fournisseur opencode-go. Voir await decide.models().");
+  const openai = refusal(createModelAccess({ OPENCODE_GO_API_KEY: "test-go" }), "openai/gpt-6-luna");
+  assert.equal(openai, "decide : openai/gpt-6-luna indisponible : OPENAI_API_KEY absente pour le fournisseur openai ; une connexion ChatGPT n'ouvre pas ses modèles de décision. Voir await decide.models().");
+  // Mode ChatGPT (--chatgpt) : la ligne de commande n'y lit aucune clé.
+  const chatGPT = refusal(createModelAccess({}, { oauthOnly: true }), decisionModel);
+  assert.equal(chatGPT, "decide : opencode-go/jev-1.14 indisponible : le mode ChatGPT ignore les clés, dont OPENCODE_GO_API_KEY ou OPENCODE_API_KEY pour le fournisseur opencode-go. Voir await decide.models().");
+  for (const message of [go, openai, chatGPT]) assert.doesNotMatch(message, /\/model|\/login/);
 });
 
 test("Un appel de décision est compté dans l'usage du fournisseur", async t => {

@@ -502,3 +502,19 @@ test("journal : un échec levé avant l'appel (budget) ne reprend pas le callId 
     assert.equal(answers[1].usage.totalTokens, 0);
   } finally { await session.close(); log.finish("error"); rmSync(root, { recursive: true, force: true }); }
 });
+
+test("inspection : l'usage d'une décision s'ajoute au total de son agent", async t => {
+  const root = directory(); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "one-shot", model: modelName });
+  const usage = { input: 12, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { total: 0.0005 } };
+  const decision = { type: "decision_finished", model: "opencode-go/jev-1.14", questions: 1, stateChars: 10, durationMs: 3 };
+  log.onTrace({ ...decision, agentId: "main", status: "done", usage });
+  log.onTrace({ ...decision, agentId: "main", status: "error", error: "decide : échec du fournisseur (HTTP 500) ; message omis du journal.", usage });
+  // Sans usage (appel interrompu avant réponse), rien n'est compté.
+  log.onTrace({ ...decision, agentId: "main", status: "error", error: "decide : décision interrompue." });
+  log.onTrace({ ...decision, agentId: "child:1", status: "done", usage });
+  log.finish("finished");
+  const inspection = await inspectSession(root, log.identity.sessionId);
+  assert.deepEqual(inspection.workers.main!.usage, { responses: 2, input: 24, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 24, cost: { total: 0.001, totalFromProvider: false } });
+  assert.deepEqual(inspection.workers["child:1"]!.usage, { responses: 1, input: 12, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { total: 0.0005, totalFromProvider: false } });
+});

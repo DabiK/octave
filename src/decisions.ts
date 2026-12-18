@@ -7,6 +7,7 @@ import type { ReplObserver } from "./repl-tool.ts";
 /**
  * Requêtes `decide.*` du Python : un appel à un modèle de décision, sans agent ni transcript.
  * Ouvertes au principal, aux workers et aux branches, avec ou sans sous-agents : aucune ne crée d'agent.
+ * Seul un enfant lancé avec authorize= en est privé (voir `runChild`) : l'appel part de l'hôte, hors de son filtre.
  * La trace `decision_finished` ne porte que des noms, des tailles et des compteurs : ni l'état, ni les questions, ni les réponses.
  */
 
@@ -123,6 +124,11 @@ export class DecisionService {
     const { selector, state, questions } = classifyRequest(data);
     const model = this.access.resolveClassifier(selector);
     const release = await this.slots.acquire(signal);
+    // La place a pu être donnée juste avant l'annulation, qui ne retire alors plus rien de la file : la rendre sans appeler.
+    if (signal.aborted) {
+      release();
+      throw new AgentRunError("decide : attente interrompue avant l'appel au modèle.");
+    }
     const names = Object.keys(questions), started = performance.now();
     let result: ClassifierResult | undefined, status: number | undefined;
     try {
@@ -143,16 +149,16 @@ export class DecisionService {
         `decide : échec du fournisseur${status ? ` (HTTP ${status})` : ""} ; message omis du journal.`);
     }
     // Jamais de réponse partielle : chaque question a sa réponse, du même type qu'elle.
-    const answers: Record<string, ClassifierAnswer> = {};
-    for (const name of names) {
-      const answer = result.answers?.[name], expected = questions[name]!.type;
+    // Propriétés propres seulement : une question peut s'appeler __proto__ ou toString.
+    const answers = Object.fromEntries(names.map(name => {
+      const answer = result.answers && Object.hasOwn(result.answers, name) ? result.answers[name] : undefined, expected = questions[name]!.type;
       if (!answer) return fail(`decide : réponse manquante pour la question ${JSON.stringify(name)}.`, "decide : réponse manquante pour une question.");
       if (answer.type !== expected) {
         fail(`decide : réponse d'un autre type que la question ${JSON.stringify(name)} (${String(answer.type)} au lieu de ${expected}).`,
           "decide : réponse d'un autre type que sa question.");
       }
-      answers[name] = answer;
-    }
+      return [name, answer] as const;
+    })) as Record<string, ClassifierAnswer>;
     this.onTrace?.({ ...trace, status: "done" });
     return { model: `${model.provider}/${model.id}`, answers, usage: usage ?? null, durationMs };
   }

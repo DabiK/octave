@@ -1149,6 +1149,10 @@ export class AgentSession {
         }
         if (data.type === "task.request") return [prompt, ...child.corrections.map(c => c.content)].join("\n\n");
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferFinish(child.id, modelCallBudget.used, reminders));
+        // L'appel part de l'hôte, hors de la sandbox : un enfant filtré y ferait sortir ses données sans passer par authorize.
+        if (filter && typeof data.type === "string" && data.type.startsWith("decide.")) {
+          throw new AgentRunError("decide : indisponible pour un enfant lancé avec authorize= ; ses données sortiraient par l'hôte, hors de son filtre.");
+        }
         if (typeof data.type === "string" && ["shared.", "team.", "compaction.", "decide."].some(prefix => (data.type as string).startsWith(prefix))) {
           return this.handle(data, signal, child);
         }

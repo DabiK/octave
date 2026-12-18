@@ -2,6 +2,7 @@
 import json
 from rlm import host_request
 from harness_record import Record, record
+from harness_wait import wait_request
 
 _DEFAULT_INSTRUCTIONS = "Choisis le critère qui correspond le mieux à l'état."
 # Nom de l'unique question de la forme courte (choices=…).
@@ -94,7 +95,8 @@ Plusieurs décisions indépendantes : asyncio.gather. Détail : help(decide.__ca
         payload = {'state': _state(state), 'questions': asked}
         if model is not None:
             payload['model'] = model
-        reply = await host_request('decide.classify', payload)
+        # Annulable : une tâche Python annulée retire sa décision de la file, ou interrompt l'appel en vol.
+        reply = await wait_request('decide.classify', payload)
         usage = record(reply.get('usage'))
         if questions is None:
             answer = reply['answers'][_QUESTION]

@@ -503,6 +503,8 @@ export async function inspectSession(root: string, id: string, options: { worker
         if (event.data.usage) addUsage(worker, event.data.usage, event.data.usageResponses === 2 ? 2 : 1);
         if (!event.data.usage || event.data.usagePartial) worker.missingSummaryUsage = Number(worker.missingSummaryUsage ?? 0) + 1;
       }
+      // Une décision est une réponse du fournisseur : son usage compte dans le total de l'agent qui l'a demandée.
+      if (event.type === "decision_finished") addUsage(worker, event.data.usage);
       if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
       if (event.type === "agent_settled") Object.assign(worker, event.data);
       worker.lastEvent = event.type; worker.updatedAt = event.at;

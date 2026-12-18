@@ -7,8 +7,11 @@ import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ClassifierAnswer, ClassifierContext, Message } from "@earendil-works/pi-ai";
+import { DecisionService } from "../src/decisions.ts";
+import { localKernel } from "../src/infra/local-kernel.ts";
 import { createModelAccess, DEFAULT_DECISION_MODEL } from "../src/models.ts";
 import type { ModelAccess } from "../src/models.ts";
+import type { KernelLauncher } from "../src/ports/kernel.ts";
 import { AgentSession, LIMITS } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -393,4 +396,139 @@ print(r)`], classifier(calls), { onAgent: log.onAgent, onTrace: log.onTrace });
   assert.equal(decision!.data.status, "done");
   const recorded = JSON.stringify(decision);
   for (const answer of ["reponse-alpha", "0.8125", "0.0625", "probabilit", "Classe.", "Spam ?"]) assert.ok(!recorded.includes(answer), answer);
+});
+
+test("Une décision annulée depuis Python quitte la file sans appeler le modèle", { timeout: 30000 }, async t => {
+  const burst = 12;
+  let started = 0, aborted = 0, inFlight = 0, peak = 0, phase = 1;
+  const answer = classifier();
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const classify: Classify = async (model, context, options) => {
+    started++; inFlight++; peak = Math.max(peak, inFlight);
+    try {
+      if (phase === 1) {
+        // Attend l'annulation venue du Python, au plus 3 s : une annulation perdue échoue sur une assertion, pas sur le délai du test.
+        const signal = options?.signal;
+        const seen = await new Promise<boolean>(resolve => {
+          if (signal?.aborted) return resolve(true);
+          const timer = setTimeout(() => resolve(false), 3000);
+          signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(true); }, { once: true });
+        });
+        if (seen) aborted++;
+        // Un appel réel ne s'arrête pas à l'instant : les annulations des requêtes en file arrivent avant que la place ne se libère.
+        await sleep(50);
+        return { api: model.api, provider: model.provider, model: model.id, answers: {}, stopReason: "aborted", timestamp: Date.now() };
+      }
+      // Second tour : chaque appel attend que les huit places soient prises (au plus 2 s), preuve qu'aucune n'a fui.
+      const deadline = Date.now() + 2000;
+      while (peak < LIMITS.decisions && Date.now() < deadline) await sleep(5);
+      return answer(model, context, options);
+    } finally { inFlight--; }
+  };
+  const session = await principal(t, [`import asyncio
+try:
+    await asyncio.wait_for(asyncio.gather(*[decide({'n': i}, choices=['bug', 'question']) for i in range(${burst})]), 1)
+    raise AssertionError('délai non atteint')
+except TimeoutError:
+    print('annulé')`, "", `import asyncio
+rs = await asyncio.gather(*[decide({'n': i}, choices=['bug', 'question']) for i in range(${LIMITS.decisions})])
+assert all(r.choice == 'bug' for r in rs)
+print('ok')`], classify);
+  await session.runTurn("annuler");
+  await sleep(150);
+  assert.equal(aborted, LIMITS.decisions, "les décisions en vol reçoivent l'annulation du Python");
+  assert.equal(started, LIMITS.decisions, "les décisions en file ne partent jamais");
+  for (const deadline = Date.now() + 2000; inFlight > 0 && Date.now() < deadline;) await sleep(5);
+  assert.equal(inFlight, 0);
+  phase = 2; started = 0; peak = 0;
+  await session.runTurn("reprendre");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(started, LIMITS.decisions);
+  assert.equal(peak, LIMITS.decisions, "toutes les places sont rendues après l'annulation");
+});
+
+test("Un enfant lancé avec authorize= ne peut pas appeler decide", { timeout: 30000 }, async t => {
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const traces: Record<string, unknown>[] = [];
+  const launched: string[] = [];
+  // Sandbox simulée : les deux lancements délèguent au kernel local ; seul le second porte un filtre.
+  const childKernel: KernelLauncher = {
+    async start(launch) { launched.push("libre"); return localKernel.start(launch); },
+    async startAuthorized(launch) { launched.push("filtré"); return localKernel.start(launch); },
+  };
+  const turns = new Map<string, number>();
+  const session = await principal(t, [], classifier(calls), { childKernel, onTrace: event => traces.push(event) }, (model, context) => {
+    const request = lastUser(context.messages);
+    const turn = (turns.get(request) ?? 0) + 1;
+    turns.set(request, turn);
+    if (turn > 1) return reply(model);
+    if (request === "enfant filtré") return reply(model, `try:
+    await decide({'ticket': 'filtré'}, choices=['bug', 'question'])
+    raise AssertionError('decide accepté')
+except RuntimeError as error:
+    assert "decide : indisponible pour un enfant lancé avec authorize= ; ses données sortiraient par l'hôte, hors de son filtre." in str(error), error
+await task.finish(dict(status='done', artifact='refusé', checks=[], remaining=[]))`);
+    if (request === "enfant libre") return reply(model, `r = await decide({'ticket': 'libre'}, choices=['bug', 'question'])
+await task.finish(dict(status='done', artifact=r.choice, checks=[], remaining=[]))`);
+    return reply(model, `assert 'decide' in task.spawn.__doc__, task.spawn.__doc__
+a = await task.run('enfant filtré', authorize=lambda action: True)
+b = await task.run('enfant libre')
+assert a.status == 'done' and a.artifact == 'refusé', a
+assert b.status == 'done' and b.artifact == 'bug', b
+print('ok')`);
+  });
+  await session.run("filtrer");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.deepEqual(launched, ["filtré", "libre"]);
+  assert.deepEqual(calls.map(call => call.context.state), [{ ticket: "libre" }], "le modèle de décision ne voit jamais l'enfant filtré");
+  assert.deepEqual(traces.filter(event => event.type === "decision_finished").map(event => event.agentId), ["child:2"]);
+});
+
+test("Une question nommée __proto__ garde sa réponse", { timeout: 20000 }, async t => {
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const session = await principal(t, [`r = await decide({'ticket': 'proto'}, questions={
+    '__proto__': {'type': 'bool', 'instructions': 'Spam ?', 'criteria': {'true': 'oui', 'false': 'non'}},
+    'nature': {'type': 'choice', 'instructions': 'Classe.', 'criteria': {'bug': 'A', 'question': 'B'}},
+})
+assert set(r.answers.keys()) == {'__proto__', 'nature'}, r.answers
+assert r.answers['__proto__'].probability == 0.0625 and r.answers['nature'].choice == 'bug', r.answers
+print('ok')`], classifier(calls));
+  await session.run("proto");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.deepEqual(Object.keys(calls[0]!.context.questions), ["__proto__", "nature"]);
+  assert.ok(Object.hasOwn(calls[0]!.context.questions, "__proto__"));
+});
+
+const boolQuestion = { type: "bool", instructions: "Spam ?", criteria: { true: "oui", false: "non" } };
+
+test("Une réponse absente n'est pas lue sur le prototype", async () => {
+  const access: ModelAccess = { ...catalog, classify: async model => ({ api: model.api, provider: model.provider, model: model.id,
+    answers: {}, usage: structuredClone(usage), stopReason: "stop", timestamp: Date.now() }) };
+  const service = new DecisionService(access, 1);
+  await assert.rejects(service.handle("main", undefined, { type: "decide.classify", state: {}, questions: { toString: boolQuestion } }, new AbortController().signal),
+    /decide : réponse manquante pour la question "toString"\./);
+});
+
+test("Une décision annulée au moment où elle reçoit sa place n'appelle pas le modèle et rend la place", async () => {
+  const started: string[] = [];
+  let finishFirst!: () => void;
+  const firstHeld = new Promise<void>(resolve => { finishFirst = resolve; });
+  const answer = classifier();
+  const access: ModelAccess = { ...catalog, classify: async (model, context, options) => {
+    started.push(String(context.state.n));
+    if (context.state.n === "a") await firstHeld;
+    return answer(model, context, options);
+  } };
+  const second = new AbortController();
+  // La trace de « a » part juste après release() : la place vient d'être donnée à « b », qui n'écoute plus l'annulation de son attente.
+  const service = new DecisionService(access, 1, event => { if (event.type === "decision_finished" && started.length === 1) second.abort(); });
+  const ask = (n: string, signal: AbortSignal) => service.handle("main", undefined, { type: "decide.classify", state: { n }, questions: { spam: boolQuestion } }, signal);
+  const a = ask("a", new AbortController().signal);
+  const b = ask("b", second.signal);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  finishFirst();
+  await a;
+  await assert.rejects(b, /decide : attente interrompue avant l'appel au modèle\./);
+  await ask("c", new AbortController().signal);
+  assert.deepEqual(started, ["a", "c"], "« b » n'appelle pas le modèle et rend sa place à « c »");
 });

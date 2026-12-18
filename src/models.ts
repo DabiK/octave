@@ -123,6 +123,15 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       : `Utilisez /login ${provider} dans le chat.`;
     throw new AgentRunError(`${missing} ${action} La commande charge .env.local s'il existe.`);
   }
+  /** Accès d'un modèle de décision : ni /login ni /model, qui ne servent qu'aux agents. */
+  function requireClassifierAuth(selector: string, provider: string): void {
+    if (configured.has(provider)) return;
+    const key = provider === "opencode-go" ? "OPENCODE_GO_API_KEY ou OPENCODE_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : undefined;
+    const reason = options.oauthOnly ? `le mode ChatGPT ignore les clés${key ? `, dont ${key} pour le fournisseur ${provider}` : ""}`
+      : key ? `${key} absente pour le fournisseur ${provider}${provider === "openai" ? " ; une connexion ChatGPT n'ouvre pas ses modèles de décision" : ""}`
+      : `aucun accès configuré pour le fournisseur ${provider}`;
+    throw new AgentRunError(`decide : ${selector} indisponible : ${reason}. Voir await decide.models().`);
+  }
   return {
     async initialize(signal) {
       for (const provider of models.getProviders()) {
@@ -238,7 +247,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!model) throw new AgentRunError(models.getModel(provider, id)
         ? `${selector} est un modèle de chat : decide n'accepte qu'un modèle de décision. Voir await decide.models().`
         : `Modèle de décision inconnu du catalogue Pi : ${selector}. Voir await decide.models().`);
-      if (options?.requireAuth !== false) requireAuth(provider);
+      if (options?.requireAuth !== false) requireClassifierAuth(selector, provider);
       return model;
     },
     // L'accès réel compte : Pi retire les modèles qu'une connexion ne peut pas appeler (gpt-6-luna sous ChatGPT).

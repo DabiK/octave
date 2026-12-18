@@ -111,14 +111,14 @@ assert copie == r and copie.name == 'enfant' and sorted(copie) == sorted(r)`]);
 
 test("chaque façade se présente et documente ses méthodes", { timeout: 20_000 }, async () => {
   await principal([`import inspect
-facades = dict(task=task, team=team, repl=repl, process=process, web=web, user=user, shared=shared)
+facades = dict(task=task, team=team, repl=repl, process=process, web=web, user=user, shared=shared, decide=decide)
 for nom, facade in facades.items():
     assert type(facade).__doc__ and type(facade).__doc__.strip(), nom
     for methode, valeur in inspect.getmembers(type(facade), inspect.isfunction):
         if not methode.startswith('_'):
             assert valeur.__doc__ and valeur.__doc__.strip(), f'{nom}.{methode} sans documentation'
 assert type(shared.lots).__doc__ and repr(shared.lots).startswith('shared.lots') and 'print(shared.lots)' in repr(shared)
-for nom in ('task', 'team', 'repl', 'process', 'web', 'user'):
+for nom in ('task', 'team', 'repl', 'process', 'web', 'user', 'decide'):
     fiche = repr(facades[nom])
     assert fiche.startswith(nom) and f'{nom}.' in fiche and len(fiche) < 1200, (nom, fiche)
 assert 'task.fork' in repr(task) and 'task.finish' in repr(task) and 'help(task.spawn)' in repr(task)
@@ -148,6 +148,8 @@ await refuse(lambda: bash('true', timeout=-1), ValueError, 'timeout : durée pos
 await refuse(lambda: process.start(''), ValueError, 'command : texte non vide')
 await refuse(lambda: wait_any(), ValueError, 'sources :')
 await refuse(lambda: web.search('', limit=3), ValueError, 'query :')
+await refuse(lambda: decide({'a': 1}), ValueError, 'choices ou questions')
+await refuse(lambda: decide({'a': 1}, choices=['seul']), ValueError, 'choices :')
 try:
     process.get(-1)
 except KeyError as erreur:

@@ -174,6 +174,7 @@ Détail d'une méthode : help(task.spawn)."""
         authorize(action) est un filtre facultatif du principal, pour spawn, run et fork.
         Sandbox compatible obligatoire si fourni. Seul True autorise, dans les limites de l’hôte.
         Sans filtre, un enfant de la VM Gondolin modifie son dossier et accède au web public.
+        Un enfant filtré n'a pas decide : ses données sortiraient par l'hôte, hors de son filtre.
         La fonction (def ou async def) est copiée au lancement et exécutée côté hôte dans un Python
         dédié, pas dans ton REPL. Au-delà de 2 s par décision, le filtre cesse de donner des accords.
         Utilise une fonction autonome, rapide et sans effets de bord, sans secret ni appel à task.
