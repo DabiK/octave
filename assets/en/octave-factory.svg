@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="404" viewBox="0 0 960 404" role="img" aria-labelledby="title desc">
+  <title id="title">A software factory in one Python cell</title>
+  <desc id="desc">The agent fetches a GitLab ticket and asks decide() whether it is ready and what kind of change it asks for. A ticket that is not ready stops the run. Otherwise the agent routes it as a bug, a feature or docs. Sandboxed workers explore and develop, and a read-only reviewer checks each round: Sol twice, then Astra. The principal runs the tests, opens the merge request and merges it.</desc>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1" fill="#aaa0f3" opacity=".16"/>
+    </pattern>
+    <linearGradient id="bg" x2="1" y2=".6">
+      <stop stop-color="#23223d"/><stop offset="1" stop-color="#10121f"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="404" rx="18" fill="url(#bg)"/>
+  <rect y="64" width="960" height="326" fill="url(#grid)"/>
+  <path d="M0 64 H960" stroke="#42405b"/>
+  <path d="M31 24 L40 32 L31 40 M45 40 H55" stroke="#96ead2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="69" y="39" text-anchor="start" font-size="21" fill="#f3f2ff" font-family="ui-monospace, monospace" font-weight="600">python_repl</text>
+    <text x="928" y="39" text-anchor="end" font-size="17" fill="#ccc8e2">One cell · ticket to merge</text>
+    <path d="M160 196 H186" stroke="#91e4ce" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M248 256 V292" stroke="#d47a8b" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-dasharray="5 6"/>
+    <path d="M308 196 C332 196 328 132 352 132" stroke="#ffb996" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M572 132 C594 132 588 196 606 196" stroke="#ffb996" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M308 196 C332 196 328 196 352 196" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M572 196 C594 196 588 196 606 196" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M308 196 C332 196 328 260 352 260" stroke="#a9a5c8" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M572 260 C594 260 588 196 606 196" stroke="#a9a5c8" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M770 196 H796" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M790 190 L797 196 L790 202" stroke="#c1b2ff" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <rect x="338" y="72" width="446" height="244" rx="20" fill="#1b1a2e" fill-opacity=".55" stroke="#6d6a8a" stroke-dasharray="6 6"/>
+    <path d="M353.5 89 v-3.5 a4.5 4.5 0 0 1 9 0 v3.5" stroke="#ccc8e2" stroke-width="2" fill="none"/><rect x="351.5" y="89" width="13" height="10" rx="2" fill="#ccc8e2"/>
+    <text x="374" y="96" text-anchor="start" font-size="13" fill="#ccc8e2">VM · one authorize() per worker</text>
+    <rect x="28" y="156" width="132" height="80" rx="14" fill="#193337" stroke="#528f89"/>
+    <text x="94" y="186" text-anchor="middle" font-size="16" fill="#96ead2" font-family="ui-monospace, monospace">glab</text>
+    <text x="94" y="217" text-anchor="middle" font-size="19" fill="#f3f2ff" font-weight="600">Ticket</text>
+    <path d="M248 136 L308 196 L248 256 L188 196 Z" fill="#36311f" stroke="#a8924f" stroke-linejoin="round"/>
+    <text x="248" y="194" text-anchor="middle" font-size="15" fill="#ffe08a" font-family="ui-monospace, monospace">decide()</text>
+    <text x="248" y="214" text-anchor="middle" font-size="12" fill="#d9cfa6">ready · kind</text>
+    <rect x="176" y="292" width="144" height="30" rx="15" fill="#3a2228" stroke="#a35d6b"/>
+    <text x="248" y="312" text-anchor="middle" font-size="13" fill="#ff9fb0">not ready → stop</text>
+    <rect x="352" y="110" width="220" height="44" rx="22" fill="#392c30" stroke="#986a5d"/>
+    <text x="370" y="137" text-anchor="start" font-size="14" fill="#ffb996" font-family="ui-monospace, monospace">bug</text>
+    <text x="556" y="137" text-anchor="end" font-size="15" fill="#f3f2ff">reproduce, fix</text>
+    <rect x="352" y="174" width="220" height="44" rx="22" fill="#302b48" stroke="#78699d"/>
+    <text x="370" y="201" text-anchor="start" font-size="14" fill="#c7baff" font-family="ui-monospace, monospace">feature</text>
+    <text x="556" y="201" text-anchor="end" font-size="15" fill="#f3f2ff">explore, build</text>
+    <rect x="352" y="238" width="220" height="44" rx="22" fill="#27273e" stroke="#777491"/>
+    <text x="370" y="265" text-anchor="start" font-size="14" fill="#d0c8ff" font-family="ui-monospace, monospace">docs</text>
+    <text x="556" y="265" text-anchor="end" font-size="15" fill="#f3f2ff">write</text>
+    <rect x="606" y="126" width="164" height="140" rx="16" fill="#26243a" stroke="#8f86c9"/>
+    <text x="688" y="158" text-anchor="middle" font-size="18" fill="#f3f2ff" font-weight="600">Dev ⇄ Review</text>
+    <circle cx="644" cy="190" r="9" fill="#c7baff"/>
+    <text x="644" y="218" text-anchor="middle" font-size="13" fill="#c7baff" font-family="ui-monospace, monospace">Sol</text>
+    <circle cx="688" cy="190" r="9" fill="#c7baff"/>
+    <text x="688" y="218" text-anchor="middle" font-size="13" fill="#c7baff" font-family="ui-monospace, monospace">Sol</text>
+    <path d="M655 190 H675" stroke="#6d6a8a" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <circle cx="732" cy="190" r="9" fill="#ffb996"/>
+    <text x="732" y="218" text-anchor="middle" font-size="13" fill="#ffb996" font-family="ui-monospace, monospace">Astra</text>
+    <path d="M699 190 H719" stroke="#6d6a8a" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <text x="688" y="246" text-anchor="middle" font-size="13" fill="#ccc8e2">up to 3 rounds</text>
+    <rect x="800" y="156" width="132" height="80" rx="14" fill="#193337" stroke="#528f89"/>
+    <text x="866" y="186" text-anchor="middle" font-size="16" fill="#96ead2" font-family="ui-monospace, monospace">bash()</text>
+    <text x="866" y="217" text-anchor="middle" font-size="18" fill="#f3f2ff" font-weight="600">Test, merge</text>
+    <rect x="28" y="355" width="14" height="14" rx="4" fill="#193337" stroke="#528f89"/>
+    <text x="50" y="367" text-anchor="start" font-size="14" fill="#ccc8e2">Host: glab, git, tests, merge</text>
+    <rect x="322" y="355" width="14" height="14" rx="4" fill="none" stroke="#6d6a8a" stroke-dasharray="3 3"/>
+    <text x="344" y="367" text-anchor="start" font-size="14" fill="#ccc8e2">VM: workers filtered by authorize()</text>
+    <text x="932" y="367" text-anchor="end" font-size="14" fill="#ccc8e2">Steps traced by @observe</text>
+  </g>
+</svg>

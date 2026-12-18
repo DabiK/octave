@@ -9,7 +9,7 @@
 <h1 align="center">Octave</h1>
 
 <p align="center">
-  <strong>Un agent Pi. Un Python persistant. Des tâches déléguées.</strong>
+  <strong>Un agent Pi. Un outil Python. Des workflows qu’il écrit, arbitre et pilote.</strong>
 </p>
 
 <p align="center">
@@ -17,20 +17,191 @@
 </p>
 
 <p align="center">
+  <a href="#une-usine-logicielle-dans-une-cellule">Usine logicielle</a> ·
   <a href="#démarrage">Démarrage</a> ·
-  <a href="#modèles-et-accès">Modèles et accès</a> ·
-  <a href="#dans-le-terminal">Dans le terminal</a> ·
+  <a href="#dautres-exemples-en-une-cellule">Autres exemples</a> ·
   <a href="#sous-le-capot">Sous le capot</a> ·
   <a href="#limites">Limites</a>
 </p>
 
 ---
 
-## Un seul outil. L’agent écrit la suite.
+## Un seul outil. L’agent écrit le workflow.
 
-**Octave est un harnais agentique à outil unique** (*single-tool harness*). Son seul outil, `python_repl`, donne à l’agent un environnement Python persistant. Il peut y écrire une fonction, l’exécuter et décider quels agents lancer en fonction du résultat.
+**Octave est un harnais agentique à outil unique** (*single-tool harness*). Son seul outil, `python_repl`, donne à l’agent un environnement Python persistant. L’agent y écrit lui-même le workflow. Il récupère, décide, délègue, vérifie et recommence, puis lit ses propres traces pour piloter le flux.
 
-**Harness as code.** Donnez un objectif à [Octave](#démarrage) en langage naturel. L’agent écrit le déroulement de la tâche en Python. Chaque exemple associe une demande à essayer et le code que l’agent peut exécuter.
+**Des primitives, pas des règles.** Octave fournit les briques : workers, portes de décision, filtres de permissions et suivi en direct de chaque workflow. Les seuils, les routes et les règles restent dans le code que l’agent écrit pour votre dépôt.
+
+## Une usine logicielle dans une cellule
+
+> Emmène le ticket GitLab 123 jusqu’à une MR fusionnée. Arrête-toi s’il n’est pas prêt. Oriente-le selon sa nature. Donne deux tours au dev avec Sol, puis passe à Astra si la revue refuse encore. Lance les tests avant de fusionner.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/octave-usine-mobile.svg">
+  <img src="assets/octave-usine.svg" alt="L’agent récupère le ticket avec glab. decide() vérifie s’il est prêt et de quelle nature est le changement, puis l’oriente : bug, feature ou docs. Dans une VM, chaque worker a son propre filtre authorize(). Dev et revue s’enchaînent en trois tours au plus : Sol, Sol, puis Astra. Le principal lance les tests et fusionne.">
+</picture>
+
+```python
+import sys
+sys.path.insert(0, ".agents/skills/factory")    # le skill Factory, gardé dans le projet
+from observe import observe
+
+SOL, ASTRA = "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"
+ROUTES = {                        # la forme du flux dépend du ticket
+    "bug":     ("Trouve la cause du bug et comment le reproduire.", [SOL, SOL, ASTRA]),
+    "feature": ("Trouve où la fonctionnalité doit s’insérer.", [SOL, SOL, ASTRA]),
+    "docs":    ("Liste les pages à mettre à jour.", [SOL]),
+}
+STAGE = "git add -A && git reset -q -- .harness-state"   # l’état d’Octave hors des commits
+
+def step(name, kind="step"):      # chaque appel devient une ligne du panneau Workflows
+    return observe(kind=kind, name=name)(task.run)
+
+@observe(kind="workflow", name="Usine logicielle")
+async def factory(iid):
+    ticket = (await bash(f"glab issue view {iid} --comments")).output[:20000]
+    gate = await decide(ticket, questions={
+        "ready": {"type": "bool", "instructions": "Peut-on commencer sans deviner ?",
+                  "criteria": {"true": "Besoin clair", "false": "Questions ouvertes"}},
+        "kind": {"type": "choice", "instructions": "Que demande le ticket ?",
+                 "criteria": {"bug": "Défaut", "feature": "Ajout", "docs": "Docs"}},
+    })
+    if gate.answers["ready"].probability < 0.8:
+        return "pas prêt"
+    kind = gate.answers["kind"].choice
+    goal, models = ROUTES[kind]
+    brief = await step(f"Explorer · {kind}")(f"{goal}\n{ticket}", authorize=read_only)
+    findings = brief.artifact or brief.answer_text
+    blocking = []
+    for model in models:          # Sol, encore Sol, puis Astra
+        todo = f"Implémente le ticket.\n{findings}\nEncore bloquant : {blocking}"
+        await step(f"Dev · {model}")(todo, model=model, authorize=edit_code)
+        diff = (await bash(f"{STAGE} && git diff --cached")).output[-30000:]
+        review = await step("Revue", "validation")(f"Relis ce diff.\n{diff}",
+                                                    deliverable="{'blocking': [...]}",
+                                                    authorize=read_only)
+        verdict = review.artifact if isinstance(review.artifact, dict) else {}
+        blocking = verdict.get("blocking", ["aucun verdict"])
+        if not blocking:
+            break
+    else:
+        return "revue refusée"
+    if (await bash("npm run test")).exit_code:
+        return "tests en échec"
+    await bash(f"git switch -c ticket-{iid} && git commit -qm 'Corrige #{iid}'")
+    # --fill pousse la branche ; si un pipeline tourne, glab fusionne quand il passe
+    return (await bash("glab mr create --fill --yes && glab mr merge --yes")).output
+
+await factory(123)
+```
+
+**Chaque décision de ce flux est du code écrit par l’agent.** Le seuil de préparation, la route de chaque nature de ticket, le modèle de chaque tour et les permissions de chaque worker sont du Python ordinaire. Demandez une autre politique : l’agent réécrit la cellule, sans fichier de configuration à modifier. Le relecteur ne voit que le diff, jamais le résumé du dev, et un verdict absent compte comme un refus. Le ticket et le diff sont coupés pour tenir dans la consigne d’un enfant, limitée à 32 768 caractères. Les filtres `read_only` et `edit_code` sont définis [plus bas](#des-permissions-écrites-pour-chaque-worker).
+
+> [!NOTE]
+> Cette cellule montre ce que l’agent peut écrire ; ce n’est pas une commande intégrée. Pour la lancer, connectez `glab` et faites tourner les enfants dans la [VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental). Copiez le [skill Factory](showcase/factory/.agents/skills/factory/SKILL.md) dans `.agents/skills/factory` de votre projet et commitez-le. Donnez à Octave une clé API pour le modèle de décision : `npm run chat` la lit dans `.env.local`, alors que `npm run chatgpt` ignore les clés API.
+
+### Des portes de décision scriptées
+
+`decide` pose des questions typées sur un état JSON à un modèle de décision, en un seul appel : pas d’agent, pas de transcript, pas de Python supplémentaire. Un `choice` arrive avec ses probabilités et une confiance, un `score` avec une confiance, un `bool` avec une probabilité : une porte n’est qu’un `if`. L’agent fixe le seuil et décide où vont les cas incertains.
+
+```python
+import asyncio, json
+
+issues = json.loads((await bash("glab issue list -O json -P 100 2>/dev/null")).output)
+gates = await asyncio.gather(*[
+    decide(issue["title"], choices=["bug", "feature", "docs"]) for issue in issues
+])
+# L’agent choisit le seuil.
+unsure = [i for i, g in zip(issues, gates) if g.confidence < 0.7]
+```
+
+**Cent tickets sont triés en parallèle**, huit appels à la fois au plus. Seuls les tickets `unsure` partent chez un agent qui lit le code. Un appel peut poser plusieurs questions. Par défaut, `decide` interroge JEV (`opencode-go/jev-1.14`) et demande une clé API pour ce modèle. Une connexion ChatGPT ne propose aucun modèle de décision. [Décider sans agent](docs/guide.md#décider-sans-agent)
+
+### Des permissions écrites pour chaque worker
+
+Avec le profil Gondolin, chaque enfant tourne dans une micro-VM. Il voit son dossier, monté dans `/tmp/workspace`, et le web public, rien d’autre de la machine. `authorize=` restreint ces droits pour un worker. Il reçoit une fonction Python que le principal écrit au lancement du worker, pour ce ticket et ce rôle.
+
+```python
+def read_only(action):
+    if action.type == "http":
+        return False
+    if action.path.name.startswith(".env"):
+        return False
+    return action.operation in {"read", "stat", "list"}
+
+def edit_code(action):            # lit comme read_only, écrit src/ et tests/
+    if action.type == "http":         # consulte les paquets npm, rien d’autre
+        return action.method == "GET" and action.origin == "https://registry.npmjs.org"
+    writable = ("/tmp/workspace/src", "/tmp/workspace/tests")
+    editable = any(action.path.is_relative_to(folder) for folder in writable)
+    return read_only(action) or (action.operation == "write" and editable)
+```
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/octave-autorisations-mobile.svg">
+  <img src="assets/octave-autorisations.svg" alt="Un relecteur tourne dans une VM Gondolin. Son filtre read_only s’exécute sur l’hôte : lire src/parser.ts et lister tests/ sont autorisés. Écrire src/parser.ts, lire .env et envoyer une requête à GitLab sont refusés.">
+</picture>
+
+**Octave copie le filtre au lancement et l’évalue sur l’hôte** pour chaque accès à un fichier et chaque requête HTTP. Seul `True` autorise. Une erreur, un délai dépassé ou toute autre réponse refuse. La connexion GitLab reste sur l’hôte : le principal garde `glab`, le push et la fusion.
+
+### Suivre et réorienter le flux
+
+`@observe` enregistre chaque appel comme une étape dans `.harness-state/workflows`, avec sa catégorie, son statut et sa durée. Dans la page web (`npm run gui`), le panneau **Workflows** liste ces étapes en direct, y compris celles qui ont levé une erreur ou ont été interrompues.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/octave-suivi-mobile.svg">
+  <img src="assets/octave-suivi.svg" alt="Les étapes que @observe enregistre pour le flux de l’usine logicielle : l’exploration du bug, deux tours de dev avec Sol et deux revues sont terminés, le troisième tour avec Astra tourne.">
+</picture>
+
+**L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`.
+
+**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
+
+## Démarrage
+
+Sur macOS ou Linux, installez Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
+
+```sh
+git clone https://github.com/DabiK/octave.git
+cd octave
+npm ci
+npm run setup:python
+npm run chatgpt
+```
+
+Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez Octave depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
+
+### Essayez en deux messages
+
+> **1** · Sans modifier de fichier, classe les fichiers TypeScript suivis par Git par taille décroissante. Garde la liste dans une variable Python nommée `fichiers` et montre-moi les trois premiers.
+
+```python
+from pathlib import Path
+from subprocess import check_output
+
+chemins = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
+fichiers = sorted(
+    ((Path(p).stat().st_size, p) for p in chemins if p and Path(p).is_file()),
+    reverse=True,
+)
+print(fichiers[:3])
+```
+
+Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’agent a conservée. Puis demandez-lui de la réutiliser.
+
+> **2** · À partir de `fichiers`, quelle part du volume total représentent ces trois fichiers ? Donne-moi le calcul sans relire le dépôt.
+
+```python
+top = sum(taille for taille, _ in fichiers[:3])
+total = sum(taille for taille, _ in fichiers)
+print(f"{top} / {total} = {top / total:.1%}" if total else "Aucune donnée")
+```
+
+**La deuxième demande ne nécessite aucune lecture de fichier.** La liste reste dans le REPL. L’agent peut répondre aux questions suivantes à partir du même relevé.
+
+## D’autres exemples en une cellule
+
+Chaque exemple associe une demande à essayer et le code que l’agent peut exécuter.
 
 ### Enquêter uniquement si les tests échouent
 
@@ -147,48 +318,6 @@ for branche, rapport in zip([cache, passe], rapports):
 
 **Chaque fork modifie sa propre copie du projet Git.** Après examen des différences complètes, l’agent peut, dans le même tour, appliquer le patch choisi avec `await task.merge(passe)` et supprimer l’autre copie avec `await task.discard(cache)`. Si un fichier concerné a changé dans le projet d’origine, Octave refuse la fusion.
 
-## Démarrage
-
-Sur macOS ou Linux, installez Node.js 24 ou plus récent, npm, [uv](https://docs.astral.sh/uv/) et Bash.
-
-```sh
-git clone https://github.com/DabiK/octave.git
-cd octave
-npm ci
-npm run setup:python
-npm run chatgpt
-```
-
-Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez Octave depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
-
-### Essayez en deux messages
-
-> **1** · Sans modifier de fichier, classe les fichiers TypeScript suivis par Git par taille décroissante. Garde la liste dans une variable Python nommée `fichiers` et montre-moi les trois premiers.
-
-```python
-from pathlib import Path
-from subprocess import check_output
-
-chemins = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
-fichiers = sorted(
-    ((Path(p).stat().st_size, p) for p in chemins if p and Path(p).is_file()),
-    reverse=True,
-)
-print(fichiers[:3])
-```
-
-Une fois la réponse reçue, tapez `/vars fichiers` pour voir la liste que l’agent a conservée. Puis demandez-lui de la réutiliser.
-
-> **2** · À partir de `fichiers`, quelle part du volume total représentent ces trois fichiers ? Donne-moi le calcul sans relire le dépôt.
-
-```python
-top = sum(taille for taille, _ in fichiers[:3])
-total = sum(taille for taille, _ in fichiers)
-print(f"{top} / {total} = {top / total:.1%}" if total else "Aucune donnée")
-```
-
-**La deuxième demande ne nécessite aucune lecture de fichier.** La liste reste dans le REPL. L’agent peut répondre aux questions suivantes à partir du même relevé.
-
 ## Sous le capot
 
 Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un processus Python distinct et peut y combiner les capacités suivantes.
@@ -200,6 +329,9 @@ Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un pro
 | **Comparer des correctifs** | Créer deux forks isolés à partir du même état, examiner leurs différences et appliquer le patch retenu au dossier de travail. |
 | **Coordonner une équipe** | Partager un tableau de tâches versionné, réserver un lot et prévenir un autre agent quand une information change. |
 | **Vérifier une interface** | Rechercher et lire des pages publiques, piloter Chromium avec [Playwright](docs/guide.md#vérifier-une-interface-web) et examiner une capture avec un modèle compatible. |
+| **Arbitrer un workflow** | Poser des questions typées à un modèle de décision avec `decide` pour trier, orienter ou arrêter un travail sans lancer d’agent. |
+| **Isoler un worker** | Faire tourner les enfants dans une micro-VM Gondolin et restreindre chacun avec son propre filtre `authorize=`. |
+| **Tracer un workflow** | Marquer des fonctions avec `@observe` du [skill Factory](showcase/factory/.agents/skills/factory/SKILL.md) et suivre leurs étapes en direct dans le panneau Workflows de la page web. |
 | **Reprendre une session** | Retrouver la conversation, les cellules et les variables Python sauvegardées avec `npm run chatgpt -- --resume`. |
 
 ### Comprendre une fois, explorer plusieurs pistes
@@ -319,7 +451,7 @@ Le [contrat `Authorize`](src/ports/authorize.ts) reçoit les métadonnées de l�
 ## Limites
 
 > [!IMPORTANT]
-> En mode local, Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
+> En mode local, Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Le principal tourne toujours en local. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
 
 Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lancements par demande et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
 

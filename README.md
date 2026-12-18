@@ -9,7 +9,7 @@
 <h1 align="center">Octave</h1>
 
 <p align="center">
-  <strong>One Pi agent. A persistent Python session. Delegated tasks.</strong>
+  <strong>One Pi agent. One Python tool. Workflows it writes, gates and steers.</strong>
 </p>
 
 <p align="center">
@@ -17,20 +17,191 @@
 </p>
 
 <p align="center">
+  <a href="#a-software-factory-in-one-cell">Software factory</a> ·
   <a href="#quickstart">Quickstart</a> ·
-  <a href="#models-and-access">Models and access</a> ·
-  <a href="#in-the-terminal">In the terminal</a> ·
+  <a href="#more-in-one-cell">More examples</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
   <a href="#limits">Limits</a>
 </p>
 
 ---
 
-## One tool. The agent writes what happens next.
+## One tool. The agent writes the workflow.
 
-**Octave is a single-tool agent harness.** Its one tool, `python_repl`, gives the agent a persistent Python environment. It can write a function, run it, and use the result to decide which agents to start next.
+**Octave is a single-tool agent harness.** Its one tool, `python_repl`, gives the agent a persistent Python session. In it, the agent writes the workflow itself. It fetches, decides, delegates, checks and retries, then reads its own traces to steer the run.
 
-**Harness as code.** Give [Octave](#quickstart) a goal in plain English. It writes the workflow in Python. Each example pairs a prompt you can try with the code the agent can run.
+**Primitives, not policies.** Octave provides the building blocks: workers, decision gates, permission filters and a live view of each workflow. Thresholds, routes and rules stay in the code the agent writes for your repository.
+
+## A software factory in one cell
+
+> Take GitLab ticket 123 to a merged MR. Stop if it isn't ready. Route it by type. Give the dev two rounds with Sol, then Astra if review still refuses. Run the tests before merging.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/en/octave-factory-mobile.svg">
+  <img src="assets/en/octave-factory.svg" alt="The agent fetches the ticket with glab. decide() checks whether it is ready and what kind of change it asks for, then routes it as a bug, a feature or docs. In a VM, each worker has its own authorize() filter. Dev and review run up to three rounds: Sol, Sol, then Astra. The principal runs the tests and merges.">
+</picture>
+
+```python
+import sys
+sys.path.insert(0, ".agents/skills/factory")    # the Factory skill, kept in the project
+from observe import observe
+
+SOL, ASTRA = "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"
+ROUTES = {                        # the shape of the run depends on the ticket
+    "bug":     ("Find the bug's cause and how to reproduce it.", [SOL, SOL, ASTRA]),
+    "feature": ("Find where the feature belongs.", [SOL, SOL, ASTRA]),
+    "docs":    ("List the pages to update.", [SOL]),
+}
+STAGE = "git add -A && git reset -q -- .harness-state"   # never commit Octave's state
+
+def step(name, kind="step"):      # each call becomes a row in the Workflows panel
+    return observe(kind=kind, name=name)(task.run)
+
+@observe(kind="workflow", name="Software factory")
+async def factory(iid):
+    ticket = (await bash(f"glab issue view {iid} --comments")).output[:20000]
+    gate = await decide(ticket, questions={
+        "ready": {"type": "bool", "instructions": "Can a developer start without guessing?",
+                  "criteria": {"true": "Clear need", "false": "Open questions"}},
+        "kind": {"type": "choice", "instructions": "What does the ticket ask for?",
+                 "criteria": {"bug": "Defect", "feature": "New behavior", "docs": "Docs"}},
+    })
+    if gate.answers["ready"].probability < 0.8:
+        return "not ready"
+    kind = gate.answers["kind"].choice
+    goal, models = ROUTES[kind]
+    brief = await step(f"Explore · {kind}")(f"{goal}\n{ticket}", authorize=read_only)
+    findings = brief.artifact or brief.answer_text
+    blocking = []
+    for model in models:          # Sol, Sol again, then Astra
+        todo = f"Implement the ticket.\n{findings}\nStill blocking: {blocking}"
+        await step(f"Dev · {model}")(todo, model=model, authorize=edit_code)
+        diff = (await bash(f"{STAGE} && git diff --cached")).output[-30000:]
+        review = await step("Review", "validation")(f"Review this diff.\n{diff}",
+                                                     deliverable="{'blocking': [...]}",
+                                                     authorize=read_only)
+        verdict = review.artifact if isinstance(review.artifact, dict) else {}
+        blocking = verdict.get("blocking", ["no verdict"])
+        if not blocking:
+            break
+    else:
+        return "review refused"
+    if (await bash("npm run test")).exit_code:
+        return "tests failed"
+    await bash(f"git switch -c ticket-{iid} && git commit -qm 'Fix #{iid}'")
+    # --fill pushes the branch; while a pipeline runs, glab merges once it passes
+    return (await bash("glab mr create --fill --yes && glab mr merge --yes")).output
+
+await factory(123)
+```
+
+**Every decision in this run is code the agent wrote.** The readiness threshold, the route for each kind of ticket, the model for each round and the permissions of each worker are plain Python. Ask for another policy and the agent rewrites the cell. There is no configuration file to edit. The reviewer only sees the diff, never the dev's summary, and a missing verdict counts as a refusal. The ticket and the diff are cut to fit a child prompt, which holds 32,768 characters. The filters `read_only` and `edit_code` are defined [below](#permissions-written-per-worker).
+
+> [!NOTE]
+> This cell is an example of what the agent can write, not a built-in command. To run it, sign in to `glab` and run children in the [Gondolin VM](#sandbox-children-in-a-micro-vm). Copy the [Factory skill](showcase/factory/.agents/skills/factory/SKILL.md) to `.agents/skills/factory` in your project and commit it. Give Octave an API key for the decision model: `npm run chat` reads it from `.env.local`, while `npm run chatgpt` ignores API keys.
+
+### Gates the agent scripts
+
+`decide` asks a decision model typed questions about a JSON state, in a single call: no agent, no transcript, no extra Python process. A `choice` comes with probabilities and a confidence, a `score` with a confidence and a `bool` with a probability, so a gate is just an `if`. The agent sets the threshold and decides where uncertain cases go.
+
+```python
+import asyncio, json
+
+issues = json.loads((await bash("glab issue list -O json -P 100 2>/dev/null")).output)
+gates = await asyncio.gather(*[
+    decide(issue["title"], choices=["bug", "feature", "docs"]) for issue in issues
+])
+# The agent picks the threshold.
+unsure = [i for i, g in zip(issues, gates) if g.confidence < 0.7]
+```
+
+**A hundred tickets are sorted in parallel**, at most eight calls at a time. Only the `unsure` tickets go to an agent that reads the code. One call can ask several questions. `decide` uses JEV (`opencode-go/jev-1.14`) by default and needs an API key for it. A ChatGPT sign-in offers no decision model. [Decide without an agent](docs/guide.md#décider-sans-agent)
+
+### Permissions written per worker
+
+With the Gondolin profile, each child runs in a micro-VM. It sees its folder, mounted at `/tmp/workspace`, and the public web, and nothing else on the machine. `authorize=` narrows that for one worker. It takes a Python function that the principal writes when it starts the worker, for this ticket and this role.
+
+```python
+def read_only(action):
+    if action.type == "http":
+        return False
+    if action.path.name.startswith(".env"):
+        return False
+    return action.operation in {"read", "stat", "list"}
+
+def edit_code(action):            # read like read_only, write src/ and tests/
+    if action.type == "http":         # look up npm packages, nothing else
+        return action.method == "GET" and action.origin == "https://registry.npmjs.org"
+    writable = ("/tmp/workspace/src", "/tmp/workspace/tests")
+    editable = any(action.path.is_relative_to(folder) for folder in writable)
+    return read_only(action) or (action.operation == "write" and editable)
+```
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/en/octave-authorize-mobile.svg">
+  <img src="assets/en/octave-authorize.svg" alt="A reviewer runs in a Gondolin VM. Its read_only filter runs on the host: reading src/parser.ts and listing tests/ are allowed. Writing src/parser.ts, reading .env and posting to GitLab are denied.">
+</picture>
+
+**Octave copies the filter at launch and evaluates it on the host** for every file access and HTTP request. Only `True` allows. An error, a timeout or any other answer denies. The GitLab login stays on the host: the principal keeps `glab`, the push and the merge.
+
+### Watch it, steer it
+
+`@observe` records each call as a step in `.harness-state/workflows`, with its kind, status and timing. In the web page (`npm run gui`), the **Workflows** panel lists these steps live, including those that raised or were interrupted.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/en/octave-workflows-mobile.svg">
+  <img src="assets/en/octave-workflows.svg" alt="The steps that @observe records for the software factory run: exploring the bug, two dev rounds with Sol and two reviews are done, and the third round with Astra is running.">
+</picture>
+
+**The agent manages its workers from code.** `task.spawn` returns a handle `h` while the worker runs. `await task.collect(h)` reads it without waiting, `await task.steer(h, "…")` redirects it mid-task and `await task.cancel(h)` stops it. `await task.list()` lists every worker and its status, and a worker started with `keep=True` can take another round with `task.follow_up`. In the web page, the agent can also draw its own live dashboard: a widget subscribes to `workflows` and `agents`.
+
+**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
+
+## Quickstart
+
+On macOS or Linux, install Node.js 24 or later, npm, [uv](https://docs.astral.sh/uv/), and Bash.
+
+```sh
+git clone https://github.com/DabiK/octave.git
+cd octave
+npm ci
+npm run setup:python
+npm run chatgpt
+```
+
+The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [start it from that project](docs/guide.md#travailler-sur-un-autre-projet).
+
+### Try it in two messages
+
+> **1** · Without changing any files, rank the TypeScript files tracked by Git from largest to smallest. Save the list in a Python variable called `files` and show me the top three.
+
+```python
+from pathlib import Path
+from subprocess import check_output
+
+paths = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
+files = sorted(
+    ((Path(p).stat().st_size, p) for p in paths if p and Path(p).is_file()),
+    reverse=True,
+)
+print(files[:3])
+```
+
+Once the agent replies, type `/vars files` to inspect the list. Then ask it to reuse the data.
+
+> **2** · Using `files`, what percentage of the total size do those three files account for? Show me the calculation without scanning the repository again.
+
+```python
+top = sum(size for size, _ in files[:3])
+total = sum(size for size, _ in files)
+print(f"{top} / {total} = {top / total:.1%}" if total else "No data")
+```
+
+**The second message needs no file access.** The list stays in the REPL, so the agent can answer follow-up questions from the same snapshot.
+
+## More in one cell
+
+Each example pairs a prompt you can try with the code the agent can run.
 
 ### Investigate only when tests fail
 
@@ -145,48 +316,6 @@ for branch, report in zip([cache, single], reports):
 
 **Each fork edits its own copy of the Git project.** The agent can inspect the complete diffs and, within the same turn, apply the chosen patch with `await task.merge(single)` and discard the other with `await task.discard(cache)`. Octave refuses to merge if an affected file has changed in the parent.
 
-## Quickstart
-
-On macOS or Linux, install Node.js 24 or later, npm, [uv](https://docs.astral.sh/uv/), and Bash.
-
-```sh
-git clone https://github.com/DabiK/octave.git
-cd octave
-npm ci
-npm run setup:python
-npm run chatgpt
-```
-
-The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [start it from that project](docs/guide.md#travailler-sur-un-autre-projet).
-
-### Try it in two messages
-
-> **1** · Without changing any files, rank the TypeScript files tracked by Git from largest to smallest. Save the list in a Python variable called `files` and show me the top three.
-
-```python
-from pathlib import Path
-from subprocess import check_output
-
-paths = check_output(["git", "ls-files", "-z", "*.ts"]).decode().split("\0")
-files = sorted(
-    ((Path(p).stat().st_size, p) for p in paths if p and Path(p).is_file()),
-    reverse=True,
-)
-print(files[:3])
-```
-
-Once the agent replies, type `/vars files` to inspect the list. Then ask it to reuse the data.
-
-> **2** · Using `files`, what percentage of the total size do those three files account for? Show me the calculation without scanning the repository again.
-
-```python
-top = sum(size for size, _ in files[:3])
-total = sum(size for size, _ in files)
-print(f"{top} / {total} = {top / total:.1%}" if total else "No data")
-```
-
-**The second message needs no file access.** The list stays in the REPL, so the agent can answer follow-up questions from the same snapshot.
-
 ## Under the hood
 
 Octave uses Pi’s agent loop. Each agent runs its own Python process and can combine these capabilities.
@@ -198,6 +327,9 @@ Octave uses Pi’s agent loop. Each agent runs its own Python process and can co
 | **Compare fixes** | Start two isolated forks from the same state, inspect their diffs, and apply the chosen patch to the working directory. |
 | **Coordinate a team** | Share a versioned task board, claim a task, and notify another agent when information changes. |
 | **Check a user interface** | Search and read public pages, drive Chromium with [Playwright](docs/guide.md#vérifier-une-interface-web), and inspect screenshots with a compatible model. |
+| **Gate a workflow** | Ask a decision model typed questions with `decide` to sort, route or stop work without starting an agent. |
+| **Sandbox a worker** | Run children in a Gondolin micro-VM and narrow each one with its own `authorize=` filter. |
+| **Trace a workflow** | Mark functions with `@observe` from the [Factory skill](showcase/factory/.agents/skills/factory/SKILL.md) and follow their steps live in the web page’s Workflows panel. |
 | **Resume a session** | Restore the conversation, cells, and saved Python variables with `npm run chatgpt -- --resume`. |
 
 ### Build context once. Explore multiple leads.
@@ -238,10 +370,23 @@ Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve`
 
 [Configure providers and credential precedence](docs/guide.md#modèles-et-accès)
 
+## Sandbox children in a micro-VM
+
+Experimental. By default, every kernel runs locally. To run the children of `task.spawn`, `task.run` and `task.fork` in a [Gondolin](https://github.com/earendil-works/gondolin) micro-VM, open **Réglages → Sandbox des sous-agents** in the web page. Click **Vérifier**, then **Préparer** if the image is missing, choose **VM Gondolin** and click **Tester la sandbox**. New sessions use it. From the terminal:
+
+```bash
+npm run setup:gondolin
+OCTAVE_CHILD_SANDBOX=gondolin npm run chat
+```
+
+A sandboxed child has full access to its folder, mounted at `/tmp/workspace`, and can send HTTP(S) requests to public addresses. It sees nothing else on the machine, cannot reach internal addresses and cannot delegate. Its writes reach the host immediately. Without a filter, it can read the secrets in its folder and send them to the web. Use [`authorize=`](#permissions-written-per-worker) to deny writes, secret files or the network. The principal stays local and trusted.
+
+[Sandbox setup and filter reference](README.fr.md#isoler-les-enfants-dans-une-micro-vm-expérimental)
+
 ## Limits
 
 > [!IMPORTANT]
-> Python and Bash run with your account’s permissions. A fork’s working copy does not restrict those permissions. Use trusted projects and resume only your own saved sessions.
+> In local mode, Python and Bash run with your account’s permissions. A fork’s working copy does not restrict those permissions. The principal always runs locally. Use trusted projects and resume only your own saved sessions.
 
 By default, the entire agent tree can run up to four children at once, start eight per request, and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
 
