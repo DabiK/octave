@@ -11,6 +11,10 @@ import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAl
 app.setName("Octave");
 app.enableSandbox();
 
+/** Réservée aux essais : la fenêtre ne s'affiche jamais, l'app ne prend pas le focus et reste hors du Dock. La page est quand même dessinée. */
+const hidden = process.env.OCTAVE_DESKTOP_HIDDEN === "1";
+if (hidden) app.dock?.hide();
+
 /** Icône d'Octave (icon/make-icon.mjs) : Dock en développement, fenêtre sous Linux et Windows. L'app empaquetée a la sienne. */
 const ICON = join(import.meta.dirname, "icon", "octave.png");
 
@@ -73,9 +77,11 @@ function openWindow(link) {
   window = new BrowserWindow({
     width: 1280, height: 860, minWidth: 640, minHeight: 480, show: false, title: "Octave", ...(process.platform === "darwin" ? {} : { icon: ICON }),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
-      webviewTag: false, webSecurity: true, allowRunningInsecureContent: false, navigateOnDragDrop: false, spellcheck: false, safeDialogs: true },
+      webviewTag: false, webSecurity: true, allowRunningInsecureContent: false, navigateOnDragDrop: false, spellcheck: false, safeDialogs: true,
+      // Cachée pour les essais, la page tourne comme dans une fenêtre affichée : minuteries non ralenties, visibilité « visible ».
+      backgroundThrottling: !hidden },
   });
-  window.once("ready-to-show", () => window?.show());
+  window.once("ready-to-show", () => { if (!hidden) window?.show(); });
   window.on("closed", () => { window = undefined; stop(); });
   // Une autre navigation de la page remplace le premier chargement (ERR_ABORTED) : ce n'est pas un échec.
   window.loadURL(link).catch(error => {
@@ -139,7 +145,7 @@ if (plan) {
       permissionAllowed(origin, permission, details.requestingUrl ?? requestingOrigin, details.isMainFrame));
     permissions.setDevicePermissionHandler(() => false);
     permissions.on("will-download", event => event.preventDefault());
-    if (!app.isPackaged) app.dock?.setIcon(ICON);
+    if (!app.isPackaged && !hidden) app.dock?.setIcon(ICON);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === "darwin" ? [{ role: "appMenu" }] : [{ role: "fileMenu" }]),
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },

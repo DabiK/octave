@@ -26,8 +26,9 @@ function sandbox(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // Fichier de clés jetable et absent : ni les clés du dépôt, ni celles du projet.
   const envFile = join(root, "cles.env");
+  // Fenêtre cachée : les essais ne s'affichent pas et ne prennent pas le focus sur l'écran de qui travaille.
   const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
-    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: envFile };
+    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1" };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
   for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "ELECTRON_RUN_AS_NODE"]) delete env[name];
   return { root, project, env, envFile, profile: join(root, "profil") };
@@ -115,6 +116,16 @@ function harnessProcesses(child) {
   return { tree, launcher, engines };
 }
 
+/** État de la fenêtre vu par Electron : affichée, active, dans le Dock (macOS), dessinée (capture non vide), et page qui se croit visible. */
+function windowState(app) {
+  return app.evaluate(async ({ app, BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    const image = await window.webContents.capturePage();
+    return { visible: window.isVisible(), focused: BrowserWindow.getFocusedWindow() !== null, dock: app.dock?.isVisible() ?? false, painted: !image.isEmpty(),
+      page: await window.webContents.executeJavaScript("document.visibilityState"), throttled: window.webContents.getBackgroundThrottling() };
+  });
+}
+
 /** Page du fil d'une session en direct : adresse /sessions/…, clé retirée, zone de saisie présente. */
 async function threadPage(app) {
   const page = await app.firstWindow();
@@ -130,6 +141,8 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   const page = await threadPage(app);
   const origin = new URL(page.url()).origin;
   assert.equal(await app.evaluate(({ app }) => app.getName()), "Octave");
+  const hiddenWindow = { visible: false, focused: false, dock: false, painted: true, page: "visible", throttled: false };
+  assert.deepEqual(await windowState(app), hiddenWindow, "fenêtre cachée, mais dessinée");
   const { tree, launcher, engines } = harnessProcesses(child);
   assert.equal(launcher[0].command.includes("--link-json"), true);
   assert.ok(tree.some(row => row.command.includes("rlm.repl")), "le kernel Python du moteur tourne sous l'app");
@@ -228,6 +241,7 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   await page.evaluate(url => { document.body.append(Object.assign(document.createElement("iframe"), { src: url })); }, `${other.url}/cadre`);
   await sleep(1000);
   assert.deepEqual(other.hits, [], "aucune requête vers l'autre origine");
+  assert.deepEqual(await windowState(app), hiddenWindow, "toujours cachée après clics, navigations et presse-papiers");
 
   // Fermer la fenêtre arrête le lanceur, qui arrête ses moteurs et leurs kernels ; l'app attend puis quitte.
   const pids = tree.map(row => row.pid);
@@ -423,4 +437,18 @@ test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la
   assert.deepEqual(await Promise.race([exited, sleep(10_000).then(() => "toujours ouverte")]), { code: 1, signal: null });
   assert.match(output.stderr, /\[erreur\] Le lanceur ne s’est pas encore arrêté/);
   assert.deepEqual(await allGone([launcher.pid], 10_000), [], "entrée standard fermée : le lanceur s'arrête");
+});
+
+// À la main seulement (npm --prefix desktop run essai:visible) : la vraie fenêtre, pour regarder l'icône d'Octave dans le Dock.
+test("à la main : la fenêtre s'affiche et l'icône d'Octave est dans le Dock", { ...timeout, skip: process.env.OCTAVE_ESSAI_VISIBLE !== "1" && "à lancer à la main : npm --prefix desktop run essai:visible" }, async t => {
+  const box = sandbox(t);
+  delete box.env.OCTAVE_DESKTOP_HIDDEN;
+  const { app, exited } = await launch(t, box);
+  await threadPage(app);
+  const { visible, dock, painted, page, throttled } = await windowState(app);
+  assert.deepEqual({ visible, dock, painted, page, throttled }, { visible: true, dock: process.platform === "darwin", painted: true, page: "visible", throttled: true });
+  t.diagnostic("Regardez le Dock : l'icône d'Octave y est. La fenêtre se ferme dans 10 secondes.");
+  await sleep(10_000);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  assert.equal((await exited).code, 0);
 });
