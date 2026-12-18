@@ -703,6 +703,16 @@ test("bin/prepare.ts retient les options de l'installation pour update et doctor
   assert.deepEqual([calls, errors.at(-1)], [[], "Dépendances absentes"]);
 });
 
+test("les vérifications web et le navigateur des agents attendent le même Playwright", () => {
+  // setup:browser installe le Chromium de @playwright/cli ; cucumber et le bilan lisent celui de playwright.
+  const manifest = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(join(repo, "package-lock.json"), "utf8")).packages;
+  const version = manifest.devDependencies.playwright;
+  assert.equal(lock["node_modules/@playwright/cli"].dependencies.playwright, version);
+  assert.equal(lock["node_modules/playwright"].version, version);
+  assert.equal(lock["node_modules/@playwright/cli/node_modules/playwright"], undefined, "une seule copie de playwright");
+});
+
 test("les étapes de préparation lancent npm sans toucher au verrou, et interrogent le Python d’Octave isolé", t => {
   const home = temporary(t), elsewhere = temporary(t), node = join(home, "node-bin/node");
   mkdirSync(join(home, "node-bin"));
