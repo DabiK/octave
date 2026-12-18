@@ -702,7 +702,8 @@ test("bin/prepare.ts retient les options de l'installation pour update et doctor
   calls.length = 0;
   assert.equal(await runPrepare([], home, run), 0);
   assert.deepEqual(calls, ["page"], "ni réinstallation du moteur de VM, ni Gondolin, ni Chromium");
-  assert.ok(said.includes("Options retenues à l'installation : --sans-gondolin --sans-chromium. Relancez scripts/install.sh sans elles pour les retirer."), said.join("\n"));
+  assert.ok(said.includes(`Options retenues à l'installation : --sans-gondolin --sans-chromium. Relancez ${home}/scripts/install.sh sans elles pour les retirer.`),
+    said.join("\n"));
   calls.length = 0;
   assert.equal(await runPrepare(["--bilan"], home, run), 0);
   assert.deepEqual(calls, [], "le bilan seul n'installe rien");

@@ -275,7 +275,7 @@ export async function runPrepare(args: readonly string[], home: string, run: Pre
   const given = args.filter(arg => (SKIP_OPTIONS as readonly string[]).includes(arg)), remember = args.includes("--retenir");
   if (remember) rememberSkip(home, given);
   const kept = remember ? [] : rememberedSkip(home), skip = [...new Set([...kept, ...given])];
-  if (kept.length > 0) run.say(`Options retenues à l'installation : ${kept.join(" ")}. Relancez scripts/install.sh sans elles pour les retirer.`);
+  if (kept.length > 0) run.say(`Options retenues à l'installation : ${kept.join(" ")}. Relancez ${shellQuote(home)}/scripts/install.sh sans elles pour les retirer.`);
   const wanted = wantedFrom(skip), probe = await run.probe();
   const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
   run.say(formatReadiness(lines));
