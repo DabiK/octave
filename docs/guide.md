@@ -173,7 +173,7 @@ Quand la délégation est active, Octave ajoute son guide `shared-repl` au catal
 
 ### Vérifier une interface web
 
-`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. Pour préparer Chromium, lancez `npm run setup:browser` à la racine d’Octave, y compris après un changement de version de Playwright. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
+`npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. `scripts/install.sh` et `octave update` préparent Chromium s’il manque, y compris après un changement de version de Playwright. Sans la commande `octave`, lancez `npm run setup:browser` à la racine d’Octave. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.
 
 Pour vérifier cette installation, `npm run check:browser` ouvre deux pages `about:blank` indépendantes depuis deux Python et vérifie leur état. Ce contrôle facultatif ne sollicite aucun modèle et reste séparé de `npm run check`.
 
