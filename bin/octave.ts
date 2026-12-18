@@ -5,7 +5,7 @@ import { realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensurePage } from "./page.ts";
-import { UpdateRefusal, updateOctave, withNode } from "./update.ts";
+import { UpdateRefusal, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
 export const usage = `Usage : octave [--gui [options] | update | --help | options du moteur]
@@ -46,11 +46,11 @@ export interface Launch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 /**
  * Ligne de commande d'une commande lancée : le chat et le moteur reçoivent `.env.local` d'Octave par --env-file-if-exists,
  * le lanceur par OCTAVE_ENV_FILE (il le passe à chacun de ses moteurs). `--chatgpt` n'en lit aucun, comme npm run chatgpt.
- * Le Node figé passe en tête du PATH : les outils que l'agent lance (playwright-cli, `#!/usr/bin/env node`) le trouvent.
+ * Le Node figé complète le PATH, en dernier : les outils `#!/usr/bin/env node` de l'agent le trouvent sans masquer celui du projet.
  */
 export function launchFor(command: Extract<OctaveCommand, { kind: "gui" | "cli" }>, home: string, node: string, environment: NodeJS.ProcessEnv): Launch {
   const envFile = join(home, ".env.local");
-  const env: NodeJS.ProcessEnv = { ...withNode(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node };
+  const env: NodeJS.ProcessEnv = { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node };
   if (command.kind === "gui") return { file: node, args: [join(home, "gui/server/launch.ts"), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
   const keys = command.args.includes("--chatgpt") ? [] : [`--env-file-if-exists=${envFile}`];
   return { file: node, args: [...keys, join(home, "src/cli.ts"), ...command.args], env };

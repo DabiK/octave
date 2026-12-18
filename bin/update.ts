@@ -42,9 +42,19 @@ export function shellQuote(path: string): string {
   return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 }
 
-/** Environnement des commandes lancées : le dossier de ce Node d'abord, pour que npm, ses scripts et les outils de l'agent trouvent le même Node (nvm hors du PATH). */
+/** Environnement de npm et de ses scripts : le dossier de ce Node d'abord, pour qu'ils tournent sous le même Node (nvm hors du PATH). */
 export function withNode(node: string, environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...environment, PATH: [dirname(node), environment.PATH].filter(Boolean).join(delimiter) };
+}
+
+/**
+ * Environnement du chat et du lanceur : le dossier de ce Node en dernier recours, après le PATH reçu. Un Node du projet
+ * (nvm use) passe avant pour les commandes de l'agent ; sans Node dans le PATH (application lancée hors terminal),
+ * les outils `#!/usr/bin/env node` comme playwright-cli trouvent celui-ci. Sans PATH, le repli système est gardé.
+ */
+export function withNodeFallback(node: string, environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const path = environment.PATH ?? "/usr/local/bin:/usr/bin:/bin", folder = dirname(node);
+  return { ...environment, PATH: path.split(delimiter).includes(folder) ? path : [path, folder].filter(Boolean).join(delimiter) };
 }
 
 /** Premier exécutable de ce nom dans ce PATH, ou undefined. */

@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { launchFor, parseOctaveArgs, runOctave, usage, UsageError } from "../bin/octave.ts";
 import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
-import { PYTHON_STAMP, UpdateRefusal, defaultSteps, pythonRecipe, updateOctave } from "../bin/update.ts";
+import { PYTHON_STAMP, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
 import type { UpdateOptions } from "../bin/update.ts";
 import { Engines } from "../gui/server/launch.ts";
 import { DEFAULT_MODEL } from "../src/models.ts";
@@ -40,18 +40,23 @@ test("octave lit ses arguments : chat par défaut, --gui n'importe où, update s
   assert.deepEqual(parseOctaveArgs(["--help", "--chat"]), { kind: "cli", args: ["--help", "--chat"] }, "une aide combinée reste au moteur");
 });
 
-test("octave passe toujours le .env.local d'Octave et met le Node figé en tête du PATH des commandes lancées", () => {
+test("octave passe toujours le .env.local d'Octave et ajoute le Node figé en fin de PATH des commandes lancées", () => {
   const home = "/opt/octave", node = "/opt/node/bin/node", environment = { PATH: "/usr/bin", OCTAVE_ENV_FILE: "/projet/.env.local" };
   assert.deepEqual(launchFor({ kind: "cli", args: ["--chat"] }, home, node, environment), {
     file: node, args: ["--env-file-if-exists=/opt/octave/.env.local", "/opt/octave/src/cli.ts", "--chat"],
-    env: { PATH: "/opt/node/bin:/usr/bin", OCTAVE_ENV_FILE: "/projet/.env.local", OCTAVE_HOME: home, OCTAVE_NODE: node } });
+    env: { PATH: "/usr/bin:/opt/node/bin", OCTAVE_ENV_FILE: "/projet/.env.local", OCTAVE_HOME: home, OCTAVE_NODE: node } });
   assert.deepEqual(launchFor({ kind: "cli", args: ["--chat", "--chatgpt"] }, home, node, environment).args, ["/opt/octave/src/cli.ts", "--chat", "--chatgpt"],
     "comme npm run chatgpt, aucune clé");
   const gui = launchFor({ kind: "gui", args: ["--no-open"] }, home, node, environment);
   assert.deepEqual([gui.file, gui.args], [node, ["/opt/octave/gui/server/launch.ts", "--no-open"]]);
   assert.equal(gui.env.OCTAVE_ENV_FILE, "/opt/octave/.env.local", "jamais celui du dossier ouvert");
-  assert.deepEqual([gui.env.OCTAVE_HOME, gui.env.OCTAVE_NODE, gui.env.PATH], [home, node, "/opt/node/bin:/usr/bin"],
+  assert.deepEqual([gui.env.OCTAVE_HOME, gui.env.OCTAVE_NODE, gui.env.PATH], [home, node, "/usr/bin:/opt/node/bin"],
     "les outils #!/usr/bin/env node de l'agent (playwright-cli) trouvent ce Node");
+  assert.equal(withNodeFallback(node, { PATH: "/projet/node20/bin:/usr/bin" }).PATH, "/projet/node20/bin:/usr/bin:/opt/node/bin", "le Node du projet passe avant");
+  assert.equal(withNodeFallback(node, { PATH: "/opt/node/bin:/usr/bin" }).PATH, "/opt/node/bin:/usr/bin", "déjà présent : inchangé");
+  assert.equal(withNodeFallback(node, {}).PATH, "/usr/local/bin:/usr/bin:/bin:/opt/node/bin", "sans PATH, le repli système reste");
+  assert.equal(shellQuote("/opt/octave"), "/opt/octave");
+  assert.equal(shellQuote("/Users/a b/l'octave"), "'/Users/a b/l'\\''octave'");
 });
 
 test("octave vérifie la page avant de céder la place au lanceur, et seulement pour --gui", () => {
