@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// sips, iconutil et PlistBuddy sont des outils de macOS.
+const macOS = { skip: process.platform !== "darwin" && "outils de macOS" };
 const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const icns = join(desktop, "icon", "octave.icns"), png = join(desktop, "icon", "octave.png");
 
@@ -21,7 +23,7 @@ function temporary(t) {
   return folder;
 }
 
-test("l'icône d'Octave est un jeu macOS complet, de 16 à 1024 px", t => {
+test("l'icône d'Octave est un jeu macOS complet, de 16 à 1024 px", macOS, t => {
   assert.deepEqual(dimensions(png), { width: 1024, height: 1024, alpha: true });
   const iconset = join(temporary(t), "octave.iconset");
   execFileSync("iconutil", ["--convert", "iconset", icns, "--output", iconset]);
@@ -30,7 +32,7 @@ test("l'icône d'Octave est un jeu macOS complet, de 16 à 1024 px", t => {
   for (const [name, size] of expected) assert.deepEqual(dimensions(join(iconset, name)), { width: size, height: size, alpha: true }, name);
 });
 
-test("l'app empaquetée porte l'icône d'Octave et n'emporte que son code, sans réseau", { timeout: 120_000 }, t => {
+test("l'app empaquetée porte l'icône d'Octave et n'emporte que son code, sans réseau", { ...macOS, timeout: 120_000 }, t => {
   const out = temporary(t);
   // Réseau coupé pour l'empaquetage : Electron vient du cache, ses sommes de contrôle du paquet installé.
   const offline = join(temporary(t), "hors-ligne.mjs");
