@@ -1,14 +1,14 @@
 // Commande `octave`, écrite par scripts/install.sh : chat, interface web ou mise à jour, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
-import { spawn } from "node:child_process";
 import { realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensurePage } from "./page.ts";
-import { UpdateRefusal, updateOctave } from "./update.ts";
+import { UpdateRefusal, updateOctave, withNode } from "./update.ts";
+import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage : octave [--gui [options] | update | --help | options du chat]
+export const usage = `Usage : octave [--gui [options] | update | --help | options du moteur]
   octave                    Chat dans le terminal (comme npm run chat), dans le dossier courant
   octave --chat --chatgpt   Chat avec les seules connexions ChatGPT (comme npm run chatgpt)
   octave --gui [options]    Interface web ; la première session travaille dans le dossier courant
@@ -16,7 +16,7 @@ export const usage = `Usage : octave [--gui [options] | update | --help | option
       --model fournisseur/modèle, --effort niveau : options de npm run gui
   octave update             Avancer main sur sa branche distante, puis npm ci, Python si besoin et la page
   octave --help             Cette aide
-Tout autre argument passe tel quel au moteur (src/cli.ts) : octave --resume, octave --sessions, octave "demande".
+Tout autre argument passe tel quel au moteur (src/cli.ts) : octave --chat --resume, octave --sessions, octave "demande".
 Les clés viennent toujours du .env.local d'Octave, jamais de celui du dossier courant ; --chatgpt n'en lit aucune.`;
 
 export type OctaveCommand =
@@ -46,41 +46,50 @@ export interface Launch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 /**
  * Ligne de commande d'une commande lancée : le chat et le moteur reçoivent `.env.local` d'Octave par --env-file-if-exists,
  * le lanceur par OCTAVE_ENV_FILE (il le passe à chacun de ses moteurs). `--chatgpt` n'en lit aucun, comme npm run chatgpt.
+ * Le Node figé passe en tête du PATH : les outils que l'agent lance (playwright-cli, `#!/usr/bin/env node`) le trouvent.
  */
 export function launchFor(command: Extract<OctaveCommand, { kind: "gui" | "cli" }>, home: string, node: string, environment: NodeJS.ProcessEnv): Launch {
   const envFile = join(home, ".env.local");
-  const env: NodeJS.ProcessEnv = { ...environment, OCTAVE_HOME: home, OCTAVE_NODE: node };
+  const env: NodeJS.ProcessEnv = { ...withNode(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node };
   if (command.kind === "gui") return { file: node, args: [join(home, "gui/server/launch.ts"), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
   const keys = command.args.includes("--chatgpt") ? [] : [`--env-file-if-exists=${envFile}`];
   return { file: node, args: [...keys, join(home, "src/cli.ts"), ...command.args], env };
 }
 
+export interface OctaveRuntime {
+  home: string;
+  node: string;
+  environment: NodeJS.ProcessEnv;
+  say(line: string): void;
+  ensurePage(home: string, say: (line: string) => void, node: string): unknown;
+  update(options: UpdateOptions): void;
+  /** Remplace le processus par la commande ; ne revient pas. */
+  handOver(launch: Launch): void;
+}
+
+/** Exécute `octave` : la page n'est vérifiée que pour --gui, avant de céder la place au lanceur. */
+export function runOctave(args: readonly string[], runtime: OctaveRuntime): number {
+  const command = parseOctaveArgs(args), { home, node, environment, say } = runtime;
+  if (command.kind === "help") { say(usage); return 0; }
+  if (command.kind === "update") { runtime.update({ home, node, environment, say }); return 0; }
+  if (command.kind === "gui") runtime.ensurePage(home, say, node);
+  runtime.handOver(launchFor(command, home, node, environment));
+  return 0;
+}
+
 const say = (line: string) => { writeSync(1, `${line}\n`); };
 
-/** Remplace ce processus par la commande. Sans execve (Node qui l'aurait retiré), la lance en enfant et relaie signaux et code. */
-function handOver(launch: Launch): Promise<number> {
-  if (typeof process.execve === "function") process.execve(launch.file, [launch.file, ...launch.args], launch.env);
-  const child = spawn(launch.file, launch.args, { stdio: "inherit", env: launch.env });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
-  return new Promise(done => {
-    child.once("error", () => done(1));
-    child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 143)));
-  });
+function handOver(launch: Launch): never {
+  if (typeof process.execve !== "function") throw new Error("Ce Node n’a pas process.execve : installez Node.js 24 ou plus récent, puis relancez scripts/install.sh.");
+  return process.execve(launch.file, [launch.file, ...launch.args], launch.env);
 }
 
-async function main(): Promise<number> {
-  const command = parseOctaveArgs(process.argv.slice(2));
-  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""), node = process.execPath;
-  if (command.kind === "help") { say(usage); return 0; }
-  if (command.kind === "update") { updateOctave({ home, node, say }); return 0; }
-  if (command.kind === "gui") ensurePage(home, say, node);
-  return handOver(launchFor(command, home, node, process.env));
-}
-
-// Comparaison des chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
+// Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { process.exitCode = await main(); }
-  catch (error) {
+  const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+  try {
+    process.exitCode = runOctave(process.argv.slice(2), { home, node: process.execPath, environment: process.env, say, ensurePage, update: updateOctave, handOver });
+  } catch (error) {
     const message = error instanceof Error ? error.message : "Commande impossible.";
     writeSync(2, error instanceof UsageError ? `[erreur] ${message}\n${usage}\n` : error instanceof UpdateRefusal ? `${message}\n` : `[erreur] ${message}\n`);
     process.exitCode = error instanceof UsageError ? 2 : 1;

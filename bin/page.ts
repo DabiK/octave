@@ -1,14 +1,18 @@
 // Page de l'interface web construite pour `octave --gui` : un tampon dans gui/dist dit de quelles sources elle vient.
 // Le propriétaire change souvent de branche dans sa copie : la page se reconstruit dès que ses sources ne sont plus celles du tampon.
-// `node bin/page.ts` la construit si elle est absente ou périmée (installation, mise à jour).
+// `node bin/page.ts` la construit si elle est absente ou périmée ; `--force` la reconstruit toujours (installation, mise à jour).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Ce qui entre dans la page : sources de gui/ (sans le serveur local) et dépendances verrouillées. */
-export const PAGE_INPUTS = ["gui/index.html", "gui/session-id.ts", "gui/vite.config.ts", "gui/src", "package-lock.json"] as const;
+/**
+ * Ce qui entre dans la page : tout gui/ sauf la page construite et le serveur local, le manifeste et le verrou npm,
+ * et l'arbre réellement installé (`node_modules/.package-lock.json`, réécrit par npm) : une page construite avant `npm ci` se refait après.
+ */
+export const PAGE_INPUTS = ["gui", "package.json", "package-lock.json", "node_modules/.package-lock.json"] as const;
+const EXCLUDED = ["gui/dist/", "gui/server/"];
 
 /** Dans gui/dist : `vite build` vide ce dossier, donc un build fait à la main efface le tampon au lieu de le rendre faux. */
 export const PAGE_STAMP = "gui/dist/.octave-page.json";
@@ -19,7 +23,8 @@ function files(home: string, input: string): string[] {
   if (!statSync(path).isDirectory()) return [input];
   return readdirSync(path, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && !entry.name.startsWith("."))
-    .map(entry => relative(home, join(entry.parentPath, entry.name)).split(sep).join("/"));
+    .map(entry => relative(home, join(entry.parentPath, entry.name)).split(sep).join("/"))
+    .filter(file => !EXCLUDED.some(prefix => file.startsWith(prefix)));
 }
 
 /** Empreinte du contenu (chemins et octets), indépendante des dates : un changement de branche sans effet sur la page la garde. */
@@ -54,19 +59,22 @@ export function buildPage(home: string, node = process.execPath): void {
   writeFileSync(join(home, PAGE_STAMP), `${JSON.stringify({ fingerprint })}\n`);
 }
 
-/** Construit la page si besoin et dit pourquoi. Renvoie l'état trouvé avant. */
-export function ensurePage(home: string, say: (line: string) => void, node = process.execPath): PageState {
+/** Construit la page si elle est absente ou périmée, ou toujours avec `force`, et dit pourquoi. Renvoie l'état trouvé avant. */
+export function ensurePage(home: string, say: (line: string) => void, node = process.execPath, force = false): PageState {
   const state = pageState(home);
-  if (state === "current") return state;
-  say("Page absente ou périmée : construction…");
+  if (state === "current" && !force) return state;
+  say(state === "current" ? "Construction de la page…" : "Page absente ou périmée : construction…");
   buildPage(home, node);
   return state;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const home = fileURLToPath(new URL("..", import.meta.url));
+  const args = process.argv.slice(2), force = args.includes("--force");
   try {
-    if (ensurePage(home, line => process.stdout.write(`${line}\n`)) === "current") process.stdout.write("Page déjà à jour.\n");
+    if (args.some(arg => arg !== "--force")) throw new Error("Usage : node bin/page.ts [--force]");
+    if (ensurePage(home, line => process.stdout.write(`${line}\n`), process.execPath, force) === "current" && !force) process.stdout.write("Page déjà à jour.\n");
   } catch (error) {
     process.stderr.write(`[erreur] ${error instanceof Error ? error.message : "Construction de la page impossible."}\n`);
     process.exitCode = 1;

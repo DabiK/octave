@@ -4,14 +4,17 @@
 # Relancer ce script est sans risque : il refait les étapes et remplace la commande qu'il a lui-même écrite, jamais une autre.
 # Bash 3.2 (macOS) suffit.
 set -euo pipefail
+# Un CDPATH exporté ferait imprimer leur dossier aux cd des substitutions ci-dessous.
+unset CDPATH
 
 marker='octave-harness-command'
 
 usage() {
   cat <<'EOF'
-Usage : scripts/install.sh [--offline]
+Usage : scripts/install.sh [--offline] [--force]
   --offline   N'écrire que la commande : ni npm ci, ni Python, ni construction de la page (aussi : OCTAVE_INSTALL_OFFLINE=1).
               La page se construira au premier octave --gui.
+  --force     Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
 Variables : OCTAVE_BIN_DIR (dossier de la commande, défaut ~/.local/bin), OCTAVE_NODE (Node à figer, défaut celui du PATH).
 EOF
 }
@@ -20,17 +23,34 @@ fail() { printf 'install.sh : %s\n' "$*" >&2; exit 1; }
 
 offline=${OCTAVE_INSTALL_OFFLINE:-}
 [ "$offline" = 0 ] && offline=
+force=
 for arg in "$@"; do
   case $arg in
     --offline) offline=1 ;;
+    --force) force=1 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'install.sh : option inconnue « %s ».\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
 done
 
+# Valeurs entre apostrophes pour sh : une apostrophe devient '\''. Boucle plutôt que ${//}, que Bash 3.2 traite mal ici.
+quote() {
+  local rest=$1 out=
+  while :; do
+    case $rest in
+      *"'"*) out="$out${rest%%"'"*}'\\''"; rest=${rest#*"'"} ;;
+      *) out="$out$rest"; break ;;
+    esac
+  done
+  printf "'%s'" "$out"
+}
+
 # Chemin physique : Node résout les liens du point d'entrée, le lanceur compare ce chemin à argv.
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+# Absolu avant tout cd, sans / final : le refus d'écraser et l'écriture visent le même fichier, et le contrôle du PATH compare juste.
 bin_dir=${OCTAVE_BIN_DIR:-$HOME/.local/bin}
+case $bin_dir in /*) ;; *) bin_dir=$PWD/$bin_dir ;; esac
+while [ "${bin_dir%/}" != "$bin_dir" ] && [ "$bin_dir" != / ]; do bin_dir=${bin_dir%/}; done
 target=$bin_dir/octave
 
 command -v git >/dev/null 2>&1 || fail "git introuvable. Installez Git (macOS : xcode-select --install), puis relancez."
@@ -53,6 +73,14 @@ if [ -e "$target" ] || [ -L "$target" ]; then
   if [ -L "$target" ] || [ ! -f "$target" ] || ! grep -qF "$marker" "$target" 2>/dev/null; then
     fail "$target existe et n'a pas été écrit par ce script (GNU Octave porte aussi ce nom) : il n'est pas remplacé. Choisissez un autre dossier avec OCTAVE_BIN_DIR=…, ou retirez ce fichier vous-même."
   fi
+  # La commande d'une autre copie encore présente (un autre clone, un worktree) n'est remplacée que sur demande.
+  previous=$(sed -n "s/^OCTAVE_HOME='\(.*\)'\$/\1/p" "$target" | sed "s/'\\\\''/'/g")
+  if [ -n "$previous" ] && [ "$previous" != "$repo" ]; then
+    if [ -f "$previous/bin/octave.ts" ] && [ -z "$force" ]; then
+      fail "$target lance une autre copie d'Octave ($previous). Relancez avec --force pour la faire pointer vers celle-ci ($repo), ou choisissez un autre dossier avec OCTAVE_BIN_DIR=…."
+    fi
+    echo "La commande lançait $previous ; elle lancera $repo."
+  fi
 fi
 
 cd "$repo"
@@ -61,22 +89,10 @@ if [ -z "$offline" ]; then
   npm ci --no-audit --no-fund
   echo "Python (npm run setup:python)…"
   npm run --silent setup:python
-  "$node" bin/page.ts
+  "$node" bin/page.ts --force
 else
   echo "Sans réseau : npm ci, Python et construction de la page sautés."
 fi
-
-# Valeurs entre apostrophes pour sh : une apostrophe devient '\''. Boucle plutôt que ${//}, que Bash 3.2 traite mal ici.
-quote() {
-  local rest=$1 out=
-  while :; do
-    case $rest in
-      *"'"*) out="$out${rest%%"'"*}'\\''"; rest=${rest#*"'"} ;;
-      *) out="$out$rest"; break ;;
-    esac
-  done
-  printf "'%s'" "$out"
-}
 
 mkdir -p "$bin_dir"
 tmp=$(mktemp "$bin_dir/.octave.XXXXXX")
@@ -103,15 +119,15 @@ trap - EXIT
 echo "Commande écrite : $target (Node : $node ; Octave : $repo)"
 
 case ":$user_path:" in
-  *":$bin_dir:"*)
+  *":$bin_dir:"* | *":$bin_dir/:"*)
     found=$(PATH=$user_path; command -v octave 2>/dev/null || true)
-    if [ -n "$found" ] && [ "$found" != "$target" ]; then
+    if [ -n "$found" ] && [ ! "$found" -ef "$target" ]; then
       echo "Attention : une autre commande octave passe avant dans le PATH : $found. Placez $bin_dir plus tôt dans le PATH, ou appelez $target." >&2
     fi
     ;;
   *)
     echo "Attention : $bin_dir n'est pas dans le PATH. Ajoutez cette ligne à ~/.zshrc (ou ~/.bashrc), puis ouvrez un nouveau terminal :" >&2
-    echo "  export PATH=\"$bin_dir:\$PATH\"" >&2
+    echo "  export PATH=$(quote "$bin_dir"):\"\$PATH\"" >&2
     ;;
 esac
 echo "Essayez : octave --help"
