@@ -120,9 +120,11 @@ function harnessProcesses(child) {
 function windowState(app) {
   return app.evaluate(async ({ app, BrowserWindow }) => {
     const [window] = BrowserWindow.getAllWindows();
+    // La visibilité de la page d'abord : une capture la fait passer pour visible.
+    const page = await window.webContents.executeJavaScript("document.visibilityState");
     const image = await window.webContents.capturePage();
     return { visible: window.isVisible(), focused: BrowserWindow.getFocusedWindow() !== null, dock: app.dock?.isVisible() ?? false, painted: !image.isEmpty(),
-      page: await window.webContents.executeJavaScript("document.visibilityState"), throttled: window.webContents.getBackgroundThrottling() };
+      page, throttled: window.webContents.getBackgroundThrottling() };
   });
 }
 
