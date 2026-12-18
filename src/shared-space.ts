@@ -155,7 +155,7 @@ export class SharedSpaces {
       }
       if (data.type === "shared.lots.begin") return this.beginLots(actor, data.space, data.ids);
       if (data.type === "shared.lots.commit") {
-        if (Object.keys(data).some(key => !["type", "transaction", "values", "actions", "cellId"].includes(key))) return fail("value", "Publication de lots : seuls transaction, values, actions et cellId sont acceptés.");
+        if (Object.keys(data).some(key => !["type", "transaction", "values", "actions", "cellId", "detached"].includes(key))) return fail("value", "Publication de lots : seuls transaction, values, actions et cellId sont acceptés.");
         return this.commitLots(actor, data.transaction, data.values, data.actions, cellId);
       }
       if (data.type === "shared.abort") {

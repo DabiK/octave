@@ -219,10 +219,12 @@ export class PythonRuntime {
       if (event.protocol !== 3) throw new Error(`Protocole Python ${event.protocol} non supporté.`);
       this.readyResolve();
     } else if (event.event === "host_request") {
-      // Ne jamais attendre ici : la cellule attend sa réponse sur ce même lecteur.
-      const signal = this.cellSignal
+      // Ne jamais attendre ici : la cellule attend sa réponse sur ce même lecteur. Une requête détachée (gestionnaire
+      // d'un widget) n'appartient à aucune cellule : elle ne suit que le kernel, jamais la cellule qui tourne à son arrivée.
+      const detached = event.data.detached === true;
+      const signal = this.cellSignal && !detached
         ? AbortSignal.any([this.lifetime.signal, this.cellSignal]) : this.lifetime.signal;
-      void this.replyToHost(event, signal);
+      void this.replyToHost(event, signal, detached);
     } else if ("id" in event && event.id === this.pending?.value.id) {
       const pending = this.pending;
       if (!pending) return;
@@ -252,8 +254,10 @@ export class PythonRuntime {
     }
   }
 
-  private async replyToHost(event: Extract<RuntimeEvent, { event: "host_request" }>, signal: AbortSignal): Promise<void> {
-    this.hostRequests++;
+  private async replyToHost(event: Extract<RuntimeEvent, { event: "host_request" }>, signal: AbortSignal, detached = false): Promise<void> {
+    // Une requête détachée n'occupe aucune cellule : l'écoute permanente d'un widget ne bloque pas l'inventaire des noms.
+    const counted = !detached;
+    if (counted) this.hostRequests++;
     try {
       let data: object;
       try {
@@ -276,7 +280,7 @@ export class PythonRuntime {
           if (type === "wait.cancel" && typeof waitId === "string") {
             this.waits.get(waitId)?.abort();
             data = { status: "ok", result: true };
-          } else if ((type === "task.wait" || type === "user.wait" || type === "ui.wait" || type === "decide.classify") && typeof waitId === "string") {
+          } else if ((type === "task.wait" || type === "user.wait" || type === "ui.wait" || type === "ui.next" || type === "decide.classify") && typeof waitId === "string") {
             if (this.waits.has(waitId)) throw new Error("Identifiant d’attente déjà utilisé.");
             const wait = new AbortController();
             this.waits.set(waitId, wait);
@@ -291,7 +295,7 @@ export class PythonRuntime {
         try { this.send({ type: "host_reply", id: event.id, data }); }
         catch (error) { this.fail(error instanceof Error ? error : new Error("Échec host_reply.")); }
       }
-    } finally { this.hostRequests--; }
+    } finally { if (counted) this.hostRequests--; }
   }
 
   /** Read retained host data only: never execute another cell while host_request is pending. */

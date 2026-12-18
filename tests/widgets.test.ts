@@ -30,7 +30,8 @@ import { AgentSession } from "../src/session.ts";
 import { parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "../src/cli-options.ts";
 import { engineArgs, parseGuiArgs } from "../gui/server/launch.ts";
 import { SessionLog } from "../src/session-log.ts";
-import { WidgetBoard } from "../src/widgets.ts";
+import { MAX_WIDGET_EVENTS, WidgetBoard } from "../src/widgets.ts";
+import { inspectPythonNames } from "../src/python-state.ts";
 import type { WidgetFrame } from "../src/widgets.ts";
 
 const timeout = { timeout: 60000 };
@@ -110,7 +111,7 @@ test("Un événement de widget non lu s'annonce au prochain appel du modèle", t
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
-test("Un clic reçu entre deux tours s'annonce au premier appel du tour suivant", timeout, async t => {
+test("Un clic sans gestionnaire reçu entre deux tours s'annonce au premier appel du tour suivant", timeout, async t => {
   const contexts: string[] = [];
   const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, undefined, `assert [e["name"] for e in w.events()] == ["clic"]`, undefined];
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
@@ -126,6 +127,234 @@ test("Un clic reçu entre deux tours s'annonce au premier appel du tour suivant"
   assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id), "avis au premier appel du tour suivant");
   assert.ok(!contexts[3]!.includes("Événement de widget en attente · "), "avis donné une seule fois");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
+});
+
+// Le clic arrive après la fin du tour, quand plus aucune cellule n'écoute : le gestionnaire Python répond seul.
+test("Un gestionnaire w.on répond seul à un clic reçu après le tour, sans appel au modèle ni avis au tour suivant", timeout, async t => {
+  const contexts: string[] = [];
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Blague")
+@w.on("analyser")
+async def analyser(e):
+    await w.update({"verdict": e["value"]["texte"].upper()})`, undefined, `assert [e["name"] for e in w.events()] == ["autre"]`, undefined];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
+    selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const frames: WidgetFrame[] = [];
+  let id = "";
+  session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
+  assert.ok(session.agent.state.systemPrompt.includes("@w.on('nom')"), "la consigne présente le gestionnaire");
+  await session.runTurn("montrer");
+  assert.equal(contexts.length, 2);
+  session.widgets!.deliver(id, "analyser", { texte: "coucou" });
+  session.widgets!.deliver(id, "analyser", { texte: "jonathan" });
+  const deadline = Date.now() + 5000;
+  while (frames.filter(frame => frame.op === "data").length < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(frames.filter(frame => frame.op === "data").map(frame => frame.op === "data" && frame.data), [{ verdict: "COUCOU" }, { verdict: "JONATHAN" }], "réponses dans l'ordre des clics");
+  assert.equal(contexts.length, 2, "aucun appel au modèle pour répondre au clic");
+  const listed = await session.runtime.execute(`print(await ui.list())`, undefined, { internal: true });
+  assert.match(listed.stdout, /'pending': 0/);
+  assert.match(listed.stdout, /'handlers': \['analyser'\]/);
+  session.widgets!.deliver(id, "autre", null);
+  await session.runTurn("et alors ?");
+  assert.equal(contexts.length, 4);
+  assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id + " (1)"), "seul l'événement sans gestionnaire s'annonce");
+  assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
+});
+
+test("Un gestionnaire en échec s'annonce au tour suivant, garde sa trace dans w.errors() et continue d'écouter", timeout, async t => {
+  const contexts: string[] = [];
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Fragile")
+def analyser(e):
+    if e["value"] == 1:
+        raise ValueError("trace " + "privee")
+    import asyncio
+    asyncio.ensure_future(w.update({"vu": e["value"]}))
+w.on("analyser", analyser)`, undefined, `erreurs = w.errors()
+assert len(erreurs) == 1 and erreurs[0]["name"] == "analyser", erreurs
+assert "ValueError" in erreurs[0]["error"] and "trace privee" in erreurs[0]["error"], erreurs`, undefined];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => { contexts.push(JSON.stringify(context.messages)); return reply(model, scripts.shift()); } },
+    selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const frames: WidgetFrame[] = [];
+  let id = "";
+  session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
+  await session.runTurn("montrer");
+  session.widgets!.deliver(id, "analyser", 1);
+  session.widgets!.deliver(id, "analyser", 2);
+  const deadline = Date.now() + 5000;
+  while (!frames.some(frame => frame.op === "data") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(frames.find(frame => frame.op === "data")?.op === "data" && (frames.find(frame => frame.op === "data") as { data: unknown }).data, { vu: 2 }, "l'écoute survit à l'échec");
+  await session.runTurn("et alors ?");
+  assert.ok(contexts[2]!.includes("Gestionnaire de widget en échec · " + id + " · analyser : ValueError"), contexts[2]);
+  assert.ok(!contexts[2]!.includes("trace privee"), "l'avis ne porte que des noms");
+  assert.ok(!contexts[2]!.includes("Événement de widget en attente"), "un événement pris par le gestionnaire ne s'annonce pas");
+  assert.ok(!contexts[3]!.includes("Gestionnaire de widget en échec"), "avis donné une seule fois");
+  assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok", session.runtime.captureHistory().outputs.at(-1)?.[1].error?.traceback.join(""));
+});
+
+test("L'écoute d'un gestionnaire ne meurt pas avec la cellule qui l'a lancée, même interrompue après coup", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const frames: WidgetFrame[] = [];
+  let id = "";
+  session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
+  const owner = new AbortController();
+  const cell = await session.runtime.execute(`w = await ui.show("<button>ok</button>", title="Durable")
+@w.on("*")
+async def tout(e):
+    await w.update({"vu": e["name"]})`, owner.signal);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  owner.abort();
+  const seen = async (name: string) => {
+    const deadline = Date.now() + 5000;
+    while (!frames.some(frame => frame.op === "data" && (frame.data as { vu?: string }).vu === name) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    return frames.some(frame => frame.op === "data" && (frame.data as { vu?: string }).vu === name);
+  };
+  const busy = new AbortController();
+  const running = session.runtime.execute(`import asyncio\nawait asyncio.sleep(30)`, busy.signal);
+  // Ce clic est traité pendant la cellule sans rapport : l'écoute repose son attente sous elle.
+  session.widgets!.deliver(id, "pendant", null);
+  assert.ok(await seen("pendant"), "un clic traité pendant une autre cellule");
+  busy.abort();
+  assert.equal((await running).status, "error");
+  session.widgets!.deliver(id, "apres", null);
+  assert.ok(await seen("apres"), "le clic trouve encore son gestionnaire après l'interruption de cette cellule");
+});
+
+test("Un gestionnaire synchrone pris dans l'interruption d'une autre cellule s'annonce en échec et continue d'écouter", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const frames: WidgetFrame[] = [];
+  let id = "";
+  session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
+  const cell = await session.runtime.execute(`import asyncio, time
+w = await ui.show("<button>ok</button>", title="Lent")
+@w.on("*")
+async def lent(e):
+    if e["value"] == 1:
+        await w.update({"debut": 1})
+        await asyncio.sleep(0.05)
+        time.sleep(5)
+    await w.update({"vu": e["value"]})`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  const busy = new AbortController();
+  const running = session.runtime.execute(`import asyncio\nawait asyncio.sleep(30)`, busy.signal);
+  const data = () => frames.filter(frame => frame.op === "data").map(frame => frame.op === "data" && frame.data);
+  const until = async (done: () => boolean) => {
+    const deadline = Date.now() + 5000;
+    while (!done() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  session.widgets!.deliver(id, "clic", 1);
+  // Le gestionnaire annonce son départ, puis entre dans son code synchrone : l'interruption tombe dedans.
+  await until(() => data().length > 0);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  busy.abort();
+  assert.equal((await running).status, "error");
+  session.widgets!.deliver(id, "clic", 2);
+  await until(() => data().length > 1);
+  assert.deepEqual(data(), [{ debut: 1 }, { vu: 2 }], "le clic interrompu n'aboutit pas, le suivant si");
+  assert.match(session.widgets!.notice() ?? "", new RegExp(`Gestionnaire de widget en échec · ${id} · clic : KeyboardInterrupt`));
+});
+
+test("Un gestionnaire à usage unique publie un lot hors tour, se retire lui-même et rend les clics suivants à l'agent", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const frames: WidgetFrame[] = [];
+  let id = "";
+  session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
+  const cell = await session.runtime.execute(`import asyncio
+await shared.lots.create("jobs", {"T1": {"n": 0}})
+w = await ui.show("<button>ok</button>", title="Unique")
+@w.on("valider")
+async def valider(e):
+    async with shared.lots("jobs", "T1") as lots:
+        lots.reserve("T1")
+    w.off("valider")
+    await asyncio.sleep(0.01)
+    await w.update({"ok": True})`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  session.widgets!.deliver(id, "valider", null);
+  const deadline = Date.now() + 5000;
+  while (!frames.some(frame => frame.op === "data") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(frames.filter(frame => frame.op === "data").map(frame => frame.op === "data" && frame.data), [{ ok: true }], "le gestionnaire finit son travail après s'être retiré");
+  session.widgets!.deliver(id, "valider", null);
+  assert.match(session.widgets!.notice() ?? "", new RegExp(`${id} \\(1\\)`), "le clic suivant attend l'agent");
+  const check = await session.runtime.execute(`import asyncio
+await asyncio.sleep(0.05)
+assert w._listener is None, w._listener
+etat = [lot["state"] for lot in await shared.lots.list("jobs")]
+assert etat == ["reserved"], etat
+assert w.errors() == [], w.errors()`);
+  assert.equal(check.status, "ok", check.error?.traceback.join(""));
+});
+
+test("Un gestionnaire installé n'empêche pas l'inventaire des noms Python, et la fermeture du widget l'arrête", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  session.widgets!.connect(() => {});
+  const cell = await session.runtime.execute(`w = await ui.show("<button>ok</button>", title="Inventaire")
+w.on("clic", lambda e: None)`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  const names = await inspectPythonNames(session.runtime);
+  assert.ok(names.names.includes("w"), JSON.stringify(names));
+  const closed = await session.runtime.execute(`import asyncio
+await w.close()
+await asyncio.sleep(0.05)
+assert w._listener is None, w._listener`);
+  assert.equal(closed.status, "ok", closed.error?.traceback.join(""));
+});
+
+test("Le tableau des widgets route vers le gestionnaire les seuls noms qu'il prend, rend sa file à l'agent à l'arrêt et le libère à la fermeture", async () => {
+  const board = new WidgetBoard();
+  board.connect(() => {});
+  const signal = new AbortController().signal;
+  const { id } = board.handle({ type: "ui.show", html: "<p>x</p>" }, signal) as { id: string };
+  assert.throws(() => board.handle({ type: "ui.next", id }, signal), /Aucun gestionnaire/);
+  assert.equal(board.handle({ type: "ui.listen", id, names: ["analyser"] }, signal), true);
+  board.deliver(id, "analyser", 1);
+  board.deliver(id, "autre", 2);
+  assert.equal(board.notice(), `[Événement de widget en attente · ${id} (1) · w.events() ou await w.next_event() sur la poignée ; w.on(nom, f) y répond seul, même après ton tour]`);
+  const first = await board.handle({ type: "ui.next", id }, signal) as { name: string; value: unknown };
+  assert.deepEqual([first.name, first.value], ["analyser", 1]);
+  const waiting = board.handle({ type: "ui.next", id }, signal) as Promise<{ name: string; value: unknown }>;
+  board.deliver(id, "analyser", 3);
+  assert.deepEqual([(await waiting).name, (await waiting).value], ["analyser", 3], "un gestionnaire qui attend reçoit l'événement aussitôt");
+  assert.equal(board.notice(), undefined, "rien de neuf pour l'agent");
+  board.deliver(id, "analyser", 4);
+  assert.equal(board.handle({ type: "ui.listen", id, names: [] }, signal), true);
+  assert.match(board.notice() ?? "", new RegExp(`${id} \\(2\\)`), "la file du gestionnaire arrêté revient à l'agent, après « autre » encore non lu");
+  const read = board.handle({ type: "ui.read", id }, signal) as { events: { name: string; value: unknown }[] };
+  assert.deepEqual(read.events.map(event => [event.name, event.value]), [["autre", 2], ["analyser", 4]]);
+  board.handle({ type: "ui.listen", id, names: ["*"] }, signal);
+  const pending = board.handle({ type: "ui.next", id }, signal) as Promise<unknown>;
+  board.handle({ type: "ui.fault", id, name: "analyser", error: "ValueError" }, signal);
+  board.handle({ type: "ui.fault", id, name: "analyser", error: "ValueError" }, signal);
+  assert.equal(board.notice(), `[Gestionnaire de widget en échec · ${id} · analyser : ValueError (×2) · w.errors() donne la trace]`);
+  board.handle({ type: "ui.close", id }, signal);
+  await assert.rejects(pending, /fermé/, "la fermeture libère le gestionnaire");
+});
+
+test("L'avis d'échec d'un gestionnaire tient sur une ligne bornée, la file pleine s'annonce et une écoute abandonnée rend sa file", async () => {
+  const board = new WidgetBoard();
+  board.connect(() => {});
+  const signal = new AbortController().signal;
+  const { id } = board.handle({ type: "ui.show", html: "<p>x</p>" }, signal) as { id: string };
+  board.handle({ type: "ui.listen", id, names: ["*"] }, signal);
+  board.handle({ type: "ui.fault", id, name: "a\n] [b", error: "ValueError\nfaux" }, signal);
+  for (let n = 0; n < 10; n++) board.handle({ type: "ui.fault", id, name: `n${n}`, error: "KeyError" }, signal);
+  const notice = board.notice() ?? "";
+  assert.ok(!notice.includes("\n"), notice);
+  assert.match(notice, /· a b : Exception, n0 : KeyError, .* n6 : KeyError, 3 autres ·/);
+  for (let n = 0; n <= MAX_WIDGET_EVENTS; n++) board.deliver(id, "clic", n);
+  assert.equal(board.notice(), `[Gestionnaire de widget débordé · ${id} · 1 événements perdus, file pleine (${MAX_WIDGET_EVENTS})]`);
+  for (let n = 0; n < MAX_WIDGET_EVENTS; n++) await board.handle({ type: "ui.next", id }, signal);
+  const abandon = new AbortController();
+  const waiting = board.handle({ type: "ui.next", id }, abandon.signal) as Promise<unknown>;
+  abandon.abort();
+  await assert.rejects(waiting);
+  board.deliver(id, "clic", "orphelin");
+  assert.match(board.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(1\\)`), "plus de file sans lecteur");
+  assert.deepEqual((board.handle({ type: "ui.list" }, signal) as { handlers: string[] }[])[0]!.handlers, []);
 });
 
 test("Sans interface web, ui.show refuse clairement", timeout, async t => {

@@ -1,8 +1,12 @@
 """Widgets : surfaces HTML que l'agent compose dans l'interface web."""
 import asyncio
+import collections
+import contextvars
+import inspect
 import re
+import traceback
 from rlm import host_request, host_request_sync
-from rlm.repl import current_cell_id
+from rlm.repl import current_cell_id, detached_context
 from harness_wait import wait_request
 
 _SDK = """Kit JavaScript du widget (objet global octave) :
@@ -13,7 +17,9 @@ _SDK = """Kit JavaScript du widget (objet global octave) :
     'cells'     [{number, agentId, status: 'running'|'ok'|'error'|'interrupted', label, startedAt, endedAt}] (50 dernières, sans sortie)
     'workflows' {runs: [{id, name, origin, status, started, steps: [{id, name, status, depth, started, ended}]}]}
     'lots'      {lots: [{board, id, version, owner, state, title}], spaces: [{name, version}]}
-- octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus) ; lis-le avec await w.next_event().
+- octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus). Un gestionnaire w.on(nom, f) y répond
+  aussitôt, même après la fin de ton tour et sans toi (garde-le court : un calcul long passe par await asyncio.to_thread) ;
+  sinon lis-le avec await w.next_event() pendant ta cellule, ou il t'est annoncé à ton prochain tour.
 - octave.draft(texte) : propose un texte dans la zone de saisie, seulement juste après un clic ou une touche dans le widget
   (un toutes les 2 s) ; il remplit une zone vide, sinon la personne choisit de le reprendre, et l'envoie elle-même.
 - octave.flow(élément | sélecteur, spec) : dessine un schéma de flux pas à pas (même spec que ui.flow) ; rend {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|None), pulse(from, to, label)}.
@@ -25,19 +31,109 @@ Le widget est isolé : aucun réseau, aucune bibliothèque externe, aucun stocka
 Sa hauteur suit son contenu. Il peut être remonté à tout moment : tire tout son état de octave.data et des abonnements."""
 
 
+_NAME = re.compile(r"^\S(?:.{0,62}\S)?$")
+_ERRORS_KEPT = 20
+
+
 class Widget:
     """Poignée d'un widget affiché. print(w) donne l'aide-mémoire."""
 
     def __init__(self, info):
         self.id = info["id"]
         self.title = info["title"]
+        self._handlers = {}
+        self._listener = None
+        self._errors = collections.deque(maxlen=_ERRORS_KEPT)
 
     def __reduce__(self):
         raise TypeError("Widget local à cette session, non transférable")
 
     def __repr__(self):
-        return (f"Widget(id={self.id!r}, title={self.title!r}) : await w.update(data), await w.next_event(timeout=None), "
-                "w.events(), await w.pin(True), await w.close()")
+        return (f"Widget(id={self.id!r}, title={self.title!r}) : @w.on('nom') def f(e): … répond seul, même après ton tour ; "
+                "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(nom), w.errors(), await w.pin(True), await w.close()")
+
+    def on(self, name, handler=None):
+        """Répondre seul aux octave.emit(name, …) du widget : handler(e) reçoit {'name', 'value', 'at'}.
+
+        Le gestionnaire tourne dans ce kernel, hors de toute cellule : il répond pendant ton tour, après sa fin et
+        sans appel au modèle, tant que le widget reste ouvert. Fonction ou coroutine ; les événements passent un par un,
+        dans l'ordre des clics. Il peut appeler w.update, decide, shared ou une autre poignée de widget ; user et team
+        restent réservés au tour, et ses print ne s'affichent nulle part. Garde-le court : un calcul long bloque le
+        kernel, fais-le dans await asyncio.to_thread(f, …). name='*' prend tout événement sans gestionnaire propre.
+        Un nom pris ne passe plus par next_event() ni events(). Une exception n'arrête pas l'écoute : elle t'est annoncée
+        au tour suivant et w.errors() garde sa trace. Sans handler, s'emploie en décorateur : @w.on('analyser'). Rend handler.
+        """
+        if handler is None:
+            return lambda function: self.on(name, function)
+        if not isinstance(name, str) or not _NAME.match(name):
+            raise ValueError("nom d'événement de 1 à 64 caractères requis, ou '*' pour tous")
+        if not callable(handler):
+            raise TypeError("handler : fonction ou coroutine requise")
+        loop = asyncio.get_running_loop()
+        handlers = {**self._handlers, name: handler}
+        host_request_sync("ui.listen", {"id": self.id, "names": list(handlers)})
+        self._handlers = handlers
+        if self._listener is None or self._listener.done():
+            # Contexte détaché : l'écoute n'appartient pas à la cellule qui l'installe, lui survit, et ses requêtes
+            # ne meurent pas avec l'interruption d'une autre cellule.
+            self._listener = loop.create_task(self._listen(), context=detached_context())
+        return handler
+
+    def off(self, name=None):
+        """Retirer le gestionnaire de name, ou tous sans argument. Les événements qu'il n'a pas pris reviennent à w.events().
+        Permis dans un gestionnaire : celui en cours finit son travail."""
+        handlers = {} if name is None else {key: value for key, value in self._handlers.items() if key != name}
+        host_request_sync("ui.listen", {"id": self.id, "names": list(handlers)})
+        self._handlers = handlers
+        listener = self._listener
+        if not handlers and listener is not None and listener is not asyncio.current_task():
+            self._listener = None
+            listener.cancel()
+
+    def errors(self):
+        """Échecs récents des gestionnaires (20 au plus) : liste de {'name', 'at', 'error'}, error étant la trace."""
+        return list(self._errors)
+
+    async def _listen(self):
+        me = asyncio.current_task()
+        try:
+            while self._handlers and self._listener is me:
+                try:
+                    event = await wait_request("ui.next", {"id": self.id})
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # Widget fermé, gestionnaire retiré ou kernel en fin de vie : l'écoute s'arrête sans bruit. Si le widget
+                    # vit encore, ses événements reviennent à l'agent au lieu d'attendre un gestionnaire qui ne lit plus.
+                    if self._listener is me:
+                        try:
+                            host_request_sync("ui.listen", {"id": self.id, "names": []})
+                        except (Exception, KeyboardInterrupt):
+                            pass
+                    return
+                handler = self._handlers.get(event["name"]) or self._handlers.get("*")
+                if handler is None:
+                    continue
+                try:
+                    result = handler(event)
+                    if inspect.isawaitable(result):
+                        await result
+                except asyncio.CancelledError:
+                    if me.cancelling():
+                        raise
+                    self._fault(event, "CancelledError", "Gestionnaire interrompu.")
+                except BaseException as error:  # noqa: BLE001 - un gestionnaire ne fait jamais tomber l'écoute ni le kernel
+                    self._fault(event, type(error).__name__, "".join(traceback.format_exception(error)))
+        finally:
+            if self._listener is me:
+                self._listener = None
+
+    def _fault(self, event, kind, trace):
+        self._errors.append({"name": event["name"], "at": event["at"], "error": trace[-8000:]})
+        try:
+            host_request_sync("ui.fault", {"id": self.id, "name": event["name"], "error": kind})
+        except (Exception, KeyboardInterrupt):
+            pass
 
     async def update(self, data):
         """Remplacer la donnée du widget ; son JS la reçoit par octave.on('data'). Rend la version."""
@@ -68,7 +164,8 @@ class Widget:
         return await host_request("ui.pin", {"id": self.id, "on": bool(on)})
 
     async def close(self):
-        """Retirer le widget de l'interface."""
+        """Retirer le widget de l'interface ; ses gestionnaires s'arrêtent."""
+        self._handlers = {}
         return await host_request("ui.close", {"id": self.id})
 
 
@@ -197,7 +294,7 @@ class FlowWidget(Widget):
 
     def __repr__(self):
         return (f"FlowWidget(id={self.id!r}, title={self.title!r}) : await w.goto(n), await w.status(id, 'running'|'done'|'error'|None), "
-                "await w.redraw(spec), await w.next_event(), await w.pin(True), await w.close()")
+                "await w.redraw(spec), @w.on('nom') def f(e): …, await w.next_event(), await w.pin(True), await w.close()")
 
     def _data(self):
         # status part toujours, même vide, pour effacer la dernière marque ; stepRev ne change qu'à une demande d'étape,
@@ -257,6 +354,7 @@ class UI:
 
     def __repr__(self):
         return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
+                "@w.on('nom') def f(e): … répond seul à octave.emit, même après ton tour ; "
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
                 "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
                 "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
@@ -285,7 +383,7 @@ class UI:
                     "une erreur cite l'étape et les ids en cause. Rend une poignée FlowWidget (goto, status, redraw).\n\n" + FLOW_SPEC)
 
     async def list(self):
-        """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus)."""
+        """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus), handlers (noms pris par w.on)."""
         return await host_request("ui.list", {})
 
     async def close(self, widget_id):
