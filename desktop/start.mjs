@@ -35,10 +35,11 @@ if (!packaged && !development) {
   process.stderr.write("[erreur] Electron absent : lancez npm --prefix desktop ci\n");
   process.exit(1);
 }
-const home = process.env.OCTAVE_HOME?.trim() || resolve(desktop, "..");
+// Chemins résolus depuis le dossier de la commande : le lanceur, lui, tourne dans le dossier de travail.
+const home = resolve(process.env.OCTAVE_HOME?.trim() || join(desktop, ".."));
 // Comme `octave --gui` : les clés du dépôt (.env.local), jamais celles du projet ouvert.
 const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: home,
-  OCTAVE_ENV_FILE: process.env.OCTAVE_ENV_FILE?.trim() || join(home, ".env.local") };
+  OCTAVE_ENV_FILE: resolve(process.env.OCTAVE_ENV_FILE?.trim() || join(home, ".env.local")) };
 // Héritée d'un hôte bâti sur Electron, elle ferait tourner l'app comme un simple Node.
 delete env.ELECTRON_RUN_AS_NODE;
 // L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.
