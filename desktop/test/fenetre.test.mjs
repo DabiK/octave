@@ -75,6 +75,16 @@ async function engineStarted(t, { child, output }) {
   return tree;
 }
 
+/** Serveur d'une autre origine : il note chaque requête que la fenêtre ne doit jamais lui envoyer. */
+async function otherOrigin(t) {
+  const hits = [];
+  const server = createServer((request, response) => { hits.push(request.url); response.end("<p>ailleurs</p>"); });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { port } = server.address();
+  return { url: `http://127.0.0.1:${port}`, port, hits };
+}
+
 /** Descendants d'un processus (lanceur, moteur, kernels Python, aides d'Electron), relevés avant l'arrêt. */
 function descendants(root) {
   const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).trim().split("\n")
@@ -115,12 +125,14 @@ async function threadPage(app) {
 
 test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, moteur et kernels à sa fermeture", timeout, async t => {
   const box = sandbox(t);
+  const other = await otherOrigin(t);
   const { app, child, exited } = await launch(t, box);
   const page = await threadPage(app);
   const origin = new URL(page.url()).origin;
   assert.equal(await app.evaluate(({ app }) => app.getName()), "Octave");
   const { tree, launcher, engines } = harnessProcesses(child);
   assert.equal(launcher[0].command.includes("--link-json"), true);
+  assert.ok(tree.some(row => row.command.includes("rlm.repl")), "le kernel Python du moteur tourne sous l'app");
   assert.ok(engines[0].command.includes(`--env-file-if-exists=${box.envFile} `), "le moteur lit OCTAVE_ENV_FILE, pas le .env.local du projet");
 
   // Lien target=_blank : le navigateur du système (simulé ici), jamais une fenêtre Electron ; seulement http(s).
@@ -130,45 +142,78 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
     return shell.openExternal.toString().includes("opened");
   });
   assert.equal(stubbed, true, "ouverture externe simulée avant tout clic");
-  await page.evaluate(() => {
-    const links = [["web", "https://exemple.test/doc"], ["fichier", "file:///etc/hosts"], ["script", "javascript:void(0)"], ["schema", "vscode://file/etc/hosts"]];
+  await page.evaluate(web => {
+    const links = [["web", web], ["fichier", "file:///etc/hosts"], ["script", "javascript:void(0)"], ["schema", "vscode://file/etc/hosts"]];
     for (const [index, [id, href]] of links.entries()) {
       const link = Object.assign(document.createElement("a"), { id: `essai-${id}`, href, target: "_blank", rel: "noopener noreferrer", textContent: id });
       link.style.cssText = `position:fixed;top:${8 + 28 * index}px;left:8px;z-index:99999;background:#fff;padding:2px;`;
       document.body.append(link);
     }
-  });
+  }, `${other.url}/doc`);
   for (const id of ["web", "fichier", "script", "schema"]) { t.diagnostic(`clic ${id}`); await page.click(`#essai-${id}`, { noWaitAfter: true }); }
   await sleep(500);
-  assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://exemple.test/doc"]);
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [`${other.url}/doc`]);
   assert.equal(app.windows().length, 1);
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
 
   // Permissions : le presse-papiers en écriture pour la page (boutons Copier), rien d'autre.
-  const saved = await app.evaluate(({ clipboard }) => clipboard.readText());
-  t.after(() => child.exitCode === null && app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved).catch(() => {}));
-  t.diagnostic("presse-papiers");
-  await page.click("body", { position: { x: 400, y: 300 }, noWaitAfter: true });
-  const written = `octave-essai-${process.pid}`;
-  await page.evaluate(text => navigator.clipboard.writeText(text), written);
-  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), written);
-  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved);
+  // Le presse-papiers du système est rendu tel qu'il était (tous ses formats), même si l'essai échoue : ses données sont
+  // copiées, car les éléments lus peuvent suivre le presse-papiers vivant.
+  const savedText = await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+    const items = await clipboard.read();
+    globalThis.savedClipboard = await Promise.all(items.map(async item =>
+      new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))));
+    return globalThis.savedText = await clipboard.readText();
+  });
+  try {
+    t.diagnostic("presse-papiers");
+    await page.click("body", { position: { x: 400, y: 300 }, noWaitAfter: true });
+    const written = `octave-essai-${process.pid}`;
+    await page.evaluate(text => navigator.clipboard.writeText(text), written);
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), written);
+  } finally {
+    await app.evaluate(async ({ clipboard }) => {
+      const saved = globalThis.savedClipboard ?? [];
+      try { if (saved.length) await clipboard.write(saved); else clipboard.clear(); }
+      catch { await clipboard.writeText(globalThis.savedText ?? ""); }
+    });
+  }
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), savedText, "presse-papiers rendu");
   assert.equal(await page.evaluate(() => Notification.requestPermission()), "denied");
   assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: "geolocation" })).state), "denied");
   await assert.rejects(page.evaluate(() => navigator.clipboard.readText()));
 
   // Navigation hors de l'origine du lanceur : bloquée, que la page la demande ou qu'un lien sans cible la porte.
+  // L'autre origine est un vrai serveur local : il ne doit recevoir aucune requête.
   const current = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getURL());
   const thread = await current();
   t.diagnostic("navigations bloquées");
-  for (const target of ["https://exemple.test/", "file:///etc/hosts", "http://localhost:1/"]) {
+  for (const target of [`${other.url}/navigation`, `http://localhost:${other.port}/navigation`, "file:///etc/hosts"]) {
     await page.evaluate(url => { location.assign(url); }, target);
     await sleep(400);
     assert.equal(await current(), thread, target);
   }
-  await page.evaluate(() => { const link = document.querySelector("#essai-web"); link.removeAttribute("target"); link.click(); });
+  await page.evaluate(url => { const link = document.querySelector("#essai-web"); link.href = url; link.removeAttribute("target"); link.click(); }, `${other.url}/lien`);
   await sleep(400);
   assert.equal(await current(), thread);
+
+  // Redirection et cadres : une réponse de l'origine du lanceur réécrite ici en 302 vers l'autre origine, et sa CSP
+  // retirée pour qu'un cadre tente vraiment de charger l'autre origine. Seule la fenêtre les arrête.
+  await app.evaluate(({ session }, { from, to }) => {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      const url = new URL(details.url);
+      if (url.origin !== from) return callback({});
+      if (url.pathname === "/redirection-essai") return callback({ statusLine: "HTTP/1.1 302 Found", responseHeaders: { Location: [to] } });
+      const headers = Object.entries(details.responseHeaders ?? {});
+      const kept = headers.filter(([name]) => name.toLowerCase() !== "content-security-policy");
+      if (details.resourceType === "mainFrame" && kept.length < headers.length) globalThis.cspRemoved = true;
+      callback({ responseHeaders: Object.fromEntries(kept) });
+    });
+  }, { from: origin, to: `${other.url}/redirection` });
+  t.diagnostic("redirection bloquée");
+  await page.evaluate(url => { location.assign(url); }, `${origin}/redirection-essai`);
+  await sleep(1000);
+  assert.equal(await current(), thread, "redirection vers l'autre origine");
 
   // La page change de moteur en naviguant dans la même origine.
   t.diagnostic("navigation permise");
@@ -176,6 +221,13 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   const deadline = Date.now() + 10_000;
   while (!(await current()).startsWith(`${origin}/?moteur=inconnu`) && Date.now() < deadline) await sleep(200);
   assert.ok((await current()).startsWith(`${origin}/?moteur=inconnu`), await current());
+  await page.waitForLoadState("load");
+
+  assert.equal(await app.evaluate(() => globalThis.cspRemoved), true, "CSP retirée : seule la fenêtre peut arrêter le cadre");
+  t.diagnostic("cadre bloqué");
+  await page.evaluate(url => { document.body.append(Object.assign(document.createElement("iframe"), { src: url })); }, `${other.url}/cadre`);
+  await sleep(1000);
+  assert.deepEqual(other.hits, [], "aucune requête vers l'autre origine");
 
   // Fermer la fenêtre arrête le lanceur, qui arrête ses moteurs et leurs kernels ; l'app attend puis quitte.
   const pids = tree.map(row => row.pid);
@@ -234,18 +286,13 @@ test("Ctrl+C au terminal arrête tout sans forcer l'arrêt", timeout, async t =>
   assert.doesNotMatch(entry.output.stderr, /\[erreur\]/);
 });
 
-test("si le lanceur échoue, l'app quitte sans fenêtre et l'erreur reste au terminal", timeout, async t => {
+test("si le lanceur échoue, l'app quitte et l'erreur reste au terminal", timeout, async t => {
   const box = sandbox(t);
-  // Le point d'entrée documenté, comme `octave --gui` l'appellera.
-  const child = spawn(process.execPath, [join(desktop, "start.mjs"), "--cwd", box.project, "--model", "openai/modele-inexistant"],
-    { env: box.env, stdio: ["ignore", "pipe", "pipe"] });
-  let stderr = "";
-  child.stderr.on("data", chunk => { stderr += chunk; });
-  child.stdout.resume();
-  const code = await new Promise(done => child.once("exit", done));
+  const entry = startEntry(box, ["--model", "openai/modele-inexistant"]);
+  const { code } = await entry.exited;
   assert.notEqual(code, 0);
-  assert.match(stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/);
-  assert.doesNotMatch(stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+  assert.match(entry.output.stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/);
+  assert.doesNotMatch(entry.output.stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
 });
 
 test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit", timeout, async t => {
