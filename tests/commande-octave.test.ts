@@ -108,9 +108,11 @@ test("la page est périmée quand ses sources ou les dépendances installées ch
   assert.equal(pageState(home), "current");
   writeFileSync(join(home, "gui/server/launch.ts"), "// serveur\n");
   writeFileSync(join(home, "gui/src/.DS_Store"), "Finder");
+  mkdirSync(join(home, "gui/.harness-state/sessions"), { recursive: true });
+  writeFileSync(join(home, "gui/.harness-state/sessions/a.jsonl"), "{}\n");
   writeFileSync(join(home, "gui/dist/autre.js"), "construit");
   writeFileSync(join(home, "gui/src/app/main.tsx"), "export {};\n");
-  assert.equal(pageState(home), "current", "même contenu, autre date ; serveur local et page construite hors des sources");
+  assert.equal(pageState(home), "current", "même contenu, autre date ; serveur local, page construite et dossiers cachés hors des sources");
   writeFileSync(join(home, "gui/src/app/main.tsx"), "export const branche = 2;\n");
   assert.equal(pageState(home), "stale", "autre branche");
   writeFileSync(join(home, "gui/src/app/main.tsx"), "export {};\n");

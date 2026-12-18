@@ -22,9 +22,10 @@ function files(home: string, input: string): string[] {
   if (!existsSync(path)) return [];
   if (!statSync(path).isDirectory()) return [input];
   return readdirSync(path, { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile() && !entry.name.startsWith("."))
+    .filter(entry => entry.isFile())
     .map(entry => relative(home, join(entry.parentPath, entry.name)).split(sep).join("/"))
-    .filter(file => !EXCLUDED.some(prefix => file.startsWith(prefix)));
+    // Fichiers et dossiers cachés (.DS_Store, .harness-state d'une session lancée depuis gui/) hors de la page.
+    .filter(file => !file.split("/").some(segment => segment.startsWith(".")) && !EXCLUDED.some(prefix => file.startsWith(prefix)));
 }
 
 /** Empreinte du contenu (chemins et octets), indépendante des dates : un changement de branche sans effet sur la page la garde. */
