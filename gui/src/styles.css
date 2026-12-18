@@ -174,15 +174,16 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .icon-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .icon-btn.done { color: var(--green); }
 .icon-btn.failed { color: var(--red); }
-.bubble { align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 14px; background: var(--raised); font-size: 15px; }
-.message { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble { align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 14px; background: var(--raised); font-size: 16px; }
+/* Texte du fil et de la saisie en 16 px, la taille de lecture de Claude Code ; les titres et tableaux des réponses s'y règlent. */
+.message { font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Réponses en Markdown */
 .message.md { white-space: normal; line-height: 1.6; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 10px; }
 .md h3, .md h4, .md h5, .md h6 { margin: 18px 0 8px; line-height: 1.3; font-weight: 600; }
-.md .md-h1 { font-size: 20px; } .md .md-h2 { font-size: 17.5px; } .md .md-h3 { font-size: 16px; } .md .md-h4, .md .md-h5, .md .md-h6 { font-size: 15px; }
+.md .md-h1 { font-size: 21px; } .md .md-h2 { font-size: 18.5px; } .md .md-h3 { font-size: 17px; } .md .md-h4, .md .md-h5, .md .md-h6 { font-size: 16px; }
 .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
 .md li { margin: 3px 0; }
 .md li > p { margin: 0; }
@@ -197,7 +198,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .md a:hover { text-decoration-color: var(--text); }
 .md del { color: var(--muted); }
 .md .md-table { overflow-x: auto; margin: 0 0 12px; }
-.md table { border-collapse: collapse; font-size: 13.5px; }
+.md table { border-collapse: collapse; font-size: 14.5px; }
 .md th, .md td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .md th { background: var(--panel); font-weight: 600; }
 .message.streaming { color: var(--muted); }
@@ -269,7 +270,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .composer { border: 1px solid var(--line-strong); border-radius: 14px; padding: 12px 12px 8px 14px; display: flex; flex-direction: column; gap: 6px; }
 .composer:focus-within { border-color: var(--faint); }
 .composer.held { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-color: var(--line); color: var(--muted); }
-.composer textarea { border: 0; resize: none; background: transparent; font-size: 15px; outline: none; max-height: 40vh; field-sizing: content; min-height: 2lh; }
+.composer textarea { border: 0; resize: none; background: transparent; font-size: 16px; outline: none; max-height: 40vh; field-sizing: content; min-height: 2lh; }
 .composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .meta { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meta.push { margin-left: auto; }
