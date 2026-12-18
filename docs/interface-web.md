@@ -1,6 +1,6 @@
 # Interface web
 
-L’interface web suit une session d’Octave dans le navigateur : fil de la conversation, agents, cellules, questions. Elle parle au moteur détaché par le [protocole WebSocket v1](protocole-moteur.md) et ne lui ajoute rien.
+L’interface web suit une session d’Octave dans la [fenêtre Octave](app-bureau.md) ou dans le navigateur : fil de la conversation, agents, cellules, questions. Elle parle au moteur détaché par le [protocole WebSocket v1](protocole-moteur.md) et ne lui ajoute rien.
 
 ## Lancer
 
@@ -8,7 +8,7 @@ L’interface web suit une session d’Octave dans le navigateur : fil de la con
 octave --gui
 ```
 
-La commande lance le moteur dans le dossier courant, puis ouvre le navigateur. Elle s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). La page se construit à l’installation et à chaque `octave update` ; au lancement, elle n’est reconstruite que si elle manque ou si ses sources ont changé depuis, après un changement de branche dans le dépôt d’Octave par exemple. Depuis le dépôt, `npm run gui` reconstruit la page à chaque fois et accepte les mêmes options après `--`. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête tous les moteurs et l’interface. Après la première ouverture, gardez l’adresse affichée en favori. Vous pouvez fermer l’onglet et rouvrir cette adresse dans le même profil de navigateur tant que le lanceur et le moteur restent ouverts. Pour autoriser un autre navigateur, appuyez sur **Entrée** dans le terminal du lanceur et ouvrez le nouveau lien dans ce navigateur. Si le stockage local est bloqué ou effacé, il faut aussi un nouveau lien.
+La commande lance le moteur dans le dossier courant, puis ouvre l’interface dans la [fenêtre Octave](app-bureau.md), que `scripts/install.sh` installe. Elle ouvre le navigateur sans fenêtre installée, après une installation `--sans-bureau`, sous Linux sans affichage graphique, ou avec `octave --gui --navigateur` : la suite de cette section décrit ce cas. Elle s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). La page se construit à l’installation et à chaque `octave update` ; au lancement, elle n’est reconstruite que si elle manque ou si ses sources ont changé depuis, après un changement de branche dans le dépôt d’Octave par exemple. Depuis le dépôt, `npm run gui` reconstruit la page à chaque fois et accepte les mêmes options après `--`. Tout reste sur `127.0.0.1`. **Ctrl+C** arrête tous les moteurs et l’interface. Après la première ouverture, gardez l’adresse affichée en favori. Vous pouvez fermer l’onglet et rouvrir cette adresse dans le même profil de navigateur tant que le lanceur et le moteur restent ouverts. Pour autoriser un autre navigateur, appuyez sur **Entrée** dans le terminal du lanceur et ouvrez le nouveau lien dans ce navigateur. Si le stockage local est bloqué ou effacé, il faut aussi un nouveau lien.
 
 L’adresse du fil contient l’UUID du journal de la session. Recharger garde la vue ouverte. **Précédent** et **Suivant** parcourent les vues visitées. Dans les chemins ci-dessous, remplacez `{id}` par cet UUID.
 
@@ -27,7 +27,8 @@ Les vues Cellules et Variables acceptent le filtre `?agent=…`. Les panneaux fl
 | Option | Effet |
 | --- | --- |
 | `--port N` | Port local de la page. Par défaut, un port libre. |
-| `--no-open` | Affiche le lien au lieu d’ouvrir le navigateur. |
+| `--navigateur` | Avec `octave --gui` : le navigateur plutôt que la fenêtre. |
+| `--no-open` | Affiche le lien au lieu d’ouvrir le navigateur ; avec `octave --gui`, implique `--navigateur`. |
 | `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au moteur. `--model` et `--effort` valent aussi pour les nouvelles sessions sans choix. |
 
 Exemple : `octave --gui --no-open --resume`, ou `npm run gui -- --no-open --resume` depuis le dépôt. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`). Les moteurs du lanceur donnent à l’agent ses widgets, qu’il affiche dans le fil par `ui.show` ; `OCTAVE_WIDGETS=off` les coupe.
