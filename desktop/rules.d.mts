@@ -1,0 +1,11 @@
+// Types de rules.mjs pour les tests du dépôt (tests/app-bureau.test.ts), typés par le tsconfig racine.
+export function linkFromLine(line: string): string | undefined;
+export function isLinkLine(line: string): boolean;
+export function navigationAllowed(origin: string | undefined, url: string): boolean;
+export function externalLink(url: string): string | undefined;
+export function permissionAllowed(origin: string | undefined, permission: string, requesting: string, isMainFrame: boolean): boolean;
+export function windowArgs(argv: readonly string[], defaultApp: boolean | undefined): { folder?: string; launcher: string[] };
+export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean): string | undefined;
+export function nodeCommand(env: Record<string, string | undefined>): string;
+export function maskKey(text: unknown): string;
+export function workFolder(folder: string | undefined, cwd: string): string;

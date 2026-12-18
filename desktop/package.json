@@ -1,0 +1,19 @@
+{
+  "name": "octave-desktop",
+  "productName": "Octave",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "npm --prefix .. run --silent gui:build && node start.mjs --cwd \"$INIT_CWD\"",
+    "package": "node package.mjs",
+    "test": "npm --prefix .. run --silent gui:build && node --test --test-concurrency=1 \"test/*.test.mjs\"",
+    "essai:visible": "npm --prefix .. run --silent gui:build && OCTAVE_ESSAI_VISIBLE=1 node --test --test-name-pattern=\"à la main\" test/fenetre.test.mjs",
+    "icon": "node icon/make-icon.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}
