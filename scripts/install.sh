@@ -75,7 +75,8 @@ if [ -e "$target" ] || [ -L "$target" ]; then
   fi
   # La commande d'une autre copie encore présente (un autre clone, un worktree) n'est remplacée que sur demande.
   previous=$(sed -n "s/^OCTAVE_HOME='\(.*\)'\$/\1/p" "$target" | sed "s/'\\\\''/'/g")
-  if [ -n "$previous" ] && [ "$previous" != "$repo" ]; then
+  # -ef : la même copie atteinte par un autre chemin (lien laissé après un déplacement) n'est pas une autre copie.
+  if [ -n "$previous" ] && [ "$previous" != "$repo" ] && [ ! "$previous" -ef "$repo" ]; then
     if [ -f "$previous/bin/octave.ts" ] && [ -z "$force" ]; then
       fail "$target lance une autre copie d'Octave ($previous). Relancez avec --force pour la faire pointer vers celle-ci ($repo), ou choisissez un autre dossier avec OCTAVE_BIN_DIR=…."
     fi

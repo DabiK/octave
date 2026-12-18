@@ -268,6 +268,12 @@ test("install.sh ne détourne pas la commande d'une autre copie encore présente
   assert.equal(forced.status, 0, forced.stderr);
   assert.ok(forced.stdout.includes(`La commande lançait ${other} ; elle lancera ${repo}.`), forced.stdout);
   assert.ok(readFileSync(join(bin, "octave"), "utf8").includes(`OCTAVE_HOME='${repo}'`));
+  // La même copie atteinte par un lien (laissé après un déplacement) n'est pas une autre copie.
+  symlinkSync(repo, join(home, "lien vers octave"));
+  writeFileSync(join(bin, "octave"), otherCommand.replace(`'${other.replace("'", "'\\''")}'`, `'${join(home, "lien vers octave")}'`), { mode: 0o755 });
+  const linked = install(home, { env: { OCTAVE_BIN_DIR: bin } });
+  assert.equal(linked.status, 0, linked.stderr);
+  assert.doesNotMatch(linked.stdout, /La commande lançait/);
   // Copie déplacée ou supprimée : la commande suit la copie qui l'installe, sans --force.
   rmSync(other, { recursive: true });
   writeFileSync(join(bin, "octave"), otherCommand, { mode: 0o755 });
