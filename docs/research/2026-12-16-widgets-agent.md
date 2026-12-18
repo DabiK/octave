@@ -28,14 +28,20 @@ Elle suit le modèle de `user` (`harness_user.py`) : des `host_request` vers l'h
 ```python
 w = await ui.show(html, title="Avancement", data={"fait": 0, "total": 8}, pin=False)
 await w.update({"fait": 3, "total": 8})   # remplace data, le widget reçoit on('data')
-e = await w.next_event(timeout=None)       # {'name', 'value', 'at'} ; None à expiration
+
+@w.on("choisir")                           # répond seul, même après le tour, sans appel au modèle
+async def choisir(e):                      # e = {'name', 'value', 'at'}
+    await w.update({"choix": e["value"]})
+
+e = await w.next_event(timeout=None)       # pendant la cellule seulement ; None à expiration
 w.events()                                 # vide la file sans attendre
 await w.pin(True); await w.close(); await ui.list()
 ```
 
 - **Lien avec l'outil d'attente.** `wait_any` accepte une poignée de widget, car `w.wait()` équivaut à `next_event()`.
-- **Événements en attente.** Un événement non lu s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). L'agent n'a donc jamais à bloquer une cellule en attendant un clic.
-- **Durée de vie.** Un widget survit au tour : seules les attentes en cours sont annulées en fin de tour. Le moteur garde le HTML et la dernière donnée en mémoire, et les renvoie à toute page qui se connecte, comme les questions ouvertes.
+- **Gestionnaires.** `w.on(nom, f)` installe dans le kernel une écoute qui répond seule à `octave.emit(nom, …)`, voir « Gestionnaires autonomes » plus bas.
+- **Événements en attente.** Un événement qu'aucun gestionnaire ne prend et qu'aucune cellule n'attend s'annonce à l'appel modèle suivant (`notice()`, comme les réponses aux questions). Hors tour, cet appel n'arrive qu'au prochain message de la personne.
+- **Durée de vie.** Un widget survit au tour, et ses gestionnaires avec lui : seules les attentes des cellules finissent avec elles. Le moteur garde le HTML et la dernière donnée en mémoire, et les renvoie à toute page qui se connecte, comme les questions ouvertes.
 - **Sans interface.** La façade n'existe que dans un moteur lancé avec `--widgets on`, ce que fait le lanceur de la GUI depuis le 17 décembre 2026 (`OCTAVE_WIDGETS=off` la coupe, `OCTAVE_WIDGETS=on` l'impose à `npm run serve`) : en `npm start`, dans le chat ou dans un moteur détaché rejoint par la TUI, `ui` n'existe pas. Si aucune page n'est branchée au moteur, `ui.show` refuse clairement.
 
 ## Côté page : l'objet `octave`
@@ -228,6 +234,22 @@ Un second relecteur a lu les commits que personne n'avait relus et le comporteme
 - La remise hors plafond d'une page qui revient repousse la coupure du client lent à la trame suivante. Sur un vrai socket, une page coupée qui revient reçoit de nouveau tous ses widgets. Ce n'est pas vérifié.
 - L'invite n'est pas recalculée à la reprise. Une session lancée avec le drapeau puis reprise sans lui garde la consigne des widgets, alors que `ui` n'existe plus ; dans l'autre sens, la façade existe sans consigne.
 - Avec le drapeau, une variable `ui` de l'agent est sauvegardée, mais la façade la remplace à la reprise, car le bootstrap passe après la restauration. `reminder` suit la même règle.
+
+### Gestionnaires autonomes (18 déc. 2026)
+
+**Constat.** Une personne a cliqué dans un widget après la fin du tour. L'agent avait écouté les clics par `await w.next_event()` dans une cellule, et cette cellule était finie. Le JS du widget annonçait l'analyse, mais les trois clics sont restés en file jusqu'au message suivant (« c'est normal ? »). Le widget paraissait figé, alors que son traitement, une classification par `decide`, n'avait pas besoin du modèle.
+
+**Choix.** Le widget doit pouvoir tourner seul : un clic hors tour ne réveille pas l'agent. On ajoute une primitive, pas une règle. Un gestionnaire Python vit dans le kernel, hors de toute cellule :
+
+- **Installation.** `w.on(nom, f)`, ou `@w.on(nom)`, prend les événements de ce nom ; `'*'` les prend tous. `f` reçoit `{'name', 'value', 'at'}` et peut être une coroutine. Les événements passent un par un, dans l'ordre des clics. `w.off(nom)` retire un gestionnaire ; `w.off()` les retire tous, y compris depuis un gestionnaire, qui finit alors son travail. Un gestionnaire doit rester court : son code synchrone tient le kernel, et un travail long passe par `await asyncio.to_thread(...)`.
+- **Routage dans l'hôte.** Le tableau des widgets connaît les noms pris (`ui.listen`) et les remet au gestionnaire (`ui.next`), sans les annoncer au modèle ni les mettre dans `w.events()`. Les autres noms suivent l'ancien chemin. Quand le gestionnaire s'arrête, ou que son attente est abandonnée sans être reposée, ce qu'il n'a pas lu revient à l'agent : aucune file ne reste sans lecteur. `ui.list()` montre les noms pris (`handlers`).
+- **Requêtes détachées.** Une requête hôte prend le signal de la cellule qui tourne à son arrivée. Un gestionnaire qui travaille pendant une cellule sans rapport perdrait donc ses requêtes (`ui.next`, `ui.fault`, `decide`, `ui.update`) avec l'interruption de cette cellule. L'écoute tourne dans un contexte détaché (`rlm.repl.detached_context()`) : pas de cellule, et chaque requête porte `detached: true`. L'hôte ne la lie qu'à la vie du kernel, ne la rattache à aucune cellule au journal (`decide`), et ne la compte pas comme une requête de cellule en vol : l'inventaire des noms pour la compaction reste possible pendant l'écoute. `shared` et `team.send`, qui refusent les clés inconnues, admettent `detached`. Les `print` de l'écoute ne s'affichent nulle part.
+- **Échecs visibles.** Une exception du gestionnaire n'arrête pas l'écoute, `KeyboardInterrupt` et `SystemExit` compris (une interruption de cellule peut atterrir dans son code synchrone). `w.errors()` garde la trace dans le kernel (20 au plus). L'appel modèle suivant reçoit `[Gestionnaire de widget en échec · w2-… · analyser : ValueError (×2) · w.errors() donne la trace]`, avec des noms seulement : huit au plus par widget, sur une ligne sans crochet. Une file de gestionnaire pleine (256) perd ses plus anciens événements et l'annonce. Le journal n'en garde rien.
+- **Façades.** Hors tour, `ui`, `decide` et `shared` répondent ; `user` et `team` restent réservés au tour.
+
+**Relecture.** Un relecteur distinct a reçu le diff, le critère et `AGENTS.md`. Il a bloqué sur l'interruption d'une cellule sans rapport : le premier correctif ne protégeait que l'attente déjà posée, pas `ui.fault` ni l'attente reposée ensuite, et l'écoute pouvait mourir en laissant une file sans lecteur. Il a aussi relevé l'inventaire des noms bloqué par l'écoute, `w.off` dans un gestionnaire qui annulait son propre travail, et un avis d'échec non borné. Chaque point est corrigé avec un test qui échouait avant. Restent deux courses étroites, sans test : un clic déjà remis à l'écoute quand `w.off()` l'annule, et un clic dont le nom est retiré pendant son transit, sont perdus.
+
+**Non retenu.** Réveiller l'agent à chaque clic coûterait un tour de modèle par clic, et un widget pourrait relancer l'agent sans message de la personne. Un réveil que l'agent demanderait, widget par widget, reste possible plus tard. Il demanderait une origine de tour distincte d'un message de la personne et un garde-fou contre un `emit` sur minuterie.
 
 ### Limites connues
 
