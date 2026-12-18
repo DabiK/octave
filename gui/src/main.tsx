@@ -11,6 +11,7 @@ import { Boundary } from "./components/layout/Boundary.tsx";
 import { createTheme, systemMedia } from "./preferences/theme.ts";
 import { createSidebarWidth } from "./preferences/sidebar-width.ts";
 import { createDetailWidth } from "./preferences/detail-width.ts";
+import { createWidgetScale } from "./preferences/widget-scale.ts";
 
 // Avant tout rendu. La feuille de style suit déjà le système avant ce script ; seul un choix contraire au système peut clignoter.
 let storage: Storage | undefined;
@@ -18,6 +19,7 @@ try { storage = localStorage; } catch { /* Stockage refusé : thème du système
 const theme = createTheme(document.documentElement, storage, systemMedia(globalThis));
 const sidebar = createSidebarWidth(document.documentElement, storage, () => innerWidth);
 const detailWidth = createDetailWidth(document.documentElement, storage);
+const widgetScale = createWidgetScale(storage);
 
 const root = document.getElementById("app")!;
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="octave-${name}"]`)?.content;
@@ -50,7 +52,7 @@ else {
   const launcher = granted.launcher ? createLauncher(granted.launcher) : undefined;
   render(<Boundary name="Octave">
     <App engine={engine} initialSession={meta("session") || undefined} matched={meta("correspondance") === "vivante"}
-      store={store} client={client} launcher={launcher} theme={theme} sidebar={sidebar} detailWidth={detailWidth} />
+      store={store} client={client} launcher={launcher} theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} />
   </Boundary>, root);
   client.start();
 }
