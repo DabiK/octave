@@ -13,7 +13,9 @@ export function benchmarkAccess(base: ModelAccess, selector: string, profile: Co
     if (model.provider !== allowed.provider || model.id !== allowed.id) throw new Error("Model not authorized in this benchmark catalogue");
     return { ...model, baseUrl: "http://gateway:8080/openai/v1" };
   };
-  return { resolve: remap, list: () => [remap(selector)],
+  // Catalogue exact : aucun modèle de décision n'entre dans le protocole.
+  const refused = (): never => { throw new Error("Decision models are not authorized in this benchmark catalogue"); };
+  return { resolve: remap, list: () => [remap(selector)], resolveClassifier: refused, listClassifiers: async () => [], classify: async () => refused(),
     stream: (model, context, options) => base.stream(remap(`${model.provider}/${model.id}`), context, {
       ...options, ...(profile === "legacy" ? { maxTokens: Math.min(options?.maxTokens ?? 4096, 4096) } : {}),
     }) };

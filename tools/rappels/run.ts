@@ -45,7 +45,8 @@ for (const arm of arms) {
     const { input, output, cacheRead, cacheWrite } = u;
     usage.push({ actor, input, output, cacheRead, cacheWrite });
   }
-  const access: ModelAccess = { resolve: live.resolve, list: live.list, stream(model, context, options) {
+  const refused = (): never => { throw new Error("Modèle de décision hors du protocole R1."); };
+  const access: ModelAccess = { resolve: live.resolve, list: live.list, resolveClassifier: refused, listClassifiers: async () => [], classify: async () => refused(), stream(model, context, options) {
     if (model.provider + "/" + model.id !== selector || options?.reasoning !== "max") halt = "modèle";
     if (halt || calls >= 12 || total >= 48) throw new Error("Arrêt R1.");
     log({ arm, call: ++calls, total: ++total, actor, time: new Date() });

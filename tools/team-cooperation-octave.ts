@@ -26,9 +26,13 @@ const trace: Record<string, unknown>[] = [];
 const usage: Record<string, Record<string, number>> = {};
 const models = new Set<string>();
 let calls = 0;
+const refused = (): never => { throw new Error("Modèle de décision hors du protocole du benchmark."); };
 const access: ModelAccess = {
   resolve: live.resolve,
   list: live.list,
+  resolveClassifier: refused,
+  listClassifiers: async () => [],
+  classify: async () => refused(),
   stream(model, context, options) {
     if (model.id !== "gpt-6.2-sol" || options?.reasoning !== "max") throw new Error("Modèle ou effort différent du protocole.");
     if (++calls > 44) throw new Error("Plafond global du benchmark atteint.");
