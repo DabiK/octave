@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
 /** Refus expliqué : rien n'a été modifié, le message dit quoi faire. */
@@ -47,6 +47,14 @@ export function withNode(node: string, environment: NodeJS.ProcessEnv): NodeJS.P
   return { ...environment, PATH: [dirname(node), environment.PATH].filter(Boolean).join(delimiter) };
 }
 
+/** Premier exécutable de ce nom dans ce PATH, ou undefined. */
+export function findInPath(name: string, path: string | undefined): string | undefined {
+  for (const folder of (path ?? "").split(delimiter).filter(Boolean)) {
+    try { accessSync(join(folder, name), constants.X_OK); return join(folder, name); } catch { /* Absent de ce dossier. */ }
+  }
+  return undefined;
+}
+
 function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
   const result = spawnSync(command, args, { ...options, stdio: "inherit" });
   if (result.error || result.status !== 0) throw new Error(`${failure} (${result.error?.message ?? `code ${result.status ?? result.signal}`}).`);
@@ -59,7 +67,11 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
     dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund"], { cwd: home, env }, "npm ci a échoué"),
     // -I : ni le dossier courant ni PYTHON* ne décident de quel dill est importé.
     pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import dill"], { cwd: home, stdio: "ignore" }).status === 0,
-    python: () => run(node, [join(home, "scripts/setup-python.ts")], { cwd: home, env }, "La préparation de Python a échoué"),
+    python: () => {
+      // setup:python passe par uv : son absence se dit ici plutôt que par un « spawnSync uv ENOENT ».
+      if (!findInPath("uv", env.PATH)) throw new Error("uv introuvable dans le PATH : installez-le (https://docs.astral.sh/uv/) ou ajoutez son dossier au PATH, puis relancez octave update");
+      run(node, [join(home, "scripts/setup-python.ts")], { cwd: home, env }, "La préparation de Python a échoué");
+    },
     // bin/page.ts est relu sur disque : c'est la version tout juste récupérée qui construit la page.
     page: () => run(node, [join(home, "bin/page.ts"), "--force"], { cwd: home, env }, "La construction de la page a échoué"),
   };

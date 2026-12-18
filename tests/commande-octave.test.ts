@@ -435,4 +435,6 @@ test("octave update interroge le Python d’Octave isolé, depuis le dépôt, qu
   process.chdir(elsewhere);
   try { assert.equal(steps.pythonReady(), true); } finally { process.chdir(cwd); }
   assert.deepEqual(readFileSync(join(home, ".venv/bin/appel"), "utf8").trim().split("\n"), [home, "-I", "-c", "import dill"]);
+  // Sans uv dans le PATH, la préparation de Python dit quoi faire au lieu de laisser setup:python échouer sur ENOENT.
+  assert.throws(() => defaultSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
 });
