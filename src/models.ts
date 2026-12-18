@@ -1,5 +1,6 @@
 import { clampThinkingLevel, createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, LoginOptions } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, LoginOptions,
+  ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
@@ -11,6 +12,8 @@ import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
 
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
+/** Modèle de décision de `decide` quand l'agent n'en nomme pas. Un modèle de décision ne conduit jamais un agent. */
+export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 export const REQUESTED_THINKING_LEVEL = "max";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -28,8 +31,16 @@ export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel 
 }
 
 export interface ModelAccess {
+  /** Modèle de chat, seul capable de conduire un agent. Un modèle de décision est refusé avec un message explicite. */
   resolve(selector: string, options?: { requireAuth?: boolean }): Model<Api>;
+  /** Modèles de chat seulement. */
   list(options?: { configuredOnly?: boolean }): readonly Model<Api>[];
+  /** Modèle de décision (`provider/id` obligatoire) pour `decide`. Un modèle de chat est refusé avec un message explicite. */
+  resolveClassifier(selector: string, options?: { requireAuth?: boolean }): ClassifierModel<ClassifierApi>;
+  /** Modèles de décision ; avec `configuredOnly`, ceux que l'accès réel ouvre (une connexion ChatGPT masque ceux d'OpenAI). */
+  listClassifiers(options?: { configuredOnly?: boolean; signal?: AbortSignal }): Promise<readonly ClassifierModel<ClassifierApi>[]>;
+  /** Un appel au modèle de décision, compté dans `providerUsage()` comme le chat. Ne rejette pas : une erreur arrive en `stopReason: "error"`. */
+  classify(model: ClassifierModel<ClassifierApi>, context: ClassifierContext, options?: ClassifierOptions): Promise<ClassifierResult>;
   stream: StreamFn;
 }
 
@@ -111,6 +122,15 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     const action = provider === "opencode-go" ? "Configurez la clé Go, ou utilisez /login openai puis /model pour sélectionner OpenAI."
       : `Utilisez /login ${provider} dans le chat.`;
     throw new AgentRunError(`${missing} ${action} La commande charge .env.local s'il existe.`);
+  }
+  /** Accès d'un modèle de décision : ni /login ni /model, qui ne servent qu'aux agents. */
+  function requireClassifierAuth(selector: string, provider: string): void {
+    if (configured.has(provider)) return;
+    const key = provider === "opencode-go" ? "OPENCODE_GO_API_KEY ou OPENCODE_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : undefined;
+    const reason = options.oauthOnly ? `le mode ChatGPT ignore les clés${key ? `, dont ${key} pour le fournisseur ${provider}` : ""}`
+      : key ? `${key} absente pour le fournisseur ${provider}${provider === "openai" ? " ; une connexion ChatGPT n'ouvre pas ses modèles de décision" : ""}`
+      : `aucun accès configuré pour le fournisseur ${provider}`;
+    throw new AgentRunError(`decide : ${selector} indisponible : ${reason}. Voir await decide.models().`);
   }
   return {
     async initialize(signal) {
@@ -205,12 +225,49 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const slash = normalized.indexOf("/");
       const provider = normalized.slice(0, slash);
       if (!models.getProvider(provider)) requireAuth(provider);
-      const model = models.getModel(provider, normalized.slice(slash + 1));
+      const id = normalized.slice(slash + 1);
+      // Un même identifiant peut exister dans les deux catalogues : le modèle de chat passe d'abord.
+      const model = models.getModel(provider, id);
+      if (!model && models.getModelOfType("classifier", provider, id)) {
+        throw new AgentRunError(`${normalized} est un modèle de décision : il ne peut pas conduire un agent. Utilisez decide(…) depuis Python.`);
+      }
       if (!model) throw new AgentRunError(`Modèle inconnu du catalogue Pi : ${normalized}. Voir --models.`);
       if (options?.requireAuth !== false) requireAuth(provider);
       return model;
     },
     list: (options) => models.getModels().filter(model => !options?.configuredOnly || configured.has(model.provider)),
+    resolveClassifier(selector, options) {
+      const slash = selector.indexOf("/");
+      if (slash <= 0 || slash === selector.length - 1) {
+        throw new AgentRunError(`Sélecteur de modèle de décision attendu sous la forme provider/id : ${selector}. Voir await decide.models().`);
+      }
+      const provider = selector.slice(0, slash), id = selector.slice(slash + 1);
+      if (!models.getProvider(provider)) requireAuth(provider);
+      const model = models.getModelOfType("classifier", provider, id);
+      if (!model) throw new AgentRunError(models.getModel(provider, id)
+        ? `${selector} est un modèle de chat : decide n'accepte qu'un modèle de décision. Voir await decide.models().`
+        : `Modèle de décision inconnu du catalogue Pi : ${selector}. Voir await decide.models().`);
+      if (options?.requireAuth !== false) requireClassifierAuth(selector, provider);
+      return model;
+    },
+    // L'accès réel compte : Pi retire les modèles qu'une connexion ne peut pas appeler (gpt-6-luna sous ChatGPT).
+    listClassifiers: async (options) => options?.configuredOnly
+      ? models.getAvailableOfType("classifier", undefined, { signal: options.signal })
+      : models.getModelsOfType("classifier"),
+    async classify(model, context, options) {
+      const own = options?.onResponse;
+      // Même câblage que `stream` : clé du fournisseur, essais du réglage, en-têtes de limite et usage comptés.
+      const result = await models.classify(model, context, {
+        ...options, apiKey: undefined,
+        maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
+        async onResponse(response, requested) {
+          try { meter.response(model.provider, response.status, response.headers); } catch { /* Voir `ProviderUsageMeter.response`. */ }
+          await own?.(response, requested);
+        },
+      });
+      meter.consumed(model.provider, model.id, result.usage);
+      return result;
+    },
     stream: meterStream((model, context, options) => models.streamSimple(model, context, {
       // Pi still fits this native output capacity into the remaining context window.
       ...options, apiKey: undefined, maxTokens: options?.maxTokens ?? model.maxTokens,

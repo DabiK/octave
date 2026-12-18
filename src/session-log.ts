@@ -416,6 +416,10 @@ export class SessionLog {
         case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
         case "branch_settled": if (event.action === "merge" || event.action === "discard")
           this.record("branch_settled", { action: event.action, source: "interface" }, agentId); break;
+        // Un appel à un modèle de décision : modèle, nombres et durée. Jamais l'état, les instructions, les critères ni les réponses.
+        case "decision_finished": this.record("decision_finished", { model: event.model, questions: count(event.questions),
+          stateChars: count(event.stateChars), durationMs: count(event.durationMs), status: event.status === "done" ? "done" : "error", usage: usageOf(event.usage),
+          ...(typeof event.error === "string" ? { error: this.excerpt(event.error) } : {}), ...(typeof event.cellId === "string" ? { cellId: event.cellId } : {}) }, agentId, origin); break;
         case "shared_commit": this.record("shared_commit", { transaction: event.transaction, sequence: event.sequence, spaces: names(event.spaces),
           ...(typeof event.cellId === "string" ? { cellId: event.cellId } : {}),
           versions: spaceMap(event.versions, Number.isSafeInteger, this.clean), bytes: spaceMap(event.bytes, Number.isSafeInteger, this.clean) }, agentId); break;
@@ -499,6 +503,8 @@ export async function inspectSession(root: string, id: string, options: { worker
         if (event.data.usage) addUsage(worker, event.data.usage, event.data.usageResponses === 2 ? 2 : 1);
         if (!event.data.usage || event.data.usagePartial) worker.missingSummaryUsage = Number(worker.missingSummaryUsage ?? 0) + 1;
       }
+      // Une décision est une réponse du fournisseur : son usage compte dans le total de l'agent qui l'a demandée.
+      if (event.type === "decision_finished") addUsage(worker, event.data.usage);
       if (event.type === "turn_settled") worker.status = event.data.reusable ? "idle" : "closing";
       if (event.type === "agent_settled") Object.assign(worker, event.data);
       worker.lastEvent = event.type; worker.updatedAt = event.at;

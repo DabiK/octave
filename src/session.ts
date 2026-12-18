@@ -37,6 +37,7 @@ import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
 import { SharedSpaces } from "./shared-space.ts";
 import type { SharedAccess } from "./shared-space.ts";
+import { DecisionService } from "./decisions.ts";
 import type { TaskResult } from "./task-result.ts";
 import { TeamMailbox, teamBrief } from "./team-mailbox.ts";
 import type { TeamMember } from "./team-mailbox.ts";
@@ -49,7 +50,7 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }, widgets = false) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\n${identity === "main" ? "from harness_user import user\n" : ""}${identity === "main" && widgets ? "from harness_ui import ui\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
+const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }, widgets = false) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\nfrom harness_decide import decide\n${identity === "main" ? "from harness_user import user\n" : ""}${identity === "main" && widgets ? "from harness_ui import ui\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
 const compactionBootstrap = "\nfrom harness_compaction import compaction";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
@@ -60,8 +61,11 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
   return content === undefined ? "" : contentText(role === "user" ? withoutResumeNotice(content) : content, "");
 }
 
-/** waitMs : plus grand délai d’une minuterie Node, pas une politique. Sans délai, une attente dure jusqu’à la remise. */
-export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8 } as const;
+/**
+ * waitMs : plus grand délai d’une minuterie Node, pas une politique. Sans délai, une attente dure jusqu’à la remise.
+ * decisions : appels `decide` en vol pour toute la session ; les suivants attendent dans l'ordre d'arrivée.
+ */
+export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
 export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. La délégation y est indisponible.";
@@ -268,6 +272,7 @@ export class AgentSession {
   private readonly workerNames = new Set<string>(["main", "principal"]);
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
+  private readonly decisions: DecisionService;
   private readonly reminders?: Reminders;
   private readonly mailbox: TeamMailbox;
   private sequence = 0;
@@ -301,6 +306,7 @@ export class AgentSession {
     this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event })) : undefined;
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
+    this.decisions = new DecisionService(access, LIMITS.decisions, options.onTrace && (event => options.onTrace?.(event)));
     this.reminders = this.remindersFor("main");
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
@@ -847,6 +853,12 @@ export class AgentSession {
       if (this.stopped || (owner && owner.status !== "running")) return { ok: false, error: { kind: "permission", message: "Agent shared inactif ou session fermée." } };
       return this.shared.handle(parentId, data, signal);
     }
+    // decide ne crée aucun agent : permis au principal, aux workers (leaf compris), aux branches et sans sous-agents.
+    if (typeof data.type === "string" && data.type.startsWith("decide.")) {
+      signal.throwIfAborted();
+      if (this.stopped || (owner && owner.status !== "running")) throw new AgentRunError("decide : agent inactif ou session fermée.");
+      return this.decisions.handle(parentId, owner ? owner.runtime?.activeCellId : this.runtime.activeCellId, data, signal);
+    }
     if (typeof data.type === "string" && data.type.startsWith("team.")) {
       signal.throwIfAborted();
       assertSubagentOperation(this.subagents, data.type);
@@ -1137,7 +1149,11 @@ export class AgentSession {
         }
         if (data.type === "task.request") return [prompt, ...child.corrections.map(c => c.content)].join("\n\n");
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferFinish(child.id, modelCallBudget.used, reminders));
-        if (typeof data.type === "string" && (data.type.startsWith("shared.") || data.type.startsWith("team.") || data.type.startsWith("compaction."))) {
+        // L'appel part de l'hôte, hors de la sandbox : un enfant filtré y ferait sortir ses données sans passer par authorize.
+        if (filter && typeof data.type === "string" && data.type.startsWith("decide.")) {
+          throw new AgentRunError("decide : indisponible pour un enfant lancé avec authorize= ; ses données sortiraient par l'hôte, hors de son filtre.");
+        }
+        if (typeof data.type === "string" && ["shared.", "team.", "compaction.", "decide."].some(prefix => (data.type as string).startsWith(prefix))) {
           return this.handle(data, signal, child);
         }
         if (!fork && !launcher) return this.handle(data, signal, child);

@@ -284,6 +284,32 @@ print(page.url, page.title, page.text[:800], page.links[:3])
 
 `web.read` lit les pages HTTP(S) publiques et les fichiers texte, avec cinq redirections au maximum et une limite de 4 Mio. Les scripts ne sont pas exécutés. Utilisez Playwright pour les pages dynamiques. Le délai d’attente est de 25 secondes. `HARNESS_NETWORK_MODE=disabled` désactive ces deux opérations. Les agents disposent toujours des droits réseau de leur environnement.
 
+### Décider sans agent
+
+Un modèle de décision lit un état JSON et répond à des questions typées, en un seul appel : pas de conversation, pas de Python séparé, pas d’outil. Il convient pour trier, router ou filtrer beaucoup d’éléments à faible coût, et laisse les cas difficiles à un agent.
+
+```python
+import asyncio
+
+tickets = [{"id": 1, "texte": "L’application plante au démarrage"}, {"id": 2, "texte": "Comment exporter en CSV ?"}]
+decisions = await asyncio.gather(*[
+    decide(ticket, choices={"bug": "Un défaut à corriger", "question": "Une demande d’aide"},
+           instructions="Classe le ticket.")
+    for ticket in tickets
+])
+seuil = 0.7  # choisi par l’agent pour cette tâche, pas par le harnais
+incertains = [ticket for ticket, d in zip(tickets, decisions) if d.confidence < seuil]
+if incertains:
+    remise = await task.run("Classer ces tickets ambigus en bug ou question : " + str(incertains))
+print([(t["id"], d.choice, round(d.confidence, 2)) for t, d in zip(tickets, decisions)])
+```
+
+`r.choice`, `r.confidence` et `r.probabilities` donnent la réponse, `r.model` le modèle interrogé et `r.usage` les jetons et le coût. `questions={…}` pose plusieurs questions dans le même appel : `choice` (un libellé parmi au moins deux), `score` (un rang sur une échelle ordonnée) ou `bool` (une probabilité), chacune avec ses `instructions` et ses `criteria`. Les réponses se lisent dans `r.answers['nom']`. L’état peut être un dictionnaire JSON ou un texte, qui devient `{'text': texte}`.
+
+Par défaut, `decide` interroge `opencode-go/jev-1.14` ; `await decide.models()` liste les modèles de décision réellement disponibles et `model='provider/id'` en choisit un. Un modèle de décision ne conduit jamais un agent : le principal, `task.spawn`, `task.run`, `task.fork` et `/model` le refusent. À l’inverse, `decide` refuse un modèle de chat avant tout appel. Sous une connexion ChatGPT, OpenAI ne propose pas de modèle de décision : son point d’accès exige une clé API.
+
+`decide` est disponible pour le principal, les workers et les branches, même sans sous-agents. Seul un enfant lancé avec `authorize=` en est privé : l’appel part de l’hôte, et ses données sortiraient hors de son filtre. Une tâche Python annulée (par exemple par `asyncio.wait_for`) retire sa décision de la file, ou interrompt l’appel en cours. Au plus huit décisions partent en même temps pour toute la session ; les suivantes attendent leur tour. Un échec du modèle lève `RuntimeError`, sans résultat partiel. La consommation apparaît dans l’usage du fournisseur comme celle du chat. Le journal garde le modèle, le nombre de questions, la taille de l’état, la durée, le statut et l’usage, jamais l’état, les consignes, les critères ni les réponses.
+
 ### Processus et images
 
 Pour lancer une commande et continuer à travailler, utilisez une poignée dans le Python de l’agent.
