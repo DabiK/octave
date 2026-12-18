@@ -110,11 +110,12 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+// Electron change le premier SIGINT, SIGTERM ou SIGHUP en app.quit(), comme Cmd+Q, sans passer par process.on ;
+// le signal suivant tue l'app, et le lanceur s'arrête alors à la fermeture de son entrée standard.
 app.on("before-quit", event => {
   if (running()) { event.preventDefault(); stop(); }
 });
 app.on("window-all-closed", () => stop());
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop());
 
 let plan;
 try { plan = prepare(); } catch (error) { fail(error.message); app.exit(2); }

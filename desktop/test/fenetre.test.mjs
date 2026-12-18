@@ -57,6 +57,22 @@ function startEntry(box, extra = [], options = {}) {
   return { child, exited, output };
 }
 
+/** Attend que le moteur ait démarré sous le point d'entrée, puis relève l'arbre de ses processus. */
+async function engineStarted(t, { child, output }) {
+  await new Promise((done, fail) => {
+    const look = () => { if (/Fichier de connexion : /.test(output.stderr)) done(); };
+    child.stderr.on("data", look);
+    child.once("exit", () => fail(new Error(`point d'entrée sorti : ${output.stderr}`)));
+    look();
+  });
+  await sleep(1000);
+  const tree = descendants(child.pid);
+  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
+  assert.equal(tree.filter(row => row.command.includes("gui/server/launch.ts")).length, 1);
+  assert.ok(tree.some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")));
+  return tree;
+}
+
 /** Descendants d'un processus (lanceur, moteur, kernels Python, aides d'Electron), relevés avant l'arrêt. */
 function descendants(root) {
   const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).trim().split("\n")
@@ -193,22 +209,24 @@ test("une app tuée sans prévenir n'abandonne ni lanceur ni moteur", timeout, a
 test("un signal au seul point d'entrée ferme la fenêtre et arrête lanceur et moteur", timeout, async t => {
   const box = sandbox(t);
   // Comme `octave --gui` l'appellera : le signal vise ce PID, pas le groupe du terminal.
-  const child = spawn(process.execPath, [join(desktop, "start.mjs"), "--cwd", box.project, `--user-data-dir=${box.profile}`], { env: box.env, stdio: ["ignore", "ignore", "pipe"] });
-  const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
-  let stderr = "";
-  await new Promise((done, fail) => {
-    child.stderr.on("data", chunk => { stderr += chunk; if (/Fichier de connexion : /.test(stderr)) done(); });
-    child.once("exit", () => fail(new Error(`point d'entrée sorti : ${stderr}`)));
-  });
-  await sleep(1000);
-  const tree = descendants(child.pid);
-  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
-  assert.equal(tree.filter(row => row.command.includes("gui/server/launch.ts")).length, 1);
-  assert.ok(tree.some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")));
-  child.kill("SIGINT");
-  assert.deepEqual(await exited, { code: 0, signal: null });
+  const entry = startEntry(box);
+  const tree = await engineStarted(t, entry);
+  entry.child.kill("SIGINT");
+  assert.deepEqual(await entry.exited, { code: 0, signal: null });
   assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
-  assert.doesNotMatch(stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+  assert.doesNotMatch(entry.output.stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+});
+
+test("Ctrl+C au terminal arrête tout sans forcer l'arrêt", timeout, async t => {
+  const box = sandbox(t);
+  // Ctrl+C atteint tout le groupe du terminal, ici celui du point d'entrée : l'app, dans son propre groupe, ne reçoit que
+  // le signal relayé. Deux SIGINT la tueraient : Electron ne prend que le premier en douceur.
+  const entry = startEntry(box, [], { detached: true });
+  const tree = await engineStarted(t, entry);
+  process.kill(-entry.child.pid, "SIGINT");
+  assert.deepEqual(await entry.exited, { code: 0, signal: null });
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  assert.doesNotMatch(entry.output.stderr, /\[erreur\]/);
 });
 
 test("si le lanceur échoue, l'app quitte sans fenêtre et l'erreur reste au terminal", timeout, async t => {

@@ -36,11 +36,12 @@ if (!packaged && !development) {
   process.exit(1);
 }
 const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: process.env.OCTAVE_HOME?.trim() || resolve(desktop, "..") };
+// L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.
+// Electron ne prend qu'un signal en douceur, comme Cmd+Q ; le suivant le tue.
 const child = packaged
-  ? spawn(packaged, process.argv.slice(2), { stdio: "inherit", env })
-  : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env });
-// Un signal à ce seul processus (ou Ctrl+C, qui atteint aussi la fenêtre) arrête la fenêtre, qui arrête le lanceur :
-// on attend sa sortie pour rendre son code.
+  ? spawn(packaged, process.argv.slice(2), { stdio: "inherit", env, detached: true })
+  : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env, detached: true });
+// Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre, qui arrête le lanceur : on attend sa sortie pour rendre son code.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
 child.once("error", error => { process.stderr.write(`[erreur] Fenêtre impossible à lancer : ${error.message}\n`); process.exitCode = 1; });
 child.once("exit", (code, signal) => { process.exitCode = code ?? (signal === "SIGINT" ? 130 : 1); });
