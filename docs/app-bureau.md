@@ -68,7 +68,17 @@ En développement, le Dock et la barre des menus de macOS affichent « Electron 
 npm --prefix desktop run package
 ```
 
-La commande écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs` et `rules.mjs`, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`.
+La commande (`desktop/package.mjs`) écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs`, `rules.mjs` et icône, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`.
+
+### Icône
+
+L’icône est le symbole d’Octave, sans le mot, centré sur un carré clair aux coins arrondis, dans la grille des icônes macOS : 1024 px, dont un carré utile de 824 px. Elle vient de `assets/octave-logo.png`, recadré sur le symbole. Pour la refaire après un changement du logo (macOS, après `npm run setup:browser`) :
+
+```bash
+npm --prefix desktop run icon
+```
+
+Le script `desktop/icon/make-icon.mjs` dessine `desktop/icon/octave.png` avec le Chromium du dépôt, puis écrit `desktop/icon/octave.icns` avec `sips` et `iconutil`. L’app empaquetée porte le `.icns`. En développement, la fenêtre pose le PNG dans le Dock. Sous Linux et Windows, le PNG sert d’icône de fenêtre.
 
 ## Sécurité de la fenêtre
 
@@ -91,7 +101,7 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 
 ## Tests
 
-`tests/app-bureau.test.ts` vérifie le canal machine du lanceur et les règles de la fenêtre, sans Electron. L’essai de bout en bout lance la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
+`tests/app-bureau.test.ts` vérifie le canal machine du lanceur et les règles de la fenêtre, sans Electron. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
 
 ```bash
 npm --prefix desktop test
@@ -103,4 +113,4 @@ Il reconstruit la page, puis vérifie que la fenêtre charge le fil et qu’un l
 
 - Pas de lancement depuis le Dock ou le Finder sans projet : l’app attend un dossier de travail et un terminal, et une app ouverte par le Finder n’a pas le `PATH` du terminal.
 - Pas de signature de développeur ni de notarisation : l’app ne se distribue pas, elle se construit sur la machine qui l’utilise. Déplacée hors du dépôt, elle a besoin d’`OCTAVE_HOME`.
-- Une fenêtre par lanceur ; l’icône est celle d’Electron.
+- Une fenêtre par lanceur.
