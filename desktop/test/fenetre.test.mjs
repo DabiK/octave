@@ -34,8 +34,14 @@ async function launch(t, box, extra = []) {
   const app = await _electron.launch({ executablePath: electron, args: [`--user-data-dir=${box.profile}`, desktop, "--cwd", box.project, ...extra], env: box.env, timeout: 60_000 });
   const child = app.process();
   const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await app.close().catch(() => {}); });
-  return { app, child, exited };
+  const output = { stderr: "" };
+  child.stderr.on("data", chunk => { output.stderr += chunk; });
+  t.after(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await Promise.race([app.close().catch(() => {}), sleep(15_000)]);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  });
+  return { app, child, exited, output };
 }
 
 /** Descendants d'un processus (lanceur, moteur, kernels Python, aides d'Electron), relevés avant l'arrêt. */
@@ -204,4 +210,16 @@ test("si le lanceur échoue, l'app quitte sans fenêtre et l'erreur reste au ter
   assert.notEqual(code, 0);
   assert.match(stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/);
   assert.doesNotMatch(stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+});
+
+test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit", timeout, async t => {
+  const box = sandbox(t);
+  const { app, child, exited, output } = await launch(t, box);
+  await threadPage(app);
+  const { tree, launcher } = harnessProcesses(child);
+  // Ses moteurs, orphelins, ne verront pas l'arrêt : l'essai les arrête lui-même.
+  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
+  process.kill(launcher[0].pid, "SIGKILL");
+  assert.deepEqual(await exited, { code: 1, signal: null });
+  assert.match(output.stderr, /\[erreur\] Lanceur arrêté par SIGKILL\./);
 });

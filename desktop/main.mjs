@@ -40,9 +40,12 @@ function startLauncher({ node, launch, folder, args }) {
     app.exit(1);
   });
   launcher.once("exit", (code, signal) => {
-    // Arrêté à la demande ou de lui-même (échec, moteurs arrêtés) : la fenêtre se ferme, l'erreur est déjà au terminal.
+    // Arrêté à la demande ou de lui-même (échec, moteurs arrêtés) : la fenêtre se ferme, l'erreur est au terminal.
+    const requested = quitting;
+    quitting = true;
+    if (code === null && !requested) fail(`Lanceur arrêté par ${signal}.`);
     if (window && !window.isDestroyed()) window.destroy();
-    app.exit(code ?? (quitting ? 0 : signal === "SIGINT" ? 130 : 1));
+    app.exit(code ?? (requested ? 0 : 1));
   });
   createInterface({ input: launcher.stdout }).on("line", line => {
     const link = linkFromLine(line);
