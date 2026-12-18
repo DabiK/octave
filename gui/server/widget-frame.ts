@@ -94,31 +94,40 @@ ${FLOW_RUNTIME}
       old.replaceWith(script);
     }
   }
-  // La page reçoit la hauteur du document et la largeur que réclame le contenu, mesurée la racine ramenée à zéro :
-  // un texte fluide n'y réclame que son mot le plus long, un bloc de largeur fixe ou une rangée qui ne se replie pas, toute la sienne.
-  // Cette mesure ne dépend pas de la largeur du cadre : la page peut l'élargir ou la réduire sans emballement.
+  // La page reçoit la hauteur du document. Un cadre épinglé, qui le demande à l'init, reçoit aussi la largeur que réclame
+  // le contenu, mesurée la racine ramenée à zéro : un texte fluide n'y réclame que son mot le plus long, un bloc de largeur fixe
+  // ou une rangée qui ne se replie pas, toute la sienne. Cette mesure ne dépend pas de la largeur du cadre : la page peut
+  // l'élargir ou la réduire sans emballement. Un cadre du fil garde la seule mesure de hauteur.
   const root = document.getElementById("octave-root");
-  let lastHeight = 0, lastWidth = 0, queued = false;
+  let measureWidth = false, lastHeight = 0, lastWidth = 0, queued = false;
   const later = () => {
-    if (queued) return;
+    if (queued || !measureWidth) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; measure(); });
   };
-  // Un contenu qui s'élargit sans changer la hauteur du document n'alerte pas l'observateur de taille.
-  const changes = new MutationObserver(later);
-  changes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  // Un contenu qui s'élargit sans changer la hauteur du document n'alerte pas l'observateur de taille. Ce qui change
+  // à l'intérieur d'un dessin SVG (les paquets animés d'un schéma, à chaque image) ne change pas la mise en page : ignoré.
+  const inDrawing = node => { const element = node.nodeType === 1 ? node : node.parentElement; return Boolean(element && element.ownerSVGElement); };
+  const changes = new MutationObserver(records => { if (records.some(record => !inDrawing(record.target))) later(); });
   const measure = () => {
-    const scroller = document.scrollingElement, left = scroller ? scroller.scrollLeft : 0;
-    const value = root.style.getPropertyValue("width"), priority = root.style.getPropertyPriority("width");
-    root.style.setProperty("width", "0px", "important");
-    const width = Math.ceil(root.scrollWidth);
-    if (value) root.style.setProperty("width", value, priority);
-    else root.style.removeProperty("width");
-    if (scroller && scroller.scrollLeft !== left) scroller.scrollLeft = left;
-    // La mesure a lu le document tel qu'il est : ses propres changements de style et ceux déjà en file n'en demandent pas d'autre.
-    changes.takeRecords();
+    let width = 0;
+    if (measureWidth) {
+      const scroller = document.scrollingElement, left = scroller ? scroller.scrollLeft : 0;
+      const value = root.style.getPropertyValue("width"), priority = root.style.getPropertyPriority("width");
+      root.style.setProperty("width", "0px", "important");
+      width = Math.ceil(root.scrollWidth);
+      if (value) root.style.setProperty("width", value, priority);
+      else root.style.removeProperty("width");
+      if (scroller && scroller.scrollLeft !== left) scroller.scrollLeft = left;
+      // La mesure a lu le document tel qu'il est : ses propres changements de style et ceux déjà en file n'en demandent pas d'autre.
+      changes.takeRecords();
+    }
     const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
-    if (height !== lastHeight || width !== lastWidth) { lastHeight = height; lastWidth = width; post({ type: "height", value: height, width }); }
+    if (height !== lastHeight || width !== lastWidth) {
+      lastHeight = height;
+      lastWidth = width;
+      post(measureWidth ? { type: "height", value: height, width } : { type: "height", value: height });
+    }
   };
   new ResizeObserver(measure).observe(document.documentElement);
   if (document.fonts) document.fonts.addEventListener("loadingdone", later);
@@ -130,6 +139,10 @@ ${FLOW_RUNTIME}
       mounted = true;
       data = message.data === undefined ? null : message.data;
       applyTheme(message.theme);
+      if (message.measure === true) {
+        measureWidth = true;
+        changes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+      }
       mount(message.html);
       measure();
     } else if (message.type === "data") {

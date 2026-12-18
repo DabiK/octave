@@ -13,6 +13,9 @@ export class ThreadPanel {
     this.root = page.getByRole("region", { name: "Fil", exact: true });
   }
 
+  /** Widget affiché dans le fil, désigné par son titre. */
+  widget(title: string): Locator { return this.root.getByRole("region", { name: `Widget ${title}`, exact: true }); }
+
   /** Fil des sessions reprises, relu dans leurs journaux, au-dessus de celui de la session. */
   get earlier(): Locator { return this.root.getByRole("group", { name: "Avant la reprise", exact: true }); }
 

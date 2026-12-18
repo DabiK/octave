@@ -20,6 +20,16 @@ export class PinnedWidgetsPanel {
   /** Onglets du panneau, un par widget épinglé, dans l'ordre. */
   get tabs(): Locator { return this.panel.getByRole("tab"); }
   tab(name: string): Locator { return this.panel.getByRole("tab", { name, exact: true }); }
+  /** Onglet du widget affiché. */
+  get selectedTab(): Locator { return this.panel.getByRole("tab", { selected: true }); }
+
+  /** Vrai quand l'onglet se voit en entier dans sa rangée, qui défile quand les onglets débordent. */
+  async tabInView(name: string): Promise<boolean> {
+    return this.tab(name).evaluate(tab => {
+      const box = tab.getBoundingClientRect(), row = tab.parentElement!.getBoundingClientRect();
+      return box.left >= row.left - 0.5 && box.right <= row.right + 0.5;
+    });
+  }
   /** Widgets affichés dans le panneau. */
   get shown(): Locator { return this.panel.getByRole("tabpanel"); }
   shownWidget(name: string): Locator { return this.panel.getByRole("tabpanel", { name, exact: true }); }

@@ -10,7 +10,8 @@ import { isWidgetTopic, widgetTopic } from "../../store/widget-topics.ts";
 import type { WidgetTopic } from "../../store/widget-topics.ts";
 import { draftRefusal, emitRefusal, WIDGET_SUBSCRIPTIONS, withinRate } from "../../store/widget-guard.ts";
 import { useWorkflows } from "../../store/workflows.ts";
-import { minWidgetScale, widgetLayoutWidth, widgetScaleKey } from "../../preferences/widget-scale.ts";
+import { widgetLayoutWidth, widgetScaleKey, widgetScaleRange } from "../../preferences/widget-scale.ts";
+import { widgetLabels } from "../../store/widget-labels.ts";
 import type { WidgetScaleControl } from "../../preferences/widget-scale.ts";
 
 export interface WidgetHost {
@@ -71,7 +72,7 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
           ready.current = true;
           sent.current.clear();
           shownVersion.current = current.current.version;
-          post({ type: "init", html: current.current.html, data: current.current.data, theme: currentTheme() });
+          post({ type: "init", html: current.current.html, data: current.current.data, theme: currentTheme(), measure: Boolean(onNatural.current) });
           break;
         case "height":
           if (typeof message.value === "number" && Number.isFinite(message.value)) setHeight(Math.max(24, Math.min(2400, Math.ceil(message.value))));
@@ -203,16 +204,6 @@ export function pinnedWidgets(state: AppState): WidgetInfo[] {
   return Object.values(state.widgets).filter(widget => widget.phase === "open" && widget.pinned);
 }
 
-/** Noms des onglets : le titre de chaque widget, numéroté à partir du deuxième quand plusieurs se ressemblent. */
-export function widgetLabels(widgets: WidgetInfo[]): string[] {
-  const seen = new Map<string, number>();
-  return widgets.map(widget => {
-    const count = (seen.get(widget.title) ?? 0) + 1;
-    seen.set(widget.title, count);
-    return count === 1 ? widget.title : `${widget.title} (${count})`;
-  });
-}
-
 /** Marges du panneau autour du cadre (bordures et retraits), avant la première mesure. */
 const PANEL_CHROME = 56;
 
@@ -263,13 +254,24 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
     onSelect(widget.id);
     document.getElementById(`${ids}-tab-${widget.id}`)?.focus();
   };
-  const percent = Math.round(shown * 100);
+  const range = widgetScaleRange(shown, layoutWidth);
+  // L'onglet choisi reste en vue dans la rangée, qui défile quand les onglets débordent.
+  useEffect(() => {
+    if (current) document.getElementById(`${ids}-tab-${current.id}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current?.id]);
+  // Ramené dans le fil, le widget quitte le panneau avec le bouton qui avait le focus : l'onglet affiché le reprend.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    if (current) document.getElementById(`${ids}-tab-${current.id}`)?.focus();
+  });
   return (
     <section ref={panel} class={`peek-panel widgets-panel ${dragging ? "dragging" : ""}`} aria-label="Widgets épinglés"
       style={{ width: `${Math.round(layoutWidth * wanted) + chrome}px` }}>
       {host?.scale && current && (
         <div class="widgets-resizer" role="separator" aria-orientation="vertical" aria-label="Taille des widgets épinglés" tabIndex={0}
-          aria-valuemin={Math.round(minWidgetScale(layoutWidth) * 100)} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent} %`}
+          aria-valuemin={range.min} aria-valuemax={100} aria-valuenow={range.now} aria-valuetext={`${range.now} %`}
           title="Glisser pour réduire ou agrandir le widget sans changer ses proportions · double-clic : taille d’origine"
           onPointerDown={event => {
             if (event.button !== 0) return;
@@ -285,14 +287,14 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
             const next = widgetScaleKey(event.key, shown, layoutWidth);
             if (next === undefined) return;
             event.preventDefault();
-            host.scale?.set(next, layoutWidth);
+            host.scale?.set(next, layoutWidth, shown);
           }} />
       )}
       <div class="peek-bar">
-        <div class="widget-tabs" role="tablist" aria-label="Widgets épinglés">
+        <div class="widget-tabs" role="tablist" aria-label="Choisir un widget épinglé">
           {pinned.map((widget, position) => (
             <button key={widget.id} id={`${ids}-tab-${widget.id}`} class="widget-tab" role="tab" aria-selected={position === index}
-              aria-controls={`${ids}-panel-${widget.id}`} tabIndex={position === index ? 0 : -1} title={labels[position]}
+              aria-controls={position === index ? `${ids}-panel-${widget.id}` : undefined} tabIndex={position === index ? 0 : -1} title={labels[position]}
               onClick={() => onSelect(widget.id)}
               onKeyDown={event => {
                 const next = event.key === "ArrowRight" ? position + 1 : event.key === "ArrowLeft" ? position - 1
@@ -309,7 +311,8 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
         {(!host || !current) && <p class="muted small">Aucun widget épinglé.</p>}
         {host && current && (
           <section key={current.id} id={`${ids}-panel-${current.id}`} class="widget" role="tabpanel" aria-labelledby={`${ids}-tab-${current.id}`}>
-            <header class="widget-head"><span class="ellipsis">{current.title}</span><span class="grow" /><Pin host={host} widget={current} /></header>
+            <header class="widget-head"><span class="ellipsis">{current.title}</span><span class="grow" />
+              <button class="link" onClick={() => { refocus.current = true; host.pin(current.id, false); }}>Ramener dans le fil</button></header>
             <WidgetFrame widget={current} state={state} host={host} layout={{ width: layoutWidth, scale: shown,
               onNatural: width => setNatural(known => known[current.id] === width ? known : { ...known, [current.id]: width }) }} />
           </section>

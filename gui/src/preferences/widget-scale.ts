@@ -25,10 +25,19 @@ export function minWidgetScale(layout: number): number {
   return Math.min(1, Math.max(WIDGET_SCALE.min, SHOWN_MIN / layout));
 }
 
-/** Échelle bornée à cette mise en page, arrondie au centième. */
+/** Échelle bornée à cette mise en page, arrondie au centième ; le minimum est arrondi au-dessus, pour ne jamais passer sous lui. */
 export function clampWidgetScale(scale: number, layout: number): number {
-  const bounded = Math.min(1, Math.max(minWidgetScale(layout), Number.isFinite(scale) ? scale : 1));
-  return Math.round(bounded * 100) / 100;
+  const rounded = Math.round((Number.isFinite(scale) ? scale : 1) * 100) / 100;
+  return Math.min(1, Math.max(Math.ceil(minWidgetScale(layout) * 100) / 100, rounded));
+}
+
+/**
+ * Bornes et valeur du bord, en pour cent, d'après l'échelle affichée. Une fenêtre trop étroite peut réduire le widget
+ * sous le minimum que le bord permet d'atteindre : la borne basse suit alors la valeur affichée.
+ */
+export function widgetScaleRange(shown: number, layout: number): { min: number; now: number } {
+  const now = Math.round(shown * 100);
+  return { min: Math.min(now, Math.round(clampWidgetScale(0, layout) * 100)), now };
 }
 
 /** Échelle gardée, ou `undefined` sans choix lisible : le widget est alors à sa taille, s'il tient. */
@@ -48,7 +57,7 @@ export function widgetScaleKey(key: string, shown: number, layout: number): numb
   switch (key) {
     case "ArrowLeft": case "ArrowUp": return clampWidgetScale(shown + WIDGET_SCALE.step, layout);
     case "ArrowRight": case "ArrowDown": return clampWidgetScale(shown - WIDGET_SCALE.step, layout);
-    case "Home": return minWidgetScale(layout);
+    case "Home": return clampWidgetScale(0, layout);
     case "End": return 1;
     default: return undefined;
   }
@@ -60,7 +69,9 @@ export function widgetScaleKey(key: string, shown: number, layout: number): numb
  */
 export function createWidgetScale(storage: Storage | undefined) {
   let preference = readWidgetScale(storage);
-  let drag: { x: number; shown: number; layout: number; moved: boolean } | undefined;
+  let drag: { x: number; shown: number; layout: number; moved: boolean; from: number | undefined } | undefined;
+  /** Agrandir jusqu'à l'échelle déjà voulue garde ce choix : seule la place manquait. */
+  const keeps = (next: number, wanted: number | undefined, layout: number) => next <= clampWidgetScale(wanted ?? 1, layout);
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
   const save = () => { try { storage?.setItem(KEY, String(preference)); } catch { /* Sans stockage, le choix vaut pour cette page. */ } };
@@ -68,20 +79,30 @@ export function createWidgetScale(storage: Storage | undefined) {
     /** Échelle voulue pour cette mise en page : le choix gardé, ou 1. Le panneau la réduit encore si la place manque. */
     get: (layout: number) => clampWidgetScale(preference ?? 1, layout),
     /** Début d'un glissement : abscisse du pointeur, largeur affichée du cadre et sa largeur de mise en page. */
-    begin(x: number, shown: number, layout: number) { drag = { x, shown, layout, moved: false }; },
+    begin(x: number, shown: number, layout: number) { drag = { x, shown, layout, moved: false, from: preference }; },
     move(x: number) {
       if (!drag || (x === drag.x && !drag.moved)) return;
       drag.moved = true;
-      preference = clampWidgetScale((drag.shown - (x - drag.x)) / drag.layout, drag.layout);
+      const next = clampWidgetScale((drag.shown - (x - drag.x)) / drag.layout, drag.layout);
+      preference = x < drag.x && keeps(next, drag.from, drag.layout) ? drag.from : next;
       notify();
     },
     end() {
-      const moved = drag?.moved;
+      const changed = drag?.moved && preference !== drag.from;
       drag = undefined;
-      if (moved) save();
+      if (changed) save();
     },
-    /** Touche : l'échelle est réglée et gardée. */
-    set(scale: number, layout: number) { preference = clampWidgetScale(scale, layout); notify(); save(); },
+    /**
+     * Touche : l'échelle est réglée et gardée. `shown` est l'échelle affichée, plus petite que celle voulue quand la place manque :
+     * agrandir jusqu'à celle voulue ne changerait rien à l'écran, et le choix gardé ne baisse pas pour autant.
+     */
+    set(scale: number, layout: number, shown = scale) {
+      const next = clampWidgetScale(scale, layout);
+      if (next > shown && keeps(next, preference, layout)) return;
+      preference = next;
+      notify();
+      save();
+    },
     /** Retour à la taille d'origine, choix effacé. */
     reset() {
       preference = undefined;

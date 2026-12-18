@@ -19,7 +19,8 @@ import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { draftRefusal, emitRefusal, placeProposal, withinRate } from "../gui/src/store/widget-guard.ts";
-import { clampWidgetScale, createWidgetScale, minWidgetScale, readWidgetScale, widgetLayoutWidth, widgetScaleKey } from "../gui/src/preferences/widget-scale.ts";
+import { clampWidgetScale, createWidgetScale, minWidgetScale, readWidgetScale, widgetLayoutWidth, widgetScaleKey, widgetScaleRange } from "../gui/src/preferences/widget-scale.ts";
+import { widgetLabels } from "../gui/src/store/widget-labels.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
@@ -443,10 +444,12 @@ test("Un widget épinglé est mis en page à la largeur de son contenu, puis ré
   assert.equal(minWidgetScale(464), 0.43103448275862066, "au moins 200 pixels affichés");
   assert.equal(minWidgetScale(1200), 0.25, "et au moins 25 %");
   assert.equal(clampWidgetScale(2, 700), 1);
-  assert.equal(clampWidgetScale(0.1, 464), 0.43);
+  assert.equal(clampWidgetScale(0.1, 464), 0.44, "le minimum (43,1 %) est arrondi au-dessus : jamais moins de 200 pixels");
   assert.equal(clampWidgetScale(Number.NaN, 700), 1);
   assert.deepEqual([widgetScaleKey("ArrowLeft", 0.7, 700), widgetScaleKey("ArrowRight", 0.7, 700), widgetScaleKey("Home", 0.7, 700), widgetScaleKey("End", 0.7, 700), widgetScaleKey("a", 0.7, 700)],
-    [0.75, 0.65, minWidgetScale(700), 1, undefined], "la flèche gauche écarte le bord et agrandit");
+    [0.75, 0.65, 0.29, 1, undefined], "la flèche gauche écarte le bord et agrandit");
+  assert.deepEqual(widgetScaleRange(0.7, 700), { min: 29, now: 70 });
+  assert.deepEqual(widgetScaleRange(0.19, 1200), { min: 19, now: 19 }, "une fenêtre trop étroite réduit sous le minimum : la borne suit");
   const kept = new Map<string, string>();
   const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } };
   const scale = createWidgetScale(storage);
@@ -462,10 +465,25 @@ test("Un widget épinglé est mis en page à la largeur de son contenu, puis ré
   assert.equal(readWidgetScale(storage), 0.7, "gardé dans le navigateur");
   scale.set(0.8, 700);
   assert.equal(createWidgetScale(storage).get(700), 0.8, "relu par une autre page");
+  // Faute de place, le widget s'affiche à 70 % alors que 80 % sont voulus.
+  scale.set(0.75, 700, 0.7);
+  assert.equal(readWidgetScale(storage), 0.8, "agrandir sans place ne change rien à l'écran : le choix ne baisse pas");
+  scale.begin(100, 490, 700);
+  scale.move(99);
+  scale.end();
+  assert.equal(readWidgetScale(storage), 0.8, "ni en tirant le bord d'un pixel vers la gauche");
+  scale.set(0.65, 700, 0.7);
+  assert.equal(readWidgetScale(storage), 0.65, "réduire part de ce qu'on voit");
   scale.reset();
   assert.equal(readWidgetScale(storage), undefined);
   assert.equal(readWidgetScale({ getItem: () => "abc", setItem() {}, removeItem() {} }), undefined, "valeur illisible ignorée");
   assert.equal(readWidgetScale({ getItem() { throw new Error("refusé"); }, setItem() {}, removeItem() {} }), undefined, "stockage refusé");
+});
+
+test("Deux onglets de widgets épinglés n'ont jamais le même nom", () => {
+  const labels = (...titles: string[]) => widgetLabels(titles.map(title => ({ title })));
+  assert.deepEqual(labels("Suivi", "Widget", "Widget", "Widget"), ["Suivi", "Widget", "Widget (2)", "Widget (3)"]);
+  assert.deepEqual(labels("Widget (2)", "Widget", "Widget"), ["Widget (2)", "Widget", "Widget (3)"], "un numéro déjà pris passe au suivant");
 });
 
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {

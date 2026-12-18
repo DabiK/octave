@@ -45,21 +45,20 @@ When("je choisis le widget épinglé {texte}", async function (this: OctaveWorld
   await pinned(this).tab(name).click();
 });
 
-When("j'appuie sur la flèche {word} du clavier, sur les onglets des widgets épinglés", async function (this: OctaveWorld, side: string) {
-  const panel = pinned(this);
-  await panel.tabs.and(panel.page.locator("[aria-selected=true]")).press(side === "droite" ? "ArrowRight" : "ArrowLeft");
+When(/^j'appuie sur la flèche (droite|gauche) du clavier, sur les onglets des widgets épinglés$/, async function (this: OctaveWorld, side: string) {
+  await pinned(this).selectedTab.press(side === "droite" ? "ArrowRight" : "ArrowLeft");
 });
 
 When("je ramène le widget épinglé {texte} dans le fil", async function (this: OctaveWorld, name: string) {
   await pinned(this).shownWidget(name).getByRole("button", { name: "Ramener dans le fil" }).click();
 });
 
-When("je tire le bord des widgets épinglés de {int} pixels vers la {word}", async function (this: OctaveWorld, distance: number, side: string) {
-  await pinned(this).drag(side === "gauche" ? -distance : distance);
+When(/^je tire le bord des widgets épinglés de (\d+) pixels vers la (droite|gauche)$/, async function (this: OctaveWorld, distance: string, side: string) {
+  await pinned(this).drag(side === "gauche" ? -Number(distance) : Number(distance));
 });
 
-When("j'appuie {int} fois sur la flèche {word} du clavier, sur le bord des widgets épinglés", async function (this: OctaveWorld, times: number, side: string) {
-  await pinned(this).press(side === "gauche" ? "ArrowLeft" : "ArrowRight", times);
+When(/^j'appuie (\d+) fois sur la flèche (droite|gauche) du clavier, sur le bord des widgets épinglés$/, async function (this: OctaveWorld, times: string, side: string) {
+  await pinned(this).press(side === "gauche" ? "ArrowLeft" : "ArrowRight", Number(times));
 });
 
 When("je double-clique sur le bord des widgets épinglés", async function (this: OctaveWorld) {
@@ -79,7 +78,16 @@ Then("le panneau des widgets épinglés montre seulement le widget {texte}", asy
 });
 
 Then("le fil montre le widget {texte}", async function (this: OctaveWorld, title: string) {
-  await expect(this.app.page.getByRole("region", { name: `Widget ${title}`, exact: true })).toBeVisible();
+  await expect(this.app.thread.widget(title)).toBeVisible();
+});
+
+Then("l'onglet du widget épinglé {texte} a le focus", async function (this: OctaveWorld, name: string) {
+  await expect(pinned(this).tab(name)).toBeFocused();
+});
+
+Then("l'onglet du widget épinglé {texte} est en vue", async function (this: OctaveWorld, name: string) {
+  const panel = pinned(this);
+  await expect.poll(() => panel.tabInView(name)).toBe(true);
 });
 
 Then("le widget épinglé montre son bloc en entier, à {int} pixels de large sur {int} de haut", async function (this: OctaveWorld, width: number, height: number) {

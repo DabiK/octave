@@ -487,7 +487,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .widgets-panel { position: relative; max-width: 100%; }
 .widgets-panel .peek-list { scrollbar-gutter: stable; }
 .widgets-panel .peek-bar { gap: 10px; padding: 6px 12px 6px 10px; }
-.widget-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.widget-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 .widget-tab { flex: none; max-width: 180px; padding: 3px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .widget-tab:hover { background: var(--hover); color: var(--text); }
 .widget-tab[aria-selected="true"] { border-color: var(--line-strong); background: var(--raised); color: var(--text); }

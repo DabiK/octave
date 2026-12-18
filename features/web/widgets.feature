@@ -66,6 +66,32 @@ Fonctionnalité: Widgets épinglés
       | Widget     |
       | Widget (2) |
     Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+    Et l'onglet du widget épinglé « Suivi » a le focus
     Et le fil montre le widget « Notes »
     Quand l'agent épingle le widget « Carte »
     Alors le panneau des widgets épinglés montre seulement le widget « Carte »
+
+  Scénario: le widget choisi reste affiché quand la connexion revient
+    Étant donné une connexion entre la page et le moteur qui peut tomber
+    Et l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'interface ouverte sur la session
+    Quand je choisis le widget épinglé « Suivi »
+    Et la connexion au moteur tombe
+    Et le moteur redevient joignable
+    Alors le bandeau de connexion a disparu
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+
+  Scénario: l'onglet du widget affiché reste en vue quand les onglets débordent
+    Étant donné l'agent qui a épinglé les widgets :
+      | Tableau de bord des workers   |
+      | Suivi des lots en cours       |
+      | Carte des agents et des liens |
+      | Notes de la session           |
+      | Coûts par fournisseur         |
+      | Journal des erreurs du lot    |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés est ouvert
+    Et le panneau des widgets épinglés montre seulement le widget « Journal des erreurs du lot »
+    Et l'onglet du widget épinglé « Journal des erreurs du lot » est en vue
