@@ -413,6 +413,60 @@ test("un lien refusé arrête l'app en échec, et la sortie du lanceur passe san
   assert.doesNotMatch(entry.output.stdout + entry.output.stderr, /secret-essai/, "la clé ne s'affiche jamais");
 });
 
+/** Lanceur de remplacement qui sert une page, le dit quand la fenêtre la charge, et s'arrête sur SIGTERM. */
+const SERVING_LAUNCHER = `import { createServer } from "node:http";
+const server = createServer((_request, response) => {
+  process.stderr.write("PAGE servie\\n");
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.end("<!doctype html><title>essai</title><p>Lanceur d'essai</p>");
+});
+server.listen(0, "127.0.0.1", () => process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:" + server.address().port + "/#cle=essai" }) + "\\n"));
+process.on("SIGTERM", () => process.exit(0));
+process.stdin.once("end", () => process.exit(0)).resume();
+`;
+
+/** Sous macOS, ce que LaunchServices dit d'un processus : son type d'app (Foreground : dans le Dock) et s'il est au premier plan. */
+function launchServices(pid) {
+  const read = (...args) => execFileSync("lsappinfo", args, { encoding: "utf8" }).trim();
+  const asn = read("find", `pid=${pid}`);
+  const type = asn ? /"ApplicationType"="([^"]*)"/.exec(read("info", "-only", "ApplicationType", asn))?.[1] : undefined;
+  const front = Number(/"pid"=(\d+)/.exec(read("info", "-only", "pid", read("front")))?.[1]);
+  return { type, front: front === pid };
+}
+
+test("cachée, l'app quitte le Dock dès son démarrage et ne passe jamais au premier plan", { ...timeout, skip: process.platform !== "darwin" && "LaunchServices de macOS" }, async t => {
+  const box = sandbox(t);
+  box.env.OCTAVE_HOME = fakeHome(box, SERVING_LAUNCHER);
+  box.env.OCTAVE_NODE = process.execPath;
+  // L'app lancée directement : son PID est connu dès le départ, avant toute connexion de Playwright.
+  const child = spawn(electron, [`--user-data-dir=${box.profile}`, desktop, "--cwd", box.project], { env: box.env, stdio: ["ignore", "ignore", "pipe"] });
+  const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+  let stderr = "";
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  // Relevé toutes les 50 ms, du lancement jusqu'à une seconde après le chargement de la page dans la fenêtre.
+  const samples = [];
+  const started = Date.now(), deadline = started + 30_000;
+  let loadedAt;
+  while (Date.now() < deadline && (loadedAt === undefined || Date.now() - loadedAt < 1000) && child.exitCode === null) {
+    samples.push({ at: Date.now() - started, page: loadedAt !== undefined, ...launchServices(child.pid) });
+    if (loadedAt === undefined && stderr.includes("PAGE servie")) loadedAt = Date.now();
+    await sleep(50);
+  }
+  assert.ok(loadedAt, `page chargée dans la fenêtre : ${stderr}`);
+  const known = samples.filter(sample => sample.type);
+  assert.ok(known.length > 0, "l'app est connue de LaunchServices");
+  t.diagnostic(`relevés : ${known.map(sample => `${sample.at} ms ${sample.type}${sample.page ? " (page)" : ""}`).join(", ")}`);
+  assert.equal(samples.some(sample => sample.front), false, "jamais au premier plan");
+  // Le binaire d'Electron se déclare d'abord comme une app du Dock, avant que main.mjs ne tourne : un instant au lancement, jamais ensuite.
+  const firstAccessory = known.findIndex(sample => sample.type === "UIElement");
+  assert.ok(firstAccessory >= 0, "hors du Dock une fois main.mjs lancé");
+  assert.equal(known.slice(firstAccessory).some(sample => sample.type !== "UIElement"), false, "jamais de retour dans le Dock");
+  assert.equal(known.some(sample => sample.page && sample.type !== "UIElement"), false, "hors du Dock quand la fenêtre charge sa page");
+  child.kill("SIGTERM");
+  assert.deepEqual(await exited, { code: 0, signal: null });
+});
+
 /** Lanceur de remplacement qui ignore SIGTERM : il sert une page et ne s'arrête qu'à la fermeture de son entrée standard. */
 const FROZEN_LAUNCHER = `import { createServer } from "node:http";
 process.on("SIGTERM", () => {});
