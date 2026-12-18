@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { launchFor, parseOctaveArgs, runOctave, usage, UsageError } from "../bin/octave.ts";
 import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
-import { RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runnerVersion, wantedFrom } from "../bin/prepare.ts";
+import { CHOICES, RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runPrepare, runnerVersion, wantedFrom } from "../bin/prepare.ts";
 import type { PrepareSteps, Probe } from "../bin/prepare.ts";
 import { PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
 import type { UpdateOptions } from "../bin/update.ts";
@@ -349,7 +349,8 @@ process.exitCode = Number(process.env.BILAN ?? 0);
 
   const ok = run(["--sans-gondolin", "--sans-chromium"]);
   assert.equal(ok.status, 0, ok.stderr);
-  assert.deepEqual(journal(), ["npm ci --no-audit --no-fund --include=optional", `prepare ${JSON.stringify([copy, "--sans-gondolin", "--sans-chromium"])}`]);
+  assert.deepEqual(journal(), ["npm ci --no-audit --no-fund --include=optional", `prepare ${JSON.stringify([copy, "--retenir", "--sans-gondolin", "--sans-chromium"])}`],
+    "les options sont retenues pour octave update et octave doctor");
   assert.equal(ok.stdout.trim().split("\n").at(-1), "Bilan factice", "le bilan clôture la sortie");
 
   rmSync(log);
@@ -357,7 +358,7 @@ process.exitCode = Number(process.env.BILAN ?? 0);
   const missing = run([], { BILAN: "1" });
   assert.equal(missing.status, 1, "un élément manque : l'installation échoue");
   assert.ok(readFileSync(join(root, "bin/octave"), "utf8").includes(`OCTAVE_HOME='${copy}'`), "la commande est quand même écrite, pour octave doctor");
-  assert.deepEqual(journal().at(-1), `prepare ${JSON.stringify([copy])}`);
+  assert.deepEqual(journal().at(-1), `prepare ${JSON.stringify([copy, "--retenir"])}`, "relancée sans option, l'installation les retire");
 
   rmSync(log);
   const offline = run(["--offline", "--sans-chromium"]);
@@ -645,6 +646,43 @@ test("--sans-gondolin et --sans-chromium : rien n'est préparé, et le bilan les
   // Une seule option : l'autre élément reste exigé.
   const half = await readiness(home, wantedFrom(["--sans-gondolin"]), probe);
   assert.deepEqual(half.filter(line => line.state === "missing").map(line => line.label), ["Chromium (vérifications web, navigateur des agents)"]);
+});
+
+test("bin/prepare.ts retient les options de l'installation pour update et doctor, et --bilan n'installe rien", async t => {
+  const home = pythonHome(t);
+  const { probe } = machine("darwin", "arm64", "vmm", "guest", "chromium");
+  const said: string[] = [], errors: string[] = [];
+  const calls: string[] = [];
+  const step = (name: string) => () => { calls.push(name); };
+  const run = { missing: () => undefined, probe: async () => probe, say: (line: string) => said.push(line), error: (line: string) => errors.push(line),
+    steps: (): PrepareSteps => ({ reinstallRunner: step("reinstallRunner"), pythonReady: () => true, python: step("python"), page: step("page"),
+      gondolin: step("gondolin"), browser: step("browser") }) };
+
+  // L'installation retient ses options : rien de Gondolin ni de Chromium n'est préparé ni exigé.
+  assert.equal(await runPrepare(["--retenir", "--sans-gondolin", "--sans-chromium"], home, run), 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(home, CHOICES), "utf8")), { skip: ["--sans-gondolin", "--sans-chromium"] });
+  assert.deepEqual(calls, ["page"]);
+  // octave update, puis octave doctor, sans option : les mêmes choix.
+  calls.length = 0;
+  assert.equal(await runPrepare([], home, run), 0);
+  assert.deepEqual(calls, ["page"], "ni réinstallation du moteur de VM, ni Gondolin, ni Chromium");
+  assert.ok(said.includes("Options retenues à l'installation : --sans-gondolin --sans-chromium. Relancez scripts/install.sh sans elles pour les retirer."), said.join("\n"));
+  calls.length = 0;
+  assert.equal(await runPrepare(["--bilan"], home, run), 0);
+  assert.deepEqual(calls, [], "le bilan seul n'installe rien");
+  // Une installation relancée sans option les retire : le bilan exige de nouveau tout, et échoue.
+  assert.equal(await runPrepare(["--retenir"], home, run), 1);
+  assert.deepEqual(calls, ["reinstallRunner", "page", "gondolin", "browser"]);
+  calls.length = 0;
+  said.length = 0;
+  assert.equal(await runPrepare(["--bilan"], home, run), 1);
+  assert.deepEqual(calls, []);
+  assert.match(said.at(-1)!, /Il manque 3 éléments/);
+  // Option inconnue et dépendances absentes : rien n'est lancé.
+  assert.equal(await runPrepare(["--sans-python"], home, run), 2);
+  assert.match(errors.at(-1)!, /option inconnue « --sans-python »/);
+  assert.equal(await runPrepare([], home, { ...run, missing: () => "Dépendances absentes" }), 1);
+  assert.deepEqual([calls, errors.at(-1)], [[], "Dépendances absentes"]);
 });
 
 test("les étapes de préparation lancent npm sans toucher au verrou, et interrogent le Python d’Octave isolé", t => {

@@ -3,7 +3,7 @@
 // le bilan seul, sans rien installer. Code de sortie 1 si un élément exigé manque.
 // Lancé en processus séparé après une mise à jour : c'est le code tout juste récupéré qui décide quoi préparer.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pageState } from "./page.ts";
@@ -22,6 +22,21 @@ export interface Wanted { gondolin: boolean; chromium: boolean }
 
 export function wantedFrom(args: readonly string[]): Wanted {
   return { gondolin: !args.includes("--sans-gondolin"), chromium: !args.includes("--sans-chromium") };
+}
+
+/** Options de saut de la dernière installation (`--retenir`) : `octave update` et `octave doctor` les suivent. */
+export const CHOICES = ".harness-state/octave-install.json";
+
+export function rememberedSkip(home: string): string[] {
+  try {
+    const skip: unknown = JSON.parse(readFileSync(join(home, CHOICES), "utf8")).skip;
+    return Array.isArray(skip) ? skip.filter(option => (SKIP_OPTIONS as readonly unknown[]).includes(option)) : [];
+  } catch { return []; }
+}
+
+export function rememberSkip(home: string, skip: readonly string[]): void {
+  mkdirSync(dirname(join(home, CHOICES)), { recursive: true });
+  writeFileSync(join(home, CHOICES), `${JSON.stringify({ skip })}\n`);
 }
 
 /** Ce que le bilan observe ; remplaçable dans les tests. `sandbox` donne les lignes de Réglages → Sandbox. */
@@ -221,27 +236,57 @@ export async function defaultProbe(home: string, node: string, environment: Node
     chromium: () => chromiumReady(home, node, environment) };
 }
 
-const usage = `Usage : node bin/prepare.ts [--bilan] [--sans-gondolin] [--sans-chromium]
+const usage = `Usage : node bin/prepare.ts [--bilan] [--retenir] [--sans-gondolin] [--sans-chromium]
   --bilan          Afficher le bilan sans rien installer (octave doctor)
+  --retenir        Retenir ces options de saut pour octave update et octave doctor (scripts/install.sh)
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin (moteur de VM, Python Linux invité, image Alpine)
   --sans-chromium  Ne pas installer le Chromium de Playwright`;
+
+/** Ce que le script lance et observe ; remplaçable dans les tests. */
+export interface PrepareRun {
+  /** Message à afficher quand les dépendances manquent, sinon undefined. */
+  missing(): string | undefined;
+  probe(): Promise<Probe>;
+  steps(): PrepareSteps;
+  say(line: string): void;
+  error(line: string): void;
+}
+
+/**
+ * Le script : options, puis préparation et bilan, ou bilan seul avec --bilan. Les options de saut retenues à l'installation
+ * s'ajoutent à celles données ; --retenir les remplace par celles données. Rend le code de sortie.
+ */
+export async function runPrepare(args: readonly string[], home: string, run: PrepareRun): Promise<number> {
+  const known: readonly string[] = ["--bilan", "--retenir", ...SKIP_OPTIONS];
+  const unknown = args.find(arg => !known.includes(arg));
+  if (unknown !== undefined) { run.error(`[erreur] option inconnue « ${unknown} ».\n${usage}`); return 2; }
+  const missing = run.missing();
+  if (missing) { run.error(missing); return 1; }
+  const given = args.filter(arg => (SKIP_OPTIONS as readonly string[]).includes(arg)), remember = args.includes("--retenir");
+  if (remember) rememberSkip(home, given);
+  const kept = remember ? [] : rememberedSkip(home), skip = [...new Set([...kept, ...given])];
+  if (kept.length > 0) run.say(`Options retenues à l'installation : ${kept.join(" ")}. Relancez scripts/install.sh sans elles pour les retirer.`);
+  const wanted = wantedFrom(skip), probe = await run.probe();
+  const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
+  run.say(formatReadiness(lines));
+  return readinessFailed(lines) ? 1 : 0;
+}
 
 // Chemins réels : Node résout les liens symboliques dans import.meta.url, pas dans argv.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
-  const args = process.argv.slice(2), unknown = args.find(arg => arg !== "--bilan" && !(SKIP_OPTIONS as readonly string[]).includes(arg));
-  if (unknown) {
-    console.error(`[erreur] option inconnue « ${unknown} ».\n${usage}`);
-    process.exitCode = 2;
-  } else if (!existsSync(join(home, "node_modules"))) {
-    // Après une installation --offline sans dépendances : le bilan ne peut pas charger Gondolin.
-    console.error(`Dépendances absentes (${join(home, "node_modules")}) : relancez ${shellQuote(home)}/scripts/install.sh.`);
+  try {
+    process.exitCode = await runPrepare(process.argv.slice(2), home, {
+      // Après une installation --offline sans dépendances : le bilan ne peut pas charger Gondolin.
+      missing: () => existsSync(join(home, "node_modules")) ? undefined
+        : `Dépendances absentes (${join(home, "node_modules")}) : relancez ${shellQuote(home)}/scripts/install.sh.`,
+      probe: () => defaultProbe(home, process.execPath, process.env),
+      steps: () => defaultPrepareSteps(home, process.execPath, process.env),
+      say: line => console.log(line),
+      error: line => console.error(line),
+    });
+  } catch (error) {
+    console.error(`[erreur] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
-  } else {
-    const wanted = wantedFrom(args), probe = await defaultProbe(home, process.execPath, process.env);
-    const lines = args.includes("--bilan") ? await readiness(home, wanted, probe)
-      : await prepareOctave(home, wanted, defaultPrepareSteps(home, process.execPath, process.env), probe, console.log);
-    console.log(formatReadiness(lines));
-    process.exitCode = readinessFailed(lines) ? 1 : 0;
   }
 }

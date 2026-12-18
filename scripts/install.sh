@@ -14,6 +14,7 @@ usage() {
 Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--force] [--offline]
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin des sous-agents (moteur de VM, Python Linux invité, image Alpine).
   --sans-chromium  Ne pas installer le Chromium de Playwright (vérifications web, navigateur des agents).
+                   Ces deux options sont retenues pour octave update et octave doctor ; relancez sans elles pour les retirer.
   --force          Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
   --offline        N'écrire que la commande, sans rien télécharger ni préparer (aussi : OCTAVE_INSTALL_OFFLINE=1).
                    octave doctor dira ensuite ce qui manque.
@@ -141,4 +142,4 @@ if [ -n "$offline" ]; then
 fi
 # En dernier, pour que le bilan clôture la sortie ; son code de sortie est celui de l'installation.
 # shellcheck disable=SC2086 # $skip : mots fixes séparés par des espaces.
-exec "$node" bin/prepare.ts $skip
+exec "$node" bin/prepare.ts --retenir $skip
