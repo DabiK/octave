@@ -168,7 +168,7 @@ scripts/install.sh
 octave --chat --chatgpt
 ```
 
-`scripts/install.sh` installs the dependencies (`npm ci`), Python (`npm run setup:python`) and the web page, then writes the `octave` command to `~/.local/bin` (set `OCTAVE_BIN_DIR=…` for another folder). The command pins the paths of Node and of this repository, so it works from any folder, even where Node is not on the PATH (Node installed with nvm, for instance). If that folder is not on your PATH, the script prints the line to add. It never replaces another `octave` command, such as GNU Octave. Run it again after moving the repository or changing Node.
+`scripts/install.sh` installs the dependencies (`npm ci`), Python (`npm run setup:python`) and the web page, then writes the `octave` command to `~/.local/bin` (set `OCTAVE_BIN_DIR=…` for another folder). The command pins the paths of Node and of this repository, so it works from any folder, even where Node is not on the PATH (Node installed with nvm, for instance). If that folder is not on your PATH, the script prints the line to add. It never replaces another `octave` command, such as GNU Octave, nor, without `--force`, the command of another Octave copy that still exists. Run it again after moving the repository or changing Node.
 
 The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [run `octave` from that project](docs/guide.md#travailler-sur-un-autre-projet).
 
@@ -178,9 +178,9 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave --chat --chatgpt` | Chat with ChatGPT sign-ins only, no API key (like `npm run chatgpt`) |
 | `octave --gui` | [Web interface](docs/interface-web.md); its first session works in the current folder |
 | `octave update` | Update Octave |
-| `octave --help` | Help; any other argument goes to the engine as is (`octave --resume`, `octave --sessions`, `octave "request"`) |
+| `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
 
-`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci`, rebuilds Python if needed, and rebuilds the page. It never touches untracked files. The `npm run …` commands still work from the repository.
+`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci`, rebuilds Python when its recipe changed or it no longer responds, and rebuilds the page. It never touches untracked or ignored files, such as `.env.local`. Close Octave first: dependencies, Python and the page are rebuilt under any open session. The `npm run …` commands still work from the repository.
 
 ### Try it in two messages
 

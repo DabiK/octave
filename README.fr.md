@@ -168,7 +168,7 @@ scripts/install.sh
 octave --chat --chatgpt
 ```
 
-`scripts/install.sh` installe les dépendances (`npm ci`), Python (`npm run setup:python`) et la page de l’interface web, puis écrit la commande `octave` dans `~/.local/bin` (`OCTAVE_BIN_DIR=…` pour un autre dossier). Cette commande fige le chemin de Node et celui du dépôt : elle marche depuis n’importe quel dossier, même là où Node n’est pas dans le PATH (Node installé par nvm, par exemple). Si ce dossier manque au PATH, le script donne la ligne à ajouter. Il ne remplace jamais une autre commande `octave`, comme celle de GNU Octave. Relancez-le après avoir déplacé le dépôt ou changé de Node.
+`scripts/install.sh` installe les dépendances (`npm ci`), Python (`npm run setup:python`) et la page de l’interface web, puis écrit la commande `octave` dans `~/.local/bin` (`OCTAVE_BIN_DIR=…` pour un autre dossier). Cette commande fige le chemin de Node et celui du dépôt : elle marche depuis n’importe quel dossier, même là où Node n’est pas dans le PATH (Node installé par nvm, par exemple). Si ce dossier manque au PATH, le script donne la ligne à ajouter. Il ne remplace jamais une autre commande `octave`, comme celle de GNU Octave, ni sans `--force` celle d’une autre copie d’Octave encore présente. Relancez-le après avoir déplacé le dépôt ou changé de Node.
 
 Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le lien avec **Ctrl+O**. Pour travailler dans un autre dépôt, [lancez `octave` depuis ce projet](docs/guide.md#travailler-sur-un-autre-projet).
 
@@ -178,9 +178,9 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 | `octave --chat --chatgpt` | Chat avec les seules connexions ChatGPT, sans clé API (comme `npm run chatgpt`) |
 | `octave --gui` | [Interface web](docs/interface-web.md) ; sa première session travaille dans le dossier courant |
 | `octave update` | Mise à jour d’Octave |
-| `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --resume`, `octave --sessions`, `octave "demande"`) |
+| `octave --help` | Aide ; tout autre argument passe tel quel au moteur (`octave --chat --resume`, `octave --sessions`, `octave "demande"`) |
 
-`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci`, refait Python si besoin et reconstruit la page. Il ne touche jamais aux fichiers non suivis. Les commandes `npm run …` restent disponibles depuis le dépôt.
+`octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci`, refait Python si sa recette a changé ou s’il ne répond plus, et reconstruit la page. Il ne touche jamais aux fichiers non suivis ou ignorés, comme `.env.local`. Fermez Octave avant : les dépendances, Python et la page sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
 
 ### Essayez en deux messages
 
