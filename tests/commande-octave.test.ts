@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { launchFor, parseOctaveArgs, runOctave, usage, UsageError } from "../bin/octave.ts";
+import { launchFor, parseOctaveArgs, runOctave, usage, UsageError, windowState } from "../bin/octave.ts";
 import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
 import { CHOICES, RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runPrepare, runnerVersion, wantedFrom } from "../bin/prepare.ts";
@@ -33,14 +33,20 @@ test("octave lit ses arguments : chat par défaut, --gui n'importe où, update e
   assert.deepEqual(parseOctaveArgs(["update"]), { kind: "update", skip: [] });
   assert.deepEqual(parseOctaveArgs(["update", "--sans-gondolin"]), { kind: "update", skip: ["--sans-gondolin"] });
   assert.throws(() => parseOctaveArgs(["update", "--force"]), (error: Error) => error instanceof UsageError
-    && error.message === "octave update n’accepte que --sans-gondolin et --sans-chromium, pas « --force ».");
+    && error.message === "octave update n’accepte que --sans-gondolin, --sans-chromium et --sans-bureau, pas « --force ».");
   assert.deepEqual(parseOctaveArgs(["doctor"]), { kind: "doctor", skip: [] });
   assert.deepEqual(parseOctaveArgs(["doctor", "--sans-chromium", "--sans-gondolin"]), { kind: "doctor", skip: ["--sans-chromium", "--sans-gondolin"] });
   assert.throws(() => parseOctaveArgs(["doctor", "maintenant"]), UsageError);
-  assert.deepEqual(parseOctaveArgs(["--gui"]), { kind: "gui", args: [] });
-  assert.deepEqual(parseOctaveArgs(["--gui", "--no-open", "--port", "4100"]), { kind: "gui", args: ["--no-open", "--port", "4100"] });
-  assert.deepEqual(parseOctaveArgs(["--resume", "--gui"]), { kind: "gui", args: ["--resume"] });
+  assert.deepEqual(parseOctaveArgs(["doctor", "--sans-bureau"]), { kind: "doctor", skip: ["--sans-bureau"] });
+  assert.deepEqual(parseOctaveArgs(["--gui"]), { kind: "gui", args: [], browser: false });
+  assert.deepEqual(parseOctaveArgs(["--gui", "--port", "4100"]), { kind: "gui", args: ["--port", "4100"], browser: false });
+  assert.deepEqual(parseOctaveArgs(["--resume", "--gui"]), { kind: "gui", args: ["--resume"], browser: false });
+  // --navigateur reste à octave ; --no-open va au lanceur, et la fenêtre le réserve : c'est le lien affiché, pour un navigateur.
+  assert.deepEqual(parseOctaveArgs(["--gui", "--navigateur", "--resume"]), { kind: "gui", args: ["--resume"], browser: true });
+  assert.deepEqual(parseOctaveArgs(["--gui", "--no-open", "--port", "4100"]), { kind: "gui", args: ["--no-open", "--port", "4100"], browser: true });
+  assert.deepEqual(parseOctaveArgs(["--gui", "--link-json"]), { kind: "gui", args: ["--link-json"], browser: true }, "la fenêtre la réserve aussi");
   assert.throws(() => parseOctaveArgs(["--gui", "--gui"]), UsageError);
+  assert.throws(() => parseOctaveArgs(["--navigateur"]), (error: Error) => error instanceof UsageError && error.message === "--navigateur ne va qu’avec --gui.");
   assert.deepEqual(parseOctaveArgs(["--chat", "--chatgpt"]), { kind: "cli", args: ["--chat", "--chatgpt"] });
   assert.deepEqual(parseOctaveArgs(["--chat", "--resume"]), { kind: "cli", args: ["--chat", "--resume"] });
   assert.deepEqual(parseOctaveArgs(["--sessions"]), { kind: "cli", args: ["--sessions"] });
@@ -55,8 +61,12 @@ test("octave passe toujours le .env.local d'Octave et ajoute le Node figé en fi
     env: { PATH: "/usr/bin:/opt/node/bin", OCTAVE_ENV_FILE: "/projet/.env.local", OCTAVE_HOME: home, OCTAVE_NODE: node } });
   assert.deepEqual(launchFor({ kind: "cli", args: ["--chat", "--chatgpt"] }, home, node, environment).args, ["/opt/octave/src/cli.ts", "--chat", "--chatgpt"],
     "comme npm run chatgpt, aucune clé");
-  const gui = launchFor({ kind: "gui", args: ["--no-open"] }, home, node, environment);
+  const gui = launchFor({ kind: "gui", args: ["--no-open"], browser: true }, home, node, environment);
   assert.deepEqual([gui.file, gui.args], [node, ["/opt/octave/gui/server/launch.ts", "--no-open"]]);
+  // La fenêtre : desktop/start.mjs sur le même Node, avec le même environnement ; il lance le lanceur avec --no-open --link-json.
+  const window = launchFor({ kind: "gui", args: ["--resume"], browser: false }, home, node, environment);
+  assert.deepEqual([window.file, window.args], [node, ["/opt/octave/desktop/start.mjs", "--resume"]]);
+  assert.deepEqual(window.env, gui.env);
   assert.equal(gui.env.OCTAVE_ENV_FILE, "/opt/octave/.env.local", "jamais celui du dossier ouvert");
   assert.deepEqual([gui.env.OCTAVE_HOME, gui.env.OCTAVE_NODE, gui.env.PATH], [home, node, "/usr/bin:/opt/node/bin"],
     "les outils #!/usr/bin/env node de l'agent (playwright-cli) trouvent ce Node");
@@ -71,7 +81,7 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   const calls: string[] = [], launches: Launch[] = [], said: string[] = [], updates: UpdateOptions[] = [];
   const runtime: OctaveRuntime = { home: "/opt/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
     ensurePage: () => { calls.push("page"); }, update: options => { calls.push("update"); updates.push(options); },
-    handOver: launch => { calls.push("lancement"); launches.push(launch); } };
+    window: () => { calls.push("fenêtre"); return "ready"; }, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
   assert.equal(runOctave(["--gui", "--no-open"], runtime), 0);
   assert.deepEqual(calls, ["page", "lancement"]);
   assert.deepEqual(launches[0]!.args, ["/opt/octave/gui/server/launch.ts", "--no-open"]);
@@ -90,6 +100,62 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   calls.length = 0;
   runOctave(["--help"], runtime);
   assert.deepEqual([calls, said], [[], [usage]]);
+});
+
+test("octave --gui ouvre la fenêtre quand elle est installée, sinon le navigateur, en le disant sauf après --sans-bureau", () => {
+  const calls: string[] = [], launches: Launch[] = [], said: string[] = [];
+  let state: "ready" | "missing" | "skipped" | "headless" = "ready";
+  const runtime: OctaveRuntime = { home: "/Users/a b/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
+    ensurePage: () => { calls.push("page"); }, update: () => { calls.push("update"); },
+    window: home => { calls.push(`fenêtre ${home}`); return state; }, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
+  assert.equal(runOctave(["--gui", "--resume"], runtime), 0);
+  assert.deepEqual(calls, ["page", "fenêtre /Users/a b/octave", "lancement"], "la page d'abord : la fenêtre la sert telle quelle");
+  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/desktop/start.mjs", "--resume"]);
+  assert.deepEqual(said, []);
+
+  state = "missing";
+  runOctave(["--gui", "--resume"], runtime);
+  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/gui/server/launch.ts", "--resume"]);
+  assert.deepEqual(said, ["Fenêtre de bureau absente : l’interface s’ouvre dans le navigateur. Pour l’installer, relancez '/Users/a b/octave'/scripts/install.sh ; avec --sans-bureau, le navigateur reste le choix, sans ce message."]);
+
+  // Linux sans affichage (SSH, serveur) : Electron ne démarrerait pas ; le lanceur ouvre le navigateur ou affiche le lien.
+  state = "headless";
+  said.length = 0;
+  runOctave(["--gui"], runtime);
+  assert.deepEqual([launches.at(-1)!.args, said], [["/Users/a b/octave/gui/server/launch.ts"],
+    ["Pas d’affichage graphique (ni DISPLAY ni WAYLAND_DISPLAY) : l’interface s’ouvre dans le navigateur. Sur cette machine, '/Users/a b/octave'/scripts/install.sh --sans-bureau évite d’installer la fenêtre."]]);
+
+  // Installée avec --sans-bureau : le navigateur est le choix retenu, rien à dire.
+  state = "skipped";
+  said.length = 0;
+  runOctave(["--gui"], runtime);
+  assert.deepEqual([launches.at(-1)!.args, said], [["/Users/a b/octave/gui/server/launch.ts"], []]);
+
+  // --navigateur : la fenêtre n'est même pas cherchée.
+  state = "ready";
+  calls.length = 0;
+  runOctave(["--gui", "--navigateur"], runtime);
+  assert.deepEqual(calls, ["page", "lancement"]);
+  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/gui/server/launch.ts"]);
+});
+
+test("la fenêtre d'octave --gui : écartée par --sans-bureau retenu, impossible sans affichage sous Linux, prête dès que son binaire est là", t => {
+  const home = temporary(t);
+  assert.equal(windowState(home, "darwin", {}), "missing", "rien d'installé");
+  // Le binaire d'Electron déjà téléchargé : la fenêtre s'ouvre sans réseau.
+  mkdirSync(join(home, "desktop/node_modules/electron/dist"), { recursive: true });
+  writeFileSync(join(home, "desktop/node_modules/electron/path.txt"), "electron");
+  writeFileSync(join(home, "desktop/node_modules/electron/dist/electron"), "");
+  assert.equal(windowState(home, "darwin", {}), "ready");
+  assert.equal(windowState(home, "linux", {}), "headless", "SSH ou serveur : ni DISPLAY ni WAYLAND_DISPLAY");
+  assert.equal(windowState(home, "linux", { DISPLAY: ":0" }), "ready");
+  assert.equal(windowState(home, "linux", { WAYLAND_DISPLAY: "wayland-0" }), "ready");
+  // L'installation a retenu --sans-bureau : le navigateur, même avec une fenêtre présente.
+  mkdirSync(join(home, dirname(CHOICES)), { recursive: true });
+  writeFileSync(join(home, CHOICES), JSON.stringify({ skip: ["--sans-chromium", "--sans-bureau"] }));
+  assert.equal(windowState(home, "darwin", {}), "skipped");
+  writeFileSync(join(home, CHOICES), JSON.stringify({ skip: ["--sans-chromium"] }));
+  assert.equal(windowState(home, "darwin", {}), "ready");
 });
 
 test("le lanceur donne à ses moteurs le fichier nommé par OCTAVE_ENV_FILE ; une option explicite passe avant", { timeout: 30_000 }, async t => {
@@ -220,7 +286,7 @@ test("install.sh écrit une commande octave qui fige Node et le dépôt, utilisa
   assert.equal(sessions.stdout.trim(), `Aucune session dans ${join(project, "journaux")}`);
   const wrong = run(["update", "maintenant"]);
   assert.equal(wrong.status, 2);
-  assert.match(wrong.stderr, /octave update n’accepte que --sans-gondolin et --sans-chromium/);
+  assert.match(wrong.stderr, /octave update n’accepte que --sans-gondolin, --sans-chromium et --sans-bureau/);
   const doctor = run(["doctor", "--vite"]);
   assert.equal(doctor.status, 2);
   assert.match(doctor.stderr, /octave doctor n’accepte que/);
@@ -347,9 +413,10 @@ process.exitCode = Number(process.env.BILAN ?? 0);
     env: { PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`, HOME: root, OCTAVE_BIN_DIR: join(root, "bin"), JOURNAL: log, ...env } });
   const journal = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
-  const ok = run(["--sans-gondolin", "--sans-chromium"]);
+  const ok = run(["--sans-gondolin", "--sans-chromium", "--sans-bureau"]);
   assert.equal(ok.status, 0, ok.stderr);
-  assert.deepEqual(journal(), ["npm ci --no-audit --no-fund --include=optional", `prepare ${JSON.stringify([copy, "--retenir", "--sans-gondolin", "--sans-chromium"])}`],
+  assert.deepEqual(journal(), ["npm ci --no-audit --no-fund --include=optional",
+    `prepare ${JSON.stringify([copy, "--retenir", "--sans-gondolin", "--sans-chromium", "--sans-bureau"])}`],
     "les options sont retenues pour octave update et octave doctor");
   assert.equal(ok.stdout.trim().split("\n").at(-1), "Bilan factice", "le bilan clôture la sortie");
 
@@ -364,12 +431,13 @@ process.exitCode = Number(process.env.BILAN ?? 0);
   const offline = run(["--offline"]);
   assert.equal(offline.status, 0, offline.stderr);
   assert.deepEqual(journal(), [], "ni npm ni préparation");
-  assert.match(offline.stdout, /Sans réseau : .*Gondolin et Chromium sautés\. octave doctor dira ce qui manque\./);
+  assert.match(offline.stdout, /Sans réseau : .*Gondolin, Chromium et fenêtre de bureau sautés\. octave doctor dira ce qui manque\./);
   // Sans préparation, une option de saut ne serait pas retenue : refusée plutôt qu'ignorée, avant d'écrire quoi que ce soit.
   rmSync(join(root, "bin"), { recursive: true });
   const ignored = run(["--sans-chromium"], { OCTAVE_INSTALL_OFFLINE: "1" });
   assert.equal(ignored.status, 2);
-  assert.match(ignored.stderr, /--offline \(ou OCTAVE_INSTALL_OFFLINE=1\) n'écrit que la commande ; --sans-gondolin et --sans-chromium n'y ont aucun effet/);
+  assert.match(ignored.stderr, /--offline \(ou OCTAVE_INSTALL_OFFLINE=1\) n'écrit que la commande ; --sans-gondolin, --sans-chromium et --sans-bureau n'y ont aucun effet/);
+  assert.equal(run(["--sans-bureau"], { OCTAVE_INSTALL_OFFLINE: "1" }).status, 2);
   assert.ok(!existsSync(join(root, "bin")), "rien d'écrit");
 });
 
@@ -510,7 +578,8 @@ test("octave update lance npm ci avec les dépendances facultatives, puis le bin
 });
 
 // Une machine simulée pour le bilan : les vraies lignes de Réglages → Sandbox (createGondolinSetup), avec des dépendances injectées.
-// `missing` liste ce qui manque : project, guest, image, vmm, uv, page, chromium.
+// `missing` liste ce qui manque : project, guest, image, vmm, uv, page, chromium, desktop (dépendances de desktop/ et
+// binaire d'Electron), app (app Octave empaquetée, macOS) ou app-stale (périmée).
 function machine(platform: string, arch: string, ...missing: string[]) {
   const absent = new Set(missing);
   const setup = createGondolinSetup({ platform, arch,
@@ -518,7 +587,9 @@ function machine(platform: string, arch: string, ...missing: string[]) {
     executable: name => absent.has(name === "uv" ? "uv" : "vmm") ? undefined : `/outils/${name.split("/").at(-1)}`,
     image: async () => absent.has("image") ? undefined : "/images/alpine" });
   const probe: Probe = { platform, arch, sandbox: () => setup.status(), page: () => absent.has("page") ? "missing" : "current",
-    chromium: () => !absent.has("chromium") };
+    chromium: () => !absent.has("chromium"),
+    desktop: () => ({ dependencies: !absent.has("desktop"),
+      packaged: platform !== "darwin" ? "unsupported" : absent.has("app") ? "absent" : absent.has("app-stale") ? "stale" : "current" }) };
   return { probe, absent };
 }
 
@@ -531,7 +602,7 @@ function noted(absent: Set<string>, fixes: Partial<Record<keyof PrepareSteps, st
     if (fixes[name]) for (const item of fixes[name]!.split(" ")) absent.delete(item);
   };
   const steps: PrepareSteps = { reinstallRunner: step("reinstallRunner"), pythonReady: () => !absent.has("project"), python: step("python"),
-    page: step("page"), gondolin: step("gondolin"), browser: step("browser") };
+    page: step("page"), gondolin: step("gondolin"), browser: step("browser"), desktop: step("desktop"), packageApp: step("packageApp") };
   return { steps, calls };
 }
 
@@ -545,12 +616,13 @@ function pythonHome(t: TestContext): string {
 }
 
 test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Chromium, et dit quoi faire pour chaque manque", async () => {
-  const home = "/Users/a b/octave", everything = { gondolin: true, chromium: true };
+  const home = "/Users/a b/octave", everything = { gondolin: true, chromium: true, desktop: true };
   const ready = await readiness(home, everything, machine("darwin", "arm64").probe);
   assert.deepEqual(ready.map(line => [line.state, line.label]), [
     ["ready", "Plateforme prise en charge"], ["ready", "Python du projet (dill)"], ["ready", "Python Linux invité"],
     ["ready", "Image Alpine (alpine-base:latest)"], ["ready", "Moteur de VM (krun)"], ["ready", "uv pour la préparation"],
-    ["ready", "Page de l'interface web"], ["ready", "Chromium (vérifications web, navigateur des agents)"]]);
+    ["ready", "Page de l'interface web"], ["ready", "Fenêtre de bureau (Electron)"], ["ready", "App Octave (nom et icône dans le Dock)"],
+    ["ready", "Chromium (vérifications web, navigateur des agents)"]]);
   assert.equal(readinessFailed(ready), false);
   assert.match(formatReadiness(ready), /^Bilan d'Octave :\n {2}Prêt {7}Plateforme prise en charge\n[\s\S]*\nTout est prêt\.$/);
 
@@ -684,6 +756,65 @@ test("--sans-gondolin et --sans-chromium : rien n'est préparé, et le bilan les
   assert.deepEqual(half.filter(line => line.state === "missing").map(line => line.label), ["Chromium (vérifications web, navigateur des agents)"]);
 });
 
+test("la préparation installe la fenêtre de bureau et l'app Octave s'ils manquent ; le bilan dit quoi faire, sauf --sans-bureau", async t => {
+  const home = pythonHome(t), where = "'/Users/a b/octave'";
+  // Rien de la fenêtre : dépendances et binaire d'Electron, puis l'app empaquetée, une fois les dépendances là.
+  const bare = machine("darwin", "arm64", "desktop", "app");
+  const fresh = noted(bare.absent, { desktop: "desktop", packageApp: "app" });
+  const said: string[] = [];
+  const lines = await prepareOctave(home, wantedFrom([]), fresh.steps, bare.probe, line => said.push(line));
+  assert.deepEqual(fresh.calls, ["page", "desktop", "packageApp"], "après la page, comme octave --gui");
+  assert.deepEqual(said, ["Fenêtre de bureau (npm --prefix desktop ci, binaire d'Electron)…", "App Octave (npm --prefix desktop run package)…"]);
+  assert.equal(readinessFailed(lines), false);
+
+  // Une app périmée (desktop/ mis à jour) est refaite ; les dépendances à jour ne le sont pas.
+  const stale = machine("darwin", "arm64", "app-stale");
+  const repack = noted(stale.absent, { packageApp: "app-stale" });
+  await prepareOctave(home, wantedFrom([]), repack.steps, stale.probe, () => {});
+  assert.deepEqual(repack.calls, ["page", "packageApp"]);
+  // Sous Linux, pas d'app empaquetée : la fenêtre seule.
+  const linux = machine("linux", "x64", "desktop");
+  const penguin = noted(linux.absent, { desktop: "desktop" });
+  const linuxLines = await prepareOctave(home, wantedFrom([]), penguin.steps, linux.probe, () => {});
+  assert.deepEqual(penguin.calls, ["page", "desktop"]);
+  assert.ok(!linuxLines.some(line => line.label.startsWith("App Octave")), "ni ligne ni empaquetage");
+
+  // Les dépendances échouent : pas d'empaquetage tenté, et le bilan dit comment les refaire.
+  const offline = machine("darwin", "arm64", "desktop", "app");
+  const failing = noted(offline.absent, {}, ["desktop"]);
+  const messages: string[] = [];
+  const failed = await prepareOctave(home, wantedFrom([]), failing.steps, offline.probe, line => messages.push(line));
+  assert.deepEqual(failing.calls, ["page", "desktop"]);
+  assert.ok(messages.includes("Échec : Fenêtre de bureau : desktop a échoué (code 1)."), messages.join("\n"));
+  assert.equal(readinessFailed(failed), true);
+  const text = formatReadiness(await readiness("/Users/a b/octave", wantedFrom([]), offline.probe));
+  assert.ok(text.includes(`  Manquant   Fenêtre de bureau (Electron) : lancez cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, ou relancez ${where}/scripts/install.sh\n`), text);
+  assert.ok(!text.includes("App Octave"), "l'app attend les dépendances : une seule ligne à corriger");
+
+  // L'empaquetage échoue : la fenêtre s'ouvrirait avec Electron de développement, sous le nom « Electron » ; l'installation échoue.
+  const unpacked = machine("darwin", "arm64", "app");
+  const broken = noted(unpacked.absent, {}, ["packageApp"]);
+  const afterPackaging = await prepareOctave(home, wantedFrom([]), broken.steps, unpacked.probe, () => {});
+  assert.equal(readinessFailed(afterPackaging), true);
+  assert.ok(formatReadiness(afterPackaging).includes("  Manquant   App Octave (nom et icône dans le Dock) : son empaquetage vient d'échouer : lancez cd "),
+    formatReadiness(afterPackaging));
+  // octave doctor, sans rien tenter : un simple avertissement, la fenêtre s'ouvre quand même.
+  const doctor = formatReadiness(await readiness("/Users/a b/octave", wantedFrom([]), unpacked.probe));
+  assert.ok(doctor.includes(`  Attention  App Octave (nom et icône dans le Dock) : absente : la fenêtre s'ouvre avec Electron de développement, nommé « Electron » dans le Dock ; lancez cd ${where} && npm --prefix desktop run package\n`), doctor);
+  const outdated = formatReadiness(await readiness("/Users/a b/octave", wantedFrom([]), machine("darwin", "arm64", "app-stale").probe));
+  assert.ok(outdated.includes("  Attention  App Octave (nom et icône dans le Dock) : périmée : la fenêtre s'ouvre avec Electron de développement"), outdated);
+
+  // --sans-bureau : rien n'est installé ni exigé ; octave --gui ouvre le navigateur.
+  const skipped = machine("darwin", "arm64", "desktop", "app");
+  const none = noted(skipped.absent);
+  const skippedLines = await prepareOctave(home, wantedFrom(["--sans-bureau"]), none.steps, skipped.probe, () => {});
+  assert.deepEqual(none.calls, ["page"]);
+  assert.equal(readinessFailed(skippedLines), false);
+  const skippedText = formatReadiness(skippedLines);
+  assert.ok(skippedText.includes("  Sauté      Fenêtre de bureau (Electron) : --sans-bureau\n"), skippedText);
+  assert.ok(!skippedText.includes("App Octave"), skippedText);
+});
+
 test("bin/prepare.ts retient les options de l'installation pour update et doctor, et --bilan n'installe rien", async t => {
   const home = pythonHome(t);
   const { probe } = machine("darwin", "arm64", "vmm", "guest", "chromium");
@@ -692,7 +823,7 @@ test("bin/prepare.ts retient les options de l'installation pour update et doctor
   const step = (name: string) => () => { calls.push(name); };
   const run = { missing: () => undefined, probe: async () => probe, say: (line: string) => said.push(line), error: (line: string) => errors.push(line),
     steps: (): PrepareSteps => ({ reinstallRunner: step("reinstallRunner"), pythonReady: () => true, python: step("python"), page: step("page"),
-      gondolin: step("gondolin"), browser: step("browser") }) };
+      gondolin: step("gondolin"), browser: step("browser"), desktop: step("desktop"), packageApp: step("packageApp") }) };
 
   // L'installation retient ses options : rien de Gondolin ni de Chromium n'est préparé ni exigé.
   assert.equal(await runPrepare(["--retenir", "--sans-gondolin", "--sans-chromium"], home, run), 0);
@@ -772,6 +903,27 @@ test("les étapes de préparation lancent npm sans toucher au verrou, et interro
   assert.throws(() => defaultPrepareSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
 });
 
+test("la fenêtre de bureau s'installe par npm --prefix desktop ci avec les dépendances de développement, puis le binaire d'Electron", t => {
+  const home = temporary(t), bin = join(home, "node-bin");
+  mkdirSync(bin);
+  // Le vrai Node, atteint par un lien : le faux npm placé à côté est celui que les étapes choisissent.
+  symlinkSync(process.execPath, join(bin, "node"));
+  writeFileSync(join(bin, "npm"), "#!/bin/sh\necho \"$PWD $*\" >> \"$(dirname \"$0\")/appels\"\n", { mode: 0o755 });
+  // Faux install.js et package.mjs : ils notent qu'ils ont tourné et sous quel dossier.
+  mkdirSync(join(home, "desktop/node_modules/electron"), { recursive: true });
+  const note = (name: string) => `require("node:fs").appendFileSync(${JSON.stringify(join(bin, "appels"))}, process.cwd() + " ${name}\\n");\n`;
+  writeFileSync(join(home, "desktop/node_modules/electron/install.js"), note("install.js"));
+  writeFileSync(join(home, "desktop/package.mjs"), `import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\n${note("package.mjs")}`);
+  const steps = defaultPrepareSteps(home, join(bin, "node"), { PATH: "/usr/bin:/bin", NODE_ENV: "production" });
+  steps.desktop();
+  steps.packageApp();
+  assert.deepEqual(readFileSync(join(bin, "appels"), "utf8").trim().split("\n"), [
+    `${home} --prefix desktop ci --no-audit --no-fund --include=dev`, `${home} install.js`, `${home} package.mjs`],
+    "NODE_ENV=production n'écarte pas Electron, une dépendance de développement");
+  writeFileSync(join(home, "desktop/node_modules/electron/install.js"), "process.exit(4);\n");
+  assert.throws(() => steps.desktop(), /Le téléchargement d'Electron a échoué \(code 4\)/);
+});
+
 test("Chromium est prêt quand l'exécutable que Playwright attend, dans le dossier de setup:browser, est complet", t => {
   const home = temporary(t), browsers = join(home, ".harness-state/browsers");
   assert.equal(chromiumReady(home, process.execPath, {}), false, "sans Playwright");
@@ -796,7 +948,7 @@ test("bin/prepare.ts refuse une option inconnue et dit de relancer l'installatio
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /option inconnue « --vite »/);
   const root = temporary(t);
-  for (const file of ["bin/prepare.ts", "bin/page.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  for (const file of ["bin/prepare.ts", "bin/page.ts", "bin/update.ts", "desktop/state.mjs"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
   const bare = spawnSync(process.execPath, [join(root, "bin/prepare.ts"), "--bilan"], { encoding: "utf8" });
   assert.equal(bare.status, 1);
   assert.equal(bare.stderr.trim(), `Dépendances absentes (${join(root, "node_modules")}) : relancez ${root}/scripts/install.sh.`);

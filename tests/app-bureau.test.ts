@@ -1,8 +1,12 @@
 // App de bureau (desktop/) : canal machine du lanceur et règles pures de la fenêtre Electron, testés sans Electron.
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
 import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
 
@@ -91,4 +95,45 @@ test("sans --cwd, la fenêtre travaille dans le dossier courant, jamais à la ra
   assert.equal(workFolder("sous/dossier", "/projet"), "/projet/sous/dossier");
   assert.equal(workFolder("/ailleurs", "/"), "/ailleurs", "--cwd vaut même lancé depuis la racine");
   assert.throws(() => workFolder(undefined, "/"), /--cwd/, "app ouverte depuis le Finder");
+});
+
+test("l'état de l'app se lit sans Electron : binaire déjà téléchargé, versions épinglées, app empaquetée à jour", t => {
+  const desktop = mkdtempSync(join(tmpdir(), "octave-bureau-"));
+  t.after(() => rmSync(desktop, { recursive: true, force: true }));
+  const write = (file: string, content: string) => { mkdirSync(dirname(join(desktop, file)), { recursive: true }); writeFileSync(join(desktop, file), content); };
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.8.2", "@electron/packager": "20.3.1" } }));
+  for (const file of APP_FILES) write(file, `contenu de ${file}`);
+  assert.deepEqual([electronBinary(desktop), dependenciesReady(desktop), windowAvailable(desktop, "darwin", "arm64")], [undefined, false, false], "rien d'installé");
+
+  // npm --prefix desktop ci pose le paquet electron, mais pas son binaire : Electron le télécharge à part.
+  write("node_modules/electron/package.json", JSON.stringify({ version: "45.8.2" }));
+  write("node_modules/@electron/packager/package.json", JSON.stringify({ version: "20.3.1" }));
+  assert.deepEqual([electronBinary(desktop), dependenciesReady(desktop), windowAvailable(desktop, "linux", "x64")], [undefined, false, false],
+    "sans binaire, la fenêtre n'est pas disponible : la lancer le téléchargerait");
+  write("node_modules/electron/path.txt", "Electron.app/Contents/MacOS/Electron");
+  assert.equal(electronBinary(desktop), undefined, "path.txt seul : téléchargement interrompu");
+  write("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron", "");
+  assert.equal(electronBinary(desktop), join(desktop, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"));
+  assert.deepEqual([dependenciesReady(desktop), windowAvailable(desktop, "linux", "x64")], [true, true]);
+  // Une version épinglée changée (octave update) : les dépendances sont à refaire.
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.9.0", "@electron/packager": "20.3.1" } }));
+  assert.equal(dependenciesReady(desktop), false);
+  write("package.json", JSON.stringify({ devDependencies: { electron: "45.8.2", "@electron/packager": "20.3.1" } }));
+
+  // L'app « Octave » : macOS seulement, à jour tant que son code copié et sa version d'Electron sont ceux du dépôt.
+  assert.deepEqual(packagedApp(desktop, "linux", "x64"), { state: "unsupported" });
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "absent" });
+  const app = "out/Octave-darwin-arm64/Octave.app";
+  write(`${app}/Contents/MacOS/Octave`, "");
+  for (const file of APP_FILES) write(`${app}/Contents/Resources/app/${file}`, `contenu de ${file}`);
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "stale" }, "sans fichier version");
+  write("out/Octave-darwin-arm64/version", "45.8.2\n");
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "current", binary: join(desktop, `${app}/Contents/MacOS/Octave`) });
+  assert.deepEqual(packagedApp(desktop, "darwin", "x64"), { state: "absent" }, "l'app d'une autre architecture ne sert pas");
+  write("main.mjs", "main.mjs changé");
+  assert.deepEqual(packagedApp(desktop, "darwin", "arm64"), { state: "stale" });
+  // Une app à jour suffit à la fenêtre, même sans le binaire de développement.
+  write(`${app}/Contents/Resources/app/main.mjs`, "main.mjs changé");
+  rmSync(join(desktop, "node_modules"), { recursive: true });
+  assert.deepEqual([windowAvailable(desktop, "darwin", "arm64"), windowAvailable(desktop, "linux", "x64")], [true, false]);
 });

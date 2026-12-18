@@ -1,11 +1,13 @@
 // Préparation d'Octave après `npm ci`, lancée par scripts/install.sh et `octave update` : moteur de VM, Python du projet,
-// Gondolin et Chromium seulement s'ils manquent, la page toujours, puis un bilan. `octave doctor` lance ce script avec
+// fenêtre de bureau, Gondolin et Chromium seulement s'ils manquent, la page toujours, puis un bilan. `octave doctor` lance ce script avec
 // --bilan : le bilan seul, sans rien installer. Code de sortie 1 si un élément exigé manque.
 // Lancé en processus séparé après une mise à jour : c'est le code tout juste récupéré qui décide quoi préparer.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
+import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
 import type { PageState } from "./page.ts";
 import { PYTHON_STAMP, findInPath, pythonRecipe, shellQuote, withNode } from "./update.ts";
@@ -16,12 +18,15 @@ import type { SandboxCheck } from "../src/infra/gondolin-setup.ts";
 export const RUNNER = "@earendil-works/gondolin-krun-runner-darwin-arm64";
 
 /** Options qui laissent de côté un élément : il n'est ni préparé ni exigé par le bilan. */
-export const SKIP_OPTIONS = ["--sans-gondolin", "--sans-chromium"] as const;
+export const SKIP_OPTIONS = ["--sans-gondolin", "--sans-chromium", "--sans-bureau"] as const;
 
-export interface Wanted { gondolin: boolean; chromium: boolean }
+/** « --sans-gondolin, --sans-chromium et --sans-bureau » : les options de saut, pour un message. */
+export const SKIP_LIST = `${SKIP_OPTIONS.slice(0, -1).join(", ")} et ${SKIP_OPTIONS.at(-1)}`;
+
+export interface Wanted { gondolin: boolean; chromium: boolean; desktop: boolean }
 
 export function wantedFrom(args: readonly string[]): Wanted {
-  return { gondolin: !args.includes("--sans-gondolin"), chromium: !args.includes("--sans-chromium") };
+  return { gondolin: !args.includes("--sans-gondolin"), chromium: !args.includes("--sans-chromium"), desktop: !args.includes("--sans-bureau") };
 }
 
 /** Options de saut de la dernière installation (`--retenir`) : `octave update` et `octave doctor` les suivent. */
@@ -46,6 +51,8 @@ export interface Probe {
   sandbox(): Promise<SandboxCheck[]>;
   page(): PageState;
   chromium(): boolean;
+  /** Fenêtre de bureau : dépendances de desktop/ avec le binaire d'Electron, et app « Octave » empaquetée (macOS). */
+  desktop(): { dependencies: boolean; packaged: PackagedState };
 }
 
 /** Étapes qui installent ; remplaçables dans les tests. Chacune lève une erreur qui dit ce qui a échoué. */
@@ -57,6 +64,10 @@ export interface PrepareSteps {
   page(): void;
   gondolin(): void;
   browser(): void;
+  /** `npm --prefix desktop ci`, puis le binaire d'Electron. */
+  desktop(): void;
+  /** L'app « Octave » de macOS, avec son nom et son icône (`npm --prefix desktop run package`). */
+  packageApp(): void;
 }
 
 export type LineState = "ready" | "missing" | "skipped" | "warning";
@@ -73,7 +84,7 @@ function qemuCommand(platform: string, arch: string): string {
 }
 
 /**
- * Bilan : les lignes de Réglages → Sandbox (`status()`), puis la page et Chromium. Chaque élément absent dit quoi faire,
+ * Bilan : les lignes de Réglages → Sandbox (`status()`), puis la page, la fenêtre de bureau et Chromium. Chaque élément absent dit quoi faire,
  * depuis un terminal. Sur une plateforme que Gondolin ne prend pas en charge, la seule ligne Gondolin est un avertissement.
  * `built` : la page vient d'être reconstruite ; encore périmée, c'est que sa construction a échoué.
  */
@@ -110,6 +121,20 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     : state === "stale" && built ? { label: page, state: "missing", action: `sa construction vient d'échouer : octave --gui la refait et montre l'erreur ; relancez ensuite ${where}/scripts/install.sh` }
     : state === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
     : { label: page, state: "missing", action: `octave --gui la construit au lancement, ou relancez ${where}/scripts/install.sh` });
+  // La fenêtre de bureau : sans elle, octave --gui ouvre le navigateur. L'app « Octave » attend ses dépendances : une
+  // seule ligne à corriger quand elles manquent.
+  const window = "Fenêtre de bureau (Electron)", app = "App Octave (nom et icône dans le Dock)", desktop = probe.desktop();
+  if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--sans-bureau" });
+  else if (!desktop.dependencies) lines.push({ label: window, state: "missing",
+    action: `lancez cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, ou relancez ${where}/scripts/install.sh` });
+  else {
+    lines.push({ label: window, state: "ready" });
+    const repack = `lancez cd ${where} && npm --prefix desktop run package`;
+    if (desktop.packaged === "current") lines.push({ label: app, state: "ready" });
+    else if (desktop.packaged !== "unsupported") lines.push(built ? { label: app, state: "missing", action: `son empaquetage vient d'échouer : ${repack}` }
+      : { label: app, state: "warning",
+        action: `${desktop.packaged === "stale" ? "périmée" : "absente"} : la fenêtre s'ouvre avec Electron de développement, nommé « Electron » dans le Dock ; ${repack}` });
+  }
   const chromium = "Chromium (vérifications web, navigateur des agents)";
   if (probe.chromium()) lines.push({ label: chromium, state: "ready" });
   else if (!wanted.chromium) lines.push({ label: chromium, state: "skipped", action: "--sans-chromium" });
@@ -162,6 +187,20 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
   }
 
   attempt("Page", () => steps.page());
+
+  // La fenêtre de bureau, après la page qu'elle sert : ses dépendances et le binaire d'Electron, puis l'app « Octave »
+  // quand desktop/ a changé depuis son empaquetage. Rien n'est refait de ce qui est prêt.
+  if (wanted.desktop) {
+    if (!probe.desktop().dependencies) {
+      say("Fenêtre de bureau (npm --prefix desktop ci, binaire d'Electron)…");
+      attempt("Fenêtre de bureau", () => steps.desktop());
+    }
+    const desktop = probe.desktop();
+    if (desktop.dependencies && (desktop.packaged === "absent" || desktop.packaged === "stale")) {
+      say("App Octave (npm --prefix desktop run package)…");
+      attempt("App Octave", () => steps.packageApp());
+    }
+  }
 
   // Python Linux invité et image Alpine : rien n'est refait quand Réglages → Sandbox les dit prêts.
   if (wanted.gondolin && supported) {
@@ -236,6 +275,13 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
     page: () => run(node, [join(home, "bin/page.ts"), "--force"], options, "La construction de la page a échoué"),
     gondolin: () => run(npm, ["run", "--silent", "setup:gondolin"], options, "npm run setup:gondolin a échoué"),
     browser: () => run(npm, ["run", "--silent", "setup:browser"], options, "npm run setup:browser a échoué"),
+    desktop: () => {
+      // --include=dev : Electron est une dépendance de développement, qu'un NODE_ENV=production écarterait.
+      run(npm, ["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], options, "npm --prefix desktop ci a échoué");
+      // npm ci pose le paquet electron sans son binaire, qu'il télécharge à son premier require : ici plutôt qu'au premier octave --gui.
+      run(node, [join(home, "desktop/node_modules/electron/install.js")], options, "Le téléchargement d'Electron a échoué");
+    },
+    packageApp: () => run(node, [join(home, "desktop/package.mjs")], options, "L'empaquetage de l'app Octave a échoué"),
   };
 }
 
@@ -243,14 +289,16 @@ export async function defaultProbe(home: string, node: string, environment: Node
   const { createGondolinSetup } = await import("../src/infra/gondolin-setup.ts");
   const setup = createGondolinSetup();
   return { platform: process.platform, arch: process.arch, sandbox: () => setup.status(), page: () => pageState(home),
-    chromium: () => chromiumReady(home, node, environment) };
+    chromium: () => chromiumReady(home, node, environment),
+    desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
 }
 
-const usage = `Usage : node bin/prepare.ts [--bilan] [--retenir] [--sans-gondolin] [--sans-chromium]
+const usage = `Usage : node bin/prepare.ts [--bilan] [--retenir] [--sans-gondolin] [--sans-chromium] [--sans-bureau]
   --bilan          Afficher le bilan sans rien installer (octave doctor)
   --retenir        Retenir ces options de saut pour octave update et octave doctor (scripts/install.sh)
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin (moteur de VM, Python Linux invité, image Alpine)
-  --sans-chromium  Ne pas installer le Chromium de Playwright`;
+  --sans-chromium  Ne pas installer le Chromium de Playwright
+  --sans-bureau    Ne pas installer la fenêtre de bureau (Electron, app Octave) : octave --gui ouvre le navigateur`;
 
 /** Ce que le script lance et observe ; remplaçable dans les tests. */
 export interface PrepareRun {

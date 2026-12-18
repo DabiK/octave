@@ -43,5 +43,6 @@ test("l'app empaquetée porte l'icône d'Octave et n'emporte que son code, sans 
   assert.ok(readFileSync(join(app, "Resources", icon)).equals(readFileSync(icns)), "l'icône du paquet est celle d'Octave, pas celle d'Electron");
   const copied = join(app, "Resources", "app");
   for (const file of ["main.mjs", "rules.mjs", "package.json", "icon/octave.png"]) assert.ok(existsSync(join(copied, file)), file);
-  for (const file of ["start.mjs", "package.mjs", "test", "out", "icon/make-icon.mjs", "icon/octave.icns"]) assert.equal(existsSync(join(copied, file)), false, file);
+  for (const file of ["start.mjs", "package.mjs", "state.mjs", "state.d.mts", "rules.d.mts", "test", "out", "icon/make-icon.mjs", "icon/octave.icns"])
+    assert.equal(existsSync(join(copied, file)), false, file);
 });

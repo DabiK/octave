@@ -3,26 +3,17 @@
 // Il ouvre l'app empaquetée (desktop/out, nommée « Octave ») si elle est à jour, sinon l'Electron de desktop/node_modules.
 // Ce Node devient OCTAVE_NODE, ce dépôt OCTAVE_HOME et son .env.local OCTAVE_ENV_FILE, sauf si l'environnement les donne déjà.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { packagedApp } from "./state.mjs";
 
 const desktop = dirname(fileURLToPath(import.meta.url));
-/** Code de l'app copié tel quel par `npm run package` : l'app empaquetée ne sert que s'il n'a pas changé, ni la version d'Electron. */
-const APP_FILES = ["main.mjs", "rules.mjs", "icon/octave.png"];
 
-function packagedApp() {
-  if (process.platform !== "darwin") return undefined;
-  const out = join(desktop, "out", `Octave-darwin-${process.arch}`), binary = join(out, "Octave.app", "Contents", "MacOS", "Octave");
-  if (!existsSync(binary)) return undefined;
-  const copied = join(out, "Octave.app", "Contents", "Resources", "app");
-  const pinned = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).devDependencies?.electron;
-  const same = APP_FILES.every(file => existsSync(join(copied, file)) && readFileSync(join(copied, file)).equals(readFileSync(join(desktop, file))))
-    && existsSync(join(out, "version")) && readFileSync(join(out, "version"), "utf8").trim() === pinned;
-  if (same) return binary;
-  process.stderr.write("App empaquetée périmée : la fenêtre s’ouvre avec Electron de développement. Reconstruisez-la : npm --prefix desktop run package\n");
-  return undefined;
+function packaged() {
+  const app = packagedApp(desktop);
+  if (app.state === "stale") process.stderr.write("App empaquetée périmée : la fenêtre s’ouvre avec Electron de développement. Reconstruisez-la : npm --prefix desktop run package\n");
+  return app.binary;
 }
 
 function electron() {
@@ -30,8 +21,8 @@ function electron() {
   catch { return undefined; }
 }
 
-const packaged = packagedApp(), development = packaged ? undefined : electron();
-if (!packaged && !development) {
+const app = packaged(), development = app ? undefined : electron();
+if (!app && !development) {
   process.stderr.write("[erreur] Electron absent : lancez npm --prefix desktop ci\n");
   process.exit(1);
 }
@@ -46,8 +37,8 @@ const env = { ...process.env, OCTAVE_NODE: /[\\/]/.test(node) ? resolve(node) : 
 delete env.ELECTRON_RUN_AS_NODE;
 // L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.
 // Electron ne prend qu'un signal en douceur, comme Cmd+Q ; le suivant le tue.
-const child = packaged
-  ? spawn(packaged, process.argv.slice(2), { stdio: "inherit", env, detached: true })
+const child = app
+  ? spawn(app, process.argv.slice(2), { stdio: "inherit", env, detached: true })
   : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env, detached: true });
 // Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre, qui arrête le lanceur : on attend sa sortie pour rendre son code.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
