@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Installe la commande `octave` : dépendances (npm ci), Python (npm run setup:python), page de l'interface web,
+# puis un petit script dans ${OCTAVE_BIN_DIR:-$HOME/.local/bin} qui fige le chemin de Node et celui de ce dépôt.
+# Relancer ce script est sans risque : il refait les étapes et remplace la commande qu'il a lui-même écrite, jamais une autre.
+# Bash 3.2 (macOS) suffit.
+set -euo pipefail
+
+marker='octave-harness-command'
+
+usage() {
+  cat <<'EOF'
+Usage : scripts/install.sh [--offline]
+  --offline   N'écrire que la commande : ni npm ci, ni Python, ni construction de la page (aussi : OCTAVE_INSTALL_OFFLINE=1).
+              La page se construira au premier octave --gui.
+Variables : OCTAVE_BIN_DIR (dossier de la commande, défaut ~/.local/bin), OCTAVE_NODE (Node à figer, défaut celui du PATH).
+EOF
+}
+
+fail() { printf 'install.sh : %s\n' "$*" >&2; exit 1; }
+
+offline=${OCTAVE_INSTALL_OFFLINE:-}
+[ "$offline" = 0 ] && offline=
+for arg in "$@"; do
+  case $arg in
+    --offline) offline=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'install.sh : option inconnue « %s ».\n' "$arg" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+# Chemin physique : Node résout les liens du point d'entrée, le lanceur compare ce chemin à argv.
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+bin_dir=${OCTAVE_BIN_DIR:-$HOME/.local/bin}
+target=$bin_dir/octave
+
+command -v git >/dev/null 2>&1 || fail "git introuvable. Installez Git (macOS : xcode-select --install), puis relancez."
+node=${OCTAVE_NODE:-$(command -v node 2>/dev/null || true)}
+[ -n "$node" ] || fail "Node.js introuvable. Installez Node.js 24 ou plus récent (nodejs.org, nvm ou Homebrew), puis relancez."
+case $node in /*) ;; *) node="$(cd "$(dirname "$node")" && pwd -P)/$(basename "$node")" ;; esac
+[ -x "$node" ] && [ ! -d "$node" ] || fail "Node.js introuvable : $node n'est pas un exécutable."
+major=$("$node" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)
+case $major in ''|*[!0-9]*) fail "$node ne répond pas comme Node.js. Installez Node.js 24 ou plus récent, puis relancez." ;; esac
+[ "$major" -ge 24 ] || fail "Node.js $("$node" --version 2>/dev/null) est trop ancien : Octave demande la version 24 ou plus récente."
+# npm et ses scripts appellent « node » : celui qui est figé passe en tête du PATH, y compris sous nvm.
+user_path=$PATH
+PATH="$(dirname "$node"):$PATH"
+export PATH
+command -v npm >/dev/null 2>&1 || fail "npm introuvable à côté de $node ni dans le PATH. Installez npm, puis relancez."
+command -v uv >/dev/null 2>&1 || fail "uv introuvable. Installez-le (https://docs.astral.sh/uv/), puis relancez."
+
+# Jamais de remplacement d'un octave étranger (GNU Octave s'installe sous ce nom) : seul un fichier ordinaire marqué par ce script.
+if [ -e "$target" ] || [ -L "$target" ]; then
+  if [ -L "$target" ] || [ ! -f "$target" ] || ! grep -qF "$marker" "$target" 2>/dev/null; then
+    fail "$target existe et n'a pas été écrit par ce script (GNU Octave porte aussi ce nom) : il n'est pas remplacé. Choisissez un autre dossier avec OCTAVE_BIN_DIR=…, ou retirez ce fichier vous-même."
+  fi
+fi
+
+cd "$repo"
+if [ -z "$offline" ]; then
+  echo "Dépendances (npm ci)…"
+  npm ci --no-audit --no-fund
+  echo "Python (npm run setup:python)…"
+  npm run --silent setup:python
+  "$node" bin/page.ts
+else
+  echo "Sans réseau : npm ci, Python et construction de la page sautés."
+fi
+
+# Valeurs entre apostrophes pour sh : une apostrophe devient '\''. Boucle plutôt que ${//}, que Bash 3.2 traite mal ici.
+quote() {
+  local rest=$1 out=
+  while :; do
+    case $rest in
+      *"'"*) out="$out${rest%%"'"*}'\\''"; rest=${rest#*"'"} ;;
+      *) out="$out$rest"; break ;;
+    esac
+  done
+  printf "'%s'" "$out"
+}
+
+mkdir -p "$bin_dir"
+tmp=$(mktemp "$bin_dir/.octave.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<EOF
+#!/bin/sh
+# $marker : écrit par scripts/install.sh d'Octave. Relancez ce script pour le refaire ; ne le modifiez pas.
+OCTAVE_HOME=$(quote "$repo")
+OCTAVE_NODE=$(quote "$node")
+export OCTAVE_HOME OCTAVE_NODE
+if [ ! -x "\$OCTAVE_NODE" ]; then
+  echo "octave : Node.js introuvable (\$OCTAVE_NODE). Relancez \$OCTAVE_HOME/scripts/install.sh." >&2
+  exit 1
+fi
+if [ ! -f "\$OCTAVE_HOME/bin/octave.ts" ]; then
+  echo "octave : Octave introuvable dans \$OCTAVE_HOME. Relancez scripts/install.sh depuis le dépôt." >&2
+  exit 1
+fi
+exec "\$OCTAVE_NODE" "\$OCTAVE_HOME/bin/octave.ts" "\$@"
+EOF
+chmod 755 "$tmp"
+mv -f "$tmp" "$target"
+trap - EXIT
+echo "Commande écrite : $target (Node : $node ; Octave : $repo)"
+
+case ":$user_path:" in
+  *":$bin_dir:"*)
+    found=$(PATH=$user_path; command -v octave 2>/dev/null || true)
+    if [ -n "$found" ] && [ "$found" != "$target" ]; then
+      echo "Attention : une autre commande octave passe avant dans le PATH : $found. Placez $bin_dir plus tôt dans le PATH, ou appelez $target." >&2
+    fi
+    ;;
+  *)
+    echo "Attention : $bin_dir n'est pas dans le PATH. Ajoutez cette ligne à ~/.zshrc (ou ~/.bashrc), puis ouvrez un nouveau terminal :" >&2
+    echo "  export PATH=\"$bin_dir:\$PATH\"" >&2
+    ;;
+esac
+echo "Essayez : octave --help"

@@ -101,7 +101,8 @@ export function choiceFlags(flags: string[], request: { resume?: string; model?:
 
 /**
  * Moteurs lancés par l'interface : un par dossier ou reprise demandée. Chaque moteur reçoit les origines de l'interface
- * et le fichier `.env.local` du dossier d'où le lanceur est parti, jamais celui du projet ouvert.
+ * et le fichier `.env.local` d'Octave, jamais celui du projet ouvert : celui que nomme OCTAVE_ENV_FILE (la commande `octave`
+ * le pose), sinon celui du dossier d'où le lanceur est parti (`npm run gui`, depuis le dépôt).
  */
 export class Engines implements Supervisor {
   private readonly engines = new Map<string, Engine>();
@@ -115,7 +116,7 @@ export class Engines implements Supervisor {
 
   constructor(options: Engines["options"]) {
     this.options = options;
-    this.envFile = resolve(options.envFile ?? ".env.local");
+    this.envFile = resolve(options.envFile ?? ((options.environment ?? process.env).OCTAVE_ENV_FILE || ".env.local"));
     this.picker = options.picker ?? createFolderPicker();
   }
 
