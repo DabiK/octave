@@ -219,7 +219,8 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   const receivedChars = 48_890 + secret.length + marker.length + 2;
   const { hub, log, session, connect, tui } = await engine(t, model => ++calls === 1
     ? response(model, [text("Texte pendant la génération"),
-      { type: "thinking", thinking: "PENSÉE PRIVÉE" },
+      { type: "thinking", thinking: "PENSÉE LISIBLE", thinkingSignature: "SIGNATURE-PENSÉE" },
+      { type: "thinking", thinking: "PENSÉE MASQUÉE", thinkingSignature: "CHIFFRÉ-PENSÉE", redacted: true },
       cell(`import sys\nsys.stdout.write(${quote(firstHalf)})\nsys.stdout.write(${quote(secondHalf)} + '\\n')\nprint('SORTIE-' + 'RUNTIME')\nfor i in range(10_000): print(i)`)], "toolUse")
     : response(model, [text("terminé")]),
   event => { if (event.type === "runtime_event" && (event.event as { event: string }).event === "stdout") fragments++; });
@@ -236,7 +237,10 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.equal(frames.at(-1)?.type, "result");
   const wire = JSON.stringify(frames.filter(f => f.type !== "event"));
   assert.match(wire, /message_update.*Texte pendant la génération/);
-  assert.doesNotMatch(wire, /PENSÉE PRIVÉE|assistantMessageEvent/);
+  // La réflexion lisible part avec le texte en cours, seule : ni signature, ni bloc masqué, ni copie dans les traces.
+  assert.match(JSON.stringify(frames.filter(f => f.type === "agent")), /\{"type":"thinking","thinking":"PENSÉE LISIBLE"\}/);
+  assert.doesNotMatch(JSON.stringify(frames.filter(f => f.type !== "agent")), /PENSÉE/);
+  assert.doesNotMatch(wire, /assistantMessageEvent|thinkingSignature|SIGNATURE-PENSÉE|CHIFFRÉ-PENSÉE|PENSÉE MASQUÉE/);
   for (const part of [secret, firstHalf, secondHalf]) assert.ok(!JSON.stringify(frames).includes(part));
   const streamed = frames.filter(f => f.type === "trace" && f.event.type === "runtime_event" && (f.event.event as { event: string }).event === "stdout");
   assert.ok(streamed.length > 0 && streamed.length < fragments / 10);
@@ -247,7 +251,7 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.match(stdout, /\[REDACTED\]/);
   assert.match(stdout, /sortie tronquée/);
   const journal = readFileSync(log.path, "utf8");
-  assert.doesNotMatch(journal, /"type":"(?:agent|trace)"|PENSÉE PRIVÉE|secret-de-cellule-confidentiel|SORTIE-RUNTIME/);
+  assert.doesNotMatch(journal, /"type":"(?:agent|trace)"|PENSÉE|SIGNATURE-PENSÉE|CHIFFRÉ-PENSÉE|secret-de-cellule-confidentiel|SORTIE-RUNTIME/);
   const events = journal.trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
   const activities = events.filter(e => e.type === "python_activity" && e.data.channel === "stdout");
   assert.ok(activities.length > 0 && activities.length < 200);
@@ -258,6 +262,8 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.ok(activities.every(e => e.data.cellId === end.event.cellId));
   await until(() => client.screen.output.includes("terminé"), "direct rendu dans la TUI");
   await until(() => client.screen.output.includes(marker), "sortie de la cellule visible dans le fil");
+  // La TUI reçoit la réflexion avec le texte en cours mais ne l'affiche pas.
+  assert.doesNotMatch(client.screen.output, /PENSÉE/);
   client.screen.type("/cells 1");
   await until(() => client.screen.output.includes("[stdout]"), "copie de la cellule consultable");
 
@@ -365,7 +371,7 @@ test("les mises à jour Pi sont espacées, complètes et supplantées par la fin
     return stream;
   });
   const sender = connect();
-  const updates = () => sender.frames.flatMap(frame => frame.type === "agent" && frame.event.type === "message_update" ? [frame.event.message.content[0]?.text] : []);
+  const updates = () => sender.frames.flatMap(frame => frame.type === "agent" && frame.event.type === "message_update" ? [frame.event.message.content.find(block => block.type === "text")?.text] : []);
   send(hub, sender, "cadencer");
   await until(() => update, "flux modèle ouvert");
   update("premier");

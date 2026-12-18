@@ -7,13 +7,15 @@ import { CellsPeekPanel } from "../pages/cells-peek.ts";
 import { expectColoredTokens } from "../pages/code-colors.ts";
 import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
-import { LIVE_TEXT, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, turnFailure, writeLive } from "../support/fil.ts";
+import { ThreadThoughts } from "../pages/thoughts.ts";
+import { LIVE_TEXT, LIVE_THINKING, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const LONG_CELL = "cellule longue";
 
 const details = (world: OctaveWorld) => new ThreadDetails(world.app);
+const thoughts = (world: OctaveWorld) => new ThreadThoughts(world.app.thread);
 const failure = (reason: string) => { const [ename, ...rest] = reason.split(": "); return { ename: ename!, evalue: rest.join(": ") }; };
 
 // Mise en place du moteur.
@@ -32,6 +34,14 @@ Given("un agent qui écrit {texte} en direct puis répond longuement de {texte} 
     await engine.wait(LIVE_TEXT);
     // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive qu'avec la fin du tour.
     return `${start} : ${"le second parseur ne lit chaque ligne qu'une fois. ".repeat(100)}${end}`;
+  });
+});
+
+Given("un agent qui réfléchit {texte} en direct, exécute une cellule puis répond {texte}", function (this: OctaveWorld, thought: string, answer: string) {
+  playTurns(this.engine, async (_prompt, engine) => {
+    await thinkLive(engine, thought);
+    await runCell(engine, { code: "# comparer les parseurs\nprint(compare())", stdout: "second\n" });
+    return answer;
   });
 });
 
@@ -93,6 +103,14 @@ When("l'agent finit le texte en cours", function (this: OctaveWorld) {
   this.engine.open(LIVE_TEXT);
 });
 
+When("l'agent finit sa réflexion", function (this: OctaveWorld) {
+  this.engine.open(LIVE_THINKING);
+});
+
+When("je déplie la réflexion du fil", async function (this: OctaveWorld) {
+  await thoughts(this).unfoldFirst();
+});
+
 When("la cellule longue se termine", function (this: OctaveWorld) {
   this.engine.open(LONG_CELL);
 });
@@ -113,6 +131,35 @@ When("j'ouvre l'accès rapide aux cellules", async function (this: OctaveWorld) 
 
 Then("le fil montre le texte en cours {texte}", async function (this: OctaveWorld, text: string) {
   await expect(details(this).streaming).toHaveText(text);
+});
+
+Then("le fil montre une réflexion en cours, repliée", async function (this: OctaveWorld) {
+  const view = thoughts(this);
+  await expect(view.heads).toHaveCount(1);
+  await expect(view.heads).toHaveAccessibleName("Réflexion en cours");
+  await expect(view.heads).toHaveAttribute("aria-expanded", "false");
+  await expect(view.bodies).toHaveCount(0);
+  // L'en-tête remplace la ligne d'attente « Réflexion… ».
+  await expect(this.app.thread.thinking).toHaveCount(0);
+});
+
+Then("le fil n'affiche pas le texte {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(this.app.thread.root.getByText(text)).toHaveCount(0);
+});
+
+Then("la réflexion du fil montre {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(thoughts(this).bodies).toContainText(text);
+});
+
+Then("la réflexion du fil est terminée et précède la cellule {int}", async function (this: OctaveWorld, number: number) {
+  const steps = thoughts(this).steps;
+  await expect(steps).toHaveCount(2);
+  await expect(steps.nth(0)).toHaveAccessibleName(/^Réflexion \d+ mots?$/);
+  await expect(steps.nth(1)).toHaveAccessibleName(new RegExp(`^Cellule ${number}\\b`));
+});
+
+Then("le fil ne montre aucune réflexion", async function (this: OctaveWorld) {
+  await expect(thoughts(this).heads).toHaveCount(0);
 });
 
 Then("le fil ne montre plus de texte en cours", async function (this: OctaveWorld) {

@@ -65,7 +65,9 @@ export type ThreadItem =
   | { kind: "widget"; key: string; id: string }
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
-  | { kind: "note"; key: string; text: string };
+  | { kind: "note"; key: string; text: string }
+  /** Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas. */
+  | { kind: "thinking"; key: string; text: string; live: boolean };
 
 export interface AppState {
   session: { id: string; save?: string; model: string; activity: Activity; cwd: string; effort: string; contextPercent?: number;
@@ -88,6 +90,11 @@ export interface AppState {
   cellCount: number;
   /** Texte en cours d'écriture par agent, éphémère. */
   streaming: Record<string, string>;
+  /**
+   * Message en cours de chaque agent, pour sa réflexion : longueur de son fil au début du message (`at`) et,
+   * dès que de la réflexion est arrivée, clé de sa section.
+   */
+  thinking: Record<string, { at: number; key?: string }>;
   /** Tours dont le résultat est déjà affiché. */
   results: Record<string, true>;
   /** Trames qui ont fait lever le réducteur et ont été écartées. */
@@ -137,7 +144,7 @@ export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: s
 
 export function initialState(): AppState {
   return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
-    streaming: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
+    streaming: {}, thinking: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
 }
 
 /** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */
