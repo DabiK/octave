@@ -369,7 +369,7 @@ process.exitCode = Number(process.env.BILAN ?? 0);
   rmSync(join(root, "bin"), { recursive: true });
   const ignored = run(["--sans-chromium"], { OCTAVE_INSTALL_OFFLINE: "1" });
   assert.equal(ignored.status, 2);
-  assert.match(ignored.stderr, /--offline n'écrit que la commande ; --sans-gondolin et --sans-chromium n'y ont aucun effet/);
+  assert.match(ignored.stderr, /--offline \(ou OCTAVE_INSTALL_OFFLINE=1\) n'écrit que la commande ; --sans-gondolin et --sans-chromium n'y ont aucun effet/);
   assert.ok(!existsSync(join(root, "bin")), "rien d'écrit");
 });
 

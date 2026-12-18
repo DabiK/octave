@@ -43,7 +43,7 @@ for arg in "$@"; do
 done
 # Sans préparation, les options de saut ne seraient ni appliquées ni retenues : mieux vaut le dire que les ignorer.
 if [ -n "$offline" ] && [ -n "$skip" ]; then
-  printf 'install.sh : --offline n'"'"'écrit que la commande ; --sans-gondolin et --sans-chromium n'"'"'y ont aucun effet, pas même sur les choix retenus. Relancez sans --offline.\n' >&2
+  printf 'install.sh : --offline (ou OCTAVE_INSTALL_OFFLINE=1) n'"'"'écrit que la commande ; --sans-gondolin et --sans-chromium n'"'"'y ont aucun effet, pas même sur les choix retenus. Relancez sans.\n' >&2
   exit 2
 fi
 
