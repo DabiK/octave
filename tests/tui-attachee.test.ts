@@ -219,7 +219,7 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   const receivedChars = 48_890 + secret.length + marker.length + 2;
   const { hub, log, session, connect, tui } = await engine(t, model => ++calls === 1
     ? response(model, [text("Texte pendant la génération"),
-      { type: "thinking", thinking: "PENSÉE LISIBLE", thinkingSignature: "SIGNATURE-PENSÉE" },
+      { type: "thinking", thinking: `PENSÉE LISIBLE ${secret}`, thinkingSignature: "SIGNATURE-PENSÉE" },
       { type: "thinking", thinking: "PENSÉE MASQUÉE", thinkingSignature: "CHIFFRÉ-PENSÉE", redacted: true },
       cell(`import sys\nsys.stdout.write(${quote(firstHalf)})\nsys.stdout.write(${quote(secondHalf)} + '\\n')\nprint('SORTIE-' + 'RUNTIME')\nfor i in range(10_000): print(i)`)], "toolUse")
     : response(model, [text("terminé")]),
@@ -237,8 +237,9 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   assert.equal(frames.at(-1)?.type, "result");
   const wire = JSON.stringify(frames.filter(f => f.type !== "event"));
   assert.match(wire, /message_update.*Texte pendant la génération/);
-  // La réflexion lisible part avec le texte en cours, seule : ni signature, ni bloc masqué, ni copie dans les traces.
-  assert.match(JSON.stringify(frames.filter(f => f.type === "agent")), /\{"type":"thinking","thinking":"PENSÉE LISIBLE"\}/);
+  // La réflexion lisible part avec le texte en cours, masquée comme lui : ni secret, ni signature, ni bloc masqué,
+  // ni copie dans les traces.
+  assert.match(JSON.stringify(frames.filter(f => f.type === "agent")), /\{"type":"thinking","thinking":"PENSÉE LISIBLE \[REDACTED\]"\}/);
   assert.doesNotMatch(JSON.stringify(frames.filter(f => f.type !== "agent")), /PENSÉE/);
   assert.doesNotMatch(wire, /assistantMessageEvent|thinkingSignature|SIGNATURE-PENSÉE|CHIFFRÉ-PENSÉE|PENSÉE MASQUÉE/);
   for (const part of [secret, firstHalf, secondHalf]) assert.ok(!JSON.stringify(frames).includes(part));
