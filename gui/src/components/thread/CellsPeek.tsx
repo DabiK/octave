@@ -13,14 +13,17 @@ import { PinnedWidgets, pinnedWidgets } from "./Widget.tsx";
 /** Accès rapide aux cellules de l'agent affiché, flottant en haut à droite du fil. Chaque cellule se déplie sur place. */
 export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { launcher?: Launcher; visible: boolean; state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
   const [panel, setPanel] = useState<"cells" | "workflows" | "widgets">();
-  // Un widget nouvellement épinglé (par l'agent ou dans le fil) ouvre son panneau.
-  const pinned = pinnedWidgets(state).length;
-  const previousPinned = useRef(pinned);
+  // Un widget nouvellement épinglé (par l'agent ou dans le fil) ouvre son panneau et s'y affiche.
+  const pinnedIds = pinnedWidgets(state).map(widget => widget.id);
+  const pinned = pinnedIds.length;
+  const [widget, setWidget] = useState<string>();
+  const previousPinned = useRef<string[]>([]);
   useEffect(() => {
-    if (pinned > previousPinned.current) setPanel("widgets");
+    const added = pinnedIds.filter(id => !previousPinned.current.includes(id));
+    if (added.length) { setPanel("widgets"); setWidget(added.at(-1)); }
     else if (!pinned && panel === "widgets") setPanel(undefined);
-    previousPinned.current = pinned;
-  }, [pinned]);
+    previousPinned.current = pinnedIds;
+  }, [pinnedIds.join(" ")]);
   const shown = panel === "cells";
   const tracking = panel === "workflows";
   const workflows = useWorkflows(visible ? launcher : undefined, tracking, state.session?.activity === "turn");
@@ -52,7 +55,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
         {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
       </button>
       </div>
-      {panel === "widgets" && <PinnedWidgets state={state} onClose={() => setPanel(undefined)} />}
+      {panel === "widgets" && <PinnedWidgets state={state} selected={widget} onSelect={setWidget} onClose={() => setPanel(undefined)} />}
       {tracking && <WorkflowPanel state={state} {...workflows} onClose={() => setPanel(undefined)} />}
       {shown && (
         <section class="peek-panel" aria-label="Cellules de l’agent">

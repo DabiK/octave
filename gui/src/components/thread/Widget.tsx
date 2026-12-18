@@ -1,7 +1,7 @@
 // POC des widgets d'agent : une iframe isolée (`sandbox="allow-scripts"`, origine opaque) par widget.
 // La page n'accepte que les messages de sa propre iframe, borne leur taille et leur débit, et ne lui donne que des sujets listés.
 import { createContext } from "preact";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import { isFields } from "../../protocol/frames.ts";
 import type { Launcher } from "../../protocol/launcher.ts";
@@ -10,6 +10,8 @@ import { isWidgetTopic, widgetTopic } from "../../store/widget-topics.ts";
 import type { WidgetTopic } from "../../store/widget-topics.ts";
 import { draftRefusal, emitRefusal, WIDGET_SUBSCRIPTIONS, withinRate } from "../../store/widget-guard.ts";
 import { useWorkflows } from "../../store/workflows.ts";
+import { minWidgetScale, widgetLayoutWidth, widgetScaleKey } from "../../preferences/widget-scale.ts";
+import type { WidgetScaleControl } from "../../preferences/widget-scale.ts";
 
 export interface WidgetHost {
   client: EngineClient;
@@ -17,6 +19,8 @@ export interface WidgetHost {
   live: boolean;
   pin(id: string, pinned: boolean): void;
   draft(text: string): void;
+  /** Taille choisie pour les widgets épinglés ; sans elle, ils restent à la taille qui tient dans le panneau. */
+  scale?: WidgetScaleControl;
 }
 /** Absent dans la relecture d'une session passée : les widgets y restent des repères sans contenu. */
 export const WidgetHostContext = createContext<WidgetHost | undefined>(undefined);
@@ -30,9 +34,14 @@ function currentTheme() {
   return { mode: root.dataset.theme === "light" ? "light" : "dark", vars: Object.fromEntries(THEME_VARS.map(name => [name, css.getPropertyValue(name).trim()])) };
 }
 
-function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppState; host: WidgetHost }) {
+/** Mise en page d'un cadre épinglé : sa largeur, son échelle d'affichage, et le relevé de la largeur que réclame son contenu. */
+interface FrameLayout { width: number; scale: number; onNatural(width: number): void }
+
+function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; state: AppState; host: WidgetHost; layout?: FrameLayout }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(64);
+  const onNatural = useRef(layout?.onNatural);
+  onNatural.current = layout?.onNatural;
   const [errors, setErrors] = useState<string[]>([]);
   const [topics, setTopics] = useState<Record<number, WidgetTopic>>({});
   const ready = useRef(false), shownVersion = useRef(0), sent = useRef(new Map<number, string>()), emits = useRef<number[]>([]);
@@ -66,6 +75,7 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
           break;
         case "height":
           if (typeof message.value === "number" && Number.isFinite(message.value)) setHeight(Math.max(24, Math.min(2400, Math.ceil(message.value))));
+          if (typeof message.width === "number" && Number.isFinite(message.width)) onNatural.current?.(Math.max(0, Math.min(2400, Math.ceil(message.width))));
           break;
         case "subscribe":
           if (typeof message.id === "number" && !subscriptions.current.has(message.id) && subscriptions.current.size >= WIDGET_SUBSCRIPTIONS) report(`Abonnement refusé : ${WIDGET_SUBSCRIPTIONS} au plus par widget.`);
@@ -140,10 +150,23 @@ function WidgetFrame({ widget, state, host }: { widget: WidgetInfo; state: AppSt
     return () => clearInterval(timer);
   }, [lots, host.live, activity]);
 
-  return (
+  const errorList = errors.length > 0 && <div class="widget-errors" role="alert">{errors.map((error, index) => <div key={index}>{error}</div>)}</div>;
+  if (!layout) return (
     <div class="widget-body">
       <iframe ref={frame} class="widget-frame" src="/widget-frame.html" sandbox="allow-scripts" title={widget.title} style={{ height: `${height}px` }} />
-      {errors.length > 0 && <div class="widget-errors" role="alert">{errors.map((error, index) => <div key={index}>{error}</div>)}</div>}
+      {errorList}
+    </div>
+  );
+  // Épinglé, le cadre garde sa largeur de mise en page et s'affiche à l'échelle : réduit, il ne se remet pas en page.
+  // La boîte qui le porte prend sa taille affichée.
+  const scale = layout.scale;
+  return (
+    <div class="widget-body">
+      <div class="widget-scaler" style={{ height: `${Math.ceil(height * scale)}px` }}>
+        <iframe ref={frame} class="widget-frame" src="/widget-frame.html" sandbox="allow-scripts" title={widget.title}
+          style={{ width: `${layout.width}px`, height: `${height}px`, transform: scale < 1 ? `scale(${scale})` : undefined }} />
+      </div>
+      {errorList}
     </div>
   );
 }
@@ -180,16 +203,117 @@ export function pinnedWidgets(state: AppState): WidgetInfo[] {
   return Object.values(state.widgets).filter(widget => widget.phase === "open" && widget.pinned);
 }
 
-/** Widgets épinglés, dans le panneau flottant du fil. Un seul exemplaire de chaque widget est monté à la fois. */
-export function PinnedWidgets({ state, onClose }: { state: AppState; onClose(): void }) {
+/** Noms des onglets : le titre de chaque widget, numéroté à partir du deuxième quand plusieurs se ressemblent. */
+export function widgetLabels(widgets: WidgetInfo[]): string[] {
+  const seen = new Map<string, number>();
+  return widgets.map(widget => {
+    const count = (seen.get(widget.title) ?? 0) + 1;
+    seen.set(widget.title, count);
+    return count === 1 ? widget.title : `${widget.title} (${count})`;
+  });
+}
+
+/** Marges du panneau autour du cadre (bordures et retraits), avant la première mesure. */
+const PANEL_CHROME = 56;
+
+/**
+ * Widgets épinglés, dans le panneau flottant du fil : un onglet par widget, nommé par son titre, et un seul widget monté,
+ * celui choisi. Le panneau prend la largeur que réclame ce widget, à l'échelle choisie au bord gauche, sans dépasser la place du fil.
+ */
+export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: AppState; selected?: string; onSelect(id: string): void; onClose(): void }) {
   const host = useContext(WidgetHostContext);
+  const ids = useId();
   const pinned = pinnedWidgets(state);
+  const labels = widgetLabels(pinned);
+  const index = Math.max(0, pinned.findIndex(widget => widget.id === selected));
+  const current = pinned[index];
+  const [natural, setNatural] = useState<Record<string, number>>({});
+  const [, redraw] = useState(0);
+  useEffect(() => host?.scale?.subscribe(() => redraw(tick => tick + 1)), [host?.scale]);
+  const layoutWidth = widgetLayoutWidth(current ? natural[current.id] : undefined);
+  const wanted = host?.scale?.get(layoutWidth) ?? 1;
+  // Place que le fil laisse au panneau (la même borne que `.peek` : sa largeur moins 32 pixels) et marges réelles du panneau
+  // autour du cadre : l'échelle affichée est celle voulue, ou moins quand la place manque. Ni l'une ni l'autre ne suit l'échelle.
+  const panel = useRef<HTMLElement>(null);
+  const [room, setRoom] = useState(0);
+  const [chrome, setChrome] = useState(PANEL_CHROME);
+  useLayoutEffect(() => {
+    const host = panel.current?.closest<HTMLElement>(".peek-host");
+    if (!host) return;
+    setRoom(host.clientWidth - 32);
+    const observer = new ResizeObserver(() => setRoom(host.clientWidth - 32));
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const holder = panel.current?.querySelector<HTMLElement>(".widget-scaler");
+    if (!panel.current || !holder) return;
+    const measured = panel.current.offsetWidth - holder.clientWidth;
+    if (measured > 0 && measured !== chrome) setChrome(measured);
+  });
+  const shown = room > 0 ? Math.max(0, Math.min(wanted, (room - chrome) / layoutWidth)) : wanted;
+  const [dragging, setDragging] = useState(false);
+  const end = () => {
+    setDragging(false);
+    host?.scale?.end();
+  };
+  const choose = (next: number) => {
+    const widget = pinned[(next + pinned.length) % pinned.length];
+    if (!widget) return;
+    onSelect(widget.id);
+    document.getElementById(`${ids}-tab-${widget.id}`)?.focus();
+  };
+  const percent = Math.round(shown * 100);
   return (
-    <section class="peek-panel" aria-label="Widgets épinglés">
-      <div class="peek-bar"><span class="muted small">Widgets épinglés</span><span class="grow" /><button class="link" onClick={onClose}>Fermer</button></div>
+    <section ref={panel} class={`peek-panel widgets-panel ${dragging ? "dragging" : ""}`} aria-label="Widgets épinglés"
+      style={{ width: `${Math.round(layoutWidth * wanted) + chrome}px` }}>
+      {host?.scale && current && (
+        <div class="widgets-resizer" role="separator" aria-orientation="vertical" aria-label="Taille des widgets épinglés" tabIndex={0}
+          aria-valuemin={Math.round(minWidgetScale(layoutWidth) * 100)} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={`${percent} %`}
+          title="Glisser pour réduire ou agrandir le widget sans changer ses proportions · double-clic : taille d’origine"
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            host.scale?.begin(event.clientX, layoutWidth * shown, layoutWidth);
+            setDragging(true);
+          }}
+          onPointerMove={event => host.scale?.move(event.clientX)}
+          onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+          onDblClick={() => host.scale?.reset()}
+          onKeyDown={event => {
+            const next = widgetScaleKey(event.key, shown, layoutWidth);
+            if (next === undefined) return;
+            event.preventDefault();
+            host.scale?.set(next, layoutWidth);
+          }} />
+      )}
+      <div class="peek-bar">
+        <div class="widget-tabs" role="tablist" aria-label="Widgets épinglés">
+          {pinned.map((widget, position) => (
+            <button key={widget.id} id={`${ids}-tab-${widget.id}`} class="widget-tab" role="tab" aria-selected={position === index}
+              aria-controls={`${ids}-panel-${widget.id}`} tabIndex={position === index ? 0 : -1} title={labels[position]}
+              onClick={() => onSelect(widget.id)}
+              onKeyDown={event => {
+                const next = event.key === "ArrowRight" ? position + 1 : event.key === "ArrowLeft" ? position - 1
+                  : event.key === "Home" ? 0 : event.key === "End" ? pinned.length - 1 : undefined;
+                if (next === undefined) return;
+                event.preventDefault();
+                choose(next);
+              }}>{labels[position]}</button>
+          ))}
+        </div>
+        <button class="link" onClick={onClose}>Fermer</button>
+      </div>
       <div class="peek-list">
-        {(!host || pinned.length === 0) && <p class="muted small">Aucun widget épinglé.</p>}
-        {host && pinned.map(widget => <WidgetSection key={widget.id} widget={widget} state={state} host={host} />)}
+        {(!host || !current) && <p class="muted small">Aucun widget épinglé.</p>}
+        {host && current && (
+          <section key={current.id} id={`${ids}-panel-${current.id}`} class="widget" role="tabpanel" aria-labelledby={`${ids}-tab-${current.id}`}>
+            <header class="widget-head"><span class="ellipsis">{current.title}</span><span class="grow" /><Pin host={host} widget={current} /></header>
+            <WidgetFrame widget={current} state={state} host={host} layout={{ width: layoutWidth, scale: shown,
+              onNatural: width => setNatural(known => known[current.id] === width ? known : { ...known, [current.id]: width }) }} />
+          </section>
+        )}
       </div>
     </section>
   );

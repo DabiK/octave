@@ -94,12 +94,34 @@ ${FLOW_RUNTIME}
       old.replaceWith(script);
     }
   }
-  let lastHeight = 0;
+  // La page reçoit la hauteur du document et la largeur que réclame le contenu, mesurée la racine ramenée à zéro :
+  // un texte fluide n'y réclame que son mot le plus long, un bloc de largeur fixe ou une rangée qui ne se replie pas, toute la sienne.
+  // Cette mesure ne dépend pas de la largeur du cadre : la page peut l'élargir ou la réduire sans emballement.
+  const root = document.getElementById("octave-root");
+  let lastHeight = 0, lastWidth = 0, queued = false;
+  const later = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; measure(); });
+  };
+  // Un contenu qui s'élargit sans changer la hauteur du document n'alerte pas l'observateur de taille.
+  const changes = new MutationObserver(later);
+  changes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
   const measure = () => {
+    const scroller = document.scrollingElement, left = scroller ? scroller.scrollLeft : 0;
+    const value = root.style.getPropertyValue("width"), priority = root.style.getPropertyPriority("width");
+    root.style.setProperty("width", "0px", "important");
+    const width = Math.ceil(root.scrollWidth);
+    if (value) root.style.setProperty("width", value, priority);
+    else root.style.removeProperty("width");
+    if (scroller && scroller.scrollLeft !== left) scroller.scrollLeft = left;
+    // La mesure a lu le document tel qu'il est : ses propres changements de style et ceux déjà en file n'en demandent pas d'autre.
+    changes.takeRecords();
     const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
-    if (height !== lastHeight) { lastHeight = height; post({ type: "height", value: height }); }
+    if (height !== lastHeight || width !== lastWidth) { lastHeight = height; lastWidth = width; post({ type: "height", value: height, width }); }
   };
   new ResizeObserver(measure).observe(document.documentElement);
+  if (document.fonts) document.fonts.addEventListener("loadingdone", later);
   window.addEventListener("message", event => {
     if (event.source !== host) return;
     const message = event.data;
@@ -113,6 +135,7 @@ ${FLOW_RUNTIME}
     } else if (message.type === "data") {
       data = message.data === undefined ? null : message.data;
       for (const fn of listeners.data) safe(fn, data);
+      later();
     } else if (message.type === "theme") applyTheme(message.theme);
     else if (message.type === "topic") {
       const fn = subscriptions.get(message.id);

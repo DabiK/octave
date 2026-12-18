@@ -19,6 +19,7 @@ import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 import { draftRefusal, emitRefusal, placeProposal, withinRate } from "../gui/src/store/widget-guard.ts";
+import { clampWidgetScale, createWidgetScale, minWidgetScale, readWidgetScale, widgetLayoutWidth, widgetScaleKey } from "../gui/src/preferences/widget-scale.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
@@ -432,6 +433,39 @@ test("Un widget épinglé garde sa hauteur : c'est le panneau des épinglés qui
   assert.match(rule(".peek-list"), /overflow-y:\s*auto/);
   assert.match(rule(".widget"), /overflow:\s*hidden/);
   assert.match(rule(".peek-list > .widget"), /flex:\s*none|flex-shrink:\s*0/, "un widget épinglé ne rétrécit pas");
+});
+
+test("Un widget épinglé est mis en page à la largeur de son contenu, puis réduit à l'échelle gardée dans le navigateur", () => {
+  assert.equal(widgetLayoutWidth(undefined), 464, "avant la mesure : largeur d'origine du panneau");
+  assert.equal(widgetLayoutWidth(48), 464, "un texte fluide garde la largeur d'origine");
+  assert.equal(widgetLayoutWidth(700.2), 701, "un bloc plus large impose la sienne");
+  assert.equal(widgetLayoutWidth(5000), 1200, "plafond");
+  assert.equal(minWidgetScale(464), 0.43103448275862066, "au moins 200 pixels affichés");
+  assert.equal(minWidgetScale(1200), 0.25, "et au moins 25 %");
+  assert.equal(clampWidgetScale(2, 700), 1);
+  assert.equal(clampWidgetScale(0.1, 464), 0.43);
+  assert.equal(clampWidgetScale(Number.NaN, 700), 1);
+  assert.deepEqual([widgetScaleKey("ArrowLeft", 0.7, 700), widgetScaleKey("ArrowRight", 0.7, 700), widgetScaleKey("Home", 0.7, 700), widgetScaleKey("End", 0.7, 700), widgetScaleKey("a", 0.7, 700)],
+    [0.75, 0.65, minWidgetScale(700), 1, undefined], "la flèche gauche écarte le bord et agrandit");
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } };
+  const scale = createWidgetScale(storage);
+  assert.equal(scale.get(700), 1, "sans choix : à sa taille");
+  scale.begin(100, 700, 700);
+  scale.move(100);
+  scale.end();
+  assert.equal(kept.size, 0, "appuyer sans tirer ne garde rien");
+  scale.begin(100, 700, 700);
+  scale.move(310);
+  scale.end();
+  assert.equal(scale.get(700), 0.7, "le bord suit le pointeur : 210 pixels de moins sur 700");
+  assert.equal(readWidgetScale(storage), 0.7, "gardé dans le navigateur");
+  scale.set(0.8, 700);
+  assert.equal(createWidgetScale(storage).get(700), 0.8, "relu par une autre page");
+  scale.reset();
+  assert.equal(readWidgetScale(storage), undefined);
+  assert.equal(readWidgetScale({ getItem: () => "abc", setItem() {}, removeItem() {} }), undefined, "valeur illisible ignorée");
+  assert.equal(readWidgetScale({ getItem() { throw new Error("refusé"); }, setItem() {}, removeItem() {} }), undefined, "stockage refusé");
 });
 
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
