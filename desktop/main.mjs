@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, findHome, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "./rules.mjs";
+import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -54,7 +54,12 @@ function startLauncher({ node, launch, folder, args }) {
   });
   createInterface({ input: launcher.stdout }).on("line", line => {
     const link = linkFromLine(line);
-    if (!link) { if (line.trim()) process.stdout.write(`${line}\n`); return; }
+    if (!link) {
+      // Un lien que la fenêtre refuse (port implicite, autre hôte) : échec, sans afficher sa clé.
+      if (isLinkLine(line)) { fail("Le lanceur a donné un lien que la fenêtre refuse."); stop(1); }
+      else if (line.trim()) process.stdout.write(`${maskKey(line)}\n`);
+      return;
+    }
     // Un seul lien ouvre la fenêtre : la page change ensuite de moteur en naviguant dans la même origine.
     if (window || quitting) return;
     origin = new URL(link).origin;

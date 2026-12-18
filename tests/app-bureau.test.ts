@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
-import { externalLink, findHome, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "../desktop/rules.mjs";
+import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "../desktop/rules.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
 
@@ -25,6 +25,10 @@ test("la fenêtre ne retient qu'un lien local du lanceur", () => {
     JSON.stringify({ link: link.replace(":5123", "") }), JSON.stringify({ link: link.split("#")[0] }),
     JSON.stringify({ link: link.replace("http://", "http://moi@") }), JSON.stringify({ link: "file:///etc/passwd#cle=x" })])
     assert.equal(linkFromLine(line), undefined, line);
+  // Un lien refusé reste une ligne du canal machine : la fenêtre échoue sans l'afficher.
+  for (const line of [JSON.stringify({ link }), JSON.stringify({ link: link.replace(":5123", ":80") }), JSON.stringify({ link: 3 }), '{"link": null}'])
+    assert.equal(isLinkLine(line), true, line);
+  for (const line of ["Ouvrez ce lien :", link, "{", "null", "[]", '["link"]', JSON.stringify({ lien: link }), "3"]) assert.equal(isLinkLine(line), false, line);
 });
 
 test("la fenêtre ne navigue que dans l'origine du lanceur et n'ouvre ailleurs que des liens web", () => {

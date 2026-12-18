@@ -2,7 +2,7 @@
 // Aucun message n'est envoyé : aucun modèle n'est appelé. Prérequis : npm ci à la racine, npm --prefix desktop ci, page construite.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -265,4 +265,29 @@ test("si la page ne se charge pas, l'app arrête tout en échec sans afficher la
   assert.doesNotMatch(entry.output.stderr, /#cle=[^…]/, "la clé du lien ne s'affiche jamais");
   assert.ok([...seen.values()].some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")), "le moteur avait démarré");
   assert.deepEqual(await allGone([...seen.keys()]), [], "lanceur, moteur et kernel arrêtés");
+});
+
+/** Dépôt de remplacement dont le lanceur est `source` : la fenêtre le lance comme le vrai, avec OCTAVE_HOME. */
+function fakeHome(box, source) {
+  const home = join(box.root, "octave");
+  mkdirSync(join(home, "gui", "server"), { recursive: true });
+  writeFileSync(join(home, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(home, "gui", "server", "launch.ts"), source);
+  return home;
+}
+
+/** Lanceur de remplacement qui écrit une ligne à clé puis un lien au port implicite (80), que la fenêtre refuse. */
+const REFUSED_LINK_LAUNCHER = `process.stdout.write("Lien pour un autre navigateur : http://127.0.0.1:5000/#cle=secret-essai\\n");
+process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:80/?moteur=principal#cle=secret-essai" }) + "\\n");
+process.stdin.once("end", () => process.exit(0)).resume();
+`;
+
+test("un lien refusé arrête l'app en échec, et la sortie du lanceur passe sans clé", timeout, async t => {
+  const box = sandbox(t);
+  box.env.OCTAVE_HOME = fakeHome(box, REFUSED_LINK_LAUNCHER);
+  const entry = startEntry(box);
+  assert.deepEqual(await entry.exited, { code: 1, signal: null }, entry.output.stderr);
+  assert.match(entry.output.stderr, /\[erreur\] Le lanceur a donné un lien que la fenêtre refuse\./);
+  assert.match(entry.output.stdout, /Lien pour un autre navigateur : http:\/\/127\.0\.0\.1:5000\/#cle=…/);
+  assert.doesNotMatch(entry.output.stdout + entry.output.stderr, /secret-essai/, "la clé ne s'affiche jamais");
 });

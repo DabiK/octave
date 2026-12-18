@@ -2,11 +2,22 @@
 // Sans Electron ni code du dépôt : main.mjs les applique, tests/app-bureau.test.ts les vérifie sous Node.
 import { dirname, join, resolve } from "node:path";
 
-/** Le lien que le lanceur écrit avec --link-json : http://127.0.0.1:port, avec sa clé à usage unique. Rien d'autre. */
-export function linkFromLine(line) {
+/** Ligne du canal machine : un objet JSON qui porte un lien, valable ou non. */
+function linkObject(line) {
   let value;
   try { value = JSON.parse(line); } catch { return undefined; }
-  if (typeof value !== "object" || value === null || typeof value.link !== "string") return undefined;
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.hasOwn(value, "link") ? value : undefined;
+}
+
+/** Ligne que le lanceur destine à la fenêtre : un lien, même refusé, ne s'affiche jamais tel quel. */
+export function isLinkLine(line) {
+  return linkObject(line) !== undefined;
+}
+
+/** Le lien que le lanceur écrit avec --link-json : http://127.0.0.1:port, avec sa clé à usage unique. Rien d'autre. */
+export function linkFromLine(line) {
+  const value = linkObject(line);
+  if (typeof value?.link !== "string") return undefined;
   let url;
   try { url = new URL(value.link); } catch { return undefined; }
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.username || url.password || !url.hash.startsWith("#cle=")) return undefined;
