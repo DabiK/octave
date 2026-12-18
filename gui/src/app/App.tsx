@@ -112,7 +112,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
         <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
           pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
-          onPast={id => openThread(undefined, id)} onPastAgent={id => openThread(id, past?.id)}
+          onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
           onSelect={id => openThread(id)} onSettings={openSettings} />
       </Boundary>
       {sidebar && <SidebarResizer control={sidebar} />}

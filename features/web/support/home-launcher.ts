@@ -75,6 +75,8 @@ export class HomeLauncher implements Supervisor {
   private readonly open: SessionLog[] = [];
   /** Sessions passées écrites par le scénario, par premier message. */
   private readonly byMessage = new Map<string, string>();
+  /** Journaux retenus par le scénario : leur lecture attend `release`, et la page reste « en lecture ». */
+  private readonly held = new Map<string, { answered: Promise<void>; answer(): void }>();
   /** Modèle et effort annoncés pour une nouvelle session lancée sans choix. */
   defaults?: { model: string; effort: string };
   /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
@@ -159,7 +161,21 @@ export class HomeLauncher implements Supervisor {
       ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
 
+  /** Le journal de la session `sessionId` ne répond plus avant `release`. */
+  hold(sessionId: string): void {
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    this.held.set(sessionId, { answered, answer });
+  }
+
+  /** Le journal retenu répond, aux lectures en attente comme aux suivantes. */
+  release(sessionId: string): void {
+    this.held.get(sessionId)?.answer();
+    this.held.delete(sessionId);
+  }
+
   async journal(sessionId: string): Promise<unknown> {
+    await this.held.get(sessionId)?.answered;
     const row = this.rows.find(item => item.session.id === sessionId);
     if (!row?.log) return readJournal(this.settings, sessionId, this.environment);
     const events = readFileSync(row.log.path, "utf8").split("\n").filter(line => line.trim()).map(line => JSON.parse(line) as unknown);
@@ -214,6 +230,7 @@ export class HomeLauncher implements Supervisor {
   }
 
   async close(): Promise<void> {
+    for (const id of [...this.held.keys()]) this.release(id);
     for (const log of this.open) try { log.finish("cancelled"); } catch { /* Journal déjà fermé. */ }
     for (const { engine } of this.served.values()) await engine.close().catch(() => {});
     rmSync(this.root, { recursive: true, force: true });

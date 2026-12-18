@@ -53,6 +53,11 @@ export class SessionList {
   /** Bouton qui ouvre la session : son fil, sa relecture ou sa page. Il précède les agents de la session. */
   sessionButton(title: string): Locator { return this.session(title).getByRole("button", { name: startsWith(title) }).first(); }
 
+  /** Flèche d'une session qui a des agents à montrer, ou à découvrir dans son journal : « Déplier » ou « Replier » suivi du titre, et son `aria-expanded`. */
+  sessionFold(title: string): Locator {
+    return this.session(title).getByRole("button", { name: new RegExp(`^(Déplier|Replier) ${escape(title)}$`) });
+  }
+
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
 
@@ -67,6 +72,9 @@ export class SessionList {
 
   /** État écrit à droite d'un sous-agent : « en cours », « terminé », « annulé »… */
   agentState(title: string, name: string): Locator { return this.agent(title, name).locator(".nav-state"); }
+
+  /** Sous-agents de toute la liste marqués comme lus (`aria-current`). */
+  get currentAgents(): Locator { return this.sidebar.agentLists.locator("[aria-current=true]"); }
 
   /** Sous-agents de toute la liste encore affichés « en cours ». */
   get runningAgents(): Locator { return this.sidebar.agentLists.locator(".nav-state").filter({ hasText: "en cours" }); }
