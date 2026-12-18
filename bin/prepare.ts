@@ -75,8 +75,9 @@ function qemuCommand(platform: string, arch: string): string {
 /**
  * Bilan : les lignes de Réglages → Sandbox (`status()`), puis la page et Chromium. Chaque élément absent dit quoi faire,
  * depuis un terminal. Sur une plateforme que Gondolin ne prend pas en charge, la seule ligne Gondolin est un avertissement.
+ * `built` : la page vient d'être reconstruite ; encore périmée, c'est que sa construction a échoué.
  */
-export async function readiness(home: string, wanted: Wanted, probe: Probe): Promise<ReadinessLine[]> {
+export async function readiness(home: string, wanted: Wanted, probe: Probe, built = false): Promise<ReadinessLine[]> {
   const where = shellQuote(home), checks = await probe.sandbox();
   const supported = checks.find(check => check.id === "platform")?.ok ?? false;
   const krun = probe.platform === "darwin" && probe.arch === "arm64";
@@ -104,9 +105,10 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe): Pro
   }
   // Une page périmée (sources changées depuis sa construction, après un changement de branche) n'empêche rien :
   // octave --gui la reconstruit au lancement.
-  const page = "Page de l'interface web", built = probe.page();
-  lines.push(built === "current" ? { label: page, state: "ready" }
-    : built === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
+  const page = "Page de l'interface web", state = probe.page();
+  lines.push(state === "current" ? { label: page, state: "ready" }
+    : state === "stale" && built ? { label: page, state: "missing", action: `sa construction vient d'échouer : octave --gui la refait et montre l'erreur ; relancez ensuite ${where}/scripts/install.sh` }
+    : state === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
     : { label: page, state: "missing", action: `octave --gui la construit au lancement, ou relancez ${where}/scripts/install.sh` });
   const chromium = "Chromium (vérifications web, navigateur des agents)";
   if (probe.chromium()) lines.push({ label: chromium, state: "ready" });
@@ -175,7 +177,7 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
     say("Chromium (npm run setup:browser)…");
     attempt("Chromium", () => steps.browser());
   }
-  return readiness(home, wanted, probe);
+  return readiness(home, wanted, probe, true);
 }
 
 function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {

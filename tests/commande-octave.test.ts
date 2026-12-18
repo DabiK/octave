@@ -584,6 +584,18 @@ test("une page seulement périmée n'est qu'un avertissement : octave --gui la r
   assert.ok(formatReadiness(lines).includes("  Attention  Page de l'interface web : périmée depuis sa construction ; octave --gui la reconstruit au lancement"));
 });
 
+test("une page encore périmée après sa reconstruction est manquante : l'installation et la mise à jour échouent", async t => {
+  // vite build échoue avant de vider gui/dist : l'ancienne page reste, avec un tampon qui ne correspond plus.
+  const home = pythonHome(t), { probe, absent } = machine("darwin", "arm64");
+  const { steps } = noted(absent, {}, ["page"]);
+  const said: string[] = [];
+  const lines = await prepareOctave(home, wantedFrom([]), steps, { ...probe, page: () => "stale" }, line => said.push(line));
+  assert.ok(said.includes("Échec : Page : page a échoué (code 1)."), said.join("\n"));
+  assert.equal(readinessFailed(lines), true);
+  assert.ok(formatReadiness(lines).includes("  Manquant   Page de l'interface web : sa construction vient d'échouer : octave --gui la refait et montre l'erreur"),
+    formatReadiness(lines));
+});
+
 test("sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n'est qu'un avertissement", async () => {
   const { probe, absent } = machine("linux", "riscv64", "guest", "image", "vmm");
   const { steps, calls } = noted(absent);
