@@ -4,7 +4,24 @@ L’app de bureau ouvre l’[interface web](interface-web.md) dans une fenêtre 
 
 ## Installer
 
-L’app est un paquet à part, `desktop/`, avec son propre `package.json` et son lockfile : `npm ci` et `npm run check` à la racine ne téléchargent pas Electron.
+`scripts/install.sh` installe la fenêtre avec le reste ([Démarrage](../README.fr.md#démarrage)), et `octave update` la refait quand `desktop/` change. Ensuite, depuis le dossier de travail :
+
+```bash
+octave --gui
+```
+
+`octave --gui` vérifie la page, puis passe la main à `desktop/start.mjs` avec ses options. Il ouvre le navigateur à la place dans quatre cas :
+
+- sans fenêtre installée : il dit comment l’installer ;
+- sous Linux sans affichage graphique (ni `DISPLAY` ni `WAYLAND_DISPLAY`, en SSH par exemple) : il le dit ;
+- avec `--navigateur`, ou avec `--no-open` ou `--link-json`, que la fenêtre réserve ;
+- après une installation `--sans-bureau` : sans rien dire.
+
+Dans le bilan de `octave doctor`, la ligne « Fenêtre de bureau (Electron) » dit si les dépendances de `desktop/` ont leurs versions épinglées et le binaire d’Electron. Quand elles sont prêtes, sous macOS, la ligne « App Octave (nom et icône dans le Dock) » dit si l’app empaquetée est à jour. Avec `--sans-bureau`, seule la première paraît, « Sauté ».
+
+L’app est un paquet à part, `desktop/`, avec son propre `package.json` et son lockfile : `npm ci` et `npm run check` à la racine ne téléchargent pas Electron. `npm --prefix desktop ci` pose le paquet `electron` sans son binaire ; Electron le télécharge à son premier `require`, ou par `node desktop/node_modules/electron/install.js`, que l’installation lance aussitôt. `desktop/state.mjs` dit, sans charger Electron, si le binaire est là, si les dépendances ont les versions épinglées et si l’app empaquetée est à jour.
+
+À la main, depuis le dépôt :
 
 ```bash
 npm ci
@@ -16,6 +33,10 @@ npm run setup:python
 
 ```bash
 npm --prefix desktop ci
+```
+
+```bash
+node desktop/node_modules/electron/install.js
 ```
 
 ```bash
@@ -69,7 +90,7 @@ En développement, le Dock et la barre des menus de macOS affichent « Electron 
 npm --prefix desktop run package
 ```
 
-La commande (`desktop/package.mjs`) écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs`, `rules.mjs` et icône, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`. L’empaquetage reprend Electron dans le cache de `npm --prefix desktop ci`, avec les sommes de contrôle du paquet installé : il ne télécharge rien.
+La commande (`desktop/package.mjs`) écrit `desktop/out/Octave-darwin-<arch>/Octave.app` avec `@electron/packager`, sans signature de développeur, sans image disque et sans mise à jour automatique. `start.mjs` ouvre cette app tant qu’elle est à jour : mêmes `main.mjs`, `rules.mjs` et icône, même version d’Electron. Sinon il prévient et ouvre l’Electron de développement. Reconstruisez l’app après chaque mise à jour de `desktop/`. L’empaquetage reprend Electron dans le cache où son binaire a été téléchargé, avec les sommes de contrôle du paquet installé : il ne télécharge rien. L’installation et `octave update` refont l’app quand elle manque ou qu’elle est périmée.
 
 ### Icône
 
@@ -124,4 +145,6 @@ npm --prefix desktop run essai:visible
 - Pas de lancement depuis le Dock ou le Finder sans projet : l’app attend un dossier de travail et un terminal, et une app ouverte par le Finder n’a pas le `PATH` du terminal.
 - Pas de signature de développeur ni de notarisation : l’app ne se distribue pas, elle se construit sur la machine qui l’utilise. Déplacée hors du dépôt, elle a besoin d’`OCTAVE_HOME`.
 - Une fenêtre par lanceur.
+- `octave --gui` lancé depuis la racine `/` : la fenêtre refuse ce dossier. Lancez-le depuis un projet, ou avec `--navigateur`.
+- L’installation et `octave update` ne regardent que les versions épinglées de `desktop/`, son binaire d’Electron, et le code et la version d’Electron copiés dans l’app. Un verrou changé seul ne refait pas `npm --prefix desktop ci`, et un `package.mjs` ou un `icon/octave.icns` changé seul ne refait pas l’app : lancez alors `npm --prefix desktop run package`.
 - `start.mjs` tué sans prévenir (SIGKILL) laisse la fenêtre ouverte, dans son propre groupe de processus : la fermer arrête le lanceur et ses moteurs.

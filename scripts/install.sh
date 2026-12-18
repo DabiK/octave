@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installe la commande `octave` : dépendances (npm ci), puis un petit script dans ${OCTAVE_BIN_DIR:-$HOME/.local/bin} qui fige
-# le chemin de Node et celui de ce dépôt, puis bin/prepare.ts : moteur de VM, Python, page, Gondolin et Chromium, et le bilan.
+# le chemin de Node et celui de ce dépôt, puis bin/prepare.ts : moteur de VM, Python, page, fenêtre de bureau, Gondolin et
+# Chromium, et le bilan.
 # Relancer ce script est sans risque : il refait npm ci et la page, le reste seulement s'il manque, et ne remplace que la
 # commande qu'il a lui-même écrite. Les options de saut sont retenues pour octave update et octave doctor.
 # Bash 3.2 (macOS) suffit.
@@ -12,10 +13,11 @@ marker='octave-harness-command'
 
 usage() {
   cat <<'EOF'
-Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--force] [--offline]
+Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--sans-bureau] [--force] [--offline]
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin des sous-agents (moteur de VM, Python Linux invité, image Alpine).
   --sans-chromium  Ne pas installer le Chromium de Playwright (vérifications web, navigateur des agents).
-                   Ces deux options sont retenues pour octave update et octave doctor ; relancez sans elles pour les retirer.
+  --sans-bureau    Ne pas installer la fenêtre de bureau (Electron, app Octave) : octave --gui ouvre alors le navigateur.
+                   Ces trois options sont retenues pour octave update et octave doctor ; relancez sans elles pour les retirer.
   --force          Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
   --offline        N'écrire que la commande, sans rien télécharger ni préparer ni changer les choix retenus
                    (aussi : OCTAVE_INSTALL_OFFLINE=1).
@@ -36,14 +38,14 @@ for arg in "$@"; do
   case $arg in
     --offline) offline=1 ;;
     --force) force=1 ;;
-    --sans-gondolin|--sans-chromium) skip="$skip $arg" ;;
+    --sans-gondolin|--sans-chromium|--sans-bureau) skip="$skip $arg" ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'install.sh : option inconnue « %s ».\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
 done
 # Sans préparation, les options de saut ne seraient ni appliquées ni retenues : mieux vaut le dire que les ignorer.
 if [ -n "$offline" ] && [ -n "$skip" ]; then
-  printf 'install.sh : --offline (ou OCTAVE_INSTALL_OFFLINE=1) n'"'"'écrit que la commande ; --sans-gondolin et --sans-chromium n'"'"'y ont aucun effet, pas même sur les choix retenus. Relancez sans.\n' >&2
+  printf 'install.sh : --offline (ou OCTAVE_INSTALL_OFFLINE=1) n'"'"'écrit que la commande ; --sans-gondolin, --sans-chromium et --sans-bureau n'"'"'y ont aucun effet, pas même sur les choix retenus. Relancez sans.\n' >&2
   exit 2
 fi
 
@@ -144,7 +146,7 @@ case ":$user_path:" in
 esac
 
 if [ -n "$offline" ]; then
-  echo "Sans réseau : npm ci, moteur de VM, Python, page, Gondolin et Chromium sautés. octave doctor dira ce qui manque."
+  echo "Sans réseau : npm ci, moteur de VM, Python, page, Gondolin, Chromium et fenêtre de bureau sautés. octave doctor dira ce qui manque."
   exit 0
 fi
 # En dernier, pour que le bilan clôture la sortie ; son code de sortie est celui de l'installation.

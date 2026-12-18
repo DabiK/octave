@@ -161,7 +161,7 @@ cd /chemin/du/projet
 octave --chat --chatgpt
 ```
 
-La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface web sur ce dossier. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
+La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier, ou dans le navigateur avec `--navigateur`. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
 
 À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
 

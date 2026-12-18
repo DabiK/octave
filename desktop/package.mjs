@@ -17,6 +17,7 @@ const [path] = await packager({
   // Sommes de contrôle du paquet electron installé : avec son zip en cache, l'empaquetage ne touche pas le réseau.
   download: { checksums: createRequire(import.meta.url)("electron/checksums.json") },
   // L'app n'emporte que son code et l'icône de ses fenêtres : ni outils, ni tests, ni sortie.
-  ignore: [/^\/out(\/|$)/, /^\/test(\/|$)/, /^\/(start|package)\.mjs$/, /^\/rules\.d\.mts$/, /^\/\.gitignore$/, /^\/icon\/(make-icon\.mjs|octave\.icns)$/],
+  ignore: [/^\/out(\/|$)/, /^\/test(\/|$)/, /^\/(start|package|state)\.mjs$/, /^\/(rules|state)\.d\.mts$/, /^\/\.gitignore$/,
+    /^\/icon\/(make-icon\.mjs|octave\.icns)$/],
 });
 process.stdout.write(`App écrite : ${path}\n`);

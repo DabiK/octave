@@ -25,7 +25,7 @@ export interface UpdateOptions {
   say: (line: string) => void;
   node?: string;
   environment?: NodeJS.ProcessEnv;
-  /** --sans-gondolin, --sans-chromium : passées à bin/prepare.ts. */
+  /** --sans-gondolin, --sans-chromium, --sans-bureau : passées à bin/prepare.ts. */
   skip?: readonly string[];
   steps?: Partial<UpdateSteps>;
 }
