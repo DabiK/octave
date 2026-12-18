@@ -551,7 +551,7 @@ test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Ch
   const missing = await readiness(home, everything, machine("darwin", "arm64", "vmm", "guest", "chromium", "page", "uv").probe);
   assert.equal(readinessFailed(missing), true);
   const text = formatReadiness(missing);
-  assert.ok(text.includes(`  Manquant   Moteur de VM (krun) : relancez '/Users/a b/octave'/scripts/install.sh : il réinstalle le paquet ${RUNNER}`), text);
+  assert.ok(text.includes(`  Manquant   Moteur de VM (krun) : lancez cd '/Users/a b/octave' && npm install --no-save --include=optional ${RUNNER}\n`), text);
   assert.ok(text.includes("  Manquant   Python Linux invité : lancez cd '/Users/a b/octave' && npm run setup:gondolin"), text);
   assert.ok(text.includes("  Manquant   Chromium (vérifications web, navigateur des agents) : lancez cd '/Users/a b/octave' && npm run setup:browser"), text);
   assert.ok(text.includes("  Manquant   Page de l'interface web : octave --gui la construit au lancement"), text);
@@ -564,6 +564,17 @@ test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Ch
   assert.ok(linux.includes("  Manquant   Moteur de VM (QEMU) : installez QEMU vous-même : sudo apt install qemu-system-x86 (Debian, Ubuntu)"), linux);
   const arm = formatReadiness(await readiness(home, everything, machine("linux", "arm64", "vmm").probe));
   assert.ok(arm.includes("sudo apt install qemu-system-arm (Debian, Ubuntu) ou sudo dnf install qemu-system-aarch64 (Fedora)"), arm);
+  // Sur un Mac Intel, Gondolin passe aussi par QEMU, qui vient de Homebrew.
+  const intel = formatReadiness(await readiness(home, everything, machine("darwin", "x64", "vmm").probe));
+  assert.ok(intel.includes("  Manquant   Moteur de VM (QEMU) : installez QEMU vous-même : brew install qemu\n"), intel);
+  // Avec Gondolin installé, l'indication donne la version qu'il attend.
+  const installed = mkdtempSync(join(tmpdir(), "octave-bilan-"));
+  try {
+    mkdirSync(join(installed, "node_modules/@earendil-works/gondolin"), { recursive: true });
+    writeFileSync(join(installed, "node_modules/@earendil-works/gondolin/package.json"), JSON.stringify({ optionalDependencies: { [RUNNER]: "0.14.0" } }));
+    const versioned = formatReadiness(await readiness(installed, everything, machine("darwin", "arm64", "vmm").probe));
+    assert.ok(versioned.includes(`npm install --no-save --include=optional ${RUNNER}@0.14.0\n`), versioned);
+  } finally { rmSync(installed, { recursive: true, force: true }); }
 });
 
 test("sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n'est qu'un avertissement", async () => {

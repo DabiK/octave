@@ -64,8 +64,9 @@ export interface ReadinessLine { label: string; state: LineState; action?: strin
 
 const GONDOLIN_IDS = new Set(["guest", "image", "vmm"]);
 
-/** Paquet QEMU à installer soi-même, par architecture de la VM : Debian et Ubuntu, puis Fedora. */
-function qemuCommand(arch: string): string {
+/** QEMU à installer soi-même : Homebrew sur macOS (Mac Intel), sinon le paquet de l'architecture sous Debian et Ubuntu, puis Fedora. */
+function qemuCommand(platform: string, arch: string): string {
+  if (platform === "darwin") return "brew install qemu";
   return arch === "arm64"
     ? "sudo apt install qemu-system-arm (Debian, Ubuntu) ou sudo dnf install qemu-system-aarch64 (Fedora)"
     : "sudo apt install qemu-system-x86 (Debian, Ubuntu) ou sudo dnf install qemu-system-x86 (Fedora)";
@@ -79,13 +80,16 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe): Pro
   const where = shellQuote(home), checks = await probe.sandbox();
   const supported = checks.find(check => check.id === "platform")?.ok ?? false;
   const krun = probe.platform === "darwin" && probe.arch === "arm64";
+  let runner: string = RUNNER;
+  try { runner = `${RUNNER}@${runnerVersion(home)}`; } catch { /* Gondolin absent de node_modules : la version suivra le verrou. */ }
   const actions: Record<string, string> = {
     platform: "Gondolin demande macOS ou Linux sur ARM64 ou x86-64 : les sous-agents ne pourront pas tourner en micro-VM sur cette machine",
     project: `lancez cd ${where} && npm run setup:python`,
     guest: `lancez cd ${where} && npm run setup:gondolin`,
     image: `lancez cd ${where} && npm run setup:gondolin`,
-    vmm: krun ? `relancez ${where}/scripts/install.sh : il réinstalle le paquet ${RUNNER}, que npm a sauté (par exemple avec omit=optional)`
-      : `installez QEMU vous-même : ${qemuCommand(probe.arch)}`,
+    // La commande que la préparation a tentée, pour la relancer et voir pourquoi elle échoue.
+    vmm: krun ? `lancez cd ${where} && npm install --no-save --include=optional ${runner}`
+      : `installez QEMU vous-même : ${qemuCommand(probe.platform, probe.arch)}`,
     uv: "installez uv (https://docs.astral.sh/uv/) et ajoutez son dossier au PATH",
   };
   const lines: ReadinessLine[] = [];
