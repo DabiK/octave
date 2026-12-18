@@ -85,7 +85,13 @@ La rubrique Apparence des réglages choisit le thème : Système (par défaut, s
 
 ### Suivre un workflow
 
-Dans le fil, ouvrez **Workflows** à côté de **Cellules**. Les exécutions sont celles du dossier, toutes sessions confondues. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
+Dans le fil, ouvrez **Workflows** à côté de **Cellules**. Les exécutions montrées sont celles de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session, plus anciennes ou lancées hors d’Octave, sont archivées et seulement comptées. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
+
+Le Python d’une session qui garde une sauvegarde (chat, moteur, page) et ses programmes reçoivent l’identifiant de session dans `OCTAVE_SESSION_ID`. `@observe` range alors ses traces sous `.harness-state/workflows/<session>/`. Une commande ponctuelle (`npm start -- "…"`) n’en a pas. Un worker lancé dans un autre dossier (`cwd=`, fork isolé) écrit ses traces sous ce dossier : elles n’apparaissent pas dans l’onglet.
+
+La Factory note dans `<exécution>/sessions` chaque session qui la lance ou la reprend. Une exécution reprise depuis une autre session reste visible dans toutes les sessions qui l’ont touchée, y compris une branche sœur.
+
+Une copie ancienne de `observe.py` dans un projet écrit à plat : ses exécutions sont archivées, même en cours. Recopier le skill règle ça.
 
 Les compteurs de la Factory proviennent des appels terminés des fonctions de revue, de contrôle et de traitement d’incident. Un critère vérifié peut être faux. Un incident traité ne prouve aucun envoi. Les exercices sur disque donnent aussi accès au candidat, aux vérifications et au diff de livraison. Les traces Python ne conservent ni arguments ni résultats. Quand le début d’une exécution coïncide avec une seule cellule terminée de l’agent principal, le panneau propose le compte rendu du tour ouvert dans le chat. Ce rapprochement par horaire donne du contexte. Il ne permet pas d’attribuer un fichier à une exécution précise.
 

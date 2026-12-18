@@ -146,7 +146,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
 
 ### Suivre et réorienter le flux
 
-`@observe` enregistre chaque appel comme une étape dans `.harness-state/workflows`, avec sa catégorie, son statut et sa durée. Dans la page web (`npm run gui`), le panneau **Workflows** liste ces étapes en direct, y compris celles qui ont levé une erreur ou ont été interrompues.
+`@observe` enregistre chaque appel comme une étape dans `.harness-state/workflows/<session>/` quand il tourne dans une session Octave qui garde une sauvegarde (chat, page web), dans `.harness-state/workflows/` sinon, avec sa catégorie, son statut et sa durée. Dans la page web (`npm run gui`), le panneau **Workflows** liste ces étapes en direct, y compris celles qui ont levé une erreur ou ont été interrompues.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/octave-suivi-mobile.svg">

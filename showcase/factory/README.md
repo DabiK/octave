@@ -95,7 +95,7 @@ Les vérifications portent aussi sur les signatures publiques. Elles ne prouvent
 
 ## Observer le travail depuis le chat
 
-Ouvrir **Workflows** à côté de **Cellules** dans le fil. Le panneau affiche les exécutions du dossier actif, y compris celles d’autres sessions ouvertes dans le même dossier. Le filtre sépare les activités en cours, les pauses, les échecs et les workflows terminés. Un clic sur un nom ouvre sa chronologie. Déplier une étape pour consulter le contre-exemple, la modification proposée, les compteurs ou l’avis de revue selon les données disponibles. Les tentatives remplacées restent accessibles en bas de la fiche. Le panneau est en lecture seule.
+Ouvrir **Workflows** à côté de **Cellules** dans le fil. Le panneau affiche les exécutions de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session sont archivées et seulement comptées. Le filtre sépare les activités en cours, les pauses, les échecs et les workflows terminés. Un clic sur un nom ouvre sa chronologie. Déplier une étape pour consulter le contre-exemple, la modification proposée, les compteurs ou l’avis de revue selon les données disponibles. Les tentatives remplacées restent accessibles en bas de la fiche. Le panneau est en lecture seule.
 
 Pour ajouter l’observation à un autre projet sous macOS ou Linux, copier le seul dossier [factory](.agents/skills/factory) dans `.agents/skills/` de ce projet. Aucun paquet Python supplémentaire. Dans le REPL, en partant de la racine de ce projet, essayer la cellule suivante.
 
@@ -111,7 +111,7 @@ alerts = monitor([200, 500, 503, 502, 200],
 print(alerts)
 ```
 
-Le skill expose progressivement ses quatre exemples via son guide. Le décorateur facultatif `@observe(kind="workflow", name="…")` utilise le contexte d’appel pour rattacher les étapes, y compris dans les coroutines attendues. Les noms et les catégories sont visibles dans le dossier. Garder les secrets hors de ces champs. Les traces ne copient ni arguments, ni retours, ni texte des exceptions. Elles enregistrent les horaires, l’identité et le statut des appels dans `.harness-state/workflows`, jusqu’à 256 appels par exécution. Une fermeture brutale laisse une trace interrompue. La reprise reste une capacité de la Factory SQLite. Le décorateur seul ne sait pas relancer une fonction.
+Le skill expose progressivement ses quatre exemples via son guide. Le décorateur facultatif `@observe(kind="workflow", name="…")` utilise le contexte d’appel pour rattacher les étapes, y compris dans les coroutines attendues. Les noms et les catégories sont visibles dans le dossier. Garder les secrets hors de ces champs. Les traces ne copient ni arguments, ni retours, ni texte des exceptions. Elles enregistrent les horaires, l’identité et le statut des appels dans `.harness-state/workflows/<session>/` quand elles tournent dans une session Octave qui garde une sauvegarde (chat, page web), sinon dans `.harness-state/workflows`, jusqu’à 256 appels par exécution. Une fermeture brutale laisse une trace interrompue. La reprise reste une capacité de la Factory SQLite. Le décorateur seul ne sait pas relancer une fonction.
 
 Le panneau lit les deux formats sans importer de code du dossier ouvert. Il borne le nombre de journaux et la taille des extraits. Les preuves textuelles et les tokens concernent les exercices qui les publient. Une fonction Python annotée seule n’attribue aucun coût de modèle.
 
