@@ -1,27 +1,31 @@
-// Commande `octave`, écrite par scripts/install.sh : chat, interface web ou mise à jour, depuis n'importe quel dossier.
+// Commande `octave`, écrite par scripts/install.sh : chat, interface web, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
 import { realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensurePage } from "./page.ts";
-import { UpdateRefusal, updateOctave, withNodeFallback } from "./update.ts";
+import { SKIP_OPTIONS } from "./prepare.ts";
+import { UpdateIncomplete, UpdateRefusal, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage : octave [--gui [options] | update | --help | options du moteur]
+export const usage = `Usage : octave [--gui [options] | update | doctor | --help | options du moteur]
   octave                    Chat dans le terminal (comme npm run chat), dans le dossier courant
   octave --chat --chatgpt   Chat avec les seules connexions ChatGPT (comme npm run chatgpt)
   octave --gui [options]    Interface web ; la première session travaille dans le dossier courant
       --port N, --no-open, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model fournisseur/modèle, --effort niveau : options de npm run gui
-  octave update             Avancer main sur sa branche distante, puis npm ci, Python si besoin et la page
+  octave update             Avancer main sur sa branche distante, puis npm ci, préparer ce qui manque et afficher le bilan
+  octave doctor             Bilan : ce qui est prêt et ce qui manque, sans rien installer
+      --sans-gondolin, --sans-chromium : laisser de côté la micro-VM Gondolin ou le Chromium de Playwright
   octave --help             Cette aide
 Tout autre argument passe tel quel au moteur (src/cli.ts) : octave --chat --resume, octave --sessions, octave "demande".
 Les clés viennent toujours du .env.local d'Octave, jamais de celui du dossier courant ; --chatgpt n'en lit aucune.`;
 
 export type OctaveCommand =
   | { kind: "help" }
-  | { kind: "update" }
+  | { kind: "update"; skip: string[] }
+  | { kind: "doctor"; skip: string[] }
   | { kind: "gui"; args: string[] }
   | { kind: "cli"; args: string[] };
 
@@ -31,9 +35,10 @@ export class UsageError extends Error {}
 export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
   if (args.length === 0) return { kind: "cli", args: ["--chat"] };
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) return { kind: "help" };
-  if (args[0] === "update") {
-    if (args.length > 1) throw new UsageError("octave update ne prend pas d’argument.");
-    return { kind: "update" };
+  if (args[0] === "update" || args[0] === "doctor") {
+    const kind = args[0], skip = args.slice(1), unknown = skip.find(arg => !(SKIP_OPTIONS as readonly string[]).includes(arg));
+    if (unknown !== undefined) throw new UsageError(`octave ${kind} n’accepte que ${SKIP_OPTIONS.join(" et ")}, pas « ${unknown} ».`);
+    return { kind, skip };
   }
   const gui = args.filter(arg => arg === "--gui").length;
   if (gui > 1) throw new UsageError("--gui est répété.");
@@ -71,7 +76,13 @@ export interface OctaveRuntime {
 export function runOctave(args: readonly string[], runtime: OctaveRuntime): number {
   const command = parseOctaveArgs(args), { home, node, environment, say } = runtime;
   if (command.kind === "help") { say(usage); return 0; }
-  if (command.kind === "update") { runtime.update({ home, node, environment, say }); return 0; }
+  if (command.kind === "update") { runtime.update({ home, node, environment, say, skip: command.skip }); return 0; }
+  if (command.kind === "doctor") {
+    // Le bilan seul : bin/prepare.ts --bilan ne charge Gondolin qu'après avoir vérifié les dépendances.
+    runtime.handOver({ file: node, args: [join(home, "bin/prepare.ts"), "--bilan", ...command.skip],
+      env: { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node } });
+    return 0;
+  }
   if (command.kind === "gui") runtime.ensurePage(home, say, node);
   runtime.handOver(launchFor(command, home, node, environment));
   return 0;
@@ -91,7 +102,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = runOctave(process.argv.slice(2), { home, node: process.execPath, environment: process.env, say, ensurePage, update: updateOctave, handOver });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Commande impossible.";
-    writeSync(2, error instanceof UsageError ? `[erreur] ${message}\n${usage}\n` : error instanceof UpdateRefusal ? `${message}\n` : `[erreur] ${message}\n`);
+    writeSync(2, error instanceof UsageError ? `[erreur] ${message}\n${usage}\n` : error instanceof UpdateRefusal || error instanceof UpdateIncomplete ? `${message}\n` : `[erreur] ${message}\n`);
     process.exitCode = error instanceof UsageError ? 2 : 1;
   }
 }

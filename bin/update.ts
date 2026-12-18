@@ -1,4 +1,4 @@
-// `octave update` : avance rapide de main sur sa branche amont, puis dépendances, Python si besoin, et page.
+// `octave update` : avance rapide de main sur sa branche amont, puis dépendances, et bin/prepare.ts (ce qui manque, puis bilan).
 // Les refus sont décidés par les codes de sortie de git, jamais par ses messages. Les fichiers non suivis, ignorés compris
 // (.env.local), ne sont jamais touchés : git refuse lui-même une avance rapide qui en écraserait un.
 import { spawnSync } from "node:child_process";
@@ -10,13 +10,14 @@ import { delimiter, dirname, join } from "node:path";
 /** Refus expliqué : rien n'a été modifié, le message dit quoi faire. */
 export class UpdateRefusal extends Error {}
 
+/** Mise à jour faite, mais le bilan qui la suit signale un élément manquant : il dit déjà quoi faire. */
+export class UpdateIncomplete extends Error {}
+
 /** Étapes lourdes, remplaçables dans les tests. Elles tournent après l'avance rapide, en processus séparés : elles lisent les fichiers à jour. */
 export interface UpdateSteps {
   dependencies(): void;
-  /** Le `.venv` d'Octave répond-il (Python et dill) ? */
-  pythonReady(): boolean;
-  python(): void;
-  page(): void;
+  /** bin/prepare.ts avec ces options : ce qui manque, puis le bilan. Rend son code de sortie. */
+  prepare(skip: readonly string[]): number;
 }
 
 export interface UpdateOptions {
@@ -24,6 +25,8 @@ export interface UpdateOptions {
   say: (line: string) => void;
   node?: string;
   environment?: NodeJS.ProcessEnv;
+  /** --sans-gondolin, --sans-chromium : passées à bin/prepare.ts. */
+  skip?: readonly string[];
   steps?: Partial<UpdateSteps>;
 }
 
@@ -74,16 +77,14 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
   const env = withNode(node, environment);
   const npm = existsSync(join(dirname(node), "npm")) ? join(dirname(node), "npm") : "npm";
   return {
-    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund"], { cwd: home, env }, "npm ci a échoué"),
-    // -I : ni le dossier courant ni PYTHON* ne décident de quel dill est importé.
-    pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import dill"], { cwd: home, stdio: "ignore" }).status === 0,
-    python: () => {
-      // setup:python passe par uv : son absence se dit ici plutôt que par un « spawnSync uv ENOENT ».
-      if (!findInPath("uv", env.PATH)) throw new Error("uv introuvable dans le PATH : installez-le (https://docs.astral.sh/uv/) ou ajoutez son dossier au PATH, puis relancez octave update");
-      run(node, [join(home, "scripts/setup-python.ts")], { cwd: home, env }, "La préparation de Python a échoué");
+    // --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
+    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci a échoué"),
+    // bin/prepare.ts est relu sur disque : c'est la version tout juste récupérée qui décide quoi préparer.
+    prepare: skip => {
+      const result = spawnSync(node, [join(home, "bin/prepare.ts"), ...skip], { cwd: home, env, stdio: "inherit" });
+      if (result.error) throw new Error(`bin/prepare.ts n'a pas pu être lancé (${result.error.message}).`);
+      return result.status ?? 1;
     },
-    // bin/page.ts est relu sur disque : c'est la version tout juste récupérée qui construit la page.
-    page: () => run(node, [join(home, "bin/page.ts"), "--force"], { cwd: home, env }, "La construction de la page a échoué"),
   };
 }
 
@@ -137,13 +138,7 @@ export function updateOctave(options: UpdateOptions): void {
 
   say("Dépendances (npm ci)…");
   steps.dependencies();
-  // setup:python recrée le .venv : seulement s'il ne répond plus, ou si la recette n'est plus celle de son tampon.
-  let stamp = "";
-  try { stamp = readFileSync(join(home, PYTHON_STAMP), "utf8").trim(); } catch { /* .venv d'avant le tampon, ou absent. */ }
-  if (!steps.pythonReady() || stamp !== pythonRecipe(home)) {
-    say("Python (npm run setup:python)…");
-    steps.python();
-  }
-  steps.page();
-  say(before === after ? "Octave est à jour." : `Octave est à jour : ${short(before)} → ${short(after)}.`);
+  const done = before === after ? "Octave est à jour" : `Octave est à jour : ${short(before)} → ${short(after)}`;
+  if (steps.prepare(options.skip ?? []) !== 0) throw new UpdateIncomplete(`${done}, mais le bilan signale un élément manquant : suivez ses indications, puis vérifiez avec octave doctor.`);
+  say(`${done}.`);
 }

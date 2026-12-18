@@ -9,9 +9,12 @@ import type { TestContext } from "node:test";
 import { launchFor, parseOctaveArgs, runOctave, usage, UsageError } from "../bin/octave.ts";
 import type { Launch, OctaveRuntime } from "../bin/octave.ts";
 import { PAGE_STAMP, buildPage, ensurePage, pageFingerprint, pageState } from "../bin/page.ts";
-import { PYTHON_STAMP, UpdateRefusal, defaultSteps, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
+import { RUNNER, chromiumReady, defaultPrepareSteps, formatReadiness, prepareOctave, readiness, readinessFailed, runnerVersion, wantedFrom } from "../bin/prepare.ts";
+import type { PrepareSteps, Probe } from "../bin/prepare.ts";
+import { PYTHON_STAMP, UpdateIncomplete, UpdateRefusal, pythonRecipe, shellQuote, updateOctave, withNodeFallback } from "../bin/update.ts";
 import type { UpdateOptions } from "../bin/update.ts";
 import { Engines } from "../gui/server/launch.ts";
+import { createGondolinSetup } from "../src/infra/gondolin-setup.ts";
 import { DEFAULT_MODEL } from "../src/models.ts";
 
 const repo = realpathSync(join(import.meta.dirname, ".."));
@@ -23,12 +26,17 @@ function temporary(t: TestContext): string {
   return root;
 }
 
-test("octave lit ses arguments : chat par défaut, --gui n'importe où, update seul, le reste au moteur", () => {
+test("octave lit ses arguments : chat par défaut, --gui n'importe où, update et doctor avec leurs seules options, le reste au moteur", () => {
   assert.deepEqual(parseOctaveArgs([]), { kind: "cli", args: ["--chat"] });
   assert.deepEqual(parseOctaveArgs(["--help"]), { kind: "help" });
   assert.deepEqual(parseOctaveArgs(["-h"]), { kind: "help" });
-  assert.deepEqual(parseOctaveArgs(["update"]), { kind: "update" });
-  assert.throws(() => parseOctaveArgs(["update", "--force"]), UsageError);
+  assert.deepEqual(parseOctaveArgs(["update"]), { kind: "update", skip: [] });
+  assert.deepEqual(parseOctaveArgs(["update", "--sans-gondolin"]), { kind: "update", skip: ["--sans-gondolin"] });
+  assert.throws(() => parseOctaveArgs(["update", "--force"]), (error: Error) => error instanceof UsageError
+    && error.message === "octave update n’accepte que --sans-gondolin et --sans-chromium, pas « --force ».");
+  assert.deepEqual(parseOctaveArgs(["doctor"]), { kind: "doctor", skip: [] });
+  assert.deepEqual(parseOctaveArgs(["doctor", "--sans-chromium", "--sans-gondolin"]), { kind: "doctor", skip: ["--sans-chromium", "--sans-gondolin"] });
+  assert.throws(() => parseOctaveArgs(["doctor", "maintenant"]), UsageError);
   assert.deepEqual(parseOctaveArgs(["--gui"]), { kind: "gui", args: [] });
   assert.deepEqual(parseOctaveArgs(["--gui", "--no-open", "--port", "4100"]), { kind: "gui", args: ["--no-open", "--port", "4100"] });
   assert.deepEqual(parseOctaveArgs(["--resume", "--gui"]), { kind: "gui", args: ["--resume"] });
@@ -59,7 +67,7 @@ test("octave passe toujours le .env.local d'Octave et ajoute le Node figé en fi
   assert.equal(shellQuote("/Users/a b/l'octave"), "'/Users/a b/l'\\''octave'");
 });
 
-test("octave vérifie la page avant de céder la place au lanceur, et seulement pour --gui", () => {
+test("octave vérifie la page avant de céder la place au lanceur, et seulement pour --gui ; doctor cède la place au bilan", () => {
   const calls: string[] = [], launches: Launch[] = [], said: string[] = [], updates: UpdateOptions[] = [];
   const runtime: OctaveRuntime = { home: "/opt/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
     ensurePage: () => { calls.push("page"); }, update: options => { calls.push("update"); updates.push(options); },
@@ -72,8 +80,13 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   assert.deepEqual(calls, ["lancement"], "le chat ne construit rien");
   assert.deepEqual(launches[1]!.args.slice(1), ["/opt/octave/src/cli.ts", "--chat"]);
   calls.length = 0;
-  runOctave(["update"], runtime);
-  assert.deepEqual([calls, updates[0]!.home, updates[0]!.node], [["update"], "/opt/octave", "/opt/node/bin/node"]);
+  runOctave(["update", "--sans-chromium"], runtime);
+  assert.deepEqual([calls, updates[0]!.home, updates[0]!.node, updates[0]!.skip], [["update"], "/opt/octave", "/opt/node/bin/node", ["--sans-chromium"]]);
+  calls.length = 0;
+  runOctave(["doctor", "--sans-gondolin"], runtime);
+  assert.deepEqual(calls, ["lancement"], "le bilan seul : ni page ni mise à jour");
+  assert.deepEqual([launches[2]!.file, launches[2]!.args], ["/opt/node/bin/node", ["/opt/octave/bin/prepare.ts", "--bilan", "--sans-gondolin"]]);
+  assert.deepEqual([launches[2]!.env.OCTAVE_HOME, launches[2]!.env.PATH], ["/opt/octave", "/usr/bin:/opt/node/bin"]);
   calls.length = 0;
   runOctave(["--help"], runtime);
   assert.deepEqual([calls, said], [[], [usage]]);
@@ -207,7 +220,10 @@ test("install.sh écrit une commande octave qui fige Node et le dépôt, utilisa
   assert.equal(sessions.stdout.trim(), `Aucune session dans ${join(project, "journaux")}`);
   const wrong = run(["update", "maintenant"]);
   assert.equal(wrong.status, 2);
-  assert.match(wrong.stderr, /octave update ne prend pas d’argument/);
+  assert.match(wrong.stderr, /octave update n’accepte que --sans-gondolin et --sans-chromium/);
+  const doctor = run(["doctor", "--vite"]);
+  assert.equal(doctor.status, 2);
+  assert.match(doctor.stderr, /octave doctor n’accepte que/);
 });
 
 test("install.sh se relance sans dommage et ne remplace jamais un octave qui n'est pas le sien", { timeout: 60_000 }, t => {
@@ -312,6 +328,44 @@ test("install.sh refuse un Node trop ancien ou un outil absent, avant d'écrire 
   assert.match(unknown.stderr, /option inconnue « --vite »/);
 });
 
+test("install.sh passe ses options de saut à bin/prepare.ts, en dernier, et sort avec le code de son bilan", { timeout: 30_000 }, t => {
+  // Copie du script dans un faux dépôt : npm à côté du Node et bin/prepare.ts y sont des doublures, rien ne touche le vrai dépôt.
+  const root = temporary(t), copy = join(root, "octave"), tools = join(root, "node-bin"), log = join(root, "journal");
+  mkdirSync(join(copy, "scripts"), { recursive: true });
+  mkdirSync(join(copy, "bin"));
+  copyFileSync(installer, join(copy, "scripts/install.sh"));
+  writeFileSync(join(copy, "bin/prepare.ts"), `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.JOURNAL, "prepare " + JSON.stringify([process.cwd(), ...process.argv.slice(2)]) + "\\n");
+console.log("Bilan factice");
+process.exitCode = Number(process.env.BILAN ?? 0);
+`);
+  mkdirSync(tools);
+  symlinkSync(process.execPath, join(tools, "node"));
+  writeFileSync(join(tools, "npm"), "#!/bin/sh\necho \"npm $*\" >> \"$JOURNAL\"\n", { mode: 0o755 });
+  writeFileSync(join(tools, "uv"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const run = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync("/bin/bash", [join(copy, "scripts/install.sh"), ...args], { cwd: root, encoding: "utf8", timeout: 30_000,
+    env: { PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`, HOME: root, OCTAVE_BIN_DIR: join(root, "bin"), JOURNAL: log, ...env } });
+  const journal = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+
+  const ok = run(["--sans-gondolin", "--sans-chromium"]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(journal(), ["npm ci --no-audit --no-fund --include=optional", `prepare ${JSON.stringify([copy, "--sans-gondolin", "--sans-chromium"])}`]);
+  assert.equal(ok.stdout.trim().split("\n").at(-1), "Bilan factice", "le bilan clôture la sortie");
+
+  rmSync(log);
+  rmSync(join(root, "bin"), { recursive: true });
+  const missing = run([], { BILAN: "1" });
+  assert.equal(missing.status, 1, "un élément manque : l'installation échoue");
+  assert.ok(readFileSync(join(root, "bin/octave"), "utf8").includes(`OCTAVE_HOME='${copy}'`), "la commande est quand même écrite, pour octave doctor");
+  assert.deepEqual(journal().at(-1), `prepare ${JSON.stringify([copy])}`);
+
+  rmSync(log);
+  const offline = run(["--offline", "--sans-chromium"]);
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.deepEqual(journal(), [], "ni npm ni préparation");
+  assert.match(offline.stdout, /Sans réseau : .*Gondolin et Chromium sautés\. octave doctor dira ce qui manque\./);
+});
+
 // Dépôts git temporaires, sans la configuration de la machine : origine nue, poste qui publie, copie d'Octave à mettre à jour.
 const gitEnvironment: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "Essai", GIT_AUTHOR_EMAIL: "essai@example.invalid", GIT_COMMITTER_NAME: "Essai", GIT_COMMITTER_EMAIL: "essai@example.invalid",
@@ -333,21 +387,17 @@ function copies(t: TestContext) {
   git(root, "init", "--quiet", "-b", "main", publisher);
   commit(publisher, ".gitignore", ".env.local\n.venv/\n", "ignorés");
   commit(publisher, "README.md", "un\n", "premier");
-  commit(publisher, "scripts/setup-python.ts", "// 3.14.2\n", "python");
   git(publisher, "remote", "add", "origin", origin);
   git(publisher, "push", "--quiet", "-u", "origin", "main");
   git(root, "clone", "--quiet", origin, home);
-  // Le .venv de l'installation, tamponné par la recette qui l'a fait, comme scripts/setup-python.ts le fait.
-  const stampPython = () => { mkdirSync(join(home, ".venv"), { recursive: true }); writeFileSync(join(home, PYTHON_STAMP), `${pythonRecipe(home)}\n`); };
-  stampPython();
   const calls: string[] = [], lines: string[] = [];
-  let pythonReady = true, dependencies = () => {};
-  const update = () => updateOctave({ home, environment: gitEnvironment, say: line => lines.push(line), steps: {
-    dependencies: () => { calls.push("npm ci"); dependencies(); }, pythonReady: () => pythonReady,
-    python: () => { calls.push("python"); stampPython(); }, page: () => calls.push("page") } });
+  let dependencies = () => {}, prepared = 0;
+  const update = (skip: string[] = []) => updateOctave({ home, environment: gitEnvironment, say: line => lines.push(line), skip, steps: {
+    dependencies: () => { calls.push("npm ci"); dependencies(); },
+    prepare: options => { calls.push(["prepare", ...options].join(" ")); return prepared; } } });
   const publish = (file: string, content: string, message: string, force = false) => { commit(publisher, file, content, message, force); git(publisher, "push", "--quiet"); };
   return { home, calls, lines, update, publish, head: () => git(home, "rev-parse", "HEAD"),
-    setPythonReady: (value: boolean) => { pythonReady = value; }, setDependencies: (step: () => void) => { dependencies = step; } };
+    setDependencies: (step: () => void) => { dependencies = step; }, setPrepared: (code: number) => { prepared = code; } };
 }
 
 test("octave update refuse hors de main, avec un fichier suivi modifié ou une divergence, sans rien toucher", { timeout: 60_000 }, t => {
@@ -394,62 +444,257 @@ test("octave update refuse hors de main, avec un fichier suivi modifié ou une d
   assert.throws(lost.update, /ne suit aucune branche distante/);
 });
 
-test("octave update avance main, garde les fichiers non suivis, puis dépendances, Python si sa recette change, et page", { timeout: 60_000 }, t => {
+test("octave update avance main, garde les fichiers non suivis, puis npm ci et bin/prepare.ts, même après une interruption", { timeout: 60_000 }, t => {
   const copy = copies(t);
   writeFileSync(join(copy.home, "brouillon.txt"), "non suivi\n");
   writeFileSync(join(copy.home, ".env.local"), "CLE=privée\n");
   copy.publish("README.md", "deux\n", "distant");
-  copy.update();
+  copy.update(["--sans-gondolin"]);
   assert.equal(copy.head(), git(copy.home, "rev-parse", "origin/main"));
   assert.equal(readFileSync(join(copy.home, "README.md"), "utf8"), "deux\n");
   assert.equal(readFileSync(join(copy.home, "brouillon.txt"), "utf8"), "non suivi\n");
   assert.equal(readFileSync(join(copy.home, ".env.local"), "utf8"), "CLE=privée\n");
-  assert.deepEqual(copy.calls, ["npm ci", "page"], "Python prêt et recette inchangée");
+  assert.deepEqual(copy.calls, ["npm ci", "prepare --sans-gondolin"], "les options de saut vont à bin/prepare.ts");
   assert.match(copy.lines.at(-1)!, /^Octave est à jour : [0-9a-f]{7} → [0-9a-f]{7}\.$/);
 
-  // Une mise à jour interrompue après l'avance rapide : la relance applique quand même la nouvelle recette de Python.
+  // Une mise à jour interrompue après l'avance rapide : la relance refait dépendances et préparation.
   copy.calls.length = 0;
-  copy.publish("scripts/setup-python.ts", "// 3.14.3\n", "python");
+  copy.publish("README.md", "trois\n", "distant");
   copy.setDependencies(() => { throw new Error("npm ci a échoué (code 1)."); });
-  assert.throws(copy.update, /npm ci a échoué/);
+  assert.throws(() => copy.update(), /npm ci a échoué/);
   copy.setDependencies(() => {});
   copy.update();
-  assert.deepEqual(copy.calls, ["npm ci", "npm ci", "python", "page"], "recette de Python changée");
+  assert.deepEqual(copy.calls, ["npm ci", "npm ci", "prepare"]);
   assert.ok(copy.lines.includes(`Déjà à jour (${copy.head().slice(0, 7)}).`));
-  copy.calls.length = 0;
-  copy.update();
-  assert.deepEqual(copy.calls, ["npm ci", "page"], "tampon à jour : Python n'est pas refait");
+  assert.equal(copy.lines.at(-1), "Octave est à jour.");
 
+  // Le bilan signale un manque : la mise à jour est faite, mais la commande échoue en le disant.
   copy.calls.length = 0;
-  copy.setPythonReady(false);
-  copy.update();
-  assert.deepEqual(copy.calls, ["npm ci", "python", "page"], ".venv qui ne répond plus");
+  copy.setPrepared(1);
+  copy.publish("README.md", "quatre\n", "distant");
+  assert.throws(() => copy.update(), (error: Error) => error instanceof UpdateIncomplete
+    && /^Octave est à jour : [0-9a-f]{7} → [0-9a-f]{7}, mais le bilan signale un élément manquant/.test(error.message));
+  assert.equal(copy.head(), git(copy.home, "rev-parse", "origin/main"));
+  copy.setPrepared(0);
 
   // Des commits locaux en avance, rien de nouveau en amont : rien à récupérer, les étapes passent.
   copy.calls.length = 0;
-  copy.setPythonReady(true);
   commit(copy.home, "local.txt", "local\n", "local");
   const local = copy.head();
   copy.update();
   assert.equal(copy.head(), local);
   assert.ok(copy.lines.includes("main a des commits locaux absents de origin/main : rien à récupérer."));
-  assert.deepEqual(copy.calls, ["npm ci", "page"]);
+  assert.deepEqual(copy.calls, ["npm ci", "prepare"]);
 });
 
-test("octave update interroge le Python d’Octave isolé, depuis le dépôt, quel que soit le dossier courant", t => {
-  const home = temporary(t), elsewhere = temporary(t);
+// Une machine simulée pour le bilan : les vraies lignes de Réglages → Sandbox (createGondolinSetup), avec des dépendances injectées.
+// `missing` liste ce qui manque : project, guest, image, vmm, uv, page, chromium.
+function machine(platform: string, arch: string, ...missing: string[]) {
+  const absent = new Set(missing);
+  const setup = createGondolinSetup({ platform, arch,
+    exists: path => !(path.endsWith("/dill") && absent.has("project")) && !(path.endsWith("/bin/python3") && absent.has("guest")),
+    executable: name => absent.has(name === "uv" ? "uv" : "vmm") ? undefined : `/outils/${name.split("/").at(-1)}`,
+    image: async () => absent.has("image") ? undefined : "/images/alpine" });
+  const probe: Probe = { platform, arch, sandbox: () => setup.status(), page: () => absent.has("page") ? "missing" : "current",
+    chromium: () => !absent.has("chromium") };
+  return { probe, absent };
+}
+
+// Étapes notées ; chacune peut réparer un élément de la machine simulée.
+function noted(absent: Set<string>, fixes: Partial<Record<keyof PrepareSteps, string>> = {}, failing: (keyof PrepareSteps)[] = []) {
+  const calls: string[] = [];
+  const step = (name: keyof PrepareSteps) => () => {
+    calls.push(name);
+    if (failing.includes(name)) throw new Error(`${name} a échoué (code 1).`);
+    if (fixes[name]) for (const item of fixes[name]!.split(" ")) absent.delete(item);
+  };
+  const steps: PrepareSteps = { reinstallRunner: step("reinstallRunner"), pythonReady: () => !absent.has("project"), python: step("python"),
+    page: step("page"), gondolin: step("gondolin"), browser: step("browser") };
+  return { steps, calls };
+}
+
+function pythonHome(t: TestContext): string {
+  const home = temporary(t);
+  mkdirSync(join(home, "scripts"));
+  writeFileSync(join(home, "scripts/setup-python.ts"), "// 3.14.2\n");
+  mkdirSync(join(home, ".venv"));
+  writeFileSync(join(home, PYTHON_STAMP), `${pythonRecipe(home)}\n`);
+  return home;
+}
+
+test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Chromium, et dit quoi faire pour chaque manque", async () => {
+  const home = "/Users/a b/octave", everything = { gondolin: true, chromium: true };
+  const ready = await readiness(home, everything, machine("darwin", "arm64").probe);
+  assert.deepEqual(ready.map(line => [line.state, line.label]), [
+    ["ready", "Plateforme prise en charge"], ["ready", "Python du projet (dill)"], ["ready", "Python Linux invité"],
+    ["ready", "Image Alpine (alpine-base:latest)"], ["ready", "Moteur de VM (krun)"], ["ready", "uv pour la préparation"],
+    ["ready", "Page de l'interface web"], ["ready", "Chromium (vérifications web, navigateur des agents)"]]);
+  assert.equal(readinessFailed(ready), false);
+  assert.match(formatReadiness(ready), /^Bilan d'Octave :\n {2}Prêt {7}Plateforme prise en charge\n[\s\S]*\nTout est prêt\.$/);
+
+  const missing = await readiness(home, everything, machine("darwin", "arm64", "vmm", "guest", "chromium", "page", "uv").probe);
+  assert.equal(readinessFailed(missing), true);
+  const text = formatReadiness(missing);
+  assert.ok(text.includes(`  Manquant   Moteur de VM (krun) : relancez '/Users/a b/octave'/scripts/install.sh : il réinstalle le paquet ${RUNNER}`), text);
+  assert.ok(text.includes("  Manquant   Python Linux invité : lancez cd '/Users/a b/octave' && npm run setup:gondolin"), text);
+  assert.ok(text.includes("  Manquant   Chromium (vérifications web, navigateur des agents) : lancez cd '/Users/a b/octave' && npm run setup:browser"), text);
+  assert.ok(text.includes("  Manquant   Page de l'interface web : octave --gui la construit au lancement"), text);
+  assert.ok(text.includes("  Manquant   uv pour la préparation : installez uv (https://docs.astral.sh/uv/)"), text);
+  assert.ok(text.includes("  Prêt       Image Alpine (alpine-base:latest)"), text);
+  assert.match(text, /\nIl manque 5 éléments : suivez les indications ci-dessus, puis vérifiez avec octave doctor\.$/);
+
+  // Sous Linux, QEMU n'est pas installé pour vous : la commande à lancer est donnée.
+  const linux = formatReadiness(await readiness(home, everything, machine("linux", "x64", "vmm").probe));
+  assert.ok(linux.includes("  Manquant   Moteur de VM (QEMU) : installez QEMU vous-même : sudo apt install qemu-system-x86 (Debian, Ubuntu)"), linux);
+  const arm = formatReadiness(await readiness(home, everything, machine("linux", "arm64", "vmm").probe));
+  assert.ok(arm.includes("sudo apt install qemu-system-arm (Debian, Ubuntu) ou sudo dnf install qemu-system-aarch64 (Fedora)"), arm);
+});
+
+test("sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n'est qu'un avertissement", async () => {
+  const { probe, absent } = machine("linux", "riscv64", "guest", "image", "vmm");
+  const { steps, calls } = noted(absent);
+  const said: string[] = [];
+  const lines = await prepareOctave("/opt/octave", wantedFrom([]), steps, probe, line => said.push(line));
+  assert.deepEqual(lines.filter(line => line.state !== "ready").map(line => [line.state, line.label]), [["warning", "Plateforme prise en charge"]]);
+  assert.ok(!lines.some(line => /invité|Image|Moteur/.test(line.label)), "ni invité, ni image, ni moteur de VM");
+  assert.equal(readinessFailed(lines), false);
+  assert.match(formatReadiness(lines), /Attention {2}Plateforme prise en charge : Gondolin demande macOS ou Linux[^\n]*\n[\s\S]*\nTout ce qui est exigé est prêt\.$/);
+  assert.ok(!calls.includes("gondolin") && !calls.includes("reinstallRunner"), calls.join());
+});
+
+test("moteur de VM absent après npm ci : réinstallation tentée, puis échec clair s'il manque toujours", async t => {
+  const home = pythonHome(t);
+  const broken = machine("darwin", "arm64", "vmm");
+  const failed = noted(broken.absent);
+  const said: string[] = [];
+  const lines = await prepareOctave(home, wantedFrom([]), failed.steps, broken.probe, line => said.push(line));
+  assert.deepEqual(failed.calls, ["reinstallRunner", "page"], "rien d'autre ne manquait");
+  assert.deepEqual(said, [`Moteur de VM absent : réinstallation de ${RUNNER}…`, `Le moteur de VM manque toujours après la réinstallation de ${RUNNER}.`]);
+  assert.equal(readinessFailed(lines), true);
+  assert.ok(formatReadiness(lines).includes("  Manquant   Moteur de VM (krun)"));
+
+  const repaired = machine("darwin", "arm64", "vmm");
+  const fixed = noted(repaired.absent, { reinstallRunner: "vmm" });
+  const after = await prepareOctave(home, wantedFrom([]), fixed.steps, repaired.probe, () => {});
+  assert.equal(readinessFailed(after), false);
+  assert.equal(after.find(line => line.label === "Moteur de VM (krun)")?.state, "ready");
+
+  // Sous Linux, rien à réinstaller : QEMU vient du système.
+  const linux = machine("linux", "x64", "vmm");
+  const untouched = noted(linux.absent);
+  assert.equal(readinessFailed(await prepareOctave(home, wantedFrom([]), untouched.steps, linux.probe, () => {})), true);
+  assert.ok(!untouched.calls.includes("reinstallRunner"));
+});
+
+test("la préparation ne refait Gondolin, Chromium et Python que s'ils manquent, et continue après un échec", async t => {
+  const home = pythonHome(t);
+  const ready = machine("darwin", "arm64");
+  const nothing = noted(ready.absent);
+  assert.equal(readinessFailed(await prepareOctave(home, wantedFrom([]), nothing.steps, ready.probe, () => {})), false);
+  assert.deepEqual(nothing.calls, ["page"], "tout est prêt : seule la page est reconstruite");
+
+  const empty = machine("darwin", "arm64", "guest", "image", "chromium", "project");
+  const all = noted(empty.absent, { python: "project", gondolin: "guest image", browser: "chromium" });
+  const said: string[] = [];
+  assert.equal(readinessFailed(await prepareOctave(home, wantedFrom([]), all.steps, empty.probe, line => said.push(line))), false);
+  assert.deepEqual(all.calls, ["python", "page", "gondolin", "browser"]);
+  assert.deepEqual(said, ["Python (npm run setup:python)…", "Gondolin (npm run setup:gondolin)…", "Chromium (npm run setup:browser)…"]);
+
+  // Recette de Python changée depuis le tampon : refaite même si le .venv répond.
+  writeFileSync(join(home, "scripts/setup-python.ts"), "// 3.14.3\n");
+  const recipe = noted(machine("darwin", "arm64").absent);
+  await prepareOctave(home, wantedFrom([]), recipe.steps, machine("darwin", "arm64").probe, () => {});
+  assert.deepEqual(recipe.calls, ["python", "page"]);
+
+  // Une étape qui échoue est dite ; les suivantes tournent, et le bilan dit ce qui manque.
+  const flaky = machine("darwin", "arm64", "guest", "chromium");
+  const failing = noted(flaky.absent, { browser: "chromium" }, ["gondolin"]);
+  const messages: string[] = [];
+  const lines = await prepareOctave(home, wantedFrom([]), failing.steps, flaky.probe, line => messages.push(line));
+  assert.ok(messages.includes("Échec : Gondolin : gondolin a échoué (code 1)."), messages.join("\n"));
+  assert.ok(failing.calls.includes("browser"), "Chromium est quand même préparé");
+  assert.deepEqual(lines.filter(line => line.state === "missing").map(line => line.label), ["Python Linux invité"]);
+});
+
+test("--sans-gondolin et --sans-chromium : rien n'est préparé, et le bilan les dit sautés sans échouer", async t => {
+  const home = pythonHome(t);
+  const { probe, absent } = machine("darwin", "arm64", "vmm", "guest", "image", "chromium");
+  const { steps, calls } = noted(absent);
+  const lines = await prepareOctave(home, wantedFrom(["--sans-gondolin", "--sans-chromium"]), steps, probe, () => {});
+  assert.deepEqual(calls, ["page"]);
+  assert.equal(readinessFailed(lines), false);
+  const text = formatReadiness(lines);
+  assert.ok(text.includes("  Sauté      Moteur de VM (krun) : --sans-gondolin"), text);
+  assert.ok(text.includes("  Sauté      Chromium (vérifications web, navigateur des agents) : --sans-chromium"), text);
+  assert.match(text, /\nTout ce qui est exigé est prêt\.$/);
+  // Une seule option : l'autre élément reste exigé.
+  const half = await readiness(home, wantedFrom(["--sans-gondolin"]), probe);
+  assert.deepEqual(half.filter(line => line.state === "missing").map(line => line.label), ["Chromium (vérifications web, navigateur des agents)"]);
+});
+
+test("les étapes de préparation lancent npm sans toucher au verrou, et interrogent le Python d’Octave isolé", t => {
+  const home = temporary(t), elsewhere = temporary(t), node = join(home, "node-bin/node");
+  mkdirSync(join(home, "node-bin"));
+  // Faux npm à côté du Node : note ses arguments et modifie le verrou, comme le ferait un npm install qui sauvegarde.
+  writeFileSync(join(home, "node-bin/npm"), "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/appels\"\necho modifié >> package-lock.json\n", { mode: 0o755 });
+  writeFileSync(join(home, "package.json"), "{}\n");
+  writeFileSync(join(home, "package-lock.json"), JSON.stringify({ packages: { [`node_modules/${RUNNER}`]: { version: "0.13.9" } } }));
+  assert.equal(runnerVersion(home), "0.13.9", "à défaut du manifeste de Gondolin, le verrou");
+  mkdirSync(join(home, "node_modules/@earendil-works/gondolin"), { recursive: true });
+  writeFileSync(join(home, "node_modules/@earendil-works/gondolin/package.json"), JSON.stringify({ optionalDependencies: { [RUNNER]: "0.14.0" } }));
+  const lock = readFileSync(join(home, "package-lock.json"));
+  const steps = defaultPrepareSteps(home, node, { PATH: "/usr/bin:/bin" });
+  steps.reinstallRunner();
+  steps.gondolin();
+  steps.browser();
+  assert.deepEqual(readFileSync(join(home, "node-bin/appels"), "utf8").trim().split("\n"), [
+    `install --no-save --include=optional --no-audit --no-fund ${RUNNER}@0.14.0`, "run --silent setup:gondolin", "run --silent setup:browser"]);
+  assert.ok(readFileSync(join(home, "package-lock.json")).equals(Buffer.concat([lock, Buffer.from("modifié\nmodifié\n")])),
+    "la réinstallation remet le verrou tel quel ; les scripts npm n'y sont pas concernés");
+  rmSync(join(home, "node_modules"), { recursive: true });
+  writeFileSync(join(home, "package-lock.json"), "{}");
+  assert.throws(() => runnerVersion(home), /version de @earendil-works\/gondolin-krun-runner-darwin-arm64 introuvable/);
+
   mkdirSync(join(home, ".venv/bin"), { recursive: true });
   // Faux Python : note son dossier et ses arguments. Sans -I et hors du dépôt, un dill.py du dossier courant serait importé.
   writeFileSync(join(home, ".venv/bin/python"), "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" > \"$(dirname \"$0\")/appel\"\n", { mode: 0o755 });
   writeFileSync(join(elsewhere, "dill.py"), "raise SystemExit(3)\n");
-  const node = "/opt/node/bin/node";
-  const steps = defaultSteps(home, node, { PATH: "/usr/bin:/bin" });
   const cwd = process.cwd();
   process.chdir(elsewhere);
   try { assert.equal(steps.pythonReady(), true); } finally { process.chdir(cwd); }
   assert.deepEqual(readFileSync(join(home, ".venv/bin/appel"), "utf8").trim().split("\n"), [home, "-I", "-c", "import dill"]);
   // Sans uv dans le PATH, la préparation de Python dit quoi faire au lieu de laisser setup:python échouer sur ENOENT.
-  assert.throws(() => defaultSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
+  assert.throws(() => defaultPrepareSteps(home, node, { PATH: elsewhere }).python(), /uv introuvable dans le PATH : installez-le/);
+});
+
+test("Chromium est prêt quand l'exécutable que Playwright attend, dans le dossier de setup:browser, est complet", t => {
+  const home = temporary(t), browsers = join(home, ".harness-state/browsers");
+  assert.equal(chromiumReady(home, process.execPath, {}), false, "sans Playwright");
+  // Faux Playwright : l'exécutable attendu dépend du dossier des navigateurs qu'il reçoit, comme le vrai.
+  mkdirSync(join(home, "node_modules/playwright"), { recursive: true });
+  writeFileSync(join(home, "node_modules/playwright/index.mjs"),
+    "export const chromium = { executablePath: () => `${process.env.PLAYWRIGHT_BROWSERS_PATH}/chromium-1259/chrome-mac/Chromium` };\n");
+  assert.equal(chromiumReady(home, process.execPath, { PLAYWRIGHT_BROWSERS_PATH: "/ailleurs" }), false, "absent");
+  mkdirSync(join(browsers, "chromium-1259/chrome-mac"), { recursive: true });
+  writeFileSync(join(browsers, "chromium-1259/chrome-mac/Chromium"), "");
+  assert.equal(chromiumReady(home, process.execPath, {}), false, "téléchargement interrompu : pas de marqueur");
+  writeFileSync(join(browsers, "chromium-1259/INSTALLATION_COMPLETE"), "");
+  assert.equal(chromiumReady(home, process.execPath, { PLAYWRIGHT_BROWSERS_PATH: "/ailleurs" }), true);
+  // Une nouvelle version de Playwright attend une autre révision : encore absente, elle sera installée.
+  writeFileSync(join(home, "node_modules/playwright/index.mjs"),
+    "export const chromium = { executablePath: () => `${process.env.PLAYWRIGHT_BROWSERS_PATH}/chromium-1260/chrome-mac/Chromium` };\n");
+  assert.equal(chromiumReady(home, process.execPath, {}), false);
+});
+
+test("bin/prepare.ts refuse une option inconnue et dit de relancer l'installation sans node_modules", t => {
+  const unknown = spawnSync(process.execPath, [join(repo, "bin/prepare.ts"), "--vite"], { encoding: "utf8" });
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /option inconnue « --vite »/);
+  const root = temporary(t);
+  for (const file of ["bin/prepare.ts", "bin/page.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  const bare = spawnSync(process.execPath, [join(root, "bin/prepare.ts"), "--bilan"], { encoding: "utf8" });
+  assert.equal(bare.status, 1);
+  assert.equal(bare.stderr.trim(), `Dépendances absentes (${join(root, "node_modules")}) : relancez ${root}/scripts/install.sh.`);
 });
 
 test("setup:python garde le Python invité de Gondolin, même interrompu, et tamponne le .venv", { timeout: 30_000 }, t => {

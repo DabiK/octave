@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installe la commande `octave` : dépendances (npm ci), Python (npm run setup:python), page de l'interface web,
-# puis un petit script dans ${OCTAVE_BIN_DIR:-$HOME/.local/bin} qui fige le chemin de Node et celui de ce dépôt.
-# Relancer ce script est sans risque : il refait les étapes et remplace la commande qu'il a lui-même écrite, jamais une autre.
+# Installe la commande `octave` : dépendances (npm ci), puis un petit script dans ${OCTAVE_BIN_DIR:-$HOME/.local/bin} qui fige
+# le chemin de Node et celui de ce dépôt, puis bin/prepare.ts : moteur de VM, Python, page, Gondolin et Chromium, et le bilan.
+# Relancer ce script est sans risque : il ne refait que ce qui manque et ne remplace que la commande qu'il a lui-même écrite.
 # Bash 3.2 (macOS) suffit.
 set -euo pipefail
 # Un CDPATH exporté ferait imprimer leur dossier aux cd des substitutions ci-dessous.
@@ -11,10 +11,13 @@ marker='octave-harness-command'
 
 usage() {
   cat <<'EOF'
-Usage : scripts/install.sh [--offline] [--force]
-  --offline   N'écrire que la commande : ni npm ci, ni Python, ni construction de la page (aussi : OCTAVE_INSTALL_OFFLINE=1).
-              La page se construira au premier octave --gui.
-  --force     Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
+Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--force] [--offline]
+  --sans-gondolin  Ne pas préparer la micro-VM Gondolin des sous-agents (moteur de VM, Python Linux invité, image Alpine).
+  --sans-chromium  Ne pas installer le Chromium de Playwright (vérifications web, navigateur des agents).
+  --force          Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
+  --offline        N'écrire que la commande, sans rien télécharger ni préparer (aussi : OCTAVE_INSTALL_OFFLINE=1).
+                   octave doctor dira ensuite ce qui manque.
+Sans --offline, l'installation finit par un bilan et échoue si un élément manque.
 Variables : OCTAVE_BIN_DIR (dossier de la commande, défaut ~/.local/bin), OCTAVE_NODE (Node à figer, défaut celui du PATH).
 EOF
 }
@@ -24,10 +27,13 @@ fail() { printf 'install.sh : %s\n' "$*" >&2; exit 1; }
 offline=${OCTAVE_INSTALL_OFFLINE:-}
 [ "$offline" = 0 ] && offline=
 force=
+# Mots fixes, passés tels quels à bin/prepare.ts : une chaîne plutôt qu'un tableau, vide sans erreur sous set -u en Bash 3.2.
+skip=
 for arg in "$@"; do
   case $arg in
     --offline) offline=1 ;;
     --force) force=1 ;;
+    --sans-gondolin|--sans-chromium) skip="$skip $arg" ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'install.sh : option inconnue « %s ».\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
@@ -87,12 +93,8 @@ fi
 cd "$repo"
 if [ -z "$offline" ]; then
   echo "Dépendances (npm ci)…"
-  npm ci --no-audit --no-fund
-  echo "Python (npm run setup:python)…"
-  npm run --silent setup:python
-  "$node" bin/page.ts --force
-else
-  echo "Sans réseau : npm ci, Python et construction de la page sautés."
+  # --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
+  npm ci --no-audit --no-fund --include=optional
 fi
 
 mkdir -p "$bin_dir"
@@ -118,6 +120,7 @@ chmod 755 "$tmp"
 mv -f "$tmp" "$target"
 trap - EXIT
 echo "Commande écrite : $target (Node : $node ; Octave : $repo)"
+echo "Essayez : octave --help"
 
 case ":$user_path:" in
   *":$bin_dir:"* | *":$bin_dir/:"*)
@@ -131,4 +134,11 @@ case ":$user_path:" in
     echo "  export PATH=$(quote "$bin_dir"):\"\$PATH\"" >&2
     ;;
 esac
-echo "Essayez : octave --help"
+
+if [ -n "$offline" ]; then
+  echo "Sans réseau : npm ci, moteur de VM, Python, page, Gondolin et Chromium sautés. octave doctor dira ce qui manque."
+  exit 0
+fi
+# En dernier, pour que le bilan clôture la sortie ; son code de sortie est celui de l'installation.
+# shellcheck disable=SC2086 # $skip : mots fixes séparés par des espaces.
+exec "$node" bin/prepare.ts $skip
