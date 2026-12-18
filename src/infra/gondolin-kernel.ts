@@ -4,6 +4,7 @@ import { constants } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { finished } from "node:stream/promises";
+import { SESSION_ID_PATTERN } from "../session-log.ts";
 import { gondolinPaths } from "./gondolin-paths.ts";
 import { normalizeVfsPath, ReadonlyProvider, RealFSProvider, SandboxVfsProvider, VM } from "@earendil-works/gondolin";
 import type { VfsHookContext, VirtualProvider, VMOptions } from "@earendil-works/gondolin";
@@ -184,7 +185,7 @@ function vmOptions({ authorize, image, readonly }: Options,
   };
 }
 
-function run(vm: VM, { signal, snapshot, cwd, isolatedRoot }: KernelLaunch): KernelProcess {
+function run(vm: VM, { signal, snapshot, cwd, isolatedRoot, sessionId }: KernelLaunch): KernelProcess {
   const guestCwd = isolatedRoot ? posix.join(guestRoot, relative(isolatedRoot, cwd)) : guestRoot;
   const stdin = new PassThrough();
   const controller = new AbortController();
@@ -193,7 +194,8 @@ function run(vm: VM, { signal, snapshot, cwd, isolatedRoot }: KernelLaunch): Ker
     env: { PYTHONPATH: "/tmp/harness:/tmp/deps", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
       PATH: "/tmp/py/bin:/usr/local/bin:/usr/bin:/bin", HOME: "/tmp", HARNESS_NETWORK_MODE: "restricted",
       // Le DNS de la VM rend des adresses fictives ; l'hôte, lui, refuse les adresses internes.
-      HARNESS_NETWORK_GUARD: "host" },
+      HARNESS_NETWORK_GUARD: "host",
+      ...(sessionId && SESSION_ID_PATTERN.test(sessionId) ? { OCTAVE_SESSION_ID: sessionId } : {}) },
   });
   const stdout = exec.stdout!, stderr = exec.stderr!;
   let exitCode: number | null = null, signalCode: NodeJS.Signals | null = null;

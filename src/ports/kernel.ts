@@ -28,6 +28,8 @@ export interface KernelLaunch {
   readonly signal?: AbortSignal;
   /** Répertoire privé du parent à exposer en lecture seule pour la restauration. */
   readonly snapshot?: string;
+  /** Session du moteur, exposée au Python par OCTAVE_SESSION_ID. */
+  readonly sessionId?: string;
 }
 
 export interface KernelLauncher {

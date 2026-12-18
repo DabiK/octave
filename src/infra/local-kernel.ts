@@ -11,10 +11,10 @@ export const localKernelRoot = fileURLToPath(new URL(
 ));
 
 export const localKernel: KernelLauncher = {
-  async start({ cwd, signal }) {
+  async start({ cwd, signal, sessionId }) {
     signal?.throwIfAborted();
     const binDir = join(localKernelRoot, "scripts/bin");
-    const environment = kernelEnvironment(join(localKernelRoot, "python"), binDir);
+    const environment = kernelEnvironment(join(localKernelRoot, "python"), binDir, process.env, sessionId);
     let child;
     try {
       child = spawn(join(localKernelRoot, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),

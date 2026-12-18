@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
+import { SESSION_ID_PATTERN } from "./session-log.ts";
 
 /** An explicit environment, not a copy of the provider/CLI host's environment. */
-export function kernelEnvironment(pythonPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env) {
+export function kernelEnvironment(pythonPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env, sessionId?: string) {
   const home = source.HOME || (process.platform === "win32" ? source.USERPROFILE : undefined) || homedir();
   if (!isAbsolute(home)) throw new Error("Python : HOME doit être un chemin absolu.");
   // Creating a private child also verifies that the effective HOME is writable.
@@ -40,6 +41,7 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
       ...(shell ? { PRIME_AGENT_BASH_SHELL: shell } : {}),
       PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL: journal,
       PRIME_AGENT_KERNEL_OWNER_PID: String(process.pid),
+      ...(sessionId && SESSION_ID_PATTERN.test(sessionId) ? { OCTAVE_SESSION_ID: sessionId } : {}),
     };
     return { env, dispose(kernelPid?: number) {
       // The vendor journals each new process group before releasing its launch gate.

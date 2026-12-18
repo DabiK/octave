@@ -100,6 +100,25 @@ test("Gondolin monte uniquement l’espace de travail en écriture et exécute l
   assert.equal(vm.close.mock.callCount(), 1);
 });
 
+test("Gondolin transmet OCTAVE_SESSION_ID pour une session valide", async t => {
+  const vm = fake(t);
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+  const child = await gondolinKernel({ authorize: allow }).start({ ...vm.launch, sessionId });
+  const env = vm.exec.mock.calls[0]!.arguments[1].env as Record<string, string>;
+  assert.equal(env.OCTAVE_SESSION_ID, sessionId);
+  vm.finish();
+  await child.closed;
+});
+
+test("Gondolin omet OCTAVE_SESSION_ID pour un identifiant invalide", async t => {
+  const vm = fake(t);
+  const child = await gondolinKernel({ authorize: allow }).start({ ...vm.launch, sessionId: "pas-un-uuid" });
+  const env = vm.exec.mock.calls[0]!.arguments[1].env as Record<string, string>;
+  assert.equal(Object.hasOwn(env, "OCTAVE_SESSION_ID"), false);
+  vm.finish();
+  await child.closed;
+});
+
 test("Gondolin monte la copie Git entière et conserve le sous-dossier de départ", async t => {
   const vm = fake(t);
   mkdirSync(join(vm.launch.cwd, "src"));
