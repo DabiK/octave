@@ -20,8 +20,9 @@ Fonctionnalité: TUI attachée au moteur détaché (lot T1)
   Scénario: le texte en cours et les cellules arrivent en direct
     Étant donné une TUI attachée
     Quand le principal écrit sa réponse et exécute une cellule Python
-    Alors le moteur relaie le texte en cours et l'activité des cellules à chaque client
-    Et ces trames ne sont pas écrites dans le journal et ne contiennent aucun secret
+    Alors le moteur relaie le texte en cours, la réflexion lisible et l'activité des cellules à chaque client
+    Et la TUI n'affiche pas la réflexion
+    Et ces trames ne sont pas écrites dans le journal et ne contiennent ni secret ni signature de réflexion
 
   Scénario: un message envoyé par un autre client s'affiche dans la TUI
     Étant donné une TUI attachée et un second client connecté

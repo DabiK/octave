@@ -35,8 +35,8 @@ export function turnFailure(reason: string): Error { return new AgentRunError(re
 
 const writers = new WeakMap<FakeEngine, Map<string, (event: unknown) => void>>();
 
-/** Texte en cours d'écriture d'un agent : relayé en direct par le hub, jamais journalisé. */
-export function writeLive(engine: FakeEngine, text: string, agentId = "main"): void {
+/** Événement Pi d'un agent remis au seul relais du direct du hub. */
+function relay(engine: FakeEngine, agentId: string): (event: unknown) => void {
   const byAgent = writers.get(engine) ?? new Map<string, (event: unknown) => void>();
   writers.set(engine, byAgent);
   let emit = byAgent.get(agentId);
@@ -46,7 +46,29 @@ export function writeLive(engine: FakeEngine, text: string, agentId = "main"): v
     emit = event => listener(event);
     byAgent.set(agentId, emit);
   }
-  emit({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text }] } });
+  return emit;
+}
+
+/** Texte en cours d'écriture d'un agent : relayé en direct par le hub, jamais journalisé. */
+export function writeLive(engine: FakeEngine, text: string, agentId = "main"): void {
+  relay(engine, agentId)({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text }] } });
+}
+
+/** Point d'attente de la réflexion : le message ne se termine qu'à l'étape « l'agent finit sa réflexion ». */
+export const LIVE_THINKING = "réflexion en cours";
+
+/**
+ * Message d'un agent qui réfléchit puis appelle Python. Comme dans la vraie session, chaque événement va au journal
+ * et au relais du direct ; le fournisseur y joint une signature de la réflexion.
+ */
+export async function thinkLive(engine: FakeEngine, thought: string, agentId = "main"): Promise<void> {
+  const both = (event: unknown) => { engine.agentEvent(event, agentId); relay(engine, agentId)(event); };
+  const thinking = { type: "thinking", thinking: thought, thinkingSignature: "signature-de-la-réflexion" };
+  both({ type: "message_start", message: { role: "assistant", content: [] } });
+  both({ type: "message_update", message: { role: "assistant", content: [thinking] } });
+  await engine.wait(LIVE_THINKING);
+  both({ type: "message_end", message: { role: "assistant", stopReason: "toolUse",
+    content: [thinking, { type: "toolCall", id: "fil-appel-réflexion", name: "python_repl", arguments: {} }] } });
 }
 
 /** Cellule écrite par un agent : début (code), attente éventuelle, activité Python, fin. */

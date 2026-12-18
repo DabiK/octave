@@ -223,6 +223,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step-meta { margin-left: auto; padding-left: 12px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .step-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--panel); }
 .step.bad .step-body { border-top-color: var(--red-line); }
+.message.md.thinking-text { font-size: 14px; color: var(--muted); }
 .code { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; color: var(--text); overflow-x: auto; white-space: pre; tab-size: 4; }
 /* Jetons de highlight.js (classes hljs-*), rendus en <span> par la vue Code. */
 .hljs-keyword, .hljs-doctag, .hljs-template-tag, .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: var(--code-keyword); }

@@ -39,7 +39,8 @@ type ModelChoice = { provider: string; id: string; name: string };
 export type ChatAgentEvent =
   | { type: "agent_start" }
   | { type: "message_start" | "message_update" | "message_end"; message: Pick<AssistantMessage, "role" | "usage" | "stopReason"> & {
-      content: Extract<AssistantMessage["content"][number], { type: "text" }>[] } }
+      // Le moteur relaie aussi la réflexion lisible ; la TUI ne garde que le texte.
+      content: (Extract<AssistantMessage["content"][number], { type: "text" }> | { type: "thinking"; thinking: string })[] } }
   | { type: "tool_execution_start"; toolName: string }
   | { type: "tool_execution_end"; toolName: string; isError: boolean };
 export interface ChatAgent {

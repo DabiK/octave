@@ -46,6 +46,50 @@ function lineOf(state: AppState, agentId: string): ThreadItem[] {
   return state.conversations[agentId] ??= [];
 }
 
+/** Réflexion lisible d'un message relayé en direct : blocs non masqués et non vides, joints par un saut de paragraphe. */
+function liveThinking(message: unknown): string {
+  if (!isFields(message) || message.role !== "assistant" || !Array.isArray(message.content)) return "";
+  return message.content.flatMap(block => isFields(block) && block.type === "thinking" && block.redacted !== true
+    && typeof block.thinking === "string" && block.thinking.trim() ? [block.thinking] : []).join("\n\n");
+}
+
+/**
+ * Suit la réflexion du message en cours d'un agent. Une section par message, placée où le message a commencé :
+ * le journal peut publier la réponse avant que le direct ne livre la fin du message.
+ */
+function thinkingFrame(state: AppState, agentId: string, type: string, message: unknown): void {
+  if (type === "message_start") {
+    if (isFields(message) && message.role !== "assistant") return;
+    endThinking(state, agentId);
+    state.thinking[agentId] = { at: (agentId === "main" ? state.thread : state.conversations[agentId])?.length ?? 0 };
+  }
+  const text = liveThinking(message);
+  const current = state.thinking[agentId];
+  if (text) {
+    const line = lineOf(state, agentId);
+    const item = current?.key === undefined ? undefined : line.find(entry => entry.key === current.key);
+    if (item?.kind === "thinking") { item.text = text; item.live = true; item.partial = false; }
+    else {
+      const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
+      const at = Math.min(current?.at ?? line.length, line.length);
+      line.splice(at, 0, section);
+      // Les échecs du principal sont rangés par index dans son fil : ceux d'après la section reculent d'un rang.
+      if (line === state.thread) for (const [turn, index] of Object.entries(state.failures)) if (index >= at) state.failures[turn] = index + 1;
+      state.thinking[agentId] = { at, key: section.key };
+    }
+  }
+  if (type === "message_end") endThinking(state, agentId);
+}
+
+/** Clôt la section en cours d'un agent : fin de son message, de son travail ou du tour. */
+function endThinking(state: AppState, agentId: string): void {
+  const current = state.thinking[agentId];
+  delete state.thinking[agentId];
+  if (current?.key === undefined) return;
+  const item = (agentId === "main" ? state.thread : state.conversations[agentId])?.find(entry => entry.key === current.key);
+  if (item?.kind === "thinking") item.live = false;
+}
+
 /** `host` : cellule lancée par l'hôte hors de tout appel d'outil (amorçage du runtime). Elle reste hors du fil. */
 function newCell(state: AppState, event: JournalEvent, agentId: string, host = false): Cell {
   // Seules les cellules écrites par un agent sont numérotées : le numéro suit ce que l'utilisateur voit dans le fil.
@@ -187,10 +231,12 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     // Un nouvel appel au modèle clôt l'attente du précédent (une compaction ne se termine par aucun message d'assistant).
-    case "model_started": if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
+    // Il clôt aussi la réflexion du message précédent : rien d'un nouvel appel ne doit s'écrire dans sa section.
+    case "model_started": endThinking(state, agentId); if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
     case "agent_settled": {
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
       delete state.streaming[agentId];
+      endThinking(state, agentId);
       if (state.agents[agentId]) delete state.agents[agentId]!.retry;
       if (main) break;
       const info = agent(state, agentId), status = str(data.status);
@@ -207,6 +253,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "turn_settled":
       if (!main) break;
+      endThinking(state, "main");
       if (state.agents.main) delete state.agents.main.retry;
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main") endCell(state.cells[id], "interrupted", event.at);
       if (session && !state.replaying && data.reusable === false) session.activity = "closed";
@@ -314,6 +361,7 @@ function result(state: AppState, frame: Extract<Frame, { type: "result" }>): voi
   if (state.results[frame.turnId]) return;
   state.results[frame.turnId] = true;
   delete state.streaming.main;
+  endThinking(state, "main");
   const session = state.session;
   if (session && !state.replaying && session.activity !== "closed") session.activity = "idle";
   if (!state.replaying) returnSteers(state);
@@ -383,10 +431,16 @@ function apply(state: AppState, frame: Frame): void {
     case "hello": {
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
-      if (previous && previous.id !== frame.sessionId) { state.pendingSteers = []; state.returnedSteers = []; state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; }
+      if (previous && previous.id !== frame.sessionId) { state.pendingSteers = []; state.returnedSteers = []; state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; state.thinking = {}; }
       state.session = { cwd: "", effort: "", ...(previous?.id === frame.sessionId ? previous : {}), id: frame.sessionId, model: frame.model, activity: frame.activity };
       state.replaying = true;
       state.streaming = {};
+      // Coupure : les sections en cours se figent, incomplètes. Si leur message continue, sa prochaine trame les reprend ;
+      // s'il s'est terminé pendant la coupure, le `model_started` de l'appel suivant, relu dans le journal, les clôt.
+      for (const [id, current] of Object.entries(state.thinking)) {
+        const item = (id === "main" ? state.thread : state.conversations[id])?.find(entry => entry.key === current.key);
+        if (item?.kind === "thinking" && item.live) { item.live = false; item.partial = true; }
+      }
       agent(state, "main").model = frame.model;
       // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.
       for (const item of state.thread) if (item.kind === "question" && item.state === "open") item.state = "lost";
@@ -407,6 +461,7 @@ function apply(state: AppState, frame: Frame): void {
     case "widget": widgetFrame(state, frame); break;
     case "agent": {
       const { event, agentId } = frame;
+      if (event.type === "message_start" || event.type === "message_update" || event.type === "message_end") thinkingFrame(state, agentId, event.type, event.message);
       if (event.type === "message_end") delete state.streaming[agentId];
       else if (event.type === "message_start" || event.type === "message_update") {
         const text = liveText(event.message);
@@ -416,7 +471,7 @@ function apply(state: AppState, frame: Frame): void {
     }
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
-    case "closing": if (state.session) state.session.activity = "closed"; break;
+    case "closing": if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;
     case "settings": {
       state.settings = frame.settings;
       if (state.session) { state.session.model = frame.settings.model; state.session.effort = frame.settings.effectiveEffort; }

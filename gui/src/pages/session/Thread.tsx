@@ -47,6 +47,28 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
   );
 }
 
+/** Réflexion lisible d'un message : repliée par défaut pour ne pas noyer le fil, dépliable à la demande. */
+function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }> }) {
+  const [open, setOpen] = useState(false);
+  const fold = foldAttributes(useId(), open);
+  const words = useMemo(() => item.text.split(/\s+/).filter(Boolean).length, [item.text]);
+  return (
+    <div class={`step thinking ${open ? "open" : ""}`}>
+      <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
+        <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
+        <span class="ellipsis">Réflexion</span>
+        <span class="step-meta">{item.live ? "en cours" : item.partial ? "incomplète" : plural(words, "mot")}</span>
+      </button>
+      {open && (
+        <div class="step-body" {...fold.body}>
+          <Markdown text={item.text} class="thinking-text" />
+          <span class="muted small">Reçue en direct : le journal ne la garde pas, elle disparaît au rechargement de la page.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Delegation({ agent }: { agent: AgentInfo }) {
   const [open, setOpen] = useState(false);
   const fold = foldAttributes(useId(), open);
@@ -158,6 +180,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     );
     case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
     case "note": return <div key={item.key} class="aside">{item.text}</div>;
+    case "thinking": return <ThinkingStep key={item.key} item={item} />;
   }
 }
 
@@ -169,6 +192,8 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
   const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
   const now = useNow(running);
   const streaming = state.streaming[agentId];
+  // Une réflexion en cours dit déjà que l'agent réfléchit.
+  const thinking = items.some(item => item.kind === "thinking" && item.live);
   // Un autre agent ouvert repart du bas de son fil, quelle que soit la position lue dans le précédent.
   const shown = useRef(agentId);
   useLayoutEffect(() => {
@@ -212,7 +237,7 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
         ))}
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Réponse en cours" /></div>}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && live && <div class="aside">Réflexion…</div>}
+          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Réflexion…</div>}
           {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
         </>}
       </section>
