@@ -174,8 +174,8 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .icon-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .icon-btn.done { color: var(--green); }
 .icon-btn.failed { color: var(--red); }
+/* Texte de lecture et de saisie en 16 px, la taille de Claude Code : fil, question en attente, saisies du fil et de l'accueil. */
 .bubble { align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 14px; background: var(--raised); font-size: 16px; }
-/* Texte du fil et de la saisie en 16 px, la taille de lecture de Claude Code ; les titres et tableaux des réponses s'y règlent. */
 .message { font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Réponses en Markdown */
 .message.md { white-space: normal; line-height: 1.6; }
@@ -183,7 +183,9 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 10px; }
 .md h3, .md h4, .md h5, .md h6 { margin: 18px 0 8px; line-height: 1.3; font-weight: 600; }
-.md .md-h1 { font-size: 21px; } .md .md-h2 { font-size: 18.5px; } .md .md-h3 { font-size: 17px; } .md .md-h4, .md .md-h5, .md .md-h6 { font-size: 16px; }
+.md .md-h1 { font-size: 20px; } .md .md-h2 { font-size: 17.5px; } .md .md-h3 { font-size: 16px; } .md .md-h4, .md .md-h5, .md .md-h6 { font-size: 15px; }
+/* Dans le fil, titres et tableaux suivent le texte en 16 px. Le compte rendu des workflows, en 13 px, garde les tailles de base. */
+.thread .md .md-h1 { font-size: 21px; } .thread .md .md-h2 { font-size: 18.5px; } .thread .md .md-h3 { font-size: 17px; } .thread .md .md-h4, .thread .md .md-h5, .thread .md .md-h6 { font-size: 16px; }
 .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
 .md li { margin: 3px 0; }
 .md li > p { margin: 0; }
@@ -198,7 +200,8 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .md a:hover { text-decoration-color: var(--text); }
 .md del { color: var(--muted); }
 .md .md-table { overflow-x: auto; margin: 0 0 12px; }
-.md table { border-collapse: collapse; font-size: 14.5px; }
+.md table { border-collapse: collapse; font-size: 13.5px; }
+.thread .md table { font-size: 14.5px; }
 .md th, .md td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .md th { background: var(--panel); font-weight: 600; }
 .message.streaming { color: var(--muted); }
