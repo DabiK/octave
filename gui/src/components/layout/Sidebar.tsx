@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Gear, Plus, Search } from "../content/icons.
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { agentRows, folderGroups, folderOpen, sessionRow, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
-import { useId, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 /** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
@@ -24,8 +24,8 @@ function childLabel(agent: AgentInfo): { text: string; tone: string } {
 export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, recent, launcher, onHome, onSelect, onSettings, pastOpen, pastState, pastSelected, onPast, onPastAgent }: {
   state: AppState; connection: ConnectionStatus; selected: string; settingsOpen: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher;
   onHome?(): void; onSelect(agentId: string): void; onSettings(): void;
-  /** Session passée ouverte en lecture, son état relu, l'agent lu, son ouverture et le choix d'un de ses agents. */
-  pastOpen?: string; pastState?: AppState; pastSelected?: string; onPast?(sessionId: string): void; onPastAgent?(agentId: string): void;
+  /** Session passée ouverte en lecture, son état relu, l'agent lu, son ouverture et le choix d'un agent d'une session passée. */
+  pastOpen?: string; pastState?: AppState; pastSelected?: string; onPast?(sessionId: string): void; onPastAgent?(sessionId: string, agentId: string): void;
 }) {
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
   const [query, setQuery] = useState("");
@@ -33,14 +33,27 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   const groups = folderGroups(state, recent, { query, keep: pastOpen });
   const [opening, setOpening] = useState<string>();
   const [failure, setFailure] = useState<string>();
-  // Repli choisi par session ; sans choix, seules la session de la page et la session relue sont dépliées.
+  // Repli choisi par session, par sa flèche seule : ouvrir une session ne change le repli d'aucune, pour que ses agents
+  // n'apparaissent ni ne disparaissent sous le clic. Sans choix, seule la session de la page est dépliée.
   const [folds, setFolds] = useState<Record<string, boolean>>({});
-  const isOpen = (entry: SessionEntry) => folds[entry.id] ?? (entry.kind === "current" || entry.id === pastOpen);
-  const toggle = (entry: SessionEntry) => {
-    const next = !isOpen(entry);
+  const isOpen = (entry: SessionEntry) => folds[entry.id] ?? entry.kind === "current";
+  // Agents de chaque session passée relue dans cette page : une session qu'on quitte, ou qu'on relit, garde sa liste.
+  const known = useRef(new Map<string, AgentInfo[]>());
+  if (pastOpen && pastState) known.current.set(pastOpen, agentRows(pastState));
+  // Lecture quittée avant la fin : la session oublie la flèche dépliée, pour qu'y revenir par son titre ne la déplie pas.
+  const lastRead = useRef(pastOpen);
+  useEffect(() => {
+    const left = lastRead.current;
+    lastRead.current = pastOpen;
+    if (left && left !== pastOpen && !known.current.has(left)) setFolds(({ [left]: _left, ...rest }) => rest);
+  }, [pastOpen]);
+  /** Agents sous une ligne : ceux de la page, ou ceux d'une session passée déjà relue ; inconnus avant toute lecture. */
+  const agentsOf = (entry: SessionEntry) => entry.kind === "current" ? agentRows(state) : entry.kind === "past" ? known.current.get(entry.id) : undefined;
+  const toggle = (entry: SessionEntry, unfolded: boolean) => {
+    const next = !unfolded;
     setFolds(now => ({ ...now, [entry.id]: next }));
-    // Déplier une session passée la relit : ses agents viennent de son journal.
-    if (next && entry.kind === "past" && entry.id !== pastOpen) open(entry);
+    // Déplier une session passée jamais relue la relit : ses agents viennent de son journal.
+    if (next && entry.kind === "past" && entry.id !== pastOpen && !known.current.has(entry.id)) open(entry);
   };
   // Repli choisi par dossier. Une recherche a ses propres replis, oubliés quand elle change : ceux d'avant reviennent quand le champ se vide.
   const [folderFolds, setFolderFolds] = useState<Record<string, boolean>>({});
@@ -57,27 +70,29 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
     // Session relue : revenir à son fil ; journal en échec ou en lecture : le relire.
-    if (entry.id === pastOpen && pastState) { onPastAgent?.("main"); return; }
+    if (entry.id === pastOpen && pastState) { onPastAgent?.(entry.id, "main"); return; }
     if (!launcher || opening || !entry.session) return;
     setFailure(undefined);
     // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
-    if (entry.kind === "past" && onPast) { setFolds(now => ({ ...now, [entry.id]: true })); onPast(entry.id); return; }
+    if (entry.kind === "past" && onPast) { onPast(entry.id); return; }
     setOpening(entry.id);
     launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Ouverture impossible."); setOpening(undefined); });
   };
   // La session parle d'elle-même : sous elle, seulement les agents qu'elle a lancés, en liste nommée d'après elle.
-  const agentList = (source: AppState, current: boolean, title: string) => {
-    const agents = agentRows(source);
+  // Un agent n'est marqué lu que dans la session affichée : deux sessions peuvent donner le même identifiant à leurs agents.
+  const agentList = (entry: SessionEntry, agents: AgentInfo[]) => {
     if (!agents.length) return null;
+    const current = entry.kind === "current";
+    const chosen = current ? selected : entry.id === pastOpen ? pastSelected : undefined;
     return (
-      <div role="list" aria-label={`Agents de ${title}`}>
+      <div role="list" aria-label={`Agents de ${entry.title}`}>
         {agents.map(agent => {
           const label = childLabel(agent);
-          const on = current ? selected === agent.id : pastSelected === agent.id;
+          const on = chosen === agent.id;
           return (
             <div key={agent.id} role="listitem">
               <button class={`nav-row ${on ? "on" : ""}`} style={{ paddingLeft: `${30 + Math.min(agent.depth - 1, 3) * 14}px` }}
-                aria-current={on ? "true" : undefined} title={agent.objective || agent.model} onClick={() => current ? onSelect(agent.id) : onPastAgent?.(agent.id)}>
+                aria-current={on ? "true" : undefined} title={agent.objective || agent.model} onClick={() => current ? onSelect(agent.id) : onPastAgent?.(entry.id, agent.id)}>
                 <span class={`dot ${label.tone}`} aria-hidden="true" />
                 <span class="ellipsis">{agent.name}</span>
                 <span class="nav-state">{label.text}</span>
@@ -91,16 +106,18 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   // Ligne d'une session, avec ses agents quand elle est dépliée.
   const sessionLine = (entry: SessionEntry) => {
     const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
-    const { foldable, on } = sessionRow(entry, {
-      agents: entry.kind === "current" ? agentRows(state).length : entry.id === pastOpen && pastState ? agentRows(pastState).length : undefined,
-      selected: entry.kind === "current" ? selected : entry.id === pastOpen ? pastSelected : undefined, folded: !isOpen(entry) });
-    const unfolded = foldable && isOpen(entry);
+    const agents = agentsOf(entry);
+    const reading = entry.kind === "past" && entry.id === pastOpen;
+    // Une session passée dont on ne connaît pas encore les agents ne se montre dépliée que pendant la lecture de son journal.
+    const shown = isOpen(entry) && (agents !== undefined || reading);
+    const { foldable, on } = sessionRow(entry, { agents: agents?.length, selected: entry.kind === "current" ? selected : reading ? pastSelected : undefined, folded: !shown });
+    const unfolded = foldable && shown;
     const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
     return (
       <div key={entry.id} class="nav-session" role="listitem">
         <div class={`nav-row session ${on ? "on" : ""}`}>
           {foldable ? (
-            <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Replier ${entry.title}` : `Déplier ${entry.title}`} onClick={() => toggle(entry)}>
+            <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Replier ${entry.title}` : `Déplier ${entry.title}`} onClick={() => toggle(entry, unfolded)}>
               {unfolded ? <ChevronDown /> : <ChevronRight />}
             </button>
           ) : <span class={`dot ${tone}`} aria-hidden="true" />}
@@ -111,8 +128,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
             <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
           </button>
         </div>
-        {unfolded && entry.kind === "current" && agentList(state, true, entry.title)}
-        {unfolded && entry.kind === "past" && entry.id === pastOpen && (pastState ? agentList(pastState, false, entry.title) : <div class="nav-empty nested">Lecture du journal…</div>)}
+        {unfolded && (agents ? agentList(entry, agents) : <div class="nav-empty nested">Lecture du journal…</div>)}
       </div>
     );
   };

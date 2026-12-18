@@ -2,10 +2,11 @@
 # Liste « Sessions » de la barre latérale : dossiers, sous-agents, recherche, et relecture d'une session passée.
 Fonctionnalité: Sessions dans la barre latérale
   La barre latérale range les sessions par dossier, le dossier de la page en tête, et chaque session déroule ses
-  sous-agents. La recherche garde les sessions dont le titre ou le nom du dossier contient chacun des mots tapés,
-  sans tenir compte des majuscules ni des accents. Un clic sur une session passée la relit depuis son journal,
-  sans lancer de moteur, avec un bouton pour la reprendre. Reprendre une session continue sa conversation : la page
-  montre le fil des sessions reprises au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
+  sous-agents par sa flèche : ouvrir une session ne change le repli d'aucune. La recherche garde les sessions dont
+  le titre ou le nom du dossier contient chacun des mots tapés, sans tenir compte des majuscules ni des accents.
+  Un clic sur une session passée la relit depuis son journal, sans lancer de moteur, avec un bouton pour la
+  reprendre. Reprendre une session continue sa conversation : la page montre le fil des sessions reprises
+  au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
   Scénario: la page relit une session passée depuis son journal sans lancer de moteur
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
@@ -75,8 +76,62 @@ Fonctionnalité: Sessions dans la barre latérale
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Teste le parseur » dans la liste des sessions
     Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
-    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Quand je déplie la session « Teste le parseur » dans la liste des sessions
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
     Et rien n'est plus affiché en cours dans la session passée
+
+  Scénario: ouvrir une session passée la laisse repliée, sa flèche seule déroule ses agents
+    Étant donné une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Teste le parseur » dans la liste des sessions
+    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Et la liste des sessions garde repliée la session « Teste le parseur »
+    Quand je déplie la session « Teste le parseur » dans la liste des sessions
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+
+  Scénario: une session dépliée par sa flèche garde ses agents quand on en ouvre une autre
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et je déplie la session « Teste le parseur » dans la liste des sessions
+    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Quand j'ouvre la session « Résume le dépôt » dans la liste des sessions
+    Alors la session passée « Résume le dépôt » montre la réponse « Trois modules. »
+    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Quand j'ouvre le worker « testeur » sous la session « Teste le parseur » dans la liste des sessions
+    Alors la session passée « Teste le parseur » s'ouvre sur son worker « testeur »
+
+  Scénario: deux sessions dépliées ne marquent comme lu que l'agent ouvert
+    Étant donné une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
+    Et une session passée « Teste le lexer » du dossier « projet », arrêtée pendant une cellule et pendant le worker « lexeur »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et je déplie la session « Teste le parseur » dans la liste des sessions
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Quand je déplie la session « Teste le lexer » dans la liste des sessions
+    Alors sous la session « Teste le lexer », la liste des sessions montre le worker « lexeur » « annulé »
+    Quand j'ouvre le worker « testeur » sous la session « Teste le parseur » dans la liste des sessions
+    Alors la session passée « Teste le parseur » s'ouvre sur son worker « testeur »
+    Quand j'ouvre le worker « lexeur » sous la session « Teste le lexer » dans la liste des sessions
+    Alors la session passée « Teste le lexer » s'ouvre sur son worker « lexeur »
+
+  Scénario: une session quittée avant la fin de sa lecture ne se redéplie pas quand on y revient
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et une session passée « Teste le parseur » du dossier « projet », arrêtée pendant une cellule et pendant le worker « testeur »
+    Et le journal de « Teste le parseur » qui ne répond pas encore
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et je déplie la session « Teste le parseur » dans la liste des sessions
+    Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
+    Alors la session passée « Résume le dépôt » montre la réponse « Trois modules. »
+    Quand j'ouvre la session « Teste le parseur » dans la liste des sessions
+    Alors la liste des sessions garde repliée la session « Teste le parseur »
+    Quand le journal de « Teste le parseur » répond
+    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Et la liste des sessions garde repliée la session « Teste le parseur »
 
   Scénario: la barre latérale range chaque session avec ses sous-agents
     Étant donné la session de la page « Audit du dépôt », où le worker « lecteur » a lancé le worker « vérificateur »

@@ -24,6 +24,16 @@ Given("une session passée {texte} du dossier {texte}, arrêtée pendant une cel
     homeLauncher(this).pastSession(folder, { message, stoppedDuring: { worker } });
   });
 
+Given("le journal de {texte} qui ne répond pas encore", function (this: OctaveWorld, message: string) {
+  const launcher = homeLauncher(this);
+  launcher.hold(launcher.pastId(message));
+});
+
+When("le journal de {texte} répond", function (this: OctaveWorld, message: string) {
+  const launcher = homeLauncher(this);
+  launcher.release(launcher.pastId(message));
+});
+
 Given("la session de la page reprend la session {texte}, avec {int} variables Python restaurées", async function (this: OctaveWorld, message: string, restored: number) {
   const from = homeLauncher(this).pastId(message);
   await this.engine.close();
@@ -110,6 +120,17 @@ When("j'ouvre la session {texte} dans la liste des sessions", async function (th
   await list(this).sessionButton(title).click();
 });
 
+When("je déplie la session {texte} dans la liste des sessions", async function (this: OctaveWorld, title: string) {
+  const fold = list(this).sessionFold(title);
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+});
+
+When("j'ouvre le worker {texte} sous la session {texte} dans la liste des sessions", async function (this: OctaveWorld, worker: string, title: string) {
+  await list(this).agent(title, worker).click();
+});
+
 When("je cherche {texte} dans la liste des sessions", async function (this: OctaveWorld, query: string) {
   await list(this).search.fill(query);
 });
@@ -177,6 +198,11 @@ Then("sous la session {texte}, la liste des sessions déroule {texte} puis {text
   await expect(list(this).agentNames(title)).toHaveText([first, second]);
 });
 
+Then("la liste des sessions garde repliée la session {texte}", async function (this: OctaveWorld, title: string) {
+  await expect(list(this).sessionFold(title)).toHaveAttribute("aria-expanded", "false");
+  await expect(list(this).agentNames(title)).toHaveCount(0);
+});
+
 Then("la liste des sessions marque la session {texte} {texte}", async function (this: OctaveWorld, title: string, state: string) {
   await expect(list(this).sessionState(title)).toHaveText(state);
 });
@@ -194,6 +220,12 @@ Then("la session passée {texte} montre le message {texte} et la réponse {texte
 Then("la session passée {texte} montre la réponse {texte}", async function (this: OctaveWorld, title: string, answer: string) {
   await expect(past(this).title).toHaveText(title);
   await expect(past(this).answer(answer)).toHaveCount(1);
+});
+
+Then("la session passée {texte} s'ouvre sur son worker {texte}", async function (this: OctaveWorld, title: string, worker: string) {
+  await expect(past(this).title).toHaveText(title);
+  await expect(list(this).agent(title, worker)).toHaveAttribute("aria-current", "true");
+  await expect(list(this).currentAgents).toHaveCount(1);
 });
 
 Then("la session passée se lit sans zone de saisie, avec le bouton {texte}", async function (this: OctaveWorld, button: string) {
