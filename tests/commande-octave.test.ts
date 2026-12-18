@@ -554,7 +554,7 @@ test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Ch
   assert.ok(text.includes(`  Manquant   Moteur de VM (krun) : lancez cd '/Users/a b/octave' && npm install --no-save --include=optional ${RUNNER}\n`), text);
   assert.ok(text.includes("  Manquant   Python Linux invité : lancez cd '/Users/a b/octave' && npm run setup:gondolin"), text);
   assert.ok(text.includes("  Manquant   Chromium (vérifications web, navigateur des agents) : lancez cd '/Users/a b/octave' && npm run setup:browser"), text);
-  assert.ok(text.includes("  Manquant   Page de l'interface web : octave --gui la construit au lancement"), text);
+  assert.ok(text.includes("  Manquant   Page de l'interface web : octave --gui la construit au lancement, ou relancez '/Users/a b/octave'/scripts/install.sh"), text);
   assert.ok(text.includes("  Manquant   uv pour la préparation : installez uv (https://docs.astral.sh/uv/)"), text);
   assert.ok(text.includes("  Prêt       Image Alpine (alpine-base:latest)"), text);
   assert.match(text, /\nIl manque 5 éléments : suivez les indications ci-dessus, puis vérifiez avec octave doctor\.$/);
@@ -575,6 +575,13 @@ test("le bilan reprend les lignes de Réglages → Sandbox, ajoute la page et Ch
     const versioned = formatReadiness(await readiness(installed, everything, machine("darwin", "arm64", "vmm").probe));
     assert.ok(versioned.includes(`npm install --no-save --include=optional ${RUNNER}@0.14.0\n`), versioned);
   } finally { rmSync(installed, { recursive: true, force: true }); }
+});
+
+test("une page seulement périmée n'est qu'un avertissement : octave --gui la reconstruit", async () => {
+  const { probe } = machine("darwin", "arm64");
+  const lines = await readiness("/opt/octave", wantedFrom([]), { ...probe, page: () => "stale" });
+  assert.equal(readinessFailed(lines), false);
+  assert.ok(formatReadiness(lines).includes("  Attention  Page de l'interface web : périmée depuis sa construction ; octave --gui la reconstruit au lancement"));
 });
 
 test("sur une plateforme que Gondolin ne prend pas en charge, la micro-VM n'est qu'un avertissement", async () => {

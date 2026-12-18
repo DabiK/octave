@@ -102,8 +102,12 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe): Pro
     else if (gondolin && !wanted.gondolin) lines.push({ label: check.label, state: "skipped", action: "--sans-gondolin" });
     else lines.push({ label: check.label, state: "missing", action });
   }
-  lines.push(probe.page() === "current" ? { label: "Page de l'interface web", state: "ready" }
-    : { label: "Page de l'interface web", state: "missing", action: "octave --gui la construit au lancement ; sinon, relancez scripts/install.sh" });
+  // Une page périmée (sources changées depuis sa construction, après un changement de branche) n'empêche rien :
+  // octave --gui la reconstruit au lancement.
+  const page = "Page de l'interface web", built = probe.page();
+  lines.push(built === "current" ? { label: page, state: "ready" }
+    : built === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
+    : { label: page, state: "missing", action: `octave --gui la construit au lancement, ou relancez ${where}/scripts/install.sh` });
   const chromium = "Chromium (vérifications web, navigateur des agents)";
   if (probe.chromium()) lines.push({ label: chromium, state: "ready" });
   else if (!wanted.chromium) lines.push({ label: chromium, state: "skipped", action: "--sans-chromium" });
