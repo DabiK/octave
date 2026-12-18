@@ -1,7 +1,7 @@
 // Point d'entrée de la fenêtre d'Octave, lancé par le vrai Node depuis le dossier de travail :
 //   node <dépôt>/desktop/start.mjs [--cwd dossier] [options de npm run gui : --resume [id], --model …, --effort …, --port N…]
 // Il ouvre l'app empaquetée (desktop/out, nommée « Octave ») si elle est à jour, sinon l'Electron de desktop/node_modules.
-// Ce Node devient OCTAVE_NODE et ce dépôt OCTAVE_HOME, sauf si l'environnement les donne déjà (commande octave).
+// Ce Node devient OCTAVE_NODE, ce dépôt OCTAVE_HOME et son .env.local OCTAVE_ENV_FILE, sauf si l'environnement les donne déjà.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -35,7 +35,10 @@ if (!packaged && !development) {
   process.stderr.write("[erreur] Electron absent : lancez npm --prefix desktop ci\n");
   process.exit(1);
 }
-const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: process.env.OCTAVE_HOME?.trim() || resolve(desktop, "..") };
+const home = process.env.OCTAVE_HOME?.trim() || resolve(desktop, "..");
+// Comme `octave --gui` : les clés du dépôt (.env.local), jamais celles du projet ouvert.
+const env = { ...process.env, OCTAVE_NODE: process.env.OCTAVE_NODE?.trim() || process.execPath, OCTAVE_HOME: home,
+  OCTAVE_ENV_FILE: process.env.OCTAVE_ENV_FILE?.trim() || join(home, ".env.local") };
 // Héritée d'un hôte bâti sur Electron, elle ferait tourner l'app comme un simple Node.
 delete env.ELECTRON_RUN_AS_NODE;
 // L'app a son propre groupe de processus : Ctrl+C n'atteint que ce point d'entrée, qui le relaie une fois.

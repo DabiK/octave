@@ -24,11 +24,13 @@ function sandbox(t) {
   mkdirSync(project);
   mkdirSync(auth, { mode: 0o700 });
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Fichier de clés jetable et absent : ni les clés du dépôt, ni celles du projet.
+  const envFile = join(root, "cles.env");
   const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
-    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "" };
+    OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: envFile };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
-  for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_ENV_FILE", "ELECTRON_RUN_AS_NODE"]) delete env[name];
-  return { root, project, env, profile: join(root, "profil") };
+  for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "ELECTRON_RUN_AS_NODE"]) delete env[name];
+  return { root, project, env, envFile, profile: join(root, "profil") };
 }
 
 /** Lance l'app comme `electron desktop --cwd projet`, avec un profil Chromium jetable. */
@@ -119,6 +121,7 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   assert.equal(await app.evaluate(({ app }) => app.getName()), "Octave");
   const { tree, launcher, engines } = harnessProcesses(child);
   assert.equal(launcher[0].command.includes("--link-json"), true);
+  assert.ok(engines[0].command.includes(`--env-file-if-exists=${box.envFile} `), "le moteur lit OCTAVE_ENV_FILE, pas le .env.local du projet");
 
   // Lien target=_blank : le navigateur du système (simulé ici), jamais une fenêtre Electron ; seulement http(s).
   const stubbed = await app.evaluate(({ shell }) => {
@@ -295,6 +298,24 @@ function fakeHome(box, source) {
   writeFileSync(join(home, "gui", "server", "launch.ts"), source);
   return home;
 }
+
+/** Lanceur de remplacement qui écrit ce qu'il reçoit de l'environnement, puis s'arrête avec le code 3. */
+const ENV_LAUNCHER = `const names = ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_ENV_FILE", "ELECTRON_RUN_AS_NODE"];
+process.stderr.write("ENV " + JSON.stringify(Object.fromEntries(names.map(name => [name, process.env[name] ?? null]))) + "\\n");
+process.exit(3);
+`;
+
+test("le point d'entrée donne au lanceur le Node, le dépôt et ses clés, et rend son code", timeout, async t => {
+  const box = sandbox(t);
+  box.env.OCTAVE_HOME = fakeHome(box, ENV_LAUNCHER);
+  box.env.ELECTRON_RUN_AS_NODE = "1";
+  delete box.env.OCTAVE_ENV_FILE;
+  const entry = startEntry(box);
+  assert.deepEqual(await entry.exited, { code: 3, signal: null }, entry.output.stderr);
+  const line = entry.output.stderr.split("\n").find(text => text.startsWith("ENV "));
+  assert.deepEqual(JSON.parse(line.slice(4)), { OCTAVE_NODE: process.execPath, OCTAVE_HOME: box.env.OCTAVE_HOME,
+    OCTAVE_ENV_FILE: join(box.env.OCTAVE_HOME, ".env.local"), ELECTRON_RUN_AS_NODE: null }, "les clés du dépôt, jamais celles du projet");
+});
 
 /** Lanceur de remplacement qui écrit une ligne à clé puis un lien au port implicite (80), que la fenêtre refuse. */
 const REFUSED_LINK_LAUNCHER = `process.stdout.write("Lien pour un autre navigateur : http://127.0.0.1:5000/#cle=secret-essai\\n");

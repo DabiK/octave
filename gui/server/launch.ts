@@ -255,7 +255,8 @@ async function main(): Promise<number> {
   const say = (text: string) => (options.linkJson ? process.stderr : process.stdout).write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
-  engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say });
+  // OCTAVE_ENV_FILE (commande octave, app de bureau) : les clés du dépôt, même quand le lanceur tourne dans un autre projet.
+  engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say, envFile: process.env.OCTAVE_ENV_FILE?.trim() || undefined });
   const present = options.linkJson ? createLinkOffer("json", line => process.stdout.write(`${line}\n`)) : createLinkOffer(options.open, say);
   const offer = () => present(server.mintLink(engines!.access()?.id ?? "principal"));
   try {
