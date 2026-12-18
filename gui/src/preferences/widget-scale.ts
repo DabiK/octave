@@ -84,7 +84,8 @@ export function createWidgetScale(storage: Storage | undefined) {
       if (!drag || (x === drag.x && !drag.moved)) return;
       drag.moved = true;
       const next = clampWidgetScale((drag.shown - (x - drag.x)) / drag.layout, drag.layout);
-      preference = x < drag.x && keeps(next, drag.from, drag.layout) ? drag.from : next;
+      // Le bord ramené à gauche de son départ, ou à son départ, n'a pas réduit le widget.
+      preference = x <= drag.x && keeps(next, drag.from, drag.layout) ? drag.from : next;
       notify();
     },
     end() {

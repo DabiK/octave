@@ -472,6 +472,11 @@ test("Un widget épinglé est mis en page à la largeur de son contenu, puis ré
   scale.move(99);
   scale.end();
   assert.equal(readWidgetScale(storage), 0.8, "ni en tirant le bord d'un pixel vers la gauche");
+  scale.begin(100, 490, 700);
+  scale.move(80);
+  scale.move(100);
+  scale.end();
+  assert.equal(readWidgetScale(storage), 0.8, "ni en le ramenant à son point de départ");
   scale.set(0.65, 700, 0.7);
   assert.equal(readWidgetScale(storage), 0.65, "réduire part de ce qu'on voit");
   scale.reset();

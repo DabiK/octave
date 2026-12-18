@@ -13,14 +13,15 @@ import { PinnedWidgets, pinnedWidgets } from "./Widget.tsx";
 /** Accès rapide aux cellules de l'agent affiché, flottant en haut à droite du fil. Chaque cellule se déplie sur place. */
 export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { launcher?: Launcher; visible: boolean; state: AppState; agentId: string; onOpenCells(agentId: string, cell?: string): void }) {
   const [panel, setPanel] = useState<"cells" | "workflows" | "widgets">();
-  // Un widget nouvellement épinglé (par l'agent ou dans le fil) ouvre son panneau et s'y affiche.
+  // Un widget nouvellement épinglé (par l'agent ou dans le fil) ouvre son panneau et s'y affiche. Après une reconnexion,
+  // le moteur renvoie les widgets ouverts : celui qu'on regardait, s'il en est, reste affiché.
   const pinnedIds = pinnedWidgets(state).map(widget => widget.id);
   const pinned = pinnedIds.length;
   const [widget, setWidget] = useState<string>();
   const previousPinned = useRef<string[]>([]);
   useEffect(() => {
     const added = pinnedIds.filter(id => !previousPinned.current.includes(id));
-    if (added.length) { setPanel("widgets"); setWidget(added.at(-1)); }
+    if (added.length) { setPanel("widgets"); setWidget(shown => shown && added.includes(shown) ? shown : added.at(-1)); }
     else if (!pinned && panel === "widgets") setPanel(undefined);
     previousPinned.current = pinnedIds;
   }, [pinnedIds.join(" ")]);
