@@ -144,7 +144,7 @@ Then("le fil montre une réflexion en cours, repliée", async function (this: Oc
 });
 
 Then("le fil n'affiche pas le texte {texte}", async function (this: OctaveWorld, text: string) {
-  await expect(this.app.thread.root.getByText(text)).toHaveCount(0);
+  await expect(this.app.thread.text(text)).toHaveCount(0);
 });
 
 Then("la réflexion du fil montre {texte}", async function (this: OctaveWorld, text: string) {
