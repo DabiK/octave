@@ -13,6 +13,11 @@ export function linkFromLine(line) {
   return value.link;
 }
 
+/** Retire la clé à usage unique d'un texte destiné au terminal (message d'erreur, avertissement d'Electron). */
+export function maskKey(text) {
+  return String(text).replace(/#cle=[^\s'"]*/g, "#cle=…");
+}
+
 /** La page change de moteur en naviguant dans la même fenêtre : seule l'origine du lanceur est permise. */
 export function navigationAllowed(origin, url) {
   try { return typeof origin === "string" && new URL(url).origin === origin && origin.startsWith("http://"); } catch { return false; }

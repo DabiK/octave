@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +14,7 @@ import { _electron } from "playwright";
 
 const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const electron = String(createRequire(import.meta.url)("electron"));
+const start = join(desktop, "start.mjs");
 const timeout = { timeout: 120_000 };
 
 /** Dossier de travail, connexions et journaux jetables, sans clé ni modèle imposé : le moteur démarre sans réseau. */
@@ -42,6 +44,17 @@ async function launch(t, box, extra = []) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   });
   return { app, child, exited, output };
+}
+
+/** Le point d'entrée documenté, comme `octave --gui` l'appellera, avec un profil Chromium jetable. */
+function startEntry(box, extra = [], options = {}) {
+  const child = spawn(process.execPath, [start, "--cwd", box.project, `--user-data-dir=${box.profile}`, ...extra],
+    { env: box.env, stdio: ["ignore", "pipe", "pipe"], ...options });
+  const exited = new Promise(done => child.once("exit", (code, signal) => done({ code, signal })));
+  const output = { stdout: "", stderr: "" };
+  child.stdout.on("data", chunk => { output.stdout += chunk; });
+  child.stderr.on("data", chunk => { output.stderr += chunk; });
+  return { child, exited, output };
 }
 
 /** Descendants d'un processus (lanceur, moteur, kernels Python, aides d'Electron), relevés avant l'arrêt. */
@@ -222,4 +235,34 @@ test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit",
   process.kill(launcher[0].pid, "SIGKILL");
   assert.deepEqual(await exited, { code: 1, signal: null });
   assert.match(output.stderr, /\[erreur\] Lanceur arrêté par SIGKILL\./);
+});
+
+/** Un port que Chromium refuse de charger (ERR_UNSAFE_PORT) et que le lanceur peut ouvrir. */
+async function unsafePort() {
+  for (const port of [6000, 6665, 6666, 6667, 6668, 6669, 10080]) {
+    const server = createServer();
+    const free = await new Promise(done => server.once("error", () => done(false)).listen(port, "127.0.0.1", () => done(true)));
+    if (free) { await new Promise(done => server.close(done)); return port; }
+  }
+  throw new Error("Aucun port refusé par Chromium n'est libre.");
+}
+
+test("si la page ne se charge pas, l'app arrête tout en échec sans afficher la clé", timeout, async t => {
+  const box = sandbox(t);
+  const port = await unsafePort();
+  const entry = startEntry(box, ["--port", String(port)]);
+  // L'app quitte vite : son arbre est relevé tant qu'elle tourne.
+  const seen = new Map();
+  // Un processus qui naît ou s'éteint s'affiche « (node) » : on garde sa vraie commande.
+  const watch = setInterval(() => {
+    for (const row of descendants(entry.child.pid)) if (!seen.has(row.pid) || seen.get(row.pid).command.startsWith("(")) seen.set(row.pid, row);
+  }, 100);
+  t.after(() => { clearInterval(watch); for (const pid of seen.keys()) if (alive(pid)) process.kill(pid, "SIGKILL"); });
+  const { code } = await entry.exited;
+  clearInterval(watch);
+  assert.notEqual(code, 0);
+  assert.match(entry.output.stderr, /\[erreur\] Page du lanceur injoignable \(ERR_UNSAFE_PORT\)\./);
+  assert.doesNotMatch(entry.output.stderr, /#cle=[^…]/, "la clé du lien ne s'affiche jamais");
+  assert.ok([...seen.values()].some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")), "le moteur avait démarré");
+  assert.deepEqual(await allGone([...seen.keys()]), [], "lanceur, moteur et kernel arrêtés");
 });

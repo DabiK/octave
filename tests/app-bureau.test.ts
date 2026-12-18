@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
-import { externalLink, findHome, linkFromLine, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "../desktop/rules.mjs";
+import { externalLink, findHome, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "../desktop/rules.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
 
@@ -71,4 +71,13 @@ test("la fenêtre transmet au lanceur les options de npm run gui et trouve node 
   assert.equal(findHome({}, "/Applications/Octave.app/Contents/Resources/app", exists), undefined);
   assert.equal(nodeCommand({}), "node");
   assert.equal(nodeCommand({ OCTAVE_NODE: "/opt/node/bin/node" }), "/opt/node/bin/node");
+});
+
+test("la fenêtre n'écrit jamais la clé du lien au terminal", () => {
+  const key = "c".repeat(64);
+  const warning = `Failed to load URL: http://127.0.0.1:6000/?moteur=principal#cle=${key} with error: ERR_UNSAFE_PORT`;
+  assert.equal(maskKey(warning), "Failed to load URL: http://127.0.0.1:6000/?moteur=principal#cle=… with error: ERR_UNSAFE_PORT");
+  assert.equal(maskKey(`'${link}' et "${link}"`).includes("a".repeat(8)), false, "entre guillemets aussi");
+  assert.equal(maskKey(new Error(`x ${link}`)).includes("#cle=a"), false);
+  assert.equal(maskKey("Rien à masquer."), "Rien à masquer.");
 });

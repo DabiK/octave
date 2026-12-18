@@ -6,3 +6,4 @@ export function permissionAllowed(origin: string | undefined, permission: string
 export function windowArgs(argv: readonly string[], defaultApp: boolean | undefined): { folder?: string; launcher: string[] };
 export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean): string | undefined;
 export function nodeCommand(env: Record<string, string | undefined>): string;
+export function maskKey(text: unknown): string;

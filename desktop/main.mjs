@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, findHome, linkFromLine, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "./rules.mjs";
+import { externalLink, findHome, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -20,8 +20,13 @@ let window;
 let launcher;
 /** Arrêt demandé (fenêtre fermée, Cmd+Q, signal) : le lanceur arrête ses moteurs, puis l'app quitte. */
 let quitting = false;
+/** Code de sortie d'un arrêt que la fenêtre décide sur un échec. */
+let failure;
 
-const fail = message => process.stderr.write(`[erreur] ${message}\n`);
+const fail = message => process.stderr.write(`[erreur] ${maskKey(message)}\n`);
+// Les avertissements de Node et d'Electron (« Failed to load URL … ») passent au terminal sans la clé du lien.
+process.removeAllListeners("warning");
+process.on("warning", warning => process.stderr.write(`${warning.name}: ${maskKey(warning.message)}\n`));
 
 function prepare() {
   const options = windowArgs(process.argv, process.defaultApp);
@@ -45,7 +50,7 @@ function startLauncher({ node, launch, folder, args }) {
     quitting = true;
     if (code === null && !requested) fail(`Lanceur arrêté par ${signal}.`);
     if (window && !window.isDestroyed()) window.destroy();
-    app.exit(code ?? (requested ? 0 : 1));
+    app.exit(failure ?? code ?? (requested ? 0 : 1));
   });
   createInterface({ input: launcher.stdout }).on("line", line => {
     const link = linkFromLine(line);
@@ -65,15 +70,23 @@ function openWindow(link) {
   });
   window.once("ready-to-show", () => window?.show());
   window.on("closed", () => { window = undefined; stop(); });
-  window.loadURL(link).catch(error => { if (!quitting) fail(`Page du lanceur injoignable : ${error.message}`); });
+  // Une autre navigation de la page remplace le premier chargement (ERR_ABORTED) : ce n'est pas un échec.
+  window.loadURL(link).catch(error => {
+    if (quitting || error.code === "ERR_ABORTED") return;
+    fail(`Page du lanceur injoignable (${error.code ?? "erreur inconnue"}).`);
+    stop(1);
+  });
 }
 
-/** Fenêtre fermée, Cmd+Q ou signal : SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels ; l'app quitte à sa sortie. */
-function stop() {
+const running = () => launcher !== undefined && launcher.exitCode === null && launcher.signalCode === null;
+
+/** Fenêtre fermée, Cmd+Q, signal ou échec : SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels ; l'app quitte à sa sortie. */
+function stop(status) {
+  failure ??= status;
   if (quitting) return;
   quitting = true;
-  if (launcher && launcher.exitCode === null && launcher.signalCode === null) launcher.kill("SIGTERM");
-  else app.exit(0);
+  if (running()) launcher.kill("SIGTERM");
+  else app.exit(failure ?? 0);
 }
 
 app.on("web-contents-created", (_event, contents) => {
@@ -93,7 +106,7 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 app.on("before-quit", event => {
-  if (launcher && launcher.exitCode === null && launcher.signalCode === null) { event.preventDefault(); stop(); }
+  if (running()) { event.preventDefault(); stop(); }
 });
 app.on("window-all-closed", () => stop());
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop());
