@@ -15,6 +15,11 @@ export interface WidgetState {
   version: number;
   createdAt: string;
 }
+/** Widget sauvegardé : son état et les noms de ses réveils et gestionnaires actifs, jamais leur contenu. */
+export interface SavedWidget extends WidgetState {
+  wake: string[];
+  handlers: string[];
+}
 export type WidgetFrame =
   | { op: "open"; widget: WidgetState }
   | { op: "data"; id: string; data: unknown; version: number }
@@ -46,6 +51,8 @@ interface Listener {
   names: Set<string>;
   inbox: WidgetEvent[];
   waiter?: (event?: WidgetEvent) => void;
+  /** Un événement a été remis à cette écoute et le `ui.next` suivant n'est pas encore arrivé. */
+  busy: boolean;
 }
 interface Entry {
   state: WidgetState;
@@ -79,17 +86,21 @@ function jsonChars(value: unknown, what: string, max: number): number {
   return chars;
 }
 
-/** Widgets du principal : surfaces HTML isolées que la page affiche. Ils survivent au tour, pas au moteur. */
+/** Widgets du principal : surfaces HTML isolées que la page affiche. Ils survivent au tour et sont sauvegardés avec la session pour être rouverts à la reprise. */
 export class WidgetBoard {
   private next = 0;
   /** Les identifiants d'un autre moteur (reprise) ne se confondent pas avec ceux-ci dans le fil d'une page. */
   private readonly suffix = randomUUID().slice(0, 4);
   private readonly entries = new Map<string, Entry>();
   private readonly unread = new Set<string>();
+  /** Widgets dont l'écoute a été arrêtée pendant qu'un gestionnaire tournait : occupés jusqu'à `ui.idle`. */
+  private readonly draining = new Set<string>();
   /** Widgets dont un clic attend le réveil de l'agent, avec les noms de ces clics : sous-ensemble de `unread`. */
   private readonly woken = new Map<string, Set<string>>();
+  private readonly watchers = new Set<() => void>();
   private emit?: (frame: WidgetFrame) => void;
   private wake?: () => void;
+  private deliveryHolds = 0;
   private readonly onShown?: (event: WidgetShown) => void;
   constructor(onShown?: (event: WidgetShown) => void) { this.onShown = onShown; }
 
@@ -99,7 +110,56 @@ export class WidgetBoard {
    */
   connect(emit: (frame: WidgetFrame) => void, wake?: () => void) { this.emit = emit; this.wake = wake; }
 
+  /**
+   * Appelé après toute opération qui change les widgets ouverts, quand un événement arrive pour un gestionnaire, et quand
+   * un gestionnaire a fini : ce qu'il a changé dans Python après une copie, même sans toucher au widget, reste à sauver.
+   */
+  watch(fn: () => void): () => void {
+    this.watchers.add(fn);
+    return () => { this.watchers.delete(fn); };
+  }
+
+  private changed() {
+    for (const fn of [...this.watchers]) {
+      try { fn(); } catch { /* Un observateur ne casse pas l'opération du widget. */ }
+    }
+  }
+
   get hasUnread() { return this.unread.size > 0; }
+
+  /** Un gestionnaire a reçu un événement et n'a pas encore redemandé le suivant. */
+  get handlerBusy(): boolean {
+    if (this.draining.size) return true;
+    for (const entry of this.entries.values()) if (entry.listener?.busy) return true;
+    return false;
+  }
+
+  /**
+   * Retient la remise des événements aux écoutes jusqu'à la fonction rendue : les événements reçus restent en file,
+   * dans l'ordre, et sont remis au relâchement.
+   */
+  holdDeliveries(): () => void {
+    this.deliveryHolds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.deliveryHolds = Math.max(0, this.deliveryHolds - 1);
+      if (this.deliveryHolds === 0) this.pumpDeliveries();
+    };
+  }
+
+  private pumpDeliveries() {
+    if (this.deliveryHolds > 0) return;
+    for (const entry of this.entries.values()) {
+      const listener = entry.listener;
+      if (!listener?.waiter || !listener.inbox.length) continue;
+      const event = listener.inbox.shift()!;
+      const waiter = listener.waiter;
+      listener.busy = true;
+      waiter(event);
+    }
+  }
 
   /** Un clic choisi par l'agent attend son réveil : ni gestionnaire, ni cellule, ni avis au modèle ne l'a encore pris. */
   get wakePending() { return this.woken.size > 0; }
@@ -130,6 +190,58 @@ export class WidgetBoard {
 
   /** Widgets ouverts, pour une page qui se connecte ou revient. */
   list(): WidgetState[] { return [...this.entries.values()].map(entry => entry.state); }
+
+  /** Copie profonde des widgets ouverts, dans l'ordre, avec les noms de réveil et de gestionnaires, pour la reprise. */
+  saved(): SavedWidget[] {
+    return [...this.entries.values()].map(entry => ({
+      ...structuredClone(entry.state),
+      wake: [...entry.wake].slice(0, 64),
+      handlers: [...entry.listener?.names ?? []].slice(0, 64),
+    }));
+  }
+
+  /**
+   * Réinsère des widgets sauvegardés avec leurs identifiants et leur version.
+   * Chaque entrée est validée comme `ui.show` ; une entrée invalide est ignorée et comptée.
+   * N'annonce rien à `onShown` : une réouverture n'est pas un nouvel affichage.
+   */
+  restore(widgets: unknown): { restored: number; ignored: number } {
+    let restored = 0, ignored = 0;
+    const items = Array.isArray(widgets) ? widgets : [];
+    for (const item of items) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) { ignored++; continue; }
+      const row = item as Record<string, unknown>;
+      if (typeof row.id !== "string" || !/^w\d+-[0-9a-f]{4}$/.test(row.id) || this.entries.has(row.id)
+        || this.entries.size >= MAX_WIDGETS) { ignored++; continue; }
+      if (typeof row.html !== "string" || !row.html.trim()) { ignored++; continue; }
+      if (typeof row.title !== "string" || !row.title.trim() || row.title.length > 120) { ignored++; continue; }
+      if (typeof row.version !== "number" || !Number.isSafeInteger(row.version) || row.version < 1) { ignored++; continue; }
+      const data = row.data ?? null;
+      let dataChars: number;
+      try { dataChars = jsonChars(data, "data", WIDGET_CONTENT_CHARS); } catch { ignored++; continue; }
+      if (row.html.length + dataChars > WIDGET_CONTENT_CHARS) { ignored++; continue; }
+      const state: WidgetState = {
+        id: row.id,
+        agentId: typeof row.agentId === "string" && row.agentId ? row.agentId : "main",
+        cellId: typeof row.cellId === "string" ? row.cellId : null,
+        title: row.title.trim(),
+        html: row.html,
+        data,
+        pinned: row.pinned === true,
+        version: row.version,
+        createdAt: typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : new Date().toISOString(),
+      };
+      let wake = new Set<string>();
+      if (row.wake !== undefined) {
+        try { wake = new Set(eventNames(row.wake)); } catch { wake = new Set(); }
+      }
+      this.entries.set(state.id, { state, events: [], dropped: 0, waiters: new Set(), wake, faults: new Map(), overflow: 0, sentAt: 0 });
+      this.next = Math.max(this.next, Number(/^w(\d+)-/.exec(state.id)![1]));
+      this.emit?.({ op: "open", widget: state });
+      restored++;
+    }
+    return { restored, ignored };
+  }
 
   notice(): string | undefined {
     const notices: string[] = [];
@@ -172,9 +284,15 @@ export class WidgetBoard {
     const listener = entry.listener;
     if (listener && (listener.names.has(event.name) || listener.names.has("*"))) {
       // Pris par le gestionnaire Python : traité dans l'ordre, sans attendre le tour, et jamais annoncé au modèle.
-      if (listener.waiter) { listener.waiter(event); return; }
+      if (listener.waiter && this.deliveryHolds === 0 && listener.inbox.length === 0) {
+        listener.busy = true;
+        listener.waiter(event);
+        this.changed();
+        return;
+      }
       listener.inbox.push(event);
       if (listener.inbox.length > MAX_WIDGET_EVENTS) { listener.inbox.shift(); entry.overflow++; }
+      this.changed();
       return;
     }
     const waiter = entry.waiters.values().next().value;
@@ -219,6 +337,8 @@ export class WidgetBoard {
     const listener = entry.listener;
     if (!listener) return;
     entry.listener = undefined;
+    // Arrêtée pendant qu'un gestionnaire tourne (w.off ou w.close dans le gestionnaire) : il reste occupé jusqu'à `ui.idle`.
+    if (listener.busy) this.draining.add(entry.state.id);
     listener.waiter?.();
     this.queue(entry, listener.inbox);
   }
@@ -248,6 +368,7 @@ export class WidgetBoard {
         this.entries.set(state.id, { state, events: [], dropped: 0, waiters: new Set(), wake: new Set(wake), faults: new Map(), overflow: 0, sentAt: 0 });
         this.emit({ op: "open", widget: state });
         this.onShown?.({ type: "widget_shown", widgetId: state.id, cellId: state.cellId, title: state.title, htmlChars: html.length, dataChars });
+        this.changed();
         return { id: state.id, title: state.title, wake };
       }
       case "ui.update": {
@@ -259,12 +380,14 @@ export class WidgetBoard {
         const wait = entry.sentAt + WIDGET_DATA_INTERVAL_MS - Date.now();
         if (wait <= 0) this.sendData(entry);
         else entry.timer ??= setTimeout(() => this.sendData(entry), wait);
+        this.changed();
         return entry.state.version;
       }
       case "ui.pin": {
         const entry = this.get(data.id);
         entry.state.pinned = data.on !== false;
         this.emit?.({ op: "pin", id: entry.state.id, pinned: entry.state.pinned });
+        this.changed();
         return entry.state.pinned;
       }
       case "ui.close": {
@@ -272,10 +395,12 @@ export class WidgetBoard {
         clearTimeout(entry.timer);
         for (const finish of entry.waiters) finish();
         entry.listener?.waiter?.();
+        if (entry.listener?.busy) this.draining.add(entry.state.id);
         this.entries.delete(entry.state.id);
         this.unread.delete(entry.state.id);
         this.woken.delete(entry.state.id);
         this.emit?.({ op: "close", id: entry.state.id });
+        this.changed();
         return true;
       }
       case "ui.list": return this.list().map(({ id, title, pinned, version, cellId }) => {
@@ -291,13 +416,14 @@ export class WidgetBoard {
           for (const name of names) if (!entry.wake.has(name)) names.delete(name);
           if (!names.size) this.woken.delete(entry.state.id);
         }
+        this.changed();
         return true;
       }
       case "ui.listen": {
         const entry = this.get(data.id);
         const names = eventNames(data.names);
         if (!names.length) { this.stopListening(entry); return true; }
-        const listener = entry.listener ??= { names: new Set(), inbox: [] };
+        const listener = entry.listener ??= { names: new Set(), inbox: [], busy: false };
         listener.names = new Set(names);
         // Un nom qui n'est plus pris rend ses événements en file à l'agent.
         const kept = listener.inbox.filter(event => listener.names.has(event.name) || listener.names.has("*"));
@@ -308,9 +434,14 @@ export class WidgetBoard {
       case "ui.next": {
         const entry = this.get(data.id);
         const listener = entry.listener;
+        // Sans écoute, la boucle Python s'arrête et son `ui.idle` termine un éventuel drainage.
         if (!listener) throw new AgentRunError("Aucun gestionnaire sur ce widget : w.on(nom, f) en installe un.");
-        const first = listener.inbox.shift();
-        if (first) return first;
+        // La boucle ne redemande un événement qu'une fois son gestionnaire fini : l'écoute n'est plus en cours de drainage.
+        const finished = this.draining.delete(entry.state.id) || listener.busy;
+        listener.busy = false;
+        if (finished) this.changed();
+        const first = this.deliveryHolds > 0 ? undefined : listener.inbox.shift();
+        if (first) { listener.busy = true; return first; }
         listener.waiter?.();
         return new Promise<WidgetEvent>((resolve, reject) => {
           // Filet : une écoute abandonnée sans être remplacée (tâche Python annulée, kernel arrêté) ne laisse pas de file
@@ -329,6 +460,11 @@ export class WidgetBoard {
           listener.waiter = finish;
           signal.addEventListener("abort", abort, { once: true });
         });
+      }
+      case "ui.idle": {
+        // Fin d'une boucle d'écoute côté Python : son dernier gestionnaire a fini, même si l'écoute était déjà arrêtée.
+        if (typeof data.id === "string" && this.draining.delete(data.id)) this.changed();
+        return true;
       }
       case "ui.fault": {
         const entry = this.get(data.id);

@@ -153,7 +153,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
   <img src="assets/octave-suivi.svg" alt="Les étapes que @observe enregistre pour le flux de l’usine logicielle : l’exploration du bug, deux tours de dev avec Sol et deux revues sont terminés, le troisième tour avec Astra tourne.">
 </picture>
 
-**L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`.
+**L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`. Les widgets et leurs gestionnaires reviennent quand la session est reprise.
 
 **Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
 

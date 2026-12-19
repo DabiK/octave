@@ -36,6 +36,9 @@ export class PastSessionView {
   /** Ligne repliable « A délégué à testeur ». */
   delegation(name: string): Locator { return this.root.getByRole("button", { name: new RegExp(`^A délégué à ${name}\\b`) }); }
 
+  /** Repère inerte d'un widget relu dans le journal de la session passée. */
+  marker(title: string): Locator { return this.thread.locator(".aside").filter({ hasText: `Widget « ${title} »` }); }
+
   /** Tout texte « en cours » de la vue : cellule, worker ou chronomètre. */
   get running(): Locator { return this.root.getByText(/en cours/); }
 }

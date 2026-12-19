@@ -36,6 +36,9 @@ export class PinnedWidgetsPanel {
   /** Le cadre isolé du widget affiché. */
   get frame(): Locator { return this.shown.locator("iframe"); }
 
+  /** Texte affiché dans le cadre du widget `name` du panneau. */
+  shownText(name: string, text: string): Locator { return this.shownWidget(name).frameLocator("iframe").getByText(text, { exact: true }); }
+
   /** Échelle du cadre à l'écran : sa largeur affichée sur sa largeur de mise en page. */
   async scale(): Promise<number> {
     return this.frame.evaluate((frame: HTMLIFrameElement) => frame.getBoundingClientRect().width / frame.offsetWidth);

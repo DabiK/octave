@@ -95,3 +95,51 @@ Fonctionnalité: Widgets épinglés
     Alors le panneau des widgets épinglés est ouvert
     Et le panneau des widgets épinglés montre seulement le widget « Journal des erreurs du lot »
     Et l'onglet du widget épinglé « Journal des erreurs du lot » est en vue
+
+  Scénario: un widget ouvert avant la reprise revient vivant à sa place dans le fil
+    Étant donné une session passée « Suivi ouvert » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
+    Et la session de la page reprend la session « Suivi ouvert » avec ce widget rouvert
+    Et l'interface ouverte sur la session
+    Alors le fil d'avant la reprise montre le widget « Suivi » sous la cellule 1
+    Et le widget « Suivi » d'avant la reprise affiche « Compteur : 3 »
+    Et le fil après la reprise ne montre pas d'autre widget « Suivi »
+
+  Scénario: un widget épinglé avant la reprise revient dans le panneau des widgets
+    Étant donné une session passée « Suivi épinglé » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » épinglé affichant « Compteur : 3 », puis répondu « Trois. »
+    Et la session de la page reprend la session « Suivi épinglé » avec ce widget rouvert
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés est ouvert
+    Et le bouton des widgets épinglés dit « Widgets · 1 »
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+    Et le widget épinglé « Suivi » affiche « Compteur : 3 »
+    Et le fil d'avant la reprise montre le widget « Suivi » épinglé à droite du fil
+
+  Scénario: un widget fermé avant la reprise reste un repère inerte
+    Étant donné une session passée « Suivi fermé » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
+    Et la session de la page reprend la session « Suivi fermé » sans rouvrir ce widget
+    Et l'interface ouverte sur la session
+    Alors le repère inerte du widget « Suivi » dit « plus ouvert dans cette session »
+
+  Scénario: un widget fermé par l'agent dans une session non reprise n'est plus ouvert après rechargement
+    Étant donné l'agent qui a montré le widget « Suivi » affichant « Compteur : 3 »
+    Et l'interface ouverte sur la session
+    Quand l'agent ferme le widget « Suivi »
+    Alors le repère inerte du widget « Suivi » dit « fermé par l’agent »
+    Quand je recharge la page du fil
+    Alors le repère inerte du widget « Suivi » dit « plus ouvert dans cette session »
+
+  Scénario: une session passée relue dit que le widget n'est pas dans son journal
+    Étant donné une session passée « Suivi relu » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et j'ouvre la session « Suivi relu » dans la liste des sessions
+    Alors la session passée « Suivi relu » montre le repère inerte du widget « Suivi » disant « contenu absent du journal : il revient quand on reprend la session, s’il était ouvert à sa dernière sauvegarde »
+
+  Scénario: un widget repris puis fermé par l'agent le dit à sa place, une seule fois
+    Étant donné une session passée « Suivi refermé » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
+    Et la session de la page reprend la session « Suivi refermé » avec ce widget rouvert
+    Et l'interface ouverte sur la session
+    Quand l'agent ferme le widget « Suivi »
+    Alors le fil d'avant la reprise montre le repère inerte du widget « Suivi » sous la cellule 1
+    Et le repère inerte du widget « Suivi » dit « fermé par l’agent »
+    Et le fil ne montre qu'une fois le repère inerte du widget « Suivi »

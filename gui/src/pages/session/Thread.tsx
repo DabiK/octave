@@ -8,7 +8,7 @@ import { CellCode, CellOutput, cellState, foldAttributes } from "../../component
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { Branch, ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
-import { WidgetCard, WidgetHostContext } from "../../components/thread/Widget.tsx";
+import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
@@ -210,18 +210,38 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
   const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
-  // Fils des sessions reprises : figés, ils ne sont rebâtis qu'avec la lignée, pas à chaque morceau de réponse en cours.
-  // Sans hôte de widgets, leurs widgets restent des repères ; sans `onOpenCells`, leurs cellules ne s'ouvrent pas dans Cellules.
-  const earlier = useMemo(() => history.length === 0 ? null : (
-    <WidgetHostContext.Provider value={undefined}>
-      {history.map(segment => (
+  // Fils des sessions reprises : les éléments sans widget restent mémorisés sur la lignée, et chaque widget suit l'état
+  // vivant au rendu, sinon son repère mémorisé ; sans hôte de widgets (session passée), les leurs restent des repères ;
+  // sans `onOpenCells`, leurs cellules ne s'ouvrent pas dans Cellules.
+  const earlierNodes = useMemo(() => history.map(segment => ({
+    segment,
+    nodes: segment.state.thread.map(item => item.kind === "widget" ? null
+      : threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true })),
+    markers: new Map(segment.state.thread.flatMap(item => item.kind === "widget"
+      ? [[item.key, threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true })] as const]
+      : [])),
+  })), [history]);
+  const earlierWidgetIds = useMemo(
+    () => new Set(history.flatMap(segment => segment.state.thread.flatMap(item => item.kind === "widget" ? [item.id] : []))),
+    [history],
+  );
+  const shownInHistory = new Set([...earlierWidgetIds].filter(id => state.widgets[id] !== undefined));
+  const earlier = earlierNodes.length === 0 ? null : (
+    <>
+      {earlierNodes.map(({ segment, nodes, markers }) => (
         <div key={segment.id} class="thread-earlier" role="group" aria-label="Avant la reprise">
           {segment.truncated && <div class="aside">Début de cette session non relu : son journal est trop long.</div>}
-          {segment.state.thread.map(item => threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true }))}
+          {segment.state.thread.map((item, index) => {
+            if (item.kind !== "widget") return nodes[index];
+            const widget = state.widgets[item.id];
+            return widget ? <WidgetCard key={item.key} state={state} id={item.id} /> : markers.get(item.key) ?? null;
+          })}
         </div>
       ))}
-    </WidgetHostContext.Provider>
-  ), [history]);
+    </>
+  );
+  // Un widget déjà rendu dans l'historique n'apparaît pas une seconde fois en fin de fil courant.
+  const visibleItems = main ? items.filter(item => !(item.kind === "widget" && shownInHistory.has(item.id))) : items;
   return (
     <div class="scroll" ref={scroller} onScroll={event => {
       const element = event.currentTarget;
@@ -236,7 +256,7 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
         )}
         {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
         {main && earlier}
-        {items.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, archived: false }))}
+        {visibleItems.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, archived: false }))}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
             <div class="muted small">Réorientation en attente · l’agent la lira à sa prochaine décision, après la cellule en cours</div>

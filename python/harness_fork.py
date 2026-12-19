@@ -25,11 +25,18 @@ def _ui_facade():
     return 'harness_ui' in sys.modules and _namespace().get('ui') is sys.modules['harness_ui'].ui
 
 
-def _write_snapshot(directory, excluded=()):
+def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=None):
+    # Le compte d'octets vérifiés et les réductions valent pour la copie en cours, de reprise ou de branche.
+    ui_module = sys.modules.get('harness_ui')
+    if ui_module is not None:
+        ui_module._verified_bytes = 0
+        ui_module._reductions = 0
+        ui_module._resume_no_handlers = False
     # The live namespace itself: functions keep it as their globals.
     with file_guard.suppress():
         result = _repl._snapshot_state(
-            _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'), set(excluded))
+            _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'), set(excluded),
+            on_shared=on_shared, retry=retry, on_name=on_name)
     if 'error' in result:
         raise RuntimeError(f"copie Python impossible ({result['error']})")
     return result
@@ -49,7 +56,44 @@ def snapshot_for_resume(directory, team, compaction):
     try:
         # Le modèle peut avoir modifié sys.path depuis le bootstrap.
         sys.path = [*path, *(entry for entry in _INITIAL_IMPORT_PATH if entry not in path)]
-        _write_snapshot(directory, rebound)
+        ui_module = sys.modules.get('harness_ui')
+        previous_mode = getattr(ui_module, '_resume_copy', False) if ui_module is not None else False
+        reduction_baseline = 0
+
+        def expose_shared(shared):
+            if ui_module is not None:
+                ui_module._resume_shared = shared
+
+        def before_name(name):
+            nonlocal reduction_baseline
+            if ui_module is not None:
+                reduction_baseline = ui_module._reductions
+
+        def retry_no_handlers(name):
+            if ui_module is None:
+                return False
+            if name is None:
+                ui_module._resume_no_handlers = False
+                return False
+            if ui_module._reductions <= reduction_baseline:
+                return False
+            ui_module._resume_no_handlers = True
+            return True
+
+        try:
+            if ui_module is not None:
+                ui_module._resume_copy = True
+                ui_module._resume_no_handlers = False
+                ui_module._resume_shared = {}
+            _write_snapshot(directory, rebound,
+                            on_shared=expose_shared if ui_module is not None else None,
+                            retry=retry_no_handlers if ui_module is not None else None,
+                            on_name=before_name if ui_module is not None else None)
+        finally:
+            if ui_module is not None:
+                ui_module._resume_copy = previous_mode
+                ui_module._resume_shared = set()
+                ui_module._resume_no_handlers = False
     finally:
         sys.path = path
     private = sorted(name for name in _namespace() if isinstance(name, str) and name.startswith('_')

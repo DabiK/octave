@@ -32,6 +32,8 @@ export interface ResumeTranscript {
   checkpoint?: boolean;
   savedAt: string;
   messages: AgentMessage[];
+  /** Empreinte du fichier `widgets.json` de la génération, quand elle en a un. */
+  widgets?: { bytes: number; sha256: string };
 }
 interface ResumeFiles {
   versionDirectory: string;
@@ -41,6 +43,8 @@ export interface ResumeBase extends ResumeFiles {
   transcript: ResumeTranscript;
   history: RuntimeHistory;
   skipped: string[];
+  /** Widgets sauvegardés, relus et vérifiés ; absents si la copie manque ou ne correspond pas. */
+  widgets?: unknown[];
   warning?: string;
   pending?: Receipt;
   interrupted?: Receipt[];
@@ -49,6 +53,7 @@ export interface ResumeSaveOptions { directory: string; sessionId: string; timeo
 
 export const PYTHON_RESUME_MISSING = "variables Python non restaurées (la dernière sauvegarde n'a pas pu les copier)";
 export const COMPACTION_ARCHIVE_MISSING = "archive de compaction précédente indisponible";
+export const WIDGETS_RESUME_MISSING = "Widgets non restaurés : copie absente ou modifiée.";
 
 export function resumeCompaction(saved: ResumeTranscript | undefined, requested?: CompactMode): CompactMode {
   if (!saved) return requested ?? "on";
@@ -75,6 +80,7 @@ const versionName = /^[1-9]\d*$/;
 const pointerName = "current.json";
 const manifestName = "manifest.json";
 const stateName = "state.bin";
+const widgetsName = "widgets.json";
 
 function readJson(path: string, name: string): Record<string, unknown> | null {
   try {
@@ -150,6 +156,17 @@ function currentVersion(directory: string, pointerFile = pointerName): string | 
   return pointer.version;
 }
 
+function readWidgetMarker(value: unknown): ResumeTranscript["widgets"] | undefined {
+  if (value === undefined) return;
+  const marker = value as { bytes?: unknown; sha256?: unknown } | null;
+  if (!marker || typeof marker !== "object" || Array.isArray(value)
+    || typeof marker.bytes !== "number" || !Number.isSafeInteger(marker.bytes) || marker.bytes < 0
+    || typeof marker.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(marker.sha256)) {
+    throw new AgentRunError("Reprise impossible : transcript.json est invalide.");
+  }
+  return { bytes: marker.bytes, sha256: marker.sha256 };
+}
+
 function readTranscript(row: Record<string, unknown> | null, id: string, subagents: unknown): ResumeTranscript {
   if (row?.schemaVersion !== 1) throw new AgentRunError("Reprise impossible : version de transcript.json inconnue.");
   if (row.sessionId !== id || typeof row.providerSessionId !== "string" || !row.providerSessionId
@@ -165,7 +182,9 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
       && (typeof message.content === "string" || Array.isArray(message.content)))) {
     throw new AgentRunError("Reprise impossible : transcript.json est invalide.");
   }
-  return { subagents: subagents === "disabled" ? "disabled" : "enabled", maxDepth: 2, python: "python", compaction: "off", ...row } as ResumeTranscript;
+  const widgets = readWidgetMarker(row.widgets);
+  return { subagents: subagents === "disabled" ? "disabled" : "enabled", maxDepth: 2, python: "python", compaction: "off", ...row,
+    ...(widgets ? { widgets } : {}) } as ResumeTranscript;
 }
 
 function manifest(directory: string): { saved: number; skipped: string[] } {
@@ -262,13 +281,38 @@ function readGeneration(resume: string, version: string, id: string, subagents: 
     return { transcript: { ...transcript, python: null }, history, versionDirectory, snapshot: null, skipped: [],
       warning: "Copie Python endommagée. Seuls la conversation et l’historique vérifiés ont été restaurés." };
   }
+  const widgets = snapshot ? readWidgets(versionDirectory, transcript.widgets) : {};
+  const widgetFields = { ...(widgets.widgets ? { widgets: widgets.widgets } : {}), ...(widgets.warning ? { warning: widgets.warning } : {}) };
   let skipped: string[] = [];
   if (snapshot) {
     checkPython(snapshot);
     ({ skipped } = manifest(snapshot));
   }
   if (transcript.integrity || privateEntry(join(versionDirectory, "integrity.json"), false, true)) verify(versionDirectory, snapshot);
-  return { transcript, history, versionDirectory, snapshot, skipped };
+  return { transcript, history, versionDirectory, snapshot, skipped, ...widgetFields };
+}
+
+function readWidgets(directory: string, marker: ResumeTranscript["widgets"]): { widgets?: unknown[]; warning?: string } {
+  if (!marker) return {};
+  const path = join(directory, widgetsName);
+  try {
+    if (!privateEntry(path, false, true)) return { warning: WIDGETS_RESUME_MISSING };
+    if (lstatSync(path).size !== marker.bytes) return { warning: WIDGETS_RESUME_MISSING };
+    const content = readFileSync(path);
+    if (content.length !== marker.bytes || createHash("sha256").update(content).digest("hex") !== marker.sha256) {
+      return { warning: WIDGETS_RESUME_MISSING };
+    }
+    let row: Record<string, unknown> | null;
+    try {
+      const value: unknown = JSON.parse(content.toString("utf8"));
+      row = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    } catch { return { warning: WIDGETS_RESUME_MISSING }; }
+    if (row?.schemaVersion !== 1 || !Array.isArray(row.widgets)) return { warning: WIDGETS_RESUME_MISSING };
+    return { widgets: row.widgets };
+  } catch (error) {
+    if (error instanceof UnsafeEntry) throw error;
+    return { warning: WIDGETS_RESUME_MISSING };
+  }
 }
 
 function completeCopy(base: ResumeBase) {
@@ -288,9 +332,10 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
       const base = readGeneration(resume, version, id, subagents);
       if (pointer === "receipt" && base.transcript.requestKey !== receipt?.key) continue;
       if (complete && !completeCopy(base)) continue;
-      if (pointer === "receipt") base.warning = "Pointeur indisponible. Génération vérifiée retrouvée grâce au reçu.";
-      else if (pointer !== pointerName) base.warning = "Reprise de la génération complète précédente. Vérifier les effets des actions plus récentes avant toute relance.";
-      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) base.warning = "Dernière copie Python incomplète. Une génération antérieure est accessible avec --resume " + id + "@complete.";
+      const addWarning = (message: string) => { base.warning = base.warning ? `${base.warning} ${message}` : message; };
+      if (pointer === "receipt") addWarning("Pointeur indisponible. Génération vérifiée retrouvée grâce au reçu.");
+      else if (pointer !== pointerName) addWarning("Reprise de la génération complète précédente. Vérifier les effets des actions plus récentes avant toute relance.");
+      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Dernière copie Python incomplète. Une génération antérieure est accessible avec --resume " + id + "@complete.");
       return base;
     } catch (cause) {
       if (cause instanceof UnsafeEntry) throw cause;
@@ -371,8 +416,10 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
         }
         const messages = [...(prior?.transcript.messages ?? [])];
         const transcript = readTranscript({ ...row.settings, turns: row.turn, savedAt: row.acceptedAt,
+          ...(prior?.snapshot && prior.widgets && prior.transcript.widgets ? { widgets: prior.transcript.widgets } : {}),
           requestKey: prior?.transcript.requestKey, checkpoint: prior?.transcript.checkpoint, messages, python: prior?.snapshot ? "python" : null }, match, identity.subagents);
         base = { transcript, snapshot: prior?.snapshot ?? null, skipped: prior?.skipped ?? [],
+          ...(prior?.snapshot && prior?.widgets ? { widgets: prior.widgets } : {}),
           history: prior?.history ?? { sequence: 0, outputs: [] }, versionDirectory: prior?.versionDirectory ?? join(resume, "0") };
       }
       if (row && (!row.generation || row.turn > base.transcript.turns || base.transcript.checkpoint
@@ -432,9 +479,27 @@ async function writeJson(path: string, data: unknown): Promise<number> {
   return Buffer.byteLength(json);
 }
 
-type ResumeContent = { history: RuntimeHistory; snapshot: (dir: string) => Promise<void> } | { reuse: ResumeFiles };
+export type ResumeContent =
+  | { history: RuntimeHistory; snapshot: (dir: string) => Promise<unknown[] | { widgets?: unknown[] } | void>; widgets?: unknown[];
+    requireSnapshot?: boolean }
+  | { reuse: ResumeFiles & { transcript?: Pick<ResumeTranscript, "widgets"> } };
 
-export async function writeResume(directory: string, metadata: Omit<ResumeTranscript, "savedAt" | "python">, content: ResumeContent) {
+function widgetsFromSnapshot(value: unknown, fallback: unknown): unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object" && Array.isArray((value as { widgets?: unknown }).widgets)) {
+    return (value as { widgets: unknown[] }).widgets;
+  }
+  return Array.isArray(fallback) ? fallback : undefined;
+}
+
+async function writeWidgets(path: string, widgets: unknown[]): Promise<{ bytes: number; sha256: string }> {
+  const json = JSON.stringify({ schemaVersion: 1, widgets }) + "\n";
+  const bytes = Buffer.from(json, "utf8");
+  await writeFile(path, bytes, { mode: 0o600, flag: "wx", flush: true });
+  return { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export async function writeResume(directory: string, metadata: Omit<ResumeTranscript, "savedAt" | "python" | "widgets">, content: ResumeContent) {
   privateEntry(directory, true);
   const resume = join(directory, "resume");
   try { await mkdir(resume, { mode: 0o700 }); }
@@ -461,12 +526,13 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
   const reuse = "reuse" in content ? content.reuse : undefined;
   const sourceSnapshot = reuse?.snapshot;
   let snapshot: string | null = null, saved = 0, skipped: string[] = [], pythonFailure: string | undefined;
+  let capturedWidgets: unknown[] | undefined;
   let bytes = 0;
   if (reuse) checkResumeFiles(reuse);
   if (!reuse || sourceSnapshot) {
     try {
       await mkdir(python, { mode: 0o700 });
-      if ("snapshot" in content) await content.snapshot(python);
+      if ("snapshot" in content) capturedWidgets = widgetsFromSnapshot(await content.snapshot(python), content.widgets);
       else if (sourceSnapshot) {
         for (const name of [stateName, manifestName]) await copyFile(join(sourceSnapshot, name), join(python, name), constants.COPYFILE_EXCL);
       }
@@ -481,6 +547,10 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
       snapshot = python;
     } catch (error) {
       if (reuse) throw error;
+      if ("snapshot" in content && content.requireSnapshot) {
+        await rm(next, { recursive: true, force: true });
+        throw error;
+      }
       pythonFailure = error instanceof Error ? error.message : "Échec de la copie Python.";
       await rm(python, { recursive: true, force: true });
     }
@@ -491,7 +561,29 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
     await syncEntry(history);
     bytes += (await stat(history)).size;
   }
-  const transcript: ResumeTranscript = { ...metadata, integrity: 1, python: snapshot ? "python" : null, savedAt: new Date().toISOString() };
+  let widgetMarker: ResumeTranscript["widgets"];
+  if (reuse) {
+    if (sourceSnapshot) {
+      const marker = reuse.transcript?.widgets;
+      if (marker) {
+        const source = join(reuse.versionDirectory, widgetsName);
+        if (privateEntry(source, false, true)) {
+          const measured = fingerprint(source);
+          if (measured.bytes === marker.bytes && measured.sha256 === marker.sha256) {
+            await copyFile(source, join(next, widgetsName), constants.COPYFILE_EXCL);
+            await syncEntry(join(next, widgetsName));
+            widgetMarker = marker;
+            bytes += measured.bytes;
+          }
+        }
+      }
+    }
+  } else if (snapshot && capturedWidgets?.length) {
+    widgetMarker = await writeWidgets(join(next, widgetsName), capturedWidgets);
+    bytes += widgetMarker.bytes;
+  }
+  const transcript: ResumeTranscript = { ...metadata, ...(widgetMarker ? { widgets: widgetMarker } : {}), integrity: 1,
+    python: snapshot ? "python" : null, savedAt: new Date().toISOString() };
   bytes += await writeJson(join(next, "transcript.json"), transcript);
   bytes += await writeJson(join(next, "integrity.json"), { schemaVersion: 1, generation: version,
     runtime: process.version, files: integrityFiles(next, snapshot) });
