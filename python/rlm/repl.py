@@ -1029,6 +1029,9 @@ def _snapshot_state(
     excluded: Any = (),
     max_bytes: int = DEFAULT_SNAPSHOT_MAX_BYTES,
     max_variable_bytes: int = DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES,
+    on_shared: Any = None,
+    retry: Any = None,
+    on_name: Any = None,
 ) -> dict[str, Any]:
     """Write the public names of ns to path, one pickle per name, in namespace order.
 
@@ -1062,6 +1065,9 @@ def _snapshot_state(
     # ints, which the garbage collector does not track. alive keeps those objects until the end,
     # so no id is reused by another object meanwhile.
     shared: dict[int, int] = {}
+    if on_shared is not None:
+        # Dictionnaire vivant des objets des noms déjà sauvés avec succès, pour la vérification d'une poignée.
+        on_shared(shared)
     alive: list[Any] = []
     roots: list[int] = []  # memo index of each saved value, -1 if it has none
     risky: list[bool] = []  # the saved name holds more than plain data, or refers to such a name
@@ -1113,6 +1119,8 @@ def _snapshot_state(
     single = scan(pickler.memo, probe, -1, 0)[1]
 
     for name in names:
+        if on_name is not None:
+            on_name(name)
         value = ns[name]
         key = json.dumps(name).encode("utf-8")
         cap = min(max_variable_bytes, budget - 12 - len(key))
@@ -1121,9 +1129,24 @@ def _snapshot_state(
         hits.clear()
         try:
             pickler.dump(value)
+            failed: Exception | None = None
         except Exception as err:  # noqa: BLE001 - skip this name, keep the others
-            if not isinstance(err, _SnapshotSizeLimitExceeded):
-                why = f"{type(err).__name__}: {_safe_str(err)[:200]}"
+            failed = err
+        if failed is not None and retry is not None and retry(name):
+            # Seconde copie du même nom avec un pickler neuf, sous un mode allégé préparé par le rappel.
+            try:
+                buffer = io.BytesIO()
+                pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+                hits.clear()
+                pickler.dump(value)
+                failed = None
+            except Exception as err:  # noqa: BLE001 - la raison retenue est celle de la seconde copie
+                failed = err
+            finally:
+                retry(None)
+        if failed is not None:
+            if not isinstance(failed, _SnapshotSizeLimitExceeded):
+                why = f"{type(failed).__name__}: {_safe_str(failed)[:200]}"
             else:
                 why = "exceeds per-variable snapshot size cap" if cap == max_variable_bytes else "exceeds aggregate snapshot size cap"
             skipped.append({"name": name, "reason": why})

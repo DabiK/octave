@@ -323,6 +323,10 @@ export class SessionLog {
           const first = !this.sequence;
           this.record("session_resumed", { from: event.from, lineageId: event.lineageId, messages: event.messages, turns: event.turns,
             restored: event.restored, failed: names(event.failed).map(name => this.mask(name)), python: event.python, ms: event.ms,
+            ...(typeof event.widgets === "number" ? { widgets: event.widgets } : {}),
+            ...(typeof event.widgetHandlers === "number" ? { widgetHandlers: event.widgetHandlers } : {}),
+            ...(typeof event.widgetsLost === "number" ? { widgetsLost: event.widgetsLost } : {}),
+            ...(typeof event.widgetHandlersLost === "number" ? { widgetHandlersLost: event.widgetHandlersLost } : {}),
             ...(typeof event.warning === "string" ? { warning: this.clean(event.warning).slice(0, 512) } : {}),
             ...(typeof event.compactionArchive === "string" ? { compactionArchive: event.compactionArchive } : {}),
             lastUser: this.excerpt(String(event.lastUser ?? "")), lastAssistant: this.excerpt(String(event.lastAssistant ?? "")) });

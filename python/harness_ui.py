@@ -2,11 +2,14 @@
 import asyncio
 import collections
 import contextvars
+import gc
 import inspect
+import json
 import re
 import traceback
+import weakref
 from rlm import host_request, host_request_sync
-from rlm.repl import current_cell_id, detached_context
+from rlm.repl import DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, current_cell_id, detached_context
 from harness_wait import wait_request
 
 _SDK = """Kit JavaScript du widget (objet global octave) :
@@ -44,6 +47,103 @@ def _wake_names(wake):
         raise ValueError("wake : liste de noms d'événement de 1 à 64 caractères, par exemple wake=['analyser']")
     return sorted(set(wake))
 _ERRORS_KEPT = 20
+# Positionné par harness_fork.snapshot_for_resume : seule la copie de reprise accepte de réduire une poignée.
+_resume_copy = False
+# Mode « sans gestionnaires » pour la seconde copie d'un nom qui ne se copiait pas avec ses gestionnaires.
+_resume_no_handlers = False
+# True pendant la vérification préalable d'un gestionnaire : une poignée imbriquée se réduit sans rien vérifier.
+_verifying = False
+# Nombre d'appels à Widget.__reduce__ depuis le début de la copie (pour décider d'une seconde copie).
+_reductions = 0
+# Dictionnaire vivant des objets des noms déjà sauvés pendant la copie de reprise : la vérification les saute.
+_resume_shared = set()
+# Octets écrits dans le puits de vérification pendant la dernière copie de reprise (exposé aux tests).
+_verified_bytes = 0
+_VERIFY_MAX_BYTES = DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES
+# Marge sous le plafond par variable pour la somme des gestionnaires gardés d'une poignée.
+_VERIFY_BUDGET = _VERIFY_MAX_BYTES - 64 * 1024
+# Références faibles aux poignées revenues d'une copie de reprise, à réarmer par rearm() après le bootstrap du kernel.
+_rearmed_pending = []
+
+
+class _VerifyLimitExceeded(Exception):
+    pass
+
+
+class _VerifySink:
+    """Puits de vérification : compte les octets sans les garder, et refuse au-delà de sa limite."""
+
+    def __init__(self):
+        self.written = 0
+        self.limit = _VERIFY_BUDGET
+
+    def write(self, b):
+        global _verified_bytes
+        size = len(b)
+        self.written += size
+        _verified_bytes += size
+        if self.written > self.limit:
+            raise _VerifyLimitExceeded()
+        return size
+
+
+def _revive(cls, widget_id, title, flow=None):
+    """Recrée une poignée sans requête à l'hôte ni écoute active ; l'état vient de __setstate__."""
+    handle = cls.__new__(cls)
+    Widget.__init__(handle, {"id": widget_id, "title": title})
+    if flow is not None:
+        spec, step, step_rev, status = flow
+        handle._spec = spec
+        handle._step = step
+        handle._step_rev = step_rev
+        handle._status = dict(status)
+    _rearmed_pending.append(weakref.ref(handle))
+    return handle
+
+
+def rearm():
+    """Réinstalle les écoutes des poignées revenues d'une copie de reprise ; imprime le compte rendu JSON."""
+    gc.collect()
+    pending = []
+    for ref in _rearmed_pending:
+        handle = ref()
+        if handle is not None:
+            pending.append(handle)
+    _rearmed_pending.clear()
+    rearmed, dead, dropped = [], [], {}
+    dead_handlers = {}
+    dropped_reasons = {}
+    armed = set()
+    for handle in pending:
+        if getattr(handle, "_dropped_handlers", None):
+            dropped.setdefault(handle.id, []).extend(handle._dropped_handlers)
+            reason = getattr(handle, "_dropped_reason", None)
+            if reason:
+                dropped_reasons[handle.id] = reason
+        if not handle._handlers:
+            continue
+        if handle.id in armed:
+            # Une seule écoute par widget : les autres poignées du même id gardent leurs gestionnaires sans écoute.
+            continue
+        armed.add(handle.id)
+        try:
+            host_request_sync("ui.listen", {"id": handle.id, "names": list(handle._handlers)})
+        except Exception:  # noqa: BLE001 - refus de l'hôte : poignée déclarée morte, sans lever
+            dead_handlers.setdefault(handle.id, []).extend(handle._handlers)
+            handle._handlers = {}
+            handle._listener = None
+            dead.append(handle.id)
+            continue
+        loop = asyncio.get_running_loop()
+        handle._listener = loop.create_task(handle._listen(), context=detached_context())
+        rearmed.append(handle.id)
+    report = {"rearmed": rearmed, "dead": dead, "dropped": dropped}
+    if dead_handlers:
+        report["deadHandlers"] = dead_handlers
+    if dropped_reasons:
+        report["droppedReasons"] = dropped_reasons
+    print(json.dumps(report))
+    return report
 
 
 class Widget:
@@ -56,9 +156,79 @@ class Widget:
         self._wake = set(info.get("wake") or ())
         self._listener = None
         self._errors = collections.deque(maxlen=_ERRORS_KEPT)
+        self._dropped_handlers = []
+        self._dropped_reason = None
 
     def __reduce__(self):
-        raise TypeError("Widget local à cette session, non transférable")
+        global _verifying, _reductions
+        if not _resume_copy:
+            raise TypeError("Widget local à cette session, non transférable")
+        _reductions += 1
+        flow = None
+        if isinstance(self, FlowWidget):
+            flow = (self._spec, self._step, self._step_rev, self._status)
+        if _resume_no_handlers:
+            state = {"handlers": {}, "dropped": list(self._handlers), "wake": sorted(self._wake)}
+            if self._handlers:
+                state["droppedReason"] = "gestionnaire non sauvegardé : la variable ne se copiait pas avec ses gestionnaires"
+            return (_revive, (type(self), self.id, self.title, flow), state)
+        if _verifying:
+            # Pendant la vérification d'un gestionnaire, une poignée atteinte par cycle se réduit sans rien vérifier.
+            return (_revive, (type(self), self.id, self.title, None), None)
+        kept, dropped = {}, []
+        try:
+            import dill
+        except Exception:  # noqa: BLE001 - sans dill, aucun gestionnaire ne se copie
+            dill = None
+        if dill is None:
+            dropped = list(self._handlers)
+        else:
+            sink = _VerifySink()
+
+            class SharedPickler(dill.Pickler):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    self.current_handler = None
+
+                def persistent_id(self, obj):
+                    if obj is not self.current_handler and id(obj) in _resume_shared:
+                        return ("resume_shared", id(obj))
+                    return None
+
+            pickler = SharedPickler(sink, protocol=5, recurse=False)
+            _verifying = True
+            used = 0
+            try:
+                for name, handler in self._handlers.items():
+                    sink.written = 0
+                    sink.limit = max(0, _VERIFY_BUDGET - used)
+                    pickler.current_handler = handler
+                    memo_before = pickler.memo.copy()
+                    try:
+                        pickler.dump(handler)
+                    except Exception:  # noqa: BLE001 - non copiable ou trop gros : seul son nom est gardé
+                        pickler.memo = memo_before
+                        # Pile de fin de réduction de dill laissée ouverte par l'échec : elle fausserait les suivants.
+                        getattr(pickler, "_postproc", {}).clear()
+                        dropped.append(name)
+                    else:
+                        if sink.written > _VERIFY_BUDGET - used:
+                            pickler.memo = memo_before
+                            dropped.append(name)
+                        else:
+                            kept[name] = handler
+                            used += sink.written
+            finally:
+                _verifying = False
+        return (_revive, (type(self), self.id, self.title, flow),
+                {"handlers": kept, "dropped": dropped, "wake": sorted(self._wake)})
+
+    def __setstate__(self, state):
+        if state is not None:
+            self._handlers = dict(state.get("handlers") or {})
+            self._dropped_handlers = list(state.get("dropped") or [])
+            self._dropped_reason = state.get("droppedReason")
+            self._wake = set(state.get("wake") or ())
 
     def __repr__(self):
         return (f"Widget(id={self.id!r}, title={self.title!r}) : @w.on('nom') def f(e): … répond seul, même après ton tour ; "
@@ -74,7 +244,9 @@ class Widget:
         restent réservés au tour, et ses print ne s'affichent nulle part. Garde-le court : un calcul long bloque le
         kernel, fais-le dans await asyncio.to_thread(f, …). name='*' prend tout événement sans gestionnaire propre.
         Un nom pris ne passe plus par next_event() ni events(). Une exception n'arrête pas l'écoute : elle t'est annoncée
-        au tour suivant et w.errors() garde sa trace. Sans handler, s'emploie en décorateur : @w.on('analyser'). Rend handler.
+        au tour suivant et w.errors() garde sa trace. À la reprise, la poignée ne revient que si elle est dans une variable
+        publique et ses gestionnaires sérialisables (fonctions du module ou méthodes d'objets copiables) ; sinon le widget
+        revient sans eux et tu en es averti. Sans handler, s'emploie en décorateur : @w.on('analyser'). Rend handler.
         """
         if handler is None:
             return lambda function: self.on(name, function)
@@ -165,6 +337,11 @@ class Widget:
         finally:
             if self._listener is me:
                 self._listener = None
+            # L'hôte tient pour occupé un gestionnaire dont l'écoute a été arrêtée pendant qu'il tournait : il est fini.
+            try:
+                host_request_sync("ui.idle", {"id": self.id})
+            except (Exception, KeyboardInterrupt):
+                pass
 
     def _fault(self, event, kind, trace):
         self._errors.append({"name": event["name"], "at": event["at"], "error": trace[-8000:]})
