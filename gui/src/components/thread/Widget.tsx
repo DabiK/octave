@@ -195,9 +195,12 @@ export function WidgetCard({ state, id }: { state: AppState; id: string }) {
   const host = useContext(WidgetHostContext);
   const widget = state.widgets[id];
   if (!widget) return null;
-  if (widget.phase !== "open" || !host) return (
-    <div class="aside">Widget « {widget.title} » · {widget.phase === "closed" ? "fermé par l’agent" : "contenu non conservé : il ne vit que dans le moteur qui l’a créé"}</div>
-  );
+  if (widget.phase !== "open" || !host) {
+    const reason = widget.phase === "closed" ? "fermé par l’agent"
+      : host ? "plus ouvert dans cette session"
+      : "contenu absent du journal : il revient quand on reprend la session, s’il était ouvert à sa dernière sauvegarde";
+    return <div class="aside">Widget « {widget.title} » · {reason}</div>;
+  }
   if (widget.pinned) return <div class="aside">Widget « {widget.title} » épinglé, à droite du fil · <Pin host={host} widget={widget} /></div>;
   return <WidgetSection widget={widget} state={state} host={host} />;
 }

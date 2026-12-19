@@ -189,7 +189,8 @@ function journal(state: AppState, event: JournalEvent): void {
       const python = data.python === null ? " · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier"
         : data.python === "python" ? ` · Python relancé, ${count(data.restored, "variable", "restaurée")}${failed ? `, ${failed} non restaurée${failed > 1 ? "s" : ""}` : ""}`
         : "";
-      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${count(data.turns, "tour")} et ${count(data.messages, "message")} retrouvés${python}.` });
+      const widgets = typeof data.widgets === "number" && data.widgets > 0 ? `, ${count(data.widgets, "widget", "rouvert")}` : "";
+      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${count(data.turns, "tour")} et ${count(data.messages, "message")} retrouvés${widgets}${python}.` });
       break;
     }
     case "agent_created": case "agent_configured": {

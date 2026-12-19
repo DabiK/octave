@@ -3,10 +3,26 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { PinnedWidgetsPanel } from "../pages/pinned-widgets.ts";
-import { blockHtml, pinWidget, textHtml } from "../support/widgets.ts";
+import { PastSessionView } from "../pages/past-session.ts";
+import { FakeEngine } from "../support/fake-engine.ts";
+import { homeLauncher, resumedTrace } from "../support/home-launcher.ts";
+import { blockHtml, closeWidget, pinWidget, restoreWidget, showWidget, textHtml } from "../support/widgets.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 const pinned = (world: OctaveWorld) => new PinnedWidgetsPanel(world.app.page);
+
+/** Widget montré par la session passée d'un scénario, ensuite rouvert par la reprise. */
+interface PastWidget { id: string; title: string; html: string; cellId: string; pinned: boolean }
+const pastWidgets = new WeakMap<OctaveWorld, PastWidget>();
+/** Widgets montrés dans la session vivante du scénario, par titre. */
+const liveWidgets = new WeakMap<OctaveWorld, Map<string, string>>();
+
+function showPastWidget(world: OctaveWorld, name: string, folder: string, title: string, text: string, answer: string, isPinned: boolean): void {
+  const widget: PastWidget = { id: "w1-a1b2", title, html: `<p>${text}</p>`, cellId: "cellule-1", pinned: isPinned };
+  pastWidgets.set(world, widget);
+  homeLauncher(world).pastSession(folder, { message: name, cell: "print(3)", answer,
+    widget: { id: widget.id, title: widget.title, html: widget.html } });
+}
 
 /** Taille affichée à un pixel près : l'échelle arrondit les bords. */
 async function expectShown(world: OctaveWorld, selector: string, width: number, height: number): Promise<void> {
@@ -103,4 +119,99 @@ Then("le texte du widget épinglé, mis en page sur {int} pixels, s'affiche sur 
 
 Then("les widgets épinglés sont à {int} %", async function (this: OctaveWorld, percent: number) {
   await expect(pinned(this).handle).toHaveAttribute("aria-valuenow", String(percent));
+});
+
+Given("une session passée {texte} du dossier {texte}, qui a exécuté une cellule, montré dessous le widget {texte} affichant {texte}, puis répondu {texte}",
+  function (this: OctaveWorld, name: string, folder: string, title: string, text: string, answer: string) {
+    showPastWidget(this, name, folder, title, text, answer, false);
+  });
+
+Given("une session passée {texte} du dossier {texte}, qui a exécuté une cellule, montré dessous le widget {texte} épinglé affichant {texte}, puis répondu {texte}",
+  function (this: OctaveWorld, name: string, folder: string, title: string, text: string, answer: string) {
+    showPastWidget(this, name, folder, title, text, answer, true);
+  });
+
+Given("la session de la page reprend la session {texte} avec ce widget rouvert", async function (this: OctaveWorld, name: string) {
+  const widget = pastWidgets.get(this);
+  if (!widget) throw new Error("Aucun widget montré par la session passée de ce scénario.");
+  const from = homeLauncher(this).pastId(name);
+  await this.engine.close();
+  this.engine = new FakeEngine({ resumedFrom: from });
+  this.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored: 0, widgets: 1 }));
+  restoreWidget(this.engine, widget);
+});
+
+Given("la session de la page reprend la session {texte} sans rouvrir ce widget", async function (this: OctaveWorld, name: string) {
+  const from = homeLauncher(this).pastId(name);
+  await this.engine.close();
+  this.engine = new FakeEngine({ resumedFrom: from });
+  this.engine.trace(resumedTrace({ from, turns: 1, messages: 2, restored: 0 }));
+});
+
+Then("le fil d'avant la reprise montre le widget {texte} sous la cellule {int}", async function (this: OctaveWorld, title: string, number: number) {
+  const thread = this.app.thread;
+  await expect(thread.earlierWidget(title)).toBeVisible();
+  await expect(thread.earlierWidget(title).locator("iframe")).toHaveCount(1);
+  await expect.poll(() => thread.earlierWidgetUnderCell(title, number)).toBe(true);
+});
+
+Then("le widget {texte} d'avant la reprise affiche {texte}", async function (this: OctaveWorld, title: string, text: string) {
+  await expect(this.app.thread.earlierWidgetText(title, text)).toBeVisible();
+});
+
+Then("le fil après la reprise ne montre pas d'autre widget {texte}", async function (this: OctaveWorld, title: string) {
+  await expect(this.app.thread.earlierWidget(title)).toHaveCount(1);
+  await expect(this.app.thread.widget(title)).toHaveCount(1);
+});
+
+Then("le bouton des widgets épinglés dit {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(pinned(this).toggle).toHaveText(text);
+});
+
+Then("le widget épinglé {texte} affiche {texte}", async function (this: OctaveWorld, title: string, text: string) {
+  await expect(pinned(this).shownText(title, text)).toBeVisible();
+});
+
+Then("le repère inerte du widget {texte} dit {texte}", async function (this: OctaveWorld, title: string, text: string) {
+  const marker = this.app.thread.markers(title);
+  await expect(marker).toHaveCount(1);
+  await expect(marker).toBeVisible();
+  await expect(marker).toContainText(text);
+  await expect(this.app.thread.widget(title)).toHaveCount(0);
+});
+
+Then("le fil d'avant la reprise montre le widget {texte} épinglé à droite du fil", async function (this: OctaveWorld, title: string) {
+  await expect(this.app.thread.earlierPinnedWidget(title)).toBeVisible();
+});
+
+Given("l'agent qui a montré le widget {texte} affichant {texte}", function (this: OctaveWorld, title: string, text: string) {
+  const widget = showWidget(this.engine, title, `<p>${text}</p>`);
+  const ids = liveWidgets.get(this) ?? new Map<string, string>();
+  ids.set(title, widget.id);
+  liveWidgets.set(this, ids);
+});
+
+When("l'agent ferme le widget {texte}", function (this: OctaveWorld, title: string) {
+  const past = pastWidgets.get(this);
+  const id = past?.title === title ? past.id : liveWidgets.get(this)?.get(title);
+  if (!id) throw new Error(`Aucun widget « ${title} » montré par le scénario.`);
+  closeWidget(this.engine, id);
+});
+
+Then("le fil d'avant la reprise montre le repère inerte du widget {texte} sous la cellule {int}", async function (this: OctaveWorld, title: string, number: number) {
+  const thread = this.app.thread;
+  await expect(thread.earlierMarker(title)).toBeVisible();
+  await expect.poll(() => thread.earlierMarkerUnderCell(title, number)).toBe(true);
+});
+
+Then("le fil ne montre qu'une fois le repère inerte du widget {texte}", async function (this: OctaveWorld, title: string) {
+  await expect(this.app.thread.markers(title)).toHaveCount(1);
+});
+
+Then("la session passée {texte} montre le repère inerte du widget {texte} disant {texte}", async function (this: OctaveWorld, title: string, widgetTitle: string, text: string) {
+  const past = new PastSessionView(this.app.page);
+  await expect(past.title).toHaveText(title);
+  const marker = past.marker(widgetTitle);
+  await expect(marker).toBeVisible();
+  await expect(marker).toContainText(text);
 });

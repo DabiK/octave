@@ -1,6 +1,7 @@
 // Widgets d'agent du faux moteur : le vrai tableau des widgets (WidgetBoard), branché au hub comme dans la session.
 // Un widget montré avant l'ouverture de la page lui est rejoué par le hub ; un widget montré après lui arrive en direct.
 import { WidgetBoard } from "../../../src/widgets.ts";
+import type { WidgetState } from "../../../src/widgets.ts";
 import type { FakeEngine } from "./fake-engine.ts";
 
 const boards = new WeakMap<FakeEngine, WidgetBoard>();
@@ -35,6 +36,33 @@ const timer = setInterval(() => {
 document.querySelector("button").addEventListener("click", () => octave.emit(${JSON.stringify(name)}, { clic: true }));
 </script>`;
   board(engine).handle({ type: "ui.show", title, html, data: null, cell: null, wake: [name] }, new AbortController().signal);
+}
+
+/** L'agent montre un widget dans le fil, hors de toute cellule : le vrai tableau l'ouvre et son journal garde `widget_shown`. */
+export function showWidget(engine: FakeEngine, title: string, html: string): WidgetState {
+  const { id } = board(engine).handle({ type: "ui.show", title, html, data: null, cell: null }, new AbortController().signal) as { id: string };
+  const widget = board(engine).list().find(item => item.id === id);
+  if (!widget) throw new Error(`Widget « ${title} » introuvable après affichage.`);
+  engine.trace({ type: "widget_shown", agentId: "main", widgetId: widget.id, cellId: widget.cellId, title: widget.title,
+    htmlChars: widget.html.length, dataChars: JSON.stringify(widget.data ?? null).length } as never);
+  return widget;
+}
+
+/** Rouvre sur le tableau un widget sauvegardé, par `WidgetBoard.restore`, comme une session reprise. */
+export function restoreWidget(engine: FakeEngine, widget: { id: string; title: string; html: string; cellId: string | null; pinned?: boolean; data?: unknown }): WidgetState {
+  if (!/^w\d+-[0-9a-f]{4}$/.test(widget.id)) throw new Error(`Identifiant de widget invalide : ${widget.id}.`);
+  const state: WidgetState = {
+    id: widget.id, agentId: "main", cellId: widget.cellId, title: widget.title, html: widget.html, data: widget.data ?? null,
+    pinned: widget.pinned === true, version: 1, createdAt: new Date().toISOString(),
+  };
+  const result = board(engine).restore([state]);
+  if (result.restored !== 1) throw new Error(`Widget « ${widget.title} » non restauré (${result.ignored} ignoré).`);
+  return state;
+}
+
+/** L'agent ferme un widget ouvert, comme `await w.close()` : le vrai tableau émet sa trame de fermeture. */
+export function closeWidget(engine: FakeEngine, id: string): void {
+  board(engine).handle({ type: "ui.close", id }, new AbortController().signal);
 }
 
 /** Bloc de taille fixe, comme une rangée de cartes qui ne se replie pas. */

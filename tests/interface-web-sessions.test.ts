@@ -271,4 +271,10 @@ test("la barre latérale ne garde que la dernière reprise d'une conversation, s
   assert.deepEqual(note({ restored: 1, failed: [], python: "python" }), ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 1 variable restaurée."]);
   assert.deepEqual(note({ restored: 0, failed: [], python: null }),
     ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier."]);
+  assert.deepEqual(note({ restored: 1, failed: [], python: "python", widgets: 1 }),
+    ["Session reprise · 2 tours et 4 messages retrouvés, 1 widget rouvert · Python relancé, 1 variable restaurée."]);
+  assert.deepEqual(note({ restored: 1, failed: [], python: "python", widgets: 3 }),
+    ["Session reprise · 2 tours et 4 messages retrouvés, 3 widgets rouverts · Python relancé, 1 variable restaurée."]);
+  assert.deepEqual(note({ restored: 0, failed: [], python: "python", widgets: 0 }),
+    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 0 variable restaurée."], "sans widget rouvert, la note garde son texte");
 });

@@ -38,6 +38,39 @@ export class ThreadPanel {
   /** Lien « Ouvrir dans Cellules » d'une cellule dépliée du fil d'avant la reprise. */
   earlierCellLink(number: number): Locator { return this.earlierCellBody(number).getByRole("button", { name: "Ouvrir dans Cellules" }); }
 
+  /** Widget vivant du fil d'avant la reprise, désigné par son titre. */
+  earlierWidget(title: string): Locator { return this.earlier.getByRole("region", { name: `Widget ${title}`, exact: true }); }
+
+  /** Texte affiché dans le cadre du widget vivant d'avant la reprise. */
+  earlierWidgetText(title: string, text: string): Locator { return this.earlierWidget(title).frameLocator("iframe").getByText(text, { exact: true }); }
+
+  /** Vrai quand le widget d'avant la reprise suit immédiatement la cellule `number` dans le fil. */
+  async earlierWidgetUnderCell(title: string, number: number): Promise<boolean> {
+    return await this.earlier.evaluate((root, { title, number }) => {
+      const cell = [...root.querySelectorAll(".step")].find(step => step.querySelector("button")?.textContent?.startsWith(`Cellule ${number}`));
+      const widget = [...root.querySelectorAll("section.widget")].find(section => section.getAttribute("aria-label") === `Widget ${title}`);
+      return !!cell && !!widget && cell.nextElementSibling === widget;
+    }, { title, number });
+  }
+
+  /** Repère inerte d'un widget du fil d'avant la reprise, désigné par son titre. */
+  earlierMarker(title: string): Locator { return this.earlier.locator(".aside").filter({ hasText: `Widget « ${title} »` }); }
+
+  /** Tous les repères d'un widget dans le fil, session reprise comprise. */
+  markers(title: string): Locator { return this.root.locator(".aside").filter({ hasText: `Widget « ${title} »` }); }
+
+  /** Vrai quand le repère du widget suit immédiatement la cellule `number` dans le fil d'avant la reprise. */
+  async earlierMarkerUnderCell(title: string, number: number): Promise<boolean> {
+    return await this.earlier.evaluate((root, { title, number }) => {
+      const cell = [...root.querySelectorAll(".step")].find(step => step.querySelector("button")?.textContent?.startsWith(`Cellule ${number}`));
+      const marker = [...root.querySelectorAll(".aside")].find(aside => aside.textContent?.includes(`Widget « ${title} »`));
+      return !!cell && !!marker && cell.nextElementSibling === marker;
+    }, { title, number });
+  }
+
+  /** Ligne du widget épinglé vivant dans le fil d'avant la reprise. */
+  earlierPinnedWidget(title: string): Locator { return this.earlier.getByText(`Widget « ${title} » épinglé, à droite du fil`); }
+
   /** Texte visible n'importe où dans le fil, même en partie d'un bloc. */
   text(value: string): Locator { return this.root.getByText(value); }
 

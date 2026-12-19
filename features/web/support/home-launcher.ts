@@ -46,15 +46,18 @@ export interface PastWork {
   resumed?: Resumed;
   /** Cellule terminée du principal, entre le message et la réponse. */
   cell?: string;
+  /** Widget montré sous la cellule, comme `ui.show` : le journal n'en garde que le titre et les tailles, jamais le HTML. */
+  widget?: { id: string; title: string; html: string; data?: unknown };
 }
 
 /** Bilan d'une reprise, tel que la session l'écrit à son ouverture. */
-export interface Resumed { from: string; turns: number; messages: number; restored: number }
+export interface Resumed { from: string; turns: number; messages: number; restored: number; widgets?: number }
 
 /** Trace `session_resumed` d'une reprise, comme la session réelle l'émet. */
 export function resumedTrace(resumed: Resumed) {
   return { type: "session_resumed", from: resumed.from, lineageId: resumed.from, messages: resumed.messages, turns: resumed.turns,
-    restored: resumed.restored, failed: [], python: "python", ms: 1, lastUser: "", lastAssistant: "" } as never;
+    restored: resumed.restored, failed: [], python: "python", ms: 1, lastUser: "", lastAssistant: "",
+    ...(typeof resumed.widgets === "number" ? { widgets: resumed.widgets } : {}) } as never;
 }
 
 /** Ligne de session choisie par le scénario : dossier, date et titre ; `live` quand un autre moteur la sert. */
@@ -230,6 +233,11 @@ export class HomeLauncher implements Supervisor {
       log.onTrace({ type: "cell_start", agentId: "main", toolCallId: "outil-1", cellId: "cellule-1", code: work.cell } as never);
       log.onTrace({ type: "cell_end", agentId: "main", toolCallId: "outil-1", cellId: "cellule-1", result: { status: "ok", stdout: "" } } as never);
       emit({ type: "tool_execution_end", toolCallId: "outil-1", toolName: "python_repl", isError: false });
+    }
+    if (work.widget) {
+      const widget = work.widget;
+      log.onTrace({ type: "widget_shown", agentId: "main", widgetId: widget.id, cellId: work.cell ? "cellule-1" : null,
+        title: widget.title, htmlChars: widget.html.length, dataChars: JSON.stringify(widget.data ?? null).length } as never);
     }
     if (work.answer) emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: work.answer }], stopReason: "stop" } });
     if (work.stoppedDuring) {
