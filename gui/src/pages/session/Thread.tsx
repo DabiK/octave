@@ -1,13 +1,15 @@
+import { AgentMark, AgentResult, answerPreview } from "../../components/thread/AgentResult.tsx";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../../lib/format.ts";
 import { compactionNote } from "../../lib/context.ts";
 import { useNow } from "../../hooks/index.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
+import { working } from "../../store/state.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../../store/state.ts";
 import { CellCode, CellOutput, cellState, foldAttributes } from "../../components/thread/CellParts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
-import { Branch, ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
+import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
 import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { wakeLine } from "../../store/widget-labels.ts";
 
@@ -18,7 +20,8 @@ interface Props {
   onUpdateShown?(): void;
   /** Phrase d'attente quand le fil est vide. */
   waiting?: string;
-  onOpenCells(agentId: string, cell?: string): void;
+  onOpenCells?(agentId: string, cell?: string): void;
+  onOpenAgent?(agentId: string): void;
   /** Agent dont on lit la conversation ; la session elle-même par défaut. */
   agentId?: string;
   /** Fils des sessions reprises, du plus ancien au plus récent, montrés au-dessus de celui de la session. */
@@ -73,17 +76,20 @@ function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }
   );
 }
 
-function Delegation({ agent }: { agent: AgentInfo }) {
+function Delegation({ agent, onOpenAgent }: { agent: AgentInfo; onOpenAgent?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""}`}>
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span class="ellipsis">{agent.kind === "fork" ? "Opened branch" : "Delegated to"} {agent.name}</span>
+        <span class="delegation-name">{agent.kind === "fork" ? "Opened branch" : "Delegated to"} {agent.name}</span>
         <span class="step-meta">{agent.model}</span>
       </button>
-      {open && <div class="step-body" {...fold.body}><p class="pre-wrap small">{agent.objective || "Objective not logged."}</p></div>}
+      {open && <div class="step-body" {...fold.body}>
+        <p class="pre-wrap small">{agent.objective || "Objective not logged."}</p>
+        {onOpenAgent && <button class="btn" onClick={() => onOpenAgent(agent.id)}>Open chat</button>}
+      </div>}
     </div>
   );
 }
@@ -91,24 +97,27 @@ function Delegation({ agent }: { agent: AgentInfo }) {
 const outcome = { done: "finished", error: "failed", cancelled: "was cancelled", running: "is working" } as const;
 const remise: Record<string, string> = { done: "complete handoff", partial: "partial handoff", blocked: "blocked handoff" };
 
-function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells?: () => void }) {
+function Handoff({ agent, onOpenAgent }: { agent: AgentInfo; onOpenAgent?: (id: string) => void }) {
   const bad = agent.status === "error";
+  const preview = answerPreview(agent);
   const facts = [
     agent.resultStatus ? remise[agent.resultStatus] ?? agent.resultStatus : "no structured handoff",
     agent.checks ? plural(agent.checks.length, "reported check", "reported checks") : undefined,
     agent.durationMs !== undefined ? formatDuration(agent.durationMs) : undefined,
   ].filter(Boolean).join(" · ");
   return (
-    <article class={`card ${bad ? "bad" : ""}`} aria-label={`Handoff from ${agent.name}`}>
-      <span class={bad ? "bad-icon" : "muted"}>{bad ? <Warning /> : <Branch />}</span>
+    <article class="agent-handoff" aria-label={`Handoff from ${agent.name}`}>
+      <AgentMark agent={agent} />
       <div class="card-text">
-        <span>{agent.name} {outcome[agent.status]}</span>
-        <span class="sub">{facts}</span>
+        <span><strong>{agent.name}</strong> <span class={bad ? "bad-text" : "muted"}>{outcome[agent.status]}</span>
+          <span class="sub"> · {facts}</span>
+        </span>
+        {preview && <span class="agent-preview">{preview}</span>}
         {bad && agent.error ? <span class="sub pre-wrap">{agent.error}</span> : null}
-        {agent.remaining?.length ? <span class="sub">Up next: {agent.remaining.join("; ")}</span> : null}
+        {agent.remaining?.length ? <span class="sub warn-text">Up next: {agent.remaining.join("; ")}</span> : null}
         {agent.kind === "fork" && <span class="sub">Diff and merge are available in Branches during this turn.</span>}
       </div>
-      {onOpenCells && <button class="btn" onClick={onOpenCells}>View agent cells</button>}
+      {onOpenAgent && <button class="link" onClick={() => onOpenAgent(agent.id)}>Open chat <ChevronRight /></button>}
     </article>
   );
 }
@@ -135,8 +144,8 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
  * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
  * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
  */
-function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, archived }: {
-  state: AppState; main: boolean; agentId: string; now: number; onOpenCells?: (agentId: string, cell?: string) => void; archived: boolean;
+function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, onOpenAgent, archived }: {
+  state: AppState; main: boolean; agentId: string; now: number; onOpenCells?: (agentId: string, cell?: string) => void; onOpenAgent?: Props["onOpenAgent"]; archived: boolean;
 }) {
   switch (item.kind) {
     case "user": return (
@@ -163,11 +172,12 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     }
     case "delegation": {
       const agent = state.agents[item.agentId];
-      return agent ? <Delegation key={item.key} agent={agent} /> : null;
+      return agent ? <Delegation key={item.key} agent={agent} onOpenAgent={onOpenAgent} /> : null;
     }
+    case "agent-result": return <AgentResult key={item.key} agent={item.agent} />;
     case "handoff": {
       const agent = state.agents[item.agentId];
-      return agent ? <Handoff key={item.key} agent={agent} onOpenCells={onOpenCells && (() => onOpenCells(agent.id))} /> : null;
+      return agent ? <Handoff key={item.key} agent={agent} onOpenAgent={onOpenAgent} /> : null;
     }
     case "question": return <QuestionHistory key={item.key} item={item} />;
     case "notification": return (
@@ -203,7 +213,7 @@ function atEnd(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
 }
 
-export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOpenCells, agentId = "main", history = [], historyNote }: Props) {
+export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOpenCells, onOpenAgent, agentId = "main", history = [], historyNote }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -265,8 +275,8 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
     <div class="scroll" ref={scroller} onScroll={event => {
       pinned.current = atEnd(event.currentTarget);
     }}>
-      <section class="thread" aria-label="Thread">
-        {empty && (
+      <section class="thread" aria-label={main ? "Thread" : "Agent thread"}>
+        {empty && (main || !who || working(who)) && (
           <div class="empty">
             <div>{waiting ?? (main ? "No messages yet" : "No messages from this agent yet")}</div>
             {!waiting && main && <div class="sub">Write below to start the first turn.</div>}
@@ -274,7 +284,8 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
         )}
         {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
         {main && earlier}
-        {visibleItems.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, archived: false }))}
+        {visibleItems.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, onOpenAgent, archived: false }))}
+        {!main && who && <AgentResult agent={who} />}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
             <div class="muted small">Steering message pending · the agent will read it at its next decision, after the current cell</div>
@@ -284,7 +295,7 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
         {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Responding" /></div>}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
           {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Thinking…</div>}
-          {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} is working…</div>}
+          {!main && who && working(who) && !streaming && live && <div class="aside">{who.name} is working…</div>}
         </>}
       </section>
     </div>

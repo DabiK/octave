@@ -1,10 +1,9 @@
 # language: fr
 Fonctionnalité: Sous-agents de la session
-  La barre latérale liste, sous la session, chaque agent qu'elle a lancé, avec son état ou son nombre de cellules,
-  plus en retrait à chaque niveau de délégation. Le fil montre chaque délégation avec le modèle du worker, puis sa remise.
-  Un clic sur un worker ouvre sa conversation, à part du fil de la session et sans zone de saisie.
+  Les sous-agents actifs apparaissent au-dessus de la saisie. Le panneau Agents conserve leurs conversations
+  et leurs remises. La barre des sessions reste réservée aux conversations principales.
 
-  Scénario: la barre latérale et le fil suivent chaque agent délégué jusqu'à sa fin
+  Scénario: la capsule et le panneau suivent chaque agent délégué jusqu'à sa fin
     Étant donné un principal qui lance pendant son tour :
       | agent         | lancé par     | sorte      | modèle           |
       | revue-contrat | principal     | délégation | openai/gpt-mini  |
@@ -13,16 +12,17 @@ Fonctionnalité: Sous-agents de la session
     Et l'agent « revue-contrat » qui exécute une cellule pendant ce tour
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Relis le contrat »
-    Alors la barre latérale montre sous la session « revue-contrat », « essai-parseur » et « sous-lecture »
-    Et la barre latérale montre « sous-lecture » plus en retrait que « revue-contrat »
-    Et la barre latérale montre « revue-contrat » à « 1 cell »
-    Et la barre latérale montre « essai-parseur » à « running »
+    Et je clique sur la capsule des agents
+    Alors le panneau liste « revue-contrat », « essai-parseur » et « sous-lecture »
+    Et le panneau indique que « sous-lecture » vient de « revue-contrat »
+    Et le panneau montre une cellule pour « revue-contrat »
+    Et le panneau montre « essai-parseur » à « Running »
     Et le fil montre la délégation à « revue-contrat » sur le modèle « openai/gpt-mini »
     Et le fil montre la branche « essai-parseur » ouverte
     Quand l'agent « revue-contrat » remet un travail complet avec les vérifications « pytest » et « ruff », et « documenter » à suivre
     Et l'agent « essai-parseur » échoue
-    Alors la barre latérale montre « revue-contrat » à « finished »
-    Et la barre latérale montre « essai-parseur » à « failed »
+    Alors le panneau montre « revue-contrat » à « Finished »
+    Et le panneau montre « essai-parseur » à « Failed »
     Et la remise de « revue-contrat » dit « complete handoff · 2 reported checks »
     Et la remise de « revue-contrat » dit « Up next: documenter »
     Et la remise de « essai-parseur » dit « essai-parseur failed »
@@ -33,8 +33,8 @@ Fonctionnalité: Sous-agents de la session
     Et un principal qui répond ensuite « Analyse terminée. »
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Analyse le dépôt »
-    Et j'ouvre l'agent « analyste » dans la barre latérale
-    Alors la page titre la conversation « Analyse le dépôt › analyste »
+    Et j'ouvre l'agent « analyste » dans le panneau Agents
+    Alors le panneau titre la conversation « analyste »
     Et le fil affiché montre dans l'ordre :
       | entrée     | texte              |
       | consigne   | Lis src/ et résume |
@@ -42,8 +42,8 @@ Fonctionnalité: Sous-agents de la session
       | délégation | petit              |
       | remise     | petit              |
       | réponse    | Trois modules.     |
-    Et la conversation de « analyste » remplace la zone de saisie par un bandeau
-    Quand je reviens au fil de la session par le bandeau du worker
+    Et la conversation de « analyste » reste en lecture seule à côté de la saisie
+    Quand je ferme le panneau des agents
     Alors le fil affiché montre dans l'ordre :
       | entrée     | texte              |
       | message    | Analyse le dépôt   |
@@ -51,3 +51,42 @@ Fonctionnalité: Sous-agents de la session
       | remise     | analyste           |
       | réponse    | Analyse terminée.  |
     Et la session est de nouveau au repos
+
+  Scénario: la capsule disparaît sans fermer la lecture et le résultat reste accessible depuis Agents
+    Étant donné un principal qui délègue à « vérification-du-dernier-siège-disponible-et-des-annulations-sur-deux-sessions-simultanées » la consigne « Teste la concurrence »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Vérifie les réservations »
+    Alors la capsule affiche en entier le nom du premier agent
+    Quand je clique sur la capsule des agents
+    Et je consulte le premier agent du panneau
+    Et je garde le brouillon « Et le délai ? » dans la session
+    Et le premier agent remet un résultat partiel structuré
+    Alors la conversation de l'agent affiche le résultat partiel mis en forme
+    Et la capsule des agents disparaît et le brouillon « Et le délai ? » reste disponible
+    Quand je ferme le panneau des agents
+    Et je choisis la vue Agents
+    Et je consulte le premier agent du panneau
+    Alors la conversation de l'agent affiche le résultat partiel mis en forme
+
+  Scénario: une remise libre en Markdown se relit depuis le fil après rechargement
+    Étant donné un principal qui délègue à « lecture » la consigne « Lis le guide »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Résume le guide »
+    Et le premier agent remet du texte en Markdown
+    Et j'ouvre la conversation depuis la remise de « lecture »
+    Alors le résultat affiche en gras « Installation terminée »
+    Quand je recharge l'onglet de la page
+    Alors le résultat affiche en gras « Installation terminée »
+    Et le panneau titre la conversation « lecture »
+
+  Scénario: un agent gardé ouvert reçoit une seconde consigne sans écraser sa première remise
+    Étant donné un principal qui délègue à « lecteur » la consigne « Lis la première partie »
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lis en deux temps »
+    Et j'ouvre l'agent « lecteur » dans le panneau Agents
+    Et le premier agent remet « Première partie » en restant disponible
+    Alors le résultat affiche en gras « Première partie »
+    Quand le premier agent reçoit une nouvelle consigne « Lis la suite »
+    Alors la capsule affiche en entier le nom du premier agent
+    Quand le premier agent remet « Seconde partie » en restant disponible
+    Alors le chat conserve les deux remises « Première partie » et « Seconde partie » dans cet ordre

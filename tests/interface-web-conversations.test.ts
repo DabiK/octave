@@ -30,3 +30,84 @@ test("la page garde la conversation de chaque sous-agent à part du fil du princ
   assert.deepEqual(state.thread.map(item => item.kind), ["user", "delegation", "handoff"], "le principal ne voit que sa délégation et la remise");
   assert.equal(state.cells[state.cellOrder[0]!]?.agentId, "child:1");
 });
+
+test("la remise d'un worker conserve le résultat structuré et le direct complète un journal tronqué", () => {
+  const state = initialState();
+  const result = { status: "partial", artifact: { answer: "**Deux**", count: 2 }, checks: ["pytest"], remaining: ["docs"] };
+  for (const id of ["a", "b"]) {
+    reduce(state, event(state.lastSeq + 1, "worker_created", id, { name: "audit" }));
+    reduce(state, event(state.lastSeq + 1, "task_finished", id, { status: "partial",
+      result: id === "a" ? excerpt(JSON.stringify(result)) : { text: "{", truncated: true } }));
+  }
+  assert.deepEqual(state.agents.a?.artifact, result.artifact);
+  assert.equal(state.agents.b?.artifact, undefined);
+  reduce(state, { type: "trace", event: { type: "task_finished", agentId: "b", result } });
+  assert.deepEqual(state.agents.b?.artifact, result.artifact);
+  assert.deepEqual(state.agents.b?.remaining, ["docs"]);
+  assert.equal(state.agents.b?.status, "running");
+  reduce(state, event(5, "agent_settled", "b", { status: "done", resultStatus: "partial" }));
+  assert.equal(state.agents.b?.status, "done");
+  assert.equal(state.agents.b?.resultStatus, "partial");
+});
+
+test("les remises en direct appliquent le même masquage de champs que le journal", () => {
+  const state = initialState();
+  reduce(state, event(1, "worker_created", "a", { name: "audit" }));
+  reduce(state, { type: "trace", event: { type: "task_finished", agentId: "a", result: {
+    status: "done", artifact: { answer: "ok", token: "example", nested: [{ type: "thinking" }, { password: "example" }] },
+    checks: [], remaining: [],
+  } } });
+  assert.deepEqual(state.agents.a?.artifact, { answer: "ok", token: "[REDACTED]", nested: [{ password: "[REDACTED]" }] });
+});
+
+test("la relecture ne réaffiche pas la capsule de fin et distingue le résultat tronqué d'une interruption", () => {
+  const state = initialState();
+  state.replaying = true;
+  reduce(state, event(1, "worker_created", "a", { name: "audit" }));
+  reduce(state, event(2, "task_finished", "a", { status: "blocked", result: { text: "{", truncated: true } }));
+  reduce(state, event(3, "agent_settled", "a", { status: "done", resultStatus: "blocked" }));
+  assert.equal(state.agents.a?.resultUnavailable, true);
+  assert.equal(state.agents.a?.resultStatus, "blocked");
+  assert.equal(state.lastSettledAgent, undefined);
+  reduce(state, { type: "live", seq: 3 });
+  reduce(state, event(4, "worker_created", "b", { name: "audit" }));
+  reduce(state, event(5, "task_finished", "b", { result: excerpt("null") }));
+  reduce(state, event(6, "agent_settled", "b", { status: "cancelled" }));
+  assert.equal(state.agents.b?.artifact, undefined);
+  assert.equal(state.agents.b?.status, "cancelled");
+  assert.equal(state.lastSettledAgent, "b");
+});
+
+test("une relance sur le même worker garde la première remise dans le fil et remplace le résultat courant", () => {
+  const state = initialState();
+  const id = "child:1";
+  const first = { status: "done", artifact: "A", checks: ["test A"], remaining: [] };
+  reduce(state, event(1, "worker_created", id, { name: "lecture" }));
+  reduce(state, event(2, "task_finished", id, { status: "done", result: excerpt(JSON.stringify(first)) }));
+  assert.equal(state.agents[id]?.endedAt, at(2));
+  reduce(state, event(3, "user_message", id, { excerpt: excerpt("Seconde mission") }));
+  assert.equal(state.agents[id]?.artifact, undefined);
+  assert.equal(state.agents[id]?.endedAt, undefined);
+  assert.equal(state.agents[id]?.resultStatus, undefined);
+  assert.equal(state.lastSettledAgent, undefined);
+  assert.deepEqual(state.conversations[id]?.map(item => item.kind), ["agent-result", "user"]);
+  reduce(state, event(4, "task_finished", id, { status: "partial", result: { text: "{", truncated: true } }));
+  reduce(state, { type: "trace", event: { type: "task_finished", agentId: id,
+    result: { status: "partial", artifact: "B", checks: [], remaining: ["suite"] } } });
+  assert.equal(state.agents[id]?.artifact, "B");
+  assert.deepEqual(state.agents[id]?.checks, []);
+  const previous = state.conversations[id]?.[0];
+  assert.equal(previous?.kind === "agent-result" && previous.agent.artifact, "A");
+});
+
+test("un rappel après une réponse libre réactive le worker sans nouvelle consigne", () => {
+  const state = initialState();
+  reduce(state, event(1, "worker_created", "a", { name: "audit" }));
+  reduce(state, event(2, "assistant_message", "a", { excerpt: excerpt("Lecture"), stopReason: "stop" }));
+  assert.equal(state.agents.a?.endedAt, at(2));
+  reduce(state, event(3, "model_started", "a"));
+  assert.equal(state.agents.a?.endedAt, undefined);
+  assert.equal(state.lastSettledAgent, undefined);
+  reduce(state, event(4, "assistant_message", "a", { excerpt: excerpt("Fin"), stopReason: "stop" }));
+  assert.equal(state.agents.a?.endedAt, at(4));
+});

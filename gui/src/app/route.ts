@@ -1,7 +1,7 @@
 import { SESSION_ID } from "../../session-id.ts";
 
 export type Section = "providers" | "model" | "discovery" | "sandbox" | "appearance";
-export type View = "thread" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files";
+export type View = "thread" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files";
 export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number; threadId?: string };
 export type Route =
   | { page: "root"; engine?: string }
@@ -25,8 +25,12 @@ export function parseRoute(pathname: string, search: string): Route {
   if (group !== "sessions" || !id || !SESSION_ID.test(id)) return unknown;
   const session = { page: "session", sessionId: id } as const;
   if (view === undefined) return { ...session, view: "thread" };
+  if (view === "agents" && detail === undefined) return { ...session, view };
   if (view === "agents" && detail) {
-    try { return { ...session, view: "thread", agentId: decodeURIComponent(detail) }; }
+    try {
+      const agentId = decodeURIComponent(detail);
+      return agentId === "main" ? { ...session, view: "thread" } : { ...session, view, agentId };
+    }
     catch { return unknown; }
   }
   // Le fil à côté du panneau est indépendant du filtre de ses cellules ou variables.
@@ -50,7 +54,7 @@ export function formatRoute(route: Route): string {
     case "unknown": return route.address;
     case "session": {
       const base = `/sessions/${route.sessionId}`;
-      if (route.view === "thread") return route.agentId ? `${base}/agents/${encodeURIComponent(route.agentId)}` : base;
+      if (route.view === "agents" || route.view === "thread") return route.agentId ? `${base}/agents/${encodeURIComponent(route.agentId)}` : route.view === "agents" ? `${base}/agents` : base;
       const cell = route.view === "cells" && route.cell !== undefined ? `/${route.cell}` : "";
       const filter = (route.view === "cells" || route.view === "variables") && route.agentId !== undefined
         ? `?agent=${encodeURIComponent(route.agentId)}` : "";

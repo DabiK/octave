@@ -20,7 +20,7 @@ export function admitWorker(engine: FakeEngine, spec: WorkerSpec): void {
 }
 
 /** Remise structurée du worker (`task_finished`). */
-export function handIn(engine: FakeEngine, agentId: string, result: { status: string; artifact?: string; checks?: string[]; remaining?: string[] }): void {
+export function handIn(engine: FakeEngine, agentId: string, result: { status: string; artifact?: unknown; checks?: string[]; remaining?: string[] }): void {
   engine.trace({ type: "task_finished", agentId, result } as never);
 }
 
