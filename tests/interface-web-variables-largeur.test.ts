@@ -93,10 +93,12 @@ test("le détail des variables s'élargit vers la gauche et garde sa largeur", (
   page.reset();
   assert.equal(createDetailWidth(root, undefined).get(1600), 420);
 
-  // La feuille de style applique les mêmes bornes que le calcul, sans dépendre de l'ordre des panneaux, et cache la poignée en fenêtre étroite.
+  // La feuille de style applique les mêmes bornes que le calcul, sans dépendre de l'ordre des panneaux, et cache la poignée dans le panneau étroit.
   const css = readFileSync(new URL("../gui/src/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.cell-detail\.side \{[^}]*flex: 0 0 min\(var\(--variables-detail-width, max\(280px, min\(420px, 40%\)\)\), max\(280px, 100% - 320px\)\)/);
-  assert.match(/@media \(max-width: 900px\) \{[^\n]*/.exec(css)![0], /\.cell-detail\.side \{ flex: 1; \} \.detail-resizer \{ display: none; \}/);
+  const narrow = /@container tools \(max-width: 519px\) \{([\s\S]*?)\n\}/.exec(css)?.[1];
+  assert.ok(narrow, "la largeur du panneau, pas celle de la fenêtre, détermine la disposition");
+  assert.match(narrow, /\.cell-detail\.side \{ flex: 1; \}\s*\.detail-resizer \{ display: none; \}/);
   assert.doesNotMatch(css, /\.cell-list\.wide \+ \.cell-detail/, "la poignée s'intercale entre la liste et le détail");
   // La vue Variables pose la poignée entre la liste et le détail.
   const view = readFileSync(new URL("../gui/src/pages/session/Variables.tsx", import.meta.url), "utf8");

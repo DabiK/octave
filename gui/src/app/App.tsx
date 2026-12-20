@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { replayJournal } from "../store/journal.ts";
 import type { EngineClient } from "../protocol/client.ts";
 import { useLineage, useStore } from "../hooks/index.ts";
@@ -13,6 +13,8 @@ import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
 import { continuesConversation } from "../store/sessions.ts";
+import { PanelRight } from "../components/content/icons.tsx";
+import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
 import { UpdateCapsule } from "../components/thread/UpdateCapsule.tsx";
@@ -66,7 +68,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const past = useOtherSession(route, sessionId, launcher, home, homeError);
   // Relue une fois par journal, partagée par la barre latérale (ses agents) et la vue de lecture.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
-  const threadAgent = route.page === "session" && route.view === "thread" ? route.agentId : undefined;
+  const threadAgent = route.page === "session" ? (route.view === "thread" ? route.agentId : route.threadId) : undefined;
   const source = past ? pastState : connection.phase === "live" ? state : undefined;
   const missingAgent = threadAgent && threadAgent !== "main" && source && !Object.hasOwn(source.agents, threadAgent);
   const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher);
@@ -75,6 +77,24 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const lastSession = useRef<SessionRoute | undefined>(undefined);
   if (route.page === "session" && page === "session") lastSession.current = route;
   const { view = "thread", agentId = "", cell } = lastSession.current ?? {};
+  const conversation = view === "thread" ? agentId : lastSession.current?.threadId;
+  // L’agrandissement et la largeur disponible peuvent masquer le fil sans changer de route.
+  // Suspendre les lectures et refaire le rendu (suivi de la fin du fil) dès qu’il redevient visible.
+  const chat = useRef<HTMLDivElement>(null);
+  const [chatVisible, setChatVisible] = useState(true);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setChatVisible(!!entry?.contentRect.width));
+    observer.observe(chat.current!);
+    return () => observer.disconnect();
+  }, []);
+  const panelButton = useRef<HTMLButtonElement>(null);
+  const panelOpen = view !== "thread";
+  const wasOpen = useRef(panelOpen);
+  useLayoutEffect(() => {
+    // La capsule peut déjà avoir placé le focus sur une communication dans le fil.
+    if (wasOpen.current && !panelOpen && document.activeElement === document.body) panelButton.current?.focus({ preventScroll: true });
+    wasOpen.current = panelOpen;
+  }, [panelOpen]);
   const openThread = (agent?: string, id = sessionId) => {
     if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
   };
@@ -95,20 +115,16 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
-  const child = agentId && agentId !== "main" && Object.hasOwn(state.agents, agentId) ? state.agents[agentId] : undefined;
+  const child = conversation && conversation !== "main" && Object.hasOwn(state.agents, conversation) ? state.agents[conversation] : undefined;
   const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale };
-  const openView = (view: View, agent = agentId, cell?: number) => {
-    if (view === "thread") { openThread(agent); return; }
-    if (sessionId) navigate({ page: "session", sessionId, view, agentId: agent || undefined, cell });
+  const openView = (view: Exclude<View, "thread">, agent = agentId, cell?: number) => {
+    if (sessionId) navigate({ page: "session", sessionId, view, threadId: conversation || undefined, agentId: agent || undefined, cell });
   };
   const openCells = (agent: string, key?: string) => openView("cells", agent, key ? state.cells[key]?.number : undefined);
   const waiting = connection.phase === "stopped" ? "Engine stopped"
     : everLive.current ? undefined
     : connection.phase === "offline" ? "Engine temporarily unavailable"
     : connection.phase === "replaying" ? "Replaying log…" : connection.phase === "connecting" ? "Connecting to engine…" : undefined;
-  const tab = (id: View, label: string) => (
-    <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => openView(id)}>{label}</button>
-  );
   return (<>
     {onboarding && (
       <div class="app column">
@@ -122,7 +138,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
     )}
     <div class="app" hidden={onboarding}>
       <Boundary name="Agents">
-        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
+        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : conversation || "main"} settingsOpen={page === "settings"}
           homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
           pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
           onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
@@ -158,86 +174,90 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       )}
       <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page !== "session"}>
-        <header class="topbar session-bar">
-          <div class="session-tools">
-            <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
-            <UpdateCapsule key={sessionId} latest={state.latestUpdate} onShow={key => {
-              setUpdateTarget(key);
-              openThread();
-            }} />
-            <nav class="tabs" aria-label="Session views">
-              {tab("thread", "Thread")}
-              {tab("cells", `Cells · ${state.cellCount}`)}
-              {tab("variables", "Variables")}
-              {tab("lots", "Lots")}
-              {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
-            </nav>
-          </div>
-        </header>
         <Boundary name="Sign in">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
         </Boundary>
-        <div class="view peek-host" hidden={view !== "thread"}>
-          <Boundary name="Quick access to cells">
-            <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
-          </Boundary>
-          <Boundary name="Thread">
-            <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
-              state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
-          </Boundary>
-          {state.settings && !state.settings.available && (
-            <div class="access" role="alert">
-              <span class="grow-wide">{state.settings.reason ?? "No model access."}</span>
-              <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connect a provider" : "Open settings"}</button>
-            </div>
-          )}
-          <Boundary name="Questions">
-            <Questions key={state.session?.id} state={state} live={live} onAnswer={client.answer} />
-          </Boundary>
-          {child ? (
-            <div class="access neutral">
-              <span class="grow-wide">Conversation with {child.name}. This agent takes instructions from its parent. Send a message in the session to start it again.</span>
-              {state.session?.activity === "turn" && (
-                <button class="btn" onClick={() => { void client.interrupt(); }}>Stop turn</button>
+        <div class="session-workspace">
+          <div ref={chat} class="session-chat">
+            <header class="topbar session-bar">
+              <div class="session-tools">
+                <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
+                <UpdateCapsule key={sessionId} latest={state.latestUpdate} onShow={key => {
+                  setUpdateTarget(key);
+                  openThread();
+                }} />
+                <button ref={panelButton} class="icon-btn panel-open" hidden={panelOpen} aria-label="Open session panel"
+                  title="Open session panel (Cells, Variables, Lots, Branches)" onClick={() => openView("cells")}><PanelRight /></button>
+              </div>
+            </header>
+            <div class="view peek-host">
+              <Boundary name="Quick access to cells">
+                <CellsPeek launcher={launcher} visible={page === "session" && chatVisible} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
+              </Boundary>
+              <Boundary name="Thread">
+                <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
+                  state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
+              </Boundary>
+              {state.settings && !state.settings.available && (
+                <div class="access" role="alert">
+                  <span class="grow-wide">{state.settings.reason ?? "No model access."}</span>
+                  <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connect a provider" : "Open settings"}</button>
+                </div>
               )}
-              <button class="btn" onClick={returnToSession}>Return to session</button>
-              <button class="btn" onClick={() => openCells(child.id)}>Agent cells</button>
+              <Boundary name="Questions">
+                <Questions key={state.session?.id} state={state} live={live} onAnswer={client.answer} />
+              </Boundary>
+              {child ? (
+                <div class="access neutral">
+                  <span class="grow-wide">Conversation with {child.name}. This agent takes instructions from its parent. Send a message in the session to start it again.</span>
+                  {state.session?.activity === "turn" && (
+                    <button class="btn" onClick={() => { void client.interrupt(); }}>Stop turn</button>
+                  )}
+                  <button class="btn" onClick={returnToSession}>Return to session</button>
+                  <button class="btn" onClick={() => openCells(child.id)}>Agent cells</button>
+                </div>
+              ) : (
+                <Boundary name="Composer">
+                  <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                    takeDrafts={() => store.takeDrafts()} />
+                </Boundary>
+              )}
             </div>
-          ) : (
-            <Boundary name="Composer">
-              <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
-                takeDrafts={() => store.takeDrafts()} />
-            </Boundary>
+          </div>
+          {view !== "thread" && (
+            <SessionPanel view={view} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
+              onView={openView} onClose={() => openThread(conversation)}>
+              {view === "branches" && (
+                <div class="view">
+                  <Boundary name="Branches">
+                    <Branches state={state} client={client} live={live} />
+                  </Boundary>
+                </div>
+              )}
+              {view === "lots" && (
+                <div class="view">
+                  <Boundary name="Lots">
+                    <Lots state={state} client={client} live={live} />
+                  </Boundary>
+                </div>
+              )}
+              {view === "variables" && page === "session" && (
+                <div class="view">
+                  <Boundary name="Variables">
+                    <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={agent => openView("variables", agent)} detailWidth={detailWidth} />
+                  </Boundary>
+                </div>
+              )}
+              {view === "cells" && (
+                <div class="view">
+                  <Boundary name="Cells">
+                    <Cells state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
+                  </Boundary>
+                </div>
+              )}
+            </SessionPanel>
           )}
         </div>
-        {view === "branches" && (
-          <div class="view">
-            <Boundary name="Branches">
-              <Branches state={state} client={client} live={live} />
-            </Boundary>
-          </div>
-        )}
-        {view === "lots" && (
-          <div class="view">
-            <Boundary name="Lots">
-              <Lots state={state} client={client} live={live} />
-            </Boundary>
-          </div>
-        )}
-        {view === "variables" && page === "session" && (
-          <div class="view">
-            <Boundary name="Variables">
-              <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={agent => openView("variables", agent)} detailWidth={detailWidth} />
-            </Boundary>
-          </div>
-        )}
-        {view === "cells" && (
-          <div class="view">
-            <Boundary name="Cells">
-              <Cells state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
-            </Boundary>
-          </div>
-        )}
       </main>
       </WidgetHostContext.Provider>
     </div>

@@ -41,6 +41,10 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
   }, [panel, visible]);
+  const inspect = (agent: string, key?: string) => {
+    setPanel(undefined);
+    onOpenCells(agent, key);
+  };
   const errors = cells.filter(cell => cell.status === "error").length;
   const all = (value: boolean) => setOpen(Object.fromEntries(cells.map(cell => [cell.key, value])));
   return (
@@ -64,7 +68,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
             <button class="link" onClick={() => all(true)}>Expand all</button>
             <button class="link" onClick={() => all(false)}>Collapse all</button>
             <span class="grow" />
-            <button class="link" onClick={() => onOpenCells(agentId === "main" ? "" : agentId)}>Cells view</button>
+            <button class="link" onClick={() => inspect(agentId === "main" ? "" : agentId)}>Cells view</button>
           </div>
           <div class="peek-list">
             {cells.length === 0 && <p class="muted small">No cells yet.</p>}
@@ -83,7 +87,7 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
                     <div class="step-body" {...fold.body}>
                       <CellCode cell={cell} />
                       <CellOutput cell={cell} />
-                      <button class="link" onClick={() => onOpenCells(cell.agentId, cell.key)}>Open in Cells</button>
+                      <button class="link" onClick={() => inspect(cell.agentId, cell.key)}>Open in Cells</button>
                     </div>
                   )}
                 </div>

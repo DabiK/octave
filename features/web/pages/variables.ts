@@ -19,7 +19,7 @@ export class VariablesPanel {
   }
 
   async open(): Promise<void> {
-    await this.app.tab("Variables").click();
+    await this.app.openView("Variables");
     await expect(this.root).toBeVisible();
   }
 

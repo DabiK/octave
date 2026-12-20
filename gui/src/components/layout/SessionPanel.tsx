@@ -1,0 +1,42 @@
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { Close, Expand, Restore } from "../content/icons.tsx";
+import type { View } from "../../app/route.ts";
+
+type PanelView = Exclude<View, "thread">;
+
+export function SessionPanel({ view, cells, branches, onView, onClose, children }: {
+  view: PanelView; cells: number; branches?: number; onView(view: PanelView): void; onClose(): void; children: ComponentChildren;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const active = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { active.current?.focus({ preventScroll: true }); }, []);
+  const tab = (id: PanelView, label: string) => (
+    <button ref={view === id ? active : undefined} class={`tab ${view === id ? "on" : ""}`}
+      aria-current={view === id ? "page" : undefined} onClick={() => onView(id)}>{label}</button>
+  );
+  const resize = expanded ? "Restore panel" : "Expand panel";
+  return (
+    <aside class={`session-panel${expanded ? " expanded" : ""}`} aria-label="Session panel"
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}>
+      <header class="panel-bar">
+        <nav class="tabs" aria-label="Session views">
+          {tab("cells", `Cells · ${cells}`)}
+          {tab("variables", "Variables")}
+          {tab("lots", "Lots")}
+          {tab("branches", branches ? `Branches · ${branches}` : "Branches")}
+        </nav>
+        <button class="icon-btn panel-size" aria-label={resize} title={resize} onClick={() => setExpanded(!expanded)}>
+          {expanded ? <Restore /> : <Expand />}
+        </button>
+        <button class="icon-btn" aria-label="Close panel" title="Close panel (Esc)" onClick={onClose}><Close /></button>
+      </header>
+      {children}
+    </aside>
+  );
+}

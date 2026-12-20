@@ -13,6 +13,7 @@ Fonctionnalité: Largeur du détail des variables
     Et l'interface ouverte sur la session
     Quand la fenêtre passe à 1600 pixels de large
     Et j'ouvre la vue des variables
+    Et j'agrandis le panneau de session
     Alors le détail des variables mesure 420 pixels de large
     Quand j'appuie sur le bord du détail des variables sans le tirer
     Et la fenêtre passe à 1200 pixels de large
@@ -28,11 +29,13 @@ Fonctionnalité: Largeur du détail des variables
     Alors le détail des variables mesure 328 pixels de large
     Quand je rouvre l'adresse simple de la page dans un nouvel onglet
     Et j'ouvre la vue des variables
+    Et j'agrandis le panneau de session
     Alors le détail des variables mesure 328 pixels de large
     Quand je double-clique sur le bord du détail des variables
     Alors le détail des variables mesure 406 pixels de large
     Quand je rouvre l'adresse simple de la page dans un nouvel onglet
     Et j'ouvre la vue des variables
+    Et j'agrandis le panneau de session
     Alors le détail des variables mesure 406 pixels de large
     Quand la fenêtre passe à 1000 pixels de large
     Et je tire le bord de la barre latérale de 216 pixels vers la droite
