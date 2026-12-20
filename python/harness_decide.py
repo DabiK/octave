@@ -39,14 +39,19 @@ def _criteria(choices):
 
 
 class Decide:
-    """Interroger un modèle de décision en un seul appel, sans créer d'agent. print(decide) donne l'aide-mémoire.
+    """Indisponible sous authorize. Interroger un modèle de décision configuré en un seul appel, sans créer d'agent. print(decide) donne l'aide-mémoire.
 
     Un modèle de décision lit un état JSON et répond à des questions typées : choice (un libellé parmi
     plusieurs, avec probabilités et confiance), score (un rang sur une échelle ordonnée) ou bool (une probabilité).
     Il ne conduit jamais un agent, et decide refuse un modèle de chat. help(decide.__call__) détaille l'appel.
     """
 
+    # Un alias hérité retrouve les droits du kernel courant.
+    _available = False
+
     def __repr__(self):
+        if not self._available:
+            return "decide indisponible (appel hôte interdit avec authorize)."
         return """decide — un modèle de décision répond en un seul appel, sans agent :
   r = await decide(état, choices=['bug', 'question'], instructions='Classe le ticket.')
       r.choice, r.confidence, r.probabilities['bug'], r.model, r.usage
@@ -60,7 +65,7 @@ class Decide:
 Plusieurs décisions indépendantes : asyncio.gather. Détail : help(decide.__call__)."""
 
     async def __call__(self, state, choices=None, *, questions=None, instructions=None, model=None):
-        """Poser une ou plusieurs questions à un modèle de décision, en un seul appel et sans agent.
+        """Indisponible sous authorize. Poser une ou plusieurs questions à un modèle de décision, en un seul appel et sans agent.
 
         state : dictionnaire JSON, copié à l'appel ; un texte devient {'text': texte}.
         choices : liste d'au moins deux libellés distincts, ou dictionnaire libellé → description.

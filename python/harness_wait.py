@@ -25,12 +25,16 @@ async def _wait(source):
         return await asyncio.shield(source)
     if hasattr(source, "rlm_child_id"):
         from harness_task import task
+        if not hasattr(task, 'wait'):
+            raise RuntimeError("Attente de worker indisponible pour cet agent.")
         return await task.wait(source)
     return await source.wait()
 
 
 async def wait_any(*sources, timeout=None):
-    """Premier worker, processus, question ou Future terminé : Event(source, result).
+    """Première source terminée : Event(source, result). Processus ou Future de ce Python.
+    Worker uniquement pour ses propres enfants directs si task.wait existe.
+    Question uniquement pour le principal interactif pendant le tour.
     Sans timeout, attend sans limite, même un worker de plusieurs minutes : inutile de boucler.
     Avec timeout en secondes, None à l'expiration. Les autres opérations restent actives.
     À égalité, priorité à l'ordre des arguments.

@@ -666,7 +666,8 @@ await task.finish(r)` : objective.includes("MANAGER") ? `dev = await task.run("D
 assert dev.artifact == "developed", dev
 review = await task.run("REVIEW")
 await task.finish(review)` : `try:
-    await task.spawn("too deep")
+    from harness_task import Task
+    await Task().spawn("too deep")
     raise AssertionError("spawn accepted")
 except RuntimeError as err:
     assert "leaf" in str(err)

@@ -47,6 +47,7 @@ test("Pi reçoit l'erreur Python, exécute la cellule suivante séquentiellement
   };
   try {
     const agent = createPythonAgent(runtime, model, streamFn);
+    assert.doesNotMatch(agent.state.systemPrompt, /task.spawn|user.ask|await decide/);
     assert.equal(agent.state.tools.length, 1);
     assert.equal(agent.state.tools[0]!.name, "python_repl");
     await agent.prompt("Exécute les deux cellules.");

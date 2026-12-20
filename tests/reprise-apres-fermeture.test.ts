@@ -1209,3 +1209,53 @@ test("un échec de synchronisation après renommage ne confirme pas une admissio
     assert.equal(old.session.admit("refus", "calcul")?.duplicate, true);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
+
+test("la reprise projette le profil courant sans réécrire le système sauvegardé", limit, async t => {
+  const { start, load } = setup(t);
+  let first = true;
+  const old = await start(model => {
+    if (!first) return reply(model, "prêt");
+    first = false;
+    return cell(model, "dialogue, affichage, rappels, image, mission = user, ui, reminder, repl, task");
+  }, { widgets: true });
+  old.session.widgets!.connect(() => {}, () => {});
+  old.session.user.connect(() => {}, true);
+  await old.session.runTurn("avant");
+  await old.close();
+  const resume = await load(old.id);
+  const base = structuredClone(resume.transcript.messages[0]);
+  assert.match(JSON.stringify(base), /Widgets activés/);
+  const systems: string[] = [];
+  const next = await start((model, context) => {
+    systems.push(JSON.stringify(context.messages[0]));
+    return reply(model, "ok");
+  }, { resume, reminders: false, childKernel: { async start() { throw Error(); } } });
+  next.session.user.connect(() => {}, false);
+  await next.session.runTurn("après");
+  assert.match(systems[0]!, /user.notify/);
+  assert.doesNotMatch(systems[0]!, /ui.show|user.ask|reminder.after|authorize=fonction/);
+  assert.match(systems[0]!, /await repl.image/);
+  const initial = await next.session.runtime.execute("print(user, repl)");
+  assert.match(initial.stdout, /await user.notify.*await repl.image/);
+  assert.doesNotMatch(initial.stdout, /await user.ask/);
+  next.session.configure({ model: "opencode-go/deepseek-v4-pro" });
+  next.session.user.connect(() => {}, true);
+  await next.session.runTurn("suite");
+  assert.match(systems[1]!, /user.ask/);
+  assert.doesNotMatch(systems[1]!, /await repl.image|ui.show|reminder.after/);
+  assert.deepEqual(next.session.agent.state.messages[0], base);
+  const state = await next.session.runtime.execute(`assert 'ui' not in globals() and 'reminder' not in globals()
+assert mission is task
+assert all('indisponible' in repr(f) for f in (repl, image, affichage, rappels))
+assert 'await user.ask' in repr(user) and 'await user.ask' in repr(dialogue)`);
+  assert.equal(state.status, "ok", state.error?.evalue);
+  await next.close();
+  const again = await start((model, context) => {
+    systems.push(JSON.stringify(context.messages[0]));
+    return reply(model, "ok");
+  }, { resume: await load(next.id), widgets: true });
+  again.session.widgets!.connect(() => {});
+  await again.session.runTurn("encore");
+  assert.match(systems[2]!, /reminder.after.*ui.show/);
+  assert.doesNotMatch(systems[2]!, /user.notify|user.ask/);
+});

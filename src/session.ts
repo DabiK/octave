@@ -21,6 +21,7 @@ import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
+import { agentInstructions, type AgentRole } from "./agent-instructions.ts";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
 import { AgentRunError, ProviderFailureError, runPrompt } from "./agent-run.ts";
@@ -50,8 +51,45 @@ import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
-const bootstrap = (subagents: SubagentPolicy, reminders: Reminders | undefined, identity = "main", access: SharedAccess = { "*": "write" }, widgets = false) => `import sys\nsys.path.insert(0, ${JSON.stringify(dirname(taskModule))})\n# Le dossier de lancement passe en dernier : les paquets du projet s'importent sans masquer la bibliothèque standard.\nsys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None\nfrom harness_task import ${subagents === "enabled" ? "task, team" : "solo_task as task"}\nfrom harness_repl import repl\nfrom harness_process import process\nfrom harness_wait import wait_any\nfrom harness_web import web\nfrom harness_decide import decide\n${identity === "main" ? "from harness_user import user\n" : ""}${identity === "main" && widgets ? "from harness_ui import ui\n" : ""}${reminders ? "from harness_reminder import reminder\n" : ""}from harness_shell import bash, environment\nfrom harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError\nshared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`;
-const compactionBootstrap = "\nfrom harness_compaction import compaction";
+/** Vue destinée aux aides et aux imports. Les droits restent contrôlés à chaque requête hôte. */
+interface Profile {
+  role: AgentRole;
+  identity: string;
+  access: SharedAccess;
+  reminders: boolean;
+  widgets?: boolean;
+  report?: boolean;
+  sandbox?: "parent" | "child";
+  authorize?: boolean;
+  filtered?: boolean;
+  leafChildren?: boolean;
+}
+
+function bootstrap(profile: Profile, model: Model<Api>) {
+  const { role, identity, access, reminders, widgets, report, sandbox, authorize, filtered } = profile;
+  const principal = role === "main" || role === "solo";
+  return [
+    "import sys",
+    `sys.path.insert(0, ${JSON.stringify(dirname(taskModule))})`,
+    // Les paquets du projet restent importables sans masquer la bibliothèque standard.
+    "sys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None",
+    `task = __import__('harness_task').bind_task('${role}', ${authorize ? "True" : "False"}, ${sandbox === "parent" ? "True" : "False"})`,
+    role !== "solo" && `from harness_task import team\nteam._configure(${report ? "True" : "False"})`,
+    "from harness_repl import repl",
+    `repl._configure(${sandbox !== "child" && model.input.includes("image") ? "True" : "False"})`,
+    "from harness_process import process",
+    "from harness_wait import wait_any",
+    "from harness_web import web",
+    !filtered && "from harness_decide import decide\ndecide.__class__._available = True",
+    principal && "from harness_user import user",
+    principal && widgets && "from harness_ui import ui\nui._configure('off')",
+    reminders && "from harness_reminder import reminder\nreminder.__class__._available = True",
+    "from harness_shell import bash, environment",
+    "from harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError",
+    `shared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`,
+  ].filter(Boolean).join("\n");
+}
+const compactionBootstrap = "\nfrom harness_compaction import compaction\ncompaction.__class__._available = True";
 const resumeCell = { internal: true, numbered: false };
 const pythonModules = JSON.stringify(dirname(taskModule));
 const forkImport = `import sys as _harness_sys\nif ${pythonModules} not in _harness_sys.path:\n    _harness_sys.path.insert(0, ${pythonModules})\ndel _harness_sys\nimport harness_fork as _harness_fork`;
@@ -68,7 +106,7 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
 export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
-export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. La délégation y est indisponible.";
+export const FORK_NOTICE = "Branche : cette conversation continue ici dans une copie isolée, avec le même contexte et une copie des variables Python. La cellule en cours n'est pas poursuivie dans cette branche ; sa tâche arrive dans le message suivant. Tu es une feuille. Ignore le bloc réservé au principal et ses anciens avis. La délégation, user, ui et compaction sont indisponibles. task.request() relit ta mission, task.finish remet ton résultat. Consulte shared.permissions pour les espaces et les rappels sur changement. Sans mission visible, team.report est indisponible.";
 
 interface ChildFilter {
   encoded: string;
@@ -116,14 +154,17 @@ function closeOpenCalls(messages: AgentMessage[], text: string): AgentMessage[] 
   const base = structuredClone(messages);
   const index = base.findLastIndex(message => message.role === "assistant");
   const assistant = base[index];
-  if (assistant?.role !== "assistant") return base;
+  // Une cellule lancée directement dans le Python de la session peut n’avoir
+  // aucun appel modèle à fermer. La branche doit quand même recevoir son rôle.
+  const notice = { role: "user" as const, timestamp: 0, content: text };
+  if (assistant?.role !== "assistant") return [...base, notice];
   const answered = new Set(base.slice(index + 1).flatMap(message => message.role === "toolResult" ? [message.toolCallId] : []));
   for (const block of assistant.content) {
     if (block.type === "toolCall" && !answered.has(block.id)) {
       base.push({ role: "toolResult", toolCallId: block.id, toolName: block.name, content: [{ type: "text", text }], isError: false, timestamp: assistant.timestamp });
     }
   }
-  return base;
+  return base.length === messages.length ? [...base, notice] : base;
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -287,6 +328,14 @@ function traceHooks(options: SessionOptions, agentId: string) {
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
   readonly user = new UserChannel();
+  private readonly profile: Profile;
+
+  private mainInstructions = (model: Model<Api>) => agentInstructions(this.profile.role, {
+    ...this.profile, displayChars: this.runtime.displayChars, completion: true,
+    objective: this.compaction?.options.objective, resources: this.resources.prompt,
+    widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
+  });
+
   /** Widgets du principal, absents sans `widgets: true` : ils survivent au tour, et le journal n'en garde que les noms et les tailles. */
   readonly widgets: WidgetBoard | undefined;
   readonly subagents: SubagentPolicy;
@@ -353,6 +402,11 @@ export class AgentSession {
     this.reminders = this.remindersFor("main");
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
+    this.profile = {
+      role: this.subagents === "enabled" ? "main" : "solo", identity: "main", access: this.shared.permissions("main"),
+      reminders: !!this.reminders, widgets: !!this.widgets, sandbox: options.childKernel ? "parent" : undefined,
+      authorize: !!options.childKernel?.startAuthorized, leafChildren: !!options.childKernel || options.maxDepth === 1,
+    };
     this.compaction = compaction;
     this.runtime = runtime;
     this.access = access;
@@ -361,14 +415,14 @@ export class AgentSession {
     this.turns = options.resume?.transcript.turns ?? 0;
     this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
-    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, retries: this.retries, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, resourcePrompt: resources.prompt,
-      sandbox: options.childKernel ? "parent" : undefined, begin: this.beginOperation("main"),
+    this.agent = createPythonAgent(runtime, model, access.stream, { getThinkingLevel: () => this.effort, subagents: this.subagents, maxModelCalls: options.maxModelCalls, modelRetry: options.modelRetry, retries: this.retries, modelCallBudget: this.modelCallBudget, observe, compaction, completion: this.completion, instructions: this.mainInstructions,
+      begin: this.beginOperation("main"),
       afterBatch: async () => {
         const save = this.options.resumeSave;
         if (save && ++this.batches % (save.checkpointEvery ?? 1) === 0) await this.saveResume(save, undefined, true);
       },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
-      reminders: this.reminders, user: this.user, widgets: this.widgets, widgetPrompt: options.widgets === true, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
+      reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
@@ -418,7 +472,7 @@ export class AgentSession {
         ? session.widgets.restore(options.resume.widgets) : undefined;
       const restored = options.resume ? await session.restorePython(options.resume, signal) : undefined;
       const resumeBootstrap = options.resumeSave ? `\n${forkImport}\ndel _harness_fork` : "";
-      const boot = await runtime.execute(bootstrap(session.subagents, session.reminders, "main", undefined, session.widgets !== undefined) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
+      const boot = await runtime.execute(bootstrap(session.profile, model) + resumeBootstrap, signal, options.resume ? resumeCell : undefined);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap Python.");
       if (compaction) {
         const loaded = await runtime.execute(compactionBootstrap, signal, options.resume ? resumeCell : undefined);
@@ -1472,7 +1526,11 @@ export class AgentSession {
         sandbox: launcher ? this.options.childKernel?.sandbox ?? "sandbox" : "local", ...child.runtime.startup });
       if (!authorizer) child.launch = undefined;
       if (child.status === "cancelled") return;
-      const childBootstrap = bootstrap(this.subagents, reminders, child.id, this.shared.permissions(child.id)) + (this.compaction ? compactionBootstrap : "");
+      const profile: Profile = {
+        role: leaf ? "leaf" : "manager", identity: child.id, access: this.shared.permissions(child.id),
+        reminders: !!reminders, sandbox: launcher ? "child" : undefined, filtered: !!filter, report: child.teamBrief !== undefined,
+      };
+      const childBootstrap = bootstrap(profile, child.model);
       child.phase = "bootstrap";
       const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Échec du bootstrap enfant.");
@@ -1489,7 +1547,7 @@ export class AgentSession {
         if (child.status !== "running") return;
         child.runtime.adoptHistory(fork.base.history);
         const missing = [...new Set([...fork.base.snapshot.skipped, ...failed])];
-        const notice = FORK_NOTICE + (child.workspace ? " Ton dossier courant est une copie Git temporaire. Travaille avec des chemins relatifs à cette copie. Les chemins absolus hérités peuvent encore viser le parent." : "") + (this.compaction ? " Seul le principal peut lire les références d’archive citées par la synthèse." : "");
+        const notice = FORK_NOTICE + (profile.report ? " Mission visible. await team.report('progression') publie ton avancement." : "") + (child.workspace ? " Ton dossier courant est une copie Git temporaire. Travaille avec des chemins relatifs à cette copie. Les chemins absolus hérités peuvent encore viser le parent." : "") + (this.compaction ? " Seul le principal peut lire les références d’archive citées par la synthèse." : "");
         branch = { messages: closeOpenCalls(fork.base.messages, missing.length ? `${notice} Variables non copiées : ${missing.join(", ")}.` : notice),
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
@@ -1498,9 +1556,14 @@ export class AgentSession {
         await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
       child.phase = "agent";
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { sandbox: launcher ? "child" : undefined, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, leaf, manager: !leaf, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      const instructions = branch && !launcher ? this.mainInstructions : (model: Model<Api>) => agentInstructions(profile.role, {
+        ...profile, spaces: Object.keys(profile.access).length > 0, images: model.input.includes("image"),
+        displayChars: child.runtime!.displayChars, completion: true, resources: resources.prompt,
+        sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
+      });
+      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
-        ...(branch ? { fork: branch } : { resourcePrompt: resources.prompt, sourceRequest: prompt === sourceRequest ? undefined : sourceRequest }) });
+        fork: branch });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {

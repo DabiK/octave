@@ -8,9 +8,17 @@ from harness_record import record
 class Repl:
     """Sorties conservées et images de ce Python. print(repl) donne l'aide-mémoire."""
 
+    _images = False
+
+    def _configure(self, images):
+        Repl._images = images
+        Repl.image.__doc__ = ("Joindre une image PNG ou JPEG à la prochaine décision depuis une cellule."
+                              if images else "repl.image indisponible avec ce kernel ou ce modèle.")
+
     def __repr__(self):
         return ("repl : p = await repl.read('cell-3', channel='stdout', offset=0, limit=2000) relit une sortie conservée "
-                "(p.text, p.next) ; await repl.image('capture.png') joint une image à ta prochaine décision.")
+                "(p.text, p.next). " + ("await repl.image('capture.png') joint une image à ta prochaine décision."
+                                       if self._images else "repl.image indisponible."))
 
     async def image(self, path):
         """Joindre une image locale au prochain appel du modèle. La relire si nécessaire."""

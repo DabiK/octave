@@ -31,7 +31,20 @@ class Question:
 class User:
     """Dialogue avec la personne qui suit le tour. print(user) donne l'aide-mémoire."""
 
+    _mode = "off"
+
+    def _configure(self, mode):
+        User._mode = mode
+        User.ask.__doc__ = ("Afficher une question et rendre immédiatement sa poignée. Les choix sont facultatifs."
+                            if mode == 'interactive' else "user.ask indisponible sans interface interactive.")
+        User.notify.__doc__ = ("Afficher une information sans interrompre le tour."
+                               if mode != 'off' else "user.notify indisponible sans interface connectée.")
+
     def __repr__(self):
+        if self._mode == 'off':
+            return "user : user.notify et user.ask indisponibles sans interface connectée."
+        if self._mode == 'notify':
+            return "user : await user.notify('message') informe sans interrompre. user.ask indisponible."
         return ("user : await user.notify('message') informe sans interrompre ; q = await user.ask('question', options=['A', 'B']) "
                 "rend la main tout de suite, puis q.answered, q.answer ou await q.wait().")
 
@@ -45,3 +58,4 @@ class User:
 
 
 user = User()
+user._configure('off')

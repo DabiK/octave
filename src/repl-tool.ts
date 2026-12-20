@@ -17,7 +17,6 @@ import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
 import { currentDirectory, withEnvironment } from "./agent-environment.ts";
-import { agentInstructions } from "./agent-instructions.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -95,7 +94,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
   return {
     name: "python_repl",
     label: "Python persistant",
-    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read. Les façades Python sont décrites dans le prompt système.",
+    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read si la façade est chargée.",
     parameters,
     executionMode: "sequential",
     async execute(toolCallId, { code, preview_limit = runtime.displayChars }, signal) {
@@ -123,23 +122,18 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
   };
 }
 
-export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; leaf?: boolean; manager?: boolean; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
-  sandbox?: "parent" | "child";
-  resourcePrompt?: string;
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+  instructions?: (model: Model<Api>) => string;
   begin?: BeginOperation;
   afterBatch?: () => Promise<void>;
   /** Nouveaux essais d'un appel revenu en erreur passagère ; par défaut `DEFAULT_MODEL_RETRY`. Un essai ne compte pas dans `maxModelCalls`. */
   modelRetry?: ModelRetryPolicy;
   retries?: RetryCoordinator;
   getThinkingLevel?: () => ModelThinkingLevel;
-  /** Exact current user turn, supplied by the host to fresh delegated agents. */
-  sourceRequest?: string;
   /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
   user?: UserChannel;
   /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
   widgets?: WidgetBoard;
-  /** Ajoute la consigne des widgets à l'invite du principal (moteur de la GUI seulement). */
-  widgetPrompt?: boolean;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
@@ -152,7 +146,11 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   }
   const subagents = subagentPolicy(options.subagents);
   const guestRoot = runtime.process.guestRoot ?? runtime.process.guestCwd;
-  const role = subagents === "disabled" ? "solo" : options.leaf ? "leaf" : options.manager ? "manager" : "main";
+  // Sans le bootstrap d’AgentSession, seul le REPL est garanti.
+  const instructions = options.instructions ?? (() => "Réponds en français. python_repl exécute du Python persistant avec top-level await. Utilise dir() et help() pour explorer les objets disponibles.");
+  let previousMode: UserChannel["mode"];
+  let previousWidgets: WidgetBoard["mode"] = "off";
+  let previousImages = model.input.includes("image");
   let calls = 0;
   const budget = options.modelCallBudget ?? { used: 0 };
   const observe = options.observe;
@@ -197,7 +195,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const messages = await transform(agent.state.messages, streamOptions?.signal, true, !!images);
       const publication = options.compaction!.status();
       if (publication.status !== "published" || publication.current === previous) return;
-      const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null, guestRoot, options.sandbox);
+      const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null, guestRoot, instructions(currentModel));
       return callStream("agent", [currentModel, reduced, streamOptions], { notices, images });
     } : undefined;
     // Les nouveaux essais restent sous cet appel : un seul `model_input`, une seule unité du plafond d'appels.
@@ -235,10 +233,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       model,
       thinkingLevel: policy.effectiveThinkingLevel,
       messages: (options.resume ?? options.fork)?.messages,
-      systemPrompt: options.fork || options.resume?.messages.length ? undefined : agentInstructions(role, {
-        displayChars: runtime.displayChars, completion: !!options.completion, reminders: !!options.reminders, widgets: !!options.widgetPrompt,
-        objective: options.compaction?.options.objective, resources: options.resourcePrompt, sourceRequest: options.sourceRequest,
-      }),
+      systemPrompt: options.fork || options.resume?.messages.length ? undefined : instructions(model),
       tools: [pythonReplTool(runtime, observe, options.begin)],
     },
     ...(options.compaction ? { transformContext: transform } : {}),
@@ -264,8 +259,26 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       return decision;
     } } : {}),
     streamFn: async (currentModel, context, streamOptions) => {
+      // Le principal garde son kernel quand l’interface se connecte ou le modèle change.
+      // Ne jamais réaffecter les noms qu’il a pu redéfinir dans son espace de travail.
+      const mode = options.user?.mode, images = currentModel.input.includes("image");
+      const widgets = options.widgets?.mode ?? "off";
+      if (options.user && (mode !== previousMode || images !== previousImages || widgets !== previousWidgets)) {
+        const update = await runtime.execute(
+          [
+            `__import__('harness_user').user._configure('${mode ?? "off"}')`,
+            `__import__('harness_repl').repl._configure(${images ? "True" : "False"})`,
+            options.widgets && `__import__('harness_ui').ui._configure('${widgets}')`,
+          ].filter(Boolean).join("\n"),
+          streamOptions?.signal, { internal: true, numbered: false });
+        if (update.status === "ok") {
+          previousMode = mode;
+          previousWidgets = widgets;
+          previousImages = images;
+        }
+      }
       const cwd = await currentDirectory(runtime, calls === 0 && !options.resume && !options.fork, streamOptions?.signal);
-      return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, options.sandbox), streamOptions], undefined, cwd);
+      return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, instructions(currentModel)), streamOptions], undefined, cwd);
     },
   });
   agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });
