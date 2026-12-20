@@ -26,3 +26,6 @@ export const PanelLeft = () => <Icon size={18}><rect x="3" y="4" width="18" heig
 export const PanelRight = () => <Icon size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></Icon>;
 export const Expand = () => <Icon size={16}><path d="M14 4h6v6M20 4l-6 6M4 14v6h6M4 20l6-6" /></Icon>;
 export const Restore = () => <Icon size={16}><path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6" /></Icon>;
+export const File = () => <Icon><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6M9 17h4" /></Icon>;
+export const Refresh = () => <Icon><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6" /></Icon>;
+export const Back = () => <Icon size={16}><path d="M20 12H4m7-7-7 7 7 7" /></Icon>;

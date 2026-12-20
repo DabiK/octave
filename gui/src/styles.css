@@ -159,6 +159,11 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .panel-bar .icon-btn, .session-tools .panel-open { flex: none; color: var(--muted); width: 32px; height: 32px; }
 .session-chat:has(+ .session-panel.expanded) { display: none; }
 .session-panel.expanded { width: 100%; border-left: 0; }
+@container tools (width < 515px) {
+  .panel-bar { gap: 2px; padding-inline: 6px; }
+  .panel-bar .tab { padding-inline: 4px; font-size: 12px; }
+  .panel-bar .icon-btn { width: 28px; }
+}
 /* À partir de 812px, le panneau de 400px laisse encore 412px au fil, même avec la barre repliée. */
 @container workspace (width < 812px) {
   .session-chat:has(+ .session-panel) { display: none; }

@@ -185,6 +185,8 @@ export class Engines implements Supervisor {
     return engine;
   }
 
+  projectFolder(engine: string) { return this.engines.get(engine)?.folder; }
+
   async workflows(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
     if (!current) throw new Error("Session unavailable.");
@@ -256,6 +258,7 @@ async function main(): Promise<number> {
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
+    projectFolder: engine => engines!.projectFolder(engine),
     rename: (id, name) => engines!.rename(id, name),
     home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id),
     pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });

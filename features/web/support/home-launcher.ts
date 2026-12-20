@@ -188,6 +188,12 @@ export class HomeLauncher implements Supervisor {
     return { session: row.session, events, truncated: false };
   }
 
+  projectFolder(engine: string): string {
+    const active = this.world.engines.get(engine);
+    if (!active) throw new Error("Session unavailable.");
+    return active.log.identity.cwd;
+  }
+
   /** Le vrai lecteur lit le dossier réel de la session servie ; sa lignée est celle du lanceur, lue dans les journaux. */
   async workflows(engine: string): Promise<unknown> {
     const active = this.world.engines.get(engine);

@@ -15,7 +15,7 @@ import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
 import { continuesConversation } from "../store/sessions.ts";
-import { PanelLeft, PanelRight } from "../components/content/icons.tsx";
+import { Folder, PanelLeft, PanelRight } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
@@ -23,6 +23,8 @@ import { UpdateCapsule } from "../components/thread/UpdateCapsule.tsx";
 import { Thread } from "../pages/session/Thread.tsx";
 import { Variables } from "../pages/session/Variables.tsx";
 import { Lots } from "../pages/session/Lots.tsx";
+import type { FileDraft } from "../store/project.ts";
+import { Files } from "../pages/session/Files.tsx";
 import { Branches } from "../pages/session/Branches.tsx";
 import { Home } from "../pages/Home.tsx";
 import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
@@ -46,6 +48,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
+  const fileDrafts = useMemo(() => new Map<string, FileDraft>(), [sessionId]);
   const [onboarding, setOnboarding] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarAction = sidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar";
@@ -196,8 +199,11 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
                   setUpdateTarget(key);
                   openThread();
                 }} />
-                <button ref={panelButton} class="icon-btn panel-open" hidden={panelOpen} aria-label="Open session panel"
-                  title="Open session panel" onClick={() => openView("cells")}><PanelRight /></button>
+                <div class="panel-actions" hidden={panelOpen}>
+                  {launcher && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
+                  <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
+                    title="Open session panel" onClick={() => openView("cells")}><PanelRight /></button>
+                </div>
               </div>
             </header>
             <div class="view peek-host">
@@ -235,9 +241,15 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
             </div>
           </div>
           {view !== "thread" && (
-            <SessionPanel view={view} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
+            <SessionPanel view={view} files={!!launcher} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
               workflows={launcher ? { count: workflows.data?.runs.length, running: workflows.data?.runs.some(run => run.status === "running") } : undefined}
               onView={openView} onClose={() => openThread(conversation)}>
+              {view === "files" && page === "session" && (
+                <Boundary name="Files">
+                  {launcher ? <Files drafts={fileDrafts} project={launcher.project} turn={state.session?.activity === "turn"} folder={home?.current ?? state.session?.cwd} />
+                    : <div class="empty">Files are available when Octave runs with the launcher.</div>}
+                </Boundary>
+              )}
               {view === "workflows" && (
                 <Boundary name="Workflows">
                   {launcher ? <WorkflowPanel state={state} {...workflows} /> : <div class="empty">Workflows are available when Octave runs with the launcher.</div>}
