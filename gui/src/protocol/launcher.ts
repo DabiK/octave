@@ -50,7 +50,18 @@ export function takePending(engine: string, session: string): string | undefined
 /** Journal d'une session passée, relu sans moteur. */
 export interface Journal { session: RecentSession; events: unknown[]; truncated: boolean }
 
+export type FileContent = { text: string; version: string } | { image: string };
+export interface Change { path: string; status: string; staged: boolean }
+export interface Project {
+  list(path: string): Promise<{ entries: { name: string; directory: boolean }[] }>;
+  read(path: string): Promise<FileContent>;
+  save(path: string, text: string, version: string): Promise<{ version: string }>;
+  changes(): Promise<{ git: boolean; changes: Change[] }>;
+  diff(path: string, staged: boolean): Promise<{ patch: string }>;
+}
+
 export interface Launcher {
+  project: Project;
   home(): Promise<Home>;
   rename(sessionId: string, name: string): Promise<void>;
   workflows(): Promise<Workflows>;
@@ -70,7 +81,15 @@ export function createLauncher(secret: string, navigate = (link: string, replace
     if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Launcher unavailable.");
     return response.json() as Promise<unknown>;
   };
+  const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
   return {
+    project: {
+      list: path => project("list", { path }),
+      read: path => project("read", { path }),
+      save: (path, text, version) => project("save", { path, text, version }),
+      changes: () => project("changes"),
+      diff: (path, staged) => project("diff", { path, staged }),
+    },
     async workflows() { return parseWorkflows(await post("/api/workflows", {})); },
     async home() {
       const home = parseHome(await post("/api/home", {}));

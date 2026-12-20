@@ -8,7 +8,7 @@
   grid-template-columns: minmax(0, 1fr) min(420px, 46%) minmax(0, 1fr);
   gap: 12px;
 }
-.session-tools .panel-open { justify-self: end; }
+.panel-actions { display: flex; justify-self: end; gap: 4px; }
 .update-slot { position: relative; display: grid; justify-items: center; min-width: 0; }
 .update-capsule {
   position: relative;

@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
+import { projectRequest } from "./project.ts";
 import { SESSION_ID } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
@@ -15,6 +16,7 @@ export interface EngineAccess { url: string; token: string; id?: string; session
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
   rename?(sessionId: string, name: string): Promise<void>;
+  projectFolder?(engine: string): string | undefined;
   workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
   start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string>;
@@ -96,6 +98,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     if (!origins.includes(String(request.headers.origin)) || !/^application\/json\b/.test(String(request.headers["content-type"]))) {
       refuse(response, 403, "Origin not allowed."); return;
     }
+    request.setEncoding("utf8");
     let text = "";
     for await (const chunk of request) {
       text += chunk;
@@ -150,12 +153,18 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "rename" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
-    const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
+    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
     try {
+      if (action === "project") {
+        const folder = supervisor.projectFolder?.(pages.get(page)!);
+        if (!folder) { refuse(response, 404, "Project unavailable."); return; }
+        json(response, await projectRequest(folder, fields));
+        return;
+      }
       if (action === "workflows") {
         if (!supervisor.workflows) { refuse(response, 404, "Workflows unavailable."); return; }
         json(response, await supervisor.workflows(pages.get(page)!));
@@ -246,6 +255,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       } catch { refuse(response, 400, "Invalid path."); return; }
       const { pathname } = url;
       if (pathname === "/api/session") await session(request, response);
+      else if (pathname === "/api/project") await supervise(request, response, "project");
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
