@@ -21,10 +21,12 @@ L’adresse du fil contient l’UUID du journal de la session. Recharger garde l
 | `/sessions/{id}` | Fil du principal ou lecture du journal d’une session passée |
 | `/sessions/{id}/agents/{agentId}` | Conversation d’un sous-agent |
 | `/sessions/{id}/cells`, `/sessions/{id}/cells/{n}` | Liste des cellules ou détail de la cellule portant le numéro affiché `n` |
-| `/sessions/{id}/variables`, `/sessions/{id}/lots`, `/sessions/{id}/branches` | Variables, lots ou branches |
+| `/sessions/{id}/variables`, `/sessions/{id}/lots`, `/sessions/{id}/branches`, `/sessions/{id}/workflows` | Variables, lots, branches ou workflows |
 | `/settings`, `/settings/{section}` | Réglages, avec les rubriques `providers`, `model`, `sandbox` et `appearance` |
 
-Dans une session, le bouton **Open session panel** en haut à droite ouvre les onglets **Cells**, **Variables**, **Lots** et **Branches** à côté du fil. **Expand panel** étend le panneau jusqu’à la liste des conversations, **Restore panel** rétablit les deux colonnes et **Close panel** revient au fil seul. Si la place manque, le panneau prend automatiquement toute la largeur disponible. Le fil et le brouillon restent montés.
+La barre des conversations à gauche se replie avec le bouton situé dans son en-tête. Une bande étroite garde le bouton de réouverture ; la barre retrouve sa largeur en se dépliant.
+
+Dans une session, le bouton **Open session panel** en haut à droite ouvre les onglets **Cells**, **Workflows**, **Variables**, **Lots** et **Branches** à côté du fil. **Expand panel** étend le panneau jusqu’à la liste des conversations, **Restore panel** rétablit les deux colonnes et **Close panel** revient au fil seul. Si la place manque, le panneau prend automatiquement toute la largeur disponible. Le fil et le brouillon restent montés.
 
 Les vues Cellules et Variables acceptent le filtre `?agent=…`. Le paramètre `thread` conserve indépendamment le fil du sous-agent affiché à côté du panneau. Les panneaux flottants et le premier lancement ne changent pas l’adresse. Les anciens liens en `/?moteur=…` redirigent vers la session du moteur. Si un moteur a repris la session d’un favori, le lien mène à sa suite en conservant la vue et le filtre. Une adresse inconnue propose de revenir à la session.
 
@@ -93,7 +95,7 @@ La rubrique Apparence des réglages choisit le thème : Système (par défaut, s
 
 ### Suivre un workflow
 
-Dans le fil, ouvrez **Workflows** à côté de **Cellules**. Les exécutions montrées sont celles de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session, plus anciennes ou lancées hors d’Octave, sont archivées et seulement comptées. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
+Dans le panneau à droite du fil, ouvrez **Workflows** à côté de **Cells**. Les exécutions montrées sont celles de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session, plus anciennes ou lancées hors d’Octave, sont archivées et seulement comptées. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
 
 Le Python d’une session qui garde une sauvegarde (chat, moteur, page) et ses programmes reçoivent l’identifiant de session dans `OCTAVE_SESSION_ID`. `@observe` range alors ses traces sous `.harness-state/workflows/<session>/`. Une commande ponctuelle (`npm start -- "…"`) n’en a pas. Un worker lancé dans un autre dossier (`cwd=`, fork isolé) écrit ses traces sous ce dossier : elles n’apparaissent pas dans la fenêtre.
 

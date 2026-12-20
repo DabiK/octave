@@ -26,3 +26,22 @@ Fonctionnalité: Largeur de la barre latérale
     Alors la barre latérale mesure 264 pixels de large
     Quand je rouvre l'adresse simple de la page dans un nouvel onglet
     Alors la barre latérale mesure 264 pixels de large
+
+  Scénario: replier les conversations laisse de la place au fil sans fermer le panneau de droite
+    Étant donné l'interface ouverte sur la session
+    Quand la fenêtre passe à 1000 pixels de large
+    Et je tire le bord de la barre latérale de 36 pixels vers la droite
+    Et je tape « Brouillon » dans la zone de saisie
+    Et j'ouvre la vue des cellules
+    Alors le panneau de session remplit l'espace à droite des conversations
+    Quand je replie la barre des conversations
+    Alors seule la commande de réouverture de la barre des conversations reste à gauche
+    Et le fil et le panneau de droite sont visibles côte à côte
+    Et la zone de saisie contient « Brouillon »
+    Quand la fenêtre passe à 861 pixels de large
+    Alors le fil et le panneau de droite sont visibles côte à côte
+    Quand la fenêtre passe à 1000 pixels de large
+    Et je redéplie la barre des conversations au clavier
+    Alors la barre latérale mesure 300 pixels de large
+    Et le panneau de session remplit l'espace à droite des conversations
+    Et la vue des cellules est affichée

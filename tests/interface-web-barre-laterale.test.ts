@@ -82,5 +82,5 @@ test("la barre latérale se redimensionne et garde sa largeur", () => {
   // La feuille de style lit la largeur, garde la place du fil si la fenêtre rétrécit, et cache la poignée avec la barre.
   const css = readFileSync(new URL("../gui/src/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.sidebar \{[^}]*width: min\(var\(--sidebar-width, 264px\), max\(200px, 100vw - 480px\)\)/);
-  assert.match(/@media \(max-width: 860px\) \{([^}]*\}){1,8}/.exec(css)![0], /\.sidebar, \.sidebar-resizer \{ display: none; \}/);
+  assert.match(/@media \(max-width: 860px\) \{([^}]*\}){1,8}/.exec(css)![0], /\.sidebar-frame, \.sidebar-resizer \{ display: none; \}/);
 });

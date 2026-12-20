@@ -122,19 +122,25 @@ Fonctionnalité: Fil de la session
     Et la cellule 1 du fil dit que sa sortie n'a pas été observée
     Et le fil montre la réponse « Réponse à bonjour »
 
-  Scénario: l'accès rapide liste les cellules de l'agent affiché
+  Scénario: le panneau Cells liste les cellules récentes et suit l'agent affiché
     Étant donné ces cellules déjà exécutées dans la session :
       | agent     | cellule          |
       | session   | lire les tests   |
       | relecteur | relire le module |
       | session   | conclure         |
-      | hôte      | amorcer Python   |
     Et l'interface ouverte sur la session
-    Quand j'ouvre l'accès rapide aux cellules
-    Alors l'accès rapide liste, de la plus récente à la plus ancienne :
-      | Cell 3 · conclure          |
-      | Cell 1 · lire les tests    |
+    Quand j'ouvre la vue des cellules
+    Alors le panneau Cells liste, de la plus récente à la plus ancienne :
+      | conclure         |
+      | relire le module |
+      | lire les tests   |
     Quand j'ouvre l'agent « relecteur » dans la barre latérale
-    Et j'ouvre l'accès rapide aux cellules
-    Alors l'accès rapide liste, de la plus récente à la plus ancienne :
-      | Cell 2 · relire le module    |
+    Et j'ouvre la vue des cellules
+    Alors le panneau Cells liste, de la plus récente à la plus ancienne :
+      | relire le module |
+    Quand je choisis tous les agents dans le panneau Cells
+    Et j'ouvre la vue des cellules
+    Alors le panneau Cells liste, de la plus récente à la plus ancienne :
+      | conclure         |
+      | relire le module |
+      | lire les tests   |

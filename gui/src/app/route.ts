@@ -1,7 +1,7 @@
 import { SESSION_ID } from "../../session-id.ts";
 
 export type Section = "providers" | "model" | "discovery" | "sandbox" | "appearance";
-export type View = "thread" | "cells" | "variables" | "lots" | "branches";
+export type View = "thread" | "cells" | "variables" | "lots" | "branches" | "workflows";
 export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number; threadId?: string };
 export type Route =
   | { page: "root"; engine?: string }
@@ -38,7 +38,7 @@ export function parseRoute(pathname: string, search: string): Route {
     if (/^[1-9]\d*$/.test(detail) && Number.isSafeInteger(Number(detail))) return { ...panel, view, agentId, cell: Number(detail) };
   }
   if (detail === undefined && view === "variables") return { ...panel, view, agentId };
-  if (detail === undefined && (view === "lots" || view === "branches")) return { ...panel, view };
+  if (detail === undefined && (view === "lots" || view === "branches" || view === "workflows")) return { ...panel, view };
   return unknown;
 }
 

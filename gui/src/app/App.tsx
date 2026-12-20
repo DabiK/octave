@@ -6,14 +6,16 @@ import type { Store } from "../store/store.ts";
 import { Banner } from "../components/layout/Banner.tsx";
 import { Boundary } from "../components/layout/Boundary.tsx";
 import { Cells } from "../pages/session/Cells.tsx";
-import { CellsPeek } from "../components/thread/CellsPeek.tsx";
+import { WidgetsPeek } from "../components/thread/WidgetsPeek.tsx";
+import { WorkflowPanel } from "../components/thread/WorkflowPanel.tsx";
+import { useWorkflows } from "../store/workflows.ts";
 import { Composer } from "../components/thread/Composer.tsx";
 import { Onboarding } from "../pages/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
 import { continuesConversation } from "../store/sessions.ts";
-import { PanelRight } from "../components/content/icons.tsx";
+import { PanelLeft, PanelRight } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
@@ -45,6 +47,8 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
   const [onboarding, setOnboarding] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarAction = sidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar";
   // Keep the install status and any failure visible when switching pages during a download.
   const discoveryRequest = useRequest(client);
   const offered = useRef(false);
@@ -89,6 +93,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   }, []);
   const panelButton = useRef<HTMLButtonElement>(null);
   const panelOpen = view !== "thread";
+  const workflows = useWorkflows(page === "session" && panelOpen ? launcher : undefined, view === "workflows", state.session?.activity === "turn");
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
     // La capsule peut déjà avoir placé le focus sur une communication dans le fil.
@@ -117,8 +122,9 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = conversation && conversation !== "main" && Object.hasOwn(state.agents, conversation) ? state.agents[conversation] : undefined;
   const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale };
-  const openView = (view: Exclude<View, "thread">, agent = agentId, cell?: number) => {
-    if (sessionId) navigate({ page: "session", sessionId, view, threadId: conversation || undefined, agentId: agent || undefined, cell });
+  const panelAgent = view === "cells" || view === "variables" ? agentId : conversation || "";
+  const openView = (next: Exclude<View, "thread">, agent = panelAgent, cell?: number) => {
+    if (sessionId) navigate({ page: "session", sessionId, view: next, threadId: conversation || undefined, agentId: agent || undefined, cell });
   };
   const openCells = (agent: string, key?: string) => openView("cells", agent, key ? state.cells[key]?.number : undefined);
   const waiting = connection.phase === "stopped" ? "Engine stopped"
@@ -137,14 +143,18 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       </div>
     )}
     <div class="app" hidden={onboarding}>
-      <Boundary name="Agents">
-        <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : conversation || "main"} settingsOpen={page === "settings"}
-          homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
-          pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
-          onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
-          onSelect={id => openThread(id)} onSettings={openSettings} />
-      </Boundary>
-      {sidebar && <SidebarResizer control={sidebar} />}
+      <div class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
+        <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
+          aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
+        <Boundary name="Agents">
+          <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : conversation || "main"} settingsOpen={page === "settings"} collapsed={sidebarCollapsed}
+            homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
+            pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
+            onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
+            onSelect={id => openThread(id)} onSettings={openSettings} />
+        </Boundary>
+      </div>
+      {sidebar && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
       {route.page === "settings" && (
         <main class="main">
@@ -187,12 +197,12 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
                   openThread();
                 }} />
                 <button ref={panelButton} class="icon-btn panel-open" hidden={panelOpen} aria-label="Open session panel"
-                  title="Open session panel (Cells, Variables, Lots, Branches)" onClick={() => openView("cells")}><PanelRight /></button>
+                  title="Open session panel" onClick={() => openView("cells")}><PanelRight /></button>
               </div>
             </header>
             <div class="view peek-host">
-              <Boundary name="Quick access to cells">
-                <CellsPeek launcher={launcher} visible={page === "session" && chatVisible} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
+              <Boundary name="Pinned widgets">
+                <WidgetsPeek visible={page === "session" && chatVisible} state={state} />
               </Boundary>
               <Boundary name="Thread">
                 <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
@@ -226,7 +236,13 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
           </div>
           {view !== "thread" && (
             <SessionPanel view={view} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
+              workflows={launcher ? { count: workflows.data?.runs.length, running: workflows.data?.runs.some(run => run.status === "running") } : undefined}
               onView={openView} onClose={() => openThread(conversation)}>
+              {view === "workflows" && (
+                <Boundary name="Workflows">
+                  {launcher ? <WorkflowPanel state={state} {...workflows} /> : <div class="empty">Workflows are available when Octave runs with the launcher.</div>}
+                </Boundary>
+              )}
               {view === "branches" && (
                 <div class="view">
                   <Boundary name="Branches">

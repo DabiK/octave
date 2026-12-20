@@ -26,3 +26,23 @@ When("la fenêtre passe à {int} pixels de large", async function (this: OctaveW
   const page = this.app.page;
   await page.setViewportSize({ width, height: page.viewportSize()?.height ?? 720 });
 });
+
+When("je replie la barre des conversations", async function (this: OctaveWorld) {
+  await this.app.sidebar.collapse.click();
+});
+
+When("je redéplie la barre des conversations au clavier", async function (this: OctaveWorld) {
+  await this.app.sidebar.expand.press("Enter");
+  await expect(this.app.sidebar.collapse).toBeFocused();
+});
+
+Then("seule la commande de réouverture de la barre des conversations reste à gauche", async function (this: OctaveWorld) {
+  await expect(this.app.sidebar.root).toBeHidden();
+  await expect(resizer(this).handle).toBeHidden();
+  await expect(this.app.sidebar.expand).toBeVisible();
+  await expect(this.app.sidebar.expand).toHaveAttribute("aria-expanded", "false");
+});
+
+Then("le fil et le panneau de droite sont visibles côte à côte", async function (this: OctaveWorld) {
+  await this.app.checkSplitWithoutSidebar();
+});

@@ -68,7 +68,10 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .soon { margin-left: 6px; font-size: 11px; color: var(--faint); }
 
 /* Barre latérale */
-.sidebar { flex: none; width: min(var(--sidebar-width, 264px), max(200px, 100vw - 480px)); padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.sidebar-frame { flex: none; position: relative; }
+.sidebar-frame.collapsed { width: 48px; background: var(--panel); border-right: 1px solid var(--line); }
+.sidebar-frame .sidebar-toggle { position: absolute; top: 14px; right: 7px; z-index: 1; width: 32px; height: 32px; color: var(--muted); }
+.sidebar { height: 100%; width: min(var(--sidebar-width, 264px), max(200px, 100vw - 480px)); padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 /* Poignée posée sur le bord droit de la barre, sans prendre de place. */
 .sidebar-resizer { flex: none; position: relative; z-index: 2; width: 9px; margin: 0 -5px 0 -4px; cursor: col-resize; touch-action: none; }
 .sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
@@ -156,7 +159,8 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .panel-bar .icon-btn, .session-tools .panel-open { flex: none; color: var(--muted); width: 32px; height: 32px; }
 .session-chat:has(+ .session-panel.expanded) { display: none; }
 .session-panel.expanded { width: 100%; border-left: 0; }
-@container workspace (max-width: 839px) {
+/* À partir de 812px, le panneau de 400px laisse encore 412px au fil, même avec la barre repliée. */
+@container workspace (width < 812px) {
   .session-chat:has(+ .session-panel) { display: none; }
   .session-panel { width: 100%; border-left: 0; }
   .panel-bar .panel-size { display: none; }
@@ -343,7 +347,7 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .gate .brand::before { width: 36px; height: 36px; }
 
 @media (max-width: 860px) {
-  .sidebar, .sidebar-resizer { display: none; }
+  .sidebar-frame, .sidebar-resizer { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .nav-row, .cell-row, .btn, .tab { transition: background-color 120ms, border-color 120ms, color 120ms; }
@@ -472,13 +476,14 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 
 /* Accès rapide aux cellules, flottant en haut à droite du fil. */
 .peek-host { position: relative; }
+.peek-host:has(> .peek) .thread { padding-top: 54px; }
 .peek { position: absolute; top: 10px; right: 16px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: calc(100% - 32px); }
 .peek-toggle { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); font-variant-numeric: tabular-nums; }
 .peek-toggle.on { border-color: var(--line-strong); background: var(--raised); }
-.peek-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.workflow-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+.panel-bar .workflow-dot { margin-right: 6px; }
 .peek-panel { width: min(520px, 100%); max-height: min(70vh, 640px); display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(0, 0, 0, .28); overflow: hidden; }
 .peek-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.peek-bar .link { align-self: center; }
 .peek-list { display: flex; flex-direction: column; gap: 14px; padding: 14px; overflow-y: auto; }
 .bubble.pending { border: 1px dashed var(--line-strong); background: transparent; }
 
