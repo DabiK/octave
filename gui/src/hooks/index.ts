@@ -84,6 +84,6 @@ export function useLineage(launcher: Launcher | undefined, from: string | undefi
   const lineage = launcher && from && read?.from === from ? read.lineage : undefined;
   const history = useMemo(() => lineage ? historySegments(lineage) : [], [lineage]);
   if (!launcher || !from) return { history: [] };
-  if (!lineage) return { history: [], note: "Lecture du fil avant la reprise…" };
+  if (!lineage) return { history: [], note: "Loading thread before resuming…" };
   return { history, ...(lineage.missing ? { note: lineage.missing } : {}), ...(lineageTitle(lineage) ? { title: lineageTitle(lineage) } : {}) };
 }

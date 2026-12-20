@@ -19,9 +19,9 @@ export function SidebarResizer({ control }: { control: SidebarWidthControl }) {
     control.end();
   };
   return (
-    <div class={`sidebar-resizer ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="Largeur de la barre latérale"
+    <div class={`sidebar-resizer ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="Sidebar width"
       aria-valuemin={SIDEBAR_WIDTH.min} aria-valuemax={control.max()} aria-valuenow={control.get()} tabIndex={0}
-      title="Glisser pour élargir ou resserrer · double-clic : largeur d’origine"
+      title="Drag to resize · Double-click to reset"
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.preventDefault();

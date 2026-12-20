@@ -4,8 +4,8 @@ import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
 
 /** Statut d'une session du lanceur, tel que l'accueil et la barre latérale le disent. */
-export const SESSION_STATUS: Record<string, string> = { active: "active", finished: "terminée", error: "échouée", cancelled: "interrompue",
-  stale: "arrêtée", crashed: "arrêtée", log_error: "journal illisible" };
+export const SESSION_STATUS: Record<string, string> = { active: "active", finished: "finished", error: "failed", cancelled: "interrupted",
+  stale: "stopped", crashed: "stopped", log_error: "unreadable log" };
 
 /** Sessions montrées par dossier, en plus de celle de la page ; les plus anciennes restent sur l'accueil et se trouvent par la recherche. */
 export const SIDEBAR_SESSIONS = 15;
@@ -24,7 +24,7 @@ export interface SessionEntry {
 export interface FolderGroup { path: string; name: string; current: boolean; entries: SessionEntry[] }
 
 /** Texte comparé sans majuscules ni accents ; apostrophes typographiques et ligatures comptent comme leur forme tapée au clavier. */
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr")
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US")
   .replace(/[’‘ʼ]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae");
 const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
 const containsAll = (text: string, words: string[]) => { const folded = fold(text); return words.every(word => folded.includes(word)); };
@@ -71,7 +71,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   if (currentId) {
     // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
     const folder = trimFolder(state.session?.cwd || home?.current || currentRow?.folder || "");
-    const title = (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "Nouvelle session";
+    const title = (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "New session";
     const current: SessionEntry = { id: currentId, kind: "current", title, folder };
     if (matches(current)) out.push(current);
   }
@@ -79,7 +79,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   for (const session of home?.sessions ?? []) {
     if (others >= limit) break;
     if (session.id === currentId || session.id === currentOrigin || out.some(entry => entry.id === session.id)) continue;
-    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session sans message", folder: trimFolder(session.folder), session };
+    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
     if (!matches(entry)) continue;
     out.push(entry);
     others++;
@@ -98,7 +98,7 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   const groups = new Map<string, FolderGroup & { at: string }>();
   const group = (path: string, at = "") => {
     let found = groups.get(path);
-    if (!found) groups.set(path, found = { path, name: folderName(path) || "Dossier inconnu", current: false, entries: [], at });
+    if (!found) groups.set(path, found = { path, name: folderName(path) || "Unknown folder", current: false, entries: [], at });
     if (at > found.at) found.at = at;
     return found;
   };

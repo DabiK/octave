@@ -40,7 +40,7 @@ for (const codes of [[`${finish()}\nraise RuntimeError('after-finish')`], [finis
   test('erreur dans la cellule ou le lot ne se transforme pas en résultat accepté', async () => {
     let calls = 0;
     const session = await AgentSession.start({ ...catalog, stream: model => { assert.equal(++calls, 1); return response(model, codes); } }, selector);
-    await assert.rejects(session.run('fail at boundary'), /erreur dans le lot/);
+    await assert.rejects(session.run('fail at boundary'), /error occurred in the batch/);
     assert.equal(session.result, undefined);
     assert.ok(session.agent.state.messages.some(m => m.role === 'toolResult' && m.isError));
   });
@@ -69,23 +69,23 @@ test('contrat naturel au spawn, collecte structurée et attente sans tour modèl
     assert.equal(calls.get(id), 1);
     const instructions = JSON.stringify(context.messages.filter(m => m.role === 'system'));
     assert.match(instructions, /await task.finish/);
-    assert.match(instructions, /Utilise le REPL comme un environnement de travail persistant/);
-    assert.match(instructions, /variables nommées/);
-    assert.match(instructions, /Regroupe dans une même cellule.*nouvelle décision du modèle/);
-    assert.match(instructions, /Relis ou recalcule lorsqu’une source a changé/);
-    assert.match(instructions, /Un résultat de test concerne la version du code/);
+    assert.match(instructions, /Use the REPL as a persistent workspace/);
+    assert.match(instructions, /named variables/);
+    assert.match(instructions, /Group operations in one cell.*new model decision/);
+    assert.match(instructions, /Reread or recompute when a source has changed/);
+    assert.match(instructions, /A test result applies to the version of the code/);
     if (parent) {
-      assert.match(instructions, /réalise toi-même une tâche cohérente quand déléguer n'apporte pas de bénéfice concret/);
-      assert.match(instructions, /Avant de déléguer, lis ce que la tâche touche : si l'enfant a besoin de ce que tu viens d'établir, ouvre une branche ; s'il doit repartir d'un regard neuf, lance un worker vierge\./);
-      assert.match(instructions, /Délègue pour un travail indépendant, une compétence distincte ou une isolation utile du contexte/);
-      assert.doesNotMatch(instructions, /délègue dès le départ/);
-      assert.match(instructions, /protocole de délégation explicitement demandé prime sur les recommandations génériques task.run\/spawn/);
-      assert.match(instructions, /étapes réservées au principal.*ne transfère pas ce protocole entier à un worker/);
-      assert.match(instructions, /un seul worker/);
-      assert.match(instructions, /Le worker possède l'exécution et la validation/);
-      assert.match(instructions, /sans enquête parallèle sur le même sujet/);
-      assert.match(instructions, /sans les rejouer par défaut/);
-      assert.doesNotMatch(instructions, /Tu es le worker/);
+      assert.match(instructions, /handle a coherent task yourself when delegation offers no concrete benefit/);
+      assert.match(instructions, /Before delegating, read the relevant material\. Fork if the child needs your findings so far\. Start a fresh worker for an independent perspective\./);
+      assert.match(instructions, /Delegate for independent work, a distinct skill or useful context isolation/);
+      assert.doesNotMatch(instructions, /delegate from the outset/i);
+      assert.match(instructions, /explicitly requested delegation protocol takes precedence over the general task.run\/spawn/);
+      assert.match(instructions, /steps reserved for the principal.*Do not pass the entire protocol to a worker/);
+      assert.match(instructions, /a single worker/);
+      assert.match(instructions, /The worker owns execution and validation/);
+      assert.match(instructions, /without investigating the same subject in parallel/);
+      assert.match(instructions, /without rerunning them by default/);
+      assert.doesNotMatch(instructions, /You are the worker/);
       return response(model, [`h = await task.spawn('compute result', scope='one value', deliverable='JSON value', success='return computation', partial='missing input', name='worker')
 from harness_task import Remise
 r = await task.wait(h)
@@ -102,14 +102,14 @@ await task.delete(h)
 assert await task.collect() == await task.wait() == []
 await task.finish(r)`]);
     }
-    assert.match(instructions, /Tu es le worker/);
-    assert.match(instructions, /vérifications proportionnées au changement/);
-    assert.match(instructions, /sur la version remise/);
-    assert.match(instructions, /Tes enfants sont leaf/);
-    assert.doesNotMatch(instructions, /Tu es l'interlocuteur principal/);
-    assert.match(JSON.stringify(context.messages), /Objectif: compute result.*Périmètre: one value.*Livrable.*Critères.*Retour partiel/s);
+    assert.match(instructions, /You are the worker/);
+    assert.match(instructions, /checks proportionate to the change/);
+    assert.match(instructions, /on the delivered version/);
+    assert.match(instructions, /Your children are leaf agents/);
+    assert.doesNotMatch(instructions, /You are the principal agent/);
+    assert.match(JSON.stringify(context.messages), /Objective: compute result.*Scope: one value.*Deliverable.*Success criteria.*Acceptable partial/s);
     const contract = context.messages.find(m => m.role === 'user');
-    assert.deepEqual(contract?.content, [{ type: 'text', text: 'Objectif: compute result\n\nPérimètre: one value\n\nLivrable / format: JSON value\n\nCritères de réussite: return computation\n\nRetour partiel ou bloqué légitime: missing input' }]);
+    assert.deepEqual(contract?.content, [{ type: 'text', text: 'Objective: compute result\n\nScope: one value\n\nDeliverable / format: JSON value\n\nSuccess criteria: return computation\n\nAcceptable partial or blocked result: missing input' }]);
     return response(model, ["import asyncio\nawait asyncio.sleep(0.15)\n" + finish('partial')]);
   };
   const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { onTrace: e => traces.push(e) });
@@ -140,7 +140,7 @@ test('attente au premier plan annulable, aucun appel supplémentaire ni processu
 test('un appel length avec outils ne peut remettre un résultat', async () => {
   let calls = 0;
   const session = await AgentSession.start({ ...catalog, stream: model => { ++calls; return response(model, [finish()], 'length'); } }, selector, undefined, { maxModelCalls: 1 });
-  await assert.rejects(session.run('truncated'), /Limite d’appels|limite de sortie/);
+  await assert.rejects(session.run('truncated'), /model call limit|Output limit/);
   assert.equal(session.result, undefined);
   assert.equal(calls, 1);
 });
@@ -201,7 +201,7 @@ async def assert_not_forwardable(r):
     try:
         await task.finish(r)
     except RuntimeError as e:
-        assert 'status done|partial|blocked' in str(e), e
+        assert 'status of done, partial or blocked' in str(e), e
     else:
         raise AssertionError('undeclared result accepted')
 for objective, status in [('classical', 'unstructured'), ('technical', 'error')]:
@@ -265,7 +265,7 @@ assert r == r2
 await task.finish(r)`]);
     selected.push(`${model.provider}/${model.id}`);
     assert.ok(user.includes('exact request'));
-    assert.doesNotMatch(user, /Critères de réussite|Retour partiel|Périmètre/);
+    assert.doesNotMatch(user, /Success criteria|Acceptable partial|Scope/);
     return response(model, [finish()]);
   } }, selector);
   await session.run('parent-minimal');

@@ -41,7 +41,7 @@ export async function startEngineServer(hub: EngineHub, log: SessionLog, options
       }
       sockets.handleUpgrade(request, socket, head, ws => {
         const peer: EnginePeer = {
-          send(json) { if (ws.readyState !== ws.OPEN) throw new Error("Connexion fermée."); ws.send(json); },
+          send(json) { if (ws.readyState !== ws.OPEN) throw new Error("Connection closed."); ws.send(json); },
           close(code, reason) { ws.close(code, reason); },
           buffered: () => ws.bufferedAmount,
         };
@@ -49,13 +49,13 @@ export async function startEngineServer(hub: EngineHub, log: SessionLog, options
         ws.on("error", () => { hub.detach(peer); ws.terminate(); });
         ws.on("message", (data, binary) => hub.handle(peer, binary ? "" : data.toString()));
         try { hub.attach(peer, auth.since); }
-        catch { hub.detach(peer); ws.close(1011, "Relecture du journal impossible."); }
+        catch { hub.detach(peer); ws.close(1011, "Could not replay the log."); }
       });
     });
     path = publishEngine(log.directory, { pid: process.pid, sessionId: log.identity.sessionId, url, token, startedAt: new Date().toISOString() });
     return { address, path, url, close };
   } catch (error) {
-    await close("Démarrage du moteur interrompu.");
+    await close("Engine startup interrupted.");
     throw error;
   }
 }

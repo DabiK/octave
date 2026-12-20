@@ -9,6 +9,11 @@
   "scripts": {
     "setup:gondolin": "node scripts/setup-gondolin.ts",
     "setup:browser": "scripts/bin/playwright-cli install-browser chromium --no-shell",
+    "setup:discovery": ".venv/bin/python -B tools/discovery/setup.py",
+    "disable:discovery": ".venv/bin/python -B tools/discovery/setup.py --disable",
+    "build:discovery": ".venv/bin/python -B tools/discovery/check_catalog.py --sync && .venv/bin/python -B tools/discovery/setup.py --build",
+    "check:discovery": ".venv/bin/python -B tools/discovery/setup.py --check",
+    "bench:discovery": ".venv/bin/python -B tools/discovery/benchmark.py",
     "setup:python": "node scripts/setup-python.ts",
     "check:browser": "node --test tests/browser/playwright.test.ts",
     "check:web": "cucumber-js",

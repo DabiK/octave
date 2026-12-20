@@ -32,13 +32,16 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
         ui_module._verified_bytes = 0
         ui_module._reductions = 0
         ui_module._resume_no_handlers = False
+    discovery = sys.modules.get('harness_discovery')
+    if discovery and isinstance(_namespace().get('discover'), discovery.Discovery):
+        excluded = (*excluded, 'discover')
     # The live namespace itself: functions keep it as their globals.
     with file_guard.suppress():
         result = _repl._snapshot_state(
             _namespace(), os.path.join(directory, 'state.bin'), os.path.join(directory, 'manifest.json'), set(excluded),
             on_shared=on_shared, retry=retry, on_name=on_name)
     if 'error' in result:
-        raise RuntimeError(f"copie Python impossible ({result['error']})")
+        raise RuntimeError(f"could not copy Python state ({result['error']})")
     return result
 
 
@@ -101,7 +104,7 @@ def snapshot_for_resume(directory, team, compaction):
     if private:
         with file_guard.suppress(), open(os.path.join(directory, 'manifest.json'), 'r+') as output:
             manifest = json.load(output)
-            manifest['skipped'].extend({'name': name, 'reason': 'nom privé'} for name in private)
+            manifest['skipped'].extend({'name': name, 'reason': 'private name'} for name in private)
             output.seek(0)
             json.dump(manifest, output)
             output.truncate()
@@ -140,8 +143,11 @@ def restore(directory, report_path=None):
     finally:
         sys.path = path
     if 'error' in result:
-        raise RuntimeError(f"fork: restauration impossible ({result['error']})")
+        raise RuntimeError(f"fork: could not restore Python state ({result['error']})")
     report = {'restored': len(result['restored']), 'failed': [row['name'] for row in result['failed'] if row['name'] not in FACADES]}
+    # A user binding takes precedence over the optional search facade.
+    if 'discover' in result['restored']:
+        report['discoverShadowed'] = True
     if report_path is None:
         report['failed'] = report['failed'][:64]
         print(json.dumps(report))

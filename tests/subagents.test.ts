@@ -34,9 +34,9 @@ test("les quatre rôles conservent les règles de travail et découvrent seuleme
     const prompt = agentInstructions(role, { displayChars: 1234, completion: true, reminders: true,
       objective: withCompaction ? "Conserver le calcul" : undefined });
     for (const fragment of [
-      "au moment de l'afficher", "asyncio.gather", "décisions conditionnelles séquentielles",
-      "Avant de conclure, confronte le livrable", "reminder.every(", "reminder.on_change(",
-      "1234 unités UTF-16", "task.finish(",
+      "when displaying it to the model", "asyncio.gather", "conditional decisions sequential",
+      "Before finishing, use your observations to check the deliverable", "reminder.every(", "reminder.on_change(",
+      "1234 UTF-16 code units", "task.finish(",
     ]) assert.ok(prompt.includes(fragment), `${role} · ${fragment}`);
     assert.equal(prompt.includes("compaction.read_json("), withCompaction, role);
     assert.equal(prompt.includes("Conserver le calcul"), withCompaction, role);
@@ -54,8 +54,8 @@ test("le principal et le manager examinent la remise avant de la transmettre", (
     assert.doesNotMatch(prompt, /if r\.status[^\n]*:\s*await task\.finish\(r\)/, role);
     assert.equal(prompt.includes("await task.finish(r)"), delegates, role);
     if (delegates) {
-      assert.match(prompt, /r\.artifact, r\.checks et r\.remaining[^\n]*critères[^\n]*done/, role);
-      assert.match(prompt, /partial ou blocked[^\n]*lacunes[^\n]*nouvelle cellule[^\n]*await task\.finish\(r\)/, role);
+      assert.match(prompt, /r\.artifact, r\.checks and r\.remaining[^\n]*criteria[^\n]*done/, role);
+      assert.match(prompt, /partial or blocked[^\n]*gaps[^\n]*new cell[^\n]*await task\.finish\(r\)/, role);
     }
   }
 });
@@ -67,10 +67,10 @@ test("politique unique : CLI, défaut et validation avant toute résolution/runt
   for (const args of [["--subagents"], ["--subagents", "disabled"], ["--subagents", "off", "--subagents", "on"]]) {
     assert.throws(() => parseSubagentsArgs(args), /--subagents on\|off/);
   }
-  assert.throws(() => Reflect.apply(subagentPolicy, null, ["invalid"]), /enabled ou disabled/);
+  assert.throws(() => Reflect.apply(subagentPolicy, null, ["invalid"]), /enabled or disabled/);
   let resolved = 0;
   await assert.rejects(AgentSession.start({ ...catalog, resolve() { resolved++; throw new Error("must not resolve"); } }, selector, undefined,
-    JSON.parse('{"subagents":"invalid"}')), /enabled ou disabled/);
+    JSON.parse('{"subagents":"invalid"}')), /enabled or disabled/);
   assert.equal(resolved, 0);
 });
 
@@ -96,18 +96,18 @@ from rlm import host_request`);
       "rlm.create_session", "rlm.factory.run", "task.spawn", "task.run", "task.wait", "task.collect", "task.list", "task.models", "task.delete"]) {
       const denied = await session.runtime.execute(`await host_request(${JSON.stringify(operation)}, {'prompt': 'test', 'kwargs': {'name':'blocked', 'model':'invalid/model'}, 'targets':[], 'timeout_ms':0})`);
       assert.equal(denied.status, "error", operation);
-      assert.match(denied.error?.evalue ?? "", /Sous-agents désactivés \(subagents=disabled\)/);
+      assert.match(denied.error?.evalue ?? "", /Subagents disabled \(subagents=disabled\)/);
       assert.equal(session.runtime.usable, true);
     }
     for (const code of [
       "import rlm as imported\nawait imported.spawn('test', name='imported')",
       "from rlm import rlm as bypass\nawait bypass.spawn('test', name='namespace')",
       "from harness_task import Task\nawait Task().run('test')",
-      "from rlm.repl import host_request as raw_request\nreply = await raw_request({'type':'rlm.run'})\nassert reply['status']=='error' and 'Sous-agents désactivés' in reply['error']",
+      "from rlm.repl import host_request as raw_request\nreply = await raw_request({'type':'rlm.run'})\nassert reply['status']=='error' and 'Subagents disabled' in reply['error']",
     ]) {
       const result = await session.runtime.execute(code);
       if (code.includes("raw_request")) assert.equal(result.status, "ok", result.error?.evalue);
-      else { assert.equal(result.status, "error"); assert.match(result.error?.evalue ?? "", /Sous-agents désactivés/); }
+      else { assert.equal(result.status, "error"); assert.match(result.error?.evalue ?? "", /Subagents disabled/); }
     }
     assert.equal((await session.runtime.execute("saved=41\nassert saved+1==42")).status, "ok");
     assert.equal(resolved, 1); assert.equal(listed, 0); assert.equal(streamed, 0);
@@ -130,8 +130,8 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
     const system = systems.map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
     const tools = systems.flatMap(m => m.toolsAdded ?? []);
     assert.ok(system.includes(SOLO_INSTRUCTIONS));
-    assert.doesNotMatch(system, /délég|worker|leaf|enfants|task\.(run|spawn|wait|collect)|rlm\./i);
-    assert.match(system, /Conserve les lectures, recherches et résultats coûteux/);
+    assert.doesNotMatch(system, /delegat|worker|leaf|children|task\.(run|spawn|wait|collect)|rlm\./i);
+    assert.match(system, /Keep expensive reads, searches and results/);
     assert.match(system, /dir\(\).*help\(/);
     assert.match(system, /await task\.request\(\)/);
     assert.doesNotMatch(system, /shared-repl|team\.|team_brief|task\.(fork|checkpoint)/);
@@ -140,13 +140,13 @@ test("solo : paires outil intactes après refus, Python/disque/bash persistants 
       cell("recovered", "from pathlib import Path\nPath('result.txt').write_text(str(saved+1))\nr=await bash('cat result.txt')\nassert r.exit_code==0 and r.output=='42'\nsaved+=1")]);
     const results = context.messages.filter(m => m.role === "toolResult");
     assert.deepEqual(results.slice(0, 2).map(m => [m.toolCallId, m.isError]), [["denied", true], ["recovered", false]]);
-    assert.match(JSON.stringify(results[0]), /Sous-agents désactivés/);
+    assert.match(JSON.stringify(results[0]), /Subagents disabled/);
     const request = calls === 2 ? "premier" : "second";
     return response(model, [cell(`finish-${calls}`, `assert await task.request()==${JSON.stringify(request)}\nassert saved==42\nawait task.finish(dict(status='done',artifact={'value':saved},checks=['bash et état'],remaining=[]))`)]);
   } }, selector, undefined, { cwd, subagents: "disabled", onTrace: event => traces.push(event) });
   const pid = session.runtime.process.pid, agent = session.agent;
   try {
-    assert.match(agent.state.systemPrompt, /Appuie la validation sur les observations disponibles/);
+    assert.match(agent.state.systemPrompt, /Base your validation on available observations/);
     assert.equal(JSON.parse(await session.runTurn("premier")).artifact.value, 42);
     assert.equal(JSON.parse(await session.runTurn("second")).artifact.value, 42);
     assert.equal(readFileSync(join(cwd, "result.txt"), "utf8"), "42");
@@ -178,12 +178,12 @@ test("mode par défaut conservé : prompt principal/API, façade normale et poli
     assert.ok(!session.agent.state.systemPrompt.includes(WORKER_INSTRUCTIONS));
     assert.ok(!session.agent.state.systemPrompt.includes(SOLO_INSTRUCTIONS));
     const prompt = session.agent.state.systemPrompt;
-    assert.match(prompt, /transmets fidèlement la demande et ses critères/);
-    assert.match(prompt, /regard indépendant ou une tâche sans lien/);
+    assert.match(prompt, /convey the request and its criteria faithfully/);
+    assert.match(prompt, /independent perspective or a task unrelated to this context/);
     assert.match(prompt, /help\(task\.spawn\)/);
     assert.match(prompt, /team_brief=/);
     assert.match(prompt, /access=/);
-    assert.ok(prompt.includes("team.send(pair['id']"));
+    assert.ok(prompt.includes("team.send(peer['id']"));
     const result = await session.runtime.execute(`assert all(callable(getattr(task,n)) for n in ['run','spawn','wait','collect','request','finish'])
 assert 'rlm' not in globals() and await task.list()==[]
 help(task.spawn)
@@ -219,7 +219,7 @@ globalThis.fetch=async (_url,options)=>{writeFileSync(${JSON.stringify(payload)}
     assert.doesNotMatch(system, /playwright-cli snapshot/);
     assert.doesNotMatch(system, /CLI_SKILL_BODY/);
     assert.equal(sent.tools.length, 1); assert.equal(sent.tools[0].function.name, "python_repl");
-    if (policy === "off") assert.doesNotMatch(system, /délég|worker|leaf|enfants|task\.(run|spawn|wait|collect)|rlm\./i);
+    if (policy === "off") assert.doesNotMatch(system, /delegat|worker|leaf|children|task\.(run|spawn|wait|collect)|rlm\./i);
     else assert.match(system, /task\.run/);
     const identity = JSON.parse(readFileSync(join(logs, readdirSync(logs)[0]!, "session.json"), "utf8"));
     assert.equal(identity.subagents, policy === "off" ? "disabled" : "enabled");

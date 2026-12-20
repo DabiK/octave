@@ -99,26 +99,26 @@ test("un flux coupé en cours de réponse est repris sans doublon", timeout, asy
 test("des erreurs passagères répétées finissent en échec avec leur catégorie", timeout, async t => {
   let calls = 0;
   const { session: main, events } = await session(t, (model, _context, options) => { calls++; return failure(model, options, 429, "429 Too Many Requests"); });
-  await assert.rejects(main.run("demande"), { message: "Échec du fournisseur après 3 nouveaux essais : limite de débit (429)." });
+  await assert.rejects(main.run("demande"), { message: "Provider error after 3 retries: rate limit (429)." });
   assert.equal(calls, 4);
   assert.deepEqual(events("model_retry").map(event => [event.data.attempt, event.data.delayMs]), [[1, 1], [2, 2], [3, 4]]);
   const [failed] = events("assistant_message");
   assert.deepEqual([failed!.data.error, failed!.data.category, failed!.data.httpStatus, failed!.data.retries],
-    ["Échec du fournisseur après 3 nouveaux essais : limite de débit (429).", "rate_limit", 429, 3]);
+    ["Provider error after 3 retries: rate limit (429).", "rate_limit", 429, 3]);
 });
 
 test("une erreur définitive n'est pas réessayée", timeout, async t => {
   for (const [status, raw, expected] of [
-    [401, "401 Incorrect API key provided", "Échec du fournisseur : accès refusé (401)."],
-    [429, "429 GoUsageLimitError: usage limit reached", "Échec du fournisseur : quota ou abonnement épuisé (429)."],
-    [400, "400 This model's maximum context length is 1000 tokens. However, your messages resulted in 5000 tokens", "Échec du fournisseur : contexte trop long (400)."],
-    [400, "400 Invalid schema for function", "Échec du fournisseur : requête refusée (400)."],
+    [401, "401 Incorrect API key provided", "Provider error: access denied (401)."],
+    [429, "429 GoUsageLimitError: usage limit reached", "Provider error: quota or subscription exhausted (429)."],
+    [400, "400 This model's maximum context length is 1000 tokens. However, your messages resulted in 5000 tokens", "Provider error: context too long (400)."],
+    [400, "400 Invalid schema for function", "Provider error: request rejected (400)."],
     // Un texte qui ressemble à une panne passagère ne relance pas un statut définitif.
-    [400, "400 max_tokens must be at most 500", "Échec du fournisseur : requête refusée (400)."],
-    [401, "401 internal error validating key", "Échec du fournisseur : accès refusé (401)."],
-    [403, "403 request timeout", "Échec du fournisseur : accès refusé (403)."],
-    [404, "404 model not found, service unavailable", "Échec du fournisseur : requête refusée (404)."],
-    [undefined, "panne sans motif connu", "Échec du fournisseur : erreur non classée. Vérifiez la clé, l'accès au modèle et le réseau."],
+    [400, "400 max_tokens must be at most 500", "Provider error: request rejected (400)."],
+    [401, "401 internal error validating key", "Provider error: access denied (401)."],
+    [403, "403 request timeout", "Provider error: access denied (403)."],
+    [404, "404 model not found, service unavailable", "Provider error: request rejected (404)."],
+    [undefined, "panne sans motif connu", "Provider error: unclassified error. Check your key, model access and network connection."],
   ] as const) {
     let calls = 0;
     const { session: main, events } = await session(t, (model, _context, options) => { calls++; return failure(model, options, status, raw); });
@@ -133,7 +133,7 @@ test("l'interruption coupe l'attente d'un nouvel essai", timeout, async t => {
   const context = await session(t, (model, _context, options) => { calls++; return failure(model, options, 503, "503 overloaded"); },
     { modelRetry: { ...DEFAULT_MODEL_RETRY, baseDelayMs: 60_000 }, onTrace(event) { if (event.type === "model_retry") setTimeout(() => context.session.interrupt(), 10); } });
   const started = Date.now();
-  await assert.rejects(context.session.runTurn("demande"), /interrompu/i);
+  await assert.rejects(context.session.runTurn("demande"), /interrupted/i);
   assert.ok(Date.now() - started < 10_000);
   assert.equal(calls, 1);
   assert.deepEqual(context.events("assistant_message").map(event => event.data.stopReason), ["aborted"]);
@@ -165,7 +165,7 @@ test("un sous-agent en échec rend la catégorie au parent", timeout, async t =>
   const { stream, seen } = delegating((model, options) => failure(model, options, 429, `429 rate limit ${MARKER}`));
   const { session: main, events, journal } = await session(t, stream);
   assert.equal(await main.run("demande principale"), "fin");
-  assert.match(seen(), /error \| Échec du fournisseur après 3 nouveaux essais : limite de débit \(429\)\. Python du worker fermé : seule une nouvelle délégation peut reprendre\./);
+  assert.match(seen(), /error \| Provider error after 3 retries: rate limit \(429\)\. The worker's Python runtime has closed\. Delegate again to continue\./);
   const settled = events("agent_settled").find(event => event.agentId !== "main")!;
   assert.deepEqual([settled.data.status, settled.data.category, settled.data.httpStatus], ["error", "rate_limit", 429]);
   assert.doesNotMatch(journal(), new RegExp(MARKER));
@@ -241,7 +241,7 @@ test("le journal et les trames ne portent ni message brut ni secret", timeout, a
   for (const [, args] of pending) hub.onAgent(...args as Parameters<EngineHub["onAgent"]>);
   const peer = new Peer();
   hub.attach(peer);
-  await assert.rejects(context.session.runTurn("demande"), { message: "Échec du fournisseur après 3 nouveaux essais : erreur du serveur (503)." });
+  await assert.rejects(context.session.runTurn("demande"), { message: "Provider error after 3 retries: server error (503)." });
   assert.equal(context.events("model_retry").length, 3);
   assert.match(peer.raw, /model_retry/);
   assert.doesNotMatch(context.journal(), new RegExp(MARKER));
@@ -252,8 +252,8 @@ test("le journal et les trames ne portent ni message brut ni secret", timeout, a
 test("les nouveaux essais se règlent par option, variable d'environnement et préférence", () => {
   const parsed = parseSubagentsArgs(["--model-retries", "5", "--model-retry-max-wait", "30", "--chat"]);
   assert.deepEqual([parsed.modelRetries, parsed.modelRetryMaxWait, parsed.args], [5, 30, ["--chat"]]);
-  assert.throws(() => parseSubagentsArgs(["--model-retries", "onze"]), /--model-retries attend un entier de 0 à 10/);
-  assert.throws(() => parseSubagentsArgs(["--model-retries", "1", "--model-retries", "2"]), /une seule fois/);
+  assert.throws(() => parseSubagentsArgs(["--model-retries", "onze"]), /--model-retries expects an integer from 0 to 10/);
+  assert.throws(() => parseSubagentsArgs(["--model-retries", "1", "--model-retries", "2"]), /only once/);
   const env = { OCTAVE_MODEL_RETRIES: "2", OCTAVE_MODEL_RETRY_MAX_WAIT: "20" }, preferences = { modelRetries: 1, modelRetryMaxWait: 10 };
   assert.deepEqual(modelRetrySettings(parsed, env, preferences), {
     policy: { enabled: true, maxRetries: 5, baseDelayMs: 2000, maxAgentDelayMs: 30_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 30_000 } });
@@ -265,7 +265,7 @@ test("les nouveaux essais se règlent par option, variable d'environnement et pr
   assert.deepEqual(modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "0", OCTAVE_PROVIDER_RETRIES: "4" }),
     { policy: { enabled: false, maxRetries: 0, baseDelayMs: 2000, maxAgentDelayMs: 60_000 }, provider: { maxRetries: 0, maxRetryDelayMs: 60_000 } });
   assert.equal(modelRetrySettings({}, { OCTAVE_PROVIDER_RETRIES: "4" }).provider.maxRetries, 4);
-  assert.throws(() => modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "-1" }), /OCTAVE_MODEL_RETRIES attend un entier de 0 à 10/);
+  assert.throws(() => modelRetrySettings({}, { OCTAVE_MODEL_RETRIES: "-1" }), /OCTAVE_MODEL_RETRIES expects an integer from 0 to 10/);
   const directory = mkdtempSync(join(tmpdir(), "octave-preferences-"));
   try {
     writePreferences(directory, { modelRetries: 0, modelRetryMaxWait: 15 });
@@ -292,8 +292,8 @@ test("le délai serveur trop long suspend aussi les appels suivants", timeout, a
     void options?.onResponse?.({ status: 429, headers: { "Retry-After": "120" } }, model);
     return failure(model, options, undefined, "patientez");
   });
-  await assert.rejects(main.runTurn("une fois"), /Prochain essai possible/);
-  await assert.rejects(main.runTurn("encore"), /Prochain essai possible/);
+  await assert.rejects(main.runTurn("une fois"), /Next retry available at/);
+  await assert.rejects(main.runTurn("encore"), /Next retry available at/);
   assert.equal(calls, 1);
 });
 
@@ -301,7 +301,7 @@ test("un fournisseur silencieux libère le tour sans attendre sa réponse tardiv
   let calls = 0;
   const { session: main } = await session(t, model => ++calls === 1 ? createAssistantMessageEventStream() : reply(model, text("ok")),
     { modelRetry: { ...fast, maxRetries: 0, idleMs: 30, timeoutMs: 1000 } });
-  await assert.rejects(main.runTurn("premier"), /délai dépassé/);
+  await assert.rejects(main.runTurn("premier"), /timeout/);
   assert.equal(await main.runTurn("suivant"), "ok");
 });
 

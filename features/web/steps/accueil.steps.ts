@@ -44,7 +44,7 @@ When("j'ouvre l'accueil", async function (this: OctaveWorld) {
 });
 
 /** Niveaux d'effort sous leur libellé affiché. */
-const EFFORTS: Record<string, string> = { Aucun: "off", Minimal: "minimal", Faible: "low", Moyen: "medium", Élevé: "high", "Très élevé": "xhigh", Max: "max" };
+const EFFORTS: Record<string, string> = { Off: "off", Minimal: "minimal", Low: "low", Medium: "medium", High: "high", "Extra high": "xhigh", Max: "max" };
 
 // Le modèle se nomme comme dans ses menus : son identifiant est celui du catalogue publié par le moteur de la page.
 Given("un lanceur qui annonce pour une nouvelle session le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
@@ -59,7 +59,7 @@ Given("la fenêtre de choix de dossier du système, où l'on choisira le dossier
 });
 
 Then(/^l'accueil propose de créer dans (?:le dossier de la page|le dossier « ([^»]*) »)$/, async function (this: OctaveWorld, folder: string | null) {
-  await expect(home(this).question).toHaveText(`Que voulez-vous créer dans ${shown(this, folder ?? PAGE_FOLDER)} ?`);
+  await expect(home(this).question).toHaveText(`What would you like to create in ${shown(this, folder ?? PAGE_FOLDER)}?`);
 });
 
 When("j'ouvre le menu du dossier de l'accueil", async function (this: OctaveWorld) {

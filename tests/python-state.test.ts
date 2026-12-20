@@ -58,7 +58,7 @@ test("snapshot de noms : runtimes isolés ; échec et annulation ne deviennent j
     await assert.rejects(inspectPythonNames(a, abort.signal), /REAL_ABORT/);
     assert.equal(a.activeCellId, sequence);
     await a.close();
-    await assert.rejects(inspectPythonNames(a), /indisponible/);
+    await assert.rejects(inspectPythonNames(a), /unavailable/);
   } finally { await Promise.all([a.close(), b.close()]); }
 });
 
@@ -74,7 +74,7 @@ test("snapshot de noms : limite texte avec noms Unicode complets, omission exact
     assert.ok(snapshot.names.filter(name => name.startsWith('a')).every(name => name.endsWith('🧭'.repeat(100))));
     assert.ok(JSON.stringify(snapshot).length <= 4096);
     await runtime.execute("import harness_python_state\ndef fail(): raise RuntimeError('helper failed')\nharness_python_state.emit = fail");
-    await assert.rejects(inspectPythonNames(runtime), /indisponible/);
+    await assert.rejects(inspectPythonNames(runtime), /unavailable/);
     assert.equal((await runtime.execute("assert len([n for n in globals() if type(n) is str and n.startswith('a')]) == 50")).status, "ok");
   } finally { await runtime.close(); }
 });
@@ -87,12 +87,12 @@ test("snapshot de noms : aucun execute imbriqué pendant une cellule ou un host_
   try {
     await runtime.execute(boot);
     const busy = runtime.execute("import asyncio\nawait asyncio.sleep(0.1)");
-    await assert.rejects(inspectPythonNames(runtime), /occupé/);
+    await assert.rejects(inspectPythonNames(runtime), /busy/);
     await busy;
     await runtime.execute("from rlm import host_request\nasync def detached():\n    await host_request('hold')\njob = asyncio.create_task(detached())");
     await waiting;
     assert.equal(runtime.activeCellId, undefined);
-    await assert.rejects(inspectPythonNames(runtime), /occupé/);
+    await assert.rejects(inspectPythonNames(runtime), /busy/);
     release();
     await runtime.execute("await job");
     assert.ok((await inspectPythonNames(runtime)).names.includes("job"));

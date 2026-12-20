@@ -28,15 +28,15 @@ export class AgentsView {
 
   /** Ligne repliable du fil : « A délégué à revue-contrat » ou « A ouvert la branche essai-parseur », avec le modèle. */
   delegation(name: string, kind: "délégation" | "branche" = "délégation"): Locator {
-    const label = kind === "branche" ? `A ouvert la branche ${name}` : `A délégué à ${name}`;
+    const label = kind === "branche" ? `Opened branch ${name}` : `Delegated to ${name}`;
     return this.app.thread.root.getByRole("button", { name: new RegExp(`^${escape(label)}(\\s|$)`) });
   }
 
   /** Carte de remise d'un agent dans le fil, article « Remise de … » : « revue-contrat a terminé », « ouvrier a échoué »… */
-  handoff(name: string): Locator { return this.app.thread.root.getByRole("article", { name: `Remise de ${name}`, exact: true }); }
+  handoff(name: string): Locator { return this.app.thread.root.getByRole("article", { name: `Handoff from ${name}`, exact: true }); }
 
   /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
-  instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Consigne", exact: true }).filter({ hasText: text }); }
+  instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Instruction", exact: true }).filter({ hasText: text }); }
 
   /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. Elles n'ont pas de rôle
    * commun : seule leur place d'enfant direct du fil les désigne toutes. */
@@ -46,17 +46,17 @@ export class AgentsView {
   get title(): Locator { return this.page.getByRole("heading", { level: 1 }); }
 
   /** Bandeau qui remplace la saisie dans la conversation d'un worker. */
-  workerBar(name: string): Locator { return this.page.getByText(new RegExp(`^Conversation de ${escape(name)}\\. Il reçoit ses consignes`)); }
+  workerBar(name: string): Locator { return this.page.getByText(new RegExp(`^Conversation with ${escape(name)}\\. This agent takes instructions`)); }
 
-  get backToSession(): Locator { return this.page.getByRole("button", { name: "Revenir à la session", exact: true }); }
+  get backToSession(): Locator { return this.page.getByRole("button", { name: "Return to session", exact: true }); }
 
   /** Ligne d'activité en bas du fil : « Réflexion… » pour la session, « ouvrier travaille… » pour un worker. */
   activityLine(text: string): Locator {
-    return text === "Réflexion…" ? this.app.thread.thinking : this.app.thread.root.getByText(text, { exact: true });
+    return text === "Thinking…" ? this.app.thread.thinking : this.app.thread.root.getByText(text, { exact: true });
   }
 
   /** Ligne d'attente d'un nouvel essai, en bas du fil de l'agent concerné. */
-  get retryNotice(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: /^Nouvel essai / }); }
+  get retryNotice(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: /^Retry / }); }
 }
 
 function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

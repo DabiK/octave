@@ -78,11 +78,11 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
   const npm = existsSync(join(dirname(node), "npm")) ? join(dirname(node), "npm") : "npm";
   return {
     // --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
-    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci a échoué"),
+    dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci failed"),
     // bin/prepare.ts est relu sur disque : c'est la version tout juste récupérée qui décide quoi préparer.
     prepare: skip => {
       const result = spawnSync(node, [join(home, "bin/prepare.ts"), ...skip], { cwd: home, env, stdio: "inherit" });
-      if (result.error) throw new Error(`bin/prepare.ts n'a pas pu être lancé (${result.error.message}).`);
+      if (result.error) throw new Error(`Could not start bin/prepare.ts (${result.error.message}).`);
       return result.status ?? 1;
     },
   };
@@ -96,49 +96,49 @@ export function updateOctave(options: UpdateOptions): void {
     spawnSync("git", ["-C", home, ...args], { encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
   const out = (...args: string[]) => {
     const result = git(...args);
-    if (result.error || result.status !== 0) throw new Error(`git ${args.join(" ")} a échoué : ${(result.stderr || result.error?.message || "").trim()}`);
+    if (result.error || result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(result.stderr || result.error?.message || "").trim()}`);
     return result.stdout.trim();
   };
 
   const branch = git("symbolic-ref", "--short", "-q", "HEAD");
-  if (branch.error) throw new Error("git introuvable : installez Git, puis relancez octave update.");
-  if (branch.status !== 0) throw new UpdateRefusal(`octave update met à jour la branche main, mais ${home} n’est sur aucune branche (HEAD détachée). Revenez-y par git -C ${where} switch main, puis relancez octave update.`);
+  if (branch.error) throw new Error("Git not found. Install Git and rerun octave update.");
+  if (branch.status !== 0) throw new UpdateRefusal(`octave update requires main. ${home} has a detached HEAD. Run git -C ${where} switch main and rerun octave update.`);
   const name = branch.stdout.trim();
-  if (name !== "main") throw new UpdateRefusal(`octave update met à jour la branche main, mais ${home} est sur « ${name} ». Revenez-y par git -C ${where} switch main, puis relancez octave update.`);
+  if (name !== "main") throw new UpdateRefusal(`octave update requires main. ${home} is on branch "${name}". Run git -C ${where} switch main and rerun octave update.`);
 
   const changed = out("status", "--porcelain", "--untracked-files=no");
   if (changed) {
     const lines = changed.split("\n"), shown = lines.slice(0, 10).map(line => `  ${line}`);
-    if (lines.length > shown.length) shown.push(`  … et ${lines.length - shown.length} autres`);
-    throw new UpdateRefusal(`Fichiers suivis modifiés dans ${home} :\n${shown.join("\n")}\nValidez-les (git commit) ou mettez-les de côté (git stash), puis relancez octave update.`);
+    if (lines.length > shown.length) shown.push(`  … and ${lines.length - shown.length} more`);
+    throw new UpdateRefusal(`Modified tracked files in ${home}:\n${shown.join("\n")}\nCommit (git commit) or stash (git stash) your changes, then rerun octave update.`);
   }
 
   const upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
-  if (upstream.status !== 0) throw new UpdateRefusal(`La branche main de ${home} ne suit aucune branche distante. Indiquez-la par git -C ${where} branch --set-upstream-to=origin/main main, puis relancez octave update.`);
+  if (upstream.status !== 0) throw new UpdateRefusal(`The main branch in ${home} has no upstream. Run git -C ${where} branch --set-upstream-to=origin/main main and rerun octave update.`);
   const remote = upstream.stdout.trim();
-  say(`Récupération de ${remote}…`);
+  say(`Fetching ${remote}…`);
   const fetched = git("fetch", "--quiet");
-  if (fetched.status !== 0) throw new UpdateRefusal(`Récupération de ${remote} impossible : ${fetched.stderr.trim() || "erreur inconnue"}. Vérifiez le réseau, puis relancez octave update.`);
+  if (fetched.status !== 0) throw new UpdateRefusal(`Could not fetch ${remote}: ${fetched.stderr.trim() || "unknown error"}. Check your connection and rerun octave update.`);
 
   const before = out("rev-parse", "HEAD"), target = out("rev-parse", "@{upstream}");
   const ancestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b).status === 0;
-  if (before === target) say(`Déjà à jour (${short(before)}).`);
+  if (before === target) say(`Already up to date (${short(before)}).`);
   else if (ancestor(before, target)) {
     // Équivaut à git pull --ff-only, sans second échange réseau : la branche amont vient d'être récupérée.
     // --no-overwrite-ignore : un fichier ignoré (.env.local et ses clés) bloque l'avance rapide au lieu d'être remplacé.
     const merged = git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "@{upstream}");
-    if (merged.status !== 0) throw new UpdateRefusal(`Git a refusé l’avance rapide :\n${merged.stderr.trim()}\nSi un fichier non suivi ou ignoré est en cause, déplacez-le vous-même, puis relancez octave update.`);
-    say(`main avancée : ${short(before)} → ${short(target)}.`);
-  } else if (ancestor(target, before)) say(`main a des commits locaux absents de ${remote} : rien à récupérer.`);
+    if (merged.status !== 0) throw new UpdateRefusal(`Git refused to fast-forward:\n${merged.stderr.trim()}\nIf an untracked or ignored file is blocking the update, move it and rerun octave update.`);
+    say(`Fast-forwarded main: ${short(before)} → ${short(target)}.`);
+  } else if (ancestor(target, before)) say(`main is ahead of ${remote}. Nothing to pull.`);
   else {
     const [ahead, behind] = out("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/);
-    throw new UpdateRefusal(`main a divergé de ${remote} (${ahead} commit(s) local(aux), ${behind} distant(s)) : l’avance rapide est impossible. Intégrez-les vous-même, par exemple git -C ${where} pull --rebase, puis relancez octave update.`);
+    throw new UpdateRefusal(`main has diverged from ${remote} (${ahead} ahead, ${behind} behind). A fast-forward is impossible. Reconcile the branches, e.g. with git -C ${where} pull --rebase, then rerun octave update.`);
   }
   const after = out("rev-parse", "HEAD");
 
-  say("Dépendances (npm ci)…");
+  say("Installing dependencies (npm ci)…");
   steps.dependencies();
-  const done = before === after ? "Octave est à jour" : `Octave est à jour : ${short(before)} → ${short(after)}`;
-  if (steps.prepare(options.skip ?? []) !== 0) throw new UpdateIncomplete(`${done}, mais le bilan signale un élément manquant : suivez ses indications, puis vérifiez avec octave doctor.`);
+  const done = before === after ? "Octave is up to date" : `Octave is up to date: ${short(before)} → ${short(after)}`;
+  if (steps.prepare(options.skip ?? []) !== 0) throw new UpdateIncomplete(`${done}. The report shows a missing component. Follow the instructions above, then run octave doctor.`);
   say(`${done}.`);
 }

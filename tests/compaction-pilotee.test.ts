@@ -122,28 +122,28 @@ test("la carte d'occupation apparaît au-delà du seuil d'invitation", limits, a
     principalId ??= options?.sessionId;
     const text = JSON.stringify(context.messages);
     if (options?.sessionId !== principalId) {
-      assert.doesNotMatch(text, /\[Contexte\]/);
+      assert.doesNotMatch(text, /\[Context\]/);
       return ++worker === 1 ? cell(model, "courrier", "await team.send('main', 'Message du worker')", 10_400) : reply(model, "Envoyé.");
     }
     if (++main === 1) {
-      assert.doesNotMatch(text, /\[Contexte\]/);
+      assert.doesNotMatch(text, /\[Context\]/);
       return cell(model, "equipe", "await task.run('Envoie un message', name='courrier', team_brief='Une équipe de test')", 7500);
     }
     if (main === 3) {
-      assert.doesNotMatch(text, /\[Contexte\]|\[Boîte d’équipe\]/);
+      assert.doesNotMatch(text, /\[Context\]|\[Team inbox\]/);
       return reply(model, "Carte vue");
     }
-    assert.equal((text.match(/\[Contexte\]/g) ?? []).length, 1);
-    assert.equal((text.match(/\[Boîte d’équipe\]/g) ?? []).length, 1);
-    assert.match(JSON.stringify(context.messages.at(-1)), /\[Contexte\] \d+ % de 12\s000 jetons \([0-9\s]+\)\. Filet automatique à 85 %.*await compaction\.compact/);
+    assert.equal((text.match(/\[Context\]/g) ?? []).length, 1);
+    assert.equal((text.match(/\[Team inbox\]/g) ?? []).length, 1);
+    assert.match(JSON.stringify(context.messages.at(-1)), /\[Context\] \d+% of 12,000 tokens \([0-9,]+\)\. Automatic compaction at 85%.*await compaction\.compact/);
     return cell(model, "lu", "await team.messages(unread=True)", 100);
   });
   // La troisième requête suit la baisse d’occupation et la lecture du message.
   assert.equal(await h.session.runTurn("Travaille en équipe."), "Carte vue");
   assert.equal(h.events().filter(event => event.type === "context_notice").length, 1);
   assert.ok(h.session.compaction!.archive.list().every(row => !["model_input", "model_payload", "runtime_event"].includes(row.kind)));
-  assert.doesNotMatch(JSON.stringify(h.session.agent.state.messages.filter(message => message.role !== "system")), /\[Contexte\]|\[Boîte d’équipe\]/);
-  assert.doesNotMatch(h.journal(), /\[Contexte\]|Compacte au bon moment/);
+  assert.doesNotMatch(JSON.stringify(h.session.agent.state.messages.filter(message => message.role !== "system")), /\[Context\]|\[Team inbox\]/);
+  assert.doesNotMatch(h.journal(), /\[Context\]|Compact when appropriate/);
 });
 
 test("l'agent compacte avec une consigne", limits, async t => {
@@ -155,7 +155,7 @@ test("l'agent compacte avec une consigne", limits, async t => {
     if (isSummary(options)) {
       summaries++;
       assert.equal(summaryInput(context).agentInstructions, `${instruction} [credential removed]`);
-      assert.doesNotMatch(JSON.stringify(context), /\[Contexte\]|PREMIÈRE-CONSIGNE|sésame-déclaré-secret/);
+      assert.doesNotMatch(JSON.stringify(context), /\[Context\]|PREMIÈRE-CONSIGNE|sésame-déclaré-secret/);
       return reply(model, "Passation unique et confidentielle.");
     }
     if (++calls === 1) return cell(model, "initial", "raccourci = compaction.compact\n" + longCell, 2500);
@@ -172,7 +172,7 @@ test("l'agent compacte avec une consigne", limits, async t => {
     assert.match(JSON.stringify(context.messages), /Passation unique/);
     return reply(model, "Terminé");
   }, { secrets: [secret] });
-  await assert.rejects(h.session.compaction!.handle({ type: "compaction.compact", instructions: "a".repeat(2001) }), /2 000 caractères/);
+  await assert.rejects(h.session.compaction!.handle({ type: "compaction.compact", instructions: "a".repeat(2001) }), /2,000 characters/);
   assert.equal(await h.session.runTurn("Garde l’essentiel."), "Terminé");
   assert.equal(summaries, 1);
   const finished = h.events().find(event => event.type === "compaction_finished")?.data;
@@ -197,7 +197,7 @@ test("le filet compacte automatiquement", limits, async t => {
     switch (++calls) {
       case 1: return cell(model, "ancien", longCell, 5500);
       case 2:
-        assert.match(JSON.stringify(context.messages), /\[Contexte\]/);
+        assert.match(JSON.stringify(context.messages), /\[Context\]/);
         return cell(model, "initiative", "await compaction.compact('Garde les faits')", 10400);
       case 3: return cell(model, "nouveau", longCell, 5500);
       case 4: return cell(model, "filet", "print('frontière')", 10_200);
@@ -240,18 +240,18 @@ test("le chat et le moteur activent la compaction par défaut", limits, async t 
   const f = fixture(t);
   const enabled = f.cli(["--chat"]);
   assert.equal(enabled.status, 0, enabled.stderr);
-  assert.match(enabled.stdout, /Compaction demandée/);
+  assert.match(enabled.stdout, /Compaction requested/);
   const [id] = readdirSync(f.root).filter(entry => entry !== "auth");
   const archive = join(f.root, id!, "compaction");
   assert.equal(statSync(archive).mode & 0o777, 0o700);
   assert.equal(statSync(join(archive, "records")).mode & 0o777, 0o700);
-  assert.match(f.cli(["--chat", "--compaction", "off"]).stdout, /Compaction désactivée/);
+  assert.match(f.cli(["--chat", "--compaction", "off"]).stdout, /Compaction disabled/);
   assert.match(f.cli(["--chat", "--compaction", "invalide"]).stderr, /--compaction on\|off/);
   const parsed = parseSubagentsArgs(["--serve", "--port", "0"]);
   assert.ok(interactiveCompaction(parsed.args[0] === "--serve", f.root, resumeCompaction(undefined, parsed.compaction), f.env));
   assert.equal(interactiveCompaction(false, f.root, "on", f.env), undefined);
-  assert.throws(() => interactiveCompaction(true, f.root, "on", { OCTAVE_COMPACTION_INVITE: "85" }), /inférieure/);
-  assert.throws(() => interactiveCompaction(true, f.root, "on", { OCTAVE_COMPACTION_NET: "84.5" }), /entier/);
+  assert.throws(() => interactiveCompaction(true, f.root, "on", { OCTAVE_COMPACTION_INVITE: "85" }), /below the automatic threshold/);
+  assert.throws(() => interactiveCompaction(true, f.root, "on", { OCTAVE_COMPACTION_NET: "84.5" }), /OCTAVE_COMPACTION_NET must be a positive integer/);
 
   let calls = 0;
   const h = await f.start((model, context, options) => {
@@ -281,7 +281,7 @@ test("le chat et le moteur activent la compaction par défaut", limits, async t 
   output.on("data", data => { text += String(data); });
   await runChat(h.session, { input: Readable.from(commands.map(line => line + "\n")), output, diagnostics: output,
     onInterrupt() {}, signal: new AbortController().signal, modelAccess: h.access });
-  assert.match(text, /Modèle : opencode-go.*Compaction demandée.*Troisième réponse/s);
+  assert.match(text, /Model: opencode-go.*Compaction requested.*Troisième réponse/s);
   assert.equal(h.session.compaction!.options.contextWindow, 8500);
   assert.equal(h.session.compaction!.ceiling, 7225);
   assert.equal(h.events().find(event => event.type === "compaction_finished")?.data.trigger, "user");
@@ -301,7 +301,7 @@ test("un fork part de l'historique compacté", limits, async t => {
     if (mission === "branche ancienne" || mission === "branche récente" || mission === "branche du checkpoint") {
       const count = (branches.get(mission) ?? 0) + 1;
       branches.set(mission, count);
-      assert.match(text, /Seul le principal peut lire les références d’archive/);
+      assert.match(text, /Only the main agent can read the archive references/);
       if (mission === "branche ancienne") assert.doesNotMatch(text, /Synthèse disponible pour les branches/);
       else {
         assert.match(text, /Synthèse disponible pour les branches/);
@@ -316,7 +316,7 @@ test("un fork part de l'historique compacté", limits, async t => {
         "    from harness_compaction import compaction",
         "    await compaction.status()",
         "except Exception as e:",
-        "    assert 'Compaction désactivée' in str(e), e",
+        "    assert 'Compaction disabled' in str(e), e",
         "else:",
         "    raise AssertionError('service accessible')",
         "print('BRANCHE OK')",
@@ -362,10 +362,10 @@ test("la reprise retrouve l'archive des synthèses", limits, async t => {
   assert.equal(base.transcript.compaction, "on");
   const resumed = f.cli(["--chat", "--resume", oldId]);
   assert.equal(resumed.status, 0, resumed.stderr);
-  assert.match(resumed.stdout, /Compaction demandée/);
+  assert.match(resumed.stdout, /Compaction requested/);
   const contradicted = f.cli(["--chat", "--resume", oldId, "--compaction", "off"]);
   assert.equal(contradicted.status, 1, contradicted.stderr);
-  assert.match(contradicted.stderr, /valeur sauvegardée est --compaction on/);
+  assert.match(contradicted.stderr, /saved setting is --compaction on/);
   assert.equal(resumeCompaction({ ...base.transcript, compaction: undefined }), "off");
   calls = 0;
   const next = await f.start((model, context, options) => {
@@ -388,7 +388,7 @@ test("la reprise retrouve l'archive des synthèses", limits, async t => {
   const chain = await f.start(model => reply(model, "Prêt"), { resume: recent });
   const oldSummary = await chain.session.compaction!.handle({ type: "compaction.read", ref: status.current });
   assert.match(JSON.stringify(oldSummary), /Synthèse à la fermeture/);
-  await assert.rejects(chain.session.compaction!.handle({ type: "compaction.read", ref: { ...citation, digest: "0".repeat(64) } }), /Digest source divergent/);
+  await assert.rejects(chain.session.compaction!.handle({ type: "compaction.read", ref: { ...citation, digest: "0".repeat(64) } }), /Source digest mismatch/);
   assert.ok(!JSON.stringify(await chain.session.compaction!.handle({ type: "compaction.sources" })).includes(status.current.id));
   await chain.close();
 
@@ -398,12 +398,12 @@ test("la reprise retrouve l'archive des synthèses", limits, async t => {
   output.on("data", data => { note += String(data); });
   const ui = new ChatUI({ terminal: false, output, onInterrupt() {} });
   const invalid = await f.start((model, context) => {
-    assert.match(JSON.stringify(context.messages), /archive de compaction précédente indisponible/);
+    assert.match(JSON.stringify(context.messages), /previous compaction archive unavailable/);
     return reply(model, "Reprise maintenue");
   }, { resume: recent, trace(event) { if (event.type === "session_resumed") ui.showResume(event); } });
-  assert.equal(invalid.events().find(event => event.type === "session_resumed")?.data.compactionArchive, "archive de compaction précédente indisponible");
-  assert.match(note, /archive de compaction précédente indisponible/);
-  await assert.rejects(invalid.session.compaction!.handle({ type: "compaction.read", ref: citation }), /archive de compaction précédente indisponible/);
+  assert.equal(invalid.events().find(event => event.type === "session_resumed")?.data.compactionArchive, "previous compaction archive unavailable");
+  assert.match(note, /previous compaction archive unavailable/);
+  await assert.rejects(invalid.session.compaction!.handle({ type: "compaction.read", ref: citation }), /previous compaction archive unavailable/);
   assert.equal(await invalid.session.runTurn("Continue la conversation."), "Reprise maintenue");
 });
 
@@ -435,9 +435,9 @@ test("la TUI montre l'occupation du principal", limits, async t => {
   await h.session.runTurn("Affiche l’occupation.");
   const waitForScreen = async (target: Screen) => {
     const deadline = performance.now() + 2000;
-    while ((!/contexte 64 %/.test(target.output) || !/Compaction · agent/.test(target.output)) && performance.now() < deadline) await delay(10);
-    assert.match(target.output, /contexte 64 %/);
-    assert.match(target.output, /Compaction · agent · \d+ % → \d+ %/);
+    while ((!/context 64%/.test(target.output) || !/Compaction · agent/.test(target.output)) && performance.now() < deadline) await delay(10);
+    assert.match(target.output, /context 64%/);
+    assert.match(target.output, /Compaction · agent · \d+% → \d+%/);
   };
   await waitForScreen(screen);
   assert.ok(!ui.cells.list().some(c => c.code.includes("import harness_python_state")));
@@ -462,7 +462,7 @@ test("la TUI montre l'occupation du principal", limits, async t => {
   });
   try {
     await waitForScreen(attached);
-    assert.match(attached.output, /délai dépassé · contexte précédent conservé/);
+    assert.match(attached.output, /timed out · previous context retained/);
   }
   finally { input.destroy(); await done; }
 });
@@ -513,7 +513,7 @@ test("un dépassement persistant ne relance le modèle qu’une fois après réd
     if (++agents === 1) return cell(model, "une-fois", longCell);
     return overflow(model);
   });
-  await assert.rejects(h.session.runTurn("Initialise."), /contexte trop long/);
+  await assert.rejects(h.session.runTurn("Initialise."), /context too long/);
   assert.deepEqual([agents, summaries], [3, 1]);
   assert.equal(h.session.runtime.usable, true);
 });
@@ -634,7 +634,7 @@ test("une synthèse de secours refusée ne renvoie pas le contexte trop long", l
     if (isSummary(options)) { summaries++; return reply(model, "Incomplet", 100, "length"); }
     return ++agents === 1 ? cell(model, "source", longCell) : overflow(model);
   });
-  await assert.rejects(h.session.runTurn("Calcule."), /contexte trop long/);
+  await assert.rejects(h.session.runTurn("Calcule."), /context too long/);
   assert.deepEqual([agents, summaries], [2, 1]);
   assert.equal(h.session.compaction!.status().current, null);
   assert.match(JSON.stringify(h.session.agent.state.messages), /ENTRÉE-ANCIENNE/);
@@ -646,7 +646,7 @@ test("une demande seule trop grande est préservée sans synthèse ni réessai i
   let calls = 0;
   const h = await f.start(model => { calls++; return overflow(model); });
   const prompt = "Entrée protégée " + "v".repeat(52000);
-  await assert.rejects(h.session.runTurn(prompt), /contexte trop long/);
+  await assert.rejects(h.session.runTurn(prompt), /context too long/);
   assert.equal(calls, 1);
   assert.equal(h.session.compaction!.status().current, null);
   await h.close();
@@ -660,7 +660,7 @@ test("un refus de contexte après le premier fragment ne relance pas le modèle"
     if (isSummary(options)) { summaries++; return reply(model, "Synthèse inattendue"); }
     return ++agents === 1 ? cell(model, "source", longCell) : overflow(model, "Réponse commencée");
   });
-  await assert.rejects(h.session.runTurn("Vérifie."), /contexte trop long/);
+  await assert.rejects(h.session.runTurn("Vérifie."), /context too long/);
   assert.deepEqual([agents, summaries], [2, 0]);
   assert.equal(h.session.compaction!.status().current, null);
 });

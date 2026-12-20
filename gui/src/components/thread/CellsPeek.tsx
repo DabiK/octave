@@ -53,21 +53,21 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
         {active > 0 && <span class="peek-dot" aria-hidden="true" />}Workflows{count !== undefined ? " · " + count : ""}
       </button>}
       <button class={`btn peek-toggle ${shown ? "on" : ""}`} aria-expanded={shown} onClick={() => setPanel(shown ? undefined : "cells")}>
-        {running && <span class="peek-dot" aria-hidden="true" />}Cellules · {cells.length}{errors ? ` · ${plural(errors, "erreur")}` : ""}
+        {running && <span class="peek-dot" aria-hidden="true" />}Cells · {cells.length}{errors ? ` · ${plural(errors, "error")}` : ""}
       </button>
       </div>
       {panel === "widgets" && <PinnedWidgets state={state} selected={widget} onSelect={setWidget} onClose={() => setPanel(undefined)} />}
       {tracking && <WorkflowPanel state={state} {...workflows} onClose={() => setPanel(undefined)} />}
       {shown && (
-        <section class="peek-panel" aria-label="Cellules de l’agent">
+        <section class="peek-panel" aria-label="Agent cells">
           <div class="peek-bar">
-            <button class="link" onClick={() => all(true)}>Tout déplier</button>
-            <button class="link" onClick={() => all(false)}>Tout replier</button>
+            <button class="link" onClick={() => all(true)}>Expand all</button>
+            <button class="link" onClick={() => all(false)}>Collapse all</button>
             <span class="grow" />
-            <button class="link" onClick={() => onOpenCells(agentId === "main" ? "" : agentId)}>Vue Cellules</button>
+            <button class="link" onClick={() => onOpenCells(agentId === "main" ? "" : agentId)}>Cells view</button>
           </div>
           <div class="peek-list">
-            {cells.length === 0 && <p class="muted small">Aucune cellule pour l’instant.</p>}
+            {cells.length === 0 && <p class="muted small">No cells yet.</p>}
             {cells.map(cell => {
               const unfolded = open[cell.key] ?? false;
               const bad = cell.status === "error";
@@ -76,14 +76,14 @@ export function CellsPeek({ state, agentId, onOpenCells, launcher, visible }: { 
                 <div key={cell.key} class={`step ${unfolded ? "open" : ""} ${bad ? "bad" : ""}`}>
                   <button class="step-head" {...fold.head} onClick={() => setOpen({ ...open, [cell.key]: !unfolded })}>
                     <span class="chevron">{unfolded ? <ChevronDown /> : <ChevronRight />}</span>
-                    <span class="ellipsis">Cellule {cell.number}{bad ? " en erreur" : ""}{cell.label ? ` · ${cell.label}` : ""}</span>
+                    <span class="ellipsis">Cell {cell.number}{bad ? " failed" : ""}{cell.label ? ` · ${cell.label}` : ""}</span>
                     <span class="step-meta">{cellState(cell, now)}</span>
                   </button>
                   {unfolded && (
                     <div class="step-body" {...fold.body}>
                       <CellCode cell={cell} />
                       <CellOutput cell={cell} />
-                      <button class="link" onClick={() => onOpenCells(cell.agentId, cell.key)}>Ouvrir dans Cellules</button>
+                      <button class="link" onClick={() => onOpenCells(cell.agentId, cell.key)}>Open in Cells</button>
                     </div>
                   )}
                 </div>

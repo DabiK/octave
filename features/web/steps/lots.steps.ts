@@ -59,8 +59,7 @@ When("j'ouvre la vue des lots", async function (this: OctaveWorld) {
 
 Then("le panneau des lots montre le tableau {texte} avec {int} réservé(s) et {int} libre(s) :", async function (this: OctaveWorld, space: string, reserved: number, free: number, rows: DataTable) {
   const panel = lots(this);
-  const plural = (count: number) => count > 1 ? "s" : "";
-  await expect(panel.tableHeading(space)).toContainText(`${reserved} réservé${plural(reserved)} · ${free} libre${plural(free)}`);
+  await expect(panel.tableHeading(space)).toContainText(`${reserved} reserved · ${free} available`);
   const expected = rows.hashes();
   await expect(panel.lotIds(space)).toHaveText(expected.map(row => row.lot!));
   for (const row of expected) {
@@ -80,17 +79,17 @@ Then("le panneau des lots montre les droits de {texte} : {texte} et {texte}", as
 
 Then("le panneau des lots montre le message {texte} de la session à {texte}, reçu il y a {int} minutes à une minute près", async function (this: OctaveWorld, text: string, to: string, minutes: number) {
   const panel = lots(this);
-  await expect(panel.entryLine(panel.messages, text)).toHaveText(new RegExp(`^session → ${to} · il y a ${aroundMinutes(minutes)} min$`));
+  await expect(panel.entryLine(panel.messages, text)).toHaveText(new RegExp(`^session → ${to} · ${aroundMinutes(minutes)} min ago$`));
 });
 
 Then("le panneau des lots montre la progression {texte} de {texte}", async function (this: OctaveWorld, text: string, worker: string) {
   const panel = lots(this);
-  await expect(panel.entryLine(panel.messages, text)).toHaveText(`${worker} · progression`);
+  await expect(panel.entryLine(panel.messages, text)).toHaveText(`${worker} · progress`);
 });
 
 Then("le panneau des lots dit que le rappel {texte} de la session tombe dans {int} minutes à une minute près", async function (this: OctaveWorld, message: string, minutes: number) {
   const panel = lots(this);
-  await expect(panel.entryLine(panel.reminders, message)).toHaveText(new RegExp(`^session · dans ${aroundMinutes(minutes)} min$`));
+  await expect(panel.entryLine(panel.reminders, message)).toHaveText(new RegExp(`^session · in ${aroundMinutes(minutes)} min$`));
 });
 
 Then("le panneau des lots dit que le rappel {texte} de la session tombe {texte}", async function (this: OctaveWorld, message: string, due: string) {

@@ -22,8 +22,8 @@ import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 
 const parameters = obj({
-  code: str({ description: "Cellule Python à exécuter dans la session persistante" }),
-  preview_limit: opt(int({ minimum: 1024, maximum: MAX_CELL_CHARS, description: "Taille de l’aperçu pour cette cellule uniquement, en unités UTF-16." })),
+  code: str({ description: "Python cell to execute in the persistent session" }),
+  preview_limit: opt(int({ minimum: 1024, maximum: MAX_CELL_CHARS, description: "Preview size for this cell only, in UTF-16 code units." })),
 });
 
 /** Host-only observation; never added to tools, messages or the Python namespace. */
@@ -31,10 +31,10 @@ export type ReplObserver = (event: { type: string; [key: string]: unknown }) => 
 
 function teamNoticeText(notice: TeamNotice): string {
   const { kind, pending, oldestAt, latestAt } = notice;
-  const label = kind === "finish" ? "Remise différée une fois. " : kind === "reminder" ? "Rappel. " : "";
-  const guidance = kind === "finish" ? "Consulte-les, puis soumets ta remise." : "Consulte-les au moment utile, au plus tard avant ta remise.";
-  const timing = pending === 1 ? `Reçu à ${oldestAt}.` : `Premier ${oldestAt}, dernier ${latestAt}.`;
-  return `[Boîte d’équipe] ${label}${pending} message(s) à consulter. ${timing} ${guidance} await team.messages(unread=True).`;
+  const label = kind === "finish" ? "Submission deferred once. " : kind === "reminder" ? "Reminder. " : "";
+  const guidance = kind === "finish" ? "Read your messages, then submit your result." : "Read your messages when useful and before submitting your result.";
+  const timing = pending === 1 ? `Received at ${oldestAt}.` : `First at ${oldestAt}, last at ${latestAt}.`;
+  return `[Team inbox] ${label}${pending} unread message(s). ${timing} ${guidance} await team.messages(unread=True).`;
 }
 
 function withNotice(context: TranscriptContext, text: string): TranscriptContext {
@@ -67,7 +67,7 @@ function cellPreview(result: CellResult, displayChars: number) {
   const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
     `capture_truncated=${result.truncated} preview_truncated=${previewTruncated} upstream_omitted=unknown unit=UTF-16\n` +
     `retained=${JSON.stringify(lengths)}\n`;
-  const footer = `\n${result.truncated ? TRUNCATION_NOTICE + "\n" : ""}Relecture : await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
+  const footer = `\n${result.truncated ? TRUNCATION_NOTICE + "\n" : ""}Reread with await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
   let body = sections.map(([channel, text]) => `[${channel}]\n${text}`).join("\n");
   const previewTruncated = header(false).length + body.length + footer.length > displayChars;
   if (previewTruncated) {
@@ -93,13 +93,13 @@ type BeginOperation = (call: string, code: string) => ((cell: string, failed: bo
 export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, begin?: BeginOperation): AgentTool<typeof parameters, ReturnType<typeof cellPreview>["metadata"]> {
   return {
     name: "python_repl",
-    label: "Python persistant",
-    description: "Exécute du Python local persistant avec top-level await. Aperçu borné stdout/stderr/repr/erreurs ; capture distincte, relecture via repl.read si la façade est chargée.",
+    label: "Persistent Python",
+    description: "Run local Python with persistent state and top-level await. See a bounded preview of stdout, stderr, repr and errors. Reread the separate capture via repl.read if available.",
     parameters,
     executionMode: "sequential",
     async execute(toolCallId, { code, preview_limit = runtime.displayChars }, signal) {
       if (!Number.isSafeInteger(preview_limit) || preview_limit < 1024 || preview_limit > MAX_CELL_CHARS) {
-        throw new Error(`preview_limit : entier de 1024 à ${MAX_CELL_CHARS} requis.`);
+        throw new Error(`preview_limit must be an integer from 1024 to ${MAX_CELL_CHARS}.`);
       }
       observe?.({ type: "repl_start", toolCallId, code });
       try {
@@ -124,6 +124,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
 
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
   instructions?: (model: Model<Api>) => string;
+  discovery?: boolean;
   begin?: BeginOperation;
   afterBatch?: () => Promise<void>;
   /** Nouveaux essais d'un appel revenu en erreur passagère ; par défaut `DEFAULT_MODEL_RETRY`. Un essai ne compte pas dans `maxModelCalls`. */
@@ -142,12 +143,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
   resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
   if (options.maxModelCalls !== undefined && (!Number.isSafeInteger(options.maxModelCalls) || options.maxModelCalls < 1)) {
-    throw new Error("maxModelCalls : entier strictement positif requis.");
+    throw new Error("maxModelCalls must be a positive integer.");
   }
   const subagents = subagentPolicy(options.subagents);
   const guestRoot = runtime.process.guestRoot ?? runtime.process.guestCwd;
   // Sans le bootstrap d’AgentSession, seul le REPL est garanti.
-  const instructions = options.instructions ?? (() => "Réponds en français. python_repl exécute du Python persistant avec top-level await. Utilise dir() et help() pour explorer les objets disponibles.");
+  const instructions = options.instructions ?? (() => "Reply in the user's language. python_repl runs persistent Python with top-level await. Use dir() and help() to explore available objects.");
   let previousMode: UserChannel["mode"];
   let previousWidgets: WidgetBoard["mode"] = "off";
   let previousImages = model.input.includes("image");
@@ -268,6 +269,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
           [
             `__import__('harness_user').user._configure('${mode ?? "off"}')`,
             `__import__('harness_repl').repl._configure(${images ? "True" : "False"})`,
+            options.discovery && `__import__('harness_discovery').configure(globals().get('discover'), ${images ? "True" : "False"}, '${mode ?? "off"}', '${widgets}')`,
             options.widgets && `__import__('harness_ui').ui._configure('${widgets}')`,
           ].filter(Boolean).join("\n"),
           streamOptions?.signal, { internal: true, numbered: false });

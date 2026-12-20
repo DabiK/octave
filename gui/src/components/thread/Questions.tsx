@@ -16,16 +16,16 @@ export function Questions({ state, live, onAnswer }: Props) {
   const { forms, questions, index } = pendingQuestions(state, selected);
   if (!forms.length) return null;
   return (
-    <section class="questions" hidden={!questions.length} aria-label="Questions en attente">
+    <section class="questions" hidden={!questions.length} aria-label="Pending questions">
       <div class="question-bar">
         <span class="dot warn" aria-hidden="true" />
-        <span role="status">Question en attente{questions.length > 1 && ` · ${index + 1} sur ${questions.length}`}</span>
+        <span role="status">Pending question{questions.length > 1 && ` · ${index + 1} of ${questions.length}`}</span>
         {questions.length > 1 && (
           <>
             <span class="grow" />
-            <button class="btn previous" aria-label="Question précédente" disabled={index === 0}
+            <button class="btn previous" aria-label="Previous question" disabled={index === 0}
               onClick={() => setSelected(questions[index - 1]?.id)}><ChevronRight /></button>
-            <button class="btn" aria-label="Question suivante" disabled={index === questions.length - 1}
+            <button class="btn" aria-label="Next question" disabled={index === questions.length - 1}
               onClick={() => setSelected(questions[index + 1]?.id)}><ChevronRight /></button>
           </>
         )}
@@ -60,12 +60,12 @@ function Question({ item, active, live, onAnswer }: Omit<Props, "state"> & { ite
         </div>
       )}
       <form class="answer" onSubmit={event => { event.preventDefault(); answer(text); }}>
-        <label class="sr-only" for={`reponse-${item.id}`}>Réponse libre</label>
-        <input id={`reponse-${item.id}`} class="field" autocomplete="off" value={text} placeholder={item.options.length ? "Ou réponds librement" : "Ta réponse"}
+        <label class="sr-only" for={`reponse-${item.id}`}>Free-form answer</label>
+        <input id={`reponse-${item.id}`} class="field" autocomplete="off" value={text} placeholder={item.options.length ? "Or write your own answer" : "Your answer"}
           disabled={!live || busy} onInput={event => setText(event.currentTarget.value)} />
-        <button class="btn respond" type="submit" disabled={!live || busy || !text.trim()}>Répondre</button>
+        <button class="btn respond" type="submit" disabled={!live || busy || !text.trim()}>Answer</button>
       </form>
-      {!live && <div class="muted small">Hors ligne : tu pourras répondre une fois la connexion rétablie, si la question est encore ouverte.</div>}
+      {!live && <div class="muted small">Offline. You can answer when you reconnect if the question is still open.</div>}
       {refusal && <div class="bad-text small" role="alert">{refusal}</div>}
     </div>
   );

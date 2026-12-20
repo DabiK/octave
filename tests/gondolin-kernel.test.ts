@@ -475,7 +475,7 @@ test("Gondolin démarre sur un projet qui contient son runtime, refuse une copie
   const alias = join(temporary(t), "alias");
   symlinkSync(vm.launch.cwd, alias, "dir");
   const invalid = { ...vm.launch, snapshot: alias };
-  await assert.rejects(gondolinKernel({ authorize: allow }).start(invalid), /copie du parent/);
+  await assert.rejects(gondolinKernel({ authorize: allow }).start(invalid), /parent’s copy/);
   assert.equal(vm.create.mock.callCount(), 0);
   const child = await gondolinKernel({ authorize: allow, readonly: true }).start(vm.launch);
   assert.equal(child.guestSnapshot, undefined);

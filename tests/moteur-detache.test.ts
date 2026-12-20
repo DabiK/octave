@@ -164,13 +164,13 @@ test("un message et un arrêt passent par le protocole", testTimeout, async t =>
   hub.attach(ahead, cursor + 1000);
   assert.deepEqual(ahead.frames.at(-1), { type: "live", seq: cursor });
   send(hub, other, "b", "en parallèle");
-  assert.deepEqual(other.frames.at(-1), { type: "ack", id: "b", ok: false, reason: "Une demande est déjà en cours." });
+  assert.deepEqual(other.frames.at(-1), { type: "ack", id: "b", ok: false, reason: "A request is already in progress." });
   const started = performance.now(), pid = session.runtime.process.pid;
   command(hub, peer, { type: "interrupt", id: "stop" });
   assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "stop", ok: true });
   await hub.waitForTurn();
   assert.ok(performance.now() - started < 5000);
-  assert.match(JSON.stringify(peer.frames.at(-1)), /Tour interrompu/);
+  assert.match(JSON.stringify(peer.frames.at(-1)), /Turn interrupted/);
   assert.equal(session.closed, false);
   assert.equal(session.runtime.process.pid, pid);
   send(hub, peer, "c", "continuer");
@@ -188,7 +188,7 @@ test("un tour en échec est signalé et la session reste utilisable", testTimeou
   const failure = events().at(-1)!;
   assert.equal(failure.type, "turn_failed");
   const reason = (failure.data.reason as { text: string }).text;
-  assert.match(reason, /Échec du fournisseur/);
+  assert.match(reason, /Provider error/);
   assert.doesNotMatch(reason, /diagnostic fournisseur privé/);
   assert.deepEqual(peer.frames.slice(-2), [{ type: "event", event: failure }, { type: "result", turnId: failure.turnId, ok: false, reason }]);
   assert.equal(events().find(event => event.type === "turn_started")?.turnId, failure.turnId);
@@ -201,12 +201,12 @@ test("un tour en échec est signalé et la session reste utilisable", testTimeou
   hub.attach(closed);
   assert.equal(closed.frames[0]?.type === "hello" && closed.frames[0].activity, "closed");
   send(hub, peer, "c", "trop tard");
-  assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "Session fermée." });
+  assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "Session closed." });
 });
 
 test("une connexion sans jeton valide est refusée", () => {
   for (const url of ["/", "/?token=faux", `/?token=${"00".repeat(32)}`]) {
-    assert.deepEqual(authorizeUpgrade({ url, headers: local }, options), { ok: false, status: 401, reason: "Jeton manquant ou invalide." });
+    assert.deepEqual(authorizeUpgrade({ url, headers: local }, options), { ok: false, status: 401, reason: "Missing or invalid token." });
   }
   assert.deepEqual(authorizeUpgrade({ url: `/?token=${token}`, headers: local }, options), { ok: true, since: 0 });
 });
@@ -214,9 +214,9 @@ test("une connexion sans jeton valide est refusée", () => {
 test("une connexion depuis une autre origine est refusée", () => {
   const url = `/?token=${token}&since=42`;
   assert.deepEqual(authorizeUpgrade({ url, headers: { ...local, origin: "https://ailleurs.test" } }, options),
-    { ok: false, status: 403, reason: "Origine interdite." });
+    { ok: false, status: 403, reason: "Origin not allowed." });
   assert.deepEqual(authorizeUpgrade({ url, headers: { host: `ailleurs.test:${port}`, origin: `http://${host}` } }, options),
-    { ok: false, status: 403, reason: "En-tête Host interdit." });
+    { ok: false, status: 403, reason: "Host header not allowed." });
   for (const requestHost of [host, `localhost:${port}`]) {
     assert.deepEqual(authorizeUpgrade({ url, headers: { host: requestHost, origin: `http://${requestHost}` } }, options), { ok: true, since: 42 });
   }
@@ -224,7 +224,7 @@ test("une connexion depuis une autre origine est refusée", () => {
     { ...options, allowedOrigins: ["https://ailleurs.test"] }), { ok: true, since: 42 });
   for (const since of ["", "-1", "1.5", "1e2", "9007199254740992"]) {
     assert.deepEqual(authorizeUpgrade({ url: `/?token=${token}&since=${since}`, headers: local }, options),
-      { ok: false, status: 400, reason: "Paramètre since invalide." });
+      { ok: false, status: 400, reason: "Invalid since parameter." });
   }
 });
 
@@ -249,9 +249,9 @@ test("plusieurs clients suivent la même session", testTimeout, async t => {
   hub.attach(first);
   hub.attach(second);
   hub.handle(first, "{");
-  assert.deepEqual(first.frames.at(-1), { type: "error", reason: "JSON invalide." });
+  assert.deepEqual(first.frames.at(-1), { type: "error", reason: "Invalid JSON." });
   hub.handle(first, JSON.stringify({ type: "stop", id: "inconnue" }));
-  assert.deepEqual(first.frames.at(-1), { type: "ack", id: "inconnue", ok: false, reason: "Commande inconnue ou invalide." });
+  assert.deepEqual(first.frames.at(-1), { type: "ack", id: "inconnue", ok: false, reason: "Unknown or invalid command." });
   send(hub, first, "a", "pour les deux");
   await hub.waitForTurn();
   assert.deepEqual(first.events(), events());
@@ -303,8 +303,8 @@ test("une relecture dépasse la borne et les pairs lents ou fermés quittent le 
   broken.bytes = fast.bytes = 0;
   broken.broken = true;
   log.error("direct");
-  assert.deepEqual(slow.closed, { code: 1008, reason: "Client trop lent." });
-  assert.deepEqual(broken.closed, { code: 1011, reason: "Envoi impossible." });
+  assert.deepEqual(slow.closed, { code: 1008, reason: "Client too slow." });
+  assert.deepEqual(broken.closed, { code: 1011, reason: "Could not send message." });
   assert.deepEqual(fast.events(), events());
 });
 
@@ -341,8 +341,8 @@ test("--attach refuse un moteur dont le pid est mort", t => {
     env: { ...process.env, HARNESS_SESSION_LOG_DIR: root } });
   assert.equal(result.status, 1, result.error?.message);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /fichier engine\.json périmé/);
-  assert.doesNotMatch(result.stderr, /reconnexion|afafafaf/);
+  assert.match(result.stderr, /stale engine\.json file/);
+  assert.doesNotMatch(result.stderr, /reconnect|afafafaf/);
 });
 
 test("Une correction du moteur précède la remise sans ouvrir un deuxième tour", async t => {
@@ -384,7 +384,7 @@ test("le moteur démarre sur le modèle et l'effort donnés au lancement", { tim
   const engine = spawn(process.execPath, [cli, "--serve", "--model", "openai/gpt-4o-mini", "--effort", "low"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => { engine.kill("SIGKILL"); });
   const file = await new Promise<string>((done, fail) => {
-    createInterface({ input: engine.stdout! }).on("line", line => { const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1]; if (path) done(path); });
+    createInterface({ input: engine.stdout! }).on("line", line => { const path = /^Connection file: (.+)$/.exec(line)?.[1]; if (path) done(path); });
     engine.once("exit", code => fail(new Error(`moteur sorti (${code})`)));
   });
   const access = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
@@ -398,7 +398,7 @@ test("le moteur démarre sur le modèle et l'effort donnés au lancement", { tim
 
   const unknown = run(["--serve", "--model", "openai/modele-inexistant"]);
   assert.notEqual(unknown.status, 0);
-  assert.match(unknown.stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/, "un modèle demandé et inconnu ne se rabat pas sur le défaut");
-  assert.match(run(["--effort", "low", "demande"]).stderr, /--model et --effort s’utilisent avec --chat ou --serve/);
-  assert.match(run(["--chat", "--chatgpt", "--model", "openai/gpt-4o"]).stderr, /--model ne s’utilise pas avec --chatgpt/);
+  assert.match(unknown.stderr, /\[error\] Unknown model in the Pi catalog: openai\/modele-inexistant/, "un modèle demandé et inconnu ne se rabat pas sur le défaut");
+  assert.match(run(["--effort", "low", "demande"]).stderr, /--model and --effort require --chat or --serve/);
+  assert.match(run(["--chat", "--chatgpt", "--model", "openai/gpt-4o"]).stderr, /--model cannot be combined with --chatgpt/);
 });

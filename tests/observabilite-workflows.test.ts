@@ -127,7 +127,7 @@ test("La vue des workflows retrouve une correction en pause puis ses anciennes t
   factory("run", "tri", "quicksort", "--pause-after", "implement");
   const run = (await list()).runs[0]!;
   assert.equal(run.status, "paused");
-  assert.match(run.steps[0]!.detail!, /Attendu.+-1, -1/);
+  assert.match(run.steps[0]!.detail!, /Expected.+-1, -1/);
   assert.match(run.steps[1]!.patch!, /\+.*<= pivot/);
   assert.equal(run.steps[2]!.status, "pending");
   factory("resume", "tri", "--pause-after", "validate");
@@ -507,7 +507,7 @@ pipelines()
   const { stages, metrics } = summarize(result);
   assert.equal(result.steps.length, 62);
   assert.deepEqual(stages.map(s => [s.name, s.calls.length]), [["Revue par critères",14],["Surveillance des incidents",2]]);
-  assert.deepEqual(metrics.map(m => [m.label, m.count]), [["revues",14],["critères vérifiés",42],["incidents traités",3]]);
+  assert.deepEqual(metrics.map(m => [m.label, m.count]), [["reviews",14],["criteria checked",42],["incidents handled",3]]);
   assert.deepEqual(stages.flatMap(s => s.calls.flatMap(c => c.steps.map(step => step.id))), result.steps.slice(1).map(s => s.id));
   assert.equal(stages[0]?.calls[0]?.steps.length, 4);
   assert.equal(stages[1]?.calls[1]?.steps.length, 2);

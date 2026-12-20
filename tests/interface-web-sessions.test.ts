@@ -46,7 +46,7 @@ test("la page relit une session passée depuis son journal sans lancer de moteur
   assert.deepEqual(state.thread.map(item => item.kind), ["user", "assistant"]);
   assert.equal(state.thread[1]?.kind === "assistant" && state.thread[1].text, "## Résumé\nTrois modules.");
   assert.equal(state.session?.activity, "closed");
-  for (const bad of ["00000000-0000-4000-8000-000000000000", "../../etc/passwd", 3]) await assert.rejects(readJournal(settings, bad, environment), /Session inconnue/);
+  for (const bad of ["00000000-0000-4000-8000-000000000000", "../../etc/passwd", 3]) await assert.rejects(readJournal(settings, bad, environment), /Unknown session/);
 
   const dist = join(root, "dist");
   mkdirSync(dist);
@@ -97,7 +97,7 @@ test("la barre latérale range chaque session avec ses sous-agents", () => {
   const home = { folders: [], live: ["b"], currentSession: id, sessions: [row("a", "2026-11-01", "Ancienne"), row(id, "2026-12-01"), row("b", "2026-11-20", "Autre moteur"), row("c", "2026-11-10")] };
   home.sessions.sort((x, y) => y.startedAt.localeCompare(x.startedAt));
   assert.deepEqual(sessionEntries(state, home).map(entry => [entry.id, entry.kind, entry.title]),
-    [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session sans message"], ["a", "past", "Ancienne"]]);
+    [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session without messages"], ["a", "past", "Ancienne"]]);
   assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
   assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["lecteur", 1], ["vérificateur", 2]], "la session est la ligne au-dessus de ses agents");
   const [current, live, past] = sessionEntries(state, home);
@@ -210,7 +210,7 @@ test("la page remonte la lignée d'une session reprise jusqu'à la session d'ori
     ...(resumedFrom ? { resumedFrom } : {}) }, events: [], truncated });
   const known = new Map([["a", journal("a")], ["b", journal("b", "a", true)], ["c", journal("c", "b")], ["x", journal("x", "y")], ["boucle", journal("boucle", "boucle")]]);
   const asked: string[] = [];
-  const read = async (id: string) => { asked.push(id); const found = known.get(id); if (!found) throw new Error("Session inconnue."); return found; };
+  const read = async (id: string) => { asked.push(id); const found = known.get(id); if (!found) throw new Error("Unknown session."); return found; };
 
   const lineage = await loadLineage(read, "c");
   assert.deepEqual(lineage.journals.map(item => item.session.id), ["a", "b", "c"], "la plus ancienne d'abord");
@@ -219,16 +219,16 @@ test("la page remonte la lignée d'une session reprise jusqu'à la session d'ori
 
   const broken = await loadLineage(read, "x");
   assert.deepEqual(broken.journals.map(item => item.session.id), ["x"], "le fil relu jusque-là reste montré");
-  assert.equal(broken.missing, "Fil plus ancien indisponible : Session inconnue.");
+  assert.equal(broken.missing, "Earlier thread unavailable: Unknown session.");
 
   assert.deepEqual((await loadLineage(read, "boucle")).journals.map(item => item.session.id), ["boucle"], "une boucle ne relit pas deux fois la même session");
   const capped = await loadLineage(read, "c", 2);
   assert.deepEqual(capped.journals.map(item => item.session.id), ["b", "c"]);
-  assert.equal(capped.missing, "Fil plus ancien non relu : plus de 2 reprises.");
+  assert.equal(capped.missing, "Earlier thread skipped. More than 2 resumptions.");
   assert.deepEqual((await loadLineage(read, undefined)).journals, [], "une session neuve n'a pas de fil précédent");
   assert.deepEqual((await loadLineage(read, "c", undefined, "b")).journals.map(item => item.session.id), ["c"], "la session de la page n'est jamais son propre ancêtre");
   const offline = await loadLineage(async () => { throw new TypeError("Failed to fetch"); }, "c");
-  assert.equal(offline.missing, "Fil plus ancien indisponible : lanceur injoignable.", "une coupure ne montre pas le message du navigateur");
+  assert.equal(offline.missing, "Earlier thread unavailable: launcher unreachable.", "une coupure ne montre pas le message du navigateur");
 });
 
 test("la barre latérale ne garde que la dernière reprise d'une conversation, sous le titre de son premier message", () => {
@@ -258,7 +258,7 @@ test("la barre latérale ne garde que la dernière reprise d'une conversation, s
   // Relue sans moteur, la session est close ; sa page la montre vivante, au repos.
   const live = { ...resumed, session: { ...resumed.session!, activity: "idle" as const } };
   assert.deepEqual(entries(live, conversations(chain)), [[id, "Résume le dépôt"], ["d", "Autre sujet"]]);
-  assert.deepEqual(entries(resumed, conversations(chain)), [[id, "Nouvelle session"], ["d", "Autre sujet"], ["c", "Résume le dépôt"]],
+  assert.deepEqual(entries(resumed, conversations(chain)), [[id, "New session"], ["d", "Autre sujet"], ["c", "Résume le dépôt"]],
     "arrêtée avant son premier message, la session de la page laisse la session reprise à reprendre");
   assert.deepEqual(entries(live, conversations([row(id, "2026-12-05", { resumedFrom: "c", status: "active" }), ...chain])), [[id, "Résume le dépôt"], ["d", "Autre sujet"]],
     "le titre donné par le lanceur sert quand la lignée n'est plus listée");
@@ -267,14 +267,14 @@ test("la barre latérale ne garde que la dernière reprise d'une conversation, s
   const note = (data: Record<string, unknown>) => replayJournal(id, "m", [{ schemaVersion: 1, sessionId: id, seq: 1, at: "2026-12-05T10:00:00.000Z",
     type: "session_resumed", data: { from: "c", messages: 4, turns: 2, ...data } }]).thread.map(item => item.kind === "note" ? item.text : "");
   assert.deepEqual(note({ restored: 3, failed: ["modele"], python: "python" }),
-    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 3 variables restaurées, 1 non restaurée."]);
-  assert.deepEqual(note({ restored: 1, failed: [], python: "python" }), ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 1 variable restaurée."]);
+    ["Session resumed · 2 turns and 4 messages recovered · Python restarted, 3 variables restored, 1 not restored."]);
+  assert.deepEqual(note({ restored: 1, failed: [], python: "python" }), ["Session resumed · 2 turns and 4 messages recovered · Python restarted, 1 variable restored."]);
   assert.deepEqual(note({ restored: 0, failed: [], python: null }),
-    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier."]);
+    ["Session resumed · 2 turns and 4 messages recovered · Python restarted. Variables could not be restored because the last save could not copy them."]);
   assert.deepEqual(note({ restored: 1, failed: [], python: "python", widgets: 1 }),
-    ["Session reprise · 2 tours et 4 messages retrouvés, 1 widget rouvert · Python relancé, 1 variable restaurée."]);
+    ["Session resumed · 2 turns and 4 messages recovered, 1 widget reopened · Python restarted, 1 variable restored."]);
   assert.deepEqual(note({ restored: 1, failed: [], python: "python", widgets: 3 }),
-    ["Session reprise · 2 tours et 4 messages retrouvés, 3 widgets rouverts · Python relancé, 1 variable restaurée."]);
+    ["Session resumed · 2 turns and 4 messages recovered, 3 widgets reopened · Python restarted, 1 variable restored."]);
   assert.deepEqual(note({ restored: 0, failed: [], python: "python", widgets: 0 }),
-    ["Session reprise · 2 tours et 4 messages retrouvés · Python relancé, 0 variable restaurée."], "sans widget rouvert, la note garde son texte");
+    ["Session resumed · 2 turns and 4 messages recovered · Python restarted, 0 variables restored."], "sans widget rouvert, la note garde son texte");
 });

@@ -27,11 +27,11 @@ export class AppearanceSettings {
   /** Ouvre les réglages par la barre latérale, puis la rubrique Apparence. */
   async open(): Promise<void> {
     await this.app.sidebar.settings.click();
-    await this.page.getByRole("navigation", { name: "Rubriques", exact: true }).getByRole("button", { name: "Apparence", exact: true }).click();
+    await this.page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
   }
 
   /** Choix du thème : « Système », « Sombre » ou « Clair ». */
   theme(name: string): Locator {
-    return this.page.getByRole("radiogroup", { name: "Thème", exact: true }).getByRole("radio", { name, exact: true });
+    return this.page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name, exact: true });
   }
 }

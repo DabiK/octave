@@ -136,7 +136,7 @@ Then("le fil montre le texte en cours {texte}", async function (this: OctaveWorl
 Then("le fil montre une réflexion en cours, repliée", async function (this: OctaveWorld) {
   const view = thoughts(this);
   await expect(view.heads).toHaveCount(1);
-  await expect(view.heads).toHaveAccessibleName("Réflexion en cours");
+  await expect(view.heads).toHaveAccessibleName("Thinking running");
   await expect(view.heads).toHaveAttribute("aria-expanded", "false");
   await expect(view.bodies).toHaveCount(0);
   // L'en-tête remplace la ligne d'attente « Réflexion… ».
@@ -154,8 +154,8 @@ Then("la réflexion du fil montre {texte}", async function (this: OctaveWorld, t
 Then("la réflexion du fil est terminée et précède la cellule {int}", async function (this: OctaveWorld, number: number) {
   const steps = thoughts(this).steps;
   await expect(steps).toHaveCount(2);
-  await expect(steps.nth(0)).toHaveAccessibleName(/^Réflexion \d+ mots?$/);
-  await expect(steps.nth(1)).toHaveAccessibleName(new RegExp(`^Cellule ${number}\\b`));
+  await expect(steps.nth(0)).toHaveAccessibleName(/^Thinking \d+ words?$/);
+  await expect(steps.nth(1)).toHaveAccessibleName(new RegExp(`^Cell ${number}\\b`));
 });
 
 Then("le fil ne montre aucune réflexion", async function (this: OctaveWorld) {
@@ -194,7 +194,7 @@ Then("le fil ne montre qu'une cellule", async function (this: OctaveWorld) {
 });
 
 Then("la cellule {int} du fil est en cours", async function (this: OctaveWorld, number: number) {
-  await expect(details(this).state(number)).toHaveText(/^en cours/);
+  await expect(details(this).state(number)).toHaveText(/^running/);
 });
 
 Then("la cellule {int} du fil montre son code {texte}", async function (this: OctaveWorld, number: number, code: string) {
@@ -207,7 +207,7 @@ Then("le code de la cellule {int} du fil montre {texte}, {texte}, {texte} et {te
   });
 
 Then("la cellule {int} du fil indique sa durée", async function (this: OctaveWorld, number: number) {
-  await expect(details(this).state(number)).toHaveText(/^\d+(,\d)? s$/);
+  await expect(details(this).state(number)).toHaveText(/^\d+(\.\d)? s$/);
 });
 
 Then("la cellule {int} du fil montre la sortie {texte} sur {texte}", async function (this: OctaveWorld, number: number, text: string, channel: string) {
@@ -217,19 +217,19 @@ Then("la cellule {int} du fil montre la sortie {texte} sur {texte}", async funct
 });
 
 Then("la cellule {int} du fil est en erreur", async function (this: OctaveWorld, number: number) {
-  await expect(details(this).title(number)).toHaveText(/^Cellule \d+ en erreur\b/);
-  await expect(details(this).state(number)).toHaveText(/^erreur/);
+  await expect(details(this).title(number)).toHaveText(/^Cell \d+ failed\b/);
+  await expect(details(this).state(number)).toHaveText(/^error/);
 });
 
 Then("la cellule {int} du fil dit que sa sortie n'a pas été observée", async function (this: OctaveWorld, number: number) {
   const view = details(this);
-  await expect(view.notice(number, /^Sortie non observée/)).toBeVisible();
+  await expect(view.notice(number, /^Output unavailable/)).toBeVisible();
   await expect(view.output(number)).toHaveCount(0);
 });
 
 Then("la cellule {int} du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer", async function (this: OctaveWorld, number: number) {
   const view = details(this);
-  await expect(view.notice(number, /^Sortie trop volumineuse pour le direct \([\d\u00a0\u202f ]+ octets\) : le moteur ne l’a pas transmise\.$/)).toBeVisible();
+  await expect(view.notice(number, /^Output too large to stream \([\d,]+ bytes\)\. The engine did not send it\.$/)).toBeVisible();
   await expect(view.output(number)).toHaveCount(0);
   await expect(view.channels(number)).toHaveCount(0);
 });

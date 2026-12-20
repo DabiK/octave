@@ -13,8 +13,8 @@ export class PinnedWidgetsPanel {
   constructor(page: Page) {
     this.page = page;
     this.toggle = page.locator(".peek").getByRole("button", { name: /^Widgets · / });
-    this.panel = page.getByRole("region", { name: "Widgets épinglés", exact: true });
-    this.handle = page.getByRole("separator", { name: "Taille des widgets épinglés", exact: true });
+    this.panel = page.getByRole("region", { name: "Pinned widgets", exact: true });
+    this.handle = page.getByRole("separator", { name: "Pinned widget size", exact: true });
   }
 
   /** Onglets du panneau, un par widget épinglé, dans l'ordre. */

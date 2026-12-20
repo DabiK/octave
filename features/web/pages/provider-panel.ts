@@ -9,8 +9,8 @@ export class ProviderPanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.gauge = page.getByTitle("Quotas et consommation du fournisseur", { exact: true });
-    this.root = page.getByRole("region", { name: /^Fournisseur / });
+    this.gauge = page.getByTitle("Provider quotas and usage", { exact: true });
+    this.root = page.getByRole("region", { name: /^Provider / });
   }
 
   async open(): Promise<void> { await this.gauge.click(); }

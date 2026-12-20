@@ -38,10 +38,10 @@ export interface EngineClientOptions {
 
 const OPEN = 1;
 export const RETRY_DELAYS = [500, 1000, 2000, 4000, 8000, 15000];
-export const OFFLINE = "Hors ligne : la commande n’a pas été envoyée.";
-export const LOST = "Connexion perdue avant l’accusé de réception.";
-export const UNCONFIRMED = "Envoi non confirmé par le moteur. Vérifie le fil avant de renvoyer.";
-export const CANCELLED = "Envoi annulé.";
+export const OFFLINE = "Offline. The command was not sent.";
+export const LOST = "Connection lost before acknowledgment.";
+export const UNCONFIRMED = "The engine did not confirm delivery. Check the thread before sending again.";
+export const CANCELLED = "Send cancelled.";
 
 interface Pending { command: Command; resolve(outcome: Outcome): void; timer: unknown }
 interface Unconfirmed { id: string; resolve(outcome: Outcome): void; seen: boolean }
@@ -128,7 +128,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       target.searchParams.set("token", options.token);
       if (seq) target.searchParams.set("since", String(seq));
       url = target.toString();
-    } catch { stop("closed", "Adresse du moteur invalide."); return; }
+    } catch { stop("closed", "Invalid engine address."); return; }
     let current: SocketLike;
     try { current = socket = createSocket(url); }
     catch { socket = undefined; disconnected(); return; }
@@ -182,7 +182,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (!frame) { ignored++; return; }
     if (frame.type === "hello") {
       if (frame.protocol !== ENGINE_PROTOCOL || frame.schemaVersion !== SCHEMA_VERSION) {
-        stop("incompatible", "Version du protocole du moteur incompatible avec cette interface.");
+        stop("incompatible", "The engine protocol version is incompatible with this interface.");
         return;
       }
       if (sessionId !== undefined && sessionId !== frame.sessionId) {
@@ -245,7 +245,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (entry) {
           pending.delete(frame.id);
           clearTimer(entry.timer);
-          entry.resolve(frame.ok ? { ok: true } : { ok: false, reason: frame.reason ?? "Commande refusée." });
+          entry.resolve(frame.ok ? { ok: true } : { ok: false, reason: frame.reason ?? "Command rejected." });
         }
         break;
       }
@@ -265,20 +265,22 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   function transmit(command: Command, resolve: (outcome: Outcome) => void): void {
     const current = socket;
     try {
-      if (!current || current.readyState !== OPEN) throw new Error("fermé");
+      if (!current || current.readyState !== OPEN) throw new Error("closed");
       current.send(JSON.stringify(command));
     } catch { resolve({ ok: false, reason: OFFLINE }); return; }
+    // Installing the optional embedding model may take up to 25 minutes on the host.
+    const timeout = command.type === "set_discovery" && command.enabled ? 30 * 60_000 : ackMs;
     const entry: Pending = { command, resolve, timer: setTimer(() => {
       if (pending.get(command.id) !== entry) return;
       pending.delete(command.id);
       resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
-    }, ackMs) };
+    }, timeout) };
     pending.set(command.id, entry);
   }
   function submit(text: string, resolve: (outcome: Outcome) => void) {
     const { items, save } = draftsFor(lineageId ?? sessionId!);
     const id = items.get(text) ?? crypto.randomUUID();
-    if (pending.has(id)) { resolve({ ok: false, reason: "Envoi en cours." }); return; }
+    if (pending.has(id)) { resolve({ ok: false, reason: "Sending." }); return; }
     items.set(text, id);
     save();
     transmit({ type: "send", id, text }, outcome => {
@@ -313,7 +315,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     send(text) {
       if (finished || status.phase === "stopped") return Promise.resolve({ ok: false, reason: OFFLINE });
       if (status.phase === "live") return new Promise(resolve => submit(text, resolve));
-      if (queued) return Promise.resolve({ ok: false, reason: "Un message attend déjà la reconnexion." });
+      if (queued) return Promise.resolve({ ok: false, reason: "A message is already waiting for reconnection." });
       return new Promise(resolve => { queued = { text, resolve }; });
     },
     steer: text => immediate(id => ({ type: "steer", id, text })),

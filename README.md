@@ -179,7 +179,7 @@ The script then prepares the rest. It always rebuilds the page, and redoes the o
 - the [Gondolin micro-VM](#sandbox-children-in-a-micro-vm) for subagents (`npm run setup:gondolin`);
 - Playwright’s Chromium, for the web checks and the agents’ browser (`npm run setup:browser`).
 
-It ends with a report, the same as `octave doctor`: each item is « Prêt » (ready), or « Manquant » (missing) with the command to run. The install fails if anything is missing. `--sans-gondolin`, `--sans-chromium` and `--sans-bureau` leave out the micro-VM, Chromium or the desktop window. With `--sans-bureau`, only the terminal interface is available. These choices are kept for `octave update` and `octave doctor`; run the install again without them to drop them. `--offline` only writes the command: it refuses these options and leaves the kept choices unchanged. Except on Apple Silicon Macs, install QEMU yourself: the report gives the command (Homebrew on Intel Macs, apt or dnf on Linux). On a platform Gondolin does not support, the micro-VM is only a warning.
+It ends with a report, the same as `octave doctor`: each item is **Ready** or **Missing** with the command to run. The install fails if anything is missing. `--skip-gondolin`, `--skip-chromium` and `--skip-desktop` leave out the micro-VM, Chromium or the desktop window. With `--skip-desktop`, only the terminal interface is available. These choices are kept for `octave update` and `octave doctor`; run the install again without them to drop them. `--offline` only writes the command: it refuses these options and leaves the kept choices unchanged. Except on Apple Silicon Macs, install QEMU yourself: the report gives the command (Homebrew on Intel Macs, apt or dnf on Linux). On a platform Gondolin does not support, the micro-VM is only a warning.
 
 The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [run `octave` from that project](docs/guide.md#travailler-sur-un-autre-projet).
 
@@ -192,7 +192,15 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave doctor` | Report of what is ready and what is missing, without installing anything |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
 
-`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci` and rebuilds the page. It rebuilds Python when its recipe changed or it no longer responds, the desktop window when the versions pinned by `desktop/` or the app’s code changed, Gondolin when an item is no longer ready, and Chromium when the Playwright version expects another one. It ends with the same report as the install and follows the skip options the install kept. `--sans-gondolin`, `--sans-chromium` and `--sans-bureau` add to them for that update only. It never modifies your own untracked or ignored files, such as `.env.local`. It only rebuilds `node_modules`, `desktop/node_modules`, the app in `desktop/out`, `.venv` (keeping the Gondolin guest Python) and `gui/dist`, and only completes the Gondolin, Chromium and Electron downloads. Close Octave first, since they are rebuilt under any open session. The `npm run …` commands still work from the repository.
+`octave update` refuses, and says what to do, when the repository is not on `main`, when tracked files are modified, or when a fast-forward is impossible. Otherwise it pulls `main` (`git pull --ff-only`), runs `npm ci` and rebuilds the page. It rebuilds Python when its recipe changed or it no longer responds, the desktop window when the versions pinned by `desktop/` or the app’s code changed, Gondolin when an item is no longer ready, and Chromium when the Playwright version expects another one. It ends with the same report as the install and follows the skip options the install kept. `--skip-gondolin`, `--skip-chromium` and `--skip-desktop` add to them for that update only. It never modifies your own untracked or ignored files, such as `.env.local`. It only rebuilds `node_modules`, `desktop/node_modules`, the app in `desktop/out`, `.venv` (keeping the Gondolin guest Python) and `gui/dist`, and only completes the Gondolin, Chromium and Electron downloads. Close Octave first, since they are rebuilt under any open session. The `npm run …` commands still work from the repository.
+
+### Find an operation by intent
+
+Discover is optional and off by default. Start Ollama locally, then select **Install and enable** during onboarding or in **Settings → Discover**. Octave downloads EmbeddingGemma 300M if needed (about 622 MB). It ships a precomputed index and encodes queries locally. **Disable** removes the tool and prompt hint from new and resumed sessions and keeps the model on disk.
+
+Once enabled, try `print(discover("show an interactive HTML form"))` or `print(discover("lancer un sous-agent"))` in the Python REPL. Results include English usage, the signature and whether the call needs `await`. Use `discover()` for families and `help(obj)` for details. Suggestions may be irrelevant and never grant permission.
+
+For the terminal, use `scripts/install.sh --with-discovery` or `npm run setup:discovery` from an installed checkout. Use `npm run disable:discovery` to turn it off. See the [setup and benchmark](docs/discovery.md).
 
 ### Try it in two messages
 
@@ -395,7 +403,7 @@ Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve`
 
 ## Sandbox children in a micro-VM
 
-Experimental. By default, every kernel runs locally. To run the children of `task.spawn`, `task.run` and `task.fork` in a [Gondolin](https://github.com/earendil-works/gondolin) micro-VM, open **Réglages → Sandbox des sous-agents** in the web page. `scripts/install.sh` and `octave update` have already prepared Gondolin, unless you passed `--sans-gondolin`. Click **Vérifier**, then **Préparer** if the image is missing, choose **VM Gondolin** and click **Tester la sandbox**. New sessions use it. From the terminal:
+Experimental. By default, every kernel runs locally. To run the children of `task.spawn`, `task.run` and `task.fork` in a [Gondolin](https://github.com/earendil-works/gondolin) micro-VM, open **Settings → Subagent sandbox** in the web page. `scripts/install.sh` and `octave update` have already prepared Gondolin, unless you passed `--skip-gondolin`. Click **Verify**, then **Prepare** if the image is missing, choose **Gondolin VM** and click **Test sandbox**. New sessions use it. From the terminal:
 
 ```bash
 npm run setup:gondolin

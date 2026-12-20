@@ -40,7 +40,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
     const text = JSON.stringify(context.messages); inputs.push(text);
     assert.equal((text.match(/\[python-state snapshot/g) ?? []).length, main <= 2 ? 0 : 1);
     if (main > 2 && main <= 7) {
-      assert.equal((text.match(/Synthèse courante de passation/g) ?? []).length, 1);
+      assert.equal((text.match(/Current handoff summary/g) ?? []).length, 1);
       assert.ok(!text.includes("DETAIL-ARCHIVE-ONE"));
       const notice = context.messages.find(message => message.role === "user" && typeof message.content === "string" && message.content.startsWith("[python-state snapshot"));
       assert.match(String(notice?.content), /sentinel/);
@@ -93,7 +93,7 @@ test("plafond partagé tâche+synthèse", { timeout: 10000 }, async t => {
     return response(model, [{ type: "toolCall", id: `t${calls}`, name: "python_repl", arguments: { code: calls === 1 ? "print('x'*22000)" : "print('tail')" } }], "toolUse");
   };
   const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", replDisplayChars: 32768, compaction: { directory, objective: "x", thresholdTokens: 5000, keepRecentTokens: 100 }, maxModelCalls: 3 });
-  try { await assert.rejects(session.run("Run"), /appels modèle/); assert.equal(calls, 3); assert.ok(summaries > 0); }
+  try { await assert.rejects(session.run("Run"), /model call limit/); assert.equal(calls, 3); assert.ok(summaries > 0); }
   finally { await session.close(); }
 });
 
@@ -103,7 +103,7 @@ test("compaction off : aucun hook/prompt ajouté et anciennes API absentes", { t
   try {
     assert.equal(session.compaction, undefined);
     assert.equal(Object.hasOwn(session, "memory"), false);
-    assert.ok(!session.agent.state.systemPrompt.includes("Compaction standard active"));
+    assert.ok(!session.agent.state.systemPrompt.includes("Standard compaction is active"));
     const result = await session.runtime.execute("from rlm import host_request\nawait host_request('memory.index')");
     assert.equal(result.status, "error"); assert.match(result.error?.evalue ?? "", /Unsupported host_request/);
     assert.equal(await session.run("ok"), "ok");

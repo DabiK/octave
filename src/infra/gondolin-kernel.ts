@@ -53,7 +53,7 @@ async function linkName(parent: string, name: string, link: Stats): Promise<stri
     const stats = await lstat(join(parent, candidate)).catch(() => undefined);
     if (stats?.ino === link.ino && stats.dev === link.dev) matches.push(candidate);
   }
-  if (matches.length !== 1) throw new Error("Nom du lien introuvable.");
+  if (matches.length !== 1) throw new Error("Could not determine the link name.");
   return matches[0]!;
 }
 
@@ -76,7 +76,7 @@ async function storedPath(hostRoot: string, guestPath: string, follow: boolean):
     stored = join(parent, entry ? await linkName(parent, basename(host), entry) : basename(host));
   }
   const path = relative(hostRoot, stored);
-  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error("Chemin hors du projet.");
+  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) throw new Error("Path outside the project.");
   return path ? posix.join(guestRoot, ...path.split(sep)) : guestRoot;
 }
 
@@ -129,7 +129,7 @@ function vmOptions({ authorize, image, readonly }: Options,
     }
     if (!action.path && !action.oldPath && !action.newPath) return;
     if (context.flags !== undefined) action.flags = context.flags;
-    if (!await allowed(action)) throw Object.assign(new Error("Accès au projet refusé."), { code: "EACCES", errno: constants.errno.EACCES });
+    if (!await allowed(action)) throw Object.assign(new Error("Project access denied."), { code: "EACCES", errno: constants.errno.EACCES });
   }
 
   // Ces opérations sont déléguées directement par SandboxVfsProvider 0.14,
@@ -163,7 +163,7 @@ function vmOptions({ authorize, image, readonly }: Options,
     // d'Octave lui-même) : seul `authorize=` restreint. La copie du parent, que relisent les forks suivants
     // avec dill, ne doit en revanche jamais être modifiable par l'enfant, y compris via un alias.
     if (guarded && !readonly && (contains(workspace.rootPath, source.rootPath) || contains(source.rootPath, workspace.rootPath))) {
-      throw new Error("Gondolin : le projet en écriture recouvre la copie du parent.");
+      throw new Error("Gondolin: the writable project overlaps the parent’s copy.");
     }
     mounts[guest] = new ReadonlyProvider(source);
   }

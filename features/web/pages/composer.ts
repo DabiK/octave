@@ -15,12 +15,12 @@ export class ComposerPanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.area = page.getByRole("region", { name: "Zone de saisie", exact: true });
+    this.area = page.getByRole("region", { name: "Composer", exact: true });
     this.message = page.getByLabel("Message", { exact: true });
-    this.sendButton = page.getByRole("button", { name: "Envoyer", exact: true });
-    this.steerButton = page.getByRole("button", { name: "Réorienter", exact: true });
-    this.stopButton = page.getByRole("button", { name: "Arrêter le tour", exact: true });
-    this.commandMenu = this.area.getByRole("listbox", { name: "Commandes", exact: true });
+    this.sendButton = page.getByRole("button", { name: "Send", exact: true });
+    this.steerButton = page.getByRole("button", { name: "Steer", exact: true });
+    this.stopButton = page.getByRole("button", { name: "Stop turn", exact: true });
+    this.commandMenu = this.area.getByRole("listbox", { name: "Commands", exact: true });
   }
 
   /** Noms des commandes proposées, dans l'ordre (« /compact »…), sans leur description. */
@@ -44,11 +44,11 @@ export class ComposerPanel {
   async closeCommands(): Promise<void> { await this.message.press("Escape"); }
 
   /** Bouton de l'avis d'une commande inconnue : envoie la saisie telle quelle. */
-  get sendAsMessage(): Locator { return this.area.getByRole("button", { name: "L’envoyer comme message", exact: true }); }
+  get sendAsMessage(): Locator { return this.area.getByRole("button", { name: "Send as a message", exact: true }); }
 
   /** En direct et au repos, la saisie invite à écrire un message. */
   async waitLive(): Promise<void> {
-    await expect(this.message).toHaveAttribute("placeholder", "Écris un message");
+    await expect(this.message).toHaveAttribute("placeholder", "Write a message");
   }
 
   /** Écrit puis valide par Entrée, comme un utilisateur au clavier. */

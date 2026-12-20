@@ -51,12 +51,12 @@ export function pageState(home: string): PageState {
 /** Construit la page avec le Vite du dépôt, lancé par ce Node : rien n'est cherché dans le PATH. Le tampon n'est écrit qu'après un build réussi. */
 export function buildPage(home: string, node = process.execPath): void {
   const vite = join(home, "node_modules/vite/bin/vite.js");
-  if (!existsSync(vite)) throw new Error(`Dépendances absentes dans ${home} : lancez npm ci (ou octave update).`);
+  if (!existsSync(vite)) throw new Error(`Missing dependencies in ${home}. Run npm ci or octave update.`);
   // Empreinte prise avant : une source modifiée pendant le build rendra la page périmée au prochain lancement.
   const fingerprint = pageFingerprint(home);
   const result = spawnSync(node, [vite, "build", "--config", join(home, "gui/vite.config.ts"), "--logLevel", "warn"],
     { cwd: home, stdio: ["ignore", "inherit", "inherit"] });
-  if (result.error || result.status !== 0) throw new Error("La construction de la page a échoué (voir ci-dessus).");
+  if (result.error || result.status !== 0) throw new Error("Web page build failed. See the output above.");
   writeFileSync(join(home, PAGE_STAMP), `${JSON.stringify({ fingerprint })}\n`);
 }
 
@@ -64,7 +64,7 @@ export function buildPage(home: string, node = process.execPath): void {
 export function ensurePage(home: string, say: (line: string) => void, node = process.execPath, force = false): PageState {
   const state = pageState(home);
   if (state === "current" && !force) return state;
-  say(state === "current" ? "Construction de la page…" : "Page absente ou périmée : construction…");
+  say(state === "current" ? "Building the web page…" : "Web page missing or outdated. Building…");
   buildPage(home, node);
   return state;
 }
@@ -74,10 +74,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const home = fileURLToPath(new URL("..", import.meta.url));
   const args = process.argv.slice(2), force = args.includes("--force");
   try {
-    if (args.some(arg => arg !== "--force")) throw new Error("Usage : node bin/page.ts [--force]");
-    if (ensurePage(home, line => process.stdout.write(`${line}\n`), process.execPath, force) === "current" && !force) process.stdout.write("Page déjà à jour.\n");
+    if (args.some(arg => arg !== "--force")) throw new Error("Usage: node bin/page.ts [--force]");
+    if (ensurePage(home, line => process.stdout.write(`${line}\n`), process.execPath, force) === "current" && !force) process.stdout.write("Web page already up to date.\n");
   } catch (error) {
-    process.stderr.write(`[erreur] ${error instanceof Error ? error.message : "Construction de la page impossible."}\n`);
+    process.stderr.write(`[error] ${error instanceof Error ? error.message : "Could not build the web page."}\n`);
     process.exitCode = 1;
   }
 }

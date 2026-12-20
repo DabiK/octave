@@ -1,6 +1,8 @@
 import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
 import { createGondolinSetup, type GondolinSetup, type SandboxCheck } from "../infra/gondolin-setup.ts";
 import { homedir } from "node:os";
+import { discoveryEnabled } from "../discovery-config.ts";
+import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
 import { EFFORT_LEVELS, PROVIDERS } from "../models.ts";
@@ -21,6 +23,7 @@ export interface EngineSettings {
   providers: ProviderAccess[];
   models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
   defaults: Preferences;
+  discovery?: { enabled: boolean };
   sandbox?: { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] };
   /** Compactage automatique du principal : `compactAt` est le seuil en vigueur, `automatic` celui d'origine, `chosen` le choix de la session. Sans compaction, `enabled` est faux. */
   compaction?: { enabled: boolean; window: number; compactAt?: number; automatic?: number; chosen?: number };
@@ -40,6 +43,7 @@ export interface EngineControl {
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
+  setDiscovery?(enabled: boolean): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string): Promise<void>;
   setKey(provider: string, key: string): Promise<void>;
@@ -65,7 +69,7 @@ export function createEngineControl(options: {
   const stale = () => { generation++; check = undefined; };
   const session = (): AgentSession => {
     const current = options.session();
-    if (!current) throw new AgentRunError("Session indisponible.");
+    if (!current) throw new AgentRunError("Session unavailable.");
     return current;
   };
   const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
@@ -87,9 +91,10 @@ export function createEngineControl(options: {
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
-        efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Accès au modèle indisponible." }),
+        efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
+        discovery: { enabled: discoveryEnabled() },
         defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
         compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
           ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: model.contextWindow },
@@ -102,15 +107,16 @@ export function createEngineControl(options: {
       current.configure(change);
       stale();
     },
+    setDiscovery(enabled) { return updateDiscovery(enabled, signal); },
     async setDefault(change) {
       storage();
-      if (change.childSandbox !== undefined && !isSandboxProfile(change.childSandbox)) throw new AgentRunError("Profil de sandbox invalide.");
+      if (change.childSandbox !== undefined && !isSandboxProfile(change.childSandbox)) throw new AgentRunError("Invalid sandbox profile.");
       if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
-      if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Effort invalide : ${EFFORT_LEVELS.join(", ")}.`);
+      if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Invalid effort: ${EFFORT_LEVELS.join(", ")}.`);
       const { compactAt } = change;
       if (compactAt !== undefined && (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT))) throw new AgentRunError(COMPACT_AT_INVALID);
       try { writePreferences(options.authDirectory, change); }
-      catch { throw new AgentRunError("Écriture des réglages impossible. Vérifiez le dossier des réglages."); }
+      catch { throw new AgentRunError("Could not save settings. Check the settings directory."); }
     },
     async login(provider, interaction) {
       storage();
@@ -131,7 +137,7 @@ export function createEngineControl(options: {
       storage();
       // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
       // Sans réseau, la clé est gardée, non vérifiée.
-      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError("Clé refusée par le fournisseur. Elle n’a pas été enregistrée.");
+      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError("The provider rejected the key. It was not saved.");
       try { await access.setKey(provider, key, signal); } finally { stale(); }
     },
   };

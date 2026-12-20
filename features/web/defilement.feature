@@ -20,7 +20,7 @@ Fonctionnalité: Défilement de la page
     Étant donné un agent qui demande « Quel rapport garder ? » parmi 12 longues options, puis attend la fin de son tour
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Range le dossier »
-    Alors le panneau des questions dit « Question en attente »
+    Alors le panneau des questions dit « Pending question »
     Et la question en attente dépasse de sa zone, qui défile
     Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
 
@@ -29,7 +29,7 @@ Fonctionnalité: Défilement de la page
     Et l'interface ouverte sur la session
     Quand la fenêtre passe à 180 pixels de haut
     Et j'ouvre les réglages des fournisseurs
-    Alors les réglages montrent OpenCode Go « Non connecté »
+    Alors les réglages montrent OpenCode Go « Not connected »
     Et les réglages dépassent de leur zone, qui défile
     Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
 
@@ -37,7 +37,7 @@ Fonctionnalité: Défilement de la page
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
     Et la fenêtre passe à 180 pixels de haut
-    Alors le premier lancement propose ChatGPT et OpenCode Go, tous deux « Non connecté »
+    Alors le premier lancement propose ChatGPT et OpenCode Go, tous deux « Not connected »
     Et le premier lancement dépasse de sa zone, qui défile
     Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
 

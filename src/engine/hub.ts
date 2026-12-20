@@ -52,6 +52,7 @@ export class EngineHub {
   private preparation?: { abort: AbortController; progress?: EngineMessage };
   /** Un seul essai de VM à la fois par moteur : deux onglets ou un double clic n'en lancent pas deux. */
   private sandboxTesting = false;
+  private discoveryPending = false;
   private readonly diagnosticSignal: AbortSignal;
   private readonly diagnostics = new AbortController();
   private pythons?: EnginePythons;
@@ -123,14 +124,14 @@ export class EngineHub {
   private branchCommand(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "branches" | "branch_diff" | "branch_settle" }>): void {
     const { id } = command, source = this.branchSource, mask = (text: string) => this.log.mask(text);
     const refuse = (reason: string) => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: false, reason }); };
-    if (!source) { refuse("Branches indisponibles sur ce moteur."); return; }
+    if (!source) { refuse("Branches are unavailable on this engine."); return; }
     const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(this.options.signal ? [this.options.signal] : [])]);
     const reply = (frame?: object) => {
       if (!this.peers.has(peer)) return;
       if (frame && !this.send(peer, wireCopy(frame, mask) as EngineMessage)) return;
       this.send(peer, { type: "ack", id, ok: true });
     };
-    const failed = (error: unknown) => refuse(error instanceof AgentRunError ? mask(error.message) : "Opération sur la branche échouée.");
+    const failed = (error: unknown) => refuse(error instanceof AgentRunError ? mask(error.message) : "Branch operation failed.");
     if (command.type === "branches") {
       try { reply({ type: "branches", request: id, branches: source.branches() }); } catch (error) { failed(error); }
       return;
@@ -156,9 +157,9 @@ export class EngineHub {
   private inspect(peer: EnginePeer, command: Extract<EngineControlCommand, { type: "variables" | "variable" }>): void {
     const { id } = command, pythons = this.pythons;
     const refuse = (reason: string) => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: false, reason }); };
-    if (!pythons) { refuse("Inspection des variables indisponible sur ce moteur."); return; }
+    if (!pythons) { refuse("Variable inspection is unavailable on this engine."); return; }
     // Une inspection exécute une cellule : pendant un tour, elle se mettrait en travers des agents.
-    if (this.pending) { refuse("Inspection disponible au repos, après la réponse."); return; }
+    if (this.pending) { refuse("Wait for the response to finish before inspecting variables."); return; }
     const signal = AbortSignal.any([AbortSignal.timeout(5000), ...(this.options.signal ? [this.options.signal] : [])]);
     const mask = (text: string) => this.log.mask(text);
     const work = command.type === "variables"
@@ -169,7 +170,7 @@ export class EngineHub {
       if (!this.peers.has(peer)) return;
       this.send(peer, wireCopy(frame, mask) as EngineMessage);
       this.send(peer, { type: "ack", id, ok: true });
-    }, error => refuse(error instanceof Error && error.message ? mask(error.message) : "Inspection échouée."));
+    }, error => refuse(error instanceof Error && error.message ? mask(error.message) : "Inspection failed."));
   }
 
   /** Publie l'état des réglages et aligne dessus le refus des envois quand le modèle n'a pas d'accès. */
@@ -188,7 +189,7 @@ export class EngineHub {
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
     if (command.type === "watch_variables") {
       // État JavaScript seulement : l'abonnement se prend ou se rend à tout moment, sans cellule.
-      if (!this.pythons) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Inspection des variables indisponible sur ce moteur." }); return; }
+      if (!this.pythons) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Variable inspection is unavailable on this engine." }); return; }
       const watched = this.watchers.get(peer) ?? new Map<string, string>();
       if (command.on) watched.set(command.agentId, command.id); else watched.delete(command.agentId);
       if (watched.size) this.watchers.set(peer, watched); else this.watchers.delete(peer);
@@ -198,10 +199,10 @@ export class EngineHub {
     if (command.type === "branches" || command.type === "branch_diff" || command.type === "branch_settle") { this.branchCommand(peer, command); return; }
     if (command.type === "coordination") {
       // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
-      if (!this.coordination) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Vue de coordination indisponible sur ce moteur." }); return; }
+      if (!this.coordination) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "The coordination view is unavailable on this engine." }); return; }
       let coordination: Coordination;
       try { coordination = this.coordination(); }
-      catch { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Lecture de la coordination échouée." }); return; }
+      catch { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "Could not read coordination data." }); return; }
       const frame = wireCopy({ type: "coordination", request: command.id, coordination }, text => this.log.mask(text)) as Extract<EngineMessage, { type: "coordination" }>;
       // Titres coupés après le masque : un secret à cheval sur la coupe ne peut pas en sortir à moitié.
       for (const table of frame.coordination.lots) for (const lot of table.lots) if (lot.title && lot.title.length > 120) lot.title = lot.title.slice(0, 119) + "…";
@@ -212,9 +213,9 @@ export class EngineHub {
     if (command.type === "context") {
       // Comme la coordination : lecture de l'état JavaScript, possible pendant un tour, au seul client demandeur.
       const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
-      if (!this.context) { refused("Répartition du contexte indisponible sur ce moteur."); return; }
+      if (!this.context) { refused("The context breakdown is unavailable on this engine."); return; }
       let context: ContextBreakdown;
-      try { context = this.context(); } catch { refused("Lecture du contexte échouée."); return; }
+      try { context = this.context(); } catch { refused("Could not read the context."); return; }
       if (!this.send(peer, wireCopy({ type: "context", request: command.id, context }, text => this.log.mask(text)) as EngineMessage)) return;
       this.send(peer, { type: "ack", id: command.id, ok: true });
       return;
@@ -223,20 +224,20 @@ export class EngineHub {
       // État JavaScript seulement, comme une réorientation : possible pendant un tour. La consigne n'est ni journalisée ni renvoyée.
       const session = this.session;
       try {
-        if (this.activity === "closed") throw new AgentRunError("Session fermée.");
-        if (!session?.compact) throw new AgentRunError("Compaction indisponible sur ce moteur.");
+        if (this.activity === "closed") throw new AgentRunError("Session closed.");
+        if (!session?.compact) throw new AgentRunError("Compaction is unavailable on this engine.");
         session.compact(command.instructions);
         this.send(peer, { type: "ack", id: command.id, ok: true });
       } catch (error) {
-        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? this.log.mask(error.message) : "Compaction refusée." });
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? this.log.mask(error.message) : "Compaction rejected." });
       }
       return;
     }
     if (command.type === "provider_usage") {
       // Mémoire du moteur, plus la lecture bornée du point d'usage d'OpenCode Go : possible pendant un tour, au seul client demandeur, masquée.
       const refused = (reason: string) => { this.send(peer, { type: "ack", id: command.id, ok: false, reason }); };
-      if (!this.providerUsage) { refused("Analytique du fournisseur indisponible sur ce moteur."); return; }
-      const failed = () => refused("Lecture de l’analytique du fournisseur échouée.");
+      if (!this.providerUsage) { refused("Provider analytics are unavailable on this engine."); return; }
+      const failed = () => refused("Could not read provider analytics.");
       const reply = (usage: ProviderUsage) => {
         if (!this.send(peer, wireCopy({ type: "provider_usage", request: command.id, usage }, text => this.log.mask(text)) as EngineMessage)) return;
         this.send(peer, { type: "ack", id: command.id, ok: true });
@@ -251,7 +252,7 @@ export class EngineHub {
     const { id } = command, control = this.control;
     const refuse = (reason: string) => { this.send(peer, { type: "ack", id, ok: false, reason }); };
     const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };
-    if (!control) { refuse("Réglages indisponibles sur ce moteur."); return; }
+    if (!control) { refuse("Settings are unavailable on this engine."); return; }
     const settle = (work: Promise<void>, fallback: string, publish = true) => {
       void work.then(async () => { if (publish) await this.publishSettings(); accept(); })
         .catch(error => {
@@ -261,11 +262,19 @@ export class EngineHub {
         });
     };
     switch (command.type) {
-      case "settings": settle(this.publishSettings(peer), "Réglages illisibles.", false); return;
+      case "settings": settle(this.publishSettings(peer), "Could not read settings.", false); return;
+      case "set_discovery": {
+        if (!control.setDiscovery) { refuse("Discover settings are unavailable on this engine."); return; }
+        if (this.discoveryPending) { refuse("A Discover configuration change is already in progress."); return; }
+        this.discoveryPending = true;
+        settle(control.setDiscovery(command.enabled).finally(() => { this.discoveryPending = false; }),
+          "Could not change Discover settings.");
+        return;
+      }
       case "sandbox_prepare": {
-        if (!control.setup) { refuse("Préparation indisponible sur ce moteur."); return; }
-        if (this.preparation) { refuse("Une préparation est déjà en cours."); return; }
-        if (this.sandboxTesting) { refuse("Un test de la sandbox est en cours."); return; }
+        if (!control.setup) { refuse("Setup is unavailable on this engine."); return; }
+        if (this.preparation) { refuse("Setup is already in progress."); return; }
+        if (this.sandboxTesting) { refuse("A sandbox test is in progress."); return; }
         const current: NonNullable<EngineHub["preparation"]> = this.preparation = { abort: new AbortController() };
         const signal = AbortSignal.any([current.abort.signal, this.diagnosticSignal]);
         const notify = (state: "running" | "done" | "failed", message: string) => {
@@ -275,26 +284,26 @@ export class EngineHub {
         // Les téléchargements et le démarrage d’une VM peuvent dépasser le délai d’accusé du client.
         accept();
         void control.setup.prepare(signal, message => notify("running", message))
-          .then(() => notify("done", "Préparation terminée."), error =>
-            notify("failed", error instanceof Error ? error.message : "Préparation impossible."))
+          .then(() => notify("done", "Setup complete."), error =>
+            notify("failed", error instanceof Error ? error.message : "Setup failed."))
           .finally(() => { this.preparation = undefined; return this.publishSettings().catch(() => {}); });
         return;
       }
       case "sandbox_cancel":
-        if (!this.preparation) { refuse("Aucune préparation en cours."); return; }
+        if (!this.preparation) { refuse("No setup in progress."); return; }
         this.preparation.abort.abort();
         accept();
         return;
       case "sandbox_test": {
-        if (!control.setup) { refuse("Test indisponible sur ce moteur."); return; }
-        if (this.preparation) { refuse("Préparation en cours : tester une fois terminée."); return; }
-        if (this.sandboxTesting) { refuse("Un test de la sandbox est déjà en cours."); return; }
+        if (!control.setup) { refuse("Testing is unavailable on this engine."); return; }
+        if (this.preparation) { refuse("Wait for setup to finish before testing."); return; }
+        if (this.sandboxTesting) { refuse("A sandbox test is already in progress."); return; }
         const { profile } = command;
         this.sandboxTesting = true;
         accept();
         this.send(peer, { type: "sandbox_testing", request: id, profile });
         void control.setup.test(profile, this.diagnosticSignal)
-          .catch(() => ({ ok: false as const, error: "Test impossible." }))
+          .catch(() => ({ ok: false as const, error: "Could not run the test." }))
           .finally(() => { this.sandboxTesting = false; })
           .then(result => {
             if (!this.peers.has(peer)) return;
@@ -306,30 +315,30 @@ export class EngineHub {
       case "configure": {
         const { model, effort, compactAt } = command;
         if (this.pending) {
-          refuse(model === undefined && effort === undefined ? "Attendre la fin du tour avant de changer le seuil de compactage." : "Attendre la fin du tour avant de changer le modèle ou l'effort.");
+          refuse(model === undefined && effort === undefined ? "Wait for the turn to finish before changing the compaction threshold." : "Wait for the turn to finish before changing the model or effort.");
           return;
         }
-        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Réglage impossible ; configuration actuelle conservée.");
+        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Could not apply the change. The current configuration is unchanged.");
         return;
       }
       case "set_default": {
         const { type: _type, id: _id, ...change } = command;
-        settle(control.setDefault(change), "Réglage impossible.");
+        settle(control.setDefault(change), "Could not apply the setting.");
         return;
       }
-      case "logout": settle(control.logout(command.provider), "Déconnexion impossible."); return;
-      case "set_key": settle(control.setKey(command.provider, command.key), "Clé refusée."); return;
+      case "logout": settle(control.logout(command.provider), "Could not sign out."); return;
+      case "set_key": settle(control.setKey(command.provider, command.key), "Key rejected."); return;
       case "login_cancel": this.login?.abort.abort(); accept(); return;
       case "login_input": {
         const input = this.login?.input;
-        if (!input) { refuse("Aucune saisie attendue."); return; }
+        if (!input) { refuse("No input expected."); return; }
         this.login!.input = undefined;
         input(command.text);
         accept();
         return;
       }
       case "login": {
-        if (this.login) { refuse("Une connexion est déjà en cours."); return; }
+        if (this.login) { refuse("Sign-in is already in progress."); return; }
         const login: NonNullable<EngineHub["login"]> = this.login = { provider: command.provider, abort: new AbortController(), shown: new Map() };
         const { provider } = command, signal = login.abort.signal;
         const notice = (frame: { state: string; [field: string]: unknown }) => {
@@ -341,14 +350,14 @@ export class EngineHub {
         accept();
         void control.login(provider, { signal, notify: notice,
           prompt: (message, options) => new Promise<string>((resolve, reject) => {
-            if (signal.aborted) { reject(new AgentRunError("Connexion annulée.")); return; }
+            if (signal.aborted) { reject(new AgentRunError("Sign-in canceled.")); return; }
             login.input = text => { login.shown.delete("saisie"); resolve(text); };
-            signal.addEventListener("abort", () => reject(new AgentRunError("Connexion annulée.")), { once: true });
+            signal.addEventListener("abort", () => reject(new AgentRunError("Sign-in canceled.")), { once: true });
             notice({ state: "prompt", message, ...(options ? { options } : {}) });
           }) }).then(() => notice({ state: "done" }), error => {
-          notice({ state: "failed", reason: signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
-            : "Connexion échouée. Vérifiez le réseau et l'autorisation du fournisseur, puis recommencez." });
-        }).catch(() => notice({ state: "failed", reason: "Connexion annulée." }))
+          notice({ state: "failed", reason: signal.aborted ? "Sign-in canceled." : error instanceof AgentRunError ? error.message
+            : "Sign-in failed. Check your network connection and provider authorization, then try again." });
+        }).catch(() => notice({ state: "failed", reason: "Sign-in canceled." }))
           // Le fournisseur peut encore attendre la saisie après son échec : l'abandonner libère son port de retour.
           .finally(() => { login.abort.abort(); this.login = undefined; return this.publishSettings().catch(() => {}); });
         return;
@@ -398,7 +407,7 @@ export class EngineHub {
     if (this.preparation?.progress) this.send(peer, this.preparation.progress);
     // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
     for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
-    if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Connexion en cours." });
+    if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Signing in." });
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
@@ -409,11 +418,11 @@ export class EngineHub {
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
     if (command.type === "widget_event") {
       try {
-        if (!this.session?.widgets) throw new AgentRunError("Widgets indisponibles sur ce moteur.");
+        if (!this.session?.widgets) throw new AgentRunError("Widgets are unavailable on this engine.");
         this.session.widgets.deliver(command.widget, command.name, command.value, command.gesture === true);
         this.send(peer, { type: "ack", id: command.id, ok: true });
       } catch (error) {
-        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? error.message : "Événement refusé." });
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? error.message : "Event rejected." });
       }
       return;
     }
@@ -430,21 +439,21 @@ export class EngineHub {
     const session = this.session;
     if (command.type === "answer") {
       try {
-        if (!this.pending || !session?.user) throw new AgentRunError("Aucune question en cours.");
+        if (!this.pending || !session?.user) throw new AgentRunError("No pending question.");
         session.user.answer(command.question, command.text);
         this.send(peer, { type: "ack", id, ok: true });
       } catch (error) {
-        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Réponse refusée." });
+        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Answer rejected." });
       }
       return;
     }
     if (command.type === "steer") {
       try {
-        if (!this.pending || !session?.steer) throw new AgentRunError("Aucun tour à réorienter.");
+        if (!this.pending || !session?.steer) throw new AgentRunError("No active turn to steer.");
         session.steer(command.text);
         this.send(peer, { type: "ack", id, ok: true });
       } catch (error) {
-        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Correction refusée." });
+        this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Steering rejected." });
       }
       return;
     }
@@ -454,19 +463,19 @@ export class EngineHub {
       this.send(peer, { type: "ack", id, ok: true });
       return;
     }
-    const reason = this.activity === "closed" ? "Session fermée."
-      : this.pending ? "Une demande est déjà en cours." : undefined;
-    if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session fermée." }); return; }
+    const reason = this.activity === "closed" ? "Session closed."
+      : this.pending ? "A request is already in progress." : undefined;
+    if (reason || !session) { this.send(peer, { type: "ack", id, ok: false, reason: reason ?? "Session closed." }); return; }
     let admission: ReturnType<AgentSession["admit"]>;
     try { admission = session.admit?.(requestId, command.text, !!this.unavailableReason); }
     catch (error) {
-      this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Demande non enregistrée." });
+      this.send(peer, { type: "ack", id, ok: false, reason: error instanceof AgentRunError ? error.message : "Request not recorded." });
       return;
     }
     if (admission?.duplicate) {
       const { result, key, turnId } = admission.row;
       this.send(peer, { type: "ack", id, ok: true });
-      const outcome = result ?? { ok: false as const, reason: "Issue inconnue. Vérifiez les effets avant toute nouvelle demande." };
+      const outcome = result ?? { ok: false as const, reason: "Unknown outcome. Check what changed before sending another request." };
       this.send(peer, { type: "result", turnId: turnId ?? key, ...wireCopy(outcome, value => this.log.mask(value)) as typeof outcome });
       return;
     }
@@ -532,7 +541,7 @@ export class EngineHub {
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
-      const reason = error instanceof AgentRunError ? error.message : "Échec de la requête.";
+      const reason = error instanceof AgentRunError ? error.message : "Request failed.";
       // Un tour réveillé qui n'a pas démarré rend ses widgets à l'avis du prochain appel du modèle.
       if (wake && this.turnId === undefined) session.widgets?.announce(wake.widgets.map(widget => widget.id));
       const turnId = this.turnId ?? this.fallbackTurnId();
@@ -562,13 +571,13 @@ export class EngineHub {
   private send(peer: EnginePeer, message: EngineMessage | string, enforceLimit = this.peers.has(peer)): boolean {
     try {
       if (enforceLimit && peer.buffered() > this.maxBufferedBytes) {
-        this.closePeer(peer, 1008, "Client trop lent.");
+        this.closePeer(peer, 1008, "Client too slow.");
         return false;
       }
       peer.send(typeof message === "string" ? message : JSON.stringify(message));
       return true;
     } catch {
-      this.closePeer(peer, 1011, "Envoi impossible.");
+      this.closePeer(peer, 1011, "Could not send message.");
       return false;
     }
   }

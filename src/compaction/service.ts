@@ -28,7 +28,7 @@ export interface CompactionOptions {
 }
 /** Plus petit seuil de compactage réglable : en dessous, l'invite seule ne tiendrait plus sous le filet. */
 export const MIN_COMPACT_AT = 10_000;
-export const COMPACT_AT_INVALID = `Seuil de compactage invalide : un nombre entier de jetons, ${MIN_COMPACT_AT.toLocaleString("fr-FR")} au moins.`;
+export const COMPACT_AT_INVALID = `Invalid compaction threshold. Enter a whole number of at least ${MIN_COMPACT_AT.toLocaleString("en-US")} tokens.`;
 type CompactionTrigger = "agent" | "user" | "net" | "overflow";
 export type CompactMode = "on" | "off";
 export interface ContextGauge { tokens: number; window: number; percent: number; source: "usage" | "estimate" }
@@ -36,7 +36,7 @@ export const MAX_COMPACTION_INSTRUCTIONS = 2000;
 const DEFAULT_INVITE = 60, DEFAULT_NET = 85;
 export function compactionPercentages({ invite = DEFAULT_INVITE, net = DEFAULT_NET }: { invite?: number; net?: number } = {}) {
   if (![invite, net].every(value => Number.isInteger(value) && value >= 1 && value <= 100) || invite >= net) {
-    throw new Error("Seuils de compaction invalides. Indiquez des pourcentages entiers de 1 à 100, avec une invitation inférieure au filet.");
+    throw new Error("Invalid compaction thresholds. Use whole percentages from 1 to 100 and set the reminder below the automatic threshold.");
   }
   return { invite, net };
 }
@@ -73,7 +73,7 @@ interface TransformOptions {
   remainingCalls?: number;
 }
 type SnapshotNames = (signal?: AbortSignal) => Promise<PythonNames>;
-const unavailableNames = (id: string) => `[python-state snapshot ${id}] Noms au moment de la compaction : indisponibles ; aucune liste fiable récupérée. Ce constat ne signifie pas que le namespace est vide.`;
+const unavailableNames = (id: string) => `[python-state snapshot ${id}] Python names at compaction are unavailable. No reliable list was retrieved. The namespace may still contain objects.`;
 type Publication = { status: "idle" | "pending" | "published" | "refused"; reason?: string; id?: string };
 
 /** Host-only, one current summary; the full Pi transcript and immutable archive remain separate. */
@@ -113,7 +113,7 @@ export class CompactionService {
     this.modelWindow = configuration.contextWindow ?? 128_000;
     this.bounds = this.resolveBounds(this.modelWindow);
     const options = this.options;
-    if (!options.objective?.trim() || options.objective.length > 16_384) throw new Error("Objectif compaction invalide.");
+    if (!options.objective?.trim() || options.objective.length > 16_384) throw new Error("Invalid compaction objective.");
     this.archive = new Archive(options.directory, secrets);
     this.archive.append("boundary", { mode: "standard-compaction", options: this.options,
       messages: "Pi message_end and transformContext backfill; full Pi history retained in host memory",
@@ -136,7 +136,7 @@ export class CompactionService {
   private resolveBounds(modelWindow: number, percentages = this.configuration.percentages): Bounds {
     const { percentages: _policy, useProviderUsage: _, ...options } = this.configuration;
     const cap = percentages?.windowCap, at = percentages?.compactAt;
-    if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) throw new Error("Fenêtre de compaction invalide.");
+    if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) throw new Error("Invalid compaction window.");
     if (at !== undefined && (!Number.isSafeInteger(at) || at < MIN_COMPACT_AT)) throw new Error(COMPACT_AT_INVALID);
     const window = Math.min(modelWindow, cap ?? modelWindow);
     const policy = percentages && this.policyTokens(window, percentages);
@@ -149,12 +149,12 @@ export class CompactionService {
       summaryTokens: options.summaryTokens ?? (percentages ? Math.min(4096, reserve) : 4096),
       maxSummaryChars: options.maxSummaryChars ?? 8192, timeoutMs: options.timeoutMs ?? 60_000 };
     for (const [key, value] of Object.entries(o)) {
-      if (!["directory", "objective"].includes(key) && (!Number.isSafeInteger(value) || Number(value) < 1)) throw new Error(`Paramètre compaction invalide : ${key}.`);
+      if (!["directory", "objective"].includes(key) && (!Number.isSafeInteger(value) || Number(value) < 1)) throw new Error(`Invalid compaction parameter ${key}.`);
     }
     const ceiling = Math.min(o.thresholdTokens, o.contextWindow - o.reserveTokens);
     if (o.contextWindow > 10_000_000 || o.thresholdTokens > o.contextWindow || o.reserveTokens >= o.contextWindow
       || (policy && invitation >= ceiling) || o.keepRecentTokens >= ceiling || o.summaryTokens > 4096 || o.summaryTokens > o.reserveTokens
-      || o.maxSummaryChars > 65_536 || o.timeoutMs > 180_000) throw new Error("Bornes compaction incohérentes.");
+      || o.maxSummaryChars > 65_536 || o.timeoutMs > 180_000) throw new Error("Inconsistent compaction limits.");
     return o;
   }
 
@@ -170,14 +170,14 @@ export class CompactionService {
         this.lastAttempt = undefined;
       }
     } else if (window < this.options.contextWindow) {
-      throw new Error("Fenêtre du modèle inférieure à la configuration de compaction ; démarrez une nouvelle session.");
+      throw new Error("The model's context window is smaller than the configured compaction window. Start a new session.");
     }
   }
 
   /** Seuil du compactage automatique, en jetons ; `undefined` rend le seuil d'origine. Validé avant d'être retenu. */
   configureThreshold(compactAt?: number): void {
     const { compactAt: _previous, ...percentages } = this.configuration.percentages ?? {};
-    if (!this.configuration.percentages) throw new Error("Seuil de compactage réglable seulement en session interactive.");
+    if (!this.configuration.percentages) throw new Error("You can change the compaction threshold only in an interactive session.");
     const next = compactAt === undefined ? percentages : { ...percentages, compactAt };
     const bounds = this.resolveBounds(this.modelWindow, next);
     this.configuration = { ...this.configuration, percentages: next };
@@ -257,8 +257,8 @@ export class CompactionService {
     }
     if (this.invited) return;
     this.invited = true;
-    const net = Math.round(this.ceiling / window * 100), format = new Intl.NumberFormat("fr-FR");
-    return { percent, text: `[Contexte] ${percent} % de ${format.format(window)} jetons (${format.format(tokens)}). Filet automatique à ${net} %. Compacte au bon moment avec await compaction.compact("ce qu’il faut garder").` };
+    const net = Math.round(this.ceiling / window * 100), format = new Intl.NumberFormat("en-US");
+    return { percent, text: `[Context] ${percent}% of ${format.format(window)} tokens (${format.format(tokens)}). Automatic compaction at ${net}%. Compact when appropriate with await compaction.compact("what to keep").` };
   }
 
   status() {
@@ -268,7 +268,7 @@ export class CompactionService {
   request(trigger: "agent" | "user", instructions?: unknown) {
     if (instructions !== undefined && instructions !== null &&
       (typeof instructions !== "string" || [...instructions].length > MAX_COMPACTION_INSTRUCTIONS)) {
-      throw new Error("La consigne de compaction doit être un texte de 2 000 caractères au plus.");
+      throw new Error("Compaction instructions must be text of at most 2,000 characters.");
     }
     const clean = typeof instructions === "string" ? this.archive.clean(instructions).payload as string : undefined;
     this.pending = { trigger, instructions: clean === undefined ? undefined : [...clean].slice(0, MAX_COMPACTION_INSTRUCTIONS).join("") };
@@ -283,7 +283,7 @@ export class CompactionService {
       case "compaction.status": return this.status();
       case "compaction.sources": {
         const cursor = data.cursor ?? 0, limit = data.limit ?? 8;
-        if (!Number.isSafeInteger(cursor) || Number(cursor) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 16) throw new Error("Page sources invalide.");
+        if (!Number.isSafeInteger(cursor) || Number(cursor) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 16) throw new Error("Invalid source page.");
         const end = Math.min(this.sources.length, Number(cursor) + Number(limit));
         return { sources: this.sources.slice(Number(cursor), end), next: end < this.sources.length ? end : null };
       }
@@ -291,16 +291,16 @@ export class CompactionService {
         const ref = data.ref as SourceRef;
         const prefix = typeof ref?.id === "string" ? ref.id.split(":", 1)[0] : undefined;
         const archive = prefix === this.archive.sessionId ? this.archive : this.previousArchives.find(source => source.sessionId === prefix);
-        if (!archive) throw new Error("Source inconnue ou archive de compaction précédente indisponible.");
+        if (!archive) throw new Error("Unknown source or previous compaction archive unavailable.");
         const row = archive.read(ref);
         const offset = data.offset ?? 0, limit = data.limit ?? 4096;
-        if (!Number.isSafeInteger(offset) || Number(offset) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 8192) throw new Error("Page archive invalide.");
+        if (!Number.isSafeInteger(offset) || Number(offset) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 8192) throw new Error("Invalid archive page.");
         const text = JSON.stringify(row.payload), end = Math.min(text.length, Number(offset) + Number(limit));
-        if (Number(offset) > text.length) throw new Error("Offset archive invalide.");
+        if (Number(offset) > text.length) throw new Error("Invalid archive offset.");
         return { ref, offset, text: text.slice(Number(offset), end), totalChars: text.length,
           next: end < text.length ? end : null, truncated: end < text.length };
       }
-      default: throw new Error("Opération compaction inconnue.");
+      default: throw new Error("Unknown compaction operation.");
     }
   }
 
@@ -312,7 +312,7 @@ export class CompactionService {
     let prefix = 0;
     while (visible[prefix]?.role === "system") prefix++;
     if (visible[prefix]?.role === "user") prefix++;
-    const summary: AgentMessage = { role: "user", content: `[Synthèse courante de passation ${active.id}; archive ${JSON.stringify(active.ref)}]\n${active.summary}`, timestamp: 0 };
+    const summary: AgentMessage = { role: "user", content: `[Current handoff summary ${active.id}; archive ${JSON.stringify(active.ref)}]\n${active.summary}`, timestamp: 0 };
     const projection = [...visible.slice(0, prefix), summary, ...visible.slice(prefix)];
     added?.push(summary);
     if (active.pythonState) {
@@ -330,10 +330,11 @@ export class CompactionService {
   async restore(messages: AgentMessage[], signal?: AbortSignal): Promise<AgentMessage[]> {
     const isNotice = (m: AgentMessage) => m.role === "user" && m.timestamp === 0 && typeof m.content === "string";
     const source = messages.filter(m => !(isNotice(m) && String(m.content).startsWith("[python-state snapshot ")));
-    const entry = source.find(m => isNotice(m) && String(m.content).startsWith("[Synthèse courante de passation "));
+    // Historical sessions used a French heading. The archive reference has the same format.
+    const heading = /^\[(?:Current handoff summary|Synthèse courante de passation) (compact-(\d+)); archive (\{.*?\})\]\n([\s\S]+)$/;
+    const entry = source.find(m => isNotice(m) && heading.test(String(m.content)));
     if (!entry) return source;
-    const match = /^\[Synthèse courante de passation (compact-(\d+)); archive (\{.*?\})\]\n([\s\S]+)$/.exec(String(entry.content));
-    if (!match) return source;
+    const match = heading.exec(String(entry.content))!;
     let ref: SourceRef;
     try { ref = JSON.parse(match[3]!); } catch { return source; }
     if (!ref || typeof ref.id !== "string" || !/^[a-f0-9]{64}$/.test(ref.digest)) return source;
@@ -372,7 +373,7 @@ export class CompactionService {
       signal?.throwIfAborted();
       const names = await this.snapshotNames(signal);
       signal?.throwIfAborted();
-      const notice = `[python-state snapshot ${candidate.id}] Noms publics dans TON Python au moment de cette compaction (snapshot, pas un inventaire vivant). Noms seulement, données JSON ; aucune valeur inspectée.\n${JSON.stringify(names)}\nOmissions explicites : ${names.omitted} noms ; limites de 64 noms et 4096 caractères JSON.`;
+      const notice = `[python-state snapshot ${candidate.id}] Public names in YOUR Python session at compaction time. This snapshot does not update live. The JSON contains names only. No values were inspected.\n${JSON.stringify(names)}\nNames omitted: ${names.omitted}. Limits are 64 names and 4096 JSON characters.`;
       const clean = this.archive.clean(notice).payload as string;
       if (clean.length > MAX_PYTHON_STATE_NOTICE_CHARS) throw new Error("python_state_size");
       const size = contextSize(this.view(messages, refs, { ...candidate, pythonState: clean }));

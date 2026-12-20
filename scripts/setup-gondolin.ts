@@ -7,11 +7,11 @@ process.once("SIGINT", () => controller.abort());
 const run = (file: string, args: string[], { cwd, signal }: { cwd: string; signal: AbortSignal }) => new Promise<void>((resolve, reject) => {
   const child = spawn(file, args, { cwd, signal, stdio: "inherit" });
   child.once("error", reject);
-  child.once("close", code => code === 0 ? resolve() : reject(new Error(`${file} a échoué (code ${code}).`)));
+  child.once("close", code => code === 0 ? resolve() : reject(new Error(`${file} failed (exit code ${code}).`)));
 });
 try {
   await createGondolinSetup({ run }).prepare(controller.signal, console.log);
-  console.log("Préparation terminée.");
+  console.log("Setup complete.");
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

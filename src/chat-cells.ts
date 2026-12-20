@@ -6,7 +6,7 @@ export const CELL_CODE_LIMIT = 262144;
 export const CELL_CHANNEL_LIMIT = 32768;
 export const terminalText = (text: string) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 export const excerpt = (text: string, limit: number) => text.length > limit
-  ? `${text.slice(0, limit)}\n[… ${text.length - limit} unités UTF-16 omises dans cette copie TUI]` : text;
+  ? `${text.slice(0, limit)}\n[… ${text.length - limit} UTF-16 units omitted from this TUI snapshot]` : text;
 
 export function fitCellLabel(text: string, width: number): string {
   if (width < 1) return "";
@@ -83,8 +83,8 @@ export class ChatCells {
       const instruction = code.split(/\r?\n/).find(line => line.trim() && !line.trimStart().startsWith("#"));
       const label = fitCellLabel(terminalText(comment ?? instruction ?? "").replace(/\s+/g, " ").trim(), 48);
       this.rows.set(key, { number: ++this.sequence, key, runtime,
-        agent: id === "main" ? "Principal" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
-        turn: this.turn, phase: code.startsWith("# Inspection locale TUI /vars") ? "inspection locale TUI /vars" : String(event.phase ?? "observée"), label, started: Date.now(), status: "running", closed: false,
+        agent: id === "main" ? "Main" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
+        turn: this.turn, phase: (code.startsWith("# Local TUI inspection /vars") || code.startsWith("# Inspection locale TUI /vars")) ? "inspection · TUI /vars" : String(event.phase ?? "observed"), label, started: Date.now(), status: "running", closed: false,
         code: excerpt(code, CELL_CODE_LIMIT), codeTruncated: code.length > CELL_CODE_LIMIT, channels: "", outputs: {}, captureTruncated: false });
       if (this.rows.size > CELL_HISTORY_LIMIT) { this.rows.delete(this.rows.keys().next().value!); ++this.omitted; }
     }
@@ -101,14 +101,14 @@ export class ChatCells {
         traceback: Array.isArray(error.traceback) ? error.traceback.join("") : undefined };
       row.outputs = Object.fromEntries(Object.entries(sections).filter(([, text]) => typeof text === "string" && text.length)
         .map(([name, text]) => [name, excerpt(this.mask(String(text)), CELL_CHANNEL_LIMIT)]));
-      row.channels = Object.entries(row.outputs).map(([name, text]) => `[${name}]\n${text}`).join("\n\n");
+      row.channels = Object.entries(row.outputs).map(([name, text]) => `[${name === "erreur" ? "error" : name}]\n${text}`).join("\n\n");
     }
     if (event.type === "cell_failure") {
       row.status = "error";
       row.durationMs = Date.now() - row.started;
       const error = event.error as { message?: unknown } | undefined;
       row.captureTruncated = event.outputTruncated === true;
-      row.channels = excerpt(this.mask(String(error?.message ?? "Échec du runtime")), CELL_CHANNEL_LIMIT);
+      row.channels = excerpt(this.mask(String(error?.message ?? "Runtime failure")), CELL_CHANNEL_LIMIT);
       row.outputs = { erreur: row.channels };
     }
     if (event.type === "repl_end") {
@@ -118,18 +118,18 @@ export class ChatCells {
   };
 
   summary(row: ObservedCell): string {
-    return `#${row.number} · ${row.agent} · ${row.cellId} · tour ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "en cours" : `${row.durationMs} ms`}${row.closed ? " · copie, runtime fermé" : ""}${row.label ? ` · ${row.label}` : ""}`;
+    return `#${row.number} · ${row.agent} · ${row.cellId} · turn ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "running" : `${row.durationMs} ms`}${row.closed ? " · snapshot, runtime closed" : ""}${row.label ? ` · ${row.label}` : ""}`;
   }
   index(): string {
-    return [`Cellules observées · ${this.rows.size}/${CELL_HISTORY_LIMIT} retenues${this.omitted ? ` · ${this.omitted} anciennes expirées` : ""}`,
-      "Copie hôte de ce lancement ; IDs locaux au runtime. /cells N pour le détail.",
+    return [`Observed cells · ${this.rows.size}/${CELL_HISTORY_LIMIT} retained${this.omitted ? ` · ${this.omitted} older cells expired` : ""}`,
+      "Host snapshot for this run. IDs are local to the runtime. Use /cells N for details.",
       ...this.list().map(row => this.summary(row)),
-      ...(!this.rows.size ? ["Aucune cellule observée. Le lancement doit raccorder onTrace à la TUI."] : [])].join("\n");
+      ...(!this.rows.size ? ["No cells observed. Connect onTrace to the TUI at startup."] : [])].join("\n");
   }
   detail(row: ObservedCell): string {
     return [this.summary(row), `Runtime ${row.runtime} · phase ${row.phase}`,
-      "Copie TUI bornée. Captures amont omises : inconnues. Relire ici n'exécute rien.",
-      row.captureTruncated ? "Capture hôte tronquée (32768 unités UTF-16 partagées)." : "Capture hôte non signalée tronquée.",
-      "\n[code]\n" + row.code, "\n" + (row.channels || (row.status === "running" ? "Sortie disponible en fin de cellule." : "Aucune sortie capturée."))].join("\n");
+      "Limited TUI snapshot. Upstream omissions are unknown. Viewing it runs no code.",
+      row.captureTruncated ? "Host capture truncated (32,768 shared UTF-16 units)." : "Host capture not flagged as truncated.",
+      "\n[code]\n" + row.code, "\n" + (row.channels || (row.status === "running" ? "Output available when the cell finishes." : "No output captured."))].join("\n");
   }
 }

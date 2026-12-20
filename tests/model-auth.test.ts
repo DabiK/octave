@@ -48,7 +48,7 @@ test("vrai login Pi : URL, retour manuel, stockage privé Harness et connexion a
     assert.equal(statSync(root).mode & 0o777, 0o700);
     for (const file of ["auth.json", "device-id"]) assert.equal(statSync(join(root, file)).mode & 0o777, 0o600);
     chmodSync(join(root, "auth.json"), 0o644);
-    await assert.rejects(createModelAuth(root), /Stockage de connexion Harness indisponible/);
+    await assert.rejects(createModelAuth(root), /Harness credential storage unavailable/);
   }
 });
 

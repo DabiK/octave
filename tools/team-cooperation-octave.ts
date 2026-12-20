@@ -47,7 +47,7 @@ let status = "completed";
 try {
   session = await AgentSession.start(access, selector, signal, {
     cwd: workspace,
-    resourceDiscovery: "none",
+    resourceDiscovery: "none", discovery: false,
     maxDepth: 1,
     maxModelCalls: 20,
     teamReminderEvery: Number(interval),

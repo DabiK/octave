@@ -33,12 +33,12 @@ export class Reminders {
   }
 
   handle(data: Record<string, unknown>, cell?: string) {
-    if (!cell || data.cell !== cell) return fail("Rappel réservé à la cellule active.");
+    if (!cell || data.cell !== cell) return fail("Reminders are only available in the active cell.");
     if (data.type === "reminder.list") return this.overview();
     if (data.type === "reminder.cancel") return typeof data.id === "string" && this.entries.delete(data.id);
-    if (this.entries.size >= 16) return fail("Au plus 16 rappels en attente par agent.");
+    if (this.entries.size >= 16) return fail("Each agent can have up to 16 pending reminders.");
     if (typeof data.message !== "string" || !data.message.trim() || data.message.length > 512)
-      return fail("Rappel de 1 à 512 caractères requis.");
+      return fail("Reminder text must be 1 to 512 characters long.");
     const trigger = this.trigger(data);
     const id = randomUUID();
     this.entries.set(id, { id, message: data.message.trim(), trigger });
@@ -58,26 +58,26 @@ export class Reminders {
   private trigger(data: Record<string, unknown>): Trigger {
     const { type, minutes, calls, space, lot } = data;
     if (type === "reminder.before") {
-      if (data.event !== "finish" || this.finishing) return fail("Seule la première remise du tour peut être différée.");
+      if (data.event !== "finish" || this.finishing) return fail("Only the first submission of the turn can be deferred.");
       return { kind: "finish" };
     }
     if (type === "reminder.on_change") {
-      if (typeof space !== "string" || (lot != null && typeof lot !== "string")) return fail("Espace ou lot invalide.");
+      if (typeof space !== "string" || (lot != null && typeof lot !== "string")) return fail("Invalid space or lot.");
       const version = this.revision(space, lot ?? undefined);
-      if (version === undefined) return fail("Espace ou lot indisponible. Vérifier les droits et le nom du lot.");
+      if (version === undefined) return fail("Space or lot unavailable. Check permissions and the lot name.");
       return { kind: "change", space, lot: lot ?? undefined, version };
     }
-    if (type !== "reminder.after" && type !== "reminder.every") return fail("Opération de rappel inconnue.");
+    if (type !== "reminder.after" && type !== "reminder.every") return fail("Unknown reminder operation.");
     if (calls != null) {
       if (type !== "reminder.after" || minutes != null || !positive(calls) || !Number.isSafeInteger(this.calls + calls))
-        return fail("Choisir un nombre entier positif d’appels ou un délai en minutes.");
+        return fail("Choose a positive whole number of calls or a delay in minutes.");
       return { kind: "calls", at: this.calls + calls };
     }
     const remaining = type === "reminder.every" ? data.count : 1;
     const interval = typeof minutes === "number" ? Math.round(minutes * 60000) : 0;
     const now = this.now();
     if (!positive(remaining) || !positive(interval) || !Number.isSafeInteger(now + interval * remaining))
-      return fail("Délai positif en minutes (au moins 1 ms) et nombre entier positif requis.");
+      return fail("Specify a positive delay in minutes (at least 1 ms) and a positive integer count.");
     return { kind: "minutes", at: now + interval, interval, remaining };
   }
 
@@ -116,7 +116,7 @@ export class Reminders {
       if (t.kind !== "minutes" || !t.remaining) this.entries.delete(id);
     }
     if (due.length) return {
-      text: "[Rappels personnels du tour, à confronter à la consigne actuelle] " + JSON.stringify(due),
+      text: "[Personal reminders for this turn. Check against the current instructions] " + JSON.stringify(due),
       kinds: due.map(r => r.kind),
     };
   }

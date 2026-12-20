@@ -16,11 +16,11 @@ Then("l'adresse de la page est celle du fil de la session", async function (this
 });
 
 When("j'ouvre la vue des cellules", async function (this: OctaveWorld) {
-  await this.app.tab(/^Cellules/).click();
+  await this.app.tab(/^Cells/).click();
 });
 
 When("j'ouvre la cellule {int} dans la vue des cellules", async function (this: OctaveWorld, number: number) {
-  await this.app.tab(/^Cellules/).click();
+  await this.app.tab(/^Cells/).click();
   await addresses(this).cell(number).click();
 });
 
@@ -43,12 +43,12 @@ When("j'avance dans le navigateur", async function (this: OctaveWorld) {
 
 Then("la vue des cellules est affichée", async function (this: OctaveWorld) {
   await expect(addresses(this).cells).toBeVisible();
-  await expect(this.app.tab(/^Cellules/)).toHaveAttribute("aria-current", "page");
+  await expect(this.app.tab(/^Cells/)).toHaveAttribute("aria-current", "page");
 });
 
 Then("le fil de la session est affiché", async function (this: OctaveWorld) {
   await expect(this.app.thread.root).toBeVisible();
-  await expect(this.app.tab("Fil")).toHaveAttribute("aria-current", "page");
+  await expect(this.app.tab("Thread")).toHaveAttribute("aria-current", "page");
   await this.app.composer.waitLive();
 });
 

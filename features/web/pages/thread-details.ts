@@ -17,19 +17,19 @@ export class ThreadDetails {
   }
 
   /** Réponse en cours d'écriture, relayée en direct avant que le journal ne publie le message. */
-  get streaming(): Locator { return this.thread.root.getByRole("article", { name: "Réponse en cours", exact: true }); }
+  get streaming(): Locator { return this.thread.root.getByRole("article", { name: "Responding", exact: true }); }
 
   /** Réponses complètes du fil, dans l'ordre. */
-  get answers(): Locator { return this.thread.root.getByRole("article", { name: "Réponse", exact: true }); }
+  get answers(): Locator { return this.thread.root.getByRole("article", { name: "Response", exact: true }); }
 
   /** Dernière réponse complète du fil. */
   get lastAnswer(): Locator { return this.answers.last(); }
 
   /** Mention d'une réponse encore réduite à l'extrait du journal. */
-  get excerptNotices(): Locator { return this.thread.root.getByText(/^Extrait du journal/); }
+  get excerptNotices(): Locator { return this.thread.root.getByText(/^Log excerpt/); }
 
   /** En-têtes de toutes les cellules du fil. */
-  get cellHeads(): Locator { return this.thread.root.getByRole("button", { name: /^Cellule \d+/ }); }
+  get cellHeads(): Locator { return this.thread.root.getByRole("button", { name: /^Cell \d+/ }); }
 
   /** Titre d'une cellule, sans son état : « Cellule 3 en erreur · import elf ». */
   title(number: number): Locator { return this.thread.cell(number).locator(".ellipsis"); }
@@ -63,7 +63,7 @@ export class ThreadDetails {
 
   /** Canaux de sortie proposés : « stdout », « erreur »… */
   channels(number: number): Locator {
-    return this.thread.cellBody(number).getByRole("tablist", { name: "Canaux de sortie" }).getByRole("tab");
+    return this.thread.cellBody(number).getByRole("tablist", { name: "Output channels" }).getByRole("tab");
   }
 
   /** Phrase d'explication dans le corps de la cellule (sortie non observée, trop volumineuse…). */

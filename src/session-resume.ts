@@ -51,27 +51,27 @@ export interface ResumeBase extends ResumeFiles {
 }
 export interface ResumeSaveOptions { directory: string; sessionId: string; timeoutMs?: number; checkpointEvery?: number }
 
-export const PYTHON_RESUME_MISSING = "variables Python non restaurées (la dernière sauvegarde n'a pas pu les copier)";
-export const COMPACTION_ARCHIVE_MISSING = "archive de compaction précédente indisponible";
-export const WIDGETS_RESUME_MISSING = "Widgets non restaurés : copie absente ou modifiée.";
+export const PYTHON_RESUME_MISSING = "Python variables were not restored (the last save could not copy them)";
+export const COMPACTION_ARCHIVE_MISSING = "previous compaction archive unavailable";
+export const WIDGETS_RESUME_MISSING = "Widgets were not restored because the snapshot is missing or has changed.";
 
 export function resumeCompaction(saved: ResumeTranscript | undefined, requested?: CompactMode): CompactMode {
   if (!saved) return requested ?? "on";
   const mode = saved.compaction ?? "off";
-  if (requested && requested !== mode) throw new AgentRunError(`Reprise refusée : la valeur sauvegardée est --compaction ${mode}.`);
+  if (requested && requested !== mode) throw new AgentRunError(`Resume denied. The saved setting is --compaction ${mode}.`);
   return mode;
 }
 
 export function limitResumeNames(names: string[]): string[] {
-  return names.length > 64 ? [...names.slice(0, 64), `… et ${names.length - 64} autres`] : names;
+  return names.length > 64 ? [...names.slice(0, 64), `… and ${names.length - 64} more`] : names;
 }
 
 export function resumeDelegation(saved: ResumeTranscript | undefined, subagents?: SubagentPolicy, maxDepth?: 1 | 2) {
   if (saved && subagents !== undefined && subagents !== saved.subagents) {
-    throw new AgentRunError(`Reprise refusée : la valeur sauvegardée est --subagents ${saved.subagents === "enabled" ? "on" : "off"}.`);
+    throw new AgentRunError(`Resume denied. The saved setting is --subagents ${saved.subagents === "enabled" ? "on" : "off"}.`);
   }
   if (saved && maxDepth !== undefined && maxDepth !== saved.maxDepth) {
-    throw new AgentRunError(`Reprise refusée : la valeur sauvegardée est --max-depth ${saved.maxDepth}.`);
+    throw new AgentRunError(`Resume denied. The saved setting is --max-depth ${saved.maxDepth}.`);
   }
   return { subagents: saved?.subagents ?? subagents ?? "enabled", maxDepth: saved?.maxDepth ?? maxDepth ?? 2 } as const;
 }
@@ -87,7 +87,7 @@ function readJson(path: string, name: string): Record<string, unknown> | null {
     const value: unknown = JSON.parse(readFileSync(path, "utf8"));
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   }
-  catch { throw new AgentRunError(`Reprise impossible : ${name} est illisible.`); }
+  catch { throw new AgentRunError(`Cannot resume. ${name} is unreadable.`); }
 }
 
 function readSessionIdentity(directory: string, id: string) {
@@ -97,7 +97,7 @@ function readSessionIdentity(directory: string, id: string) {
   const identity = readJson(path, "session.json");
   if (identity?.schemaVersion !== 1 || identity.sessionId !== id || typeof identity.cwd !== "string"
     || typeof identity.pid !== "number" || !Number.isSafeInteger(identity.pid) || identity.pid <= 0) {
-    throw new AgentRunError("Reprise impossible : session.json est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid session.json.");
   }
   return identity;
 }
@@ -151,7 +151,7 @@ function currentVersion(directory: string, pointerFile = pointerName): string | 
   if (!privateEntry(path, false, true)) return;
   const pointer = readJson(path, pointerName);
   if (typeof pointer?.version !== "string" || !versionName.test(pointer.version) || !Number.isSafeInteger(Number(pointer.version))) {
-    throw new AgentRunError("Reprise impossible : le pointeur current.json est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid current.json pointer.");
   }
   return pointer.version;
 }
@@ -162,13 +162,13 @@ function readWidgetMarker(value: unknown): ResumeTranscript["widgets"] | undefin
   if (!marker || typeof marker !== "object" || Array.isArray(value)
     || typeof marker.bytes !== "number" || !Number.isSafeInteger(marker.bytes) || marker.bytes < 0
     || typeof marker.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(marker.sha256)) {
-    throw new AgentRunError("Reprise impossible : transcript.json est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid transcript.json.");
   }
   return { bytes: marker.bytes, sha256: marker.sha256 };
 }
 
 function readTranscript(row: Record<string, unknown> | null, id: string, subagents: unknown): ResumeTranscript {
-  if (row?.schemaVersion !== 1) throw new AgentRunError("Reprise impossible : version de transcript.json inconnue.");
+  if (row?.schemaVersion !== 1) throw new AgentRunError("Cannot resume. Unknown transcript.json version.");
   if (row.sessionId !== id || typeof row.providerSessionId !== "string" || !row.providerSessionId
     || typeof row.model !== "string" || !/^[^/]+\/.+$/.test(row.model) || !EFFORT_LEVELS.includes(row.effort as ModelThinkingLevel)
     || (row.subagents !== undefined && row.subagents !== "enabled" && row.subagents !== "disabled")
@@ -180,7 +180,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
     || !Array.isArray(row.messages) || !row.messages.every((message: AgentMessage | null) => message
       && ["system", "user", "assistant", "toolResult"].includes(message.role)
       && (typeof message.content === "string" || Array.isArray(message.content)))) {
-    throw new AgentRunError("Reprise impossible : transcript.json est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid transcript.json.");
   }
   const widgets = readWidgetMarker(row.widgets);
   return { subagents: subagents === "disabled" ? "disabled" : "enabled", maxDepth: 2, python: "python", compaction: "off", ...row,
@@ -193,7 +193,7 @@ function manifest(directory: string): { saved: number; skipped: string[] } {
   const row = readJson(path, manifestName);
   if (row?.version !== 1 || !Array.isArray(row.savedNames) || !Array.isArray(row.skipped)
     || !row.skipped.every((entry: { name?: unknown } | null) => typeof entry?.name === "string")) {
-    throw new AgentRunError("Reprise impossible : le manifeste Python est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid Python manifest.");
   }
   return { saved: row.savedNames.length, skipped: row.skipped.map((entry: { name: string }) => entry.name) };
 }
@@ -203,8 +203,8 @@ async function checkInactive(root: string, directory: string, id: string): Promi
   privateEntry(join(directory, "presence.json"), false, true);
   let status: Awaited<ReturnType<typeof inspectSession>>["status"];
   try { ({ status } = await inspectSession(root, id, { tail: 0, protectLiveProcess: true })); }
-  catch { throw new AgentRunError("Reprise impossible : le journal de la session est illisible."); }
-  if (status === "active") throw new AgentRunError(`La session ${id} est encore active. Fermez-la avant de la reprendre.`);
+  catch { throw new AgentRunError("Cannot resume. The session log is unreadable."); }
+  if (status === "active") throw new AgentRunError(`Session ${id} is still active. Close it before resuming.`);
 }
 
 function readHistory(path: string): RuntimeHistory {
@@ -212,7 +212,7 @@ function readHistory(path: string): RuntimeHistory {
   const history = readJson(path, "history.json");
   if (typeof history?.sequence !== "number" || !Number.isSafeInteger(history.sequence) || history.sequence < 0 || !Array.isArray(history.outputs)
     || !history.outputs.every((row: unknown) => Array.isArray(row) && typeof row[0] === "string" && row[1] && typeof row[1] === "object")) {
-    throw new AgentRunError("Reprise impossible : history.json est invalide.");
+    throw new AgentRunError("Cannot resume. Invalid history.json.");
   }
   return { sequence: history.sequence, outputs: history.outputs };
 }
@@ -264,7 +264,7 @@ function verify(directory: string, snapshot: string | null, textOnly = false) {
   const expected = textOnly ? { "transcript.json": files?.["transcript.json"], "history.json": files?.["history.json"] } : files;
   if (row?.schemaVersion !== 1 || row.generation !== basename(directory)
     || JSON.stringify(expected) !== JSON.stringify(integrityFiles(directory, snapshot))) {
-    throw new AgentRunError("Empreinte de sauvegarde invalide.");
+    throw new AgentRunError("Invalid snapshot digest.");
   }
 }
 
@@ -279,7 +279,7 @@ function readGeneration(resume: string, version: string, id: string, subagents: 
   if (textOnly && snapshot) {
     verify(versionDirectory, null, true);
     return { transcript: { ...transcript, python: null }, history, versionDirectory, snapshot: null, skipped: [],
-      warning: "Copie Python endommagée. Seuls la conversation et l’historique vérifiés ont été restaurés." };
+      warning: "Python snapshot damaged. Only the verified conversation and history were restored." };
   }
   const widgets = snapshot ? readWidgets(versionDirectory, transcript.widgets) : {};
   const widgetFields = { ...(widgets.widgets ? { widgets: widgets.widgets } : {}), ...(widgets.warning ? { warning: widgets.warning } : {}) };
@@ -327,15 +327,15 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
     try {
       version = pointer === "receipt" ? receipt?.generation : currentVersion(resume, pointer);
       if (!version || seen.has(version)) continue;
-      if (typeof version !== "string" || !versionName.test(version)) throw new AgentRunError("Génération de reprise invalide.");
+      if (typeof version !== "string" || !versionName.test(version)) throw new AgentRunError("Invalid resume generation.");
       seen.add(version);
       const base = readGeneration(resume, version, id, subagents);
       if (pointer === "receipt" && base.transcript.requestKey !== receipt?.key) continue;
       if (complete && !completeCopy(base)) continue;
       const addWarning = (message: string) => { base.warning = base.warning ? `${base.warning} ${message}` : message; };
-      if (pointer === "receipt") addWarning("Pointeur indisponible. Génération vérifiée retrouvée grâce au reçu.");
-      else if (pointer !== pointerName) addWarning("Reprise de la génération complète précédente. Vérifier les effets des actions plus récentes avant toute relance.");
-      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Dernière copie Python incomplète. Une génération antérieure est accessible avec --resume " + id + "@complete.");
+      if (pointer === "receipt") addWarning("Pointer unavailable. Recovered the verified generation from the receipt.");
+      else if (pointer !== pointerName) addWarning("Resuming from the previous complete generation. Check the effects of more recent actions before retrying.");
+      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Latest Python snapshot incomplete. To access an earlier generation, use --resume " + id + "@complete.");
       return base;
     } catch (cause) {
       if (cause instanceof UnsafeEntry) throw cause;
@@ -349,7 +349,7 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
     }
   }
   if (text) return text;
-  throw error ?? new AgentRunError("Aucune sauvegarde de reprise trouvée.");
+  throw error ?? new AgentRunError("No saved session found to resume.");
 }
 
 export async function loadResume(root: string, cwd: string, prefix?: string, onSkipped?: (id: string, reason: string) => void): Promise<ResumeBase> {
@@ -358,8 +358,8 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
   const id = prefix?.replace(/@complete$/, "").toLowerCase();
   const ids = privateEntry(root, true, true) ? readdirSync(root).filter(name => SESSION_ID_PATTERN.test(name)) : [];
   const matches = id === undefined ? ids : ids.filter(name => name.startsWith(id));
-  if (id !== undefined && (!id || matches.length === 0)) throw new AgentRunError("Identifiant de session inconnu.");
-  if (id !== undefined && matches.length > 1) throw new AgentRunError("Identifiant de session ambigu. Précisez le préfixe.");
+  if (id !== undefined && (!id || matches.length === 0)) throw new AgentRunError("Unknown session ID.");
+  if (id !== undefined && matches.length > 1) throw new AgentRunError("Ambiguous session ID. Use a longer prefix.");
   let selected: ResumeBase | undefined, selectedTime = -Infinity;
   const invalid: { id: string; time: number; error: unknown }[] = [];
   for (const match of matches.sort()) {
@@ -379,7 +379,7 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
     try {
       const identity = readSessionIdentity(directory, match);
       if (identity.cwd !== cwd) {
-        if (id !== undefined) throw new AgentRunError(`Reprise refusée : relancez la commande dans le dossier ${identity.cwd}.`);
+        if (id !== undefined) throw new AgentRunError(`Resume denied. Run the command again in ${identity.cwd}.`);
         continue;
       }
       if (id !== undefined) await checkInactive(root, directory, match);
@@ -393,22 +393,22 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
       let base: ResumeBase;
       if (entry && (row?.generation || privateEntry(join(resume, pointerName), false, true) || privateEntry(join(resume, "previous.json"), false, true))) {
         base = generation(resume, match, identity.subagents, complete, row);
-        if (unreadableReceipt) base.warning = [base.warning, "Dernier reçu illisible. Vérifier les actions récentes avant de poursuivre."].filter(Boolean).join(" ");
+        if (unreadableReceipt) base.warning = [base.warning, "Latest receipt unreadable. Check recent actions before continuing."].filter(Boolean).join(" ");
       } else {
         if (!row || complete) continue;
         // Crash après l'accusé, avant la première publication. La session source demeure immuable.
         let prior: ResumeBase | undefined;
         if (row.origin) {
           const { sessionId: source, version } = row.origin;
-          if (!SESSION_ID_PATTERN.test(source) || !versionName.test(version)) throw new AgentRunError("Source de reprise invalide.");
+          if (!SESSION_ID_PATTERN.test(source) || !versionName.test(version)) throw new AgentRunError("Invalid resume source.");
           let parent = identity;
           const seen = new Set<string>();
           do {
             const ancestor = parent.resumedFrom;
-            if (typeof ancestor !== "string" || !SESSION_ID_PATTERN.test(ancestor) || seen.has(ancestor)) throw new AgentRunError("Source étrangère à la lignée.");
+            if (typeof ancestor !== "string" || !SESSION_ID_PATTERN.test(ancestor) || seen.has(ancestor)) throw new AgentRunError("Source belongs to a different session lineage.");
             seen.add(ancestor);
             parent = readSessionIdentity(join(root, ancestor), ancestor);
-            if (parent.cwd !== cwd) throw new AgentRunError("Dossier de reprise incompatible.");
+            if (parent.cwd !== cwd) throw new AgentRunError("Incompatible resume directory.");
           } while (parent.sessionId !== source);
           const origin = join(root, source, "resume");
           privateEntry(origin, true);
@@ -433,9 +433,9 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
         }
         base.interrupted = earlier;
         const unknown = [...earlier, row].reduce((n, r) => n + r.operations.filter(op => op.state === "unknown").length, 0);
-        const note = row.result ? "Résultat enregistré. Vérifier la dernière sauvegarde et les effets avant de poursuivre."
-          : "Demande interrompue. Vérifier les effets déjà produits avant de poursuivre. Aucun rejeu automatique.";
-        base.warning = [base.warning, note, earlier.length ? `${earlier.length} demande(s) antérieure(s) à vérifier.` : "", unknown ? `${unknown} cellule(s) à l’issue inconnue.` : ""].filter(Boolean).join(" ");
+        const note = row.result ? "Result recorded. Check the latest snapshot and side effects before continuing."
+          : "Request interrupted. Check existing side effects before continuing. No automatic replay.";
+        base.warning = [base.warning, note, earlier.length ? `Earlier requests to check: ${earlier.length}.` : "", unknown ? `Cells with unknown outcomes: ${unknown}.` : ""].filter(Boolean).join(" ");
       }
       time = Math.max(Date.parse(base.transcript.savedAt), Date.parse(row?.acceptedAt ?? "") || 0);
       privateEntry(join(directory, "events.jsonl"), false);
@@ -449,13 +449,13 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
   invalid.sort((a, b) => b.time - a.time);
   if (!selected) {
     if (invalid.length) throw invalid[0]!.error;
-    throw new AgentRunError("Aucune sauvegarde de reprise trouvée.");
+    throw new AgentRunError("No saved session found to resume.");
   }
   if (id === undefined) {
     const { sessionId, savedAt } = selected.transcript;
     await checkInactive(root, join(root, sessionId), sessionId);
     for (const { id, time, error } of invalid) {
-      if (time >= Date.parse(savedAt)) onSkipped?.(id.slice(0, 8), error instanceof Error ? error.message : "Sauvegarde illisible.");
+      if (time >= Date.parse(savedAt)) onSkipped?.(id.slice(0, 8), error instanceof Error ? error.message : "Unreadable snapshot.");
     }
   }
   return selected;
@@ -551,7 +551,7 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
         await rm(next, { recursive: true, force: true });
         throw error;
       }
-      pythonFailure = error instanceof Error ? error.message : "Échec de la copie Python.";
+      pythonFailure = error instanceof Error ? error.message : "Python snapshot failed.";
       await rm(python, { recursive: true, force: true });
     }
   }

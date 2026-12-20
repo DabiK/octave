@@ -28,9 +28,9 @@ export function DetailResizer({ control }: { control: DetailWidthControl }) {
     control.end();
   };
   return (
-    <div ref={handle} class={`detail-resizer ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="Largeur du détail de la variable"
+    <div ref={handle} class={`detail-resizer ${dragging ? "dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="Variable detail width"
       aria-valuemin={DETAIL_WIDTH.min} aria-valuemax={control.max(container)} aria-valuenow={control.get(container)} tabIndex={0}
-      title="Glisser pour élargir ou resserrer le détail · double-clic : largeur d’origine"
+      title="Drag to resize the detail pane · Double-click to reset"
       onPointerDown={event => {
         if (event.button !== 0) return;
         event.preventDefault();

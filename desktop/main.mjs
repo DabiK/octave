@@ -28,7 +28,7 @@ let quittingSince = 0, failure;
 /** Un Cmd+Q venu ce délai après la première demande d'arrêt (fermeture, Cmd+Q, signal, échec) quitte sans attendre le lanceur. Plus tôt, c'est la même demande, faite deux fois. */
 const FORCE_AFTER_MS = 1500;
 
-const fail = message => process.stderr.write(`[erreur] ${maskKey(message)}\n`);
+const fail = message => process.stderr.write(`[error] ${maskKey(message)}\n`);
 // Les avertissements de Node et d'Electron (« Failed to load URL … ») passent au terminal sans la clé du lien.
 process.removeAllListeners("warning");
 process.on("warning", warning => process.stderr.write(`${warning.name}: ${maskKey(warning.message)}\n`));
@@ -36,9 +36,9 @@ process.on("warning", warning => process.stderr.write(`${warning.name}: ${maskKe
 function prepare() {
   const options = windowArgs(process.argv, process.defaultApp);
   const home = findHome(process.env, app.getAppPath(), existsSync);
-  if (!home) throw new Error("Dépôt d’Octave introuvable : définissez OCTAVE_HOME.");
+  if (!home) throw new Error("Octave repository not found. Set OCTAVE_HOME.");
   const folder = workFolder(options.folder, process.cwd());
-  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`Dossier de travail introuvable : ${folder}`);
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`Working folder not found: ${folder}`);
   return { node: nodeCommand(process.env), launch: join(home, "gui/server/launch.ts"), folder, args: options.launcher };
 }
 
@@ -46,21 +46,21 @@ function prepare() {
 function startLauncher({ node, launch, folder, args }) {
   launcher = spawn(node, [launch, ...args], { cwd: folder, env: process.env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
   launcher.once("error", error => {
-    fail(`Lancement de ${node} impossible (${error.message}). Définissez OCTAVE_NODE : un Node 24 ou plus récent.`);
+    fail(`Could not start ${node} (${error.message}). Set OCTAVE_NODE to Node.js 24 or later.`);
     app.exit(1);
   });
   launcher.once("exit", (code, signal) => {
     // Arrêté à la demande ou de lui-même (échec, moteurs arrêtés) : la fenêtre se ferme, l'erreur est au terminal.
     const requested = quitting;
     quitting = true;
-    if (code === null && !requested) fail(`Lanceur arrêté par ${signal}.`);
+    if (code === null && !requested) fail(`Launcher stopped by ${signal}.`);
     if (window && !window.isDestroyed()) window.destroy();
     app.exit(failure ?? code ?? (requested ? 0 : 1));
   });
   launcher.once("message", message => {
     if (quitting) return;
     const link = launcherLink(message);
-    if (!link) { fail("Le lanceur a donné un lien que la fenêtre refuse."); stop(1); return; }
+    if (!link) { fail("The window rejected the link supplied by the launcher."); stop(1); return; }
     origin = new URL(link).origin;
     openWindow(link);
   });
@@ -79,7 +79,7 @@ function openWindow(link) {
   // Une autre navigation de la page remplace le premier chargement (ERR_ABORTED) : ce n'est pas un échec.
   window.loadURL(link).catch(error => {
     if (quitting || error.code === "ERR_ABORTED") return;
-    fail(`Page du lanceur injoignable (${error.code ?? "erreur inconnue"}).`);
+    fail(`Could not reach the launcher page (${error.code ?? "unknown error"}).`);
     stop(1);
   });
 }
@@ -99,7 +99,7 @@ function stop(status) {
 /** Cmd+Q. Répété pendant un arrêt qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture du canal IPC. */
 function quit() {
   if (!quitting || !running() || Date.now() - quittingSince < FORCE_AFTER_MS) { stop(); return; }
-  fail("Le lanceur ne s’est pas encore arrêté : la fenêtre quitte sans l’attendre, il arrêtera ses moteurs de lui-même.");
+  fail("The launcher is still shutting down. The window will close now and the launcher will stop its engines.");
   app.exit(1);
 }
 
@@ -114,7 +114,7 @@ app.on("web-contents-created", (_event, contents) => {
   // target=_blank (liens du fil, page de connexion) : navigateur du système pour une adresse web, jamais une fenêtre Electron.
   contents.setWindowOpenHandler(({ url }) => {
     const target = externalLink(url);
-    if (target) shell.openExternal(target).catch(() => fail(`Ouverture impossible dans le navigateur : ${target}`));
+    if (target) shell.openExternal(target).catch(() => fail(`Could not open in the browser: ${target}`));
     return { action: "deny" };
   });
 });

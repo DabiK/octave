@@ -169,13 +169,13 @@ function journal(state: AppState, event: JournalEvent): void {
     }
     case "resume_checkpoint":
     case "resume_saved":
-      if (session) session.save = `Sauvegarde ${data.state === "complete" ? "complète" : "partielle"} · tour ${Number(data.turns) || 0}`;
+      if (session) session.save = `Save ${data.state === "complete" ? "complete" : "partial"} · turn ${Number(data.turns) || 0}`;
       break;
     case "resume_save_failed":
-      if (session && !data.transcriptSaved) session.save = `Sauvegarde en échec · dernier tour enregistré ${Number(data.turns) || 0}`;
+      if (session && !data.transcriptSaved) session.save = `Save failed · last saved turn ${Number(data.turns) || 0}`;
       state.thread.push({ kind: "note", key: key(state, "t"), text: data.transcriptSaved
-        ? "Conversation sauvegardée. Copie Python indisponible."
-        : `Sauvegarde en échec. Dernier tour enregistré · ${Number(data.turns) || 0}.` });
+        ? "Conversation saved. Python snapshot unavailable."
+        : `Save failed. Last saved turn · ${Number(data.turns) || 0}.` });
       break;
     case "session_resumed": {
       if (session && typeof data.from === "string" && data.from) session.resumedFrom = data.from;
@@ -183,14 +183,14 @@ function journal(state: AppState, event: JournalEvent): void {
       // Ce que la reprise a rechargé : la conversation, puis les variables du Python relancé (`python: null` : copie absente).
       const count = (value: unknown, word: string, agreed = "") => {
         const n = Number(value) || 0;
-        return `${n} ${word}${n > 1 ? "s" : ""}${agreed ? ` ${agreed}${n > 1 ? "s" : ""}` : ""}`;
+        return `${n} ${word}${n !== 1 ? "s" : ""}${agreed ? ` ${agreed}` : ""}`;
       };
       const failed = Array.isArray(data.failed) ? data.failed.length : 0;
-      const python = data.python === null ? " · Python relancé, variables non restaurées : la dernière sauvegarde n’a pas pu les copier"
-        : data.python === "python" ? ` · Python relancé, ${count(data.restored, "variable", "restaurée")}${failed ? `, ${failed} non restaurée${failed > 1 ? "s" : ""}` : ""}`
+      const python = data.python === null ? " · Python restarted. Variables could not be restored because the last save could not copy them"
+        : data.python === "python" ? ` · Python restarted, ${count(data.restored, "variable", "restored")}${failed ? `, ${failed} not restored` : ""}`
         : "";
-      const widgets = typeof data.widgets === "number" && data.widgets > 0 ? `, ${count(data.widgets, "widget", "rouvert")}` : "";
-      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session reprise · ${count(data.turns, "tour")} et ${count(data.messages, "message")} retrouvés${widgets}${python}.` });
+      const widgets = typeof data.widgets === "number" && data.widgets > 0 ? `, ${count(data.widgets, "widget", "reopened")}` : "";
+      state.thread.push({ kind: "note", key: key(state, "t"), text: `Session resumed · ${count(data.turns, "turn")} and ${count(data.messages, "message")} recovered${widgets}${python}.` });
       break;
     }
     case "agent_created": case "agent_configured": {
@@ -273,7 +273,7 @@ function journal(state: AppState, event: JournalEvent): void {
       state.thread.push({ kind: "interrupted", key: key(state, "t"), turnId });
       break;
     case "turn_failed":
-      if (main) failure(state, turnId ?? `seq:${event.seq}`, excerpt(data.reason)?.text ?? "Échec du tour.", false);
+      if (main) failure(state, turnId ?? `seq:${event.seq}`, excerpt(data.reason)?.text ?? "Turn failed.", false);
       break;
     case "session_finished":
       if (session) session.activity = "closed";
@@ -429,7 +429,7 @@ function trace(state: AppState, event: Fields & { type: string }): void {
   }
   if (!cell) return; // Jamais de cellule inventée à partir d'une trace : le journal fait foi.
   if (event.type === "cell_start" && typeof event.code === "string") {
-    setCode(cell, { text: event.code, truncated: event.code.endsWith("[… code tronqué]") });
+    setCode(cell, { text: event.code, truncated: event.code.endsWith("[… code truncated]") || event.code.endsWith("[… code tronqué]") });
   } else if (event.type === "cell_end" && isFields(event.result)) {
     const outcome = event.result, error = isFields(outcome.error) ? outcome.error : {};
     const outputs: Record<string, string> = {};
@@ -441,7 +441,7 @@ function trace(state: AppState, event: Fields & { type: string }): void {
     cell.output = "observed";
     cell.outputTruncated = outcome.truncated === true || event.outputTruncated === true;
   } else if (event.type === "cell_failure") {
-    cell.outputs = { erreur: (isFields(event.error) ? str(event.error.message) : undefined) ?? "Échec du runtime Python." };
+    cell.outputs = { erreur: (isFields(event.error) ? str(event.error.message) : undefined) ?? "Python runtime failed." };
     cell.output = "observed";
     cell.outputTruncated = event.outputTruncated === true;
   }
@@ -562,7 +562,7 @@ export function needsConnection(state: AppState): boolean {
 
 export { initialState };
 export type { ThreadItem };
-export const agentStatusLabel: Record<AgentStatus, string> = { running: "en cours", done: "terminé", error: "échec", cancelled: "annulé" };
+export const agentStatusLabel: Record<AgentStatus, string> = { running: "running", done: "finished", error: "failed", cancelled: "cancelled" };
 
 /** Une réorientation publiée par le journal quitte l'attente : celle dont le texte correspond, pas la plus ancienne (un autre client peut en avoir envoyé une). */
 function settleSteer(state: AppState, text: string, truncated: boolean): void {

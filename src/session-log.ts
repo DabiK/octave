@@ -51,7 +51,7 @@ function privateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.isSymbolicLink() || process.getuid && stat.uid !== process.getuid()
-    || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new Error("Le dossier des journaux doit être privé (0700), détenu par l'utilisateur et sans lien symbolique.");
+    || process.platform !== "win32" && (stat.mode & 0o077) !== 0) throw new Error("The log directory must be private (0700), owned by the user and free of symbolic links.");
 }
 function publicText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -139,7 +139,7 @@ export class SessionLog {
     this.pulse();
     this.heartbeat = setInterval(() => this.pulse(), 2000);
     this.heartbeat.unref();
-    if (this.failed) { clearInterval(this.heartbeat); closeSync(this.fd); this.closed = true; throw new Error("Impossible d'initialiser le journal de session."); }
+    if (this.failed) { clearInterval(this.heartbeat); closeSync(this.fd); this.closed = true; throw new Error("Could not initialize the session log."); }
   }
 
   addSecrets(values: Iterable<string>): void { this.secrets = addSecretVariants(this.secrets, values); }
@@ -280,7 +280,7 @@ export class SessionLog {
           const failure = providerFailure(event.message);
           this.record("assistant_message", { excerpt: this.excerpt(text), stopReason: event.message.stopReason,
             ...(callId ? { callId } : {}), ...(usage ? { usage } : {}),
-            ...(event.message.stopReason === "error" ? { error: failure ? failureMessage(failure) : "Échec du fournisseur (diagnostic brut omis).", ...failureFields(failure), ...(failure?.retries ? { retries: failure.retries } : {}) } : {}) }, agentId);
+            ...(event.message.stopReason === "error" ? { error: failure ? failureMessage(failure) : "Provider error (raw diagnostic omitted).", ...failureFields(failure), ...(failure?.retries ? { retries: failure.retries } : {}) } : {}) }, agentId);
         }
         if (event.type === "tool_execution_start") {
           const code = event.toolName === "python_repl" && typeof event.args?.code === "string" ? event.args.code : undefined;
@@ -377,7 +377,7 @@ export class SessionLog {
           this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
         case "cell_failure":
           this.flushPythonActivity(agentId, cellId);
-          this.record("cell_error", { ...links, error: "Cellule Python interrompue ou échouée." }, agentId, origin); break;
+          this.record("cell_error", { ...links, error: "Python cell interrupted or failed." }, agentId, origin); break;
         case "runtime_event": {
           const runtime = event.event as { event?: string; text?: string; ename?: unknown; data?: { type?: string } } | undefined;
           // Le principal n'exécute qu'un outil à la fois. Les requêtes hôte n'ont pas d'identifiant de cellule fiable.
@@ -389,12 +389,12 @@ export class SessionLog {
           } else if (runtime?.event === "error") {
             this.flushPythonActivity(agentId, cellId);
             // Le type d'exception est un nom : masqué puis borné. Le texte et la trace restent omis.
-            this.record("python_error", { ...links, error: "Erreur Python (texte runtime omis).",
+            this.record("python_error", { ...links, error: "Python error (runtime text omitted).",
               ...(typeof runtime.ename === "string" && runtime.ename ? { errorType: this.clean(runtime.ename).slice(0, 120) } : {}) }, agentId, cellId === null ? null : origin);
           }
           break;
         }
-        case "repl_failure": this.record("tool_error", { ...links, error: "Exécution Python interrompue ou échouée." }, agentId); break;
+        case "repl_failure": this.record("tool_error", { ...links, error: "Python execution interrupted or failed." }, agentId); break;
         case "task_finished": {
           const result = event.result as { status?: unknown; artifact?: unknown; checks?: unknown; remaining?: unknown } | null;
           this.record("task_finished", { status: result?.status, result: this.excerpt(JSON.stringify(publicValue(result)) ?? "null") }, agentId); break;
@@ -449,7 +449,7 @@ export class SessionLog {
   error(message: string): void { this.record("session_error", { error: this.excerpt(message) }); }
   turnFailed(reason: string, turnId = this.turnId): void { this.record("turn_failed", { reason: this.excerpt(reason) }, "main", turnId); }
   finish(status: FinalStatus): void {
-    if (this.closed) { if (this.failed) throw new SessionLogError("Journal de session incomplet : écriture ou fermeture échouée."); return; }
+    if (this.closed) { if (this.failed) throw new SessionLogError("Incomplete session log. Write or close failed."); return; }
     clearInterval(this.heartbeat);
     for (const unsubscribe of this.unsubscribers.values()) unsubscribe();
     this.unsubscribers.clear();
@@ -462,13 +462,13 @@ export class SessionLog {
     this.pulse();
     this.closed = true;
     try { closeSync(this.fd); } catch { this.fail(); }
-    if (this.failed) throw new SessionLogError("Journal de session incomplet : écriture ou fermeture échouée.");
+    if (this.failed) throw new SessionLogError("Incomplete session log. Write or close failed.");
   }
 }
 
 export const SESSION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function directoryFor(root: string, id: string): string {
-  if (!SESSION_ID_PATTERN.test(id)) throw new Error("Identifiant session invalide (UUID complet requis).");
+  if (!SESSION_ID_PATTERN.test(id)) throw new Error("Invalid session ID (full UUID required).");
   return join(root, id);
 }
 /** Sums the usage journaled per response; cost is from the provider only if every summed response said so. */
@@ -486,9 +486,9 @@ function addUsage(worker: Record<string, unknown>, value: unknown, responses = 1
 export async function inspectSession(root: string, id: string, options: { worker?: string; tail?: number; now?: number; protectLiveProcess?: boolean } = {}): Promise<SessionInspection> {
   const directory = directoryFor(root, id);
   const identity: SessionIdentity = JSON.parse(readFileSync(join(directory, "session.json"), "utf8"));
-  if (identity.schemaVersion !== 1 || identity.sessionId !== id) throw new Error("Identité session invalide.");
+  if (identity.schemaVersion !== 1 || identity.sessionId !== id) throw new Error("Invalid session identity.");
   const tail = options.tail ?? 30;
-  if (!Number.isSafeInteger(tail) || tail < 0 || tail > 1000) throw new Error("--tail doit être compris entre 0 et 1000.");
+  if (!Number.isSafeInteger(tail) || tail < 0 || tail > 1000) throw new Error("--tail must be between 0 and 1000.");
   let presence: { at?: string; activity?: string; status?: string } = {};
   try { presence = JSON.parse(readFileSync(join(directory, "presence.json"), "utf8")); } catch { /* Incomplete presence is uncertain. */ }
   const workers: Record<string, Record<string, unknown>> = {};
@@ -548,7 +548,7 @@ export async function inspectSession(root: string, id: string, options: { worker
     else if (["finished", "error", "cancelled"].includes(status) && agentId === "main") worker.status = status;
   }
   const selectedWorkers = Object.fromEntries(Object.entries(workers).filter(([key, worker]) => !options.worker || key === options.worker || worker.name === options.worker));
-  if (options.worker && !Object.keys(selectedWorkers).length) throw new Error("Worker introuvable dans cette session.");
+  if (options.worker && !Object.keys(selectedWorkers).length) throw new Error("Worker not found in this session.");
   return { identity, status, activity: presence.activity ?? "unknown", heartbeatAt: presence.at ?? null, incompleteTail, loggingError, workers: selectedWorkers, events };
 }
 

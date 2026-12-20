@@ -11,8 +11,8 @@ import "./workflows.css";
 
 const headline = (run: Workflow) => run.origin === "factory" ? run.id : run.name;
 const identity = (run: Workflow) => run.origin + "-" + run.id;
-const count = (value: number) => value.toLocaleString("fr-FR");
-const date = (seconds: number) => new Date(seconds * 1000).toLocaleString("fr-FR",
+const count = (value: number) => value.toLocaleString("en-US");
+const date = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-US",
   { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const current = (run: Workflow) => {
   if (run.status === "done") return;
@@ -30,9 +30,9 @@ function Meter({ run }: { run: Workflow }) {
   if (run.origin === "python") {
     const { stages, metrics, hasCounters } = summarize(run);
     const parts = metrics.map(m => count(m.count) + " " + m.label);
-    if (stages.length && hasCounters) parts.unshift(plural(stages.length, "étape"));
-    return <div class="wf-brief">{parts.join(" · ") || plural(run.steps.length, "appel")}
-      {run.truncated && " · Partiel"}</div>;
+    if (stages.length && hasCounters) parts.unshift(plural(stages.length, "step"));
+    return <div class="wf-brief">{parts.join(" · ") || plural(run.steps.length, "call")}
+      {run.truncated && " · Partial"}</div>;
   }
   const done = run.steps.filter(s => s.status === "done").length;
   return <div class="wf-progress">
@@ -60,7 +60,7 @@ function Evidence({ step, now, initial }: { step: Step; now: number; initial: bo
       {step.detail && <div class="wf-detail">{step.detail}</div>}
       {step.patch && <pre class="wf-code">{step.patch.trimEnd().split("\n").map((line, i) =>
         <span key={i} class={line.startsWith("+") ? "wf-add" : line.startsWith("-") ? "wf-del" : ""}>{line}{"\n"}</span>)}</pre>}
-      {step.stats && <div class="wf-meta">{step.stats.calls} appel{step.stats.calls > 1 ? "s" : ""} · {step.stats.cells} cellule{step.stats.cells > 1 ? "s" : ""} · {count(step.stats.tokens)} tokens</div>}
+      {step.stats && <div class="wf-meta">{step.stats.calls} call{step.stats.calls !== 1 ? "s" : ""} · {step.stats.cells} cell{step.stats.cells !== 1 ? "s" : ""} · {count(step.stats.tokens)} tokens</div>}
     </div>}
   </li>;
 }
@@ -70,9 +70,9 @@ function CallDetails({ call, now, rank }: { call: Call; now: number; rank: numbe
   const state = groupStatus(steps);
   return <details class="wf-call" data-state={state}>
     <summary>
-      <ChevronRight /><span>Passage {rank}</span>
-      <span class="wf-meta">{plural(steps.length - 1, "sous-appel")}</span>
-      {state === "running" && steps.some(issue) && <span class="bad-text">Défaut</span>}
+      <ChevronRight /><span>Run {rank}</span>
+      <span class="wf-meta">{plural(steps.length - 1, "subcall")}</span>
+      {state === "running" && steps.some(issue) && <span class="bad-text">Error</span>}
       <span class="grow" /><span class="wf-tag">{labels[state]}</span>
     </summary>
     <ol class="wf-steps">{steps.map(s =>
@@ -95,8 +95,8 @@ function StageRow({ stage, now }: { stage: Stage; now: number }) {
       <span class="wf-point" aria-hidden="true">{status === "done" ? <Check /> : issues ? "!" : ""}</span>
       <span class="wf-stage-title">
         <strong>{stage.name}</strong>
-        <span class="wf-meta">{caption.join(" · ") || (calls.length > 1 ? plural(calls.length, "passage") : duration(first.entry, now))}</span>
-        {issues > 0 && <span class="bad-text small">{plural(issues, "appel en défaut", "appels en défaut")}</span>}
+        <span class="wf-meta">{caption.join(" · ") || (calls.length > 1 ? plural(calls.length, "run") : duration(first.entry, now))}</span>
+        {issues > 0 && <span class="bad-text small">{plural(issues, "failed call", "failed calls")}</span>}
       </span>
       {calls.length > 1 && <span class="wf-times">{status === "running" ? finished + "/" + calls.length : "× " + calls.length}</span>}
       <span class="wf-tag">{labels[status]}</span>
@@ -119,34 +119,34 @@ function PythonDetail({ run, now, state }: { run: Workflow; now: number; state: 
   return <>
     <div class="wf-meta">Python · {date(run.started)} · {duration(root, now) || labels[root.status]}</div>
     {run.status === "running" && <div class="wf-next wf-follow" role="status">
-      <span class="peek-dot" />{last ? "En cours · " + last.name : "Appel principal en cours"}
+      <span class="peek-dot" />{last ? "Running · " + last.name : "Main call in progress"}
     </div>}
-    {errors.length > 0 && <div class="wf-next bad-text">{plural(errors.length, "appel en défaut", "appels en défaut")} · {errors.at(-1)?.name}</div>}
-    {metrics.length > 0 && <div class="wf-results" aria-label="Bilan observé">
+    {errors.length > 0 && <div class="wf-next bad-text">{plural(errors.length, "failed call", "failed calls")} · {errors.at(-1)?.name}</div>}
+    {metrics.length > 0 && <div class="wf-results" aria-label="Observed results">
       {metrics.map(m => <div key={m.label}><strong>{count(m.count)}</strong><span>{m.label}</span></div>)}
     </div>}
-    {stages.length === 0 && <div class="wf-next">1 appel · Aucune sous-étape enregistrée</div>}
+    {stages.length === 0 && <div class="wf-next">1 call · No substeps recorded</div>}
     {stages.length > 0 && <>
-      <div class="wf-subtitle"><strong>{plural(stages.length, "étape")}</strong><span>{plural(run.steps.length, "appel")} au total</span></div>
+      <div class="wf-subtitle"><strong>{plural(stages.length, "step")}</strong><span>{plural(run.steps.length, "call")} in total</span></div>
       <ol class="wf-steps wf-stages">{stages.map(stage =>
         <StageRow key={stage.calls[0]!.entry.id} stage={stage} now={now} />)}</ol>
     </>}
     {report && <details class="wf-report">
       <summary>
         <span>
-          <strong>Compte rendu du tour</strong>
-          <span class="wf-meta">Même créneau que la cellule {report.cell} · toutes exécutions confondues</span>
+          <strong>Turn report</strong>
+          <span class="wf-meta">Overlaps with cell {report.cell} · across all runs</span>
           {check && <span class="wf-preview">{check}</span>}
         </span>
         <ChevronRight />
       </summary>
       <Markdown text={report.message.text} />
       {report.message.task?.checks.map((text, i) => <p class="wf-check" key={i}>{text}</p>)}
-      {report.message.truncated && <div class="wf-meta">Extrait du journal</div>}
+      {report.message.truncated && <div class="wf-meta">Log excerpt</div>}
     </details>}
-    {!report && run.status !== "running" && <p class="wf-meta wf-hint">La trace Python conserve les actions et leur état. Les valeurs de retour restent privées.</p>}
+    {!report && run.status !== "running" && <p class="wf-meta wf-hint">The Python trace records actions and their status. Return values stay private.</p>}
     <details class="wf-history">
-      <summary>Appel principal · {root.detail} · {run.id.slice(0, 8)}</summary>
+      <summary>Main call · {root.detail} · {run.id.slice(0, 8)}</summary>
       <ol class="wf-steps"><Evidence step={root} now={now} initial /></ol>
     </details>
   </>;
@@ -158,16 +158,16 @@ function FactoryDetail({ run, now }: { run: Workflow; now: number }) {
   const tokens = [...run.steps, ...previous].reduce((n, s) => n + (s.stats?.tokens ?? 0), 0);
   const output = run.steps.findLast(s => s.status === "done" && s.detail && s.kind !== "baseline");
   return <>
-    <div class="wf-meta">{run.name} · {run.model ?? "Scénarisé"}
+    <div class="wf-meta">{run.name} · {run.model ?? "Scripted"}
       {tokens > 0 && " · " + count(tokens) + " tokens"}</div>
     <Meter run={run} />
-    {next && <div class="wf-next">{run.status === "paused" ? "Prochaine étape" : run.status === "running" ? "En cours" : "Arrêt"} · <strong>{next.name}</strong>
-      {run.pause && run.status === "running" && " · Pause demandée"}</div>}
-    {output && <div class="wf-output"><strong>{output.kind === "deliver" ? "Correctif livré" : output.name}</strong>
+    {next && <div class="wf-next">{run.status === "paused" ? "Next step" : run.status === "running" ? "Running" : "Stopped"} · <strong>{next.name}</strong>
+      {run.pause && run.status === "running" && " · Pause requested"}</div>}
+    {output && <div class="wf-output"><strong>{output.kind === "deliver" ? "Patch delivered" : output.name}</strong>
       <div>{output.detail?.split(" · SHA-256 ")[0]}</div></div>}
     <ol class="wf-steps">{run.steps.map(s => <Evidence key={s.id} step={s} now={now} initial={issue(s)} />)}</ol>
     {previous.length > 0 && <details class="wf-history">
-      <summary>Anciennes tentatives · {previous.length}</summary>
+      <summary>Previous attempts · {previous.length}</summary>
       <ol class="wf-steps">{previous.map(s => <Evidence key={s.id} step={s} now={now} initial={false} />)}</ol>
     </details>}
   </>;
@@ -178,7 +178,7 @@ function Detail({ run, state }: { run: Workflow; state: AppState }) {
   const now = Date.now();
   return <div class="wf-body">
     <div class="wf-row"><h3>{headline(run)}</h3><span data-state={run.status} class="wf-tag">{labels[run.status]}</span></div>
-    {run.truncated && <div class="wf-next">Historique partiel, limite d’affichage atteinte.</div>}
+    {run.truncated && <div class="wf-next">Partial history. Display limit reached.</div>}
     {run.origin === "python" ? <PythonDetail run={run} now={now} state={state} /> : <FactoryDetail run={run} now={now} />}
   </div>;
 }
@@ -191,33 +191,33 @@ export function WorkflowPanel({ data, error, onClose, state }: { state: AppState
   const selected = all.find(run => identity(run) === id);
   const runs = all.filter(run => filter === "all" || run.status === filter ||
     (filter === "issues" && ["interrupted", "failed"].includes(run.status)));
-  return <section class="peek-panel wf-panel" aria-label="Workflows de la conversation">
+  return <section class="peek-panel wf-panel" aria-label="Conversation workflows">
     <header class="wf-header">
-      {selected ? <button class="wf-back" onClick={() => setId("")}>← Tous les workflows</button> : <strong>Workflows de la conversation</strong>}
+      {selected ? <button class="wf-back" onClick={() => setId("")}>← All workflows</button> : <strong>Conversation workflows</strong>}
       <span class="grow" />
-      <span class="wf-meta wf-live" role="status">{error ? "Hors ligne" : data ? "Suivi actif" : "Lecture…"}</span>
-      <button class="wf-close" aria-label="Fermer les workflows" onClick={onClose}>×</button>
+      <span class="wf-meta wf-live" role="status">{error ? "Offline" : data ? "Live tracking" : "Loading…"}</span>
+      <button class="wf-close" aria-label="Close workflows" onClick={onClose}>×</button>
     </header>
-    {error && <div class="wf-next">Actualisation impossible. Les informations affichées peuvent être anciennes.</div>}
-    {!!data?.ignored && <div class="wf-next">Exécutions indisponibles ou hors limite · {data.ignored}</div>}
-    {!!data?.archived && <div class="wf-meta wf-archived">{data.archived === 1 ? "1 exécution hors session archivée" : data.archived + " exécutions hors session archivées"}</div>}
+    {error && <div class="wf-next">Could not refresh. The displayed information may be out of date.</div>}
+    {!!data?.ignored && <div class="wf-next">Runs unavailable or over the limit · {data.ignored}</div>}
+    {!!data?.archived && <div class="wf-meta wf-archived">{data.archived === 1 ? "1 archived run outside this session" : data.archived + " archived runs outside this session"}</div>}
     {selected ? <Detail key={identity(selected)} run={selected} state={state} /> : <>
       {all.length > 0 && <div class="wf-tools">
-        <span>{all.length} exécution{all.length > 1 ? "s" : ""}</span>
-        <select aria-label="Filtrer les workflows" value={filter} onChange={event => setFilter(event.currentTarget.value as Filter)}>
-          <option value="all">Tous les états</option><option value="running">En cours</option>
-          <option value="paused">En pause</option><option value="issues">En échec ou interrompus</option><option value="done">Terminés</option>
+        <span>{all.length} run{all.length !== 1 ? "s" : ""}</span>
+        <select aria-label="Filter workflows" value={filter} onChange={event => setFilter(event.currentTarget.value as Filter)}>
+          <option value="all">All statuses</option><option value="running">Running</option>
+          <option value="paused">Paused</option><option value="issues">Failed or interrupted</option><option value="done">Completed</option>
         </select>
       </div>}
       <div class="wf-body wf-index">
-        {data && !runs.length && <p class="wf-meta">{all.length ? "Aucune exécution dans cet état." :
-          "Les workflows apparaissent dès leur exécution. La préparation du code reste visible dans Cellules."}</p>}
+        {data && !runs.length && <p class="wf-meta">{all.length ? "No runs with this status." :
+          "Workflows appear when they run. Code preparation remains visible in Cells."}</p>}
         {runs.map(run => <button class="wf-entry" key={identity(run)} onClick={() => setId(identity(run))}>
           <div class="wf-row"><strong>{headline(run)}</strong><span class="wf-tag" data-state={run.status}>{labels[run.status]}</span><ChevronRight /></div>
           <div class="wf-meta">{run.origin === "python" ? "Python · " + run.id.slice(0, 8)
-            : run.name + " · " + (run.model?.split("/").at(-1) ?? "Scénarisé")} · {date(run.started)}</div>
+            : run.name + " · " + (run.model?.split("/").at(-1) ?? "Scripted")} · {date(run.started)}</div>
           <Meter run={run} />
-          {current(run) && <div class="wf-caption">{run.status === "paused" ? "À suivre · " : ""}{current(run)?.name}</div>}
+          {current(run) && <div class="wf-caption">{run.status === "paused" ? "Up next · " : ""}{current(run)?.name}</div>}
         </button>)}
       </div>
     </>}

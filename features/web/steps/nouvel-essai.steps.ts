@@ -56,7 +56,7 @@ When("l'agent {texte} échoue après {int} nouveaux essais sur une erreur {texte
     if (!id) throw new Error(`Worker absent du scénario : ${name}`);
     const failure = { category: category(label), status, retries };
     // Texte de l'erreur tel que la session réelle le compose pour un worker dont le fournisseur a échoué.
-    const error = `${failureMessage(failure)} Python du worker fermé : seule une nouvelle délégation peut reprendre.`;
+    const error = `${failureMessage(failure)} The worker's Python runtime has closed. Delegate again to continue.`;
     settleWorker(this.engine, id, { status: "error", durationMs: 12, resultStatus: null, error, failure });
   });
 

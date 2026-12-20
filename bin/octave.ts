@@ -7,23 +7,23 @@ import { fileURLToPath } from "node:url";
 import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
 import { ensurePage } from "./page.ts";
-import { SKIP_LIST, SKIP_OPTIONS, rememberedSkip } from "./prepare.ts";
+import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepare.ts";
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage : octave [--gui [options] | update | doctor | --help | options du moteur]
-  octave                    Chat dans le terminal (comme npm run chat), dans le dossier courant
-  octave --chat --chatgpt   Chat avec les seules connexions ChatGPT (comme npm run chatgpt)
-  octave --gui [options]    Interface dans la fenêtre Octave (app de bureau) ; la première session travaille dans le dossier courant
+export const usage = `Usage: octave [--gui [options] | update | doctor | --help | engine options]
+  octave                    Start a terminal chat in the current directory (same as npm run chat)
+  octave --chat --chatgpt   Chat using only ChatGPT accounts (same as npm run chatgpt)
+  octave --gui [options]    Open the Octave desktop app with the first session in the current directory
       --port N, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
-      --model fournisseur/modèle, --effort niveau : options de npm run gui
-  octave update             Avancer main sur sa branche distante, puis npm ci, préparer ce qui manque et afficher le bilan
-  octave doctor             Bilan : ce qui est prêt et ce qui manque, sans rien installer
-      --sans-gondolin, --sans-chromium, --sans-bureau : laisser de côté la micro-VM Gondolin, le Chromium de Playwright
-      ou la fenêtre de bureau
-  octave --help             Cette aide
-Tout autre argument passe tel quel au moteur (src/cli.ts) : octave --chat --resume, octave --sessions, octave "demande".
-Les clés viennent toujours du .env.local d'Octave, jamais de celui du dossier courant ; --chatgpt n'en lit aucune.`;
+      --model provider/model, --effort level (same options as npm run gui)
+  octave update             Fast-forward main, run npm ci, install missing components and report status
+  octave doctor             Check which components are ready or missing without installing anything
+      --skip-gondolin, --skip-chromium, --skip-desktop    Skip the Gondolin microVM, Playwright Chromium
+      or the desktop app
+  octave --help             Show this help
+Other arguments go directly to the engine (src/cli.ts), e.g. octave --chat --resume, octave --sessions, octave "request".
+Octave reads keys only from its own .env.local file. The --chatgpt option skips API keys.`;
 
 export type OctaveCommand =
   | { kind: "help" }
@@ -39,14 +39,14 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
   if (args.length === 0) return { kind: "cli", args: ["--chat"] };
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) return { kind: "help" };
   if (args[0] === "update" || args[0] === "doctor") {
-    const kind = args[0], skip = args.slice(1), unknown = skip.find(arg => !(SKIP_OPTIONS as readonly string[]).includes(arg));
-    if (unknown !== undefined) throw new UsageError(`octave ${kind} n’accepte que ${SKIP_LIST}, pas « ${unknown} ».`);
+    const kind = args[0], skip = args.slice(1).map(internalOption), unknown = skip.find(arg => !(SKIP_OPTIONS as readonly string[]).includes(arg));
+    if (unknown !== undefined) throw new UsageError(`Unknown option "${unknown}". octave ${kind} only accepts ${SKIP_LIST}.`);
     return { kind, skip };
   }
   const gui = args.filter(arg => arg === "--gui").length;
-  if (gui > 1) throw new UsageError("--gui est répété.");
+  if (gui > 1) throw new UsageError("Use --gui only once.");
   const removed = args.find(removedGuiOption);
-  if (removed) throw new UsageError(`${removed} n’est plus disponible. Lancez octave --gui pour ouvrir la fenêtre Electron.`);
+  if (removed) throw new UsageError(`${removed} is no longer available. Run octave --gui to open the Electron window.`);
   if (gui === 1) return { kind: "gui", args: args.filter(arg => arg !== "--gui") };
   return { kind: "cli", args: [...args] };
 }
@@ -109,8 +109,8 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     const window = runtime.window(home);
     if (window !== "ready") {
       say(window === "headless"
-        ? "La fenêtre Electron nécessite un affichage graphique (DISPLAY ou WAYLAND_DISPLAY). Lancez octave pour le terminal."
-        : `Fenêtre Electron ${window === "skipped" ? "désactivée" : "absente"}. Relancez ${shellQuote(home)}/scripts/install.sh sans --sans-bureau.`);
+        ? "Electron requires a graphical display (DISPLAY or WAYLAND_DISPLAY). Run octave to use the terminal."
+        : `Electron window ${window === "skipped" ? "disabled" : "missing"}. Rerun ${shellQuote(home)}/scripts/install.sh without --skip-desktop.`);
       return 1;
     }
     runtime.ensurePage(home, say, node);
@@ -122,7 +122,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
 const say = (line: string) => { writeSync(1, `${line}\n`); };
 
 function handOver(launch: Launch): never {
-  if (typeof process.execve !== "function") throw new Error("Ce Node n’a pas process.execve : installez Node.js 24 ou plus récent, puis relancez scripts/install.sh.");
+  if (typeof process.execve !== "function") throw new Error("This version of Node.js lacks process.execve. Install Node.js 24 or later and rerun scripts/install.sh.");
   return process.execve(launch.file, [launch.file, ...launch.args], launch.env);
 }
 
@@ -133,8 +133,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = runOctave(process.argv.slice(2), { home, node: process.execPath, environment: process.env, say, ensurePage, update: updateOctave,
       window: home => windowState(home, process.platform, process.env), handOver });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Commande impossible.";
-    writeSync(2, error instanceof UsageError ? `[erreur] ${message}\n${usage}\n` : error instanceof UpdateRefusal || error instanceof UpdateIncomplete ? `${message}\n` : `[erreur] ${message}\n`);
+    const message = error instanceof Error ? error.message : "Command failed.";
+    writeSync(2, error instanceof UsageError ? `[error] ${message}\n${usage}\n` : error instanceof UpdateRefusal || error instanceof UpdateIncomplete ? `${message}\n` : `[error] ${message}\n`);
     process.exitCode = error instanceof UsageError ? 2 : 1;
   }
 }

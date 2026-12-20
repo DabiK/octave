@@ -65,7 +65,7 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   assert.equal(list.request, "v");
   const row = (name: string) => list.snapshot.variables.find(variable => variable.name === name);
   assert.deepEqual(["fichiers", "secret_de_test", "notes"].map(name => row(name)?.type), ["list", "str", "dict"]);
-  assert.match(row("fichiers")!.preview, /^<4 éléments> \["src\/a.py"/);
+  assert.match(row("fichiers")!.preview, /^<4 items> \["src\/a.py"/);
   assert.equal(list.snapshot.closed, false);
 
   hub.handle(asker, JSON.stringify({ type: "variable", id: "d", agentId: "main", name: "secret_de_test", path: [], offset: 0 }));
@@ -81,7 +81,7 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   assert.equal(asker.ack("f")?.ok, false);
   hub.handle(asker, JSON.stringify({ type: "variables", id: "g", agentId: "inconnu" }));
   await until(() => asker.ack("g") !== undefined);
-  assert.deepEqual(asker.ack("g"), { type: "ack", id: "g", ok: false, reason: "Aucun Python connu pour cet agent." });
+  assert.deepEqual(asker.ack("g"), { type: "ack", id: "g", ok: false, reason: "No known Python kernel for this agent." });
 
   assert.equal(other.frames.length, replayed, "l'autre client ne reçoit rien");
   assert.equal(traces.length, seen, "aucune trace de cellule pour une inspection");
@@ -91,7 +91,7 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   hub.handle(asker, JSON.stringify({ type: "send", id: "s", text: "travaille" }));
   await tick();
   hub.handle(asker, JSON.stringify({ type: "variables", id: "h", agentId: "main" }));
-  assert.deepEqual(asker.ack("h"), { type: "ack", id: "h", ok: false, reason: "Inspection disponible au repos, après la réponse." });
+  assert.deepEqual(asker.ack("h"), { type: "ack", id: "h", ok: false, reason: "Wait for the response to finish before inspecting variables." });
   release();
   await hub.waitForTurn();
   const after = await session.runtime.execute("fichiers.append('src/e.py')");
@@ -101,7 +101,7 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   const old = new Peer();
   bare.attach(old);
   bare.handle(old, JSON.stringify({ type: "variables", id: "x", agentId: "main" }));
-  assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Inspection des variables indisponible sur ce moteur." });
+  assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Variable inspection is unavailable on this engine." });
 });
 
 test("une lecture de variables attend la sauvegarde de reprise et retient le tour suivant", timeout, async t => {
@@ -137,7 +137,7 @@ test("un worker fermé garde l'aperçu de ses variables", timeout, async t => {
   const saved = await pythons.list("child:1", AbortSignal.timeout(5000));
   assert.deepEqual([saved.closed, saved.at], [true, "2026-12-15T10:00:00.000Z"]);
   assert.ok(["fichiers", "secret_de_test", "notes"].every(name => saved.variables.some(row => row.name === name)));
-  await assert.rejects(pythons.detail("child:1", { name: "notes", path: [], offset: 0 }, AbortSignal.timeout(5000)), /Python fermé : seul l’aperçu enregistré/);
+  await assert.rejects(pythons.detail("child:1", { name: "notes", path: [], offset: 0 }, AbortSignal.timeout(5000)), /Python kernel closed\. Only the preview saved at shutdown/);
   // Un nouvel agent du même nom (reprise) repart d'un Python vivant.
   pythons.attach("child:1", session.agent, session.runtime);
   assert.equal((await pythons.list("child:1", AbortSignal.timeout(5000))).closed, false);
@@ -146,12 +146,12 @@ test("un worker fermé garde l'aperçu de ses variables", timeout, async t => {
 test("la page range les variables lues par agent", () => {
   const state = initialState();
   const frame = (value: unknown) => parseFrame(JSON.stringify(value))!;
-  reduce(state, frame({ type: "variables", request: "c1", agentId: "main", snapshot: { variables: [{ name: "fichiers", type: "list", preview: "<14 éléments> […]" }], omitted: 2, closed: false, at: "2026-12-15T10:00:00Z" } }));
-  assert.deepEqual(state.variables.main, { variables: [{ name: "fichiers", type: "list", preview: "<14 éléments> […]" }], omitted: 2, closed: false, at: "2026-12-15T10:00:00Z" });
-  assert.equal(sizeOf("list", "<14 éléments> […]"), "14 éléments");
-  assert.equal(sizeOf("dict", "<5 éléments> {…}"), "5 clés");
-  assert.equal(sizeOf("set", "<1 éléments ; contenu non inspecté>"), "1 élément");
-  assert.equal(sizeOf("str", '"<3 éléments>"'), "", "aucune taille inventée");
+  reduce(state, frame({ type: "variables", request: "c1", agentId: "main", snapshot: { variables: [{ name: "fichiers", type: "list", preview: "<14 items> […]" }], omitted: 2, closed: false, at: "2026-12-15T10:00:00Z" } }));
+  assert.deepEqual(state.variables.main, { variables: [{ name: "fichiers", type: "list", preview: "<14 items> […]" }], omitted: 2, closed: false, at: "2026-12-15T10:00:00Z" });
+  assert.equal(sizeOf("list", "<14 items> […]"), "14 items");
+  assert.equal(sizeOf("dict", "<5 items> {…}"), "5 keys");
+  assert.equal(sizeOf("set", "<1 items, contents not inspected>"), "1 item");
+  assert.equal(sizeOf("str", '"<3 items>"'), "", "aucune taille inventée");
   reduce(state, frame({ type: "variable", request: "c2", agentId: "main", value: { name: "fichiers", path: [], offset: 0, type: "list", preview: "…", total: 14, omitted: 0, next: 25, children: [{ index: 0, label: "[0]", type: "str", preview: '"a"', expandable: true }] } }));
   assert.equal(state.variable?.value.children[0]?.label, "[0]");
   reduce(state, frame({ type: "variables", request: "c3", agentId: "child:1", snapshot: { variables: [], omitted: 0, closed: true, at: "" } }));
@@ -194,7 +194,7 @@ async function liveTurn(t: TestContext, options: { watch?: string[]; unwatch?: b
   const spy = (runtime: AgentSession["runtime"]) => {
     const execute = runtime.execute.bind(runtime);
     runtime.execute = async (code, signal, cell) => {
-      if (code.startsWith("# Inspection locale")) { inspections++; if (options.breakInspection) throw new Error("inspection cassée"); if (options.delayInspection) await new Promise(resolve => setTimeout(resolve, options.delayInspection)); }
+      if (code.startsWith("# Local TUI inspection")) { inspections++; if (options.breakInspection) throw new Error("inspection cassée"); if (options.delayInspection) await new Promise(resolve => setTimeout(resolve, options.delayInspection)); }
       return execute(code, signal, cell);
     };
   };
@@ -227,15 +227,15 @@ test("un abonné reçoit les variables à la fin de chaque cellule pendant le to
   assert.equal(inspections(), MAIN_CELLS.length);
   assert.ok(frames.every(frame => frame.request === "w-main" && frame.agentId === "main" && frame.snapshot.closed === false && frame.snapshot.at === "2026-12-16T09:30:00.000Z"));
   assert.deepEqual([preview(frames[0], "compteur"), preview(frames[0], "nouveau")], ["1", undefined]);
-  assert.deepEqual([preview(frames[1], "compteur"), preview(frames[1], "nouveau")], ["2", "<2 éléments> [1, 2]"]);
+  assert.deepEqual([preview(frames[1], "compteur"), preview(frames[1], "nouveau")], ["2", "<2 items> [1, 2]"]);
   assert.equal(preview(frames[0], "secret_direct"), '"valeur-tres-privee"', "la valeur part dans la trame éphémère");
   assert.equal(preview(frames[0], "jeton"), '"[REDACTED]"', "la trame passe par le masque du journal");
   // Chaque instantané précède la cellule suivante : il sort avant l'événement de journal qui l'ouvre.
   const order = watcher.frames.flatMap(frame => frame.type === "variables" ? ["instantané"] : frame.type === "event" && frame.event.type === "tool_started" ? ["cellule"] : []);
   assert.deepEqual(order, ["cellule", "instantané", "cellule", "instantané", "cellule", "instantané"]);
   assert.ok(!other.frames.some(frame => frame.type === "variables"), "un client non abonné ne reçoit rien");
-  assert.ok(!journal().includes("valeur-tres-privee") && !journal().includes("<2 éléments>"), "aucune valeur dans le journal");
-  assert.ok(!journal().includes("Inspection locale") && !journal().includes("watch_variables"), "ni la cellule interne ni l'abonnement n'entrent au journal");
+  assert.ok(!journal().includes("valeur-tres-privee") && !journal().includes("<2 items>"), "aucune valeur dans le journal");
+  assert.ok(!journal().includes("Local TUI inspection") && !journal().includes("watch_variables"), "ni la cellule interne ni l'abonnement n'entrent au journal");
 });
 
 test("sans abonné, aucune cellule d'inspection ne s'ajoute au tour", timeout, async t => {
@@ -259,7 +259,7 @@ test("sans abonné, aucune cellule d'inspection ne s'ajoute au tour", timeout, a
   const old = new Peer();
   bare.attach(old);
   bare.handle(old, JSON.stringify({ type: "watch_variables", id: "x", agentId: "main", on: true }));
-  assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Inspection des variables indisponible sur ce moteur." });
+  assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Variable inspection is unavailable on this engine." });
 });
 
 test("un instantané en direct ne change ni la numérotation ni les sorties des cellules", timeout, async t => {
@@ -318,11 +318,11 @@ test("la page repère les variables nouvelles ou modifiées depuis l'instantané
   push(rows(["a", "int", "1"], ["b", "str", '"x"']));
   assert.deepEqual(state.liveVariables.main, { changed: [] }, "sans instantané précédent, rien n'est repéré");
   reduce(state, frame({ type: "variable", request: "d", agentId: "main", value: { name: "a", path: [], offset: 0, type: "int", preview: "1", total: 0, omitted: 0, next: null, children: [] } }));
-  push(rows(["a", "int", "2"], ["b", "str", '"x"'], ["c", "list", "<0 éléments> []"]));
+  push(rows(["a", "int", "2"], ["b", "str", '"x"'], ["c", "list", "<0 items> []"]));
   assert.deepEqual(state.liveVariables.main, { changed: ["a", "c"] }, "valeur modifiée et nom nouveau");
   assert.equal(state.variables.main?.variables.length, 3);
   assert.ok(state.variable, "un instantané en direct ne referme pas le détail ouvert");
-  push(rows(["a", "float", "2"], ["b", "str", '"x"'], ["c", "list", "<0 éléments> []"]));
+  push(rows(["a", "float", "2"], ["b", "str", '"x"'], ["c", "list", "<0 items> []"]));
   assert.deepEqual(state.liveVariables.main, { changed: ["a"] }, "un changement de type compte");
   push(rows(["a", "float", "2"]), { live: true, agentId: "child:1" });
   assert.deepEqual([state.liveVariables["child:1"], state.liveVariables.main], [{ changed: [] }, { changed: ["a"] }], "chaque agent a ses repères");

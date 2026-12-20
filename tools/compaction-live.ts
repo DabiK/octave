@@ -72,7 +72,7 @@ async function start(resume?: ResumeBase) {
   const log = new SessionLog({ root, cwd, mode: "chat", model: selector!, subagents: "disabled", secrets,
     resumedFrom: resume?.transcript.sessionId });
   const session = await AgentSession.start(access, selector!, signal, { cwd, resume, secrets, effort: "low", maxModelCalls: 7,
-    subagents: "disabled", resourceDiscovery: "none", replDisplayChars: 32768,
+    subagents: "disabled", resourceDiscovery: "none", discovery: false, replDisplayChars: 32768,
     compaction: { ...interactiveCompaction(true, log.directory, "on", {}, scenario === "seuil" ? 10000 : undefined)!,
       keepRecentTokens: 250 },
     resumeSave: { directory: log.directory, sessionId: log.identity.sessionId },

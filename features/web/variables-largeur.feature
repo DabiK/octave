@@ -8,8 +8,8 @@ Fonctionnalité: Largeur du détail des variables
 
   Scénario: le détail des variables s'élargit vers la gauche et garde sa largeur
     Étant donné le Python de la session qui contient :
-      | nom      | type | aperçu            |
-      | fichiers | list | <14 éléments> […] |
+      | nom      | type | aperçu         |
+      | fichiers | list | <14 items> […] |
     Et l'interface ouverte sur la session
     Quand la fenêtre passe à 1600 pixels de large
     Et j'ouvre la vue des variables

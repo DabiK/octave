@@ -207,7 +207,7 @@ test("writeResume et loadResume gardent widgets.json privé, hors integrity, et 
   rmSync(join(generation, "integrity.json"));
   const oldFormat = await load(old.id);
   assert.equal(oldFormat.widgets, undefined);
-  assert.doesNotMatch(oldFormat.warning ?? "", /Widgets non restaurés/);
+  assert.doesNotMatch(oldFormat.warning ?? "", /Widgets were not restored/);
 });
 
 test("la branche reuse recopie widgets.json et son repère", limit, async t => {
@@ -261,9 +261,9 @@ await w.update({"n": 0})`];
     modelCalls++;
     if (modelCalls === 1) {
       const notice = JSON.stringify(context.messages.at(-1));
-      assert.match(notice, /1 widget rouvert \(/);
+      assert.match(notice, /1 widget reopened \(/);
       assert.match(notice, new RegExp(shown.id));
-      assert.match(notice, /gestionnaire réarmé :/);
+      assert.match(notice, /handler rearmed:/);
       return reply(model, "Repris");
     }
     throw new Error("aucun appel modèle attendu pour le clic");
@@ -1096,7 +1096,7 @@ assert w._dropped_handlers == ["perdu"], w._dropped_handlers`);
   assert.equal(traceData.widgetHandlersLost, 1);
   await next.session.runTurn("suite");
   assert.match(notice, new RegExp(`${shown.id} \\(perdu\\)`), "l'avis nomme le gestionnaire perdu");
-  assert.match(notice, /non restauré/);
+  assert.match(notice, /not restored/);
   await next.close();
 });
 
@@ -1120,7 +1120,7 @@ async def clic(e):
   const tui = await start(model => reply(model, "TUI"), { resume: base });
   assert.equal(tui.session.widgets, undefined);
   assert.equal((tui.events().find(event => event.type === "session_resumed")?.data as Record<string, unknown>).widgets, 0,
-    "sans tableau, aucun widget rouvert");
+    "sans tableau, aucun widget reopened");
   await tui.session.runTurn("continue sans page");
   await tui.close();
   const rewritten = await load(tui.id);
@@ -1175,9 +1175,9 @@ def clic(e):
     }, { widgets: true, resume: base });
     assert.deepEqual(next.session.widgets!.list(), [shown], "les widgets restent ouverts");
     assert.equal(await next.session.runTurn("suite"), "Repris");
-    assert.match(notice, /1 widget rouvert \(/);
-    assert.match(notice, /gestionnaires non réarmés/);
-    assert.doesNotMatch(notice, /gestionnaire réarmé :/);
+    assert.match(notice, /1 widget reopened \(/);
+    assert.match(notice, /handlers not rearmed/);
+    assert.doesNotMatch(notice, /handler rearmed:/);
     const trace = next.events().find(event => event.type === "session_resumed")!.data as Record<string, unknown>;
     assert.equal(trace.widgets, 1);
     assert.equal(trace.widgetHandlers, 0);
@@ -1339,7 +1339,7 @@ async def clic(e):
   await old.close();
   const base = await load(old.id);
   assert.equal(base.pending?.key, pendingKey);
-  assert.match(base.warning ?? "", /Aucun rejeu automatique/);
+  assert.match(base.warning ?? "", /No automatic replay/);
 
   const resumedFrames: WidgetFrame[] = [];
   const second = await start(model => reply(model, "jamais"), { widgets: true, resume: base, widgetSaveDelayMs: 30 });
@@ -1353,7 +1353,7 @@ async def clic(e):
   assert.equal(existsSync(join(second.resumeDir, "current.json")), false, "ni de sauvegarde à la fermeture");
   const again = await loadResume(root, process.cwd());
   assert.equal(again.pending?.key, pendingKey);
-  assert.match(again.warning ?? "", /Aucun rejeu automatique/);
+  assert.match(again.warning ?? "", /No automatic replay/);
 });
 
 test("une copie Python impossible pendant la sauvegarde au repos ne publie rien", limit, async t => {
@@ -1446,7 +1446,7 @@ async def clic(e):
   let attempts = 0;
   old.session.runtime.execute = (code, ...args) => {
     if (code.includes("_harness_fork.snapshot_for_resume") && ++attempts === 1) {
-      return Promise.reject(new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement."));
+      return Promise.reject(new Error("A Python cell is already running. Run cells sequentially."));
     }
     return originalExecute(code, ...args);
   };
@@ -1651,7 +1651,7 @@ test("le repli texte seul ne restaure pas les widgets", limit, async t => {
   const fallback = await load(old.id);
   assert.equal(fallback.snapshot, null);
   assert.equal(fallback.widgets, undefined, "sans copie Python, pas de widgets");
-  assert.match(fallback.warning ?? "", /Copie Python endommagée/);
+  assert.match(fallback.warning ?? "", /Python snapshot damaged/);
 });
 
 test("la branche reuse avec un snapshot nul ne recopie pas widgets.json", limit, async t => {
@@ -1848,8 +1848,8 @@ test("les avertissements de widgets et de repli se cumulent", limit, async t => 
   writeFileSync(widgetsPath, JSON.stringify(row) + "\n");
   const base = await load(old.id);
   assert.deepEqual(base.skipped, ["gen"]);
-  assert.match(base.warning ?? "", /Widgets non restaurés/);
-  assert.match(base.warning ?? "", /Dernière copie Python incomplète/);
+  assert.match(base.warning ?? "", /Widgets were not restored/);
+  assert.match(base.warning ?? "", /Latest Python snapshot incomplete/);
 });
 
 test("une sauvegarde au repos occupée reste silencieuse et ne change pas saved", limit, async t => {
@@ -1867,7 +1867,7 @@ test("une sauvegarde au repos occupée reste silencieuse et ne change pas saved"
   old.session.runtime.execute = (code, ...args) => {
     if (code.includes("_harness_fork.snapshot_for_resume")) {
       attempts++;
-      return Promise.reject(new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement."));
+      return Promise.reject(new Error("A Python cell is already running. Run cells sequentially."));
     }
     return originalExecute(code, ...args);
   };
@@ -1921,7 +1921,7 @@ _w.on("clic", lambda e: None)`];
     return reply(model, "OK");
   }, { widgets: true, resume: base });
   await next.session.runTurn("suite");
-  assert.match(notice, new RegExp(`gestionnaires non restaurés : ${shown.id} clic \\(poignée non restaurée : hors des variables publiques ou variable non sauvegardée\\)`));
+  assert.match(notice, new RegExp(`handlers not restored: ${shown.id} clic \\(handle not restored: not a public variable or variable not saved\\)`));
   const trace = next.events().find(event => event.type === "session_resumed")!.data as Record<string, unknown>;
   assert.equal(trace.widgetsLost, 0);
   assert.equal(trace.widgetHandlersLost, 1);
@@ -1985,7 +1985,7 @@ assert w._dropped_handlers == ["clic"], w._dropped_handlers
 assert w._listener is not None`);
   assert.equal(state.status, "ok", state.error?.traceback.join(""));
   await next.session.runTurn("suite");
-  assert.match(notice, new RegExp(`${shown.id} \\(clic\\) non copiable`));
+  assert.match(notice, new RegExp(`${shown.id} \\(clic\\) cannot be copied`));
   const trace = next.events().find(event => event.type === "session_resumed")!.data as Record<string, unknown>;
   assert.equal(trace.widgetHandlers, 1);
   assert.equal(trace.widgetHandlersLost, 1);
@@ -2022,7 +2022,7 @@ assert w._dropped_handlers == ["c"], w._dropped_handlers
 assert w._listener is not None`);
   assert.equal(state.status, "ok", state.error?.traceback.join(""));
   await next.session.runTurn("suite");
-  assert.match(notice, new RegExp(`${shown.id} \\(c\\) non copiable`));
+  assert.match(notice, new RegExp(`${shown.id} \\(c\\) cannot be copied`));
   const trace = next.events().find(event => event.type === "session_resumed")!.data as Record<string, unknown>;
   assert.equal(trace.widgetHandlers, 2);
   assert.equal(trace.widgetHandlersLost, 1);
@@ -2276,7 +2276,7 @@ assert w._dropped_handlers == ["a"], w._dropped_handlers
 assert list(w2._handlers) == ["x"], w2._handlers`);
   assert.equal(state.status, "ok", state.error?.traceback.join(""));
   await next.session.runTurn("suite");
-  assert.match(notice, new RegExp(`${w.id} \\(a\\) gestionnaire non sauvegardé : la variable ne se copiait pas avec ses gestionnaires`));
+  assert.match(notice, new RegExp(`${w.id} \\(a\\) handler was not saved because the variable could not be copied with its handlers`));
   const trace = next.events().find(event => event.type === "session_resumed")!.data as Record<string, unknown>;
   assert.equal(trace.widgetHandlers, 1);
   assert.equal(trace.widgetHandlersLost, 1);
@@ -2315,7 +2315,7 @@ w.on("casse", Piege())`];
 assert w._dropped_handlers == ["casse"], w._dropped_handlers`);
   assert.equal(state.status, "ok", state.error?.traceback.join(""));
   await next.session.runTurn("suite");
-  assert.match(notice, new RegExp(`${shown.id} \\(casse\\) gestionnaire non sauvegardé`));
+  assert.match(notice, new RegExp(`${shown.id} \\(casse\\) handler was not saved`));
   await next.close();
 });
 

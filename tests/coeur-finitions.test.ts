@@ -93,15 +93,15 @@ test("une clé expirée est signalée avant le premier message", async t => {
     requests.push(new Request(input, init));
     return Response.json({ error: "fixture-refuse-secret" }, { status: 401 });
   });
-  const denied = await startup(t, DEFAULT_MODEL, /^Accès refusé · effort/);
-  assert.match(denied, /Accès refusé pour opencode-go.*OPENCODE_GO_API_KEY/);
+  const denied = await startup(t, DEFAULT_MODEL, /^Access denied · effort/);
+  assert.match(denied, /Access denied for opencode-go.*OPENCODE_GO_API_KEY/);
   assert.doesNotMatch(denied, /fixture-refuse-secret|cle-test-go/);
   const credentials = new InMemoryCredentialStore();
   await credentials.modify("openai-codex", async () => oauth(0));
   const codex = createModelAccess({}, { credentials });
   const model = codex.list().find(model => model.provider === "openai-codex")!;
   assert.deepEqual(await codex.verifyAccess(model, signal()), {
-    state: "denied", note: "Accès refusé pour openai-codex. Relancez /login openai-codex.",
+    state: "denied", note: "Access denied for openai-codex. Run /login openai-codex again.",
   });
   assert.deepEqual(requests.map(request => [request.method, request.url, request.headers.get("authorization")]), [
     ["GET", "https://opencode.ai/inference/go/openai/v1/models", "Bearer cle-test-go"],
@@ -119,8 +119,8 @@ test("un accès valide affiche Prêt sans appel d'inférence", async t => {
       expires_in: 3600, scope: "chatgpt.tokens.use.direct" });
     return Response.json({ data: [{ id: "gpt-4.1-mini" }] });
   });
-  await startup(t, selector, /^Prêt · effort/);
-  await startup(t, selector, /^Prêt \(accès non vérifié\) · effort/);
+  await startup(t, selector, /^Ready · effort/);
+  await startup(t, selector, /^Ready \(access unverified\) · effort/);
   const credentials = new InMemoryCredentialStore();
   await credentials.modify("openai", async () => oauth(0));
   const openai = createModelAccess({ OPENAI_API_KEY: "cle-test-openai" }, { credentials });
@@ -167,7 +167,7 @@ test("la ligne du journal est visible sans --debug", t => {
   assert.equal(result.status, 0, result.stderr);
   const [id] = readdirSync(logs);
   assert.match(id ?? "", /^[a-f0-9-]{36}$/);
-  assert.ok(result.stdout.split("\n").includes(`[journal] session=${id} dossier=${join(logs, id!)}`), result.stdout);
+  assert.ok(result.stdout.split("\n").includes(`[log] session=${id} directory=${join(logs, id!)}`), result.stdout);
   assert.doesNotMatch(result.stdout + result.stderr, /\[debug\]/);
 });
 
@@ -178,17 +178,17 @@ test("le minuteur du tour ne repart pas à chaque changement d'état", async t =
   ui.beginTurn("Démarrer");
   t.mock.timers.tick(2000);
   ui.trace({ type: "model_input", agentId: "main" });
-  await until(ui, rows => /Réflexion en cours · 2 s/.test(rows[1] ?? ""));
+  await until(ui, rows => /Thinking · 2 s/.test(rows[1] ?? ""));
   t.mock.timers.tick(3000);
   ui.trace({ type: "cell_start", agentId: "main", cellId: "cell-1", code: "x = 1" });
-  await until(ui, rows => /Exécution Python · 5 s/.test(rows[1] ?? ""));
+  await until(ui, rows => /Running Python · 5 s/.test(rows[1] ?? ""));
   t.mock.timers.tick(4000);
   ui.trace({ type: "runtime_event", agentId: "main", event: { event: "host_request", data: { type: "task.wait" } } });
-  await until(ui, rows => /Attend les workers · 9 s/.test(rows[1] ?? ""));
+  await until(ui, rows => /Waiting for workers · 9 s/.test(rows[1] ?? ""));
   ui.finishTurn("Terminé.");
-  await until(ui, rows => rows[1]?.trim() === "Prêt");
+  await until(ui, rows => rows[1]?.trim() === "Ready");
   ui.beginTurn("Repartir");
-  await until(ui, rows => /Préparation de la requête · 0 s/.test(rows[1] ?? ""));
+  await until(ui, rows => /Preparing request · 0 s/.test(rows[1] ?? ""));
 });
 
 test("le dernier signal de vie est affiché pendant un tour", async t => {
@@ -202,15 +202,15 @@ test("le dernier signal de vie est affiché pendant un tour", async t => {
   ui.trace({ type: "model_input", agentId: "main" });
   t.mock.timers.tick(9000);
   await until(ui, rows => rows[1]?.includes("13 s") === true);
-  assert.doesNotMatch(screen(ui).join("\n"), /dernier signal/);
+  assert.doesNotMatch(screen(ui).join("\n"), /last signal/);
   t.mock.timers.tick(2000);
-  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("dernier signal il y a 11 s")));
+  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("last signal 11 s ago")));
   ui.trace({ type: "model_input", agentId: "child:1" });
-  await until(ui, rows => !rows.join("\n").includes("dernier signal"));
+  await until(ui, rows => !rows.join("\n").includes("last signal"));
   t.mock.timers.tick(12000);
-  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("dernier signal il y a 12 s")));
+  await until(ui, rows => rows.slice(0, 3).some(row => row.includes("last signal 12 s ago")));
   ui.failTurn("Arrêt.");
-  await until(ui, rows => !rows.join("\n").includes("dernier signal"));
+  await until(ui, rows => !rows.join("\n").includes("last signal"));
 });
 
 test("le libellé d'une cellule est tiré de son code", async t => {
@@ -218,8 +218,8 @@ test("le libellé d'une cellule est tiré de son code", async t => {
   ui.start(selector);
   ui.trace({ type: "cell_start", cellId: "cell-1", code: "\n  # Examiner les index et identifier les doublons éventuels\n# Ignorer ce libellé\npass" });
   ui.trace({ type: "cell_start", cellId: "cell-2", code: "\n\nresultat = calculer(42)\nprint(resultat)" });
-  await until(ui, rows => rows.some(row => row.includes("Python #2 · en cours · resultat = calculer(42)")));
-  assert.match(screen(ui).join("\n"), /Python #1 · en cours · Examiner les index et identifier les doublons…/);
+  await until(ui, rows => rows.some(row => row.includes("Python #2 · running · resultat = calculer(42)")));
+  assert.match(screen(ui).join("\n"), /Python #1 · running · Examiner les index et identifier les doublons…/);
   assert.doesNotMatch(screen(ui).join("\n"), /Ignorer ce libellé|print\(resultat\)/);
 });
 

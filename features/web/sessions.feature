@@ -14,7 +14,7 @@ Fonctionnalité: Sessions dans la barre latérale
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Résume le dépôt » dans la liste des sessions
     Alors la session passée « Résume le dépôt » montre le message « Résume le dépôt » et la réponse « Trois modules. »
-    Et la session passée se lit sans zone de saisie, avec le bouton « Reprendre cette session »
+    Et la session passée se lit sans zone de saisie, avec le bouton « Resume this session »
 
   Scénario: une session reprise continue la conversation de la session d'origine
     Étant donné une session passée « Résume le dépôt » du dossier « dossier de la page », qui a exécuté la cellule « analyser() » puis répondu « Trois modules. »
@@ -28,11 +28,11 @@ Fonctionnalité: Sessions dans la barre latérale
       | Résume le dépôt |
     Quand j'envoie le message « Ajoute les tests »
     Alors le fil montre, dans cet ordre :
-      | Résume le dépôt                                                                            |
-      | Trois modules.                                                                             |
-      | Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 2 variables restaurées. |
-      | Ajoute les tests                                                                           |
-      | Réponse à Ajoute les tests                                                                 |
+      | Résume le dépôt                                                                             |
+      | Trois modules.                                                                              |
+      | Session resumed · 1 turn and 2 messages recovered · Python restarted, 2 variables restored. |
+      | Ajoute les tests                                                                            |
+      | Réponse à Ajoute les tests                                                                  |
 
   Scénario: une conversation reprise se relit d'un seul tenant depuis la barre latérale
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
@@ -43,11 +43,11 @@ Fonctionnalité: Sessions dans la barre latérale
       | Résume le dépôt |
     Quand j'ouvre la session « Résume le dépôt » dans la liste des sessions
     Alors la session passée « Résume le dépôt » montre, dans cet ordre :
-      | Résume le dépôt                                                                          |
-      | Trois modules.                                                                           |
-      | Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 1 variable restaurée. |
-      | Ajoute les tests                                                                         |
-      | Tests ajoutés.                                                                           |
+      | Résume le dépôt                                                                            |
+      | Trois modules.                                                                             |
+      | Session resumed · 1 turn and 2 messages recovered · Python restarted, 1 variable restored. |
+      | Ajoute les tests                                                                           |
+      | Tests ajoutés.                                                                             |
 
   Scénario: une reprise fermée avant tout message laisse la session d'origine à reprendre
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
@@ -55,19 +55,19 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Alors la liste des sessions montre dans le dossier « projet » :
-      | Session sans message |
-      | Résume le dépôt      |
+      | Session without messages |
+      | Résume le dépôt          |
 
   Scénario: un journal disparu avant la reprise est signalé en tête du fil
     Étant donné la session de la page reprend une session dont le journal a disparu
     Et l'interface ouverte sur la session
-    Alors le fil dit « Fil plus ancien indisponible : Session inconnue. »
-    Et le fil dit « Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 0 variable restaurée. »
+    Alors le fil dit « Earlier thread unavailable: Unknown session. »
+    Et le fil dit « Session resumed · 1 turn and 2 messages recovered · Python restarted, 0 variables restored. »
 
   Scénario: sans lanceur, une session reprise garde le seul bilan de la reprise
     Étant donné la session de la page reprend une session, sans lanceur
     Et l'interface ouverte sur la session
-    Alors le fil dit « Session reprise · 1 tour et 2 messages retrouvés · Python relancé, 0 variable restaurée. »
+    Alors le fil dit « Session resumed · 1 turn and 2 messages recovered · Python restarted, 0 variables restored. »
     Et le fil ne montre rien d'avant la reprise
 
   Scénario: une session arrêtée en plein travail se relit sans cellule ni worker en cours
@@ -75,9 +75,9 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Teste le parseur » dans la liste des sessions
-    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Alors la session passée montre la cellule 1 « interrupted » et la délégation à « testeur »
     Quand je déplie la session « Teste le parseur » dans la liste des sessions
-    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « cancelled »
     Et rien n'est plus affiché en cours dans la session passée
 
   Scénario: ouvrir une session passée la laisse repliée, sa flèche seule déroule ses agents
@@ -85,10 +85,10 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Teste le parseur » dans la liste des sessions
-    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Alors la session passée montre la cellule 1 « interrupted » et la délégation à « testeur »
     Et la liste des sessions garde repliée la session « Teste le parseur »
     Quand je déplie la session « Teste le parseur » dans la liste des sessions
-    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « cancelled »
 
   Scénario: une session dépliée par sa flèche garde ses agents quand on en ouvre une autre
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
@@ -96,11 +96,11 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et je déplie la session « Teste le parseur » dans la liste des sessions
-    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
-    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Alors la session passée montre la cellule 1 « interrupted » et la délégation à « testeur »
+    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « cancelled »
     Quand j'ouvre la session « Résume le dépôt » dans la liste des sessions
     Alors la session passée « Résume le dépôt » montre la réponse « Trois modules. »
-    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Et sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « cancelled »
     Quand j'ouvre le worker « testeur » sous la session « Teste le parseur » dans la liste des sessions
     Alors la session passée « Teste le parseur » s'ouvre sur son worker « testeur »
 
@@ -110,9 +110,9 @@ Fonctionnalité: Sessions dans la barre latérale
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et je déplie la session « Teste le parseur » dans la liste des sessions
-    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « annulé »
+    Alors sous la session « Teste le parseur », la liste des sessions montre le worker « testeur » « cancelled »
     Quand je déplie la session « Teste le lexer » dans la liste des sessions
-    Alors sous la session « Teste le lexer », la liste des sessions montre le worker « lexeur » « annulé »
+    Alors sous la session « Teste le lexer », la liste des sessions montre le worker « lexeur » « cancelled »
     Quand j'ouvre le worker « testeur » sous la session « Teste le parseur » dans la liste des sessions
     Alors la session passée « Teste le parseur » s'ouvre sur son worker « testeur »
     Quand j'ouvre le worker « lexeur » sous la session « Teste le lexer » dans la liste des sessions
@@ -130,7 +130,7 @@ Fonctionnalité: Sessions dans la barre latérale
     Quand j'ouvre la session « Teste le parseur » dans la liste des sessions
     Alors la liste des sessions garde repliée la session « Teste le parseur »
     Quand le journal de « Teste le parseur » répond
-    Alors la session passée montre la cellule 1 « interrompue » et la délégation à « testeur »
+    Alors la session passée montre la cellule 1 « interrupted » et la délégation à « testeur »
     Et la liste des sessions garde repliée la session « Teste le parseur »
 
   Scénario: la barre latérale range chaque session avec ses sous-agents
@@ -142,13 +142,13 @@ Fonctionnalité: Sessions dans la barre latérale
       |              | dossier de la page | 2026-11-10 | passée  |
     Et l'interface ouverte sur la session
     Alors la liste des sessions montre dans le dossier de la page :
-      | Audit du dépôt       |
-      | Autre moteur         |
-      | Session sans message |
-      | Ancienne             |
+      | Audit du dépôt           |
+      | Autre moteur             |
+      | Session without messages |
+      | Ancienne                 |
     Et sous la session « Audit du dépôt », la liste des sessions déroule « lecteur » puis « vérificateur »
     Et la barre latérale montre « vérificateur » plus en retrait que « lecteur »
-    Et la liste des sessions marque la session « Autre moteur » « ouverte »
+    Et la liste des sessions marque la session « Autre moteur » « open »
 
   Plan du scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
     Étant donné la session de la page « Audit du dépôt »
@@ -164,13 +164,13 @@ Fonctionnalité: Sessions dans la barre latérale
     Alors la liste des sessions ne montre que « <trouvées> »
 
     Exemples:
-      | recherche     | trouvées                                   |
-      | ecrire        | Écrire la page d’accueil, Écrire les notes |
-      | ÉCRIRE notes  | Écrire les notes                           |
-      | vitrine       | Écrire la page d’accueil, Session sans message |
-      | d'accueil     | Écrire la page d’accueil                   |
-      | coeur         | Revoir le Cœur du moteur                   |
-      | dépôt         | Audit du dépôt                             |
+      | recherche    | trouvées                                           |
+      | ecrire       | Écrire la page d’accueil, Écrire les notes         |
+      | ÉCRIRE notes | Écrire les notes                                   |
+      | vitrine      | Écrire la page d’accueil, Session without messages |
+      | d'accueil    | Écrire la page d’accueil                           |
+      | coeur        | Revoir le Cœur du moteur                           |
+      | dépôt        | Audit du dépôt                                     |
 
   Scénario: la recherche trouve une session trop ancienne pour la liste, qui reste dans son dossier une fois relue
     Étant donné la session de la page « Audit du dépôt »
@@ -211,7 +211,7 @@ Fonctionnalité: Sessions dans la barre latérale
     Quand je cherche « vide » dans la liste des sessions
     Alors la liste des sessions range les dossiers dans cet ordre :
       | vide |
-    Et la liste des sessions montre déplié le dossier « vide », avec « Aucune session récente. »
+    Et la liste des sessions montre déplié le dossier « vide », avec « No recent sessions. »
     Quand je cherche « maquette » dans la liste des sessions
     Et j'ouvre la session « Vieille maquette » dans la liste des sessions
     Et je vide la recherche de la liste des sessions

@@ -46,7 +46,7 @@ test("trois compactions automatiques : résumé remplacé, suffixe verbatim et l
     assert.equal(view[0], messages[0]); assert.equal(view[1], messages[1]);
     assert.deepEqual(view.slice(-3), messages.slice(-3));
     const text = JSON.stringify(view);
-    assert.equal((text.match(/Synthèse courante de passation/g) ?? []).length, 1);
+    assert.equal((text.match(/Current handoff summary/g) ?? []).length, 1);
     assert.ok(!text.includes(`DOCUMENT-${cycle}`));
     if (cycle > 1) assert.ok(!text.includes(`SYNTHÈSE ${cycle - 1}`));
     sizes.push(contextSize(view).utf16);
@@ -125,7 +125,7 @@ test("défauts 4096 tokens / 60 s : réserve 4096 admise, 4095 refusée ; reason
   assert.equal(service.options.summaryTokens, 4096);
   assert.equal(service.options.timeoutMs, 60000);
   assert.equal(service.options.maxSummaryChars, 8192);
-  assert.throws(() => new CompactionService({ directory: join(directory, "invalid"), objective: "x", contextWindow: 16000, reserveTokens: 4095 }), /Bornes/);
+  assert.throws(() => new CompactionService({ directory: join(directory, "invalid"), objective: "x", contextWindow: 16000, reserveTokens: 4095 }), /Inconsistent compaction limits/);
   const messages = [...base(), ...batch("large", "x".repeat(21000)), ...batch("recent", "tail")];
   const before = await service.transform(messages, undefined, async request => {
     assert.equal(request.maxTokens, 4096);

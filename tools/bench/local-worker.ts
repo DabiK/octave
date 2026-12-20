@@ -26,7 +26,7 @@ try {
   }) }, process.argv[2]!, controller.signal, {
     // Frozen experimental profile; ordinary CLI sessions have no call cap.
     maxModelCalls: 32,
-    cwd: process.cwd(), resourceDiscovery: "none",
+    cwd: process.cwd(), resourceDiscovery: "none", discovery: false,
     onTrace: trace?.observe,
     onAgent(agent, agentId) {
       emit({ type: "agent", agentId, sessionId: agent.sessionId, model: `${agent.state.model.provider}/${agent.state.model.id}`,

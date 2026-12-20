@@ -73,16 +73,16 @@ interface Entry {
 /** Liste de noms d'événement envoyée par Python (`ui.listen`, `ui.wake`, `ui.show`). */
 function eventNames(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > 64 || value.some(name => typeof name !== "string" || !name.trim() || name.length > 64)) {
-    throw new AgentRunError("Liste de 64 noms d'événement au plus requise, de 64 caractères chacun.");
+    throw new AgentRunError("Expected a list of up to 64 event names of up to 64 characters each.");
   }
   return value.map(name => (name as string).trim());
 }
 
 function jsonChars(value: unknown, what: string, max: number): number {
   let text: string | undefined;
-  try { text = JSON.stringify(value); } catch { throw new AgentRunError(`${what} : valeur JSON requise.`); }
+  try { text = JSON.stringify(value); } catch { throw new AgentRunError(`${what}: expected a JSON value.`); }
   const chars = text?.length ?? 4;
-  if (chars > max) throw new AgentRunError(`${what} : ${max} caractères JSON au plus.`);
+  if (chars > max) throw new AgentRunError(`${what}: maximum of ${max} JSON characters.`);
   return chars;
 }
 
@@ -179,7 +179,7 @@ export class WidgetBoard {
     if (!widgets.length) return;
     for (const { id } of widgets) this.unread.delete(id);
     const parts = widgets.map(({ id, events }) => `${id} (${events})`).join(", ");
-    return { widgets, text: `[Réveil par widget · ${parts} · la personne a agi dans le widget hors de ton tour ; ce n'est pas un message de sa part · w.events() ou await w.next_event() sur la poignée]` };
+    return { widgets, text: `[Widget wake-up · ${parts} · the user interacted with a widget outside your turn. This is a widget event, not a user message · use w.events() or await w.next_event() on the handle]` };
   }
 
   /** Renonce au réveil en attente (la personne a interrompu le tour) ; les événements s'annonceront au tour suivant. */
@@ -254,19 +254,19 @@ export class WidgetBoard {
       });
       this.unread.clear();
       this.woken.clear();
-      notices.push(`[Événement de widget en attente · ${parts.join(", ")} · w.events() ou await w.next_event() sur la poignée ; w.on(nom, f) y répond seul, même après ton tour]`);
+      notices.push(`[Widget event pending · ${parts.join(", ")} · use w.events() or await w.next_event() on the handle. w.on(name, f) handles events independently, even after your turn]`);
     }
     for (const entry of this.entries.values()) {
       if (entry.faults.size) {
         // Les noms viennent de la page : une ligne, bornée, sans crochet ; au-delà de huit, un compte.
         const faults = [...entry.faults];
-        const parts = faults.slice(0, MAX_FAULT_NAMES).map(([name, { error, count }]) => `${name} : ${error}${count > 1 ? ` (×${count})` : ""}`);
-        if (faults.length > MAX_FAULT_NAMES) parts.push(`${faults.length - MAX_FAULT_NAMES} autres`);
+        const parts = faults.slice(0, MAX_FAULT_NAMES).map(([name, { error, count }]) => `${name}: ${error}${count > 1 ? ` (×${count})` : ""}`);
+        if (faults.length > MAX_FAULT_NAMES) parts.push(`${faults.length - MAX_FAULT_NAMES} more`);
         entry.faults.clear();
-        notices.push(`[Gestionnaire de widget en échec · ${entry.state.id} · ${parts.join(", ")} · w.errors() donne la trace]`);
+        notices.push(`[Widget handler failed · ${entry.state.id} · ${parts.join(", ")} · w.errors() provides the traceback]`);
       }
       if (entry.overflow) {
-        notices.push(`[Gestionnaire de widget débordé · ${entry.state.id} · ${entry.overflow} événements perdus, file pleine (${MAX_WIDGET_EVENTS})]`);
+        notices.push(`[Widget handler overflow · ${entry.state.id} · ${entry.overflow} events lost, queue full (${MAX_WIDGET_EVENTS})]`);
         entry.overflow = 0;
       }
     }
@@ -279,9 +279,9 @@ export class WidgetBoard {
    */
   deliver(id: string, name: unknown, value: unknown, gesture = false) {
     const entry = this.entries.get(id);
-    if (!entry) throw new AgentRunError("Widget inconnu ou fermé.");
-    if (typeof name !== "string" || !name.trim() || name.length > 64) throw new AgentRunError("Nom d'événement de 64 caractères au plus requis.");
-    jsonChars(value, "Valeur d'événement", WIDGET_EVENT_CHARS);
+    if (!entry) throw new AgentRunError("Unknown or closed widget.");
+    if (typeof name !== "string" || !name.trim() || name.length > 64) throw new AgentRunError("Event name required, up to 64 characters.");
+    jsonChars(value, "Event value", WIDGET_EVENT_CHARS);
     const event: WidgetEvent = { name: name.trim(), value: value === undefined ? null : value, at: new Date().toISOString() };
     const listener = entry.listener;
     if (listener && (listener.names.has(event.name) || listener.names.has("*"))) {
@@ -323,7 +323,7 @@ export class WidgetBoard {
 
   private get(id: unknown): Entry {
     const entry = typeof id === "string" ? this.entries.get(id) : undefined;
-    if (!entry) throw new AgentRunError("Widget inconnu ou fermé.");
+    if (!entry) throw new AgentRunError("Unknown or closed widget.");
     return entry;
   }
 
@@ -357,13 +357,13 @@ export class WidgetBoard {
     signal.throwIfAborted();
     switch (data.type) {
       case "ui.show": {
-        if (!this.emit) throw new AgentRunError("Aucune interface web connectée : les widgets s'affichent dans la GUI (npm run gui).");
-        if (this.entries.size >= MAX_WIDGETS) throw new AgentRunError(`${MAX_WIDGETS} widgets ouverts au plus : fermez-en un avec await w.close() ou await ui.close(id) (ids : await ui.list()).`);
+        if (!this.emit) throw new AgentRunError("No web interface connected. Widgets are available in the GUI (npm run gui).");
+        if (this.entries.size >= MAX_WIDGETS) throw new AgentRunError(`Up to ${MAX_WIDGETS} widgets can be open. Close one with await w.close() or await ui.close(id) (IDs: await ui.list()).`);
         const html = data.html, title = data.title ?? "Widget";
-        if (typeof html !== "string" || !html.trim()) throw new AgentRunError("HTML non vide requis.");
-        if (typeof title !== "string" || !title.trim() || title.length > 120) throw new AgentRunError("Titre de 120 caractères au plus requis.");
+        if (typeof html !== "string" || !html.trim()) throw new AgentRunError("Nonempty HTML required.");
+        if (typeof title !== "string" || !title.trim() || title.length > 120) throw new AgentRunError("Title required, up to 120 characters.");
         const dataChars = jsonChars(data.data ?? null, "data", WIDGET_CONTENT_CHARS);
-        if (html.length + dataChars > WIDGET_CONTENT_CHARS) throw new AgentRunError(`HTML et data : ${WIDGET_CONTENT_CHARS} caractères au plus ensemble.`);
+        if (html.length + dataChars > WIDGET_CONTENT_CHARS) throw new AgentRunError(`HTML and data can total up to ${WIDGET_CONTENT_CHARS} characters.`);
         const wake = data.wake === undefined || data.wake === null ? [] : eventNames(data.wake);
         const state: WidgetState = { id: `w${++this.next}-${this.suffix}`, agentId, cellId: typeof data.cell === "string" ? data.cell : null, title: title.trim(),
           html, data: data.data ?? null, pinned: data.pin === true, version: 1, createdAt: new Date().toISOString() };
@@ -376,7 +376,7 @@ export class WidgetBoard {
       case "ui.update": {
         const entry = this.get(data.id);
         const chars = jsonChars(data.data ?? null, "data", WIDGET_CONTENT_CHARS);
-        if (entry.state.html.length + chars > WIDGET_CONTENT_CHARS) throw new AgentRunError(`HTML et data : ${WIDGET_CONTENT_CHARS} caractères au plus ensemble.`);
+        if (entry.state.html.length + chars > WIDGET_CONTENT_CHARS) throw new AgentRunError(`HTML and data can total up to ${WIDGET_CONTENT_CHARS} characters.`);
         entry.state.data = data.data ?? null;
         entry.state.version++;
         const wait = entry.sentAt + WIDGET_DATA_INTERVAL_MS - Date.now();
@@ -437,7 +437,7 @@ export class WidgetBoard {
         const entry = this.get(data.id);
         const listener = entry.listener;
         // Sans écoute, la boucle Python s'arrête et son `ui.idle` termine un éventuel drainage.
-        if (!listener) throw new AgentRunError("Aucun gestionnaire sur ce widget : w.on(nom, f) en installe un.");
+        if (!listener) throw new AgentRunError("No handler for this widget. Use w.on(name, f) to register one.");
         // La boucle ne redemande un événement qu'une fois son gestionnaire fini : l'écoute n'est plus en cours de drainage.
         const finished = this.draining.delete(entry.state.id) || listener.busy;
         listener.busy = false;
@@ -457,7 +457,7 @@ export class WidgetBoard {
             signal.removeEventListener("abort", abort);
             if (listener.waiter === finish) listener.waiter = undefined;
             if (event) resolve(event);
-            else reject(new AgentRunError("Gestionnaire arrêté ou widget fermé."));
+            else reject(new AgentRunError("Handler stopped or widget closed."));
           };
           listener.waiter = finish;
           signal.addEventListener("abort", abort, { once: true });
@@ -497,13 +497,13 @@ export class WidgetBoard {
             signal.removeEventListener("abort", abort);
             entry.waiters.delete(finish);
             if (event) resolve(event);
-            else reject(new AgentRunError("Attente du widget interrompue ou widget fermé."));
+            else reject(new AgentRunError("Widget wait interrupted or widget closed."));
           };
           entry.waiters.add(finish);
           signal.addEventListener("abort", abort, { once: true });
         });
       }
     }
-    throw new AgentRunError("Opération de widget inconnue.");
+    throw new AgentRunError("Unknown widget operation.");
   }
 }

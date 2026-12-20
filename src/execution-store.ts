@@ -49,13 +49,13 @@ function registry(directory: string) {
   const root = dirname(directory), seen = new Set<string>();
   let id = basename(directory), cwd: string | undefined;
   for (;;) {
-    if (!SESSION_ID_PATTERN.test(id) || seen.has(id)) throw new AgentRunError("Lignée de reprise invalide.");
+    if (!SESSION_ID_PATTERN.test(id) || seen.has(id)) throw new AgentRunError("Invalid session lineage.");
     seen.add(id);
     const dir = join(root, id);
     privateEntry(dir, true);
     const identity = read(join(dir, "session.json"));
     cwd ??= identity.cwd;
-    if (identity.sessionId !== id || identity.cwd !== cwd) throw new AgentRunError("Lignée de reprise incohérente.");
+    if (identity.sessionId !== id || identity.cwd !== cwd) throw new AgentRunError("Inconsistent session lineage.");
     if (!identity.resumedFrom) return join(dir, "requests");
     id = identity.resumedFrom;
   }
@@ -63,11 +63,11 @@ function registry(directory: string) {
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 function receipt(path: string, key: string): Receipt {
-  if (!/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Identifiant de reçu invalide.");
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Invalid receipt ID.");
   const row = read(join(path, key + ".json"));
   if (row?.key !== key || typeof row.prompt !== "string" || !Array.isArray(row.operations)
     || !Number.isSafeInteger(row.turn) || row.turn < 1 || !Number.isFinite(Date.parse(row.acceptedAt))) {
-    throw new AgentRunError("Reçu de demande illisible.");
+    throw new AgentRunError("Unreadable request receipt.");
   }
   return row;
 }
@@ -77,7 +77,7 @@ export function latestReceipt(directory: string): Receipt | undefined {
   const head = join(directory, "request.json");
   if (!privateEntry(head, false, true)) return;
   const { key, priorLocal } = read(head);
-  if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Identifiant de reçu invalide.");
+  if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) throw new AgentRunError("Invalid receipt ID.");
   const path = registry(directory);
   privateEntry(path, true);
   let row = receipt(path, key);
@@ -85,7 +85,7 @@ export function latestReceipt(directory: string): Receipt | undefined {
   if (row.prepared || row.settings?.sessionId !== basename(directory)) {
     if (!priorLocal) return;
     row = receipt(path, priorLocal);
-    if (row.prepared || row.settings?.sessionId !== basename(directory)) throw new AgentRunError("Reçu étranger à la session.");
+    if (row.prepared || row.settings?.sessionId !== basename(directory)) throw new AgentRunError("Receipt belongs to another session.");
   }
   return row;
 }
@@ -97,7 +97,7 @@ export function priorRequests(directory: string, row: Receipt, through?: string)
   const path = registry(directory);
   privateEntry(path, true);
   while (row.previous) {
-    if (seen.has(row.previous)) throw new AgentRunError("Chaîne de demandes invalide.");
+    if (seen.has(row.previous)) throw new AgentRunError("Invalid request chain.");
     seen.add(row.previous);
     row = receipt(path, row.previous);
     prior.push(row);
@@ -141,7 +141,7 @@ export class ExecutionStore {
         }
         publish(store.owner, { pid: process.pid, start: processStarted(process.pid), token: store.token });
       } finally { await release(); }
-    } catch { throw new AgentRunError("Lignée déjà occupée ou registre de reprise inaccessible."); }
+    } catch { throw new AgentRunError("Session lineage already in use or resume registry inaccessible."); }
     return store;
   }
 
@@ -155,7 +155,7 @@ export class ExecutionStore {
     const path = join(this.path, key + ".json");
     if (privateEntry(path, false, true)) {
       const row = receipt(this.path, key);
-      if (row.prompt !== prompt) throw new AgentRunError("Identifiant déjà associé à une autre demande.");
+      if (row.prompt !== prompt) throw new AgentRunError("This ID is already associated with another request.");
       if (!row.prepared) return { duplicate: true, row };
     }
     if (lookupOnly) return;
@@ -172,7 +172,7 @@ export class ExecutionStore {
     catch (error) {
       // Un fsync peut échouer après le renommage. Aucun outil n’a démarré à ce stade.
       try { this.save({ ...row, prepared: true }); }
-      catch { throw new AgentRunError("Admission incertaine sur disque. Vérifiez le registre avant toute relance."); }
+      catch { throw new AgentRunError("Could not confirm that the request was recorded on disk. Check the registry before retrying."); }
       throw error;
     }
     return { duplicate: false, row };
@@ -180,7 +180,7 @@ export class ExecutionStore {
 
   save(row: Receipt) {
     privateEntry(this.path, true);
-    if (read(this.owner).token !== this.token) throw new AgentRunError("Verrou de reprise perdu.");
+    if (read(this.owner).token !== this.token) throw new AgentRunError("Resume lock lost.");
     publish(join(this.path, row.key + ".json"), row);
   }
 

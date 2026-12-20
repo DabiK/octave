@@ -30,7 +30,7 @@ Then("le fil montre la réponse {texte}", async function (this: OctaveWorld, tex
 
 Then("le fil montre la cellule {int} terminée", async function (this: OctaveWorld, number: number) {
   // Une cellule réussie affiche sa durée, ou « terminée » quand le journal ne la mesure pas ; les autres états la préfixent.
-  await expect(new ThreadDetails(this.app).state(number)).toHaveText(/^(\d+(,\d)? s|\d+ min \d{2}|\d+ h \d{2}|terminée)$/);
+  await expect(new ThreadDetails(this.app).state(number)).toHaveText(/^(\d+(\.\d)? s|\d+ min \d{2}|\d+ h \d{2}|finished)$/);
 });
 
 Then("la session est de nouveau au repos", async function (this: OctaveWorld) {

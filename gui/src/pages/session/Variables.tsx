@@ -1,13 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import type { AppState } from "../../store/state.ts";
-import { OPAQUE_TYPE, sizeOf } from "../../lib/format.ts";
+import { isOpaqueType, OPAQUE_TYPE, sizeOf } from "../../lib/format.ts";
 import { useRequest } from "../../hooks/use-request.ts";
 import { DetailResizer } from "../../components/layout/DetailResizer.tsx";
 import type { DetailWidthControl } from "../../preferences/detail-width.ts";
 
 
-const clock = (at: string) => { const date = new Date(at); return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("fr-FR"); };
+const clock = (at: string) => { const date = new Date(at); return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("en-US"); };
 
 /**
  * Variables du Python d'un agent, lues par une cellule interne du moteur, sans appel au modèle : à la demande au repos,
@@ -41,43 +41,43 @@ export function Variables({ state, client, live, agentId, onAgent, detailWidth }
   };
   const count = snapshot ? snapshot.variables.length + snapshot.omitted : 0;
   // Les objets (dont les outils qu'Octave place dans chaque Python) n'ont ni aperçu ni détail : repliés par défaut.
-  const opaque = snapshot?.variables.filter(row => row.type === OPAQUE_TYPE).length ?? 0;
-  const rows = snapshot?.variables.filter(row => objects || row.type !== OPAQUE_TYPE) ?? [];
+  const opaque = snapshot?.variables.filter(row => isOpaqueType(row.type)).length ?? 0;
+  const rows = snapshot?.variables.filter(row => objects || !isOpaqueType(row.type)) ?? [];
   // Repères des seules lignes affichées, pendant le tour qui les a produits.
   const changed = new Set(turn && pushed ? rows.map(row => row.name).filter(name => pushed.changed.includes(name)) : []);
   return (
     <div class="cells">
-      <section class="cell-list wide" aria-label="Variables Python">
+      <section class="cell-list wide" aria-label="Python variables">
         <div class="chips pad-bottom">
-          <label class="sub" for="python-de">Python de :</label>
+          <label class="sub" for="python-de">Python for:</label>
           <select id="python-de" class="chip select" value={agentId} onChange={event => onAgent(event.currentTarget.value)}>
             {state.agentOrder.map(id => <option key={id} value={id}>{name(id)}</option>)}
           </select>
-          <button class="chip" disabled={!ready || list.busy} onClick={() => list.run({ type: "variables", agentId })}>{list.busy ? "Lecture…" : "Relire"}</button>
-          {opaque > 0 && <button class={`chip ${objects ? "on" : ""}`} aria-pressed={objects} title="Modules, fonctions, classes et outils d’Octave : le moteur n’en lit que le nom."
-            onClick={() => setObjects(!objects)}>Objets · {opaque}</button>}
+          <button class="chip" disabled={!ready || list.busy} onClick={() => list.run({ type: "variables", agentId })}>{list.busy ? "Loading…" : "Refresh"}</button>
+          {opaque > 0 && <button class={`chip ${objects ? "on" : ""}`} aria-pressed={objects} title="The engine only reads the names of modules, functions, classes and Octave tools."
+            onClick={() => setObjects(!objects)}>Objects · {opaque}</button>}
         </div>
         <div class="sub pad-bottom">
-          {!live ? "Hors ligne : la dernière lecture reste affichée."
-            : turn && watching && pushed && snapshot ? `En direct, à la fin de chaque cellule · instantané de ${clock(snapshot.at)} · ${count} nom${count > 1 ? "s" : ""}${changed.size ? ` · ${changed.size} nouveau${changed.size > 1 ? "x" : ""} ou modifié${changed.size > 1 ? "s" : ""}` : ""}`
-            : turn && watching ? `En direct, à la fin de chaque cellule · en attente de la prochaine cellule${snapshot ? " ; la lecture affichée date d’avant" : ""}.`
-            : turn ? "Inspection disponible au repos, après la réponse."
-            : snapshot?.closed ? `Python fermé · aperçu enregistré à sa fermeture · ${count} nom${count > 1 ? "s" : ""}`
-            : snapshot ? `${count} nom${count > 1 ? "s" : ""} · inspection locale, sans appel au modèle` : ""}
+          {!live ? "Offline. Showing the last available data."
+            : turn && watching && pushed && snapshot ? `Live after each cell · snapshot at ${clock(snapshot.at)} · ${count} name${count !== 1 ? "s" : ""}${changed.size ? ` · ${changed.size} new or changed` : ""}`
+            : turn && watching ? `Live after each cell · waiting for the next cell${snapshot ? ". Showing an earlier snapshot" : ""}.`
+            : turn ? "Inspect variables when the agent is idle after its response."
+            : snapshot?.closed ? `Python closed · preview saved at shutdown · ${count} name${count !== 1 ? "s" : ""}`
+            : snapshot ? `${count} name${count !== 1 ? "s" : ""} · local inspection, no model call` : ""}
         </div>
         {list.error && <div class="sub bad-text pad-bottom" role="alert">{list.error}</div>}
-        {snapshot && rows.length === 0 && <div class="empty left"><div>{opaque ? "Aucune valeur de données dans ce Python" : "Aucune variable dans ce Python"}</div>
-          <div class="sub">{opaque ? `${opaque} objet${opaque > 1 ? "s" : ""} (modules, fonctions, outils d’Octave) masqué${opaque > 1 ? "s" : ""}. ` : ""}Les noms qui commencent par « _ » ne sont pas listés.</div></div>}
+        {snapshot && rows.length === 0 && <div class="empty left"><div>{opaque ? "No data values in this Python kernel" : "No variables in this Python kernel"}</div>
+          <div class="sub">{opaque ? `${opaque} object${opaque > 1 ? "s" : ""} (modules, functions, Octave tools) hidden. ` : ""}Names starting with “_” are not listed.</div></div>}
         {rows.length > 0 && (
           <table class="table">
-            <thead><tr><th scope="col">Nom</th><th scope="col">Type</th><th scope="col">Taille</th><th scope="col">Aperçu</th></tr></thead>
+            <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Size</th><th scope="col">Preview</th></tr></thead>
             <tbody>
               {rows.map((row, index) => (
                 <tr key={`${row.name}-${index}`} class={shown?.name === row.name ? "on" : ""}>
                   {/* Un nom coupé par le moteur (au-delà de 80 caractères) ne désigne plus la variable : pas de détail. */}
-                  <th scope="row">{changed.has(row.name) && <span class="dot run changed-mark" role="img" aria-label="Nouvelle ou modifiée" title="Nouvelle ou modifiée depuis l’instantané précédent" />}{snapshot!.closed || row.type === OPAQUE_TYPE || (row.name.length > 80 && row.name.endsWith("…")) ? <span class="mono">{row.name}</span>
+                  <th scope="row">{changed.has(row.name) && <span class="dot run changed-mark" role="img" aria-label="New or changed" title="New or changed since the previous snapshot" />}{snapshot!.closed || isOpaqueType(row.type) || (row.name.length > 80 && row.name.endsWith("…")) ? <span class="mono">{row.name}</span>
                     : <button class="link mono" disabled={!ready || list.busy || detail.busy} onClick={() => open(row.name)}>{row.name}</button>}</th>
-                  <td>{row.type}</td>
+                  <td>{isOpaqueType(row.type) ? OPAQUE_TYPE : row.type}</td>
                   <td class="muted">{sizeOf(row.type, row.preview)}</td>
                   <td class="mono ellipsis preview">{row.preview}</td>
                 </tr>
@@ -85,21 +85,21 @@ export function Variables({ state, client, live, agentId, onAgent, detailWidth }
             </tbody>
           </table>
         )}
-        {snapshot && snapshot.omitted > 0 && <div class="sub pad-top">{snapshot.omitted} autre{snapshot.omitted > 1 ? "s" : ""} nom{snapshot.omitted > 1 ? "s" : ""} non listé{snapshot.omitted > 1 ? "s" : ""} : l’aperçu est borné.</div>}
+        {snapshot && snapshot.omitted > 0 && <div class="sub pad-top">{snapshot.omitted} additional name{snapshot.omitted > 1 ? "s" : ""} not listed. Preview size is limited.</div>}
       </section>
       {detailWidth && <DetailResizer control={detailWidth} />}
-      <section class="cell-detail side" aria-label="Détail de la variable">
+      <section class="cell-detail side" aria-label="Variable details">
         {detail.error && <div class="sub bad-text" role="alert">{detail.error}</div>}
-        {!shown ? <div class="empty"><div>Aucune variable ouverte</div><div class="sub">{snapshot?.closed ? "Le détail n’est plus lisible une fois le Python fermé."
-          : turn ? "Le contenu d’une variable se lit au repos : pendant un tour, le Python n’est libre qu’un instant entre deux cellules, le temps de l’aperçu." : "Choisis un nom pour lire son contenu."}</div></div> : (
+        {!shown ? <div class="empty"><div>No variable open</div><div class="sub">{snapshot?.closed ? "Variable details are unavailable after the Python kernel closes."
+          : turn ? "Variable contents can be inspected while idle. During a turn, Python is only free long enough to preview values between cells." : "Select a name to view its contents."}</div></div> : (
           <>
-            {turn && <div class="sub pad-bottom">Contenu lu avant ce tour. Il se relit au repos : pendant un tour, seul l’aperçu suit les cellules.</div>}
+            {turn && <div class="sub pad-bottom">Contents read before this turn. Refresh when idle. Only the preview updates after each cell during a turn.</div>}
             <div class="detail-head">
               <span class="detail-title mono">{shown.name}{shown.path.map(index => `[${index}]`).join("")}</span>
-              <span class="chip static">{shown.type}{sizeOf(shown.type, shown.preview) ? ` · ${sizeOf(shown.type, shown.preview)}` : shown.total ? ` · ${shown.total} caractères` : ""}</span>
+              <span class="chip static">{shown.type}{sizeOf(shown.type, shown.preview) ? ` · ${sizeOf(shown.type, shown.preview)}` : shown.total ? ` · ${shown.total} characters` : ""}</span>
               <div class="grow" />
-              {shown.path.length > 0 && <button class="btn" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path.slice(0, -1))}>Remonter</button>}
-              <button class="btn" title={shown.next !== null || shown.offset > 0 ? "Copie la tranche affichée" : undefined} onClick={() => copy(shown.text ?? shown.preview)}>{copied ? "Copié" : "Copier"}</button>
+              {shown.path.length > 0 && <button class="btn" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path.slice(0, -1))}>Go up</button>}
+              <button class="btn" title={shown.next !== null || shown.offset > 0 ? "Copy the visible range" : undefined} onClick={() => copy(shown.text ?? shown.preview)}>{copied ? "Copied" : "Copy"}</button>
             </div>
             {shown.text !== undefined
               ? <pre class="code">{shown.text}</pre>
@@ -110,7 +110,7 @@ export function Variables({ state, client, live, agentId, onAgent, detailWidth }
                       <tr key={child.index}>
                         <th scope="row" class="mono">{child.expandable
                           ? <button class="link mono" disabled={!ready || detail.busy} onClick={() => open(shown.name, [...shown.path, child.index])}>{child.label}</button> : child.label}</th>
-                        <td>{child.type}</td>
+                        <td>{isOpaqueType(child.type) ? OPAQUE_TYPE : child.type}</td>
                         <td class="mono ellipsis preview">{child.preview}</td>
                       </tr>
                     ))}
@@ -118,9 +118,9 @@ export function Variables({ state, client, live, agentId, onAgent, detailWidth }
                 </table>
               )}
             <div class="chips pad-top">
-              {shown.offset > 0 && <button class="chip" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path, Math.max(0, shown.offset - (shown.text !== undefined ? 1000 : 25)))}>Précédent</button>}
-              {shown.next !== null && <button class="chip" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path, shown.next!)}>Suite</button>}
-              {shown.omitted > 0 && <span class="sub">{shown.omitted} éléments au-delà de la limite de lecture.</span>}
+              {shown.offset > 0 && <button class="chip" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path, Math.max(0, shown.offset - (shown.text !== undefined ? 1000 : 25)))}>Previous</button>}
+              {shown.next !== null && <button class="chip" disabled={!ready || detail.busy} onClick={() => open(shown.name, shown.path, shown.next!)}>Next</button>}
+              {shown.omitted > 0 && <span class="sub">{shown.omitted} items beyond the read limit.</span>}
             </div>
           </>
         )}

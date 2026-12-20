@@ -53,7 +53,7 @@ test("le moteur livre la coordination de l'équipe sans valeur d'espace", { time
   hub.attach(other);
   const replayed = other.frames.length;
   hub.handle(asker, JSON.stringify({ type: "coordination", id: "c" }));
-  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "Vue de coordination indisponible sur ce moteur." });
+  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "The coordination view is unavailable on this engine." });
   hub.bindCoordination(() => session.coordination());
   hub.handle(asker, JSON.stringify({ type: "coordination", id: "d" }));
   assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "d", ok: true });
@@ -103,11 +103,11 @@ test("la page range la coordination et dit les échéances des rappels", () => {
   assert.equal(view.messages.length, 1);
   assert.deepEqual(view.progress, { "child:1": "Index vérifiés." });
   assert.deepEqual(Object.keys(view.reminders), ["main"]);
-  assert.deepEqual(view.reminders.main!.map(reminderDue), ["dans 3 min", "au changement de jobs · T2"]);
-  assert.equal(reminderDue({ id: "c", message: "m", kind: "change" }), "au changement d’un espace", "rien d'inventé quand l'espace manque");
+  assert.deepEqual(view.reminders.main!.map(reminderDue), ["in 3 min", "when this space changes: jobs · T2"]);
+  assert.equal(reminderDue({ id: "c", message: "m", kind: "change" }), "when a space changes", "rien d'inventé quand l'espace manque");
   assert.equal(reminderDue({ id: "d", message: "m", kind: "minutes", minutes: 0 }), "imminent");
-  assert.equal(reminderDue({ id: "a", message: "m", kind: "calls", calls: 1 }), "dans 1 appel au modèle");
-  assert.equal(reminderDue({ id: "b", message: "m", kind: "finish" }), "avant la remise");
-  assert.equal(ago("2026-12-15T10:00:00Z", Date.parse("2026-12-15T10:04:30Z")), "il y a 4 min");
+  assert.equal(reminderDue({ id: "a", message: "m", kind: "calls", calls: 1 }), "in 1 call to the model");
+  assert.equal(reminderDue({ id: "b", message: "m", kind: "finish" }), "before handoff");
+  assert.equal(ago("2026-12-15T10:00:00Z", Date.parse("2026-12-15T10:04:30Z")), "4 min ago");
   assert.equal(parseFrame(JSON.stringify({ type: "coordination", request: "r", coordination: [] })), undefined);
 });

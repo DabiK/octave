@@ -26,7 +26,7 @@ function readEngine(directory: string): EngineInfo {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
   }
-  throw new AgentRunError("Fichier engine.json invalide.");
+  throw new AgentRunError("Invalid engine.json file.");
 }
 
 export function findEngine(root: string, directory?: string): EngineInfo {
@@ -43,11 +43,11 @@ export function findEngine(root: string, directory?: string): EngineInfo {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (!info) throw new AgentRunError(directory === undefined ? "Aucune session avec un fichier engine.json." : "Fichier engine.json introuvable dans ce dossier.");
+  if (!info) throw new AgentRunError(directory === undefined ? "No session has an engine.json file." : "No engine.json file in this directory.");
   try { process.kill(info.pid, 0); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") throw new AgentRunError("Le moteur n’est plus en cours d’exécution (fichier engine.json périmé).");
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw new AgentRunError("Impossible de vérifier le processus du moteur.");
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") throw new AgentRunError("The engine is no longer running (stale engine.json file).");
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw new AgentRunError("Could not check the engine process.");
   }
   return info;
 }

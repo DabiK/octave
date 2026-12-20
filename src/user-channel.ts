@@ -5,24 +5,24 @@ export type UserEvent = Question | { type: "notification"; text: string } | { ty
 
 export function renderUserEvent(event: UserEvent): string {
   switch (event.type) {
-    case "notification": return "Principal · " + event.text;
+    case "notification": return "Main agent · " + event.text;
     case "question": return [`Question ${event.id} · ${event.text}`,
       ...event.options.map((option, index) => `${index + 1}. ${option}`),
-      `/answer ${event.id} ${event.options.length ? "<numéro ou texte>" : "<texte>"}`].join("\n");
-    case "answered": return `Réponse transmise · ${event.id}`;
-    case "expired": return `Question expirée · ${event.id}`;
+      `/answer ${event.id} ${event.options.length ? "<number or text>" : "<text>"}`].join("\n");
+    case "answered": return `Answer sent · ${event.id}`;
+    case "expired": return `Question expired · ${event.id}`;
   }
 }
 
 export function parseAnswer(command: string) {
   const parts = /^\/answer\s+(q\d+)\s+([\s\S]+)$/.exec(command.trim());
-  if (!parts) throw new AgentRunError("Usage : /answer q1 texte ou numéro de l’option");
+  if (!parts) throw new AgentRunError("Usage: /answer q1 text or option number");
   return { question: parts[1]!, text: parts[2]! };
 }
 
 function text(value: unknown, max = 4096): string {
   if (typeof value !== "string" || !value.trim() || value.length > max)
-    throw new AgentRunError(`Texte non vide de ${max} caractères maximum requis.`);
+    throw new AgentRunError(`Expected nonempty text of up to ${max} characters.`);
   return value.trim();
 }
 
@@ -57,18 +57,18 @@ export class UserChannel {
     if (!this.hasUnread) return;
     const ids = [...this.unread].join(", ");
     this.unread.clear();
-    return `[Réponse utilisateur disponible · ${ids} · consulter q.answer sur la poignée correspondante]`;
+    return `[User answer available · ${ids} · check q.answer on the corresponding handle]`;
   }
 
   private get(id: unknown) {
     const entry = typeof id === "string" && this.entries.get(id);
-    if (!entry) throw new AgentRunError("Question inconnue ou expirée.");
+    if (!entry) throw new AgentRunError("Unknown or expired question.");
     return entry;
   }
 
   answer(id: string, value: string) {
     const entry = this.get(id);
-    if (entry.answer !== undefined) throw new AgentRunError("Cette question a déjà reçu une réponse.");
+    if (entry.answer !== undefined) throw new AgentRunError("This question has already been answered.");
     const input = text(value);
     const option = /^[1-9]\d*$/.test(input) ? entry.question.options[Number(input) - 1] : undefined;
     entry.answer = option ?? input;
@@ -88,14 +88,14 @@ export class UserChannel {
 
   handle(data: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
-    if (!this.emit) throw new AgentRunError("Aucune interface utilisateur connectée.");
+    if (!this.emit) throw new AgentRunError("No user interface connected.");
     if (data.type === "user.notify") {
       this.emit({ type: "notification", text: text(data.text) });
       return true;
     }
-    if (!this.interactive) throw new AgentRunError("user.ask nécessite une interface interactive.");
+    if (!this.interactive) throw new AgentRunError("user.ask requires an interactive interface.");
     if (data.type === "user.ask") {
-      if (!Array.isArray(data.options) || data.options.length > 12) throw new AgentRunError("Liste de 12 options maximum requise.");
+      if (!Array.isArray(data.options) || data.options.length > 12) throw new AgentRunError("Expected a list of up to 12 options.");
       const options = data.options.map(option => text(option, 512));
       const question: Question = { type: "question", text: text(data.text), options, id: "q" + ++this.next };
       this.entries.set(question.id, { question, waiters: new Set() });
@@ -105,14 +105,14 @@ export class UserChannel {
     const entry = this.get(data.id);
     if (data.type === "user.read" || data.type === "user.wait") this.unread.delete(entry.question.id);
     if (data.type === "user.read") return entry.answer ?? null;
-    if (data.type !== "user.wait") throw new AgentRunError("Opération utilisateur inconnue.");
+    if (data.type !== "user.wait") throw new AgentRunError("Unknown user operation.");
     if (entry.answer !== undefined) return entry.answer;
     return new Promise<string>((resolve, reject) => {
       const abort = () => finish();
       const finish = (value?: string) => {
         signal.removeEventListener("abort", abort);
         entry.waiters.delete(finish);
-        if (value === undefined) reject(new AgentRunError("Attente utilisateur interrompue."));
+        if (value === undefined) reject(new AgentRunError("Wait for user interrupted."));
         else resolve(value);
       };
       entry.waiters.add(finish);

@@ -26,7 +26,7 @@ export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel 
     effectiveThinkingLevel,
     supportedThinkingLevels,
     thinkingLimitation: effectiveThinkingLevel === requested ? null
-      : `${requested} indisponible pour ${model.provider}/${model.id} ; ${requested === "max" ? "maximum pris en charge par Pi" : "niveau retenu par Pi"} : ${effectiveThinkingLevel} (niveaux : ${supportedThinkingLevels.join(", ")}).`,
+      : `${requested} is unavailable for ${model.provider}/${model.id}. ${requested === "max" ? "Highest level supported by Pi" : "Level selected by Pi"}: ${effectiveThinkingLevel} (supported levels: ${supportedThinkingLevels.join(", ")}).`,
   };
 }
 
@@ -111,26 +111,26 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []),
   ]);
   function requireAuth(provider: string): void {
-    if (!models.getProvider(provider)) throw new AgentRunError(`Fournisseur non configuré : ${provider}. Fournisseurs pris en charge : openai, openai-codex, opencode-go.`);
+    if (!models.getProvider(provider)) throw new AgentRunError(`Provider ${provider} is not configured. Supported providers: openai, openai-codex, opencode-go.`);
     if (configured.has(provider)) return;
     if (options.oauthOnly) throw new AgentRunError(provider === "opencode-go"
-      ? "Mode ChatGPT. Utilisez /login openai puis /model."
-      : `Accès ChatGPT non configuré. Utilisez /login ${provider}.`);
-    const missing = provider === "opencode-go" ? "OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente pour opencode-go."
-      : provider === "openai" ? "OPENAI_API_KEY absente et aucune connexion ChatGPT pour openai."
-      : "Aucune connexion ChatGPT pour openai-codex.";
-    const action = provider === "opencode-go" ? "Configurez la clé Go, ou utilisez /login openai puis /model pour sélectionner OpenAI."
-      : `Utilisez /login ${provider} dans le chat.`;
-    throw new AgentRunError(`${missing} ${action} La commande charge .env.local s'il existe.`);
+      ? "ChatGPT mode. Use /login openai followed by /model."
+      : `ChatGPT access is not configured. Use /login ${provider}.`);
+    const missing = provider === "opencode-go" ? "Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY for opencode-go."
+      : provider === "openai" ? "OPENAI_API_KEY is missing and no ChatGPT account is connected for openai."
+      : "No ChatGPT account connected for openai-codex.";
+    const action = provider === "opencode-go" ? "Set your Go API key or use /login openai followed by /model to select OpenAI."
+      : `Use /login ${provider} in chat.`;
+    throw new AgentRunError(`${missing} ${action} The command loads .env.local if present.`);
   }
   /** Accès d'un modèle de décision : ni /login ni /model, qui ne servent qu'aux agents. */
   function requireClassifierAuth(selector: string, provider: string): void {
     if (configured.has(provider)) return;
-    const key = provider === "opencode-go" ? "OPENCODE_GO_API_KEY ou OPENCODE_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : undefined;
-    const reason = options.oauthOnly ? `le mode ChatGPT ignore les clés${key ? `, dont ${key} pour le fournisseur ${provider}` : ""}`
-      : key ? `${key} absente pour le fournisseur ${provider}${provider === "openai" ? " ; une connexion ChatGPT n'ouvre pas ses modèles de décision" : ""}`
-      : `aucun accès configuré pour le fournisseur ${provider}`;
-    throw new AgentRunError(`decide : ${selector} indisponible : ${reason}. Voir await decide.models().`);
+    const key = provider === "opencode-go" ? "OPENCODE_GO_API_KEY or OPENCODE_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : undefined;
+    const reason = options.oauthOnly ? `ChatGPT mode ignores API keys${key ? `, including ${key} for provider ${provider}` : ""}`
+      : key ? `${key} is missing for provider ${provider}${provider === "openai" ? ". A ChatGPT account does not grant access to decision models" : ""}`
+      : `no access configured for provider ${provider}`;
+    throw new AgentRunError(`decide: ${selector} unavailable: ${reason}. See await decide.models().`);
   }
   return {
     async initialize(signal) {
@@ -144,13 +144,13 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const go = provider === "opencode-go";
       const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       const unverified = { state: "unverified" } as const;
-      let action = go ? "Vérifiez OPENCODE_GO_API_KEY ou OPENCODE_API_KEY." : "Vérifiez OPENAI_API_KEY ou utilisez /login openai.";
-      const denied = (): ModelAccessCheck => ({ state: "denied", note: `Accès refusé pour ${provider}. ${action}` });
+      let action = go ? "Check OPENCODE_GO_API_KEY or OPENCODE_API_KEY." : "Check OPENAI_API_KEY or use /login openai.";
+      const denied = (): ModelAccessCheck => ({ state: "denied", note: `Access denied for ${provider}. ${action}` });
       try {
         const stored = await options.credentials?.read(provider, { signal: probe });
-        if (options.oauthOnly || stored?.type === "oauth" || provider === "openai-codex") action = `Relancez /login ${provider}.`;
+        if (options.oauthOnly || stored?.type === "oauth" || provider === "openai-codex") action = `Run /login ${provider} again.`;
         const auth = await models.getAuth(provider, { signal: probe });
-        if (!auth?.auth.apiKey) return { state: "missing", note: `Accès non configuré pour ${provider}. ${action}` };
+        if (!auth?.auth.apiKey) return { state: "missing", note: `Access not configured for ${provider}. ${action}` };
         if (auth.source === "OAuth") {
           // Pi ne contacte le fournisseur que lorsqu'il renouvelle le jeton.
           const current = await options.credentials?.read(provider, { signal: probe });
@@ -171,32 +171,32 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       }
     },
     async login(provider, interaction) {
-      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /login [openai|openai-codex]");
-      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
+      if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "oauth", interaction, options.login);
       configured.add(provider);
     },
     async logout(provider, signal) {
-      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /logout [openai|openai-codex]");
-      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /logout [openai|openai-codex]");
+      if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
     async setKey(provider, key, signal) {
-      if (provider !== "opencode-go") throw new AgentRunError("Seul opencode-go accepte une clé enregistrée.");
-      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      if (provider !== "opencode-go") throw new AgentRunError("Only opencode-go accepts a saved key.");
+      if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       const value = key.trim();
-      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Clé API invalide.");
+      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
       goUsage.reset();
       configured.add(provider);
     },
     async probeKey(provider, key, signal) {
-      if (provider !== "opencode-go") throw new AgentRunError("Seul opencode-go accepte une clé enregistrée.");
+      if (provider !== "opencode-go") throw new AgentRunError("Only opencode-go accepts a saved key.");
       const value = key.trim();
-      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Clé API invalide.");
+      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
       try {
         const response = await fetch("https://opencode.ai/inference/go/openai/v1/models", { redirect: "error", headers: { Authorization: `Bearer ${value}` },
           signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]) });
@@ -206,8 +206,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     },
     async forget(provider, signal) {
       // `openai-codex` n'est plus proposé, mais une connexion déjà enregistrée doit pouvoir se retirer.
-      if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Fournisseur inconnu : ${provider}.`);
-      if (!options.credentials) throw new AgentRunError("Stockage de connexion non configuré.");
+      if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Unknown provider: ${provider}.`);
+      if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
       goUsage.reset();
       configured.delete(provider);
@@ -229,9 +229,9 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       // Un même identifiant peut exister dans les deux catalogues : le modèle de chat passe d'abord.
       const model = models.getModel(provider, id);
       if (!model && models.getModelOfType("classifier", provider, id)) {
-        throw new AgentRunError(`${normalized} est un modèle de décision : il ne peut pas conduire un agent. Utilisez decide(…) depuis Python.`);
+        throw new AgentRunError(`${normalized} is a decision model and cannot run an agent. Use decide(…) from Python.`);
       }
-      if (!model) throw new AgentRunError(`Modèle inconnu du catalogue Pi : ${normalized}. Voir --models.`);
+      if (!model) throw new AgentRunError(`Unknown model in the Pi catalog: ${normalized}. See --models.`);
       if (options?.requireAuth !== false) requireAuth(provider);
       return model;
     },
@@ -239,14 +239,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     resolveClassifier(selector, options) {
       const slash = selector.indexOf("/");
       if (slash <= 0 || slash === selector.length - 1) {
-        throw new AgentRunError(`Sélecteur de modèle de décision attendu sous la forme provider/id : ${selector}. Voir await decide.models().`);
+        throw new AgentRunError(`Expected a decision model selector in provider/id format, got ${selector}. See await decide.models().`);
       }
       const provider = selector.slice(0, slash), id = selector.slice(slash + 1);
       if (!models.getProvider(provider)) requireAuth(provider);
       const model = models.getModelOfType("classifier", provider, id);
       if (!model) throw new AgentRunError(models.getModel(provider, id)
-        ? `${selector} est un modèle de chat : decide n'accepte qu'un modèle de décision. Voir await decide.models().`
-        : `Modèle de décision inconnu du catalogue Pi : ${selector}. Voir await decide.models().`);
+        ? `${selector} is a chat model. decide only accepts a decision model. See await decide.models().`
+        : `Unknown decision model in the Pi catalog: ${selector}. See await decide.models().`);
       if (options?.requireAuth !== false) requireClassifierAuth(selector, provider);
       return model;
     },

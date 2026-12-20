@@ -20,4 +20,4 @@ const [path] = await packager({
   ignore: [/^\/out(\/|$)/, /^\/test(\/|$)/, /^\/(start|package|state)\.mjs$/, /^\/(rules|state)\.d\.mts$/, /^\/\.gitignore$/,
     /^\/icon\/(make-icon\.mjs|octave\.icns)$/],
 });
-process.stdout.write(`App écrite : ${path}\n`);
+process.stdout.write(`App written to ${path}\n`);

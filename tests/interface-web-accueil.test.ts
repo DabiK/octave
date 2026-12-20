@@ -100,9 +100,9 @@ test("le lanceur refuse un dossier ou une session invalide", timeout, async t =>
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "reglages"), environment: { HARNESS_SESSION_LOG_DIR: join(root, "sessions") } });
   t.after(() => engines.stop());
   const cases: [{ folder: string; resume?: string }, RegExp][] = [
-    [{ folder: "relatif/projet" }, /absolu/], [{ folder: join(root, "absent") }, /introuvable/], [{ folder: file }, /pas un dossier/],
-    [{ folder: "" }, /invalide/], [{ folder: `${root}\0` }, /invalide/],
-    [{ folder: root, resume: "../../etc" }, /Session inconnue/], [{ folder: root, resume: "00000000-0000-4000-8000-000000000000" }, /Session inconnue/],
+    [{ folder: "relatif/projet" }, /absolute/], [{ folder: join(root, "absent") }, /not found/], [{ folder: file }, /not a folder/],
+    [{ folder: "" }, /Invalid folder path/], [{ folder: `${root}\0` }, /Invalid folder path/],
+    [{ folder: root, resume: "../../etc" }, /Unknown session/], [{ folder: root, resume: "00000000-0000-4000-8000-000000000000" }, /Unknown session/],
   ];
   for (const [request, reason] of cases) await assert.rejects(engines.start(request), reason, JSON.stringify(request));
   assert.equal(engines.first, undefined, "aucun moteur lancé");
@@ -155,7 +155,7 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   assert.equal(other?.sessionId, home.currentSession);
   assert.ok(home.folders.some(folder => folder.path === project), "le dossier lancé est retenu");
   assert.equal(await engines.start({ folder: project, resume: home.currentSession }), id, "une session ouverte n'est pas reprise deux fois");
-  await assert.rejects(engines.start({ folder: root, resume: home.currentSession }), /Session inconnue/, "la session appartient à son dossier");
+  await assert.rejects(engines.start({ folder: root, resume: home.currentSession }), /Unknown session/, "la session appartient à son dossier");
   const children = (engines as unknown as { engines: Map<string, { process: ChildProcess; exited: Promise<number> }> }).engines;
   // La session devient passée : son moteur s'arrête.
   const first = children.get(id)!;
@@ -169,12 +169,12 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   assert.equal(launches, 1, "deux reprises d'une session passée n'ouvrent qu'un moteur");
   for (const outcome of [again, twice]) {
     assert.equal(outcome.status, "rejected");
-    assert.match(String((outcome as PromiseRejectedResult).reason), /Aucune sauvegarde de reprise trouvée/, "la page reçoit la raison du moteur");
+    assert.match(String((outcome as PromiseRejectedResult).reason), /No saved session found to resume/, "la page reçoit la raison du moteur");
   }
   await until(() => children.size === spawned);
   await engines.start({ folder: project });
   await engines.start({ folder: project });
-  await assert.rejects(engines.start({ folder: project }), /2 sessions déjà ouvertes/);
+  await assert.rejects(engines.start({ folder: project }), /already has 2 sessions open/);
   for (const engine of children.values()) pids.push(engine.process.pid);
   // Le moteur refusé et le premier sont sortis ; restent le principal et deux sessions.
   assert.equal(new Set(pids).size, 3);
@@ -186,7 +186,7 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   pids.push(first.process.pid);
   await engines.stop();
   assert.ok(pids.length === 5 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");
-  await assert.rejects(engines.start({ folder: project }), /arrêt/, "plus aucun lancement après l'arrêt");
+  await assert.rejects(engines.start({ folder: project }), /shutting down/, "plus aucun lancement après l'arrêt");
 });
 
 test("Le même navigateur rouvre une adresse simple tant que le lanceur et le moteur vivent", timeout, async t => {
@@ -274,9 +274,9 @@ test("le lanceur ouvre la fenêtre de choix de dossier du système pour une page
   assert.deepEqual(asked, ["principal"], "la fenêtre part du moteur de la page");
   next = async () => undefined;
   assert.deepEqual(JSON.parse((await post("/api/pick-folder", { launcher })).body), { cancelled: true });
-  next = async () => { throw new Error("Un sélecteur de dossier est déjà ouvert."); };
+  next = async () => { throw new Error("A folder picker is already open."); };
   const failed = await post("/api/pick-folder", { launcher });
-  assert.deepEqual([failed.status, failed.body], [422, "Un sélecteur de dossier est déjà ouvert."]);
+  assert.deepEqual([failed.status, failed.body], [422, "A folder picker is already open."]);
 
   // Une page qui abandonne sa demande ferme la fenêtre.
   let aborted: () => void = () => {};
@@ -314,17 +314,17 @@ test("la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'a
   reply = async () => ({ code: 1, stdout: "", stderr: "execution error: User canceled. (-128)" });
   assert.equal(await picker.pick(), undefined, "annuler ne rend rien");
   reply = async () => ({ code: 0, stdout: `${file}\n`, stderr: "" });
-  await assert.rejects(picker.pick(), /pas un dossier/);
+  await assert.rejects(picker.pick(), /not a folder/);
   reply = async () => ({ code: 0, stdout: `${join(root, "disparu")}\n`, stderr: "" });
-  await assert.rejects(picker.pick(), /introuvable/);
+  await assert.rejects(picker.pick(), /not found/);
   reply = async () => ({ code: 1, stdout: "", stderr: "execution error: autre (-1700)" });
-  await assert.rejects(picker.pick(), /a échoué/);
+  await assert.rejects(picker.pick(), /picker failed/);
 
   // Une fenêtre à la fois ; la page qui abandonne, l'arrêt du lanceur ou le délai la ferment.
   reply = signal => new Promise(done => signal.addEventListener("abort", () => done({ code: null, stdout: "", stderr: "" }), { once: true }));
   const left = new AbortController();
   const first = picker.pick(undefined, left.signal);
-  await assert.rejects(picker.pick(), /déjà ouvert/);
+  await assert.rejects(picker.pick(), /already open/);
   left.abort();
   assert.equal(await first, undefined);
   assert.ok(calls.at(-1)!.signal.aborted, "la fenêtre est fermée");
@@ -342,9 +342,9 @@ test("la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'a
   assert.equal(await linux.pick(start), root);
   assert.deepEqual(tried, ["zenity", "kdialog"]);
   assert.deepEqual(folderDialogs("linux", start).map(dialog => dialog.args.at(-1)), [`--filename=${start}/`, start]);
-  await assert.rejects(createFolderPicker({ platform: "linux", environment: display, run: async () => ({ code: null, stdout: "", stderr: "", missing: true }) }).pick(), /Aucun sélecteur/);
-  await assert.rejects(createFolderPicker({ platform: "linux", environment: {}, run: async () => assert.fail("aucune fenêtre sans affichage") }).pick(), /Pas d’affichage/);
-  await assert.rejects(createFolderPicker({ platform: "win32", run: async () => assert.fail("aucune fenêtre") }).pick(), /Pas de sélecteur/);
+  await assert.rejects(createFolderPicker({ platform: "linux", environment: display, run: async () => ({ code: null, stdout: "", stderr: "", missing: true }) }).pick(), /No folder picker found/);
+  await assert.rejects(createFolderPicker({ platform: "linux", environment: {}, run: async () => assert.fail("aucune fenêtre sans affichage") }).pick(), /requires a graphical display/);
+  await assert.rejects(createFolderPicker({ platform: "win32", run: async () => assert.fail("aucune fenêtre") }).pick(), /no folder picker/);
 
   // Le script AppleScript se compile, sans ouvrir de fenêtre.
   if (process.platform === "darwin") {
@@ -379,8 +379,8 @@ test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon su
   assert.deepEqual(choiceFlags(["--compaction", "off"], {}), ["--compaction", "off"]);
   assert.deepEqual(choiceFlags(["--model", "openai/a", "--effort", "low", "--compaction", "off"], { resume: "x" }), ["--compaction", "off"]);
   assert.deepEqual(choiceFlags(["--model", "openai/a", "--compaction", "off"], { model: "openai/b", effort: "low" }), ["--compaction", "off", "--model", "openai/b", "--effort", "low"]);
-  for (const [request, reason] of [[{ resume: "x", model: "openai/b" }, /reprise/], [{ model: "--resume" }, /Modèle invalide/], [{ model: "sans-fournisseur" }, /Modèle invalide/],
-    [{ effort: "énorme" }, /Effort invalide/]] as const) assert.throws(() => choiceFlags([], request), reason);
+  for (const [request, reason] of [[{ resume: "x", model: "openai/b" }, /resumed session/], [{ model: "--resume" }, /Invalid model/], [{ model: "sans-fournisseur" }, /Invalid model/],
+    [{ effort: "énorme" }, /Invalid effort/]] as const) assert.throws(() => choiceFlags([], request), reason);
 
   // La page transmet son choix tel quel : le lanceur seul le valide.
   const dist = join(root, "dist"), started: unknown[] = [];
@@ -417,11 +417,11 @@ test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon su
   assert.deepEqual(await settings(plain).then(({ model, effort }) => ({ model, effort })), { model: selector, effort: "medium" }, "sans choix, le défaut annoncé");
 
   const children = (engines as unknown as { engines: Map<string, unknown> }).engines, before = children.size;
-  await assert.rejects(engines.start({ folder: project, model: "openai/modele-inexistant" }), /Modèle inconnu/, "un modèle inconnu arrête le lancement");
-  await assert.rejects(engines.start({ folder: project, effort: "énorme" }), /Effort invalide/);
+  await assert.rejects(engines.start({ folder: project, model: "openai/modele-inexistant" }), /Unknown model/, "un modèle inconnu arrête le lancement");
+  await assert.rejects(engines.start({ folder: project, effort: "énorme" }), /Invalid effort/);
   const session = (await engines.home(chosen) as { currentSession: string }).currentSession;
-  await assert.rejects(engines.start({ folder: project, resume: session, model: "openai/gpt-4o" }), /reprise/);
+  await assert.rejects(engines.start({ folder: project, resume: session, model: "openai/gpt-4o" }), /resumed session/);
   await until(() => children.size === before);
   await engines.stop();
-  await assert.rejects(engines.pickFolder(chosen), /arrêt/, "aucune fenêtre ne s'ouvre pendant l'arrêt du lanceur");
+  await assert.rejects(engines.pickFolder(chosen), /shutting down/, "aucune fenêtre ne s'ouvre pendant l'arrêt du lanceur");
 });

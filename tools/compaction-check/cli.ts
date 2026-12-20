@@ -46,7 +46,7 @@ async function live(output: string) {
   }) satisfies typeof access.stream };
   try {
     session = await AgentSession.start(limitedAccess, selector, controller.signal, {
-      resourceDiscovery: "none", maxModelCalls: 20,
+      resourceDiscovery: "none", discovery: false, maxModelCalls: 20,
       compaction: { directory: join(output, "archive"), objective: "Récupérer un détail exact après compaction standard et continuer dans le même Python",
         thresholdTokens: 7000, keepRecentTokens: 32, summaryTokens: 4096, maxSummaryChars: 4000, timeoutMs: 60000 },
       onTrace(event) {
@@ -54,7 +54,7 @@ async function live(output: string) {
           const context = event.context as { messages: unknown[] };
           const row = { callId: String(event.callId), purpose: event.purpose, size: contextSize(context.messages), context: structuredClone(context) };
           contexts.push(row); write(`context-${contexts.length}.json`, row);
-          if (!projected && event.purpose === "agent" && JSON.stringify(context).includes("[Synthèse courante de passation")) projected = row;
+          if (!projected && event.purpose === "agent" && /\[(?:Current handoff summary|Synthèse courante de passation) /.test(JSON.stringify(context))) projected = row;
         }
         if (event.type === "model_payload") {
           payloads.set(String(event.callId), JSON.stringify(event.payload));

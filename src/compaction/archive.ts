@@ -50,17 +50,17 @@ export class ArchiveReader {
   }
 
   read(ref: SourceRef): ArchiveRecord {
-    if (!ref || typeof ref.id !== "string" || !ref.id.startsWith(`${this.sessionId}:`)) throw new Error("Source inconnue.");
+    if (!ref || typeof ref.id !== "string" || !ref.id.startsWith(`${this.sessionId}:`)) throw new Error("Unknown source.");
     const sequence = ref.id.slice(this.sessionId.length + 1);
-    if (!/^[1-9]\d*$/.test(sequence)) throw new Error("Source inconnue.");
+    if (!/^[1-9]\d*$/.test(sequence)) throw new Error("Unknown source.");
     const records = join(this.directory, "records");
     const path = join(records, `${sequence}.json`);
     this.checkPrivate?.(this.directory, true);
     this.checkPrivate?.(records, true);
     this.checkPrivate?.(path, false);
-    if (!existsSync(path)) throw new Error("Source absente.");
+    if (!existsSync(path)) throw new Error("Source not found.");
     const record = JSON.parse(readFileSync(path, "utf8")) as ArchiveRecord;
-    if (record.id !== ref.id || record.digest !== ref.digest || digest(record.payload) !== ref.digest) throw new Error("Digest source divergent.");
+    if (record.id !== ref.id || record.digest !== ref.digest || digest(record.payload) !== ref.digest) throw new Error("Source digest mismatch.");
     return record;
   }
 }

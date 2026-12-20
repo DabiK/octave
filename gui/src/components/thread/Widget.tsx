@@ -83,9 +83,9 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
           if (typeof message.width === "number" && Number.isFinite(message.width)) onNatural.current?.(Math.max(0, Math.min(2400, Math.ceil(message.width))));
           break;
         case "subscribe":
-          if (typeof message.id === "number" && !subscriptions.current.has(message.id) && subscriptions.current.size >= WIDGET_SUBSCRIPTIONS) report(`Abonnement refusé : ${WIDGET_SUBSCRIPTIONS} au plus par widget.`);
+          if (typeof message.id === "number" && !subscriptions.current.has(message.id) && subscriptions.current.size >= WIDGET_SUBSCRIPTIONS) report(`Subscription denied: ${WIDGET_SUBSCRIPTIONS} maximum per widget.`);
           else if (typeof message.id === "number" && isWidgetTopic(message.topic)) { const id = message.id, topic = message.topic; subscriptions.current.add(id); setTopics(list => ({ ...list, [id]: topic })); }
-          else report(`Sujet inconnu : ${String(message.topic)}. Sujets : session, agents, cells, workflows, lots.`);
+          else report(`Unknown topic: ${String(message.topic)}. Topics: session, agents, cells, workflows, lots.`);
           break;
         case "unsubscribe":
           if (typeof message.id === "number") { const id = message.id; sent.current.delete(id); subscriptions.current.delete(id); setTopics(list => { const next = { ...list }; delete next[id]; return next; }); }
@@ -93,7 +93,7 @@ function WidgetFrame({ widget, state, host, layout }: { widget: WidgetInfo; stat
         case "emit": {
           const now = Date.now();
           emits.current = emits.current.filter(at => now - at < 1000);
-          if (emits.current.length >= EMITS_PER_SECOND) { report(`Événement ignoré : ${EMITS_PER_SECOND} par seconde au plus.`); break; }
+          if (emits.current.length >= EMITS_PER_SECOND) { report(`Event ignored: ${EMITS_PER_SECOND} per second maximum.`); break; }
           emits.current.push(now);
           const refusal = emitRefusal(message.value);
           if (refusal) { report(refusal); break; }
@@ -180,14 +180,14 @@ function WidgetSection({ widget, state, host }: { widget: WidgetInfo; state: App
   return (
     <section class="widget" aria-label={`Widget ${widget.title}`}>
       <header class="widget-head"><span class="ellipsis">{widget.title}</span><span class="grow" />
-        <button class="link" onClick={() => setHidden(!hidden)}>{hidden ? "Afficher" : "Masquer"}</button><Pin host={host} widget={widget} /></header>
+        <button class="link" onClick={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</button><Pin host={host} widget={widget} /></header>
       {!hidden && <WidgetFrame widget={widget} state={state} host={host} />}
     </section>
   );
 }
 
 function Pin({ host, widget }: { host: WidgetHost; widget: WidgetInfo }) {
-  return <button class="link" onClick={() => host.pin(widget.id, !widget.pinned)}>{widget.pinned ? "Ramener dans le fil" : "Épingler"}</button>;
+  return <button class="link" onClick={() => host.pin(widget.id, !widget.pinned)}>{widget.pinned ? "Return to thread" : "Pin"}</button>;
 }
 
 /** Un widget dans le fil : son contenu, ou un repère quand il est épinglé, fermé ou connu par le seul journal. */
@@ -196,12 +196,12 @@ export function WidgetCard({ state, id }: { state: AppState; id: string }) {
   const widget = state.widgets[id];
   if (!widget) return null;
   if (widget.phase !== "open" || !host) {
-    const reason = widget.phase === "closed" ? "fermé par l’agent"
-      : host ? "plus ouvert dans cette session"
-      : "contenu absent du journal : il revient quand on reprend la session, s’il était ouvert à sa dernière sauvegarde";
-    return <div class="aside">Widget « {widget.title} » · {reason}</div>;
+    const reason = widget.phase === "closed" ? "closed by the agent"
+      : host ? "no longer open in this session"
+      : "content is not stored in the log. Resume the session to restore widgets that were open at the last save";
+    return <div class="aside">Widget “{widget.title}” · {reason}</div>;
   }
-  if (widget.pinned) return <div class="aside">Widget « {widget.title} » épinglé, à droite du fil · <Pin host={host} widget={widget} /></div>;
+  if (widget.pinned) return <div class="aside">Widget “{widget.title}” pinned to the right of the thread · <Pin host={host} widget={widget} /></div>;
   return <WidgetSection widget={widget} state={state} host={host} />;
 }
 
@@ -262,8 +262,17 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
   const range = widgetScaleRange(shown, layoutWidth);
   // L'onglet choisi reste en vue dans la rangée, qui défile quand les onglets débordent.
   useEffect(() => {
-    if (current) document.getElementById(`${ids}-tab-${current.id}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [current?.id]);
+    const tab = current && document.getElementById(`${ids}-tab-${current.id}`);
+    const row = tab?.parentElement;
+    if (!tab || !row) return;
+    // Loading the font or changing the panel width can move the active tab after mount.
+    const reveal = () => tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    observer.observe(tab);
+    reveal();
+    return () => observer.disconnect();
+  }, [current?.id, ids]);
   // Ramené dans le fil, le widget quitte le panneau avec le bouton qui avait le focus : l'onglet affiché le reprend.
   const refocus = useRef(false);
   useEffect(() => {
@@ -272,12 +281,12 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
     if (current) document.getElementById(`${ids}-tab-${current.id}`)?.focus();
   });
   return (
-    <section ref={panel} class={`peek-panel widgets-panel ${dragging ? "dragging" : ""}`} aria-label="Widgets épinglés"
+    <section ref={panel} class={`peek-panel widgets-panel ${dragging ? "dragging" : ""}`} aria-label="Pinned widgets"
       style={{ width: `${Math.round(layoutWidth * wanted) + chrome}px` }}>
       {host?.scale && current && (
-        <div class="widgets-resizer" role="separator" aria-orientation="vertical" aria-label="Taille des widgets épinglés" tabIndex={0}
-          aria-valuemin={range.min} aria-valuemax={100} aria-valuenow={range.now} aria-valuetext={`${range.now} %`}
-          title="Glisser pour réduire ou agrandir le widget sans changer ses proportions · double-clic : taille d’origine"
+        <div class="widgets-resizer" role="separator" aria-orientation="vertical" aria-label="Pinned widget size" tabIndex={0}
+          aria-valuemin={range.min} aria-valuemax={100} aria-valuenow={range.now} aria-valuetext={`${range.now}%`}
+          title="Drag to scale the widget proportionally · Double-click to reset"
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
@@ -296,7 +305,7 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
           }} />
       )}
       <div class="peek-bar">
-        <div class="widget-tabs" role="tablist" aria-label="Choisir un widget épinglé">
+        <div class="widget-tabs" role="tablist" aria-label="Select a pinned widget">
           {pinned.map((widget, position) => (
             <button key={widget.id} id={`${ids}-tab-${widget.id}`} class="widget-tab" role="tab" aria-selected={position === index}
               aria-controls={position === index ? `${ids}-panel-${widget.id}` : undefined} tabIndex={position === index ? 0 : -1} title={labels[position]}
@@ -310,14 +319,14 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
               }}>{labels[position]}</button>
           ))}
         </div>
-        <button class="link" onClick={onClose}>Fermer</button>
+        <button class="link" onClick={onClose}>Close</button>
       </div>
       <div class="peek-list">
-        {(!host || !current) && <p class="muted small">Aucun widget épinglé.</p>}
+        {(!host || !current) && <p class="muted small">No pinned widgets.</p>}
         {host && current && (
           <section key={current.id} id={`${ids}-panel-${current.id}`} class="widget" role="tabpanel" aria-labelledby={`${ids}-tab-${current.id}`}>
             <header class="widget-head"><span class="ellipsis">{current.title}</span><span class="grow" />
-              <button class="link" onClick={() => { refocus.current = true; host.pin(current.id, false); }}>Ramener dans le fil</button></header>
+              <button class="link" onClick={() => { refocus.current = true; host.pin(current.id, false); }}>Return to thread</button></header>
             <WidgetFrame widget={current} state={state} host={host} layout={{ width: layoutWidth, scale: shown,
               onNatural: width => setNatural(known => known[current.id] === width ? known : { ...known, [current.id]: width }) }} />
           </section>

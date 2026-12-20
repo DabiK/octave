@@ -40,7 +40,7 @@ When("la session termine le tour resté ouvert", function (this: OctaveWorld) {
 });
 
 When("j'envoie le message {texte} depuis le fil", async function (this: OctaveWorld, text: string) {
-  await this.app.tab("Fil").click();
+  await this.app.tab("Thread").click();
   await this.app.composer.send(text);
   await expect(this.app.thread.userMessage(text)).toHaveCount(1);
 });
@@ -80,7 +80,7 @@ Then("aucune variable n'est ouverte dans le panneau des variables", async functi
 });
 
 Then("le panneau des variables suit le tour et attend la prochaine cellule", async function (this: OctaveWorld) {
-  await expect(variables(this).liveStatus).toContainText("en attente de la prochaine cellule");
+  await expect(variables(this).liveStatus).toContainText("waiting for the next cell");
 });
 
 Then("le panneau des variables ne repère aucune variable", async function (this: OctaveWorld) {
@@ -102,7 +102,7 @@ Then("le panneau des variables repère seulement {texte} comme nouvelle ou modif
 
 Then("le panneau des variables annonce un instantané de {int} noms dont {int} nouveaux ou modifiés", async function (this: OctaveWorld, names: number, changed: number) {
   // L'heure de l'instantané change à chaque exécution : seule sa forme est vérifiée.
-  await expect(variables(this).liveStatus).toHaveText(new RegExp(`instantané de \\d{2}:\\d{2}:\\d{2} · ${names} noms · ${changed} nouveaux ou modifiés$`));
+  await expect(variables(this).liveStatus).toHaveText(new RegExp(`snapshot at \\d{1,2}:\\d{2}:\\d{2} [AP]M · ${names} names · ${changed} new or changed$`));
 });
 
 Then("le détail de la variable {texte} montre toujours {texte}, lu avant le tour", async function (this: OctaveWorld, name: string, value: string) {

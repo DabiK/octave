@@ -1,6 +1,6 @@
 import { SESSION_ID } from "../../session-id.ts";
 
-export type Section = "providers" | "model" | "sandbox" | "appearance";
+export type Section = "providers" | "model" | "discovery" | "sandbox" | "appearance";
 export type View = "thread" | "cells" | "variables" | "lots" | "branches";
 export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number };
 export type Route =
@@ -18,7 +18,7 @@ export function parseRoute(pathname: string, search: string): Route {
   const [start, group, id, view, detail, extra] = pathname.split("/");
   if (start !== "" || extra !== undefined) return unknown;
   if (group === "settings" && view === undefined) {
-    if (id === undefined || id === "providers" || id === "model" || id === "sandbox" || id === "appearance")
+    if (id === undefined || id === "providers" || id === "model" || id === "discovery" || id === "sandbox" || id === "appearance")
       return { page: "settings", section: id };
     return unknown;
   }

@@ -6,7 +6,7 @@ import { SESSION_ID_PATTERN } from "./session-log.ts";
 /** An explicit environment, not a copy of the provider/CLI host's environment. */
 export function kernelEnvironment(pythonPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env, sessionId?: string) {
   const home = source.HOME || (process.platform === "win32" ? source.USERPROFILE : undefined) || homedir();
-  if (!isAbsolute(home)) throw new Error("Python : HOME doit être un chemin absolu.");
+  if (!isAbsolute(home)) throw new Error("Python: HOME must be an absolute path.");
   // Creating a private child also verifies that the effective HOME is writable.
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const directory = mkdtempSync(join(home, ".harness-runtime-"));
@@ -20,9 +20,9 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
     for (const name of ["tmp", "cache", "config", "data", "state"])
       mkdirSync(join(directory, name), { mode: 0o700 });
     const network = source.HARNESS_NETWORK_MODE ?? "unknown";
-    if (!["unknown", "disabled", "restricted", "enabled"].includes(network)) throw new Error("HARNESS_NETWORK_MODE invalide.");
+    if (!["unknown", "disabled", "restricted", "enabled"].includes(network)) throw new Error("Invalid HARNESS_NETWORK_MODE.");
     const shell = source.PRIME_AGENT_BASH_SHELL;
-    if (shell && !isAbsolute(shell)) throw new Error("Python : le shell configuré doit être un chemin absolu.");
+    if (shell && !isAbsolute(shell)) throw new Error("Python: the configured shell must be an absolute path.");
     // Le socket Unix de la CLI est limité à 103 octets, suffixe de Playwright inclus.
     if (process.platform !== "win32" && Buffer.byteLength(join(directory, "playwright")) > 60)
       shortDirectory = mkdtempSync("/tmp/octave-pw-");

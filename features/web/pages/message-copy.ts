@@ -6,7 +6,7 @@ import type { Locator, Page } from "playwright";
 import type { OctavePage } from "./octave-page.ts";
 import type { ThreadPanel } from "./thread.ts";
 
-const ANY_STATE = /^(Copier le message|Copier la réponse|Copier l’extrait|Copié|Copie impossible)$/;
+const ANY_STATE = /^(Copy message|Copy response|Copy excerpt|Copied|Copy failed)$/;
 
 export class MessageCopy {
   readonly page: Page;
@@ -19,7 +19,7 @@ export class MessageCopy {
 
   /** Bouton de copie sous mon message qui contient `text`. */
   ofMessage(text: string): Locator {
-    return this.thread.root.locator(".turn.user").filter({ has: this.page.getByRole("article", { name: "Ton message", exact: true }).filter({ hasText: text }) })
+    return this.thread.root.locator(".turn.user").filter({ has: this.page.getByRole("article", { name: "Your message", exact: true }).filter({ hasText: text }) })
       .getByRole("button", { name: ANY_STATE });
   }
 
@@ -28,15 +28,15 @@ export class MessageCopy {
 
   /** Bouton de copie sous la réponse complète qui contient `text`. */
   ofAnswer(text: string): Locator {
-    return this.thread.root.locator(".turn.assistant").filter({ has: this.page.getByRole("article", { name: "Réponse", exact: true }).filter({ hasText: text }) })
+    return this.thread.root.locator(".turn.assistant").filter({ has: this.page.getByRole("article", { name: "Response", exact: true }).filter({ hasText: text }) })
       .getByRole("button", { name: ANY_STATE });
   }
 
   /** Boutons au repos sous les messages envoyés. */
-  get messageButtons(): Locator { return this.thread.root.getByRole("button", { name: "Copier le message", exact: true }); }
+  get messageButtons(): Locator { return this.thread.root.getByRole("button", { name: "Copy message", exact: true }); }
 
   /** Boutons au repos sous les réponses. */
-  get answerButtons(): Locator { return this.thread.root.getByRole("button", { name: "Copier la réponse", exact: true }); }
+  get answerButtons(): Locator { return this.thread.root.getByRole("button", { name: "Copy response", exact: true }); }
 
   /** Texte du presse-papiers, lu par la page avec le droit accordé au contexte. */
   async clipboard(): Promise<string> {

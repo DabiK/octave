@@ -49,14 +49,14 @@ test("la préparation installe le Python compatible puis inspecte Alpine depuis 
   await host.prepare(signal, message => messages.push(message));
   assert.deepEqual(commands, [["uv", "python", "install", "--no-bin", "--install-dir", ".venv/guest", "cpython-3.14.2-linux-aarch64-musl"],
     [join(localKernelRoot, "node_modules/.bin/gondolin"), "image", "inspect", "alpine-base:latest"]]);
-  assert.deepEqual(messages, ["Python Linux invité…", "Image Alpine…"]);
+  assert.deepEqual(messages, ["Guest Linux Python…", "Alpine image…"]);
 });
 
 test("la préparation indique comment installer uv et situe un échec du téléchargement", async () => {
   const missing = await setup({ executable: name => name === "uv" ? undefined : name });
-  await assert.rejects(missing.prepare(signal, () => {}), /Python Linux invité.*installer uv/i);
+  await assert.rejects(missing.prepare(signal, () => {}), /Guest Linux Python.*install uv/i);
   const failed = await setup({ run: async file => { if (file !== "uv") throw new Error("archive endommagée"); } });
-  await assert.rejects(failed.prepare(signal, () => {}), /Image Alpine.*archive endommagée/);
+  await assert.rejects(failed.prepare(signal, () => {}), /Alpine image.*archive endommagée/);
 });
 
 test("une préparation concurrente est refusée et une annulation libère la suivante", async () => {
@@ -70,9 +70,9 @@ test("une préparation concurrente est refusée et une annulation libère la sui
   } });
   const first = host.prepare(controller.signal, () => {});
   await waiting;
-  await assert.rejects(host.prepare(signal, () => {}), /déjà en cours/);
+  await assert.rejects(host.prepare(signal, () => {}), /already in progress/);
   controller.abort();
-  await assert.rejects(first, /annulée/);
+  await assert.rejects(first, /canceled/);
   await host.prepare(signal, () => {});
 });
 
@@ -94,7 +94,7 @@ test("le test lance l’enfant comme un vrai, sans chemin imposé, exécute une 
 
 test("un prérequis absent ou PythonStartError donne la vraie cause sans laisser de dossier", async () => {
   const missing = await setup({ image: async () => undefined });
-  assert.match(JSON.stringify(await missing.test("gondolin", signal)), /Image Alpine/);
+  assert.match(JSON.stringify(await missing.test("gondolin", signal)), /Alpine image/);
   let directory = "";
   const host = await setup({ start: async (_profile, cwd) => { directory = cwd; throw new PythonStartError("Délai dépassé.", 30000, 0); } });
   assert.deepEqual(await host.test("gondolin", signal), { ok: false, error: "Délai dépassé." });
@@ -114,7 +114,7 @@ test("le script délègue sa préparation au module hôte et dit un échec sans 
   };
   const done = script('report("appel simulé");');
   assert.equal(done.status, 0, done.stderr);
-  assert.match(done.stdout, /appel simulé\nPréparation terminée\./);
+  assert.match(done.stdout, /appel simulé\nSetup complete\./);
   const failed = script('throw new Error("Image Alpine : archive endommagée");');
   assert.equal(failed.status, 1);
   assert.equal(failed.stderr, "Image Alpine : archive endommagée\n");
@@ -122,7 +122,7 @@ test("le script délègue sa préparation au module hôte et dit un échec sans 
 
 test("une inspection réussie sans image pour la bonne architecture ne suffit pas", async () => {
   const host = await setup({ run: async () => {}, image: async () => undefined });
-  await assert.rejects(host.prepare(signal, () => {}), /Image Alpine.*aarch64/);
+  await assert.rejects(host.prepare(signal, () => {}), /Alpine image.*aarch64/);
 });
 
 test("une cellule en échec sans message garde son type et ferme le kernel", async () => {
@@ -141,12 +141,12 @@ test("un test bloqué s’interrompt à son délai et une annulation se dit annu
   let closed = 0;
   const stuck = () => setup({ testTimeoutMs: 50, start: async () => ({ startup: { launchMs: 1, readyMs: 1 }, async close() { closed++; },
     execute: (_code, cell) => new Promise((_resolve, reject) => cell.addEventListener("abort", () => reject(new Error("interrompue")))) }) });
-  assert.deepEqual(await (await stuck()).test("gondolin", signal), { ok: false, error: "Test interrompu après 0,05 s." });
+  assert.deepEqual(await (await stuck()).test("gondolin", signal), { ok: false, error: "Test timed out after 0.05 s." });
   const controller = new AbortController();
   const cancelled = (await stuck()).test("gondolin", controller.signal);
   await new Promise(resolve => setTimeout(resolve, 10));
   controller.abort();
-  assert.deepEqual(await cancelled, { ok: false, error: "Test annulé." });
+  assert.deepEqual(await cancelled, { ok: false, error: "Test canceled." });
   assert.equal(closed, 2);
 });
 
@@ -154,7 +154,7 @@ test("une commande de préparation en échec dit son code et la fin de sa stderr
   const { runCommand } = await import("../src/infra/gondolin-setup.ts");
   const script = "process.stderr.write('début-' + 'x'.repeat(100000) + '-fin'); process.exitCode = 3";
   const error = await runCommand(process.execPath, ["-e", script], { cwd: localKernelRoot, signal }).then(() => assert.fail("échec attendu"), (error: Error) => error);
-  assert.match(error.message, /a échoué \(code 3\) : x+-fin$/);
+  assert.match(error.message, /failed \(code 3\): x+-fin$/);
   assert.ok(error.message.length < 2100, String(error.message.length));
 });
 

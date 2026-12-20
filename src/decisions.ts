@@ -16,26 +16,26 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 
 /** Forme d'une question, contrôlée avant tout appel. Rend une copie réduite aux champs du contrat de Pi. */
 function question(name: string, value: unknown): ClassifierQuestion {
-  if (!name.trim()) throw new AgentRunError("decide : chaque question porte un nom non vide.");
-  const label = `decide : question ${JSON.stringify(name)}`;
-  if (!object(value)) throw new AgentRunError(`${label} : objet {'type', 'instructions', 'criteria'} requis.`);
+  if (!name.trim()) throw new AgentRunError("decide: each question needs a nonempty name.");
+  const label = `decide: question ${JSON.stringify(name)}`;
+  if (!object(value)) throw new AgentRunError(`${label}: expected an object with 'type', 'instructions' and 'criteria'.`);
   const { type, instructions, criteria } = value;
-  if (type !== "choice" && type !== "score" && type !== "bool") throw new AgentRunError(`${label} : type choice, score ou bool requis.`);
-  if (!text(instructions)) throw new AgentRunError(`${label} : instructions texte non vide requis.`);
+  if (type !== "choice" && type !== "score" && type !== "bool") throw new AgentRunError(`${label}: type must be choice, score or bool.`);
+  if (!text(instructions)) throw new AgentRunError(`${label}: instructions must be a nonempty string.`);
   if (type === "choice") {
     if (!object(criteria) || Object.keys(criteria).length < 2 || !Object.entries(criteria).every(([key, item]) => text(key) && text(item))) {
-      throw new AgentRunError(`${label} : criteria doit associer au moins deux libellés non vides à une description texte non vide.`);
+      throw new AgentRunError(`${label}: criteria must map at least two nonempty labels to nonempty descriptions.`);
     }
     return { type, instructions, criteria: { ...criteria } as Record<string, string> };
   }
   if (type === "score") {
     if (!Array.isArray(criteria) || criteria.length < 2 || !criteria.every(text)) {
-      throw new AgentRunError(`${label} : criteria doit être une liste ordonnée d'au moins deux textes non vides.`);
+      throw new AgentRunError(`${label}: criteria must be an ordered list of at least two nonempty strings.`);
     }
     return { type, instructions, criteria: [...criteria] };
   }
   if (!object(criteria) || !text(criteria.true) || !text(criteria.false) || Object.keys(criteria).length !== 2) {
-    throw new AgentRunError(`${label} : criteria doit valoir {'true': texte, 'false': texte}, deux textes non vides.`);
+    throw new AgentRunError(`${label}: criteria must be {'true': text, 'false': text} with two nonempty strings.`);
   }
   return { type, instructions, criteria: { true: criteria.true, false: criteria.false } };
 }
@@ -43,9 +43,9 @@ function question(name: string, value: unknown): ClassifierQuestion {
 /** Requête `decide.classify` validée : modèle choisi, état JSON et questions. */
 function classifyRequest(data: Record<string, unknown>) {
   const selector = data.model ?? DEFAULT_DECISION_MODEL;
-  if (!text(selector)) throw new AgentRunError(`decide : model doit être un sélecteur provider/id, ou omis pour ${DEFAULT_DECISION_MODEL}.`);
-  if (!object(data.state)) throw new AgentRunError("decide : state doit être un objet JSON (ni liste ni null).");
-  if (!object(data.questions) || !Object.keys(data.questions).length) throw new AgentRunError("decide : questions doit être un objet non vide, nom → question.");
+  if (!text(selector)) throw new AgentRunError(`decide: specify model as provider/id or omit it to use ${DEFAULT_DECISION_MODEL}.`);
+  if (!object(data.state)) throw new AgentRunError("decide: state must be a JSON object, excluding lists and null.");
+  if (!object(data.questions) || !Object.keys(data.questions).length) throw new AgentRunError("decide: questions must be a nonempty object mapping names to questions.");
   const questions = Object.fromEntries(Object.entries(data.questions).map(([name, value]) => [name, question(name, value)]));
   return { selector, state: data.state as JsonObject, questions };
 }
@@ -73,7 +73,7 @@ class Slots {
       const abort = () => {
         const index = this.waiting.indexOf(grant);
         if (index >= 0) this.waiting.splice(index, 1);
-        reject(new AgentRunError("decide : attente interrompue avant l'appel au modèle."));
+        reject(new AgentRunError("decide: wait interrupted before the model call."));
       };
       this.waiting.push(grant);
       signal.addEventListener("abort", abort, { once: true });
@@ -110,7 +110,7 @@ export class DecisionService {
 
   private async models(data: Record<string, unknown>, signal: AbortSignal) {
     if (typeof data.query !== "string" || !Number.isInteger(data.limit) || Number(data.limit) < 1 || Number(data.limit) > 100) {
-      throw new AgentRunError("decide.models : query texte, limit entre 1 et 100 requis.");
+      throw new AgentRunError("decide.models: query must be a string and limit must be between 1 and 100.");
     }
     const query = data.query.toLowerCase();
     const models = await this.access.listClassifiers({ configuredOnly: true, signal });
@@ -127,7 +127,7 @@ export class DecisionService {
     // La place a pu être donnée juste avant l'annulation, qui ne retire alors plus rien de la file : la rendre sans appeler.
     if (signal.aborted) {
       release();
-      throw new AgentRunError("decide : attente interrompue avant l'appel au modèle.");
+      throw new AgentRunError("decide: wait interrupted before the model call.");
     }
     const names = Object.keys(questions), started = performance.now();
     let result: ClassifierResult | undefined, status: number | undefined;
@@ -142,20 +142,20 @@ export class DecisionService {
       this.onTrace?.({ ...trace, status: "error", error: traced });
       throw new AgentRunError(shown);
     };
-    if (!result) return fail("decide : échec de l'appel au modèle de décision.");
-    if (result.stopReason === "aborted") fail("decide : décision interrompue.");
+    if (!result) return fail("decide: decision model call failed.");
+    if (result.stopReason === "aborted") fail("decide: decision interrupted.");
     if (result.stopReason !== "stop") {
-      fail(`decide : ${result.errorMessage || "échec du modèle de décision."}`,
-        `decide : échec du fournisseur${status ? ` (HTTP ${status})` : ""} ; message omis du journal.`);
+      fail(`decide: ${result.errorMessage || "decision model failed."}`,
+        `decide: provider error${status ? ` (HTTP ${status})` : ""}. Message omitted from the log.`);
     }
     // Jamais de réponse partielle : chaque question a sa réponse, du même type qu'elle.
     // Propriétés propres seulement : une question peut s'appeler __proto__ ou toString.
     const answers = Object.fromEntries(names.map(name => {
       const answer = result.answers && Object.hasOwn(result.answers, name) ? result.answers[name] : undefined, expected = questions[name]!.type;
-      if (!answer) return fail(`decide : réponse manquante pour la question ${JSON.stringify(name)}.`, "decide : réponse manquante pour une question.");
+      if (!answer) return fail(`decide: missing answer for question ${JSON.stringify(name)}.`, "decide: missing answer for a question.");
       if (answer.type !== expected) {
-        fail(`decide : réponse d'un autre type que la question ${JSON.stringify(name)} (${String(answer.type)} au lieu de ${expected}).`,
-          "decide : réponse d'un autre type que sa question.");
+        fail(`decide: answer type mismatch for question ${JSON.stringify(name)} (${String(answer.type)} instead of ${expected}).`,
+          "decide: answer type does not match its question.");
       }
       return [name, answer] as const;
     })) as Record<string, ClassifierAnswer>;

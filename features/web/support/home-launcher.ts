@@ -189,7 +189,7 @@ export class HomeLauncher implements Supervisor {
   /** Le vrai lecteur lit le dossier réel de la session servie ; sa lignée est celle du lanceur, lue dans les journaux. */
   async workflows(engine: string): Promise<unknown> {
     const active = this.world.engines.get(engine);
-    if (!active) throw new Error("Session indisponible.");
+    if (!active) throw new Error("Session unavailable.");
     const identity = active.log.identity;
     const sessionsRoot = this.environment.HARNESS_SESSION_LOG_DIR;
     const directory = join(sessionsRoot, identity.sessionId);

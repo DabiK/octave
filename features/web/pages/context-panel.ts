@@ -9,8 +9,8 @@ export class ContextPanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.gauge = page.getByTitle("Contexte envoyé au modèle", { exact: true });
-    this.root = page.getByRole("region", { name: "Contexte du principal", exact: true });
+    this.gauge = page.getByTitle("Context sent to the model", { exact: true });
+    this.root = page.getByRole("region", { name: "Main agent context", exact: true });
   }
 
   async open(): Promise<void> { await this.gauge.click(); }

@@ -40,19 +40,19 @@ export function summarize(run: Workflow) {
   // Compter les actions terminées des modèles connus. Un prédicat exécuté
   // peut avoir rendu faux, un incident traité n'est pas forcément un envoi.
   const metrics: Metric[] = [];
-  function metric(fn: string, title: string, one: string, many: string) {
-    const count = run.steps.filter(s => s.status === "done" && s.name === title && s.detail === fn).length;
+  function metric(fn: string, titles: string[], one: string, many: string) {
+    const count = run.steps.filter(s => s.status === "done" && titles.includes(s.name) && s.detail === fn).length;
     if (count) metrics.push({ count, label: count === 1 ? one : many });
   }
-  metric("review()", "Revue par critères", "revue", "revues");
-  metric("_test()", "Vérifier un critère", "critère vérifié", "critères vérifiés");
-  metric("_alert()", "Traiter l’incident", "incident traité", "incidents traités");
+  metric("review()", ["Review by criterion", "Revue par critères"], "review", "reviews");
+  metric("_test()", ["Check a criterion", "Vérifier un critère"], "criterion checked", "criteria checked");
+  metric("_alert()", ["Handle incident", "Traiter l’incident"], "incident handled", "incidents handled");
   const hasCounters = metrics.length > 0;
   if (!hasCounters) {
     const completed = stages.filter(s => s.status === "done").length;
     const errors = run.steps.filter(issue).length;
-    if (stages.length) metrics.push({ count: completed, label: completed > 1 ? "étapes terminées" : "étape terminée" });
-    if (errors) metrics.push({ count: errors, label: errors > 1 ? "appels en défaut" : "appel en défaut" });
+    if (stages.length) metrics.push({ count: completed, label: completed !== 1 ? "steps completed" : "step completed" });
+    if (errors) metrics.push({ count: errors, label: errors > 1 ? "failed calls" : "failed call" });
   }
   return { root, stages, metrics, hasCounters };
 }

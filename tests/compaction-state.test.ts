@@ -89,7 +89,7 @@ test("listing indisponible : publication conservée, limite explicite, aucun ret
   const view = await service.transform(messages, undefined, summary);
   assert.equal(service.status().status, "published");
   assert.equal(probes, 1); assert.equal(state(view).length, 1);
-  assert.match(JSON.stringify(state(view)), /indisponibles/);
+  assert.match(JSON.stringify(state(view)), /unavailable/);
   assert.ok(!JSON.stringify(state(view)).includes('"names":[]'));
   assert.ok(!JSON.stringify(state(view)).includes("PRIVATE-FAILURE"));
   assert.deepEqual(await service.transform(messages, undefined, summary), view); assert.equal(probes, 1);
@@ -109,7 +109,7 @@ test("vraies annulations avant et après publication : propagation, pointeur coh
     if (phase === "listing") {
       assert.equal(service.status().status, "published");
       const next = await service.transform(messages, undefined, summary);
-      assert.equal(probes, 1); assert.match(JSON.stringify(state(next)), /indisponibles/);
+      assert.equal(probes, 1); assert.match(JSON.stringify(state(next)), /unavailable/);
     }
   }
 });
@@ -126,7 +126,7 @@ test("une inspection impossible à la reprise remplace les anciens noms par un a
   const original = await resumed.restore(saved);
   const view = resumed.resumeMessages(original);
   assert.equal(state(view).length, 1);
-  assert.match(JSON.stringify(state(view)), /indisponibles/);
+  assert.match(JSON.stringify(state(view)), /unavailable/);
   assert.doesNotMatch(JSON.stringify(view), /obsolete/);
   assert.deepEqual(resumed.status().current, first.status().current);
 });

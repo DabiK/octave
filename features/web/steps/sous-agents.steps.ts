@@ -161,9 +161,9 @@ Then("la conversation de {texte} remplace la zone de saisie par un bandeau", asy
 const ENTRY: Record<string, (text: string) => RegExp> = {
   message: text => new RegExp(`^${escape(text)}$`),
   consigne: text => new RegExp(`^${escape(text)}$`),
-  cellule: number => new RegExp(`^Cellule ${escape(number)}(?!\\d)`),
-  "délégation": name => new RegExp(`^A délégué à ${escape(name)}`),
-  remise: name => new RegExp(`^${escape(name)} a (terminé|échoué|été annulé)`),
+  cellule: number => new RegExp(`^Cell ${escape(number)}(?!\\d)`),
+  "délégation": name => new RegExp(`^Delegated to ${escape(name)}`),
+  remise: name => new RegExp(`^${escape(name)} (finished|failed|was cancelled)`),
   "réponse": text => new RegExp(escape(text)),
 };
 

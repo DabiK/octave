@@ -27,7 +27,7 @@ const cell = (model: Parameters<StreamFn>[0], code: string) => response(model,
   [{ type: "toolCall", id: "c", name: "python_repl", arguments: { code } }], "toolUse");
 const stop = (model: Parameters<StreamFn>[0], text = "fini") => response(model, [{ type: "text", text }], "stop");
 const finish = (artifact: string) => `await task.finish(dict(status='done', artifact=${artifact}, checks=[], remaining=[]))`;
-const marker = "[Rappels personnels du tour";
+const marker = "[Personal reminders for this turn";
 
 test("Les rappels passifs suivent une horloge contrôlée et regroupent les échéances manquées", () => {
   let now = 100;

@@ -59,7 +59,7 @@ for (const arm of arms) {
   } };
   log({ arm, cwd, start });
   try {
-    session = await AgentSession.start(access, selector, signal, { cwd, secrets, resourceDiscovery: "none", maxDepth: 1, effort: "max",
+    session = await AgentSession.start(access, selector, signal, { cwd, secrets, resourceDiscovery: "none", discovery: false, maxDepth: 1, effort: "max",
       maxModelCalls: 12, reminders: arm === "L" || arm === "D", replDisplayChars: 32768,
       compaction: { directory: join(root, "archive-" + arm), objective: "Livrer le décompte final", thresholdTokens: 30000,
         keepRecentTokens: 150, summaryTokens: 1200, maxSummaryChars: 4000, timeoutMs: 60000 },

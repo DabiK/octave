@@ -9,12 +9,12 @@ Fonctionnalité: Contexte du principal dans la page
     Étant donné un principal dont le fournisseur a mesuré le contexte à 117 900 jetons sur 400 000
     Et un worker dont le contexte est estimé à 9 000 jetons sur 128 000
     Et l'interface ouverte sur la session
-    Alors l'indicateur de contexte affiche « 117,9 k / 400 k · 29 % »
+    Alors l'indicateur de contexte affiche « 117.9 k / 400 k · 29% »
     Quand j'ouvre le panneau du contexte
-    Alors le panneau du contexte donne le total « 117,9 k / 400 k jetons · 29 % », « mesuré par le fournisseur »
+    Alors le panneau du contexte donne le total « 117.9 k / 400 k tokens · 29% », « measured by provider »
     Quand une compaction du principal ramène son contexte à 21 400 jetons estimés
-    Alors l'indicateur de contexte affiche « 21,4 k / 400 k · 5 % »
-    Et le panneau du contexte donne le total « 21,4 k / 400 k jetons · 5 % », « estimé »
+    Alors l'indicateur de contexte affiche « 21.4 k / 400 k · 5% »
+    Et le panneau du contexte donne le total « 21.4 k / 400 k tokens · 5% », « estimated »
 
   Scénario: la page range la répartition et la ramène au total mesuré
     Étant donné un principal dont le fournisseur a mesuré le contexte à 120 000 jetons sur 400 000
@@ -32,15 +32,15 @@ Fonctionnalité: Contexte du principal dans la page
       | portion inconnue          | 10     | 1        |
     Et l'interface ouverte sur la session
     Quand j'ouvre le panneau du contexte
-    Alors le panneau du contexte donne le total « 120 k / 400 k jetons · 30 % », « mesuré par le fournisseur »
+    Alors le panneau du contexte donne le total « 120 k / 400 k tokens · 30% », « measured by provider »
     Et le panneau du contexte répartit ainsi :
       | portion                      | éléments     | jetons   | part  |
-      | Invite système               |              | ≈ 6 k    | 1,5 % |
-      | Définitions d’outils         | 1 outil      | ≈ 1,2 k  | 0,3 % |
-      | Messages de l’utilisateur    | 4 messages   | ≈ 2,4 k  | 0,6 % |
-      | Réponses de l’assistant      | 9 réponses   | ≈ 9,6 k  | 2,4 % |
-      | Appels d’outil               | 20 appels    | ≈ 4,8 k  | 1,2 % |
-      | Résultats d’outil (cellules) | 20 résultats | ≈ 93,6 k | 23 %  |
-      | Résumé de compaction         | 1 message    | ≈ 2,4 k  | 0,6 % |
-      | Espace libre                 |              | 280 k    | 70 %  |
-    Et le panneau du contexte précise « Sa répartition est une estimation (caractères ÷ 4), ramenée à ce total. »
+      | System prompt                |              | ≈ 6 k    | 1.5%  |
+      | Tool definitions             | 1 tool       | ≈ 1.2 k  | 0.3%  |
+      | User messages                | 4 messages   | ≈ 2.4 k  | 0.6%  |
+      | Assistant responses          | 9 responses  | ≈ 9.6 k  | 2.4%  |
+      | Tool calls                   | 20 calls     | ≈ 4.8 k  | 1.2%  |
+      | Tool results (cells)         | 20 results   | ≈ 93.6 k | 23%   |
+      | Compaction summary           | 1 message    | ≈ 2.4 k  | 0.6%  |
+      | Free space                   |              | 280 k    | 70%   |
+    Et le panneau du contexte précise « The breakdown is estimated (characters ÷ 4) and scaled to that total. »

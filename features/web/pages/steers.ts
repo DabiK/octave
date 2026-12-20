@@ -20,17 +20,17 @@ export class SteersView {
 
   /** Bulle d'une réorientation acceptée que l'agent n'a pas encore lue. */
   pending(text: string): Locator {
-    return this.app.thread.root.getByRole("status").filter({ hasText: "Réorientation en attente" }).filter({ hasText: text });
+    return this.app.thread.root.getByRole("status").filter({ hasText: "Steering message pending" }).filter({ hasText: text });
   }
 
   /** Toutes les réorientations en attente. */
-  get allPending(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: "Réorientation en attente" }); }
+  get allPending(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: "Steering message pending" }); }
 
   /** Bulle d'une réorientation lue par l'agent pendant le tour, devenue un message ordinaire. */
   read(text: string): Locator {
-    return this.app.thread.userMessage(text).filter({ hasText: "Réorientation pendant le tour" });
+    return this.app.thread.userMessage(text).filter({ hasText: "Steering message during the turn" });
   }
 
   /** Avis de la saisie quand une réorientation non lue y revient. */
-  get returnedNotice(): Locator { return this.app.composer.notice(/Le tour s’est terminé avant de lire ta réorientation/); }
+  get returnedNotice(): Locator { return this.app.composer.notice(/The turn ended before the agent read your steering message/); }
 }

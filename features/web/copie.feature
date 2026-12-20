@@ -50,10 +50,10 @@ Fonctionnalité: Copier un message du fil
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Et le premier ? »
     Alors le fil montre le texte en cours « Je relis »
-    Et le fil propose 1 bouton « Copier le message » et 0 bouton « Copier la réponse »
+    Et le fil propose 1 bouton « Copy message » et 0 bouton « Copy response »
     Quand l'agent finit le texte en cours
     Alors le fil ne montre plus de texte en cours
-    Et le fil propose 1 bouton « Copier le message » et 1 bouton « Copier la réponse »
+    Et le fil propose 1 bouton « Copy message » et 1 bouton « Copy response »
 
   Scénario: une copie refusée par le navigateur le dit
     Étant donné un agent qui répond en Markdown :

@@ -167,11 +167,11 @@ globalThis.fetch = async (input, init) => {
   const chat = f.cli(["--chat"], script, "message\n/login\n/logout\n/exit\n");
   assert.equal(chat.status, 0, chat.stderr + chat.stdout);
   assert.match(chat.stdout, /Réponse avec la clé/);
-  assert.match(chat.stdout.split("Réponse avec la clé")[0]!, /\/login.*\/logout.*indisponibles.*0700/);
+  assert.match(chat.stdout.split("Réponse avec la clé")[0]!, /\/login.*\/logout.*require HARNESS_AUTH_DIR.*0700/);
   const oneShot = f.cli(["message"], script);
   assert.equal(oneShot.status, 0, oneShot.stderr);
   assert.equal(oneShot.stdout, "Réponse avec la clé\n");
-  assert.match(oneShot.stderr, /\/login.*\/logout.*indisponibles.*0700/);
+  assert.match(oneShot.stderr, /\/login.*\/logout.*require HARNESS_AUTH_DIR.*0700/);
   assert.equal(existsSync(f.authFile), false);
 });
 
@@ -185,13 +185,13 @@ test("un HARNESS_AUTH_DIR relatif est refusé", async t => {
     if (!tildeExisted && existsSync("~") && !readdirSync("~").length) rmdirSync("~");
   });
   for (const path of [relative, withTilde]) {
-    await assert.rejects(createModelAuth(path), /HARNESS_AUTH_DIR.*chemin absolu/);
+    await assert.rejects(createModelAuth(path), /HARNESS_AUTH_DIR.*absolute path/);
     assert.equal(existsSync(path), false);
   }
   f.env.HARNESS_AUTH_DIR = relative;
   const result = f.cli(["--chat"], "globalThis.fetch = () => { throw new Error('appel imprévu'); };", "/exit\n");
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /HARNESS_AUTH_DIR.*chemin absolu/);
+  assert.match(result.stdout, /HARNESS_AUTH_DIR.*absolute path/);
   assert.equal(existsSync(relative), false);
 });
 
@@ -226,7 +226,7 @@ test("changer pour un modèle à fenêtre trop petite est refusé", async t => {
     return reply(model, "Modèle courant confirmé");
   } }, go, undefined, { cwd: f.root, compaction: { directory: join(f.root, "archive"), objective: "Conserver le modèle", contextWindow: window } });
   const output = await chatOutput(session, `/model ${target}\nconfirmer\n/exit\n`, access);
-  assert.match(output, /Fenêtre du modèle inférieure à la configuration de compaction/);
+  assert.match(output, /The model's context window is smaller than the configured compaction window/);
   assert.deepEqual(models, [go]);
   assert.equal(session.agent.state.model.id, access.resolve(go).id);
 });
@@ -260,7 +260,7 @@ await task.finish(dict(status='done', artifact=row.artifact, checks=[], remainin
   assert.equal(session.result?.artifact, "héritage vérifié");
   assert.equal(calls.size, 4);
   for (const request of Object.keys(steps)) assert.deepEqual([...calls.get(request) ?? []], ["low"], request);
-  assert.match(output, /spawn.*thinking='max'/);
+  assert.match(output, /explicitly request thinking='max' at spawn\./);
 });
 
 test("choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT", t => {
@@ -298,7 +298,7 @@ test("le lancement ChatGPT ignore les clés API et conserve la connexion après 
   `, "/model\nbonjour\n/logout\n/exit\n");
   assert.equal(denied.status, 0, denied.stderr);
   assert.match(denied.stdout, /openai\/gpt-6.2-sol/);
-  assert.match(denied.stdout, /Aucun fournisseur connecté/);
+  assert.match(denied.stdout, /No provider connected/);
   assert.doesNotMatch(denied.stderr, /APPEL_INATTENDU/);
   assert.doesNotMatch(denied.stdout, /OPENAI_API_KEY|\.env\.local/);
   assert.deepEqual(JSON.parse(readFileSync(f.authFile, "utf8")).openai, stored);

@@ -25,7 +25,7 @@ test("MAX demandé utilise le catalogue Pi réel : max Go, high o3, off sans rea
     assert.equal(policy.effectiveThinkingLevel, effective);
     assert.ok(policy.supportedThinkingLevels.includes(policy.effectiveThinkingLevel));
     assert.equal(policy.thinkingLimitation === null, effective === "max");
-    if (effective !== "max") assert.match(policy.thinkingLimitation!, /max.*indisponible/);
+    if (effective !== "max") assert.match(policy.thinkingLimitation!, /max.*unavailable/);
   }
 });
 
@@ -35,7 +35,7 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
   let session: AgentSession;
   session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
     calls.push({ model: model.id, effort: options?.reasoning });
-    if (model.id === "o3") assert.throws(() => session.configure({ effort: "max" }), /Attendre la fin/);
+    if (model.id === "o3") assert.throws(() => session.configure({ effort: "max" }), /Wait for the current work to finish/);
     const last = context.messages.at(-1);
     if (last?.role === "user" && JSON.stringify(last.content).includes("workers")) return reply(model, [{ type: "toolCall", id: "spawn-effort", name: "python_repl", arguments: { code: "a = await task.spawn('inherited', name='inherited')\nb = await task.spawn('explicit max', name='explicit', thinking='max')\nrows = await task.wait([a,b],timeout=10)\nassert all(row.status == 'unstructured' for row in rows), rows" } }], "toolUse");
     if (last?.role === "toolResult") assert.equal(last.isError, false);
@@ -51,8 +51,8 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
     assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 2);
     assert.equal(session.runtime.process.pid, pid); assert.equal(session.agent.sessionId, id);
     assert.equal((await session.runtime.execute("print(marker)")).stdout.trim(), "42");
-    assert.throws(() => session.configure({ model: "openai/does-not-exist", effort: "max" }), /Modèle inconnu/);
-    assert.throws(() => session.configure({ effort: "wat" }), /Effort invalide/);
+    assert.throws(() => session.configure({ model: "openai/does-not-exist", effort: "max" }), /Unknown model/);
+    assert.throws(() => session.configure({ effort: "wat" }), /Invalid effort level/);
     assert.equal(session.agent.state.model.id, "o3"); assert.equal(session.thinking.requestedThinkingLevel, "low");
     session.configure({ model: "openai/gpt-4.1-mini" });
     assert.equal(session.thinking.effectiveThinkingLevel, "off");

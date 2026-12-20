@@ -10,13 +10,13 @@ const selected = (s: string) => `\x1b[1;4m${s}\x1b[0m`;
 const fit = (s: string, width: number) => truncateToWidth(s, Math.max(0, width), "", true);
 const lines = (s: string, width: number) => new Text(terminalText(s), 0, 0).render(Math.max(1, width));
 const spinner = () => [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"][Math.floor(Date.now() / 120) % 10]!;
-const channelNames = ["Code", "stdout", "Résultat", "Erreur", "Retour outil"];
+const channelNames = ["Code", "stdout", "Result", "Error", "Tool output"];
 const cellHeading = (heading: string, cell: ObservedCell, width: number): string => {
   const label = fitCellLabel(cell.label, width - visibleWidth(heading) - 3);
   return label ? `${heading} · ${label}` : heading;
 };
 
-const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "erreur", running: "en cours", interrupted: "interrompue" })[cell.status];
+const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "error", running: "running", interrupted: "interrupted" })[cell.status];
 
 const defaultChannel = (cell?: ObservedCell) => {
   if (!cell) return 0;
@@ -31,10 +31,10 @@ function cellPreview(cell: ObservedCell, width: number, inspect: (channel: numbe
   const { stdout, stderr, result, erreur, message, traceback } = cell.outputs;
   const error = [erreur, message].filter(Boolean).join(": ") || traceback?.trimEnd().split("\n").at(-1);
   const sections = [
-    { label: "Sortie", channel: 1, value: stdout, color: 90 },
+    { label: "Output", channel: 1, value: stdout, color: 90 },
     { label: "stderr", channel: 3, value: stderr, color: 33 },
-    { label: "Résultat", channel: 2, value: result, color: 36 },
-    { label: "Erreur", channel: 3, value: error, color: 31 },
+    { label: "Result", channel: 2, value: result, color: 36 },
+    { label: "Error", channel: 3, value: error, color: 31 },
   ].filter(section => section.value?.trim());
   const prefix = width < 28 ? "  " : "  │ ";
   const rows: DisplayRow[] = [];
@@ -53,7 +53,7 @@ function cellPreview(cell: ObservedCell, width: number, inspect: (channel: numbe
   }
   if (traceback) more = 3;
   if (more !== undefined || cell.captureTruncated) {
-    const note = cell.captureTruncated ? "capture tronquée" : "voir le détail";
+    const note = cell.captureTruncated ? "capture truncated" : "view details";
     rows.push({ text: muted(`  ↳ /cells ${cell.number} · ${note}`), action: () => inspect(more ?? defaultChannel(cell)) });
   }
   return rows;
@@ -135,7 +135,7 @@ export class ChatLayout implements Component {
   showCells(number?: number, channel?: number): void {
     const cell = number === undefined ? undefined : this.options.cells.get(number);
     if (cell && !this.options.agents().some(a => a.key === cell.runtime)) {
-      this.current.panel = { kind: "text", title: "Archive de cellule", text: this.options.cells.detail(cell) }; this.options.redraw(); return;
+      this.current.panel = { kind: "text", title: "Cell archive", text: this.options.cells.detail(cell) }; this.options.redraw(); return;
     }
     if (cell && this.options.agents().some(a => a.key === cell.runtime)) this.select(cell.runtime);
     const a = this.current;
@@ -155,7 +155,7 @@ export class ChatLayout implements Component {
   showAgents(): void { this.focus("tree"); }
   copyText(): string {
     const cell = this.cell();
-    if (!cell) throw new Error("Aucune cellule sélectionnée ; /cells ouvre l’inspecteur.");
+    if (!cell) throw new Error("No cell selected. Use /cells to open the inspector.");
     return this.channelText(cell);
   }
   private channelText(cell: ObservedCell): string {
@@ -163,7 +163,7 @@ export class ChatLayout implements Component {
     if (a.channel === 0) return cell.code;
     if (a.channel === 1) return cell.outputs.stdout ?? "";
     if (a.channel === 2) return cell.outputs.result ?? "";
-    if (a.channel === 4) return cell.modelPreview ?? "Retour d’outil non observé pour cette cellule locale.";
+    if (a.channel === 4) return cell.modelPreview ?? "No tool output observed for this local cell.";
     return [cell.outputs.erreur, cell.outputs.message, cell.outputs.traceback, cell.outputs.stderr].filter(Boolean).join("\n");
   }
   handleInput(data: string): void {
@@ -288,11 +288,11 @@ export class ChatLayout implements Component {
       const entry = entries[index]!, rows: DisplayRow[] = [];
       if (entry.cell !== undefined) {
         const c = this.options.cells.get(entry.cell);
-        if (!c) rows.push({ text: muted(`#${entry.cell} · copie expirée`) });
+        if (!c) rows.push({ text: muted(`#${entry.cell} · snapshot expired`) });
         else {
           const open = this.expanded.has(c.number) && panel?.kind !== "cells";
           const duration = this.options.showTools() && c.durationMs !== undefined ? ` · ${c.durationMs} ms` : "";
-          const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${cellStatus(c)}${duration}${c.phase === "bootstrap" ? " · préparation" : c.phase.startsWith("inspection") ? " · inspection locale" : ""}${c.closed ? " · copie" : ""}`;
+          const heading = `${open ? "▾" : "▸"} Python #${c.number} · ${cellStatus(c)}${duration}${c.phase === "bootstrap" ? " · setup" : c.phase.startsWith("inspection") ? " · local inspection" : ""}${c.closed ? " · snapshot" : ""}`;
           const label = panel?.kind === "cells" ? heading : cellHeading(heading, c, width);
           rows.push({ text: c.status === "error" ? bold(label) : muted(label), action: () => this.toggle(c.number) });
           if (open) for (const text of lines(c.code, width)) rows.push({ text });
@@ -315,20 +315,20 @@ export class ChatLayout implements Component {
     let body: readonly (string | DisplayRow)[] = [];
     if (panel.kind === "cells") {
       const own = this.ownCells(), c = this.cell(), index = own.findIndex(x => x.number === a.selectedCell);
-      rows.push({ text: bold(`CELLULES${c ? " #" + c.number : ""} · copie${c?.captureTruncated || c?.codeTruncated ? " tronquée" : ""}`), action: c ? () => this.toggle(c.number) : undefined });
+      rows.push({ text: bold(`CELLS${c ? " #" + c.number : ""} · snapshot${c?.captureTruncated || c?.codeTruncated ? " truncated" : ""}`), action: c ? () => this.toggle(c.number) : undefined });
       const count = height < 9 ? 0 : Math.max(1, Math.min(4, Math.floor(height / 4))), top = Math.max(0, index - count + 1);
       for (const cell of own.slice(top, top + count)) {
         const open = c === cell && !panel.collapsed, heading = `${c === cell ? "›" : " "} ${open ? "▾" : "▸"} #${cell.number} · ${cellStatus(cell)}`;
         rows.push({ text: (c === cell ? selected : muted)(c === cell && open && a.channel === 0 ? heading : cellHeading(heading, cell, width)),
           action: () => this.toggle(cell.number) });
       }
-      if (height >= 12) rows.push({ text: muted(`${own.length} retenues · ${this.options.cells.omitted} expirées`) });
+      if (height >= 12) rows.push({ text: muted(`${own.length} retained · ${this.options.cells.omitted} expired`) });
       if (c) {
-        rows.push({ text: muted(truncateToWidth(height < 9 || width < 48 ? `[${channelNames[a.channel]}] · ←→ canal` : channelNames.map((name, i) => i === a.channel ? `[${name}]` : name).join("  "), width)) });
-        const note = c.closed ? "Copie · kernel fermé" : c.status === "running" ? "Cellule en cours" : "Copie conservée";
-        if (height >= 7) rows.push({ text: muted(truncateToWidth(`${note}${c.captureTruncated ? " · tronquée" : ""}`, width)) });
-        body = lines(!panel.collapsed ? this.channelText(c) || "Aucune sortie sur ce canal." : "Cellule repliée · cliquer sur son en-tête.", width);
-      } else body = lines(a.selectedCell === undefined ? "Aucune cellule observée." : "Cellule absente ou expirée ; choisir une autre cellule.", width);
+        rows.push({ text: muted(truncateToWidth(height < 9 || width < 48 ? `[${channelNames[a.channel]}] · ←→ channel` : channelNames.map((name, i) => i === a.channel ? `[${name}]` : name).join("  "), width)) });
+        const note = c.closed ? "Snapshot · kernel closed" : c.status === "running" ? "Cell running" : "Snapshot retained";
+        if (height >= 7) rows.push({ text: muted(truncateToWidth(`${note}${c.captureTruncated ? " · truncated" : ""}`, width)) });
+        body = lines(!panel.collapsed ? this.channelText(c) || "No output on this channel." : "Cell collapsed · click its header.", width);
+      } else body = lines(a.selectedCell === undefined ? "No cells observed." : "Cell missing or expired. Choose another cell.", width);
     } else if (panel.kind === "vars") {
       this.variableAnchors = [];
       rows.push({ text: bold("VARIABLES") });
@@ -336,10 +336,10 @@ export class ChatLayout implements Component {
       if (detail) {
         rows.push({ text: muted("← variables"), action: () => { a.variableDetail = undefined; a.inspectorScroll = 0; this.options.redraw(); } });
         rows.push({ text: bold(truncateToWidth(`${detail.name} · ${detail.type}`, width)) });
-        if (height >= 10) rows.push({ text: muted(`Instantané ${new Date(a.variableDetail!.at).toLocaleTimeString("fr-FR")} · niveau ${detail.path.length}`) });
-        if (height >= 8) rows.push({ text: muted("← parent · → suite · Entrée ouvrir") });
-        if (detail.omitted) rows.push({ text: muted(`${detail.omitted} éléments/caractères hors limite`) });
-        if (detail.next !== null) rows.push({ text: bold("→ Page suivante"), action: () => this.options.inspect(a.key, { name: detail.name, path: detail.path, offset: detail.next! }) });
+        if (height >= 10) rows.push({ text: muted(`Snapshot ${new Date(a.variableDetail!.at).toLocaleTimeString("en-US")} · level ${detail.path.length}`) });
+        if (height >= 8) rows.push({ text: muted("← parent · → next · Enter open") });
+        if (detail.omitted) rows.push({ text: muted(`${detail.omitted} items/characters over limit`) });
+        if (detail.next !== null) rows.push({ text: bold("→ Next page"), action: () => this.options.inspect(a.key, { name: detail.name, path: detail.path, offset: detail.next! }) });
         const detailRows: DisplayRow[] = lines(detail.text ?? detail.preview, width).map(text => ({ text }));
         detail.children.forEach((c, i) => {
           this.variableAnchors.push(detailRows.length);
@@ -347,10 +347,10 @@ export class ChatLayout implements Component {
             action: c.expandable ? () => this.options.inspect(a.key, { name: detail.name, path: [...detail.path, c.index], offset: 0 }) : undefined })));
         });
         if (detail.path.length) detailRows.push({ text: muted("← Parent"), action: () => this.options.inspect(a.key, { name: detail.name, path: detail.path.slice(0, -1), offset: 0 }) });
-        detailRows.push({ text: muted(`${detail.total} éléments/caractères · ${detail.omitted} hors limite`) });
+        detailRows.push({ text: muted(`${detail.total} items/characters · ${detail.omitted} over limit`) });
         body = detailRows;
       } else if (a.variables) {
-        rows.push(...lines(`Instantané local · ${new Date(a.variables.at).toLocaleTimeString("fr-FR")}`, width).map(text => ({ text: muted(text) })));
+        rows.push(...lines(`Local snapshot · ${new Date(a.variables.at).toLocaleTimeString("en-US")}`, width).map(text => ({ text: muted(text) })));
         const vars = a.variables.data.variables.filter(v => !a.variableFilter || v.name.includes(a.variableFilter));
         const varRows: DisplayRow[] = [];
         vars.forEach((v, i) => {
@@ -358,11 +358,11 @@ export class ChatLayout implements Component {
           varRows.push(...lines(`${v.name === a.selectedVariable || !a.selectedVariable && i === 0 ? "›" : " "} ▸ ${v.name} · ${v.type}\n    ${v.preview}\n`, width).map(text => ({ text, action: () => this.options.inspect(a.key, { name: v.name, path: [], offset: 0 }) })));
         });
         body = varRows;
-        body = [...body, `${a.variables.data.omitted} noms omis.`];
+        body = [...body, `${a.variables.data.omitted} names omitted.`];
       }
       body = [...lines(a.variableNote ?? "", width), ...body];
-      if (!a.variables && !a.variableNote) body = lines("/vars actualise les variables de cet agent lorsqu’il est au repos.", width);
-    } else { rows.push({ text: bold(panel.title ?? "Inspecteur") }); body = lines(panel.text ?? "", width); }
+      if (!a.variables && !a.variableNote) body = lines("/vars refreshes this agent’s variables while idle.", width);
+    } else { rows.push({ text: bold(panel.title ?? "Inspector") }); body = lines(panel.text ?? "", width); }
     const room = this.inspectorPage = Math.max(1, height - rows.length);
     a.inspectorScroll = Math.min(a.inspectorScroll, Math.max(0, body.length - room));
     rows.push(...body.slice(a.inspectorScroll, a.inspectorScroll + room).map(value => typeof value === "string" ? { text: value } : value));
@@ -379,11 +379,11 @@ export class ChatLayout implements Component {
     const editorRows = this.editorLines.slice(editorOffset, editorOffset + maxEditor);
     const turn = this.options.turn(), now = Date.now();
     const since = a.id === "main" && !a.archived && turn ? turn.startedAt : a.active ? a.since : undefined;
-    const status = `${a.active ? spinner() + " " : ""}${a.status}${a.contextPercent === undefined ? "" : ` · contexte ${a.contextPercent} %`}${a.effort ? ` · effort ${a.effort}` : ""}${since === undefined ? "" : ` · ${Math.floor((now - since) / 1000)} s`}${a.archived ? " · ancienne session" : ""}`;
+    const status = `${a.active ? spinner() + " " : ""}${a.status}${a.contextPercent === undefined ? "" : ` · context ${a.contextPercent}%`}${a.effort ? ` · effort ${a.effort}` : ""}${since === undefined ? "" : ` · ${Math.floor((now - since) / 1000)} s`}${a.archived ? " · previous session" : ""}`;
     const silence = turn ? Math.floor((now - turn.lastSignal) / 1000) : 0;
-    const signal = silence >= 10 ? `dernier signal il y a ${silence} s` : "";
+    const signal = silence >= 10 ? `last signal ${silence} s ago` : "";
     const header = signal ? `${status} · ${signal}` : status;
-    const output = [fit(bold(`OCTAVE · ${a.model || "initialisation"}`), w)];
+    const output = [fit(bold(`OCTAVE · ${a.model || "initializing"}`), w)];
     if (visibleWidth(header) > w && signal) output.push(fit(status, w), fit(signal, w));
     else output.push(fit(header, w));
     const bodyHeight = Math.max(0, height - editorRows.length - output.length - 3);
@@ -431,8 +431,8 @@ export class ChatLayout implements Component {
       while (body.length < bodyHeight) body.push([{ row: { text: "" }, width: right }]);
     }
     body.forEach((parts, i) => append(parts, treeRows[treeTop + i]));
-    const inputHint = `Message au Principal${a.id !== "main" ? ` · consultation de ${terminalText(a.name)}` : ""} · /cells${this.options.supportsVars ? " · /vars" : ""}`;
-    const scrollHint = a.chatScroll > 0 ? `Ctrl+L direct · ${a.chatScroll} lignes plus bas · ` : "";
+    const inputHint = `Message to Main${a.id !== "main" ? ` · viewing ${terminalText(a.name)}` : ""} · /cells${this.options.supportsVars ? " · /vars" : ""}`;
+    const scrollHint = a.chatScroll > 0 ? `Ctrl+L latest · ${a.chatScroll} lines below · ` : "";
     append([{ row: { text: muted(a.inputLabel ?? (scrollHint + inputHint)) }, width: right }]);
     this.editorRect = { x: left, y: output.length, width: right, height: editorRows.length, offset: editorOffset };
     for (const text of editorRows) append([{ row: { text }, width: right }]);
@@ -444,7 +444,7 @@ export class ChatLayout implements Component {
       const size = Math.min(remaining, visibleWidth(label)); remaining -= size;
       tabRows.push({ row: { text: (view === a ? this.zone === "tabs" ? selected : bold : muted)(label), action: () => this.select(view.key, "tabs") }, width: size });
     }
-    const tabHint = this.zone === "tabs" ? " ←→ agent · ↑ saisir" : agents.length === 1 ? " F1 aide · PgUp/PgDn défiler" : " ↓ agents · F1 aide";
+    const tabHint = this.zone === "tabs" ? " ←→ agent · ↑ edit" : agents.length === 1 ? " F1 help · PgUp/PgDn scroll" : " ↓ agents · F1 help";
     if (remaining) tabRows.push({ row: { text: muted(tabHint) }, width: remaining });
     append(tabRows);
     if (a.inputActions?.length) {
@@ -455,15 +455,15 @@ export class ChatLayout implements Component {
         return { row: { text: bold(label), action: run }, width };
       }).filter(part => part.width > 0));
     } else {
-      const interrupt = turn ? "Ctrl+C arrêter le tour" : "Ctrl+C ×2 quitter";
-      const hint = a.inputLabel ? "Entrée valider · Échap annuler"
-        : this.zone === "tabs" ? "←→ changer d’agent · ↑ revenir à la saisie"
-        : this.zone === "tree" ? "↑↓ changer d’agent · Entrée saisir"
-        : this.zone === "conversation" ? "↑↓ défiler · Tab saisir · Ctrl+L direct"
-        : a.panel?.kind === "cells" && this.zone === "inspecteur" ? "←→ canal · ↑↓ cellule · Tab saisir · Échap fermer"
-        : a.panel ? "Échap fermer · Tab naviguer · PgUp/PgDn défiler"
-        : this.options.busy() ? `${interrupt} · brouillon conservé · Ctrl+O cellules`
-        : `Entrée envoyer · Alt+Entrée ligne · ${interrupt}`;
+      const interrupt = turn ? "Ctrl+C stop turn" : "Ctrl+C ×2 quit";
+      const hint = a.inputLabel ? "Enter confirm · Esc cancel"
+        : this.zone === "tabs" ? "←→ switch agent · ↑ back to input"
+        : this.zone === "tree" ? "↑↓ switch agent · Enter edit"
+        : this.zone === "conversation" ? "↑↓ scroll · Tab edit · Ctrl+L latest"
+        : a.panel?.kind === "cells" && this.zone === "inspecteur" ? "←→ channel · ↑↓ cell · Tab edit · Esc close"
+        : a.panel ? "Esc close · Tab navigate · PgUp/PgDn scroll"
+        : this.options.busy() ? `${interrupt} · draft saved · Ctrl+O cells`
+        : `Enter send · Alt+Enter new line · ${interrupt}`;
       append([{ row: { text: muted(hint) }, width: right }]);
     }
     return output.slice(0, height);

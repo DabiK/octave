@@ -50,13 +50,13 @@ Then("le panneau des branches liste les branches {texte} et {texte}", async func
 
 Then("le panneau des branches montre la seule branche {texte}", async function (this: OctaveWorld, name: string) {
   const panel = branches(this);
-  await expect(panel.title).toHaveText(`Branche ${name}`);
+  await expect(panel.title).toHaveText(`Branch ${name}`);
   await expect(panel.choices).toHaveCount(0);
 });
 
 Then("le panneau des branches montre la branche {texte} avec ces fichiers :", async function (this: OctaveWorld, name: string, rows: DataTable) {
   const panel = branches(this), expected = rows.hashes();
-  await expect(panel.title).toHaveText(`Branche ${name}`);
+  await expect(panel.title).toHaveText(`Branch ${name}`);
   await expect(panel.files).toHaveCount(expected.length);
   for (const row of expected) await expect(panel.fileChange(row.fichier!)).toHaveText(minus(row.changement!));
 });
@@ -68,12 +68,12 @@ Then("le panneau des branches compte {texte} sur toute la branche", async functi
 When("je choisis la branche {texte}", async function (this: OctaveWorld, name: string) {
   const panel = branches(this);
   await panel.choice(name).click();
-  await expect(panel.title).toHaveText(`Branche ${name}`);
+  await expect(panel.title).toHaveText(`Branch ${name}`);
 });
 
 Then("le panneau des branches dit que {texte} travaille encore, sans bouton pour l'intégrer", async function (this: OctaveWorld, name: string) {
   const panel = branches(this);
-  await expect(panel.title).toHaveText(`Branche ${name}`);
+  await expect(panel.title).toHaveText(`Branch ${name}`);
   await expect(panel.stillRunning).toBeVisible();
   await expect(panel.mergeButton).toHaveCount(0);
   await expect(panel.discardButton).toHaveCount(0);
@@ -93,14 +93,14 @@ Then("le panneau des branches demande {texte}", async function (this: OctaveWorl
 
 When("je confirme l'intégration de la branche", async function (this: OctaveWorld) {
   const panel = branches(this);
-  await expect(panel.question("Appliquer ces changements au projet ?")).toBeVisible();
+  await expect(panel.question("Apply these changes to the project?")).toBeVisible();
   await panel.confirmMergeButton.click();
 });
 
 When("je confirme l'abandon de la branche", async function (this: OctaveWorld) {
   const panel = branches(this);
   // Le bouton qui confirme porte le même nom que celui qui demande : la question doit être affichée avant le clic.
-  await expect(panel.question("Supprimer la copie et ses changements ?")).toBeVisible();
+  await expect(panel.question("Discard the copy and its changes?")).toBeVisible();
   await panel.discardButton.click();
 });
 

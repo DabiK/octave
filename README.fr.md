@@ -194,6 +194,14 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 
 `octave update` refuse, en disant quoi faire, si le dépôt n’est pas sur `main`, si des fichiers suivis sont modifiés ou si l’avance rapide est impossible. Sinon, il récupère `main` (`git pull --ff-only`), relance `npm ci` et reconstruit la page. Il refait Python si sa recette a changé ou s’il ne répond plus, la fenêtre de bureau si les versions épinglées de `desktop/` ou le code de l’app ont changé, Gondolin si un élément n’est plus prêt, et Chromium si la version de Playwright en attend un autre. Il finit par le même bilan que l’installation et suit les options de saut qu’elle a retenues. `--sans-gondolin`, `--sans-chromium` et `--sans-bureau` en ajoutent pour cette seule mise à jour. Il ne modifie aucun fichier non suivi ou ignoré qui vous appartient, comme `.env.local`. Il ne refait que `node_modules`, `desktop/node_modules`, l’app de `desktop/out`, le `.venv` (en gardant le Python invité de Gondolin) et `gui/dist`, et ne complète que les téléchargements de Gondolin, de Chromium et d’Electron. Fermez Octave avant, car ils sont refaits sous les sessions ouvertes. Les commandes `npm run …` restent disponibles depuis le dépôt.
 
+### Chercher une opération par intention
+
+Discover est facultatif et désactivé par défaut. Démarrez Ollama en local, puis choisissez **Install and enable** au premier démarrage ou dans **Settings → Discover**. Octave télécharge EmbeddingGemma 300M si nécessaire (environ 622 Mo). L’index est fourni avec Octave et les requêtes sont encodées localement. **Disable** retire la fonction et sa consigne des prochaines sessions, y compris les reprises, et conserve le modèle sur disque.
+
+Une fois l’option activée, `print(discover("afficher un formulaire HTML interactif"))` suggère jusqu’à trois opérations avec leur signature, leur aide en anglais et l’indication d’un éventuel `await`. `discover()` liste les familles. Vérifiez les propositions avec `help(obj)`. Une suggestion peut être hors sujet et ne confère aucun droit.
+
+Dans le terminal, utilisez `scripts/install.sh --with-discovery` ou `npm run setup:discovery` depuis une installation existante. Pour désactiver la fonction, utilisez `npm run disable:discovery`. [Installation et mesures](docs/discovery.md).
+
 ### Essayez en deux messages
 
 > **1** · Sans modifier de fichier, classe les fichiers TypeScript suivis par Git par taille décroissante. Garde la liste dans une variable Python nommée `fichiers` et montre-moi les trois premiers.

@@ -15,29 +15,29 @@ export class ReplImages {
   get waiting() { return this.pending.length > 0; }
 
   async add(path: unknown, cell: string, signal: AbortSignal) {
-    if (!this.enabled) throw new Error("Ce modèle ne prend pas en charge les images.");
-    if (typeof path !== "string" || !path) throw new Error("Chemin d’image requis.");
-    if (this.pending.length >= 4) throw new Error("Quatre images maximum par appel modèle.");
+    if (!this.enabled) throw new Error("This model does not support images.");
+    if (typeof path !== "string" || !path) throw new Error("Image path required.");
+    if (this.pending.length >= 4) throw new Error("Up to four images per model call.");
     const { resizeImage }: PiImages = await import(import.meta.resolve("@earendil-works/pi-coding-agent"));
     const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > 12 * 1024 * 1024) throw new Error("Fichier image de 12 Mio maximum requis.");
+      if (!info.isFile() || info.size > 12 * 1024 * 1024) throw new Error("Image file must be 12 MiB or smaller.");
       const bytes = Buffer.alloc(info.size);
       let offset = 0;
       while (offset < bytes.length) {
         signal.throwIfAborted();
         const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
-        if (!bytesRead) throw new Error("Image modifiée pendant la lecture.");
+        if (!bytesRead) throw new Error("Image changed during reading.");
         offset += bytesRead;
       }
       const mime = bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "image/png"
         : bytes.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" : undefined;
-      if (!mime) throw new Error("Format d’image non reconnu. Fournir un PNG ou un JPEG.");
+      if (!mime) throw new Error("Unrecognized image format. Provide a PNG or JPEG.");
       const image = await resizeImage(bytes, mime, { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 });
       signal.throwIfAborted();
-      if (!image) throw new Error("Image illisible ou trop volumineuse.");
-      if (this.pending.length >= 4) throw new Error("Quatre images maximum par appel modèle.");
+      if (!image) throw new Error("Image unreadable or too large.");
+      if (this.pending.length >= 4) throw new Error("Up to four images per model call.");
       this.pending.push({ cell, image: { type: "image", data: image.data, mimeType: image.mimeType } });
       return { width: image.width, height: image.height, originalWidth: image.originalWidth, originalHeight: image.originalHeight };
     } finally { await file.close(); }

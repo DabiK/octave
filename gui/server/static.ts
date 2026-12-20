@@ -91,20 +91,20 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
 
   /** POST JSON d'une origine de l'interface, au corps borné. `undefined` quand la requête a déjà été refusée. */
   async function body(request: IncomingMessage, response: ServerResponse, max: number): Promise<Record<string, unknown> | undefined> {
-    if (request.method !== "POST") { refuse(response, 405, "Méthode refusée."); return; }
+    if (request.method !== "POST") { refuse(response, 405, "Method not allowed."); return; }
     if (!origins.includes(String(request.headers.origin)) || !/^application\/json\b/.test(String(request.headers["content-type"]))) {
-      refuse(response, 403, "Origine interdite."); return;
+      refuse(response, 403, "Origin not allowed."); return;
     }
     let text = "";
     for await (const chunk of request) {
       text += chunk;
-      if (text.length > max) { refuse(response, 413, "Requête trop longue."); return; }
+      if (text.length > max) { refuse(response, 413, "Request too large."); return; }
     }
     try {
       const value = JSON.parse(text) as unknown;
       if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
     } catch { /* Refusé plus bas. */ }
-    refuse(response, 400, "Corps JSON invalide."); return;
+    refuse(response, 400, "Invalid JSON body."); return;
   }
   /** Comparaison en temps constant contre chaque entrée, sans arrêt à la première égalité. */
   function find<T>(entries: Map<string, T>, supplied: unknown): string | undefined {
@@ -121,7 +121,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     const now = Date.now();
     for (const [key, entry] of keys) if (entry.expires < now) keys.delete(key);
     const origin = request.headers.origin;
-    const deny = () => refuse(response, 403, "Accès inconnu ou expiré.");
+    const deny = () => refuse(response, 403, "Unknown or expired access.");
     if (!origin || origin !== `http://${request.headers.host}`) return deny();
     const match = find(keys, fields.key);
     const opening = match === undefined ? undefined : keys.get(match);
@@ -133,7 +133,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     const engine = options.engine(engineId);
     if (!engine) {
       if (!opening) return deny();
-      refuse(response, 503, "Moteur indisponible.");
+      refuse(response, 503, "Engine unavailable.");
       return;
     }
     // Droit limité au lanceur, à l’origine et à cette instance du moteur.
@@ -153,16 +153,16 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
-    if (!supervisor || page === undefined) { refuse(response, 403, "Page non autorisée à piloter le lanceur."); return; }
+    if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
     try {
       if (action === "workflows") {
-        if (!supervisor.workflows) { refuse(response, 404, "Workflows indisponibles."); return; }
+        if (!supervisor.workflows) { refuse(response, 404, "Workflows unavailable."); return; }
         json(response, await supervisor.workflows(pages.get(page)!));
         return;
       }
       if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
       if (action === "pick") {
-        if (!supervisor.pickFolder) { refuse(response, 404, "Sélecteur de dossier indisponible : saisissez le chemin."); return; }
+        if (!supervisor.pickFolder) { refuse(response, 404, "Folder picker unavailable. Enter the path."); return; }
         // La page fermée ou la requête abandonnée ferment la fenêtre : elle ne reste pas ouverte sans personne pour la lire.
         const closed = new AbortController();
         response.once("close", () => { if (!response.writableFinished) closed.abort(); });
@@ -172,19 +172,19 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         return;
       }
       if (action === "journal") {
-        if (typeof fields.session !== "string") { refuse(response, 400, "Session invalide."); return; }
+        if (typeof fields.session !== "string") { refuse(response, 400, "Invalid session."); return; }
         json(response, await supervisor.journal(fields.session));
         return;
       }
       // La page ne donne qu'un dossier et, pour une reprise, un identifiant ; pour une nouvelle session, un modèle et un effort au plus.
       // Le lanceur valide chaque valeur et bâtit lui-même la commande.
       const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
-      if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Dossier, session, modèle ou effort invalide."); return; }
+      if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Invalid folder, session, model or effort."); return; }
       const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
         fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) });
       json(response, { engine, link: mint(engine, String(request.headers.origin)) });
     } catch (error) {
-      refuse(response, 422, error instanceof Error && error.message ? error.message : "Lancement impossible.");
+      refuse(response, 422, error instanceof Error && error.message ? error.message : "Could not start.");
     }
   }
   function mint(engine: string, origin = origins[0]!): string {
@@ -197,21 +197,21 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   async function file(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
-    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Méthode refusée."); return; }
+    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Method not allowed."); return; }
     let relative: string;
-    try { relative = decodeURIComponent(url.pathname); } catch { refuse(response, 400, "Chemin invalide."); return; }
-    if (relative.includes("\0")) { refuse(response, 400, "Chemin invalide."); return; }
+    try { relative = decodeURIComponent(url.pathname); } catch { refuse(response, 400, "Invalid path."); return; }
+    if (relative.includes("\0")) { refuse(response, 400, "Invalid path."); return; }
     const fallback = !extname(relative) && !/^\/(api|assets)(\/|$)/.test(relative);
     const path = resolve(join(root, fallback ? "index.html" : relative));
     const type = types[extname(path)];
-    if (!path.startsWith(root + sep) || !type) { refuse(response, 404, "Introuvable."); return; }
+    if (!path.startsWith(root + sep) || !type) { refuse(response, 404, "Not found."); return; }
     const page = path === join(root, "index.html") ? resolvePage(url, options) : undefined;
     if (page?.redirect) {
       response.writeHead(302, headers({ Location: page.redirect }, page.url)).end();
       return;
     }
     let content: Buffer;
-    try { content = await readFile(path); } catch { refuse(response, 404, "Introuvable."); return; }
+    try { content = await readFile(path); } catch { refuse(response, 404, "Not found."); return; }
     if (page) content = Buffer.from(content.toString("utf8").replace(/<head>/i, head => head + "\n" + page.meta));
     const immutable: Record<string, string> = relative.startsWith("/assets/") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
     response.writeHead(200, headers({ "Content-Type": type, "Content-Length": String(content.length), ...immutable }, page?.url));
@@ -220,7 +220,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
 
   /** Cadre isolé des widgets : sa politique remplace celle de la page, il ne porte aucun secret. */
   function widgetFrame(request: IncomingMessage, response: ServerResponse): void {
-    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Méthode refusée."); return; }
+    if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Method not allowed."); return; }
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": widgetFrameCsp(origins),
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" });
     response.end(request.method === "HEAD" ? undefined : WIDGET_FRAME_HTML);
@@ -229,11 +229,11 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   const server = createServer((request, response) => {
     void (async () => {
       // Le contrôle de Host bloque le rebinding DNS : un autre nom qui pointe vers 127.0.0.1 n'obtient rien.
-      if (request.headers.host !== `127.0.0.1:${port}` && request.headers.host !== `localhost:${port}`) { refuse(response, 403, "En-tête Host interdit."); return; }
+      if (request.headers.host !== `127.0.0.1:${port}` && request.headers.host !== `localhost:${port}`) { refuse(response, 403, "Host header not allowed."); return; }
       let url: URL;
       try {
         url = new URL(request.url ?? "/", "http://127.0.0.1");
-      } catch { refuse(response, 400, "Chemin invalide."); return; }
+      } catch { refuse(response, 400, "Invalid path."); return; }
       const { pathname } = url;
       if (pathname === "/api/session") await session(request, response);
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
@@ -243,7 +243,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, url);
-    })().catch(() => { if (!response.headersSent) refuse(response, 500, "Erreur du serveur local."); else response.destroy(); });
+    })().catch(() => { if (!response.headersSent) refuse(response, 500, "Local server error."); else response.destroy(); });
   });
   const listening = once(server, "listening");
   server.listen(options.port ?? 0, "127.0.0.1");

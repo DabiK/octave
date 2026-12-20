@@ -15,17 +15,17 @@ Fonctionnalité: Sous-agents de la session
     Quand j'envoie le message « Relis le contrat »
     Alors la barre latérale montre sous la session « revue-contrat », « essai-parseur » et « sous-lecture »
     Et la barre latérale montre « sous-lecture » plus en retrait que « revue-contrat »
-    Et la barre latérale montre « revue-contrat » à « 1 cellule »
-    Et la barre latérale montre « essai-parseur » à « en cours »
+    Et la barre latérale montre « revue-contrat » à « 1 cell »
+    Et la barre latérale montre « essai-parseur » à « running »
     Et le fil montre la délégation à « revue-contrat » sur le modèle « openai/gpt-mini »
     Et le fil montre la branche « essai-parseur » ouverte
     Quand l'agent « revue-contrat » remet un travail complet avec les vérifications « pytest » et « ruff », et « documenter » à suivre
     Et l'agent « essai-parseur » échoue
-    Alors la barre latérale montre « revue-contrat » à « terminé »
-    Et la barre latérale montre « essai-parseur » à « échec »
-    Et la remise de « revue-contrat » dit « remise complète · 2 vérifications déclarées »
-    Et la remise de « revue-contrat » dit « À suivre : documenter »
-    Et la remise de « essai-parseur » dit « essai-parseur a échoué »
+    Alors la barre latérale montre « revue-contrat » à « finished »
+    Et la barre latérale montre « essai-parseur » à « failed »
+    Et la remise de « revue-contrat » dit « complete handoff · 2 reported checks »
+    Et la remise de « revue-contrat » dit « Up next: documenter »
+    Et la remise de « essai-parseur » dit « essai-parseur failed »
 
   Scénario: la conversation d'un worker s'ouvre à part du fil de la session
     Étant donné un principal qui délègue à « analyste » la consigne « Lis src/ et résume »

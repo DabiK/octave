@@ -32,7 +32,7 @@ export class OctavePage {
   async reload(): Promise<void> {
     await this.page.reload();
     // Le fil peut être masqué ou ouvert sur un agent sans zone de saisie.
-    await expect(this.sidebar.root.getByText("prête", { exact: true })).toBeVisible();
+    await expect(this.sidebar.root.getByText("ready", { exact: true })).toBeVisible();
   }
 
   /** Titre de la session, en haut de la page : le premier message de la conversation. */
@@ -55,8 +55,8 @@ export class OctavePage {
   }
 
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
-  get banner() { return this.page.getByRole("status").filter({ hasText: /moteur/i }); }
+  get banner() { return this.page.getByRole("status").filter({ hasText: /engine/i }); }
 
   /** Onglet des vues de la session : « Fil », « Cellules · 2 », « Variables », « Lots », « Branches ». */
-  tab(name: string | RegExp) { return this.page.getByRole("navigation", { name: "Vues de la session" }).getByRole("button", { name }); }
+  tab(name: string | RegExp) { return this.page.getByRole("navigation", { name: "Session views" }).getByRole("button", { name }); }
 }

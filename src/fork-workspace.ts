@@ -14,7 +14,7 @@ function git(cwd: string, args: string[], input?: Buffer, env: NodeJS.ProcessEnv
         GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env },
     }, (error, stdout) => {
       // Les diagnostics de Git peuvent contenir des extraits du patch.
-      if (error) fail(new AgentRunError(`Échec Git (${args[0]}) dans la branche isolée.`));
+      if (error) fail(new AgentRunError(`Git operation failed (${args[0]}) in the isolated branch.`));
       else done(stdout);
     });
     child.stdin?.on("error", () => { /* Le code de sortie de Git fait foi. */ });
@@ -59,13 +59,13 @@ export class ForkWorkspace {
   static async create(cwd: string, independent = false): Promise<ForkWorkspace> {
     const source = await realpath(cwd);
     const top = await git(source, ["rev-parse", "--show-toplevel"]).catch(() => {
-      throw new AgentRunError("workspace='isolated' nécessite un projet Git local.");
+      throw new AgentRunError("workspace='isolated' requires a local Git project.");
     });
     const parent = await realpath(top.toString().replace(/\n$/, ""));
     const directory = await realpath(await mkdtemp(join(tmpdir(), "octave-branche-")));
     const workspace = new ForkWorkspace(directory, parent, source);
     try {
-      if (!inside(parent, source) || inside(parent, directory)) throw new AgentRunError("Dossier temporaire incompatible avec le projet.");
+      if (!inside(parent, source) || inside(parent, directory)) throw new AgentRunError("Temporary directory incompatible with the project.");
       const paths = await git(parent, files);
       await git(directory, ["init", "-q", "--template=", "reference"]);
       await mkdir(workspace.root);
@@ -80,7 +80,7 @@ export class ForkWorkspace {
       await workspace.validateLinks();
       await mkdir(workspace.cwd, { recursive: true });
       const commit = await workspace.run(workspace.root, ["-c", "user.name=Octave", "-c", "user.email=octave@localhost",
-        "commit-tree", workspace.base, "-m", "État local au départ de la branche"]);
+        "commit-tree", workspace.base, "-m", "Initial local state of the branch"]);
       // Le dépôt visible de l'enfant lit les objets initiaux, mais sa configuration,
       // ses références et son index ne servent jamais à la fusion dans le parent.
       await git(directory, ["init", "-q", "--template=", workspace.root]);
@@ -101,7 +101,7 @@ export class ForkWorkspace {
   private async validateLinks(index?: string) {
     const entries = await this.run(this.root, ["ls-files", "--stage", "-z"], undefined, index);
     for (const entry of entries.toString().split("\0")) {
-      if (entry.startsWith("160000 ")) throw new AgentRunError("Les sous-modules ne sont pas pris en charge dans une branche isolée.");
+      if (entry.startsWith("160000 ")) throw new AgentRunError("Isolated branches do not support submodules.");
       if (!entry.startsWith("120000 ")) continue;
       const path = join(this.root, entry.slice(entry.indexOf("\t") + 1));
       const link = await readlink(path);
@@ -110,14 +110,14 @@ export class ForkWorkspace {
       const firstName = components.findIndex(part => part !== "..");
       if (isAbsolute(link) || !inside(this.root, resolve(path, "..", link)) ||
           (firstName >= 0 && components.includes("..", firstName))) {
-        throw new AgentRunError("Lien symbolique extérieur au projet dans une branche isolée.");
+        throw new AgentRunError("An isolated branch contains a symbolic link outside the project.");
       }
     }
   }
 
   async changes(merge: boolean, signal: AbortSignal): Promise<string | boolean> {
     if (!(await lstat(this.root)).isDirectory() || !(await lstat(this.metadata)).isDirectory()) {
-      throw new AgentRunError("Dépôt de la branche isolée indisponible.");
+      throw new AgentRunError("Isolated branch repository unavailable.");
     }
     // Repartir du même arbre même après un commit dans la branche. Ne pas modifier son index.
     const branch = (args: string[], input?: Buffer) => this.run(this.root, args, input, "branche.index");
@@ -139,7 +139,7 @@ export class ForkWorkspace {
       await parent(["diff", "--cached", "--quiet", this.base, "--"]);
       await parent(["apply", "--check", "--index", "--whitespace=nowarn"], patch);
     } catch {
-      throw new AgentRunError("Conflit de fusion : vérifiez les fichiers du parent. La branche reste disponible.");
+      throw new AgentRunError("Merge conflict. Check the parent files. The branch remains available.");
     }
     signal.throwIfAborted();
     await parent(["apply", "--index", "--whitespace=nowarn"], patch);

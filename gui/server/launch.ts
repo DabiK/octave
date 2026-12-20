@@ -17,10 +17,10 @@ import type { FolderPicker } from "./pick-folder.ts";
 import { startGuiServer } from "./static.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
-const usage = `Usage : npm run gui -- [--cwd dossier] [--port N] [options du moteur]
-  --port N    Port local de l’interface (défaut : un port libre)
-  Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model fournisseur/modèle, --effort niveau
-  OCTAVE_WIDGETS=off : moteurs sans widgets de l'agent (actifs par défaut)`;
+const usage = `Usage: npm run gui -- [--cwd folder] [--port N] [engine options]
+  --port N    Local interface port (default: any available port)
+  Engine options: --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model provider/model, --effort level
+  OCTAVE_WIDGETS=off disables agent widgets (enabled by default)`;
 
 export function parseGuiArgs(args: string[]): { port?: number; engine: string[] } {
   const engine: string[] = [];
@@ -46,7 +46,7 @@ export function engineArgs(envFile: string, cli: string, origins: readonly strin
 export function readEngineAccess(path: string): EngineAccess {
   const info = JSON.parse(readFileSync(path, "utf8")) as Partial<EngineAccess> | null;
   if (typeof info?.url !== "string" || !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(info.url) || typeof info.token !== "string" || !/^[0-9a-f]{64}$/.test(info.token))
-    throw new Error("Fichier engine.json invalide.");
+    throw new Error("Invalid engine.json file.");
   return { url: info.url, token: info.token };
 }
 
@@ -90,12 +90,12 @@ const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][\w.:/-]{0,127}$/;
 export function choiceFlags(flags: string[], request: { resume?: string; model?: string; effort?: string }): string[] {
   const without = (names: string[]) => flags.filter((arg, index) => !names.includes(arg) && !names.includes(flags[index - 1] ?? ""));
   if (request.resume !== undefined) {
-    if (request.model !== undefined || request.effort !== undefined) throw new Error("Une session reprise garde son modèle et son effort.");
+    if (request.model !== undefined || request.effort !== undefined) throw new Error("A resumed session keeps its model and effort.");
     return without(["--model", "--effort"]);
   }
   if (request.model === undefined && request.effort === undefined) return flags;
-  if (request.model !== undefined && !MODEL_ID.test(request.model)) throw new Error("Modèle invalide.");
-  if (request.effort !== undefined && !EFFORT_LEVELS.some(level => level === request.effort)) throw new Error("Effort invalide.");
+  if (request.model !== undefined && !MODEL_ID.test(request.model)) throw new Error("Invalid model.");
+  if (request.effort !== undefined && !EFFORT_LEVELS.some(level => level === request.effort)) throw new Error("Invalid effort.");
   return [...without([...(request.model !== undefined ? ["--model"] : []), ...(request.effort !== undefined ? ["--effort"] : [])]),
     ...(request.model !== undefined ? ["--model", request.model] : []), ...(request.effort !== undefined ? ["--effort", request.effort] : [])];
 }
@@ -138,7 +138,7 @@ export class Engines implements Supervisor {
 
   /** Lance un moteur : `principal` pour le premier, qui reprend les options de la ligne de commande. */
   launch(folder: string, flags: string[] = []): Engine {
-    if (this.stopping) throw new Error("Lanceur en cours d’arrêt.");
+    if (this.stopping) throw new Error("The launcher is shutting down.");
     const id = this.engines.size ? `m${++this.sequence}` : "principal";
     const child = spawn(process.execPath, engineArgs(this.envFile, this.cli, this.options.origins, flags),
     { cwd: folder, stdio: ["ignore", "pipe", "pipe"], env: this.options.environment ?? process.env });
@@ -146,7 +146,7 @@ export class Engines implements Supervisor {
     let reason: string | undefined;
     createInterface({ input: child.stderr! }).on("line", line => {
       process.stderr.write(`${line}\n`);
-      const error = /^\[erreur\] (.+)$/.exec(line)?.[1];
+      const error = /^\[(?:error|erreur)\] (.+)$/.exec(line)?.[1];
       if (error) reason = error.slice(0, 300);
     });
     const exited = new Promise<number>(done => {
@@ -158,10 +158,10 @@ export class Engines implements Supervisor {
     const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
     const engine: Engine = { id, folder, process: child, ready, exited, ...(resumed ? { resumed } : {}) };
     this.engines.set(id, engine);
-    void exited.then(() => { rejectReady(new Error(reason ? `Le moteur s’est arrêté : ${reason}` : "Le moteur s’est arrêté avant d’être prêt.")); if (this.engines.get(id) === engine) this.engines.delete(id); });
+    void exited.then(() => { rejectReady(new Error(reason ? `Engine stopped: ${reason}` : "The engine stopped before it was ready.")); if (this.engines.get(id) === engine) this.engines.delete(id); });
     createInterface({ input: child.stdout! }).on("line", line => {
       if (id === "principal") this.options.say?.(line);
-      const path = /^Fichier de connexion : (.+)$/.exec(line)?.[1];
+      const path = /^(?:Connection file:|Fichier de connexion :) (.+)$/.exec(line)?.[1];
       if (!path || engine.access) return;
       try {
         const access = readEngineAccess(path);
@@ -180,14 +180,14 @@ export class Engines implements Supervisor {
         engine.access = { ...access, id, sessionId: engine.sessionId };
         resolveReady(engine.access);
       }
-      catch { rejectReady(new Error("Fichier de connexion du moteur illisible.")); child.kill("SIGTERM"); }
+      catch { rejectReady(new Error("Could not read the engine connection file.")); child.kill("SIGTERM"); }
     });
     return engine;
   }
 
   async workflows(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
-    if (!current) throw new Error("Session indisponible.");
+    if (!current) throw new Error("Session unavailable.");
     return conversationWorkflows(current.folder, current.sessionId, current.sessionsRoot);
   }
 
@@ -201,7 +201,7 @@ export class Engines implements Supervisor {
   /** Fenêtre de choix de dossier du système, ouverte sur le dossier de la page qui la demande. */
   pickFolder(engine: string, signal?: AbortSignal): Promise<string | undefined> {
     // Une fenêtre ouverte pendant l'arrêt retiendrait le serveur jusqu'à son délai.
-    if (this.stopping) return Promise.reject(new Error("Lanceur en cours d’arrêt."));
+    if (this.stopping) return Promise.reject(new Error("The launcher is shutting down."));
     return this.picker.pick(this.engines.get(engine)?.folder, signal);
   }
 
@@ -213,7 +213,7 @@ export class Engines implements Supervisor {
     if (request.resume !== undefined) {
       // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert jamais de chemin.
       if (!SESSION_ID.test(request.resume) || !(await folderSessions(folder, this.options.environment)).sessions.some(item => item.id === request.resume))
-        throw new Error("Session inconnue dans ce dossier.");
+        throw new Error("Unknown session in this folder.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
       const running = this.serving(request.resume);
@@ -222,7 +222,7 @@ export class Engines implements Supervisor {
     }
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal").length >= max)
-      throw new Error(`${max} sessions déjà ouvertes par ce lanceur : relancez npm run gui pour en ouvrir d’autres.`);
+      throw new Error(`This launcher already has ${max} sessions open. Run npm run gui again to open more.`);
     const engine = this.launch(folder, flags);
     const timeout = setTimeout(() => engine.process.kill("SIGTERM"), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
@@ -241,10 +241,10 @@ export class Engines implements Supervisor {
 }
 
 async function main(): Promise<number> {
-  if (!process.send || !process.connected) throw new Error("Lanceur interne à Electron. Utilisez npm run gui ou octave --gui.");
+  if (!process.send || !process.connected) throw new Error("This launcher is internal to Electron. Use npm run gui or octave --gui.");
   const options = parseGuiArgs(process.argv.slice(2));
   const dist = fileURLToPath(new URL("../dist/", import.meta.url));
-  if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
+  if (!existsSync(`${dist}index.html`)) throw new Error("The interface has not been built. Run npm run gui or npm run gui:build.");
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
@@ -267,7 +267,7 @@ async function main(): Promise<number> {
       if (stopping) return;
       try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
       process.send!(server.mintLink(first.id), error => { if (error) stop("SIGTERM"); });
-    }, error => { say(error instanceof Error ? error.message : "Moteur indisponible."); });
+    }, error => { say(error instanceof Error ? error.message : "Engine unavailable."); });
     // Chaque moteur a sa propre durée de vie. Le serveur reste joignable tant qu’il en reste un.
     let code = await first.exited;
     while (engines.first) code = await engines.first.exited;
@@ -282,7 +282,7 @@ async function main(): Promise<number> {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try { process.exitCode = await main(); }
   catch (error) {
-    process.stderr.write(`[erreur] ${error instanceof Error ? error.message : "Lancement de l’interface impossible."}\n`);
+    process.stderr.write(`[error] ${error instanceof Error ? error.message : "Could not launch the interface."}\n`);
     process.exitCode = 1;
   }
 }

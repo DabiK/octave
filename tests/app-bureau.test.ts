@@ -28,7 +28,7 @@ test("npm run gui reconstruit la page puis ouvre Electron avec les options deman
 test("le lanceur lancé sans Electron refuse de démarrer et ne publie aucun lien", () => {
   const result = spawnSync(process.execPath, ["gui/server/launch.ts"], { cwd: join(import.meta.dirname, ".."), encoding: "utf8", timeout: 5000 });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Lanceur interne à Electron/);
+  assert.match(result.stderr, /This launcher is internal to Electron/);
   assert.equal(result.stdout, "");
 });
 
@@ -73,7 +73,7 @@ test("la fenêtre transmet au lanceur les options de npm run gui et trouve node 
   assert.deepEqual(windowArgs(["/Octave", "--port", "4100"], false), { launcher: ["--port", "4100"] });
   for (const argv of [["/Octave", "--cwd"], ["/Octave", "--cwd", "--resume"], ["/Octave", "--cwd", "/a", "--cwd", "/b"]])
     assert.throws(() => windowArgs(argv, false), /--cwd/, argv.join(" "));
-  for (const option of ["--navigateur", "--no-open", "--link-json"]) assert.throws(() => windowArgs(["/Octave", option], false), /plus disponible/, option);
+  for (const option of ["--navigateur", "--no-open", "--link-json"]) assert.throws(() => windowArgs(["/Octave", option], false), /no longer available/, option);
 
   const repo = new Set(["/depot/gui/server/launch.ts", "/depot/desktop/package.json"]);
   const exists = (path: string) => repo.has(path);

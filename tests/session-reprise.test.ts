@@ -121,7 +121,7 @@ test("une clé expirée n'arrête que le tour", { timeout: 10000 }, async t => {
   }, {}, providerSelector);
   const pid = await pythonPid(session);
   assert.equal(await session.runTurn("initialiser"), "variable initialisée");
-  await assert.rejects(session.runTurn("clé expirée"), /Clé API OpenCode Go expirée/);
+  await assert.rejects(session.runTurn("clé expirée"), /OpenCode Go API key has expired/);
   assert.equal(session.agent.state.isStreaming, false);
   assert.equal(session.agent.state.messages.at(-1)?.role, "assistant");
   assert.ok(session.agent.state.messages.some(m => m.role === "assistant" && m.stopReason === "error" && m.errorMessage?.includes("diagnostic privé")));
@@ -155,7 +155,7 @@ test("un quota dépassé ou une erreur 5xx n'arrête que le tour", { timeout: 10
   await Promise.race([second.promise, chat]);
   assert.equal(await pythonPid(session), pid);
   assert.equal(calls, 2);
-  assert.equal(rendered.match(/Échec du fournisseur/g)?.length, 2);
+  assert.equal(rendered.match(/Provider error/g)?.length, 2);
   assert.doesNotMatch(rendered, /diagnostic fournisseur privé/);
   const events = log.events();
   const failures = events.filter(event => event.type === "assistant_message" && event.data.stopReason === "error");
@@ -175,7 +175,7 @@ test("un kernel Python mort ferme toujours la session", { timeout: 10000 }, asyn
     : reply(model, "fin du tour"),
     { onTrace: onStdout("main", "cellule prête", ready.resolve) });
   const pid = await pythonPid(session);
-  const turn = assert.rejects(session.runTurn("tuer pendant la cellule"), /Python indisponible/);
+  const turn = assert.rejects(session.runTurn("tuer pendant la cellule"), /Python is unavailable/);
   await ready.promise;
   assert.ok(session.runtime.activeCellId);
   const started = performance.now();
@@ -185,7 +185,7 @@ test("un kernel Python mort ferme toujours la session", { timeout: 10000 }, asyn
   assert.equal(session.closed, true);
   assert.equal(session.runtime.process.pid, pid);
   assertGone(pid);
-  await assert.rejects(session.runTurn("réessayer"), /Session fermée/);
+  await assert.rejects(session.runTurn("réessayer"), /Session closed/);
 });
 
 test("arrêter un tour pendant une longue cellule Python garde le contexte", { timeout: 10000 }, async t => {
@@ -202,7 +202,7 @@ test("arrêter un tour pendant une longue cellule Python garde le contexte", { t
   const pid = await pythonPid(session);
   assert.equal(await session.runTurn("initialiser"), "variable initialisée");
   const history = structuredClone(session.agent.state.messages);
-  const turn = assert.rejects(session.runTurn("cellule longue"), /Tour interrompu/);
+  const turn = assert.rejects(session.runTurn("cellule longue"), /Turn interrupted/);
   await ready.promise;
   assert.ok(session.runtime.activeCellId);
   const started = performance.now();
@@ -230,7 +230,7 @@ test("arrêter un tour pendant qu'un worker travaille annule le worker et garde 
       if (event.agentId === "child:1" && event.type === "agent_settled") workerStatus = event.status;
     } });
   const pid = await pythonPid(session);
-  const turn = assert.rejects(session.runTurn("attendre le worker"), /Tour interrompu/);
+  const turn = assert.rejects(session.runTurn("attendre le worker"), /Turn interrupted/);
   await Promise.all([workerReady.promise, parentWaiting.promise]);
   assert.ok(workerPid);
   assert.equal(session.runtime.hasActiveHostRequest, true);
@@ -263,9 +263,9 @@ test("Ctrl+C arrête le tour, un second Ctrl+C rapproché quitte", { timeout: 10
   const controller = new AbortController(), ready = deferred<AbortSignal>();
   const returned = deferred(), resumed = deferred(), exitHint = deferred();
   terminal.onWrite = text => {
-    if (text.includes("Tour interrompu.")) returned.resolve();
+    if (text.includes("Turn interrupted.")) returned.resolve();
     if (text.includes("conversation reprise")) resumed.resolve();
-    if (text.includes("Ctrl+C encore pour quitter")) exitHint.resolve();
+    if (text.includes("Ctrl+C again to quit")) exitHint.resolve();
   };
   let exitCode: number | undefined, calls = 0;
   const onInterrupt = (code: number) => { exitCode = code; controller.abort(); };
@@ -289,7 +289,7 @@ test("Ctrl+C arrête le tour, un second Ctrl+C rapproché quitte", { timeout: 10
   assert.equal(signal.aborted, true);
   assert.equal(exitCode, undefined);
   assert.equal(await pythonPid(session), pid);
-  assert.match(ui.screenLines().join("\n"), /Tour interrompu\./);
+  assert.match(ui.screenLines().join("\n"), /Turn interrupted\./);
   terminal.input("reprendre"); terminal.input("\r");
   await resumed.promise;
   assert.equal(await pythonPid(session), pid);
@@ -298,7 +298,7 @@ test("Ctrl+C arrête le tour, un second Ctrl+C rapproché quitte", { timeout: 10
   terminal.input("\x03");
   assert.equal(exitCode, undefined);
   await exitHint.promise;
-  assert.match(ui.screenLines().join("\n"), /Ctrl\+C encore pour quitter/);
+  assert.match(ui.screenLines().join("\n"), /Ctrl\+C again to quit/);
   const exitStarted = performance.now();
   terminal.input("\x03");
   assert.ok(exitStarted - firstIdlePress < 2000);
@@ -319,7 +319,7 @@ test("le journal distingue l'arrêt du tour de l'annulation de la session", { ti
   }, log);
   const pid = await pythonPid(session);
   session.interrupt();
-  const turn = assert.rejects(session.runTurn("à arrêter"), /Tour interrompu/);
+  const turn = assert.rejects(session.runTurn("à arrêter"), /Turn interrupted/);
   await ready.promise;
   assert.equal(log.activity(), "running");
   const started = performance.now();
@@ -334,7 +334,7 @@ test("le journal distingue l'arrêt du tour de l'annulation de la session", { ti
   assert.equal(interruptions.length, 1);
   const [interruption] = interruptions;
   assert.equal(interruption?.turnId, events.find(event => event.type === "turn_started")?.turnId);
-  assert.deepEqual(interruption?.data.reason, { text: "Interruption demandée.", truncated: false, redactedChars: 22 });
+  assert.deepEqual(interruption?.data.reason, { text: "Interruption requested.", truncated: false, redactedChars: 23 });
   assert.equal(events.find(event => event.seq === interruption!.seq + 1)?.type, "turn_settled");
   assert.equal(events.some(event => event.type === "session_cancelled"), false);
 });

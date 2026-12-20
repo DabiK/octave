@@ -45,6 +45,7 @@ export type SandboxResult = { ok: true; launchMs: number; readyMs: number } | { 
 /** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
 export interface Settings {
   sandbox?: SandboxSettings;
+  discovery?: { enabled: boolean };
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
@@ -141,6 +142,7 @@ export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
   | { type: "login" | "logout"; id: string; provider: string }
@@ -220,6 +222,8 @@ function settings(value: unknown): Settings | undefined {
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
+    ...(isFields(value.discovery) && typeof value.discovery.enabled === "boolean"
+      ? { discovery: { enabled: value.discovery.enabled } } : {}),
   };
 }
 /** Jauge du contexte, telle que le journal et le moteur la donnent. */
@@ -315,7 +319,7 @@ function auth(value: Fields): Frame | undefined {
     return { ...base, state: "prompt", message: value.message, ...(options.length ? { options } : {}) };
   }
   if (value.state === "done") return { ...base, state: "done" };
-  if (value.state === "failed") return { ...base, state: "failed", reason: text(value.reason) ? value.reason : "Connexion échouée." };
+  if (value.state === "failed") return { ...base, state: "failed", reason: text(value.reason) ? value.reason : "Sign-in failed." };
 }
 
 /** Rend la trame si elle est d'un type connu et bien formée, `undefined` sinon. Ne lève jamais. */
@@ -339,14 +343,14 @@ export function parseFrame(raw: string): Frame | undefined {
     case "ack":
       if (!text(value.id) || typeof value.ok !== "boolean") return;
       return { type: "ack", id: value.id, ok: value.ok, ...(text(value.reason) ? { reason: value.reason } : {}) };
-    case "error": return { type: "error", reason: text(value.reason) ? value.reason : "Erreur du moteur." };
+    case "error": return { type: "error", reason: text(value.reason) ? value.reason : "Engine error." };
     case "result": {
       if (!text(value.turnId)) return;
       if (value.ok === true && text(value.text)) {
         const remise = task(value.task);
         return { type: "result", turnId: value.turnId, ok: true, text: value.text, ...(remise ? { task: remise } : {}) };
       }
-      if (value.ok === false) return { type: "result", turnId: value.turnId, ok: false, reason: text(value.reason) ? value.reason : "Échec de la requête." };
+      if (value.ok === false) return { type: "result", turnId: value.turnId, ok: false, reason: text(value.reason) ? value.reason : "Request failed." };
       return;
     }
     case "agent": {
@@ -410,6 +414,6 @@ export function parseFrame(raw: string): Frame | undefined {
       const parsed = pythonValue(value.value);
       return parsed && text(value.request) && text(value.agentId) ? { type: "variable", request: value.request, agentId: value.agentId, value: parsed } : undefined;
     }
-    case "closing": return { type: "closing", reason: text(value.reason) ? value.reason : "Arrêt du moteur." };
+    case "closing": return { type: "closing", reason: text(value.reason) ? value.reason : "Engine shutting down." };
   }
 }

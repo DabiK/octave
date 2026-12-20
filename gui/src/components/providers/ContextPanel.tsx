@@ -12,7 +12,7 @@ export function CompactSelect({ id, value, automatic, origin, disabled, onChange
     <select id={id} class="chip select" value={String(value ?? 0)} disabled={disabled} onChange={event => onChange(Number(event.currentTarget.value))}>
       <option value="0">{origin}</option>
       {compactionChoices(automatic, value).map(step => (
-        <option key={step} value={String(step)}>{formatTokens(step)}{step > automatic ? ` (borné à ${formatTokens(automatic)})` : ""}</option>
+        <option key={step} value={String(step)}>{formatTokens(step)}{step > automatic ? ` (capped at ${formatTokens(automatic)})` : ""}</option>
       ))}
     </select>
   );
@@ -41,63 +41,63 @@ export function ContextGauge({ state, client, live, shown, setShown }: { state: 
   const threshold = context?.compaction.compactAt ?? policy?.compactAt;
   return (
     <div class="ctx">
-      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Contexte envoyé au modèle" onClick={() => setShown(!shown)}>{gaugeLabel(session)}</button>
+      <button class={`chip ctx-toggle ${shown ? "on" : ""}`} aria-expanded={shown} title="Context sent to the model" onClick={() => setShown(!shown)}>{gaugeLabel(session)}</button>
       {shown && (
-        <section class="ctx-panel" aria-label="Contexte du principal">
+        <section class="ctx-panel" aria-label="Main agent context">
           <div class="ctx-head">
-            <span class="ctx-title">Contexte</span>
+            <span class="ctx-title">Context</span>
             <span class="grow" />
-            <button class="link" onClick={() => setShown(false)}>Fermer</button>
+            <button class="link" onClick={() => setShown(false)}>Close</button>
           </div>
           <div class="ctx-body">
             {total ? (
               <div class="ctx-total">
-                <span>{formatTokens(total.tokens)} / {formatTokens(total.window)} jetons · {formatPercent(total.percent)}</span>
-                <span class="sub">{total.source === "usage" ? "mesuré par le fournisseur" : "estimé"}</span>
+                <span>{formatTokens(total.tokens)} / {formatTokens(total.window)} tokens · {formatPercent(total.percent)}</span>
+                <span class="sub">{total.source === "usage" ? "measured by provider" : "estimated"}</span>
               </div>
-            ) : <div class="sub">{read.error ? "" : live ? "Lecture du contexte…" : "Contexte illisible hors ligne."}</div>}
+            ) : <div class="sub">{read.error ? "" : live ? "Loading context…" : "Context unavailable offline."}</div>}
             {view && context && (
               <>
-                <div class="ctx-bar" role="img" aria-label={`${formatPercent(context.percent)} de la fenêtre utilisés`}>
+                <div class="ctx-bar" role="img" aria-label={`${formatPercent(context.percent)} of the context window used`}>
                   {view.rows.map(row => <span key={row.id} class={`ctx-seg ctx-${row.id}`} style={{ width: `${Math.min(100, row.tokens / context.window * 100)}%` }} />)}
-                  {threshold !== undefined && threshold < context.window && <span class="ctx-mark" style={{ left: `${threshold / context.window * 100}%` }} title={`Compactage automatique à ${formatTokens(threshold)}`} />}
+                  {threshold !== undefined && threshold < context.window && <span class="ctx-mark" style={{ left: `${threshold / context.window * 100}%` }} title={`Auto-compact at ${formatTokens(threshold)}`} />}
                 </div>
                 <table class="ctx-rows">
                   <tbody>
                     {view.rows.map(row => (
                       <tr key={row.id}>
                         <th scope="row"><span class={`ctx-swatch ctx-${row.id}`} aria-hidden="true" />{row.label}</th>
-                        <td class="sub">{row.id === "system" ? "" : `${row.count.toLocaleString("fr-FR")} ${PART_UNIT[row.id][row.count > 1 ? 1 : 0]}`}</td>
+                        <td class="sub">{row.id === "system" ? "" : `${row.count.toLocaleString("en-US")} ${PART_UNIT[row.id][row.count !== 1 ? 1 : 0]}`}</td>
                         <td>≈ {formatTokens(row.tokens)}</td>
                         <td class="sub">{formatPercent(row.percent)}</td>
                       </tr>
                     ))}
                     <tr>
-                      <th scope="row"><span class="ctx-swatch ctx-free" aria-hidden="true" />Espace libre</th>
+                      <th scope="row"><span class="ctx-swatch ctx-free" aria-hidden="true" />Free space</th>
                       <td />
                       <td>{formatTokens(view.free)}</td>
                       <td class="sub">{formatPercent(view.freePercent)}</td>
                     </tr>
                   </tbody>
                 </table>
-                <p class="sub">{view.note} Ce que l’hôte ajoute à chaque appel (environnement, avis) n’est pas détaillé.</p>
-                {Boolean(context.compaction.compacted) && <p class="sub">{context.compaction.compacted!.toLocaleString("fr-FR")} {context.compaction.compacted! > 1 ? "anciens messages sont remplacés" : "ancien message est remplacé"} par le résumé de compaction.</p>}
+                <p class="sub">{view.note} Items added by the host at each call (environment, notices) are not shown separately.</p>
+                {Boolean(context.compaction.compacted) && <p class="sub">{context.compaction.compacted!.toLocaleString("en-US")} {context.compaction.compacted! > 1 ? "earlier messages are replaced" : "earlier message is replaced"} by the compaction summary.</p>}
               </>
             )}
-            {read.error && <p class="sub" role="status">Répartition indisponible : {read.error}</p>}
+            {read.error && <p class="sub" role="status">Breakdown unavailable: {read.error}</p>}
           </div>
           <div class="ctx-foot">
             {policy?.enabled && policy.automatic !== undefined ? (
               <>
-                <label class="grow-wide" for="contexte-seuil">Compactage automatique à</label>
-                <CompactSelect id="contexte-seuil" value={policy.chosen} automatic={policy.automatic} origin={`Seuil d’origine · ${formatTokens(policy.automatic)}`}
+                <label class="grow-wide" for="contexte-seuil">Auto-compact at</label>
+                <CompactSelect id="contexte-seuil" value={policy.chosen} automatic={policy.automatic} origin={`Original threshold · ${formatTokens(policy.automatic)}`}
                   disabled={!live || turn || change.busy} onChange={compactAt => change.run({ type: "configure", compactAt })} />
-                <span class="sub ctx-wide">{turn ? "Modifiable à la fin du tour." : "Pour cette session. Le réglage par défaut est dans les réglages."}</span>
+                <span class="sub ctx-wide">{turn ? "Editable when the turn ends." : "For this session only. Change the default in Settings."}</span>
               </>
             ) : policy || context ? (
-              <span class="sub">{(policy ?? context!.compaction).enabled ? "Ce moteur ne permet pas de régler le seuil du compactage automatique."
-                : "Compaction désactivée pour cette session (--compaction off) : le contexte n’est jamais compacté automatiquement, il n’y a pas de seuil à régler."}</span>
-            ) : <span class="sub">Ce moteur ne publie pas le réglage du compactage automatique.</span>}
+              <span class="sub">{(policy ?? context!.compaction).enabled ? "This engine does not support adjusting the auto-compaction threshold."
+                : "Compaction is off for this session (--compaction off). There is no automatic threshold to set."}</span>
+            ) : <span class="sub">This engine does not report its auto-compaction setting.</span>}
             {change.error && <span class="sub bad-text ctx-wide" role="alert">{change.error}</span>}
           </div>
         </section>

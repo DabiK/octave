@@ -7,9 +7,9 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { name: "compact", argument: "[consigne]", description: "Résumer le contexte du principal ; la consigne dit ce qu’il faut garder" },
-  { name: "context", description: "Voir ce que le principal envoie au modèle" },
-  { name: "help", description: "Lister les commandes" },
+  { name: "compact", argument: "[instructions]", description: "Summarize the main agent’s context with instructions on what to keep" },
+  { name: "context", description: "Show what the main agent sends to the model" },
+  { name: "help", description: "List commands" },
 ];
 
 /**

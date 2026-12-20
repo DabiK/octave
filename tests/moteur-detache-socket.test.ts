@@ -170,13 +170,13 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     let stdout = "", stderr = "";
     const ready = new Promise<string>(resolve => child.stdout.setEncoding("utf8").on("data", chunk => {
       stdout += chunk;
-      const match = /Fichier de connexion : ([^\r\n]+)\n/.exec(stdout);
+      const match = /Connection file: ([^\r\n]+)\n/.exec(stdout);
       if (match) resolve(match[1]!);
     }));
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
     const path = await Promise.race([ready, exited.then(([exitCode]) => { throw new Error(`Démarrage du moteur échoué (${exitCode}) : ${stderr.trim()}`); })]);
     const info = readInfo(path);
-    assert.match(stderr, /Accès non configuré/);
+    assert.match(stderr, /Access not configured/);
     assert.ok(stdout.includes(info.url));
     assert.ok(!stdout.includes(info.token) && !stderr.includes(info.token));
     const client = new Client(t, info);

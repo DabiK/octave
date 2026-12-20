@@ -17,7 +17,7 @@ export async function readWorkflows(folder: string, sessionIds: readonly string[
   if (existing) return existing;
   const result = run(python, ["-IS", script, folder, ...sessionIds], { timeout: 3500, maxBuffer: 2_000_000, env: {} })
     .then(({ stdout }) => JSON.parse(stdout) as unknown)
-    .catch(() => { throw new Error("Lecture des workflows indisponible."); })
+    .catch(() => { throw new Error("Could not read workflows."); })
     .finally(() => pending.delete(key));
   pending.set(key, result);
   return result;

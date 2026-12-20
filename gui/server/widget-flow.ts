@@ -241,7 +241,7 @@ const renderer = String.raw`
   function list(value) { return Array.isArray(value) ? value.filter(item => typeof item === "string") : []; }
   function createFlow(target, initial) {
     const host = typeof target === "string" ? document.querySelector(target) : target;
-    if (!host || !host.append) throw new Error("octave.flow : élément cible introuvable.");
+    if (!host || !host.append) throw new Error("octave.flow target element not found.");
     const uid = "f" + (++flowCount);
     const wrap = htmlNode("div", "o-flow");
     host.replaceChildren(wrap);
@@ -251,7 +251,7 @@ const renderer = String.raw`
     const count = htmlNode("span", "o-flow-count", head);
     const back = htmlNode("button", "", head), forth = htmlNode("button", "", head);
     back.textContent = "‹"; forth.textContent = "›";
-    back.setAttribute("aria-label", "Étape précédente"); forth.setAttribute("aria-label", "Étape suivante");
+    back.setAttribute("aria-label", "Previous step"); forth.setAttribute("aria-label", "Next step");
     const title = htmlNode("div", "o-flow-title", panel), body = htmlNode("div", "o-flow-text", panel);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let spec = {}, layout = null, steps = [], index = 0, detail = null, shape = "", view = null, packets = [], frame = 0, cameraFrame = 0, packetLayer = null, vertical = false;
@@ -322,7 +322,7 @@ const renderer = String.raw`
         const element = { g, box };
         nodeEls.set(id, element);
       }
-      svg.setAttribute("aria-label", String(spec.title || "Schéma"));
+      svg.setAttribute("aria-label", String(spec.title || "Diagram"));
     }
     function visibleAt(n) {
       const ids = [...nodeEls.keys(), ...edgeEls.keys()];
@@ -453,15 +453,15 @@ const renderer = String.raw`
       back.hidden = forth.hidden = !many;
       back.disabled = index === 0; forth.disabled = index >= steps.length - 1;
       if (detail) {
-        count.textContent = "Détail";
+        count.textContent = "Details";
         title.textContent = String(detail.label || detail.id);
         body.innerHTML = markdown(detail.detail);
         const close = htmlNode("button", "", body);
-        close.textContent = steps.length ? "Revenir à l'étape" : "Fermer";
+        close.textContent = steps.length ? "Back to step" : "Close";
         close.addEventListener("click", () => { detail = null; paintPanel(); });
       } else {
         const step = steps[index] || {};
-        count.textContent = steps.length ? "Étape " + (index + 1) + " / " + steps.length : "";
+        count.textContent = steps.length ? "Step " + (index + 1) + " / " + steps.length : "";
         title.textContent = String(step.title || "");
         body.innerHTML = markdown(step.text);
       }

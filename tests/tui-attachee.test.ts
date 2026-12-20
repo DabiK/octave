@@ -164,24 +164,24 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   await client.ready();
   await until(() => client.screen.output.includes("fin intégrale"), "réponse au-delà de l’extrait");
   assert.match(client.screen.output, /question ancienne/);
-  assert.match(client.screen.output, /Extrait du journal/);
-  assert.match(client.screen.output, /Délégation → lecture/);
+  assert.match(client.screen.output, /Log excerpt/);
+  assert.match(client.screen.output, /Delegation → lecture/);
   send(hub, sender, "nouvelle question");
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse directe"), "direct après historique");
   assert.match(client.screen.output, /nouvelle question/);
   await until(() => client.screen.output.includes("Session · 72 tokens"), "historique et direct comptés une fois");
-  assert.match(client.screen.output, /Tour · 54 tokens · dont 18 pour les sous-agents/);
-  assert.match(client.screen.output, /Tour · 18 tokens/);
+  assert.match(client.screen.output, /Turn · 54 tokens · including 18 for subagents/);
+  assert.match(client.screen.output, /Turn · 18 tokens/);
 
   const restarted = new EngineHub(session, log);
   t.after(() => restarted.close("Fin de l’essai."));
   const resumed = tui(restarted);
   await resumed.ready();
   await until(() => resumed.screen.output.includes("réponse ancienne"), "secours du journal sans résultat en mémoire");
-  assert.ok((resumed.screen.output.match(/Extrait du journal/g) ?? []).length >= 3);
+  assert.ok((resumed.screen.output.match(/Log excerpt/g) ?? []).length >= 3);
   assert.doesNotMatch(resumed.screen.output, /fin intégrale/);
-  assert.match(resumed.screen.output, /Session · 72 tokens · dont 18 pour les sous-agents/);
+  assert.match(resumed.screen.output, /Session · 72 tokens · including 18 for subagents/);
 });
 
 test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
@@ -194,20 +194,20 @@ test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
   await client.ready();
   const socket = client.sockets[0]!.socket;
   assert.equal(socket.frames[0]?.type === "hello" && socket.frames[0].activity, "turn");
-  await until(() => client.screen.output.includes("Ctrl+C arrêter le tour"), "affichage du tour retrouvé");
+  await until(() => client.screen.output.includes("Ctrl+C stop turn"), "affichage du tour retrouvé");
   assert.match(client.screen.output, /cellule longue déjà en cours/);
   const observed = socket.frames.findLast(frame => frame.type === "event")!.event;
   socket.deliver({ type: "event", event: { ...observed, seq: observed.seq + 1, type: "user_message",
     data: { excerpt: { text: "consigne ajoutée au tour", truncated: false } } } });
   await until(() => client.screen.output.includes("consigne ajoutée au tour"), "consigne affichée pendant le tour");
-  assert.equal((client.screen.output.match(/requête en cours/g) ?? []).length, 1);
+  assert.equal((client.screen.output.match(/request in progress/g) ?? []).length, 1);
   socket.deliver({ type: "agent", agentId: "child:orphelin", event: { type: "message_update",
     message: { role: "assistant", content: [text("texte orphelin")], stopReason: "stop", usage } } });
   socket.deliver({ type: "trace", event: { type: "cell_end", agentId: "child:orphelin", cellId: "cell-absente", result: { stdout: "orpheline" } } });
   client.screen.ctrlC();
   await hub.waitForTurn();
   assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
-  await until(() => client.screen.output.includes("Tour interrompu"), "interruption affichée");
+  await until(() => client.screen.output.includes("Turn interrupted"), "interruption affichée");
   assert.equal(client.screen.stopped, false);
 });
 
@@ -250,7 +250,7 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   const stdout = (end.event.result as { stdout: string }).stdout;
   assert.ok(stdout.length <= 4096);
   assert.match(stdout, /\[REDACTED\]/);
-  assert.match(stdout, /sortie tronquée/);
+  assert.match(stdout, /output truncated/);
   const journal = readFileSync(log.path, "utf8");
   assert.doesNotMatch(journal, /"type":"(?:agent|trace)"|PENSÉE|SIGNATURE-PENSÉE|CHIFFRÉ-PENSÉE|secret-de-cellule-confidentiel|SORTIE-RUNTIME/);
   const events = journal.trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
@@ -287,7 +287,7 @@ test("un message envoyé par un autre client s'affiche dans la TUI", timeout, as
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("remise structurée"), "remise structurée affichée");
   assert.match(client.screen.output, /demande de l'autre client/);
-  assert.match(client.screen.output, /requête en cours/);
+  assert.match(client.screen.output, /request in progress/);
   assert.match(client.screen.output, /suite visible/);
   assert.match(client.screen.output, /\[REDACTED\]/);
   assert.equal(calls, 1);
@@ -303,12 +303,12 @@ test("un tour lancé par un widget s'affiche dans la TUI sans passer pour un mes
   await client.ready();
   // Comme le moteur avant un tour réveillé : le premier message du tour vient de l'hôte, le journal le marque.
   log.markWake([{ id: "w1-abcd", events: 2 }]);
-  send(hub, peer, "[Réveil par widget · w1-abcd (2)]");
+  send(hub, peer, "[Widget wake-up · w1-abcd (2)]");
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse au widget"), "réponse affichée");
-  assert.match(client.screen.output, /Tour lancé par un widget, sans message de votre part\./);
-  assert.match(client.screen.output, /requête en cours/);
-  assert.doesNotMatch(client.screen.output, /Réveil par widget/);
+  assert.match(client.screen.output, /A widget started this turn without a message from you\./);
+  assert.match(client.screen.output, /request in progress/);
+  assert.doesNotMatch(client.screen.output, /Widget wake-up/);
 });
 
 test("la TUI envoie un message puis arrête le tour", timeout, async t => {
@@ -326,7 +326,7 @@ test("la TUI envoie un message puis arrête le tour", timeout, async t => {
   assert.match(socket.commands[0]!.id, /^[0-9a-f-]{36}$/);
   assert.deepEqual(socket.commands, [{ type: "send", id: socket.commands[0]!.id, text: "message de la TUI" }, { type: "interrupt", id: "1" }]);
   assert.equal(session.runtime.usable, true);
-  await until(() => client.screen.output.includes("Tour interrompu"), "raison affichée");
+  await until(() => client.screen.output.includes("Turn interrupted"), "raison affichée");
   client.screen.type("autre message");
   await until(() => client.screen.output.includes("reprise réussie"), "session réutilisée");
 });
@@ -361,12 +361,12 @@ test("les commandes qui demandent le moteur local sont expliquées", timeout, as
   for (const command of ["/vars nom", "/model openai/gpt-4.1-mini", "/effort low", "/login", "/logout", "/new", "/compact status", "/skills"]) {
     client.screen.type(command);
     const name = command.split(" ")[0]!;
-    await until(() => client.screen.output.includes(`${name} indisponible en mode attaché`), `explication pour ${name}`);
+    await until(() => client.screen.output.includes(`${name} is unavailable in attached mode`), `explication pour ${name}`);
   }
   client.screen.type("/cancel");
-  await until(() => client.screen.output.includes("Commande inconnue"), "commande inconnue");
+  await until(() => client.screen.output.includes("Unknown command"), "commande inconnue");
   client.screen.type("/help");
-  await until(() => client.screen.output.includes("Aide Octave · mode attaché"), "aide attachée");
+  await until(() => client.screen.output.includes("Octave help · attached mode"), "aide attachée");
   assert.match(client.screen.output, /npm run chat/);
   assert.deepEqual(client.sockets[0]!.socket.commands, []);
   hub.bindSession(session, "Message refusé pour l’essai.");
@@ -433,8 +433,8 @@ test("la reprise par since dédoublonne les résultats et ne rejoue que le journ
   const duplicate = replay.find(f => f.type === "result");
   assert.equal(duplicate?.type, "result");
   socket.deliver({ type: "result", turnId: duplicate.turnId, ok: true, text: "FAUSSE RÉPONSE RÉPÉTÉE" });
-  await until(() => client.screen.output.includes("Connexion au moteur rétablie"), "retour signalé");
-  assert.match(client.screen.output, /Connexion perdue/);
+  await until(() => client.screen.output.includes("Engine connection restored"), "retour signalé");
+  assert.match(client.screen.output, /Connection lost/);
   assert.match(client.screen.output, /demande reçue pendant la coupure/);
   assert.doesNotMatch(client.screen.output, /FAUSSE RÉPONSE RÉPÉTÉE/);
   client.screen.ctrlC();
@@ -505,7 +505,7 @@ test("les traces bornent le code, filtrent les requêtes hôte et résument les 
     assert.equal(frame?.type, "trace");
     const code = String(frame.event.code);
     assert.ok(code.length <= 4096);
-    assert.match(code, /code tronqué/);
+    assert.match(code, /code truncated/);
   }
   const oversized = { type: "essai", ...locator, details: "é".repeat(33_000) };
   const bytes = Buffer.byteLength(JSON.stringify({ type: "trace", event: oversized }));
@@ -574,9 +574,9 @@ test("la relecture adopte l’identifiant d’un tour déjà ouvert sans identif
     const socket = client.sockets[1]!.socket;
     assert.ok(socket.frames.slice(0, socket.frames.findIndex(f => f.type === "live"))
       .some(f => f.type === "event" && f.event.type === "turn_started"));
-    await until(() => client.screen.output.includes("Connexion au moteur rétablie"), "retour signalé");
+    await until(() => client.screen.output.includes("Engine connection restored"), "retour signalé");
     assert.match(client.screen.output, /question après la coupure/);
-    assert.doesNotMatch(client.screen.output, /Fin du tour non observée/);
+    assert.doesNotMatch(client.screen.output, /Did not receive the end of the turn/);
     client.screen.ctrlC();
     await hub.waitForTurn();
     assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
@@ -608,10 +608,10 @@ test("la TUI attachée affiche le bilan d’une session reprise", timeout, async
     lastUser: "dernière question", lastAssistant: "dernière réponse" });
   const client = tui();
   await client.ready();
-  await until(() => client.screen.output.includes("Session reprise"), "bilan affiché");
-  assert.match(client.screen.output, /2 tour\(s\) · 3 variable\(s\) restaurée\(s\)/);
-  assert.match(client.screen.output, /Variables non restaurées · gen/);
-  assert.match(client.screen.output, /Dernier message · dernière question/);
+  await until(() => client.screen.output.includes("Session resumed"), "bilan affiché");
+  assert.match(client.screen.output, /turns 2 · variables restored 3/);
+  assert.match(client.screen.output, /Variables not restored · gen/);
+  assert.match(client.screen.output, /Last message · dernière question/);
 });
 
 test("La TUI attachée transmet une correction au moteur actif", timeout, async t => {

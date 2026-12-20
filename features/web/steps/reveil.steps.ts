@@ -28,7 +28,7 @@ Then("le fil ne montre aucun tour lancé par un widget", async function (this: O
 });
 
 Then("le fil montre un tour lancé par le widget {texte} pour {int} événements, sans message de ma part", async function (this: OctaveWorld, title: string, events: number) {
-  await expect(this.app.thread.wakes).toHaveText([`Tour lancé par le widget « ${title} » (${events} événements), sans message de ta part`]);
+  await expect(this.app.thread.wakes).toHaveText([`Turn started by widget “${title}” (${events} events), without a message from you`]);
 });
 
 Then("le fil ne montre aucun message de ma part", async function (this: OctaveWorld) {

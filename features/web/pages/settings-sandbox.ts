@@ -5,14 +5,14 @@ export class SandboxSettings extends SettingsPage {
   async open(app: OctavePage, reload = false) {
     if (reload) await app.reload();
     await app.sidebar.settings.click();
-    await this.section("Sandbox des sous-agents").click();
+    await this.section("Subagent sandbox").click();
   }
-  get session() { return this.page.getByRole("group", { name: "Sandbox de cette session" }); }
-  get override() { return this.page.getByText(/OCTAVE_CHILD_SANDBOX impose/); }
-  get access() { return this.page.getByText("Accès complet au dossier du projet et au web public, rien d’autre de la machine."); }
-  get choice() { return this.page.getByRole("combobox", { name: "Sandbox par défaut" }); }
+  get session() { return this.page.getByRole("group", { name: "Session sandbox" }); }
+  get override() { return this.page.getByText(/OCTAVE_CHILD_SANDBOX forces/); }
+  get access() { return this.page.getByText("Full access to the project folder and the public web. No other access to this machine."); }
+  get choice() { return this.page.getByRole("combobox", { name: "Default sandbox" }); }
   get selected() { return this.choice.locator("option:checked"); }
   button(name: string) { return this.page.getByRole("button", { name, exact: true }); }
-  get checks() { return this.page.getByRole("list", { name: "Prérequis" }).getByRole("listitem"); }
+  get checks() { return this.page.getByRole("list", { name: "Prerequisites" }).getByRole("listitem"); }
   status(name: string) { return this.page.getByRole("status", { name, exact: true }); }
 }

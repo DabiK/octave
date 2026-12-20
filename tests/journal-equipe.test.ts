@@ -116,7 +116,7 @@ _state.emit = lambda *_: _time.sleep(3)
         assert.ok(code, `Appel inattendu de ${actor} (${call})`);
         return response(model, code, `${actor}-${call}`);
       } catch (error) { scriptError = error; throw error; }
-    } }, modelName, undefined, { cwd: directory, resourceDiscovery: "none", teamReminderEvery: options.unread ? 0 : 2,
+    } }, modelName, undefined, { cwd: directory, discovery: !!options.manyNames, resourceDiscovery: "none", teamReminderEvery: options.unread ? 0 : 2,
       maxModelCalls: 9, replDisplayChars: 24_576,
       ...(options.compaction ? { compaction: { directory: join(directory, "compaction"), objective: "Réunir les résultats",
         contextWindow: 64_000, reserveTokens: 4000, keepRecentTokens: 1, maxSummaryChars: 512, summaryTokens: 500 } } : {}),
@@ -205,7 +205,7 @@ test("la compaction journalise son usage ou son refus", { timeout: 20_000 }, asy
 test("un worker qui se termine laisse les noms de ses variables", { timeout: 20_000 }, async t => {
   const { of, traces, raw } = await runTeam(t, { manyNames: true });
   const names = ["Path", "SharedConflict", "SharedPermissionError", "SharedValueError", "[REDACTED]", "asyncio",
-    "bash", "bind_shared", "decide", "env", "environment", "gate", "process", "receiver", "reminder", "repl", "shared", "sys", "task", "team",
+    "bash", "bind_shared", "decide", "discover", "env", "environment", "gate", "process", "receiver", "reminder", "repl", "shared", "sys", "task", "team",
     ...Array.from({ length: 205 }, (_, i) => `v${String(i).padStart(3, "0")}`), "visible", "wait_any", "wait_for", "web", "z"];
   assert.deepEqual(of("worker_variables", alpha), [{ names: names.slice(0, 200).sort(), count: names.length, truncated: true }]);
   assert.deepEqual(of("worker_variables", beta), [{ unavailable: true }]);

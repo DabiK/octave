@@ -33,7 +33,7 @@ def _worker_name(objective):
 def _selector(target):
     selector = target if isinstance(target, str) else getattr(target, 'rlm_child_id', None)
     if not isinstance(selector, str):
-        raise TypeError("Cible attendue : la poignée rendue par task.spawn ou task.fork, ou le nom d'un enfant listé par task.list().")
+        raise TypeError("Expected a handle returned by task.spawn or task.fork, or a child name from task.list().")
     return selector
 
 
@@ -43,20 +43,20 @@ def _short(value, limit=160):
 
 
 def _excerpt(text, limit, field):
-    """Texte entier s'il est court, sinon son début, sa longueur et le champ à lire en entier."""
+    """Show short text in full, or a preview with the length and field containing the full text."""
     if len(text) <= limit:
         return repr(text)
-    return f'{text[:limit]!r}… [{len(text)} caractères : r.{field}]'
+    return f'{text[:limit]!r}… [{len(text)} characters: r.{field}]'
 
 
 class Remise(Record):
-    """Remise d'un enfant. Champs transmissibles : status, artifact, checks, remaining.
+    """Child handoff. Transferable fields: status, artifact, checks, remaining.
 
-    r.name, r.error, r.answer_text et r.duration_ms décrivent l'enfant et restent hors de la remise :
-    await task.finish(r) ne transmet que les quatre champs. Ils se lisent aussi par r['error'] ou r.get('error').
-    status vaut done, partial ou blocked (déclaré par l'enfant), running, error, cancelled, ou unstructured
-    pour une réponse libre lisible dans r.answer_text.
-    print(r) montre aussi r.error quand il existe, et le début de r.answer_text pour une réponse libre.
+    r.name, r.error, r.answer_text and r.duration_ms describe the child. They are metadata.
+    await task.finish(r) forwards only the four transferable fields. Access metadata with
+    r['error'] or r.get('error') as well. The status can be done, partial or blocked (as reported
+    by the child), running, error, cancelled, or unstructured for a free-form reply in r.answer_text.
+    print(r) also shows r.error when present and previews r.answer_text for a free-form reply.
     """
     _extra_fields = ('name', 'error', 'answer_text', 'duration_ms')
     # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
@@ -82,7 +82,7 @@ class Remise(Record):
         raise KeyError(key)
 
     def get(self, key, default=None):
-        """Lire un champ ou une métadonnée (name, error, answer_text, duration_ms), sinon default."""
+        """Read a field or metadata (name, error, answer_text, duration_ms), falling back to default."""
         try:
             return self[key]
         except KeyError:
@@ -94,16 +94,17 @@ class Remise(Record):
             extra += f', error={_excerpt(self.error, 400, "error")}'
         if self.status == 'unstructured' and self.answer_text:
             extra += f', answer_text={_excerpt(self.answer_text, 200, "answer_text")}'
-        return (f'Remise(status={self.status!r}, artifact={_short(self.artifact)}, '
+        return (f'Handoff(status={self.status!r}, artifact={_short(self.artifact)}, '
                 f'checks={reprlib.repr(self.checks)}, remaining={reprlib.repr(self.remaining)}{extra})')
 
 
 class Soumission(Record):
-    """Retour de await task.finish(…) : la remise soumise (status, artifact, checks, remaining) et pending.
+    """Result of await task.finish(…): the submitted fields (status, artifact, checks, remaining) and pending.
 
-    pending=True : remise acceptée. Elle part à la fin du lot de cellules si toutes réussissent ;
-    sinon elle est annulée et le parent reçoit status='error' avec la raison dans r.error.
-    pending=False : remise différée (boîte d'équipe ou rappel de fin) : lire message, puis rappeler task.finish.
+    pending=True means the handoff was accepted. It is sent at the end of the batch if every cell succeeds.
+    Otherwise the handoff is cancelled and the parent receives status='error' with the reason in r.error.
+    pending=False means the handoff was deferred by a team message or a completion reminder.
+    Read message, then call task.finish again.
     """
     __slots__ = ()
 
@@ -112,7 +113,7 @@ class Soumission(Record):
                   f'checks={reprlib.repr(self.checks)}', f'remaining={reprlib.repr(self.remaining)}']
         fields += [f'{key}={value!r}' for key, value in self.items() if key not in
                    ('pending', 'status', 'artifact', 'checks', 'remaining')]
-        return f'Soumission({", ".join(fields)})'
+        return f'Submission({", ".join(fields)})'
 
 
 def _task_handle(solo):
@@ -121,11 +122,11 @@ def _task_handle(solo):
 
 
 class TaskLifecycle:
-    """Demande et remise de cet agent : await task.request(), await task.finish(dict(status=…, artifact=…, checks=[…], remaining=[…]))."""
+    """Read the request with await task.request() and submit your work with await task.finish(dict(status=…, artifact=…, checks=[…], remaining=[…]))."""
 
     def __repr__(self):
-        return ("task : await task.request() relit la demande, await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) "
-                "remet le travail en fin de cellule et rend la Soumission (r.pending). Détail : help(task.finish).")
+        return ("task: await task.request() reads the request again. At the end of a cell, await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) "
+                "submits your work and returns a submission (r.pending). For details, use help(task.finish).")
 
     def __reduce__(self):
         if self is task or self is solo_task:
@@ -133,9 +134,9 @@ class TaskLifecycle:
         return super().__reduce__()
 
     async def finish(self, result):
-        """Remettre un objet JSON avec status (done, partial ou blocked), artifact, checks et remaining.
-        La copie est immédiate. Rend une Soumission : r.status, r.artifact… et r.pending.
-        La remise part si tout le lot de cellules réussit : termine la cellule par cet appel.
+        """Submit a JSON object with status (done, partial or blocked), artifact, checks and remaining.
+        The object is copied immediately. The submission exposes r.status, r.artifact… and r.pending.
+        The handoff is sent if the whole batch succeeds. Make this the last call in the cell.
         """
         copied = json.loads(json.dumps(result, allow_nan=False))
         reply = await host_request('task.finish', {'cell': current_cell_id(), 'result': copied})
@@ -144,67 +145,67 @@ class TaskLifecycle:
         return Soumission(fields)
 
     async def request(self):
-        """Relire la demande exacte du tour ou la mission de cet agent."""
+        """Read the exact request for this turn or the mission assigned to this agent."""
         return await host_request('task.request')
 
 
 class ManagerTask(TaskLifecycle):
-    """Lancer des workers vierges et suivre ses enfants directs. print(task) résume les opérations."""
+    """Start fresh workers and track your direct children. Use print(task) for a quick reference."""
 
-    _workers = """  r = await task.run('mission')                  worker vierge, attend sa Remise
-  h = await task.spawn('mission')                worker vierge en parallèle, puis r = await task.wait(h)"""
-    _tracking = """  await task.list()                              enfants directs et statuts ; task.collect(h) lit sans attendre
-  task.steer(h, '…'), task.follow_up(h, '…') avec keep=True, task.cancel(h), task.delete(h)
-Remise : r.status, r.artifact, r.checks, r.remaining ; r.error en cas d'échec, r.answer_text pour une réponse libre.
-Remettre ton propre travail : await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])) en fin de cellule ;
-il rend la Soumission (r.pending) ; une erreur dans le lot annule la remise.
-Détail d'une méthode : help(task.spawn)."""
+    _workers = """  r = await task.run('mission')                start a fresh worker and wait for its handoff
+  h = await task.spawn('mission')              start a fresh worker in parallel, then r = await task.wait(h)"""
+    _tracking = """  await task.list()                            direct children and statuses. Read without waiting with task.collect(h)
+  task.steer(h, '…'), task.follow_up(h, '…') with keep=True, task.cancel(h), task.delete(h)
+Handoff fields: r.status, r.artifact, r.checks, r.remaining, r.error on failure, r.answer_text for a free-form reply.
+Submit your own work at the end of a cell with await task.finish(dict(status='done', artifact=…, checks=[…], remaining=[…])).
+It returns a submission (r.pending). An error in the batch cancels the handoff.
+For method details, use help(task.spawn)."""
 
     def __repr__(self):
-        return "task — déléguer à des feuilles :\n" + self._workers + "\n" + self._tracking
+        return "task — delegate to leaf workers\n" + self._workers + "\n" + self._tracking
 
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
                     constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
-        """Démarrer un agent avec un Python neuf et rendre sa poignée sans attendre.
+        """Start an agent with a fresh Python environment and return its handle immediately.
 
-        Sans objectif, transmettre la demande exacte. Modèle et effort hérités par défaut.
-        keep=True conserve le worker pour task.follow_up pendant la demande et occupe une place.
-        cwd choisit un dossier existant, relatif au dossier initial du parent ou absolu.
-        Choisir team_brief dès le lancement pour rendre la mission visible à l’équipe.
-        access={'donnees': 'read'} accorde la lecture dans la limite de tes droits shared.permissions.
+        Omit the objective to forward the exact request. Model and effort are inherited by default.
+        keep=True keeps the worker available for task.follow_up during this request and occupies a slot.
+        cwd selects an existing directory, absolute or relative to the parent's initial directory.
+        Set team_brief at launch to make the mission visible to the team.
+        access={'data': 'read'} grants read access within the limits of your shared.permissions.
 
-        authorize(action) est un filtre facultatif du principal, pour spawn, run et fork.
-        Sandbox compatible obligatoire si fourni. Seul True autorise, dans les limites de l’hôte.
-        Sans filtre, un enfant de la VM Gondolin modifie son dossier et accède au web public.
-        Un enfant filtré n'a pas decide : ses données sortiraient par l'hôte, hors de son filtre.
-        La fonction (def ou async def) est copiée au lancement et exécutée côté hôte dans un Python
-        dédié, pas dans ton REPL. Au-delà de 2 s par décision, le filtre cesse de donner des accords.
-        Utilise une fonction autonome, rapide et sans effets de bord, sans secret ni appel à task.
-        Fichier : action.type == 'filesystem', action.path est un PurePosixPath invité
-        écrit avec les noms du disque (sur macOS, .ENV arrive en .env),
-        action.operation vaut exactement 'read', 'stat', 'list' ou 'write' ; toute modification
-        (écrire, tronquer, créer, supprimer, renommer, lier, dossiers, droits) vaut 'write'. Liens et renommages :
-        action.old_path et action.new_path si disponibles. HTTP : action.type == 'http',
-        action.method, action.origin et action.pathname. Aucun contenu, en-tête ou paramètre de requête.
-        Exemple :
+        authorize(action) is an optional main-agent filter for spawn, run and fork.
+        It requires a compatible sandbox. Only True grants permission, subject to host restrictions.
+        Without a filter, a child in the Gondolin VM can modify its directory and access the public web.
+        A filtered child lacks decide because its data would leave via the host, bypassing the filter.
+        The function (def or async def) is copied at launch and runs in a dedicated host-side Python
+        process outside your REPL. If a decision takes over 2 seconds, the filter stops granting access.
+        Use a fast, self-contained function with no side effects, secrets or calls to task.
+        Files: action.type == 'filesystem'. action.path is a guest PurePosixPath using the spelling
+        on disk (on macOS, .ENV arrives as .env). action.operation is exactly 'read', 'stat', 'list'
+        or 'write'. Every change counts as 'write', including writes, truncations, creation, deletion,
+        renames, links, directories and permissions. For links and renames, action.old_path and
+        action.new_path are provided when available. HTTP: action.type == 'http', action.method,
+        action.origin and action.pathname. No content, headers or query parameters.
+        Example:
             def authorize(action):
                 return (action.type == 'filesystem' and not action.path.name.startswith('.env')
                         and action.operation in {'read', 'stat', 'list'})
-            h = await task.spawn('Analyse le projet', authorize=authorize)
+            h = await task.spawn('Analyze the project', authorize=authorize)
         """
         if objective is None:
             objective = await self.request()
         if not isinstance(objective, str) or not objective.strip():
-            raise ValueError('objective : texte non vide requis.')
+            raise ValueError('objective must be nonempty text.')
         if model is not None and (not isinstance(model, str) or not model.strip()):
-            raise ValueError('model : omettre pour hériter, ou donner un sélecteur listé par task.models().')
-        fields = [('Périmètre', scope), ('Livrable / format', deliverable), ('Critères de réussite', success),
-                  ('Retour partiel ou bloqué légitime', partial), ('Contraintes', constraints)]
+            raise ValueError('Omit model to inherit it or supply a selector listed by task.models().')
+        fields = [('Scope', scope), ('Deliverable / format', deliverable), ('Success criteria', success),
+                  ('Acceptable partial or blocked result', partial), ('Constraints', constraints)]
         if any(v is not None and (not isinstance(v, str) or not v.strip()) for _, v in fields):
-            raise ValueError('scope, deliverable, success, partial, constraints : omettre ou donner un texte non vide.')
+            raise ValueError('Omit scope, deliverable, success, partial and constraints or provide nonempty text for each.')
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
-        prompt = '\n\n'.join([f'Objectif: {objective}', *additions]) if additions else objective
+        prompt = '\n\n'.join([f'Objective: {objective}', *additions]) if additions else objective
         options = dict(name=name, access=access, team_brief=team_brief, model=model, thinking=thinking)
         data = {'prompt': prompt, 'kwargs': {k: v for k, v in options.items() if v is not None}, 'keep': keep}
         if authorize is not None:
@@ -218,51 +219,51 @@ Détail d'une méthode : help(task.spawn)."""
         return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
 
     async def models(self, query='', limit=8):
-        """Chercher les modèles configurés. Utiliser model=m.selector au lancement."""
+        """Search configured models. Use model=m.selector at launch."""
         payload = await host_request('task.models', {'query': query, 'limit': limit})
         return record(payload['models'])
 
     async def list(self):
-        """Lister les enfants directs avec leur nom, modèle et statut de mission, sans leurs livrables."""
+        """List direct children with their names, models and mission statuses, excluding deliverables."""
         payload = await host_request('task.list')
         return record(payload['children'])
 
     async def run(self, objective=None, **options):
-        """Lancer puis attendre un agent. Options et droits de spawn (help(task.spawn)), et remise de wait."""
+        """Start an agent and wait. Uses the options and permissions of spawn (help(task.spawn)) and returns the handoff from wait."""
         return await self.wait(await self.spawn(objective, **options))
 
     async def follow_up(self, target, text):
-        """Relancer un enfant déjà attendu avec keep=True. Attendre à nouveau avec task.wait."""
+        """Restart a child launched with keep=True after waiting for it. Wait again with task.wait."""
         return record(await host_request('task.follow_up', {'target': _selector(target), 'text': text}))
 
     async def steer(self, target, text):
-        """Corriger la mission d'un enfant actif à sa prochaine décision."""
+        """Update a running child's mission at its next decision."""
         return record(await host_request('task.steer', {'target': _selector(target), 'text': text}))
 
     async def cancel(self, target):
-        """Arrêter cet enfant et ses descendants, garder la remise consultable."""
+        """Stop this child and its descendants, keeping the handoff available."""
         return Remise(await host_request('task.cancel', {'target': _selector(target)}))
 
     async def delete(self, target):
-        """Arrêter et retirer un enfant. Rendre sa dernière remise avant de l’oublier."""
+        """Stop and remove a child, returning its last handoff before forgetting it."""
         return Remise(await host_request('task.delete', {'target': _selector(target)}))
 
     async def collect(self, targets=None):
-        """Lire les remises disponibles sans attendre. Un enfant actif a le statut running."""
+        """Read available handoffs without waiting. A running child has status running."""
         return await self._remises('task.collect', targets)
 
     async def wait(self, targets=None, *, timeout=None):
-        """Attendre la remise. Sans timeout, task.wait attend la remise sans limite, même pour un worker long.
-        timeout en secondes rend l’état courant à expiration (running si l’enfant travaille encore), sans l’arrêter.
-        Une cible donne une Remise, plusieurs ou aucune donnent une liste.
-        Lire r.status et r.artifact. Pour une réponse libre (unstructured), lire r.answer_text.
-        En cas d’échec, lire r.error.
+        """Wait for the handoff. With no timeout, task.wait waits indefinitely, even for long-running workers.
+        A timeout in seconds returns the current state on expiry (running if still active) without stopping the child.
+        One target returns one handoff. Multiple targets or no targets return a list.
+        Read r.status and r.artifact. For a free-form reply (unstructured), read r.answer_text.
+        On failure, read r.error.
         """
         if timeout is None:
             return await self._remises('task.wait', targets)
         if type(timeout) not in (int, float) or not 0 <= timeout <= _MAX_WAIT_SECONDS:
-            raise ValueError(f'timeout : durée en secondes de 0 à {_MAX_WAIT_SECONDS} (24 jours) requise. '
-                             'Sans timeout, task.wait attend la remise, même longue.')
+            raise ValueError(f'timeout must be between 0 and {_MAX_WAIT_SECONDS} seconds (24 days). '
+                             'With no timeout, task.wait waits for the handoff however long it takes.')
         return await self._remises('task.wait', targets, timeout_ms=math.ceil(timeout * 1000))
 
     async def _remises(self, operation, targets, **options):
@@ -276,26 +277,26 @@ Détail d'une méthode : help(task.spawn)."""
 
 
 class Task(ManagerTask):
-    """Déléguer depuis Python. print(task) donne l'aide-mémoire, help(task.spawn) le détail d'une méthode.
+    """Delegate from Python. Use print(task) for a quick reference and help(task.spawn) for method details.
 
-    Worker vierge (regard neuf, tâche indépendante) : task.run attend, task.spawn rend une poignée.
-    Branche (l'enfant a besoin de ce que tu as déjà établi) : task.fork, réservé au principal.
-    Toute poignée ou tout nom d'enfant sert de cible à wait, collect, steer, follow_up, cancel et delete.
-    Les retours se lisent par r.champ ou r['champ'] ; print(r) montre leurs champs.
+    For a fresh perspective on an independent task, task.run waits and task.spawn returns a handle.
+    When the child needs your existing context, the main agent can use task.fork.
+    Pass a handle or child name to wait, collect, steer, follow_up, cancel and delete.
+    Read results with r.field or r['field']. Use print(r) to see their fields.
     """
 
     _filter = ""
 
     def __repr__(self):
-        return "task — déléguer :\n" + self._workers + self._filter + """
-  h = await task.fork('mission')                 branche avec cette conversation et tes variables (principal seul)
-  h = await task.fork('mission', workspace='isolated')   puis task.diff(h), task.merge(h) ou task.discard(h)
+        return "task — delegation\n" + self._workers + self._filter + """
+  h = await task.fork('mission')               fork this conversation and your variables (main agent only)
+  h = await task.fork('mission', workspace='isolated')   then task.diff(h), task.merge(h) or task.discard(h)
 """ + self._tracking
 
     async def checkpoint(self, name):
-        """Figer la conversation et les variables sous un nom pour un prochain fork."""
+        """Save the conversation and variables under a name for a future fork."""
         if not isinstance(name, str) or not name.strip():
-            raise ValueError('name : texte non vide requis.')
+            raise ValueError('name must be nonempty text.')
         snapshot = harness_fork.snapshot()
         try:
             payload = await host_request('task.checkpoint', {'name': name, 'snapshot': snapshot})
@@ -305,17 +306,17 @@ class Task(ManagerTask):
         return record(payload)
 
     async def fork(self, objective, *, at=None, name=None, access=None, team_brief=None, workspace='shared', authorize=None):
-        """Copier la conversation et le Python du principal, maintenant ou au checkpoint at.
-        La branche ne délègue pas. access, team_brief et authorize ont le même sens que pour spawn.
-        Voir help(task.spawn). Le filtre ne retire pas les données déjà héritées par la branche.
-        workspace='isolated' copie le projet Git au moment du fork, même avec at.
-        Après wait, utiliser diff puis merge ou discard avant la fin du tour.
-        Les noms non copiés figurent dans la liste skipped de la poignée.
+        """Copy the main agent's conversation and Python state now or from the checkpoint specified by at.
+        The fork cannot delegate. access, team_brief and authorize work as in spawn.
+        See help(task.spawn). The filter does not remove data the fork has already inherited.
+        workspace='isolated' copies the Git project at fork time, even with at.
+        After wait, use diff and then merge or discard before the turn ends.
+        The handle's skipped list names the variables that could not be copied.
         """
         if not isinstance(objective, str) or not objective.strip():
-            raise ValueError('objective : texte non vide requis.')
+            raise ValueError('objective must be nonempty text.')
         if workspace not in ('shared', 'isolated'):
-            raise ValueError("workspace : 'shared' ou 'isolated' requis.")
+            raise ValueError("workspace must be 'shared' or 'isolated'.")
         if at is not None and not isinstance(at, str):
             at = at.name
         if authorize is not None:
@@ -340,44 +341,44 @@ class Task(ManagerTask):
         return record(payload)
 
     async def diff(self, target):
-        """Lire le patch Git de la branche isolée terminée, depuis sa création."""
+        """Read the completed isolated fork's Git patch since creation."""
         return await host_request('task.diff', {'target': _selector(target)})
 
     async def merge(self, target):
-        """Appliquer le patch au parent sans indexer, puis retirer la copie. Un conflit la conserve."""
+        """Apply the patch to the parent without staging, then remove the copy. A conflict preserves the copy."""
         return record(await host_request('task.merge', {'target': _selector(target)}))
 
     async def discard(self, target):
-        """Supprimer la copie de travail de la branche isolée terminée sans toucher au parent."""
+        """Remove the completed isolated fork's working copy without changing the parent."""
         return record(await host_request('task.discard', {'target': _selector(target)}))
 
 
 class Team:
-    """Échanges entre agents visibles de la session. print(team) donne l'aide-mémoire."""
+    """Communication between visible agents in the session. Use print(team) for a quick reference."""
     _report = False
 
     def _configure(self, report):
         Team._report = report
 
     def __repr__(self):
-        return ("team : await team.roster() liste les pairs (champ id), await team.send(id, 'texte') écrit à un pair actif, "
-                "await team.messages(unread=True) lit ta boîte. "
-                + ("await team.report('progression') publie ton avancement." if self._report else "team.report indisponible."))
+        return ("team: await team.roster() lists peers (id field), await team.send(id, 'text') writes to an active peer, "
+                "await team.messages(unread=True) reads your inbox. "
+                + ("await team.report('progress') shares your progress." if self._report else "team.report unavailable."))
 
     async def roster(self):
-        """Lister les agents visibles et leur progression. Utiliser le champ id pour écrire à un pair."""
+        """List visible agents and their progress. Use the id field to message a peer."""
         return record(await host_request('team.roster'))
 
     async def report(self, text):
-        """Publier sa progression si la mission a été lancée avec team_brief."""
+        """Share progress if the mission was launched with team_brief."""
         return record(await host_request('team.report', {'text': text}))
 
     async def send(self, target, text):
-        """Écrire à un agent visible et actif par identifiant ou poignée."""
+        """Message an active, visible agent by ID or handle."""
         return record(await host_request('team.send', {'to': _selector(target), 'text': text}))
 
     async def messages(self, peer=None, *, after=0, unread=False):
-        """Lire les échanges, éventuellement avec un pair, après une séquence ou non lus."""
+        """Read messages, optionally filtering by peer, sequence or unread status."""
         return record(await host_request('team.messages', {
             'peer': _selector(peer) if peer is not None else None, 'after': after, 'unread': unread,
         }))
@@ -388,7 +389,7 @@ _fork_doc = Task.fork.__doc__
 
 
 def bind_task(role, authorize, sandbox):
-    """Un rôle par kernel. Adapter la documentation sans changer le protocole hôte."""
+    """One role per kernel. Adapt documentation without changing the host protocol."""
     global task
     if role == 'solo':
         task = solo_task
@@ -399,15 +400,15 @@ def bind_task(role, authorize, sandbox):
     # Les signatures restent celles du protocole, y compris en cas de refus.
     Task.fork.__doc__ = _fork_doc
     if authorize:
-        Task._filter = "\n  authorize=fonction sur spawn, run et fork    filtre facultatif du principal, help(task.spawn)"
+        Task._filter = "\n  authorize=callback on spawn, run and fork    optional main-agent filter, see help(task.spawn)"
         ManagerTask.spawn.__doc__ = _spawn_doc
     else:
         Task._filter = ""
-        reason = "réservé au principal" if role != 'main' else "lanceur sans filtre"
-        ManagerTask.spawn.__doc__ = _spawn_doc.partition("        authorize(action)")[0] + f"        authorize indisponible ({reason})."
-        Task.fork.__doc__ = _fork_doc + f"\n        authorize indisponible ({reason})."
+        reason = "main agent only" if role != 'main' else "launcher does not support filters"
+        ManagerTask.spawn.__doc__ = _spawn_doc.partition("        authorize(action)")[0] + f"        authorize unavailable ({reason})."
+        Task.fork.__doc__ = _fork_doc + f"\n        authorize unavailable ({reason})."
     if sandbox:
-        ManagerTask.spawn.__doc__ += "\n        cwd doit rester dans le projet. L’enfant ne peut pas déléguer."
+        ManagerTask.spawn.__doc__ += "\n        cwd must stay inside the project. The child cannot delegate."
     return task
 
 

@@ -50,7 +50,7 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
     const texts = takeReturnedSteers?.() ?? [];
     if (!texts.length) return;
     draft.restore(texts.join("\n"));
-    setNotice({ text: "Le tour s’est terminé avant de lire ta réorientation. Elle est revenue dans la zone de saisie : envoie-la pour lancer un nouveau tour.", bad: true });
+    setNotice({ text: "The turn ended before the agent read your steering message. It’s back in the composer. Send it to start a new turn.", bad: true });
   }, [returned]);
 
   // Un widget propose un message : il arrive dans la zone de saisie, la personne décide de l'envoyer.
@@ -64,7 +64,7 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
     if ("offer" in place) { setOffer(place.offer); setNotice(undefined); return; }
     setOffer(undefined);
     draft.set(place.fill);
-    setNotice({ text: "Un widget propose ce message. Relis-le, puis envoie-le si tu es d’accord.", bad: false });
+    setNotice({ text: "A widget suggested this message. Review it before sending.", bad: false });
   }, [proposed]);
 
   /**
@@ -76,7 +76,7 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
     if (!slash) return false;
     if (!findCommand(slash.name)) {
       if (home) draft.restore(message);
-      setNotice({ text: `Commande inconnue : /${slash.name}. Tape / pour voir les commandes.`, bad: true, raw: message });
+      setNotice({ text: `Unknown command: /${slash.name}. Type / to see commands.`, bad: true, raw: message });
       return true;
     }
     setNotice(undefined);
@@ -96,13 +96,13 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
       setWaiting(undefined);
       if (outcome.ok) {
         if (!home) draft.forget();
-        setNotice({ text: during ? "Compaction demandée : elle aura lieu au prochain appel du modèle."
-          : "Compaction demandée : elle aura lieu avant la réponse à ton prochain message.", bad: false });
+        setNotice({ text: during ? "Compaction requested. It will run on the next model call."
+          : "Compaction requested. It will run before the reply to your next message.", bad: false });
         return;
       }
       const reason = outcome.reason === CANCELLED ? "" : `${outcome.reason} `;
       // Un texte tapé pendant l'attente reste seul : rendue devant lui, la commande l'emporterait comme consigne.
-      if (latest.current.trim()) { setNotice({ text: `${reason}La commande n’a pas été remise dans la saisie, qui contient déjà ton texte.`, bad: true }); return; }
+      if (latest.current.trim()) { setNotice({ text: `${reason}The command could not be restored because the composer already contains text.`, bad: true }); return; }
       draft.restore(message);
       if (reason) setNotice({ text: outcome.reason, bad: true });
     });
@@ -133,7 +133,7 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
         return;
       }
       draft.restore(message);
-      if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Ton message est revenu dans la zone de saisie.`, bad: true });
+      if (outcome.reason !== CANCELLED) setNotice({ text: `${outcome.reason} Your message is back in the composer.`, bad: true });
     });
   };
   // Le premier message de l'accueil suit le même traitement des refus qu'un envoi depuis le fil.
@@ -149,37 +149,37 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
   };
 
   if (waiting === "queued") return (
-    <section class="composer-wrap" aria-label="Zone de saisie">
+    <section class="composer-wrap" aria-label="Composer">
       <div class="composer held">
-        <span class="grow-wide">Ton message est gardé en brouillon et partira à la reconnexion.</span>
-        <button class="btn" onClick={() => client.unqueue()}>Modifier</button>
-        <span class="chip static warn-text">Hors ligne</span>
+        <span class="grow-wide">Your message is saved as a draft and will be sent when you reconnect.</span>
+        <button class="btn" onClick={() => client.unqueue()}>Edit</button>
+        <span class="chip static warn-text">Offline</span>
       </div>
     </section>
   );
-  const placeholder = closed ? "Session fermée : relance npm run gui pour continuer"
-    : stopped ? "Moteur arrêté"
-    : !live ? "Hors ligne : écris ton message, il partira à la reconnexion"
-    : turn ? "Réoriente le tour en cours : l’agent lira ton message à sa prochaine décision" : "Écris un message";
+  const placeholder = closed ? "Session closed. Run npm run gui again to continue"
+    : stopped ? "Engine stopped"
+    : !live ? "Offline. Write a message to send when you reconnect"
+    : turn ? "Steer this turn. The agent will read your message at its next decision" : "Write a message";
   return (
-    <section class="composer-wrap" aria-label="Zone de saisie">
+    <section class="composer-wrap" aria-label="Composer">
       {session?.save && <div class="notice muted" role="status">{session.save}</div>}
       {changing.error && <div class="notice bad-text" role="alert">{changing.error}</div>}
       {notice && (
         <div class={`notice ${notice.bad ? "bad-text" : "muted"}`} role={notice.bad ? "alert" : "status"}>
           {notice.text}
-          {notice.raw !== undefined && notice.raw === text.trim() && <>{" "}<button class="link" onClick={() => submit(undefined, true)}>L’envoyer comme message</button></>}
+          {notice.raw !== undefined && notice.raw === text.trim() && <>{" "}<button class="link" onClick={() => submit(undefined, true)}>Send as a message</button></>}
         </div>
       )}
       {offer !== undefined && (
         <div class="notice muted" role="status">
-          Un widget propose « {offer.length > 80 ? `${offer.slice(0, 80)}…` : offer} ». Ta saisie est gardée.{" "}
-          <button class="link" onClick={() => { draft.set(offer); setOffer(undefined); }}>Remplacer ma saisie</button>{" · "}
-          <button class="link" onClick={() => setOffer(undefined)}>Ignorer</button>
+          A widget suggests “{offer.length > 80 ? `${offer.slice(0, 80)}…` : offer}”. Your draft is preserved.{" "}
+          <button class="link" onClick={() => { draft.set(offer); setOffer(undefined); }}>Replace my draft</button>{" · "}
+          <button class="link" onClick={() => setOffer(undefined)}>Dismiss</button>
         </div>
       )}
       {highlighted && (
-        <ul class="cmd-menu" id="commandes" role="listbox" aria-label="Commandes">
+        <ul class="cmd-menu" id="commandes" role="listbox" aria-label="Commands">
           {suggestions.map(item => (
             <li key={item.name} id={`commande-${item.name}`} role="option" aria-selected={item === highlighted} class={item === highlighted ? "on" : ""}
               onMouseDown={event => { event.preventDefault(); pick(item, false); }}>
@@ -212,23 +212,23 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
         <div class="composer-bar">
           {settings ? (
             <>
-              <label class="sr-only" for="saisie-modele">Modèle de la session</label>
+              <label class="sr-only" for="saisie-modele">Session model</label>
               <ModelSelect id="saisie-modele" value={settings.model} settings={settings} disabled={!live || turn || changing.busy} onChange={model => changing.run({ type: "configure", model })} />
-              <label class="sr-only" for="saisie-effort">Effort de raisonnement</label>
+              <label class="sr-only" for="saisie-effort">Reasoning effort</label>
               <EffortSelect id="saisie-effort" value={settings.effort} levels={settings.efforts} disabled={!live || turn || changing.busy} onChange={effort => changing.run({ type: "configure", effort })} />
             </>
           ) : (
             <>
-              <span class="meta" title="Modèle de la session, annoncé par le moteur">{session?.model.split("/").at(-1) || "modèle inconnu"}</span>
+              <span class="meta" title="Session model reported by the engine">{session?.model.split("/").at(-1) || "unknown model"}</span>
               {session?.effort && <span class="meta">Effort {session.effort}</span>}
             </>
           )}
-          {waiting && <span class="meta">{waiting === "steer" ? "Correction en cours d’envoi…" : waiting === "command" ? "Envoi de la commande…" : "Envoi…"}</span>}
-          {!live && !stopped && <span class="chip static warn-text">Hors ligne</span>}
+          {waiting && <span class="meta">{waiting === "steer" ? "Sending steering message…" : waiting === "command" ? "Sending command…" : "Sending…"}</span>}
+          {!live && !stopped && <span class="chip static warn-text">Offline</span>}
           <ContextGauge state={state} client={client} live={live} shown={panel === "context"} setShown={shown => setPanel(shown ? "context" : undefined)} />
           <ProviderGauge state={state} client={client} live={live} shown={panel === "provider"} setShown={shown => setPanel(shown ? "provider" : undefined)} />
-          <button class="round" aria-label="Arrêter le tour" title="Arrêter le tour" disabled={!live || !turn} onClick={stop}><Stop /></button>
-          <button class="round primary" aria-label={turn && live ? "Réorienter" : "Envoyer"} title={turn && live ? "Réorienter le tour" : "Envoyer"}
+          <button class="round" aria-label="Stop turn" title="Stop turn" disabled={!live || !turn} onClick={stop}><Stop /></button>
+          <button class="round primary" aria-label={turn && live ? "Steer" : "Send"} title={turn && live ? "Steer turn" : "Send"}
             disabled={!text.trim() || Boolean(waiting) || closed || stopped} onClick={() => submit()}><Send /></button>
         </div>
       </div>

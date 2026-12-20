@@ -6,17 +6,17 @@ import type { AuthProgress } from "../../store/state.ts";
 import { Check } from "../content/icons.tsx";
 
 const about: Record<string, string> = {
-  openai: "Connexion par navigateur, avec ton abonnement ChatGPT. Utilise les droits et quotas de ton compte.",
-  "opencode-go": "Clé API. Modèles DeepSeek, facturés à l’usage.",
+  openai: "Sign in with your ChatGPT subscription in your browser. Your account permissions and quotas apply.",
+  "opencode-go": "API key. DeepSeek models, billed by usage.",
 };
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
-  oauth: "Connecté", key: "Clé enregistrée", environment: "Clé lue dans l’environnement", none: "Non connecté",
+  oauth: "Connected", key: "Key saved", environment: "Key from environment", none: "Not connected",
 };
-const methodLabel: Record<string, string> = { browser: "Par le navigateur", device_code: "Par un code à saisir" };
+const methodLabel: Record<string, string> = { browser: "In your browser", device_code: "Enter a code" };
 /** Tous les niveaux d'effort, quel que soit le modèle : le moteur applique le plus proche que le modèle accepte. */
 export const EFFORT_CHOICES = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const effortLabel: Record<string, string> = {
-  off: "Aucun", minimal: "Minimal", low: "Faible", medium: "Moyen", high: "Élevé", xhigh: "Très élevé", max: "Max",
+  off: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
 };
 
 /** Un fournisseur : son état, puis le moyen de s'y connecter ou de s'en déconnecter. `place` est l'endroit où la connexion est enregistrée. */
@@ -45,42 +45,42 @@ export function Provider({ provider, step, client, place, card }: {
           <div class="sub" role={card ? undefined : "status"}>{card ? about[provider.id] ?? "" : connectionLabel[provider.connection]}</div>
         </div>
         {card
-          ? <span class={`pill ${provider.connection === "none" ? "" : "good"}`} role="status">{provider.connection !== "none" && <Check />}{signingIn ? "Connexion en cours…" : connectionLabel[provider.connection]}</span>
+          ? <span class={`pill ${provider.connection === "none" ? "" : "good"}`} role="status">{provider.connection !== "none" && <Check />}{signingIn ? "Connecting…" : connectionLabel[provider.connection]}</span>
           : place && <span class="pill plain">Global · {place}</span>}
         {provider.method === "oauth" && !signingIn && (connected
-          ? <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Déconnecter</button>
-          : <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "login", provider: provider.id })}>Se connecter</button>)}
-        {provider.method === "oauth" && signingIn && <button class="btn" onClick={() => request.run({ type: "login_cancel" })}>Annuler</button>}
+          ? <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Disconnect</button>
+          : <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "login", provider: provider.id })}>Sign in</button>)}
+        {provider.method === "oauth" && signingIn && <button class="btn" onClick={() => request.run({ type: "login_cancel" })}>Cancel</button>}
         {provider.method === "key" && connected && !replacing && (
           <>
-            <button class="btn" onClick={() => setReplacing(true)}>Remplacer la clé</button>
-            <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Retirer</button>
+            <button class="btn" onClick={() => setReplacing(true)}>Replace key</button>
+            <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Remove</button>
           </>
         )}
       </div>
       {askKey && (
         <div class="provider-form">
-          <label class="sr-only" for={input}>Clé API {provider.name}</label>
-          <input id={input} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder="Colle ta clé OPENCODE_GO_API_KEY"
+          <label class="sr-only" for={input}>API key {provider.name}</label>
+          <input id={input} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder="Paste your OPENCODE_GO_API_KEY"
             onInput={event => setKey(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && key.trim()) void saveKey(); }} />
-          <button class="btn" disabled={!key.trim() || request.busy} onClick={saveKey}>{request.busy ? "Vérification…" : "Vérifier"}</button>
-          {replacing && <button class="btn" onClick={() => { setReplacing(false); setKey(""); }}>Annuler</button>}
+          <button class="btn" disabled={!key.trim() || request.busy} onClick={saveKey}>{request.busy ? "Verifying…" : "Verify"}</button>
+          {replacing && <button class="btn" onClick={() => { setReplacing(false); setKey(""); }}>Cancel</button>}
         </div>
       )}
-      {signingIn && step?.url && !step.code && <div class="sub">Autorise Octave dans ton navigateur : <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">ouvrir la page de connexion</a>. Cette page se met à jour dès que c’est fait.</div>}
-      {signingIn && step?.url && step.code && <div class="sub">Saisis le code <code class="strong">{step.code}</code> sur <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">la page de connexion</a>.</div>}
-      {step?.state === "info" && <div class="sub">Connexion en cours…</div>}
+      {signingIn && step?.url && !step.code && <div class="sub">Authorize Octave in your browser: <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>. This page will update automatically.</div>}
+      {signingIn && step?.url && step.code && <div class="sub">Enter the code <code class="strong">{step.code}</code> on <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">the sign-in page</a>.</div>}
+      {step?.state === "info" && <div class="sub">Connecting…</div>}
       {step?.state === "prompt" && step.options && (
         <div class="provider-form">
-          <span class="sub">Comment veux-tu te connecter ?</span>
+          <span class="sub">How would you like to sign in?</span>
           {step.options.map(option => <button key={option.id} class="btn" disabled={request.busy} onClick={() => request.run({ type: "login_input", text: option.id })}>{methodLabel[option.id] ?? option.label}</button>)}
         </div>
       )}
       {step?.state === "prompt" && !step.options && (
         <div class="provider-form">
-          <label class="sub" for={`${input}-saisie`} title={step.message}>Si cette page ne se met pas à jour seule, colle ici l’adresse finale affichée par ton navigateur :</label>
+          <label class="sub" for={`${input}-saisie`} title={step.message}>If this page does not update automatically, paste the final URL from your browser here:</label>
           <input id={`${input}-saisie`} class="field grow-wide" value={answer} autocomplete="off" placeholder="http://localhost:1455/…" onInput={event => setAnswer(event.currentTarget.value)} />
-          <button class="btn" disabled={!answer.trim()} onClick={async () => { if (await request.run({ type: "login_input", text: answer })) setAnswer(""); }}>Envoyer</button>
+          <button class="btn" disabled={!answer.trim()} onClick={async () => { if (await request.run({ type: "login_input", text: answer })) setAnswer(""); }}>Send</button>
         </div>
       )}
       {step?.state === "failed" && <div class="sub bad-text" role="alert">{step.reason}</div>}

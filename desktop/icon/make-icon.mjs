@@ -80,4 +80,4 @@ try {
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
-process.stdout.write(`Icône écrite : ${out} et ${join(here, "octave.icns")}\n`);
+process.stdout.write(`Icons written to ${out} and ${join(here, "octave.icns")}\n`);

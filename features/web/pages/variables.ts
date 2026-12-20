@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright";
 import { expect } from "playwright/test";
 import type { OctavePage } from "./octave-page.ts";
 
-const CHANGED = "Nouvelle ou modifiée";
+const CHANGED = "New or changed";
 
 export class VariablesPanel {
   readonly page: Page;
@@ -14,8 +14,8 @@ export class VariablesPanel {
   constructor(app: OctavePage) {
     this.app = app;
     this.page = app.page;
-    this.root = this.page.getByRole("region", { name: "Variables Python" });
-    this.detail = this.page.getByRole("region", { name: "Détail de la variable" });
+    this.root = this.page.getByRole("region", { name: "Python variables" });
+    this.detail = this.page.getByRole("region", { name: "Variable details" });
   }
 
   async open(): Promise<void> {
@@ -24,8 +24,8 @@ export class VariablesPanel {
   }
 
   /** Menu « Python de : » qui choisit l'agent dont on lit les variables. */
-  get pythonOf(): Locator { return this.page.getByLabel("Python de"); }
-  get reread(): Locator { return this.root.getByRole("button", { name: "Relire", exact: true }); }
+  get pythonOf(): Locator { return this.page.getByLabel("Python for"); }
+  get reread(): Locator { return this.root.getByRole("button", { name: "Refresh", exact: true }); }
 
   /** Lignes du tableau (sans l'en-tête). Aucun nom accessible ne les distingue de l'en-tête : sélecteur de balise. */
   get rows(): Locator { return this.root.locator("tbody > tr"); }
@@ -38,7 +38,7 @@ export class VariablesPanel {
   mark(name: string): Locator { return this.row(name).getByRole("img", { name: CHANGED }); }
 
   /** Ligne d'état du suivi en direct, pendant un tour. */
-  get liveStatus(): Locator { return this.root.getByText(/^En direct, à la fin de chaque cellule/); }
+  get liveStatus(): Locator { return this.root.getByText(/^Live after each cell/); }
 
   async openVariable(name: string): Promise<void> {
     await this.root.getByRole("button", { name, exact: true }).click();
@@ -50,6 +50,6 @@ export class VariablesPanel {
   get detailType(): Locator { return this.detail.locator(".detail-head .chip"); }
   /** Valeur de la variable ouverte, texte préformaté sans rôle : la balise `pre` la désigne. */
   get detailValue(): Locator { return this.detail.locator("pre"); }
-  get detailEmpty(): Locator { return this.detail.getByText("Aucune variable ouverte", { exact: true }); }
-  get detailFromBefore(): Locator { return this.detail.getByText(/^Contenu lu avant ce tour\./); }
+  get detailEmpty(): Locator { return this.detail.getByText("No variable open", { exact: true }); }
+  get detailFromBefore(): Locator { return this.detail.getByText(/^Contents read before this turn\./); }
 }

@@ -48,15 +48,15 @@ export class ChatPanel implements Component {
       const top = Math.max(0, this.selected - room + 1);
       body = content.entries.slice(top, top + room).map((entry, index) =>
         truncateToWidth(`${top + index === this.selected ? "›" : " "} ${terminalText(entry.label)}`, width));
-      if (!body.length) body = ["Aucune cellule observée."];
+      if (!body.length) body = ["No cells observed."];
     } else {
-      const text = this.detail ? content.entries?.find(entry => entry.key === this.selectedKey)?.detail ?? "Cellule expirée de cette copie TUI." : content.text ?? "";
+      const text = this.detail ? content.entries?.find(entry => entry.key === this.selectedKey)?.detail ?? "Cell expired from this TUI snapshot." : content.text ?? "";
       const lines = new Text(terminalText(text), 0, 0).render(Math.max(1, width));
       this.offset = Math.min(this.offset, Math.max(0, lines.length - room));
       body = lines.slice(this.offset, this.offset + room);
     }
-    const footer = content.entries && !this.detail ? "↑↓ sélectionner · Entrée détail · Échap fermer"
-      : "↑↓ / PgUp PgDn défiler · ← liste · Échap fermer";
+    const footer = content.entries && !this.detail ? "↑↓ select · Enter details · Esc close"
+      : "↑↓ / PgUp PgDn scroll · ← list · Esc close";
     return [header, ...body, ...Array(Math.max(0, room - body.length)).fill(""), truncateToWidth(footer, width)];
   }
 }

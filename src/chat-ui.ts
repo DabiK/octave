@@ -28,7 +28,7 @@ const style = (n: number) => (s: string) => `\x1b[${n}m${s}\x1b[0m`;
 const muted = style(90), bold = style(1);
 const execute = promisify(execFile);
 const selectionTheme = { selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted,
-  noMatch: () => muted("Aucun modèle correspondant") };
+  noMatch: () => muted("No matching models") };
 const theme: MarkdownTheme = { heading: bold, link: bold, linkUrl: muted, code: s => s, codeBlock: s => s, codeBlockBorder: muted,
   quote: muted, quoteBorder: muted, hr: muted, listBullet: muted, bold, italic: style(3), strikethrough: style(9), underline: style(4) };
 interface AgentView extends WorkspaceAgent {
@@ -78,7 +78,7 @@ export class ChatUI {
   private session?: AgentSession;
   private turn?: { startedAt: number; lastSignal: number };
   private get running(): boolean { return this.turn !== undefined; }
-  private readyStatus = "Prêt";
+  private readyStatus = "Ready";
   private resumeSaveFailed = false;
   private savedStatus = "";
   private interruptTurn?: () => void;
@@ -132,7 +132,7 @@ export class ChatUI {
     else if (!this.options.interruptPendingTurn?.()) {
       const now = performance.now();
       if (now - this.lastIdleInterrupt < 2000) this.options.onInterrupt(130);
-      else { this.lastIdleInterrupt = now; this.note("Ctrl+C encore pour quitter"); }
+      else { this.lastIdleInterrupt = now; this.note("Press Ctrl+C again to quit"); }
     }
     return true;
   }
@@ -140,7 +140,7 @@ export class ChatUI {
     const key = `${this.generation}/${id}`;
     let view = this.agents.get(key);
     if (!view) {
-      view = { key, id, session: this.generation, name: id === "main" ? "Principal" : id, model: "", status: "Initialisation", active: false,
+      view = { key, id, session: this.generation, name: id === "main" ? "Main" : id, model: "", status: "Initializing", active: false,
         since: Date.now(), archived: false, entries: [], channel: 0, inspectorScroll: 0, chatScroll: 0, variableFilter: "" };
       this.agents.set(key, view);
       if (this.tui) {
@@ -185,11 +185,11 @@ export class ChatUI {
       try {
         if (this.options.onCommand?.(command)) return;
         const { question, text: value } = parseAnswer(command);
-        if (!this.session) throw new Error("Session indisponible.");
+        if (!this.session) throw new Error("Session unavailable.");
         this.session.user.answer(question, value);
       } catch (error) {
         view.editor?.setText(text);
-        this.note(error instanceof Error ? error.message : "Réponse refusée.");
+        this.note(error instanceof Error ? error.message : "Answer rejected.");
       }
       return;
     }
@@ -198,20 +198,20 @@ export class ChatUI {
     if (/^\/steer(?:\s|$)/.test(command)) {
       const correction = command.slice(6).trim();
       try {
-        if (!this.session) throw new Error("Session indisponible.");
+        if (!this.session) throw new Error("Session unavailable.");
         this.session.steer(correction);
         this.showUserMessage(correction);
-        this.note("Correction en attente de la prochaine décision.");
+        this.note("Steering queued for the next decision.");
       } catch (error) {
         view.editor?.setText(text);
-        this.note(error instanceof Error ? error.message : "Correction refusée.");
+        this.note(error instanceof Error ? error.message : "Steering rejected.");
       }
       return;
     }
     if (this.local(command)) return;
     if (this.running || this.inspecting) {
       if (["/exit", "/quit"].includes(command)) this.options.onInterrupt(130);
-      else { view.editor?.setText(text); this.note("Attendre la réponse avant cet envoi. /cells et /vars restent consultables."); }
+      else { view.editor?.setText(text); this.note("Wait for the response before sending. You can still use /cells and /vars."); }
       return;
     }
     if (command && !command.startsWith("/")) {
@@ -225,41 +225,42 @@ export class ChatUI {
     if (!this.workspace) return false;
     if (/^\/cells(?:\s|$)/.test(command)) {
       const arg = command.slice(6).trim();
-      if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) this.showView("Cellules", "Usage : /cells ou /cells N.");
+      if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) this.showView("Cells", "Usage: /cells or /cells N.");
       else this.showCells(arg ? Number(arg) : undefined);
-    } else if (command === "/session") this.showView("Session locale", this.journal ?? "Journal indisponible.");
+    } else if (command === "/session") this.showView("Local session", this.journal ?? "Log unavailable.");
     else if (command === "/chat") this.workspace.closePanel();
     else if (command === "/agents") this.workspace.showAgents();
     else if (/^\/agent(?:\s|$)/.test(command)) {
-      const name = command.slice(6).trim();
-      const view = [...this.agents.values()].findLast(a => a.session === this.generation && [a.id, a.name, a.key].some(n => n.toLowerCase() === name.toLowerCase()));
-      if (view) this.workspace.select(view.key); else this.showView("Agents", "Agent introuvable. /agents ouvre l’arbre.");
-    } else if (command === "/help") this.showView("Aide Octave", CHAT_HELP);
+      const name = command.slice(6).trim().toLowerCase();
+      const view = [...this.agents.values()].findLast(a => a.session === this.generation
+        && ([a.id, a.name, a.key].some(n => n.toLowerCase() === name) || (a.id === "main" && name === "principal")));
+      if (view) this.workspace.select(view.key); else this.showView("Agents", "Agent not found. Use /agents to open the tree.");
+    } else if (command === "/help") this.showView("Octave help", CHAT_HELP);
     else if (/^\/settings(?:\s|$)/.test(command)) this.settings(command.split(/\s+/).slice(1));
     else if (command === "/copy") {
       try {
         const text = this.workspace.copyText();
-        if (process.platform !== "darwin") throw new Error("Utiliser la sélection du terminal pour copier sur ce système.");
+        if (process.platform !== "darwin") throw new Error("Use the terminal selection to copy on this system.");
         const result = spawnSync("pbcopy", [], { input: text, timeout: 1000 });
-        if (result.status !== 0) throw new Error("Presse-papiers indisponible.");
-        this.note("Canal sélectionné copié.");
-      } catch (error) { this.showView("Copie", error instanceof Error ? error.message : "Copie impossible."); }
+        if (result.status !== 0) throw new Error("Clipboard unavailable.");
+        this.note("Selected channel copied.");
+      } catch (error) { this.showView("Copy", error instanceof Error ? error.message : "Copy failed."); }
     } else if (/^\/vars(?:\s|$)/.test(command) && (this.agents.get(this.workspace.current.key)?.runtime?.usable === false || this.workspace.current.archived)) {
       const a = this.workspace.current;
       a.panel = { kind: "vars" }; a.variableFilter = command.slice(5).trim(); a.selectedVariable = a.variableFilter || undefined;
       a.variableDetail = undefined; a.inspectorScroll = 0;
-      a.variableNote = a.variables ? "Instantané enregistré · kernel fermé." : "Kernel fermé ; aucun instantané disponible.";
+      a.variableNote = a.variables ? "Snapshot saved · kernel closed." : "Kernel closed. No snapshot available.";
       this.render();
     } else if (/^\/vars(?:\s|$)/.test(command) && (this.running || this.inspecting)) {
       const a = this.workspace.current;
-      a.panel = { kind: "vars" }; a.variableNote = "Agent occupé : /vars pourra actualiser après la réponse.";
+      a.panel = { kind: "vars" }; a.variableNote = "Agent busy. Use /vars to refresh after the response.";
       this.render();
     } else return false;
     return true;
   }
   start(model: string): void {
     this.view("main").model = model; this.status(this.view("main"), this.readyStatus, false);
-    if (!this.tui) this.note(`OCTAVE · ${model}\nMessages et actions observés · /cells · /vars · /help`);
+    if (!this.tui) this.note(`OCTAVE · ${model}\nObserved messages and actions · /cells · /vars · /help`);
     this.started = true; this.tui?.start();
     this.timer = setInterval(() => { if (this.running || [...this.agents.values()].some(a => a.active)) this.render(); }, 120);
     this.timer.unref();
@@ -276,9 +277,9 @@ export class ChatUI {
     if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
     const items = models.map(model => {
       const value = `${model.provider}/${model.id}`;
-      return { value, label: value, description: value === current ? `Actuel · ${model.name}` : model.name };
+      return { value, label: value, description: value === current ? `Current · ${model.name}` : model.name };
     });
-    const search = new Input({ prompt: "Filtrer : " });
+    const search = new Input({ prompt: "Filter: " });
     return new Promise(resolve => {
       let overlay: OverlayHandle;
       const finish = (value?: string) => {
@@ -306,7 +307,7 @@ export class ChatUI {
         invalidate() { search.invalidate(); list.invalidate(); },
         render(width: number) {
           if (terminal.rows !== rows) refresh(list.getSelectedItem()?.value);
-          return [bold("Choisir un modèle"), ...search.render(width), ...list.render(width), muted("↑↓ Choisir · Entrée Valider · Échap Fermer")]
+          return [bold("Choose a model"), ...search.render(width), ...list.render(width), muted("↑↓ Select · Enter Confirm · Esc Close")]
             .map(line => truncateToWidth(line, width, "", true));
         },
         handleInput: data => {
@@ -330,9 +331,9 @@ export class ChatUI {
   }
   beginLogin(cancel: () => void): void {
     this.cancelLogin = cancel;
-    this.view("main").inputLabel = "Connexion ChatGPT · saisie temporaire";
+    this.view("main").inputLabel = "ChatGPT login · temporary input";
     this.workspace?.select(this.view("main").key); this.workspace?.closePanel();
-    this.status(this.view("main"), "Connexion ChatGPT · Échap pour annuler", true);
+    this.status(this.view("main"), "ChatGPT login · Esc to cancel", true);
     this.lockEditors(); this.render();
   }
   endLogin(): void {
@@ -347,8 +348,8 @@ export class ChatUI {
     if (!this.cancelLogin || parsed.protocol !== "https:" || /[\x00-\x20\x7f]/.test(url)) return;
     this.loginUrl = url;
     this.view("main").inputActions = [
-      { label: "Ouvrir (Ctrl+O)", run: () => void this.useLoginUrl("open") },
-      { label: "Copier (Ctrl+Y)", run: () => void this.useLoginUrl("copy") },
+      { label: "Open (Ctrl+O)", run: () => void this.useLoginUrl("open") },
+      { label: "Copy (Ctrl+Y)", run: () => void this.useLoginUrl("copy") },
     ];
     this.render();
   }
@@ -364,31 +365,31 @@ export class ChatUI {
         await execute(command, args, { timeout: 5000 });
       } else if (process.platform === "darwin" && !process.env.SSH_CONNECTION) {
         const result = spawnSync("pbcopy", [], { input: url, timeout: 1000 });
-        if (result.status !== 0) throw new Error("Presse-papiers indisponible.");
+        if (result.status !== 0) throw new Error("Clipboard unavailable.");
       } else {
         this.terminal?.write(`\x1b]52;c;${Buffer.from(url).toString("base64")}\x07`);
       }
-      if (this.loginUrl === url) this.note(action === "open" ? "Lien envoyé au navigateur." : "Lien envoyé au presse-papiers.");
+      if (this.loginUrl === url) this.note(action === "open" ? "Link sent to browser." : "Link sent to clipboard.");
     } catch {
-      if (this.loginUrl === url) this.note(action === "open" ? "Navigateur indisponible. Ctrl+Y pour copier le lien." : "Copie impossible. Ctrl+O pour ouvrir le lien.");
+      if (this.loginUrl === url) this.note(action === "open" ? "Browser unavailable. Press Ctrl+Y to copy the link." : "Copy failed. Press Ctrl+O to open the link.");
     }
   }
   /** Dedicated transient editor: pasted callback URLs never enter chat/history or logs. */
   promptLogin(prompt: AuthPrompt, signal: AbortSignal): Promise<string> {
-    if (!this.tui || !this.workspace || prompt.type === "secret") return Promise.reject(new Error("Saisie de connexion indisponible."));
+    if (!this.tui || !this.workspace || prompt.type === "secret") return Promise.reject(new Error("Login input unavailable."));
     signal.throwIfAborted(); prompt.signal?.throwIfAborted();
     const main = this.view("main"), previous = main.editor;
     const editor = this.loginEditor = new Editor(this.tui, { borderColor: muted, selectList: {
       selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } });
     main.editor = editor; this.workspace.select(main.key); this.workspace.closePanel();
     this.note([prompt.message, ...(prompt.type === "select" ? prompt.options.map((o, i) => `${i + 1}. ${o.label}`) : []),
-      prompt.type === "select" ? "Numéro puis Entrée (vide : premier choix). Échap : annuler." : "Ctrl+O ouvre le navigateur. Collez l'URL de retour ici si nécessaire. Échap annule."].join("\n"));
+      prompt.type === "select" ? "Type a number and press Enter (blank selects the first option). Press Esc to cancel." : "Press Ctrl+O to open the browser. Paste the callback URL here if needed. Press Esc to cancel."].join("\n"));
     return new Promise<string>((resolve, reject) => {
       const cleanup = () => {
         signal.removeEventListener("abort", cancel); prompt.signal?.removeEventListener("abort", cancel);
         this.cancelLoginPrompt = undefined; this.loginEditor = undefined; main.editor = previous; this.lockEditors(); this.render();
       };
-      const cancel = () => { cleanup(); reject(new Error("Connexion annulée.")); };
+      const cancel = () => { cleanup(); reject(new Error("Login cancelled.")); };
       this.cancelLoginPrompt = cancel;
       editor.onSubmit = text => {
         if (text.trim() === "/cancel") { this.cancelLogin?.(); return; }
@@ -414,8 +415,8 @@ export class ChatUI {
   }
   note(text: string): void { this.noteFor(this.view("main"), text); }
   showJournal(id: string, directory: string, debug = false): void {
-    this.journal = `[journal] session=${id} dossier=${directory}`;
-    this.note(this.tui && !debug ? `Session ${id.slice(0, 8)} · /session pour le journal` : this.journal);
+    this.journal = `[log] session=${id} directory=${directory}`;
+    this.note(this.tui && !debug ? `Session ${id.slice(0, 8)} · /session for the log` : this.journal);
   }
   showResume(data: Record<string, unknown>): void {
     const user = data.lastUser as { text: string; truncated: boolean };
@@ -423,12 +424,12 @@ export class ChatUI {
     const failed = Array.isArray(data.failed) ? data.failed.join(", ") : "";
     // Après une réponse multilignes, le bilan de restauration reste près de la saisie.
     this.note([
-      ...(user.text ? [`Dernier message · ${user.text}${user.truncated ? "…" : ""}`] : []),
-      ...(assistant.text ? [`Dernière réponse · ${assistant.text}${assistant.truncated ? "…" : ""}`] : []),
+      ...(user.text ? [`Last message · ${user.text}${user.truncated ? "…" : ""}`] : []),
+      ...(assistant.text ? [`Last response · ${assistant.text}${assistant.truncated ? "…" : ""}`] : []),
       ...(typeof data.warning === "string" ? [data.warning] : []),
       ...(typeof data.compactionArchive === "string" ? [data.compactionArchive] : []),
-      data.python === null ? PYTHON_RESUME_MISSING : `Variables non restaurées · ${failed || "aucune"}`,
-      `Session reprise · ${data.turns} tour(s) · ${data.restored} variable(s) restaurée(s)`,
+      data.python === null ? PYTHON_RESUME_MISSING : `Variables not restored · ${failed || "none"}`,
+      `Session resumed · turns ${data.turns} · variables restored ${data.restored}`,
     ].join("\n"));
   }
   private answer(label: string, text: string, view = this.view("main")): Markdown | undefined {
@@ -450,8 +451,8 @@ export class ChatUI {
     else if (args[0] === "cells" && ["expanded", "compact"].includes(args[1] ?? "") && args.length === 2) {
       if (args[1] === "expanded") this.showCells();
       else this.workspace?.closePanel();
-    } else if (args.length) { this.note("Usage : /settings cells compact|expanded ; /settings tools on|off"); return; }
-    this.note(`Affichage local · statuts outils ${this.toolStatus ? "on" : "off"}. Aucun modèle, effort ou budget modifié.`);
+    } else if (args.length) { this.note("Usage: /settings cells compact|expanded or /settings tools on|off"); return; }
+    this.note(`Local display · tool status ${this.toolStatus ? "on" : "off"}. Model, effort and budget unchanged.`);
   }
   setSession(session: AgentSession): void {
     this.session = session;
@@ -472,20 +473,20 @@ export class ChatUI {
   private requestVariable(key: string, request: PythonValueRequest): void {
     const view = this.agents.get(key);
     if (!view) return;
-    if (this.running || this.inspecting) { view.variableNote = "Inspection indisponible pendant le travail ; réessayer après la réponse."; this.render(); return; }
-    if (!view.agent || !view.runtime?.usable) { view.variableNote = "Kernel fermé ; seuls les aperçus déjà enregistrés restent disponibles."; this.render(); return; }
+    if (this.running || this.inspecting) { view.variableNote = "Inspection unavailable while busy. Try again after the response."; this.render(); return; }
+    if (!view.agent || !view.runtime?.usable) { view.variableNote = "Kernel closed. Only saved previews are available."; this.render(); return; }
     const action: ChatInput = { type: "inspect_variable", target: { key, agent: view.agent, runtime: view.runtime }, request };
     if (this.pendingInput) { const resolve = this.pendingInput; this.pendingInput = undefined; resolve(action); }
     else this.queue.push(action);
   }
-  beginInspection(key: string): void { this.inspecting = true; const a = this.agents.get(key); if (a) this.status(a, "Inspection Python locale", true); this.lockEditors(); this.render(); }
-  endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? a.id === "main" ? this.readyStatus : "Prêt" : "Kernel fermé", false); this.lockEditors(); this.render(); }
+  beginInspection(key: string): void { this.inspecting = true; const a = this.agents.get(key); if (a) this.status(a, "Local Python inspection", true); this.lockEditors(); this.render(); }
+  endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? a.id === "main" ? this.readyStatus : "Ready" : "Kernel closed", false); this.lockEditors(); this.render(); }
   showVariables(snapshot: PythonVariables | undefined, key: string, note?: string, filter = ""): void {
     const a = this.agents.get(key);
     if (!a) return;
     if (snapshot) { a.variables = { data: snapshot, at: Date.now() }; a.variableDetail = undefined; a.selectedVariable = filter || undefined; }
     a.variableNote = note; a.variableFilter = filter; a.panel = { kind: "vars" }; a.inspectorScroll = 0;
-    if (!this.tui && snapshot) this.showView("Variables Python · instantané local", snapshot.variables.map(v => `${v.name} · ${v.type} · ${v.preview}`).join("\n"));
+    if (!this.tui && snapshot) this.showView("Python variables · local snapshot", snapshot.variables.map(v => `${v.name} · ${v.type} · ${v.preview}`).join("\n"));
     this.render();
   }
   showVariableValue(value: PythonValue, key: string): void {
@@ -496,32 +497,32 @@ export class ChatUI {
   }
   async captureWorkerVariables(agent: Agent, id: string, runtime: PythonRuntime, signal: AbortSignal): Promise<void> {
     const view = this.view(id);
-    this.status(view, "Enregistre les variables", true); this.render();
+    this.status(view, "Saving variables", true); this.render();
     try { view.variables = { data: await inspectPython({ agent, runtime }, signal), at: Date.now() }; }
-    catch { view.variableNote = "Instantané avant fermeture indisponible."; }
+    catch { view.variableNote = "Pre-shutdown snapshot unavailable."; }
     this.render();
   }
   resetSession(): void {
-    for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session fermée", false); }
+    for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session closed", false); }
     this.usage.reset();
-    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Prêt"; this.savedStatus = ""; this.resumeSaveFailed = false;
+    this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Ready"; this.savedStatus = ""; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
   }
-  showUserMessage(prompt: string): void { this.answer("Vous", prompt); }
+  showUserMessage(prompt: string): void { this.answer("You", prompt); }
   beginTurn(prompt: string | undefined, interrupt?: () => void): void {
     this.interruptTurn = interrupt; this.lastIdleInterrupt = -Infinity;
     const now = Date.now();
     this.turn = { startedAt: now, lastSignal: now }; this.cells.beginTurn();
     if (!this.options.journalUsage) this.usage.begin();
     this.mainFinalText = undefined; if (prompt !== undefined) this.showUserMessage(prompt);
-    if (!this.tui || this.options.onCommand) this.note("Principal · requête en cours");
-    this.status(this.view("main"), prompt === undefined ? "Tour en cours" : "Préparation de la requête", true); this.lockEditors(); this.render();
+    if (!this.tui || this.options.onCommand) this.note("Main · request in progress");
+    this.status(this.view("main"), prompt === undefined ? "Turn in progress" : "Preparing request", true); this.lockEditors(); this.render();
   }
   finishTurn(answer: string, result?: TaskResult): void {
-    if (this.turn && result && artifactText(result) === this.mainFinalText) this.note([`Principal · ${result.status}`,
-      ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []), ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n"));
-    else if (!this.turn || result || this.mainFinalText !== answer) this.answer(result ? "Principal · remise" : "Principal", answer);
-    this.readyStatus = "Prêt";
+    if (this.turn && result && artifactText(result) === this.mainFinalText) this.note([`Main · ${result.status}`,
+      ...(result.checks.length ? [`Checks: ${result.checks.join(", ")}`] : []), ...(result.remaining.length ? [`Remaining: ${result.remaining.join(", ")}`] : [])].join("\n"));
+    else if (!this.turn || result || this.mainFinalText !== answer) this.answer(result ? "Main · handoff" : "Main", answer);
+    this.readyStatus = "Ready";
     this.endTurn();
   }
   failTurn(message: string): void {
@@ -545,14 +546,14 @@ export class ChatUI {
   }
   private event(id: string, view: AgentView, event: AgentEvent | ChatAgentEvent): void {
     if (this.turn) this.turn.lastSignal = Date.now();
-    const label = id === "main" ? "Principal" : `Worker ${view.name}`;
-    if (event.type === "agent_start" && id !== "main") this.noteFor(view, `${label} · actif · ${view.model}`);
+    const label = id === "main" ? "Main" : `Worker ${view.name}`;
+    if (event.type === "agent_start" && id !== "main") this.noteFor(view, `${label} · active · ${view.model}`);
     if (event.type === "message_start" && event.message.role === "assistant") view.bubble = undefined;
     if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
       const text = event.message.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");
       if (text && (this.tui || event.type === "message_end")) {
         if (view.bubble) view.bubble.setText(clean(text)); else view.bubble = this.answer(label, text, view);
-        this.status(view, "Réponse en cours", true);
+        this.status(view, "Responding", true);
       }
       if (event.type === "message_end") {
         if (!this.options.journalUsage) this.usage.add(event.message.usage, id, event.message.stopReason);
@@ -562,25 +563,25 @@ export class ChatUI {
     // Les traces de cellule alimentent le fil interactif. Conserver les avis en mode ligne.
     if (event.type === "tool_execution_start") {
       view.toolCell = undefined;
-      this.status(view, "Exécution Python", true);
-      if (!this.tui && this.toolStatus) this.noteFor(view, `${label} · Python : cellule en cours`);
+      this.status(view, "Running Python", true);
+      if (!this.tui && this.toolStatus) this.noteFor(view, `${label} · Python: cell running`);
     }
     if (event.type === "tool_execution_end" && this.toolStatus && (!this.tui || (event.isError && this.cells.get(view.toolCell ?? -1)?.status !== "error"))) {
-      this.noteFor(view, `${label} · Python : ${event.isError ? "erreur de cellule (transmise à l’agent)" : "cellule terminée"}`);
+      this.noteFor(view, `${label} · Python: ${event.isError ? "cell error (sent to agent)" : "cell finished"}`);
     }
     this.render();
   }
   readonly trace: ReplObserver = event => {
     if (event.type === "resume_saved" || event.type === "resume_checkpoint") {
-      this.savedStatus = ` · Sauvegarde ${event.state === "complete" ? "complète" : "partielle"} · tour ${Number(event.turns) || 0}`;
+      this.savedStatus = ` · Save ${event.state === "complete" ? "complete" : "partial"} · turn ${Number(event.turns) || 0}`;
       if (event.python !== null) this.resumeSaveFailed = false;
     }
     if (event.type === "resume_save_failed" && !event.transcriptSaved) {
-      this.savedStatus = ` · Sauvegarde en échec · dernier tour enregistré ${Number(event.turns) || 0}`;
+      this.savedStatus = ` · Save failed · last saved turn ${Number(event.turns) || 0}`;
     }
     if (event.type === "resume_save_failed" && !this.resumeSaveFailed) {
       this.resumeSaveFailed = true;
-      this.note(event.transcriptSaved ? "Conversation sauvegardée. Copie des variables Python indisponible." : "Sauvegarde de reprise indisponible.");
+      this.note(event.transcriptSaved ? "Chat saved. Python variable snapshot unavailable." : "Resume snapshot unavailable.");
     }
     if (this.turn) this.turn.lastSignal = Date.now();
     this.cells.observe(event);
@@ -589,24 +590,24 @@ export class ChatUI {
     if (id === "main" && (event.type === "compaction_finished" || event.type === "compaction_refused")) {
       if (typeof event.durationMs === "number") this.usage.add(event.usage, id, event.usagePartial ? "error" : event.reason);
       if (event.type === "compaction_refused") {
-        const why = event.reason === "summary_timeout" ? "délai dépassé" : event.reason === "no_compactable_groups" ? "historique trop court" : "synthèse non publiée";
-        this.note(`Compaction · ${why} · contexte précédent conservé`);
+        const why = event.reason === "summary_timeout" ? "timed out" : event.reason === "no_compactable_groups" ? "history too short" : "summary not published";
+        this.note(`Compaction · ${why} · previous context retained`);
       }
     }
     if (id === "main" && event.type === "compaction_finished") {
       const { before, after } = event as { before?: { percent: number }; after?: { percent: number } };
-      const trigger = event.trigger === "agent" ? "agent" : event.trigger === "user" ? "utilisateur" : event.trigger === "overflow" ? "dépassement" : "filet";
+      const trigger = event.trigger === "agent" ? "agent" : event.trigger === "user" ? "user" : event.trigger === "overflow" ? "overflow" : "safety net";
       if (before && after) {
         view.contextPercent = after.percent;
-        this.note(`Compaction · ${trigger} · ${before.percent} % → ${after.percent} %`);
+        this.note(`Compaction · ${trigger} · ${before.percent}% → ${after.percent}%`);
       }
     }
     if (event.type === "agent_created" || event.type === "agent_configured") {
       view.model = String(event.model); view.effort = String(event.effectiveThinkingLevel);
     }
-    if (event.type === "model_input") this.status(view, "Réflexion en cours", true);
+    if (event.type === "model_input") this.status(view, "Thinking", true);
     if (event.type === "model_retry") {
-      this.status(view, `Nouvel essai ${Number(event.attempt)}/${Number(event.maxRetries)} dans ${Math.ceil(Number(event.delayMs) / 1000)} s · ${failureLabel({ category: event.category as FailureCategory, status: typeof event.status === "number" ? event.status : undefined })}`, true);
+      this.status(view, `Retry ${Number(event.attempt)}/${Number(event.maxRetries)} in ${Math.ceil(Number(event.delayMs) / 1000)} s · ${failureLabel({ category: event.category as FailureCategory, status: typeof event.status === "number" ? event.status : undefined })}`, true);
     }
     if (event.type === "cell_start") {
       const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);
@@ -614,29 +615,29 @@ export class ChatUI {
         view.toolCell = c.number;
         view.entries.push({ cell: c.number });
       }
-      this.status(view, "Exécution Python", true);
+      this.status(view, "Running Python", true);
     }
     if (event.type === "runtime_event") {
       const e = event.event as { event?: string; data?: { type?: string } } | undefined;
-      if (e?.event === "host_request" && /^(task\.(run|wait|collect)|rlm\.(collect|wait))$/.test(e.data?.type ?? "")) this.status(view, "Attend les workers", true);
+      if (e?.event === "host_request" && /^(task\.(run|wait|collect)|rlm\.(collect|wait))$/.test(e.data?.type ?? "")) this.status(view, "Waiting for workers", true);
     }
     if (event.type === "child_admitted") {
-      view.name = String(event.name); view.model = String(event.model); this.status(view, "Démarrage", true);
-      this.note(`Délégation → ${event.name} · ${event.model}\n${short(String(event.objective))}`);
-      this.noteFor(view, `Mission reçue\n${String(event.objective)}`);
+      view.name = String(event.name); view.model = String(event.model); this.status(view, "Starting", true);
+      this.note(`Delegating → ${event.name} · ${event.model}\n${short(String(event.objective))}`);
+      this.noteFor(view, `Task received\n${String(event.objective)}`);
     }
     if (event.type === "task_finished") view.result = event.result as TaskResult | undefined;
-    if (event.type === "worker_inspection_error") view.variableNote = "Instantané avant fermeture indisponible.";
+    if (event.type === "worker_inspection_error") view.variableNote = "Pre-shutdown snapshot unavailable.";
     if (event.type === "agent_settled" && id !== "main") {
-      const result = view.result, status = event.status === "done" ? `résultat reçu${result ? ` · ${result.status}` : ""}` : event.status === "cancelled" ? "annulé" : "échec";
+      const result = view.result, status = event.status === "done" ? `result received${result ? ` · ${result.status}` : ""}` : event.status === "cancelled" ? "cancelled" : "failed";
       this.noteFor(view, `Worker ${view.name} · ${status}`);
       if (this.tui) this.note(`Worker ${view.name} · ${status} · /agent ${view.name}`);
       if (result) {
         const body = artifactText(result);
-        if (body !== view.lastText) this.answer(`Remise de ${view.name}`, body, view);
-        if (result.remaining.length) this.noteFor(view, `À suivre (${view.name}) : ${result.remaining.join(" ; ")}`);
+        if (body !== view.lastText) this.answer(`Handoff from ${view.name}`, body, view);
+        if (result.remaining.length) this.noteFor(view, `Remaining (${view.name}): ${result.remaining.join(", ")}`);
       }
-      this.status(view, event.status === "done" ? "Terminé" : event.status === "cancelled" ? "Annulé" : "Erreur", false);
+      this.status(view, event.status === "done" ? "Finished" : event.status === "cancelled" ? "Cancelled" : "Error", false);
       view.unsubscribe?.(); view.unsubscribe = undefined;
     }
     if (event.type === "turn_settled" || (event.type === "agent_settled" && id === "main")) this.status(view, this.readyStatus, false);

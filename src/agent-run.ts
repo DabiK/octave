@@ -10,19 +10,19 @@ export class ProviderFailureError extends AgentRunError {
   readonly failure: ProviderFailure;
   constructor(failure: ProviderFailure) { super(failureMessage(failure)); this.failure = failure; }
 }
-const OPENAI_QUOTA_MESSAGE = "Crédits ou quota API OpenAI épuisés. Vérifiez la facturation : https://platform.openai.com/settings/organization/billing/";
+const OPENAI_QUOTA_MESSAGE = "Your OpenAI API credits or quota have run out. Check billing at https://platform.openai.com/settings/organization/billing/";
 
-const OPENCODE_GO_KEY_EXPIRED_MESSAGE = "Clé API OpenCode Go expirée. Créez une nouvelle clé et remplacez la clé configurée : https://opencode.ai/console/account#api-keys";
+const OPENCODE_GO_KEY_EXPIRED_MESSAGE = "Your OpenCode Go API key has expired. Create a new key at https://opencode.ai/console/account#api-keys and replace the configured key.";
 
-export const MODEL_CALL_LIMIT_MESSAGE = "Limite d’appels modèle par agent atteinte.";
+export const MODEL_CALL_LIMIT_MESSAGE = "Per-agent model call limit reached.";
 
 export async function runPrompt(agent: Agent, prompt: string | UserMessage, completion?: TaskCompletion): Promise<string> {
   if (typeof prompt === "string") await agent.prompt(prompt);
   else await agent.prompt(prompt);
-  if (agent.hasQueuedMessages()) throw new AgentRunError("Correction non transmise avant la fin du tour. Renvoyez-la.");
+  if (agent.hasQueuedMessages()) throw new AgentRunError("Your correction did not reach the agent before the turn ended. Please send it again.");
   const last = agent.state.messages.findLast(message => message.role === "assistant");
-  if (last?.role !== "assistant") throw new AgentRunError("La boucle s'est terminée sans réponse finale.");
-  if (last.stopReason === "aborted") throw new AgentRunError("Exécution interrompue.");
+  if (last?.role !== "assistant") throw new AgentRunError("The loop ended without a final answer.");
+  if (last.stopReason === "aborted") throw new AgentRunError("Execution interrupted.");
   // Ne pas recopier une erreur fournisseur brute : elle peut contenir des données sensibles.
   if (last.stopReason === "error" && last.errorMessage === MODEL_CALL_LIMIT_MESSAGE) throw new AgentRunError(MODEL_CALL_LIMIT_MESSAGE);
   if (last.stopReason === "error" && last.provider === "openai"
@@ -35,10 +35,10 @@ export async function runPrompt(agent: Agent, prompt: string | UserMessage, comp
   }
   const failure = providerFailure(last);
   if (failure) throw new ProviderFailureError(failure);
-  if (last.stopReason === "error") throw new AgentRunError("Échec du fournisseur. Vérifiez la clé, l'accès au modèle et le réseau.");
-  if (last.stopReason === "length") throw new AgentRunError("Réponse incomplète : limite de sortie atteinte.");
+  if (last.stopReason === "error") throw new AgentRunError("Provider error. Check your key, model access and network connection.");
+  if (last.stopReason === "length") throw new AgentRunError("Incomplete answer. Output limit reached.");
   completion?.assertSuccess();
   if (completion?.result) return JSON.stringify(completion.result);
-  if (last.stopReason !== "stop") throw new AgentRunError("La boucle s'est terminée sans réponse finale complète.");
+  if (last.stopReason !== "stop") throw new AgentRunError("The loop ended without a complete final answer.");
   return last.content.filter(block => block.type === "text").map(block => block.text).join("");
 }

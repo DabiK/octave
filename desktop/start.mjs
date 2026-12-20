@@ -12,7 +12,7 @@ const desktop = dirname(fileURLToPath(import.meta.url));
 
 function packaged() {
   const app = packagedApp(desktop);
-  if (app.state === "stale") process.stderr.write("App empaquetée périmée : la fenêtre s’ouvre avec Electron de développement. Reconstruisez-la : npm --prefix desktop run package\n");
+  if (app.state === "stale") process.stderr.write("The packaged app is out of date. Opening with development Electron. Rebuild with npm --prefix desktop run package\n");
   return app.binary;
 }
 
@@ -23,7 +23,7 @@ function electron() {
 
 const app = packaged(), development = app ? undefined : electron();
 if (!app && !development) {
-  process.stderr.write("[erreur] Electron absent : lancez npm --prefix desktop ci\n");
+  process.stderr.write("[error] Electron is missing. Run npm --prefix desktop ci\n");
   process.exit(1);
 }
 // Chemins résolus depuis le dossier de la commande : le lanceur, lui, tourne dans le dossier de travail.
@@ -42,5 +42,5 @@ const child = app
   : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env, detached: true });
 // Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre, qui arrête le lanceur : on attend sa sortie pour rendre son code.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
-child.once("error", error => { process.stderr.write(`[erreur] Fenêtre impossible à lancer : ${error.message}\n`); process.exitCode = 1; });
+child.once("error", error => { process.stderr.write(`[error] Could not open the window: ${error.message}\n`); process.exitCode = 1; });
 child.once("exit", (code, signal) => { process.exitCode = code ?? (signal === "SIGINT" ? 130 : 1); });
