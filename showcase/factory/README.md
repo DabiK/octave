@@ -1,6 +1,6 @@
 # Atelier Octave
 
-Une cellule lance un ou plusieurs exercices. Le chat peut avancer pendant que chaque contrôleur enchaîne diagnostic, modification, validation, revue et livraison. Le [guide local](.agents/skills/factory/SKILL.md) est découvert quand Octave travaille dans ce dossier. Le cœur d’Octave et les outils exposés au modèle restent inchangés.
+Une cellule lance un ou plusieurs exercices. Le chat peut avancer pendant que chaque contrôleur enchaîne diagnostic, modification, validation, revue et livraison. Le [guide local](.agents/skills/factory/SKILL.md) est découvert quand Octave travaille dans ce dossier.
 
 ## Essayer dans le chat
 
@@ -97,7 +97,7 @@ Les vérifications portent aussi sur les signatures publiques. Elles ne prouvent
 
 Ouvrir **Workflows** à côté de **Cellules** dans le fil. Le panneau affiche les exécutions de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session sont archivées et seulement comptées. Le filtre sépare les activités en cours, les pauses, les échecs et les workflows terminés. Un clic sur un nom ouvre sa chronologie. Déplier une étape pour consulter le contre-exemple, la modification proposée, les compteurs ou l’avis de revue selon les données disponibles. Les tentatives remplacées restent accessibles en bas de la fiche. Le panneau est en lecture seule.
 
-Pour ajouter l’observation à un autre projet sous macOS ou Linux, copier le seul dossier [factory](.agents/skills/factory) dans `.agents/skills/` de ce projet. Aucun paquet Python supplémentaire. Dans le REPL, en partant de la racine de ce projet, essayer la cellule suivante.
+Le REPL intègre déjà `@observe`. Pour réutiliser les modèles dans un autre projet sous macOS ou Linux, copier le dossier [factory](.agents/skills/factory) dans `.agents/skills/` de ce projet. Aucun paquet Python supplémentaire. Dans le REPL, en partant de la racine de ce projet, essayer la cellule suivante.
 
 ```python
 import sys

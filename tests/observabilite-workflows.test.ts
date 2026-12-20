@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -14,6 +14,9 @@ import { readWorkflows } from "../gui/server/workflows.ts";
 import { conversationChain, conversationWorkflows, Engines } from "../gui/server/launch.ts";
 import { parseWorkflows } from "../gui/src/protocol/workflows.ts";
 import { loadAgentResources } from "../src/agent-resources.ts";
+import { createModelAccess } from "../src/models.ts";
+import { SessionLog } from "../src/session-log.ts";
+import { AgentSession } from "../src/session.ts";
 
 const lab = resolve("showcase/factory");
 const python = resolve(".venv/bin/python");
@@ -32,8 +35,62 @@ function setup(t: TestContext) {
   return { cwd, dir, env, skill, sessionId, run, bareRun, list };
 }
 
+test("Le REPL présente et trace un workflow sans skill ni import dans un projet vide", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-native-"));
+  const log = new SessionLog({ cwd, root: join(cwd, ".harness-state/sessions"), mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  t.after(() => {
+    log.finish("finished");
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const sessionId = log.identity.sessionId;
+  const access = createModelAccess({ OPENAI_API_KEY: "offline-test-only" });
+  const session = await AgentSession.start(access, "openai/gpt-4.1-mini", undefined, {
+    cwd, resourceDiscovery: "none", discovery: false, resumeSave: { directory: log.directory, sessionId },
+  });
+  try {
+    const prompt = session.agent.state.systemPrompt;
+    assert.match(prompt, /@observe\(kind="workflow".*@observe\(name=.*help\(observe\)/);
+    const result = await session.runtime.execute(`
+assert "Workflows" in observe.__doc__
+@observe(name="Check")
+def check(value):
+    return value.upper()
+@observe(kind="workflow", name="Review")
+async def review():
+    return check("private input")
+assert await review() == "PRIVATE INPUT"
+`);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    const { runs } = parseWorkflows(await readWorkflows(cwd, [sessionId]));
+    assert.equal(runs.length, 1);
+    assert.deepEqual(runs[0]!.steps.map(s => [s.name, s.kind, s.parent, s.status]), [
+      ["Review", "workflow", null, "done"], ["Check", "step", 1, "done"],
+    ]);
+  } finally { await session.close(); }
+});
+
+test("Les modèles Factory restent imbriqués dans un workflow natif", async t => {
+  const { run, list } = setup(t);
+  run(`
+import sys
+sys.path.insert(0, ${JSON.stringify(resolve("python"))})
+from harness_observe import observe
+from templates.review import review
+@observe(kind="workflow")
+def batch():
+    return review(1, {"present": bool})
+assert batch()["present"]
+`);
+  const { runs } = await list();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0]!.steps.map(s => s.parent), [null, 1, 2]);
+});
+
 test("Les quatre modèles de fonctions se composent dans une copie autonome du skill", async t => {
   const { cwd, run, list } = setup(t);
+  const standalone = join(cwd, ".agents/skills/factory/observe.py");
+  assert.ok(lstatSync(standalone).isFile(), "le skill doit rester copiable seul");
+  assert.equal(readFileSync(standalone, "utf8"), readFileSync("python/harness_observe.py", "utf8"));
   const resources = await loadAgentResources(cwd, "project", false);
   assert.match(resources.prompt, /factory\/SKILL.md/);
   assert.doesNotMatch(resources.prompt, /pipeline_monitor\.py/);

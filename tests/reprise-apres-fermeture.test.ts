@@ -169,6 +169,19 @@ async function resumeAndRun(t: TestContext, before: string, after: string, marke
   return { old, notice };
 }
 
+test("la reprise conserve les fonctions décorées et une variable personnelle nommée observe", limit, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-observe-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  await resumeAndRun(t, `@observe(kind="workflow")
+async def review():
+    return 42
+globals = {}
+observe = "personal"`, `assert await review() == 42
+assert globals == {}
+assert observe == "personal"
+print("RESTORED")`, "RESTORED", cwd);
+});
+
 test("les classes, les méthodes et les objets partagés reviennent à l'identique", limit, async t => {
   const { old } = await resumeAndRun(t, [
     "limit = 10", "k = 0", "def helper(): return 'ancien'",

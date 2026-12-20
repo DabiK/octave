@@ -60,6 +60,9 @@ assert discover("compaction.status") == []
 assert discover("team.report") == []
 assert discover("repl.read")[0]["signature"].startswith("(")
 assert "repl" in discover()
+assert "observe" in discover()
+assert "@observe" in discover("observe")[0]["usage"]
+assert discover("tracer un workflow")[0]["name"] == "observe"
 assert 0 < len(discover("read a stored output", limit=2)) <= 2
 assert discover.backend == "lexical"
 `);

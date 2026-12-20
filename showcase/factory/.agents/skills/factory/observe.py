@@ -1,18 +1,21 @@
-"""Observation locale facultative. Jamais d'arguments, de résultats ni de traces d'exception."""
+"""Optional local workflow traces for Octave and standalone Python scripts."""
+# Keep the standalone copy in showcase/factory/.agents/skills/factory/observe.py in sync.
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-import fcntl
 from functools import wraps
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 import uuid
 
-_scope = ContextVar("octave_observation", default=None)
+if os.name == "posix":
+    import fcntl
+
 _SESSION_ID = re.compile(r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 
 
@@ -33,7 +36,13 @@ def _private_directory(folder):
 
 
 class _Run:
-    """Un journal par invocation racine. Le verrou disparaît même après un arrêt brutal."""
+    """One log per root call. The OS releases its lock even after a crash."""
+
+    # Keep the ContextVar on the module class, out of serialized REPL functions.
+    # Factory imports this module as "observe" and shares the native call tree.
+    scope = (sys.modules["harness_observe"]._Run.scope
+             if __name__ == "observe" and "harness_observe" in sys.modules
+             else ContextVar("octave_observation", default=None))
 
     def __init__(self):
         folder = Path.cwd() / ".harness-state" / "workflows"
@@ -45,7 +54,8 @@ class _Run:
         self.count = 0
         self.file = open(folder / (uuid.uuid4().hex + ".jsonl"), "x", encoding="utf-8",
                          opener=lambda path, flags: os.open(path, flags, 0o600))
-        fcntl.flock(self.file, fcntl.LOCK_EX)
+        if os.name == "posix":
+            fcntl.flock(self.file, fcntl.LOCK_EX)
 
     def write(self, **fields):
         self.file.write(json.dumps(dict(time=time.time(), **fields), ensure_ascii=False) + "\n")
@@ -55,7 +65,7 @@ class _Run:
 
 @contextmanager
 def _span(metadata):
-    run, parent = _scope.get() or (None, None)
+    run, parent = _Run.scope.get() or (None, None)
     root = False
     try:
         if run is None or run.file.closed:
@@ -72,7 +82,7 @@ def _span(metadata):
             with suppress(OSError): run.file.close()
         yield
         return
-    token = _scope.set((run, number))
+    token = _Run.scope.set((run, number))
     status = "interrupted"
     try:
         yield
@@ -81,7 +91,7 @@ def _span(metadata):
         status = "failed"
         raise
     finally:
-        _scope.reset(token)
+        _Run.scope.reset(token)
         with run.lock:
             try:
                 if number <= 256:
@@ -94,10 +104,25 @@ def _span(metadata):
 
 
 def observe(*, kind="step", name=None):
-    """Nommer une fonction synchrone ou coroutine et ses appels imbriqués dans ce dossier."""
+    """Trace a function or coroutine in the Workflows panel. No import needed in python_repl.
+
+    @observe(name="Check")
+    def check(value):
+        return value > 0
+
+    @observe(kind="workflow", name="Review")
+    async def review():
+        return check(42)
+
+    Call the decorated function (e.g. await review()) to start a trace.
+    Nested calls become steps. Await concurrent steps before the parent returns.
+    Names, kinds and function names are public. Keep secrets out of them.
+    Only metadata, timing and status are recorded under .harness-state/workflows
+    in the current directory. The panel shows runs from the current conversation.
+    """
     def decorate(fn):
         if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
-            raise TypeError("Placer observe sur la fonction qui consomme le générateur.")
+            raise TypeError("Decorate the function that consumes the generator instead.")
         metadata = dict(kind=kind[:48], name=(name or fn.__name__)[:120], function=fn.__name__[:120])
         if inspect.iscoroutinefunction(fn):
             @wraps(fn)

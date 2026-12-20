@@ -42,10 +42,6 @@
 </picture>
 
 ```python
-import sys
-sys.path.insert(0, ".agents/skills/factory")    # le skill Factory, gardé dans le projet
-from observe import observe
-
 SOL, ASTRA = "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"
 ROUTES = {                        # la forme du flux dépend du ticket
     "bug":     ("Trouve la cause du bug et comment le reproduire.", [SOL, SOL, ASTRA]),
@@ -98,7 +94,7 @@ await factory(123)
 **Chaque décision de ce flux est du code écrit par l’agent.** Le seuil de préparation, la route de chaque nature de ticket, le modèle de chaque tour et les permissions de chaque worker sont du Python ordinaire. Demandez une autre politique : l’agent réécrit la cellule, sans fichier de configuration à modifier. Le relecteur ne voit que le diff, jamais le résumé du dev, et un verdict absent compte comme un refus. Le ticket et le diff sont coupés pour tenir dans la consigne d’un enfant, limitée à 32 768 caractères. Les filtres `read_only` et `edit_code` sont définis [plus bas](#des-permissions-écrites-pour-chaque-worker).
 
 > [!NOTE]
-> Cette cellule montre ce que l’agent peut écrire ; ce n’est pas une commande intégrée. Pour la lancer, connectez `glab` et faites tourner les enfants dans la [VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental). Copiez le [skill Factory](showcase/factory/.agents/skills/factory/SKILL.md) dans `.agents/skills/factory` de votre projet et commitez-le. Donnez à Octave une clé API pour le modèle de décision : `npm run chat` la lit dans `.env.local`, alors que `npm run chatgpt` ignore les clés API.
+> Cette cellule montre ce que l’agent peut écrire ; ce n’est pas une commande intégrée. Pour la lancer, connectez `glab` et faites tourner les enfants dans la [VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental). Donnez à Octave une clé API pour le modèle de décision : `npm run chat` la lit dans `.env.local`, alors que `npm run chatgpt` ignore les clés API.
 
 ### Des portes de décision scriptées
 
@@ -362,7 +358,7 @@ Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un pro
 | **Vérifier une interface** | Rechercher et lire des pages publiques, piloter Chromium avec [Playwright](docs/guide.md#vérifier-une-interface-web) et examiner une capture avec un modèle compatible. |
 | **Arbitrer un workflow** | Poser des questions typées à un modèle de décision avec `decide` pour trier, orienter ou arrêter un travail sans lancer d’agent. |
 | **Isoler un worker** | Faire tourner les enfants dans une micro-VM Gondolin et restreindre chacun avec son propre filtre `authorize=`. |
-| **Tracer un workflow** | Marquer des fonctions avec `@observe` du [skill Factory](showcase/factory/.agents/skills/factory/SKILL.md) et suivre leurs étapes en direct dans le panneau Workflows de la page web. |
+| **Tracer un workflow** | Utiliser le décorateur `@observe` intégré à `python_repl` pour suivre les étapes en direct dans le panneau Workflows. Voir `help(observe)`. |
 | **Reprendre une session** | Retrouver la conversation, les cellules et les variables Python sauvegardées avec `npm run chatgpt -- --resume`. |
 
 ### Comprendre une fois, explorer plusieurs pistes

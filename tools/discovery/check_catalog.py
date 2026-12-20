@@ -25,7 +25,7 @@ FACADES = {
     "user": {"User": "user", "Question": "question"},
     "web": {"Web": "web"},
 }
-FUNCTIONS = {"shell": {"bash", "environment"}, "wait": {"wait_any"}}
+FUNCTIONS = {"observe": {"observe"}, "shell": {"bash", "environment"}, "wait": {"wait_any"}}
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
