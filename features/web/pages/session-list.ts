@@ -59,6 +59,12 @@ export class SessionList {
     await this.root.getByRole("textbox", { name: "Session name" }).press("Enter");
   }
 
+  /** Rond de statut de la ligne de session. */
+  sessionStatusDot(title: string): Locator { return this.session(title).locator(".nav-row.session > .dot"); }
+
+  /** Contrôles de repli éventuels, limités à la ligne de session et non au dossier. */
+  sessionDisclosure(title: string): Locator { return this.session(title).locator(".nav-row.session button[aria-expanded]"); }
+
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
 }

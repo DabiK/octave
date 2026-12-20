@@ -210,6 +210,11 @@ Then("aucun panneau de session n'est ouvert", async function (this: OctaveWorld)
   await expect(this.app.sessionPanel).toBeHidden();
 });
 
+Then("la ligne de session {texte} affiche un rond de statut sans chevron", async function (this: OctaveWorld, title: string) {
+  await expect(list(this).sessionStatusDot(title)).toBeVisible();
+  await expect(list(this).sessionDisclosure(title)).toHaveCount(0);
+});
+
 Then("la liste des sessions marque la session {texte} {texte}", async function (this: OctaveWorld, title: string, state: string) {
   await expect(list(this).sessionState(title)).toHaveText(state);
 });
