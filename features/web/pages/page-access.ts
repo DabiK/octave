@@ -10,8 +10,8 @@ export class PageAccessView {
 
   constructor(page: Page) {
     this.page = page;
-    this.denied = page.getByText("Cette fenêtre n’a plus accès à la session.", { exact: true });
-    this.advice = page.getByText(/Relance Octave avec npm run gui ou octave --gui, puis reprends la session/);
+    this.denied = page.getByText("This window no longer has access to the session.", { exact: true });
+    this.advice = page.getByText(/Restart Octave with npm run gui or octave --gui, then resume the session/);
   }
 
   /** Titre de la session affichée en haut du fil : son premier message, ou « Nouvelle session ». */

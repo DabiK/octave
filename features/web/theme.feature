@@ -8,11 +8,11 @@ Fonctionnalité: Thème de la page
     Étant donné un système réglé en sombre
     Et l'interface ouverte sur la session
     Alors la page s'affiche en sombre
-    Et l'apparence des réglages indique le thème « Système »
+    Et l'apparence des réglages indique le thème « System »
     Quand le système passe en clair
     Alors la page s'affiche en clair
-    Quand je choisis le thème « Sombre » dans l'apparence des réglages
+    Quand je choisis le thème « Dark » dans l'apparence des réglages
     Alors la page s'affiche en sombre
     Quand je recharge l'onglet de la page
     Alors la page s'affiche en sombre
-    Et l'apparence des réglages indique le thème « Sombre »
+    Et l'apparence des réglages indique le thème « Dark »

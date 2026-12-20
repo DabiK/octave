@@ -15,18 +15,18 @@ test("catalogues locaux et clés propres à OpenAI / OpenCode Go, sans choix imp
   assert.ok(empty.list().some(model => `${model.provider}/${model.id}` === goModel));
   assert.ok(empty.list().some(model => model.id === "deepseek-v4.1-flash"));
   assert.deepEqual(empty.list({ configuredOnly: true }), []);
-  assert.throws(() => empty.resolve(goModel), /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
-  assert.throws(() => empty.resolve(openaiModel), /OPENAI_API_KEY absente/);
-  assert.throws(() => empty.resolve("anthropic/claude"), /Fournisseur non configuré/);
-  assert.throws(() => empty.resolve("opencode-go/not-a-model"), /Modèle inconnu/);
+  assert.throws(() => empty.resolve(goModel), /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
+  assert.throws(() => empty.resolve(openaiModel), /OPENAI_API_KEY is missing/);
+  assert.throws(() => empty.resolve("anthropic/claude"), /Provider anthropic is not configured/);
+  assert.throws(() => empty.resolve("opencode-go/not-a-model"), /Unknown model/);
   const goOnly = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" });
   assert.equal(goOnly.resolve(goModel).provider, "opencode-go");
   assert.equal(goOnly.resolve("opencode-go/deepseek-v4.1-flash").id, "deepseek-v4.1-flash");
-  assert.throws(() => goOnly.resolve(openaiModel), /OPENAI_API_KEY absente/);
+  assert.throws(() => goOnly.resolve(openaiModel), /OPENAI_API_KEY is missing/);
   assert.ok(goOnly.list({ configuredOnly: true }).every(model => model.provider === "opencode-go"));
   const openaiOnly = createModelAccess({ OPENAI_API_KEY: "test-openai" });
   assert.equal(openaiOnly.resolve("gpt-4.1-mini").provider, "openai");
-  assert.throws(() => openaiOnly.resolve(goModel), /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
+  assert.throws(() => openaiOnly.resolve(goModel), /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
 });
 
 test("streamSimple natif transmet la bonne clé et le sessionId OpenCode sans réseau", async context => {
@@ -67,8 +67,8 @@ test("streamSimple natif transmet la bonne clé et le sessionId OpenCode sans r�
 
 test("AgentSession refuse les clés manquantes avant de lancer un kernel", async () => {
   const access = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" });
-  await assert.rejects(AgentSession.start(access, openaiModel), /OPENAI_API_KEY absente/);
-  await assert.rejects(AgentSession.start(createModelAccess({ OPENAI_API_KEY: "test-openai" }), goModel), /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
+  await assert.rejects(AgentSession.start(access, openaiModel), /OPENAI_API_KEY is missing/);
+  await assert.rejects(AgentSession.start(createModelAccess({ OPENAI_API_KEY: "test-openai" }), goModel), /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
 });
 
 test("budgets explicites 1000 et 9000 transmis sans plafond artificiel de sortie", async t => {
@@ -164,13 +164,13 @@ test("Une connexion ChatGPT ne propose pas de modèle de décision OpenAI", asyn
 test("Un modèle de décision ne peut pas conduire un agent", () => {
   const access = createModelAccess({ OPENCODE_GO_API_KEY: "test-go", OPENAI_API_KEY: "test-openai" });
   for (const selector of [decisionModel, "opencode-go/gemini-decision-1"]) {
-    assert.throws(() => access.resolve(selector), new RegExp(`${selector.replace(/[./]/g, "\\$&")} est un modèle de décision : il ne peut pas conduire un agent\\. Utilisez decide\\(…\\) depuis Python\\.`));
-    assert.throws(() => access.resolve(selector, { requireAuth: false }), /modèle de décision/);
+    assert.throws(() => access.resolve(selector), new RegExp(`${selector.replace(/[./]/g, "\\$&")} is a decision model and cannot run an agent\\. Use decide\\(…\\) from Python\\.`));
+    assert.throws(() => access.resolve(selector, { requireAuth: false }), /decision model/);
   }
-  assert.throws(() => createModelAccess().resolve(decisionModel, { requireAuth: false }), /modèle de décision/);
+  assert.throws(() => createModelAccess().resolve(decisionModel, { requireAuth: false }), /decision model/);
   // Un identifiant présent dans les deux catalogues reste un modèle de chat pour un agent.
   assert.equal(access.resolve("openai/gpt-6-luna").provider, "openai");
-  assert.throws(() => access.resolve("opencode-go/not-a-model"), /Modèle inconnu du catalogue Pi/);
+  assert.throws(() => access.resolve("opencode-go/not-a-model"), /Unknown model in the Pi catalog/);
 });
 
 test("decide n'accepte qu'un modèle de décision", () => {
@@ -179,14 +179,14 @@ test("decide n'accepte qu'un modèle de décision", () => {
   assert.equal(selectorOf(model), decisionModel);
   assert.ok(isModelType(model, "classifier"));
   assert.throws(() => access.resolveClassifier("opencode-go/deepseek-v4.1-flash"),
-    /opencode-go\/deepseek-v4\.1-flash est un modèle de chat : decide n'accepte qu'un modèle de décision\. Voir await decide\.models\(\)\./);
-  assert.throws(() => access.resolveClassifier("opencode-go/inconnu"), /Modèle de décision inconnu du catalogue Pi : opencode-go\/inconnu\. Voir await decide\.models\(\)\./);
+    /opencode-go\/deepseek-v4\.1-flash is a chat model\. decide only accepts a decision model\. See await decide\.models\(\)\./);
+  assert.throws(() => access.resolveClassifier("opencode-go/inconnu"), /Unknown decision model in the Pi catalog: opencode-go\/inconnu\. See await decide\.models\(\)\./);
   assert.throws(() => access.resolveClassifier("jev-1.14"), /provider\/id/);
-  assert.throws(() => access.resolveClassifier("anthropic/jev"), /Fournisseur non configuré/);
+  assert.throws(() => access.resolveClassifier("anthropic/jev"), /Provider anthropic is not configured/);
   // Accès contrôlé comme pour resolve, avec un message propre à decide.
-  assert.throws(() => access.resolveClassifier("openai/gpt-6-luna"), /OPENAI_API_KEY absente/);
+  assert.throws(() => access.resolveClassifier("openai/gpt-6-luna"), /OPENAI_API_KEY is missing/);
   assert.equal(access.resolveClassifier("openai/gpt-6-luna", { requireAuth: false }).type, "classifier");
-  assert.throws(() => createModelAccess().resolveClassifier(decisionModel), /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
+  assert.throws(() => createModelAccess().resolveClassifier(decisionModel), /OPENCODE_GO_API_KEY or OPENCODE_API_KEY is missing/);
 });
 
 test("Sans accès, decide nomme le modèle, le fournisseur et la clé, sans conseil réservé aux agents", () => {
@@ -195,12 +195,12 @@ test("Sans accès, decide nomme le modèle, le fournisseur et la clé, sans cons
     return assert.fail(`${selector} accepté sans accès`);
   };
   const go = refusal(createModelAccess(), decisionModel);
-  assert.equal(go, "decide : opencode-go/jev-1.14 indisponible : OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente pour le fournisseur opencode-go. Voir await decide.models().");
+  assert.equal(go, "decide: opencode-go/jev-1.14 unavailable: OPENCODE_GO_API_KEY or OPENCODE_API_KEY is missing for provider opencode-go. See await decide.models().");
   const openai = refusal(createModelAccess({ OPENCODE_GO_API_KEY: "test-go" }), "openai/gpt-6-luna");
-  assert.equal(openai, "decide : openai/gpt-6-luna indisponible : OPENAI_API_KEY absente pour le fournisseur openai ; une connexion ChatGPT n'ouvre pas ses modèles de décision. Voir await decide.models().");
+  assert.equal(openai, "decide: openai/gpt-6-luna unavailable: OPENAI_API_KEY is missing for provider openai. A ChatGPT account does not grant access to decision models. See await decide.models().");
   // Mode ChatGPT (--chatgpt) : la ligne de commande n'y lit aucune clé.
   const chatGPT = refusal(createModelAccess({}, { oauthOnly: true }), decisionModel);
-  assert.equal(chatGPT, "decide : opencode-go/jev-1.14 indisponible : le mode ChatGPT ignore les clés, dont OPENCODE_GO_API_KEY ou OPENCODE_API_KEY pour le fournisseur opencode-go. Voir await decide.models().");
+  assert.equal(chatGPT, "decide: opencode-go/jev-1.14 unavailable: ChatGPT mode ignores API keys, including OPENCODE_GO_API_KEY or OPENCODE_API_KEY for provider opencode-go. See await decide.models().");
   for (const message of [go, openai, chatGPT]) assert.doesNotMatch(message, /\/model|\/login/);
 });
 

@@ -16,7 +16,7 @@ export function sandboxProfile(value: unknown): SandboxProfile | undefined {
 export function sandboxAtStartup(override?: string, preferred?: SandboxProfile): { session: SandboxProfile; override?: SandboxProfile } {
   if (!override) return { session: preferred ?? "local" };
   const profile = sandboxProfile(override);
-  if (!profile) throw new AgentRunError("OCTAVE_CHILD_SANDBOX : local ou gondolin attendu.");
+  if (!profile) throw new AgentRunError("OCTAVE_CHILD_SANDBOX must be local or gondolin.");
   return { session: profile, override: profile };
 }
 

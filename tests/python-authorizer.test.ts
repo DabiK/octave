@@ -109,10 +109,10 @@ for callback in ['secret', lambda a: private, lambda a: open_file]:
             assert 'secret' not in traceback.format_exc()
             print(error)`);
   assert.equal(messages.split("\n").length, 3);
-  assert.match(messages, /fonction/);
-  assert.match(messages, /copier/);
+  assert.match(messages, /function/);
+  assert.match(messages, /copy/);
   for (const invalid of ["secret", "secret\n1", Buffer.from("secret").toString("base64")])
-    await assert.rejects(startAuthorizer(invalid, t.signal), { message: "Impossible de démarrer l’évaluateur authorize." });
+    await assert.rejects(startAuthorizer(invalid, t.signal), { message: "Could not start the authorize evaluator." });
 });
 
 const blocking = `
@@ -138,7 +138,7 @@ test("authorize : annulation avant et pendant une décision", { timeout: 5000 },
   controller.abort(new Error("secret"));
   assert.equal(await pending, false);
   await evaluator.close();
-  await assert.rejects(startAuthorizer("secret", controller.signal), { message: "Impossible de démarrer l’évaluateur authorize." });
+  await assert.rejects(startAuthorizer("secret", controller.signal), { message: "Could not start the authorize evaluator." });
 });
 
 test("authorize : close interrompt les décisions en cours et reste idempotent", { timeout: 5000 }, async t => {

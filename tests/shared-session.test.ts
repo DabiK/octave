@@ -194,9 +194,9 @@ ${finish("result.artifact")}`);
     }
     assert.ok(++receiverCalls <= 6, serialized);
     assert.ok(!serialized.includes(payload), "Le corps est resté dans Python");
-    assert.equal(serialized.includes("[Boîte d’équipe]"), [2, 4, 5].includes(receiverCalls), `appel ${receiverCalls} : ${JSON.stringify(context.messages.at(-1))}`);
-    if ([2, 4, 5].includes(receiverCalls)) assert.match(serialized, /Reçu à \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
-    assert.equal(serialized.includes("Remise différée une fois"), receiverCalls === 5);
+    assert.equal(serialized.includes("[Team inbox]"), [2, 4, 5].includes(receiverCalls), `appel ${receiverCalls} : ${JSON.stringify(context.messages.at(-1))}`);
+    if ([2, 4, 5].includes(receiverCalls)) assert.match(serialized, /Received at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
+    assert.equal(serialized.includes("Submission deferred once"), receiverCalls === 5);
     switch (receiverCalls) {
       case 1: return response(model, `import asyncio
 from pathlib import Path
@@ -214,7 +214,7 @@ async with asyncio.timeout(5):
   }) }, selector, undefined, { teamReminderEvery: 2, maxModelCalls: 9, onTrace(event) {
     if (event.type === "team_notice") notices.push({ call: receiverCalls + 1, kind: event.kind, pending: event.pending });
   }, onWorkerClosing(agent) {
-    historyHadNotice = JSON.stringify(agent.state.messages).includes("[Boîte d’équipe]");
+    historyHadNotice = JSON.stringify(agent.state.messages).includes("[Team inbox]");
     return Promise.resolve();
   } });
   try {
@@ -315,7 +315,7 @@ try:
     await Task().fork('interdit')
     raise AssertionError('délégation leaf autorisée')
 except Exception as error:
-    assert 'leaf' in str(error)
+    assert 'Leaf agent' in str(error)
 ${finish("{'ok':True}")}`);
     if (objective === "sans accès") return response(model, `try:
     async with shared('infos') as env:

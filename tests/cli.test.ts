@@ -30,10 +30,10 @@ test("l'aide est disponible sans clé et sort sur stdout", () => {
   assert.ifError(result.error);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage/);
-  assert.match(result.stdout, /défaut opencode-go\/deepseek-v4\.1-flash/);
-  assert.match(result.stdout, /max demandé pour le principal et chaque enfant/);
+  assert.match(result.stdout, /default opencode-go\/deepseek-v4\.1-flash/);
+  assert.match(result.stdout, /the main agent and all children request max reasoning/);
   assert.match(result.stdout, /npm run chat/);
-  assert.doesNotMatch(result.stderr, /\[erreur\]/);
+  assert.doesNotMatch(result.stderr, /\[error\]/);
 });
 
 test("chat CLI offline : SIGINT/SIGTERM ferment Python au repos et pendant un appel intercepté", { timeout: 15000, skip: process.platform === "win32" }, async () => {
@@ -72,8 +72,8 @@ test("chat CLI offline : SIGINT/SIGTERM ferment Python au repos et pendant un ap
         const [code, exitSignal] = await exit;
         assert.equal(exitSignal, null);
         assert.equal(code, signal === "SIGINT" ? 130 : 143, stderr);
-        assert.match(stdout, /Conversation annulée/);
-        assert.doesNotMatch(stdout, /Tour · |Session · /);
+        assert.match(stdout, /Chat cancelled/);
+        assert.doesNotMatch(stdout, /Turn · |Session · /);
         for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
       } finally { clearTimeout(watchdog); child.kill("SIGKILL"); }
     }
@@ -94,8 +94,8 @@ test("journal CLI : max effectif ou limite off honnête, avec transport entière
       assert.equal(result.status, 1);
       assert.equal(result.stdout, "");
       assert.ok(result.stderr.includes(`agent=main model=${selector} requested=max effective=${effective}`), result.stderr);
-      if (effective === "off") assert.match(result.stderr, /max indisponible.*maximum pris en charge par Pi : off/);
-      else assert.doesNotMatch(result.stderr, /max indisponible/);
+      if (effective === "off") assert.match(result.stderr, /max is unavailable.*Highest level supported by Pi: off/);
+      else assert.doesNotMatch(result.stderr, /max is unavailable/);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -105,7 +105,7 @@ test("la clé absente bloque la CLI avant le fournisseur et laisse stdout vide",
   assert.ifError(result.error);
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/);
+  assert.match(result.stderr, /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
   assert.doesNotMatch(result.stderr, /\[agent_start\]/);
 });
 
@@ -122,7 +122,7 @@ test("one-shot avec clé API : aucun stockage OAuth requis sans connexion enregi
   assert.ifError(result.error);
   assert.equal(result.status, 1, "controlled provider rejection");
   assert.match(result.stderr, /OFFLINE-PROVIDER-REACHED/);
-  assert.doesNotMatch(result.stderr, /Stockage de connexion Harness indisponible/);
+  assert.doesNotMatch(result.stderr, /Harness credential storage unavailable/);
 });
 
 test("le catalogue est consultable sans clé et sans démarrer Python", () => {
@@ -132,12 +132,12 @@ test("le catalogue est consultable sans clé et sans démarrer Python", () => {
   assert.match(result.stdout, /openai\/gpt-4\.1-mini/);
   assert.match(result.stdout, /opencode-go\/deepseek-v4-pro/);
   assert.match(result.stdout, /opencode-go\/deepseek-v4\.1-flash/);
-  assert.doesNotMatch(result.stderr, /\[erreur\]|\[modèle\]|\[outil\]/);
+  assert.doesNotMatch(result.stderr, /\[error\]|\[model\]|\[tool\]/);
 });
 
 test("un modèle inconnu ou un fournisseur non configuré échoue avant le kernel", t => {
   const logs = privateLogRoot(t);
-  for (const [selector, expected] of [["openai/does-not-exist", /Modèle inconnu/], ["anthropic/claude", /Fournisseur non configuré/]] as const) {
+  for (const [selector, expected] of [["openai/does-not-exist", /Unknown model/], ["anthropic/claude", /Provider anthropic is not configured/]] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "demande"], {
       encoding: "utf8", env: { ...process.env, HARNESS_AUTH_DIR: join(logs, "auth"), HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "test-only", PI_MODEL: selector }, timeout: 5000,
     });
@@ -145,15 +145,15 @@ test("un modèle inconnu ou un fournisseur non configuré échoue avant le kerne
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, expected);
-    assert.doesNotMatch(result.stderr, /\[modèle\]|\[outil\]/);
+    assert.doesNotMatch(result.stderr, /\[model\]|\[tool\]/);
   }
 });
 
 test("la CLI exige la clé du fournisseur choisi sans utiliser celle de l'autre", t => {
   const logs = privateLogRoot(t);
   for (const [selector, openai, go, expected] of [
-    ["opencode-go/deepseek-v4-pro", "test-openai", "", /OPENCODE_GO_API_KEY ou OPENCODE_API_KEY absente/],
-    ["openai/gpt-4.1-mini", "", "test-go", /OPENAI_API_KEY absente/],
+    ["opencode-go/deepseek-v4-pro", "test-openai", "", /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/],
+    ["openai/gpt-4.1-mini", "", "test-go", /OPENAI_API_KEY is missing/],
   ] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "demande"], {
       encoding: "utf8", timeout: 5000,
@@ -163,7 +163,7 @@ test("la CLI exige la clé du fournisseur choisi sans utiliser celle de l'autre"
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, expected);
-    assert.doesNotMatch(result.stderr, /\[modèle\]|\[outil\]/);
+    assert.doesNotMatch(result.stderr, /\[model\]|\[tool\]/);
   }
 });
 
@@ -195,6 +195,6 @@ globalThis.fetch=async(_input,init)=>{
     assert.equal(result.status, 0, result.stderr + result.stdout);
     assert.match(result.stdout, /offline-complete/);
     if (!chat) assert.equal(result.stdout, "offline-complete\n");
-    assert.doesNotMatch(result.stderr, /Délai|\[erreur\]/);
+    assert.doesNotMatch(result.stderr, /[Tt]imed out|[Tt]imeout|\[error\]/);
   }
 });

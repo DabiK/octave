@@ -14,23 +14,23 @@ export function Past({ journal, state, launcher, agentId, onClose }: { journal: 
   const resume = async () => {
     setBusy(true); setError(undefined);
     try { await launcher.open(journal.session.folder, { resume: journal.session.id }); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Reprise impossible."); setBusy(false); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resume session."); setBusy(false); }
   };
   return (
     <>
       <header class="topbar">
         {/* Une reprise fermée avant tout message ne continue rien : elle garde le titre de sa ligne. */}
-        <h1 class="title ellipsis">{(journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session sans message")}</h1>
+        <h1 class="title ellipsis">{(journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>
         <div class="grow" />
         <span class="sub">{folderName(journal.session.folder)}</span>
       </header>
       <div class="view">
-        <Thread state={state} live={false} waiting="Aucun message dans ce journal" agentId={agentId} onOpenCells={() => {}} history={lineage.history} historyNote={lineage.note} />
+        <Thread state={state} live={false} waiting="No messages in this log" agentId={agentId} onOpenCells={() => {}} history={lineage.history} historyNote={lineage.note} />
         <div class="access neutral">
-          <span class="grow-wide">Session passée, lue dans son journal : messages en extraits, sans sortie Python.{journal.truncated ? " Seule la fin d’un long journal est relue." : ""}</span>
+          <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
           {error && <span class="bad-text" role="alert">{error}</span>}
-          <button class="btn" onClick={onClose}>Fermer</button>
-          <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Reprise…" : "Reprendre cette session"}</button>
+          <button class="btn" onClick={onClose}>Close</button>
+          <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
         </div>
       </div>
     </>

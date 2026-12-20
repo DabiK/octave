@@ -66,9 +66,9 @@ test("commandes modèle/effort : erreurs récupérables, aucun tour modèle, /ne
   streams.input.end("/model\n/model opencode-go/deepseek-v4.1-flash\n/effort low\n/effort\n/effort wat\n/model openai/nope\n/login openai\n/new\n/exit\n");
   await chat;
   assert.equal(calls, 0);
-  assert.match(streams.stdout(), /Modèles connectés/); assert.match(streams.stdout(), /Effort demandé : low/);
-  assert.match(streams.stdout(), /Effort invalide/); assert.match(streams.stdout(), /Modèle inconnu/);
-  assert.match(streams.stdout(), /nécessite la TUI interactive/);
+  assert.match(streams.stdout(), /Connected models/); assert.match(streams.stdout(), /Requested effort: low/);
+  assert.match(streams.stdout(), /Invalid effort level/); assert.match(streams.stdout(), /Unknown model/);
+  assert.match(streams.stdout(), /requires the interactive TUI/);
   assert.equal(sessions.length, 2);
   assert.equal(sessions[1]!.agent.state.model.id, "deepseek-v4.1-flash");
   assert.equal(sessions[1]!.thinking.requestedThinkingLevel, "low");
@@ -84,7 +84,7 @@ test("chat sans identifiants : /login et /model restent accessibles et un messag
   streams.input.end("bonjour\n/model\n/effort low\n/exit\n");
   await chat;
   assert.equal(calls, 0); assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 0);
-  assert.match(streams.stdout(), /OPENAI_API_KEY absente/); assert.match(streams.stdout(), /Aucun fournisseur connecté/);
+  assert.match(streams.stdout(), /OPENAI_API_KEY is missing/); assert.match(streams.stdout(), /No provider connected/);
   closed(session);
 });
 
@@ -97,9 +97,9 @@ test("chat offline : aide/commandes locales, /quit et /exit ferment sans nouvel 
     streams.input.end(`\n/help\n/inconnue\nbonjour\n${exit}\nignoré\n`);
     await chat;
     assert.equal(calls, 1);
-    assert.match(streams.stdout(), /Entrée : envoyer/);
+    assert.match(streams.stdout(), /Enter send/);
     assert.match(streams.stdout(), /réponse-1/);
-    assert.match(streams.stderr(), /Commande inconnue/);
+    assert.match(streams.stderr(), /Unknown command/);
     closed(session);
   }
 });
@@ -156,7 +156,7 @@ test("rendu : statut et lacunes déclarés, texte/source lisibles, aucun JSON de
   assert.equal(renderChatAnswer('{"status":"done"}'), '{"status":"done"}');
   for (const status of ["partial", "blocked"] as const) {
     assert.equal(renderChatAnswer("ignored", { status, artifact: { answer: "utile" }, checks: ["lu"], remaining: ["manque"] }),
-      `[${status}]\nutile\nVérifications : lu\nÀ suivre : manque`);
+      `[${status}]\nutile\nChecks: lu\nRemaining: manque`);
   }
   assert.equal(renderChatAnswer("ignored", { status: "done", artifact: { source: "print(42)" }, checks: [], remaining: [] }), "[done]\nprint(42)");
 });
@@ -191,7 +191,7 @@ test("chat /new : fermeture avant factory, nouveau PID/identité, historique et 
   assert.notEqual(sessions[0]!.agent.sessionId, sessions[1]!.agent.sessionId);
   assert.notEqual(sessions[0]!.runtime.process.pid, sessions[1]!.runtime.process.pid);
   assert.equal(namespaceWasFresh, true);
-  assert.match(streams.stdout(), /Nouveau contexte/);
+  assert.match(streams.stdout(), /New context/);
   for (const session of sessions) closed(session);
 });
 
@@ -204,9 +204,9 @@ test("chat commandes locales : /new sans factory, /compact absent, /vars sans ap
   streams.input.end("/new\n/vars\n/compact\n/compact status\nbonjour\n/exit\n");
   await chat;
   assert.equal(calls, 1);
-  assert.match(streams.stdout(), /aucune factory/);
+  assert.match(streams.stdout(), /No session factory/);
   assert.match(streams.stdout(), /answer · int · 42/);
-  assert.match(streams.stdout(), /Compaction désactivée/);
+  assert.match(streams.stdout(), /Compaction disabled/);
   assert.match(streams.stdout(), /réponse-1/);
   closed(session);
 });
@@ -238,8 +238,8 @@ test("chat /compact configuré : demande pending vraie, aucun appel de synthèse
     assert.equal(calls, 0);
     assert.equal(session.compaction!.status().status, "pending");
     assert.equal(session.compaction!.status().current, null);
-    assert.match(streams.stdout(), /Compaction demandée pour la prochaine requête/);
-    assert.match(streams.stdout(), /Compaction · en attente · \d+ %/);
+    assert.match(streams.stdout(), /Compaction requested for the next request/);
+    assert.match(streams.stdout(), /Compaction · pending · \d+%/);
   } finally { await session.close(); await rm(path, { recursive: true, force: true }); }
 });
 
@@ -309,8 +309,8 @@ test("chat /compact status distingue la demande de sortie de l’usage observé 
       const chat = runChat(session, streams);
       streams.input.end("/compact status\n/exit\n");
       await chat;
-      assert.match(streams.stdout(), /4096 jetons demandés/);
-      assert.match(streams.stdout(), cancelled ? /sortie inconnue/ : /6697 jetons observés.*dépassement/);
+      assert.match(streams.stdout(), /4096 tokens requested/);
+      assert.match(streams.stdout(), cancelled ? /unknown output/ : /6697 tokens observed.*exceeded requested length/);
       assert.doesNotMatch(streams.stdout(), /PRIVE-NE-PAS-AFFICHER/);
       assert.equal(service.status().status, cancelled ? "refused" : "published");
     } finally { await session.close(); }

@@ -47,7 +47,7 @@ When("je me connecte à ChatGPT depuis le premier lancement", async function (th
 });
 
 Then("le premier lancement donne le lien d'autorisation {texte}", async function (this: OctaveWorld, url: string) {
-  await expect(onboarding(this).providerState("ChatGPT")).toHaveText("Connexion en cours…");
+  await expect(onboarding(this).providerState("ChatGPT")).toHaveText("Connecting…");
   await expect(onboarding(this).authorizationLink("ChatGPT")).toHaveAttribute("href", url);
 });
 
@@ -101,7 +101,7 @@ Then("la zone de saisie ne permet plus de changer le modèle ni l'effort", async
 
 When("j'ouvre les réglages des fournisseurs", async function (this: OctaveWorld) {
   await this.app.sidebar.settings.click();
-  await settings(this).section("Fournisseurs").click();
+  await settings(this).section("Providers").click();
   await expect(settings(this).title).toBeVisible();
 });
 
@@ -119,7 +119,7 @@ Then(/^les réglages montrent (ChatGPT|OpenCode Go) « ([^»]*) »$/, async func
 
 When("j'ouvre les réglages du modèle", async function (this: OctaveWorld) {
   await this.app.sidebar.settings.click();
-  await settings(this).section("Modèle, effort et contexte").click();
+  await settings(this).section("Model, effort and context").click();
   await expect(settings(this).title).toBeVisible();
 });
 
@@ -132,5 +132,5 @@ Then("les réglages du modèle proposent seulement {texte}, {texte} et {texte}",
 });
 
 Then("les réglages du modèle renvoient à la zone de saisie pour régler la session", async function (this: OctaveWorld) {
-  await expect(settings(this).body.getByText("Le modèle, l’effort et le seuil de compactage de cette session se règlent depuis la zone de saisie et son panneau Contexte.", { exact: true })).toBeVisible();
+  await expect(settings(this).body.getByText("Change this session’s model, effort and compaction threshold in the composer and its Context panel.", { exact: true })).toBeVisible();
 });

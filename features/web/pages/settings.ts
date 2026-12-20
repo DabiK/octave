@@ -7,10 +7,10 @@ export class SettingsPage {
 
   constructor(page: Page) {
     this.page = page;
-    this.title = page.getByRole("heading", { name: "Réglages", exact: true, level: 1 });
+    this.title = page.getByRole("heading", { name: "Settings", exact: true, level: 1 });
   }
 
-  section(name: string): Locator { return this.page.getByRole("navigation", { name: "Rubriques", exact: true }).getByRole("button", { name, exact: true }); }
+  section(name: string): Locator { return this.page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name, exact: true }); }
 
   /** Ligne d'un fournisseur, groupe nommé par le fournisseur. */
   provider(name: string): Locator { return this.page.getByRole("group", { name, exact: true }); }

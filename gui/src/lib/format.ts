@@ -4,7 +4,7 @@ import type { Reminder } from "../protocol/frames.ts";
 /** Durée lisible en français : « 0,8 s », « 12 s », « 3 min 40 », « 1 h 05 ». */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "";
-  if (ms < 10_000) return `${(Math.round(ms / 100) / 10).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s`;
+  if (ms < 10_000) return `${(Math.round(ms / 100) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })} s`;
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60);
@@ -14,15 +14,15 @@ export function formatDuration(ms: number): string {
 
 /** Catégories d'échec du fournisseur, comme `FAILURE_LABELS` du moteur. */
 export const FAILURE_LABELS: Record<string, string> = {
-  rate_limit: "limite de débit", server: "erreur du serveur", network: "réseau ou flux interrompu", timeout: "délai dépassé",
-  auth: "accès refusé", quota: "quota ou abonnement épuisé", invalid_request: "requête refusée", context_overflow: "contexte trop long",
-  unknown: "erreur non classée",
+  rate_limit: "rate limit", server: "server error", network: "network or stream interrupted", timeout: "timeout",
+  auth: "access denied", quota: "quota or subscription exhausted", invalid_request: "request rejected", context_overflow: "context too long",
+  unknown: "unclassified error",
 };
 
 /** « Nouvel essai 2/3 dans 4 s · limite de débit (429) ». */
 export function retryNotice(retry: { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }): string {
   const label = FAILURE_LABELS[retry.category] ?? FAILURE_LABELS.unknown!;
-  return `Nouvel essai ${retry.attempt}/${retry.maxRetries} dans ${formatDuration(retry.delayMs)} · ${label}${retry.status ? ` (${retry.status})` : ""}`;
+  return `Retry ${retry.attempt}/${retry.maxRetries} in ${formatDuration(retry.delayMs)} · ${label}${retry.status ? ` (${retry.status})` : ""}`;
 }
 
 /** Écart entre deux horodatages du journal, `undefined` s'ils sont illisibles. */
@@ -31,7 +31,7 @@ export function elapsed(from: string, to: string | number | undefined): number |
   return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : undefined;
 }
 
-export const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString("fr-FR")} ${count > 1 ? many : one}`;
+export const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString("en-US")} ${count !== 1 ? many : one}`;
 
 /** Dernier segment d'un chemin, pour nommer le dossier de travail sans l'afficher en entier. */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
@@ -43,23 +43,24 @@ export function restoredDraft(message: string, typed: string): string {
 
 /** Taille lisible tirée de l'aperçu borné du moteur (« <14 éléments> … »), sinon rien : la page n'invente pas de mesure. */
 export function sizeOf(type: string, preview: string): string {
-  const match = /^<(\d+) éléments/.exec(preview);
+  const match = /^<(\d+) (?:items?|éléments?)\b/.exec(preview);
   if (!match) return "";
-  const count = Number(match[1]), plural = count > 1 ? "s" : "";
-  return type === "dict" ? `${count} clé${plural}` : `${count} élément${plural}`;
+  const count = Number(match[1]), plural = count !== 1 ? "s" : "";
+  return type === "dict" ? `${count} key${plural}` : `${count} item${plural}`;
 }
 
 /** Le moteur n'ouvre pas les objets (modules, fonctions, classes) : il n'en connaît que le nom. */
-export const OPAQUE_TYPE = "objet personnalisé/module/fonction";
+export const OPAQUE_TYPE = "custom object/module/function";
+export const isOpaqueType = (type: string) => type === OPAQUE_TYPE || type === "objet personnalisé/module/fonction";
 
 /** Échéance d'un rappel, dite avec les seules données du moteur. */
 export function reminderDue(reminder: Reminder): string {
-  if (reminder.kind === "finish") return "avant la remise";
-  if (reminder.kind === "calls" && reminder.calls !== undefined) return `dans ${reminder.calls} appel${reminder.calls > 1 ? "s" : ""} au modèle`;
-  if (reminder.kind === "change") return reminder.space ? `au changement de ${reminder.space}${reminder.lot ? ` · ${reminder.lot}` : ""}` : "au changement d’un espace";
+  if (reminder.kind === "finish") return "before handoff";
+  if (reminder.kind === "calls" && reminder.calls !== undefined) return `in ${reminder.calls} call${reminder.calls !== 1 ? "s" : ""} to the model`;
+  if (reminder.kind === "change") return reminder.space ? `when this space changes: ${reminder.space}${reminder.lot ? ` · ${reminder.lot}` : ""}` : "when a space changes";
   if (reminder.kind === "minutes" && reminder.minutes !== undefined) {
     const minutes = Math.ceil(reminder.minutes);
-    return `${minutes ? `dans ${minutes} min` : "imminent"}${reminder.remaining && reminder.remaining > 1 ? ` · ${reminder.remaining} fois` : ""}`;
+    return `${minutes ? `in ${minutes} min` : "imminent"}${reminder.remaining && reminder.remaining > 1 ? ` · ${reminder.remaining} times` : ""}`;
   }
   return reminder.kind;
 }
@@ -67,8 +68,8 @@ export function reminderDue(reminder: Reminder): string {
 export function ago(at: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
   if (!Number.isFinite(seconds)) return "";
-  return seconds < 60 ? "à l’instant" : seconds < 3600 ? `il y a ${Math.floor(seconds / 60)} min`
-    : seconds < 86_400 ? `il y a ${Math.floor(seconds / 3600)} h` : `il y a ${plural(Math.floor(seconds / 86_400), "jour")}`;
+  return seconds < 60 ? "just now" : seconds < 3600 ? `${Math.floor(seconds / 60)} min ago`
+    : seconds < 86_400 ? `${Math.floor(seconds / 3600)} h ago` : `${plural(Math.floor(seconds / 86_400), "day")} ago`;
 }
 
 

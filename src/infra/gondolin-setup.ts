@@ -10,7 +10,7 @@ import { localKernel, localKernelRoot as root } from "./local-kernel.ts";
 
 const imageName = "alpine-base:latest";
 const runner = "@earendil-works/gondolin-krun-runner-darwin-arm64";
-const uvHelp = "Installer uv (https://docs.astral.sh/uv/) puis relancer Octave.";
+const uvHelp = "Install uv (https://docs.astral.sh/uv/) and restart Octave.";
 /** Une cellule bloquée ne laisse pas la page attendre sans fin : 30 s de démarrage de VM, puis la cellule. */
 const TEST_MS = 90_000;
 /** Délai entre SIGTERM et SIGKILL quand une préparation est annulée. */
@@ -88,7 +88,7 @@ export function runCommand(file: string, args: string[], { cwd, signal }: { cwd:
     child.once("error", done);
     child.once("close", (code, killed) => {
       if (code === 0) done();
-      else done(new Error(`${basename(file)} a échoué (${code === null ? `signal ${killed}` : `code ${code}`})${stderr.trim() ? ` : ${stderr.trim()}` : "."}`));
+      else done(new Error(`${basename(file)} failed (${code === null ? `signal ${killed}` : `code ${code}`})${stderr.trim() ? `: ${stderr.trim()}` : "."}`));
     });
   });
 }
@@ -103,8 +103,8 @@ export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {
 
   function prerequisites(): SandboxCheck[] {
     return [
-      { id: "platform", label: "Plateforme prise en charge", ok: supported, detail: "macOS ou Linux sur ARM64 ou x86-64 requis." },
-      { id: "project", label: "Python du projet (dill)", ok: deps.exists(paths.dill), detail: "Lancer npm run setup:python." },
+      { id: "platform", label: "Supported platform", ok: supported, detail: "Requires macOS or Linux on ARM64 or x86-64." },
+      { id: "project", label: "Project Python (dill)", ok: deps.exists(paths.dill), detail: "Run npm run setup:python." },
     ];
   }
   async function diagnose() {
@@ -112,39 +112,39 @@ export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {
     const executable = deps.executable(vmm);
     const checks: SandboxCheck[] = [
       ...prerequisites(),
-      { id: "guest", label: "Python Linux invité", ok: deps.exists(join(paths.guest, "bin/python3")) },
-      { id: "image", label: `Image Alpine (${imageName})`, ok: !!image },
-      { id: "vmm", label: krun ? "Moteur de VM (krun)" : "Moteur de VM (QEMU)", ok: !!executable,
-        detail: krun ? `Installer le paquet ${runner}.` : `Installer QEMU avec ${vmm}.` },
-      { id: "uv", label: "uv pour la préparation", ok: !!deps.executable("uv"), detail: uvHelp },
+      { id: "guest", label: "Guest Linux Python", ok: deps.exists(join(paths.guest, "bin/python3")) },
+      { id: "image", label: `Alpine image (${imageName})`, ok: !!image },
+      { id: "vmm", label: krun ? "VM runtime (krun)" : "VM runtime (QEMU)", ok: !!executable,
+        detail: krun ? `Install the ${runner} package.` : `Install QEMU with ${vmm}.` },
+      { id: "uv", label: "uv for setup", ok: !!deps.executable("uv"), detail: uvHelp },
     ];
     return checks;
   }
   return {
     async status() { return diagnose(); },
     async prepare(signal, onProgress) {
-      if (preparing) throw new Error("Une préparation est déjà en cours.");
+      if (preparing) throw new Error("Setup is already in progress.");
       preparing = true;
-      let step = "Prérequis";
+      let step = "Prerequisites";
       try {
         signal.throwIfAborted();
         const missing = prerequisites().find(check => !check.ok);
         if (missing) throw new Error(missing.detail);
-        step = "Python Linux invité";
+        step = "Guest Linux Python";
         onProgress(step + "…");
         const uv = deps.executable("uv");
         if (!uv) throw new Error(uvHelp);
         await deps.run(uv, ["python", "install", "--no-bin", "--install-dir", ".venv/guest", paths.python], { cwd: root, signal });
         signal.throwIfAborted();
-        step = "Image Alpine";
+        step = "Alpine image";
         onProgress(step + "…");
         await deps.run(join(root, "node_modules/.bin/gondolin"), ["image", "inspect", imageName], { cwd: root, signal });
         signal.throwIfAborted();
-        if (!await deps.image(paths.arch)) throw new Error(`Image indisponible pour ${paths.arch}.`);
+        if (!await deps.image(paths.arch)) throw new Error(`Image unavailable for ${paths.arch}.`);
         signal.throwIfAborted();
       } catch (error) {
-        if (signal.aborted) throw new Error("Préparation annulée.");
-        throw new Error(`${step} : ${clip(message(error))}`, { cause: error });
+        if (signal.aborted) throw new Error("Setup canceled.");
+        throw new Error(`${step}: ${clip(message(error))}`, { cause: error });
       } finally { preparing = false; }
     },
     async test(profile, cancel) {
@@ -153,19 +153,19 @@ export function createGondolinSetup(dependencies: Partial<SetupDependencies> = {
         signal.throwIfAborted();
         const checks = profile === "local" ? [] : await diagnose();
         const missing = checks.find(check => !check.ok && check.id !== "uv");
-        if (missing) throw new Error(`${missing.label} : ${missing.detail ?? "lancer la préparation."}`);
+        if (missing) throw new Error(`${missing.label}: ${missing.detail ?? "run setup."}`);
         signal.throwIfAborted();
         const cwd = await mkdtemp(join(tmpdir(), "octave-sandbox-"));
         try {
           const runtime = await deps.start(profile, cwd, signal);
           try {
             const result = await runtime.execute("assert 1 + 1 == 2", signal);
-            if (result.status !== "ok") throw new Error(result.error?.evalue || result.error?.ename || "Échec de la cellule de test.");
+            if (result.status !== "ok") throw new Error(result.error?.evalue || result.error?.ename || "Test cell failed.");
             return { ok: true, ...runtime.startup };
           } finally { await runtime.close(); }
         } finally { await rm(cwd, { force: true, recursive: true }); }
       } catch (error) {
-        return { ok: false, error: cancel.aborted ? "Test annulé." : timeout.aborted ? `Test interrompu après ${(deps.testTimeoutMs / 1000).toLocaleString("fr-FR")} s.` : clip(message(error)) };
+        return { ok: false, error: cancel.aborted ? "Test canceled." : timeout.aborted ? `Test timed out after ${(deps.testTimeoutMs / 1000).toLocaleString("en-US")} s.` : clip(message(error)) };
       }
     },
   };

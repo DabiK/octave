@@ -1,4 +1,4 @@
-"""Les attentes sont annulables indépendamment du travail qu'elles observent."""
+"""Cancel waits independently of the work they observe."""
 import asyncio
 import math
 import uuid
@@ -26,23 +26,23 @@ async def _wait(source):
     if hasattr(source, "rlm_child_id"):
         from harness_task import task
         if not hasattr(task, 'wait'):
-            raise RuntimeError("Attente de worker indisponible pour cet agent.")
+            raise RuntimeError("Waiting for workers is unavailable to this agent.")
         return await task.wait(source)
     return await source.wait()
 
 
 async def wait_any(*sources, timeout=None):
-    """Première source terminée : Event(source, result). Processus ou Future de ce Python.
-    Worker uniquement pour ses propres enfants directs si task.wait existe.
-    Question uniquement pour le principal interactif pendant le tour.
-    Sans timeout, attend sans limite, même un worker de plusieurs minutes : inutile de boucler.
-    Avec timeout en secondes, None à l'expiration. Les autres opérations restent actives.
-    À égalité, priorité à l'ordre des arguments.
+    """Return Event(source, result) for the first source to finish. Use a process or Future from this kernel.
+    Workers must be your direct children and task.wait must be available.
+    Questions are only available to the interactive main agent during a turn.
+    With no timeout, wait indefinitely, even for a worker that takes minutes. No polling is needed.
+    With a timeout in seconds, return None on expiry. Other operations remain active.
+    Ties are resolved in argument order.
     """
     if not sources:
-        raise ValueError("sources : au moins une poignée de worker, de processus, de question ou une Future requise.")
+        raise ValueError("sources requires at least one worker, process or question handle, or a Future.")
     if timeout is not None and (type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout < 0):
-        raise ValueError("timeout : durée positive ou nulle en secondes, ou None, requis.")
+        raise ValueError("timeout must be a nonnegative number of seconds or None.")
     waits = [asyncio.create_task(_wait(source)) for source in sources]
     try:
         done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)

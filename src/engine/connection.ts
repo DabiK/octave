@@ -28,7 +28,7 @@ export function openEngineConnection(info: EngineInfo, options: {
       try {
         const message = JSON.parse(String(event.data)) as EngineMessage;
         if (message.type === "hello" && (message.protocol !== ENGINE_PROTOCOL || message.schemaVersion !== 1)) {
-          options.note("Version du protocole du moteur incompatible.");
+          options.note("Incompatible engine protocol version.");
           options.failed();
           return;
         }
@@ -36,7 +36,7 @@ export function openEngineConnection(info: EngineInfo, options: {
         if (message.type === "live") attempts = 0;
         options.receive(message);
       } catch {
-        options.note("Message du moteur illisible.");
+        options.note("Could not read the engine message.");
         options.failed();
       }
     });
@@ -45,11 +45,11 @@ export function openEngineConnection(info: EngineInfo, options: {
       clearTimeout(timer);
       options.disconnected();
       if (attempts === reconnectAttempts) {
-        options.note("Connexion au moteur impossible après trois tentatives de reconnexion.");
+        options.note("Could not reconnect to the engine after three attempts.");
         options.failed();
         return;
       }
-      options.note(`Connexion perdue · reconnexion ${++attempts}/${reconnectAttempts}…`);
+      options.note(`Connection lost · reconnecting ${++attempts}/${reconnectAttempts}…`);
       timer = setTimeout(connect, attempts * 250);
     });
   }

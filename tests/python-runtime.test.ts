@@ -80,7 +80,7 @@ test('relecture isolée et expiration explicite des 64 captures, variables Pytho
     assert.equal(local.status, 'ok', local.error?.evalue);
     for (let i = 0; i < OUTPUT_HISTORY_CELLS; i++) await first.execute('pass');
     const expired = await first.execute(`from rlm import host_request\nawait host_request('repl.read', dict(cell='${old.id}', channel='stdout', offset=0, limit=100))`);
-    assert.match(expired.error?.evalue ?? '', /inconnue ou expirée/);
+    assert.match(expired.error?.evalue ?? '', /unknown or expired/);
     assert.equal((await first.execute('saved')).result, "'durable'");
   } finally { await first.close(); await other.close(); }
 });
@@ -146,7 +146,7 @@ test("annulation ciblée pendant await et boucle synchrone, puis cellule valide"
       const running = new Promise<void>(resolve => { started = resolve; });
       const execution = runtime.execute(code, controller.signal);
       await running;
-      await assert.rejects(runtime.execute("0"), /déjà en cours/);
+      await assert.rejects(runtime.execute("0"), /already running/);
       controller.abort();
       const interrupted = await execution;
       assert.equal(interrupted.status, "error");
@@ -163,13 +163,13 @@ test("fermer une cellule active interrompt et nettoie le processus", { timeout: 
   await runtime.close();
   assert.equal((await execution).status, "error");
   assertGone(runtime);
-  await assert.rejects(runtime.execute("0"), /fermeture/);
+  await assert.rejects(runtime.execute("0"), /shutting down/);
 });
 
 test("un crash rejette l'exécution en cours et se nettoie", { timeout: 10_000 }, async () => {
   const runtime = await PythonRuntime.start();
   try {
-    await assert.rejects(runtime.execute("import os\nos._exit(9)"), /Python fermé \(code=9/);
+    await assert.rejects(runtime.execute("import os\nos._exit(9)"), /Python exited \(code=9/);
   } finally { await runtime.close(); }
   assertGone(runtime);
 });

@@ -98,7 +98,7 @@ function isStream(runtime: RuntimeEvent | undefined): runtime is StreamEvent {
 
 function boundTrace(event: TraceEvent): void {
   if ((event.type === "cell_start" || event.type === "repl_start") && typeof event.code === "string" && event.code.length > DEFAULT_DISPLAY_CHARS) {
-    const notice = "\n[… code tronqué]";
+    const notice = "\n[… code truncated]";
     event.code = event.code.slice(0, DEFAULT_DISPLAY_CHARS - notice.length) + notice;
   }
   const fields: { owner: Fields; key: string; text: string }[] = [];
@@ -135,7 +135,7 @@ function boundTrace(event: TraceEvent): void {
   }
   if (fields.reduce((length, field) => length + field.text.length, 0) <= DEFAULT_DISPLAY_CHARS) return;
   event.outputTruncated = true;
-  const notice = "\n[… sortie tronquée]";
+  const notice = "\n[… output truncated]";
   let remaining = DEFAULT_DISPLAY_CHARS;
   // Les petits canaux passent d'abord pour qu'un stdout bavard ne masque pas l'erreur.
   fields.sort((a, b) => a.text.length - b.text.length).forEach(({ owner, key, text }, index) => {

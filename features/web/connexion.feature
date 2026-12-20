@@ -13,9 +13,9 @@ Fonctionnalité: Connexion au moteur, coupures et reprise
   Scénario: un message écrit hors ligne part à la reconnexion
     Étant donné l'interface ouverte sur la session
     Quand la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand j'envoie le message « Bonjour »
-    Alors la saisie hors ligne dit « Ton message est gardé en brouillon et partira à la reconnexion. »
+    Alors la saisie hors ligne dit « Your message is saved as a draft and will be sent when you reconnect. »
     Et le fil n'a pas reçu mon message « Bonjour »
     Quand le moteur redevient joignable
     Alors le bandeau de connexion a disparu
@@ -38,7 +38,7 @@ Fonctionnalité: Connexion au moteur, coupures et reprise
     Quand j'envoie le message « Compte »
     Alors le fil montre la cellule 1 terminée
     Quand la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand pendant la coupure, l'agent exécute une cellule affichant « 2 » et répond « Fini. »
     Et le moteur redevient joignable
     Alors le bandeau de connexion a disparu
@@ -62,7 +62,7 @@ Fonctionnalité: Connexion au moteur, coupures et reprise
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Lance les tests »
     Alors la saisie contient de nouveau « Lance les tests »
-    Et la saisie avertit que l'envoi n'est pas confirmé : « Envoi non confirmé par le moteur. Vérifie le fil avant de renvoyer. »
+    Et la saisie avertit que l'envoi n'est pas confirmé : « The engine did not confirm delivery. Check the thread before sending again. »
     Et le fil n'a pas reçu mon message « Lance les tests »
     Quand je renvoie le message revenu dans la saisie
     Alors le fil montre mon message « Lance les tests »
@@ -80,14 +80,14 @@ Fonctionnalité: Connexion au moteur, coupures et reprise
   Scénario: un moteur d'une autre version arrête la page sans nouvel essai
     Étant donné l'interface ouverte sur la session
     Quand le moteur revient d'une coupure dans une autre version du protocole
-    Alors le bandeau de connexion dit « Version du protocole du moteur incompatible avec cette interface. »
+    Alors le bandeau de connexion dit « The engine protocol version is incompatible with this interface. »
     Et le bandeau de connexion ne propose aucun nouvel essai
-    Et la saisie est fermée avec l'invite « Moteur arrêté »
+    Et la saisie est fermée avec l'invite « Engine stopped »
 
   Scénario: l'arrêt du moteur met fin aux essais
     Étant donné l'interface ouverte sur la session
     Quand le moteur s'arrête
-    Alors le bandeau de connexion dit « Le moteur s’est arrêté »
-    Et le bandeau de connexion dit « Relance npm run gui pour reprendre la session. »
+    Alors le bandeau de connexion dit « The engine stopped »
+    Et le bandeau de connexion dit « Run npm run gui again to resume the session. »
     Et le bandeau de connexion ne propose aucun nouvel essai
-    Et la saisie est fermée avec l'invite « Session fermée : relance npm run gui pour continuer »
+    Et la saisie est fermée avec l'invite « Session closed. Run npm run gui again to continue »

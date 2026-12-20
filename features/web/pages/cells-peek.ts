@@ -11,8 +11,8 @@ export class CellsPeekPanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.toggle = page.locator(".peek").getByRole("button", { name: /^Cellules · / });
-    this.panel = page.getByRole("region", { name: "Cellules de l’agent" });
+    this.toggle = page.locator(".peek").getByRole("button", { name: /^Cells · / });
+    this.panel = page.getByRole("region", { name: "Agent cells" });
   }
 
   /** Ouvre le panneau, ou le laisse ouvert s'il l'est déjà (il reste ouvert quand on change d'agent). */

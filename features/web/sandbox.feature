@@ -4,25 +4,25 @@ Fonctionnalité: Régler et essayer la sandbox des sous-agents
     Étant donné une session dont la variable d'environnement impose la VM
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Alors la sandbox de cette session est « VM Gondolin »
+    Alors la sandbox de cette session est « Gondolin VM »
     Et les réglages indiquent la priorité de OCTAVE_CHILD_SANDBOX
-    Et la sandbox par défaut est « Aucune (local) »
+    Et la sandbox par défaut est « None (local) »
 
   Scénario: retrouver mon choix en rouvrant la page sans changer la session
     Étant donné une session sans sandbox imposée, en local
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Et je choisis « VM Gondolin » comme sandbox par défaut
+    Et je choisis « Gondolin VM » comme sandbox par défaut
     Et je rouvre la page et les réglages de la sandbox
-    Alors la sandbox par défaut est « VM Gondolin »
-    Et la sandbox de cette session est « Aucune (local) »
+    Alors la sandbox par défaut est « Gondolin VM »
+    Et la sandbox de cette session est « None (local) »
     Et les réglages annoncent que la VM a accès au dossier du projet et au web public
 
   Scénario: comprendre ce que la VM imposée permet, même avec un défaut local
     Étant donné une session dont la variable d'environnement impose la VM
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Alors la sandbox par défaut est « Aucune (local) »
+    Alors la sandbox par défaut est « None (local) »
     Et les réglages annoncent que la VM a accès au dossier du projet et au web public
 
   Scénario: vérifier après la disparition de l'image, la préparer et suivre le téléchargement
@@ -31,44 +31,44 @@ Fonctionnalité: Régler et essayer la sandbox des sous-agents
     Quand j'ouvre les réglages de la sandbox
     Alors tous les prérequis de la sandbox sont prêts
     Quand l'image Alpine disparaît du cache
-    Et je clique sur « Vérifier » dans les réglages de la sandbox
-    Alors le prérequis « Image Alpine » est signalé manquant
+    Et je clique sur « Verify » dans les réglages de la sandbox
+    Alors le prérequis « Alpine image » est signalé manquant
     Et la zone d'annonce de la préparation est prête, encore vide
-    Quand je clique sur « Préparer » dans les réglages de la sandbox
-    Alors la préparation indique « Image Alpine… »
+    Quand je clique sur « Prepare » dans les réglages de la sandbox
+    Alors la préparation indique « Alpine image… »
     Quand le téléchargement de l'image se termine
-    Alors la préparation indique « Préparation terminée. »
+    Alors la préparation indique « Setup complete. »
     Et tous les prérequis de la sandbox sont prêts
 
   Scénario: mesurer le temps de démarrage de la VM
     Étant donné une session dont la variable d'environnement impose la VM
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Et je clique sur « Tester la sandbox » dans les réglages de la sandbox
-    Alors le test de la sandbox indique « VM prête en 2,1 s »
+    Et je clique sur « Test sandbox » dans les réglages de la sandbox
+    Alors le test de la sandbox indique « VM ready in 2.1 s »
 
   Scénario: sans variable imposée, essayer la VM choisie par défaut
     Étant donné une session sans sandbox imposée, en local
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Alors la sandbox de cette session est « Aucune (local) »
+    Alors la sandbox de cette session est « None (local) »
     Et les réglages n'évoquent pas OCTAVE_CHILD_SANDBOX
     Et les réglages n'annoncent aucun accès de VM
-    Quand je clique sur « Tester la sandbox » dans les réglages de la sandbox
-    Alors le test de la sandbox indique « Python local prêt en 0,2 s »
-    Quand je choisis « VM Gondolin » comme sandbox par défaut
+    Quand je clique sur « Test sandbox » dans les réglages de la sandbox
+    Alors le test de la sandbox indique « Local Python ready in 0.2 s »
+    Quand je choisis « Gondolin VM » comme sandbox par défaut
     Alors les réglages annoncent que la VM a accès au dossier du projet et au web public
-    Quand je clique sur « Tester la sandbox » dans les réglages de la sandbox
-    Alors le test de la sandbox indique « VM prête en 2,1 s »
-    Et la sandbox de cette session est « Aucune (local) »
+    Quand je clique sur « Test sandbox » dans les réglages de la sandbox
+    Alors le test de la sandbox indique « VM ready in 2.1 s »
+    Et la sandbox de cette session est « None (local) »
 
   Scénario: comprendre pourquoi la VM ne démarre pas
     Étant donné une session dont la variable d'environnement impose la VM
-    Et que le démarrage de la VM échouera avec « Python : pas prêt après 30 s, démarrage de la sandbox compris. »
+    Et que le démarrage de la VM échouera avec « Python: not ready after 30 s, including sandbox startup. »
     Et l'interface ouverte sur la session
     Quand j'ouvre les réglages de la sandbox
-    Et je clique sur « Tester la sandbox » dans les réglages de la sandbox
-    Alors le test de la sandbox indique « Python : pas prêt après 30 s, démarrage de la sandbox compris. »
+    Et je clique sur « Test sandbox » dans les réglages de la sandbox
+    Alors le test de la sandbox indique « Python: not ready after 30 s, including sandbox startup. »
 
   Scénario: hors ligne les actions de la sandbox sont indisponibles
     Étant donné une session dont la variable d'environnement impose la VM

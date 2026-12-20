@@ -14,11 +14,11 @@ export class LotsPanel {
 
   async open(): Promise<void> {
     await this.app.tab("Lots").click();
-    await expect(this.page.getByRole("button", { name: /^(Relire|Lecture…)$/ })).toBeVisible();
+    await expect(this.page.getByRole("button", { name: /^(Refresh|Loading…)$/ })).toBeVisible();
   }
 
   /** Section d'un tableau de lots, nommée par son espace. */
-  table(space: string): Locator { return this.page.getByRole("region", { name: `Lots de ${space}`, exact: true }); }
+  table(space: string): Locator { return this.page.getByRole("region", { name: `Lots in ${space}`, exact: true }); }
   /** Titre de la section : « Lots partagés espace : jobs 1 réservé · 1 libre ». */
   tableHeading(space: string): Locator { return this.table(space).getByRole("heading"); }
   /** Identifiants des lots du tableau, un par ligne. */
@@ -27,14 +27,14 @@ export class LotsPanel {
     return this.table(space).getByRole("row").filter({ has: this.page.getByRole("rowheader", { name: id, exact: true }) });
   }
 
-  get spaces(): Locator { return this.page.getByRole("region", { name: "Espaces partagés" }); }
-  get rights(): Locator { return this.page.getByRole("region", { name: "Droits sur les espaces" }); }
+  get spaces(): Locator { return this.page.getByRole("region", { name: "Shared spaces" }); }
+  get rights(): Locator { return this.page.getByRole("region", { name: "Space permissions" }); }
   rightsOf(agent: string): Locator {
     return this.rights.getByRole("row").filter({ has: this.page.getByRole("rowheader", { name: agent, exact: true }) });
   }
 
-  get messages(): Locator { return this.page.getByRole("region", { name: "Messages de l'équipe" }); }
-  get reminders(): Locator { return this.page.getByRole("region", { name: "Rappels" }); }
+  get messages(): Locator { return this.page.getByRole("region", { name: "Team messages" }); }
+  get reminders(): Locator { return this.page.getByRole("region", { name: "Reminders" }); }
 
   /** Entrée d'un message, d'une progression ou d'un rappel : texte, puis ligne d'origine. Aucun rôle ne les sépare, d'où la classe. */
   entry(section: Locator, text: string): Locator {

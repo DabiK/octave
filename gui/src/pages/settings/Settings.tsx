@@ -1,5 +1,6 @@
 import { navigate } from "../../app/history.ts";
 import type { Section } from "../../app/route.ts";
+import { Discover, type DiscoveryRequest } from "./Discover.tsx";
 import { Sandbox } from "./Sandbox.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
@@ -11,46 +12,60 @@ import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider } from "../../compo
 import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
-const sections = [["providers", "Fournisseurs"], ["model", "Modèle, effort et contexte"], ["sandbox", "Sandbox des sous-agents"], ["appearance", "Apparence"]] as const;
+const sections = [["providers", "Providers"], ["model", "Model, effort and context"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["appearance", "Appearance"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
-export function Settings({ state, client, live, theme, section = "providers" }: { section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
+export function Settings({ state, client, live, theme, discoveryRequest, section = "providers" }: { discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
+  // Another engine or the CLI can change this installation's opt-in.
+  useEffect(() => {
+    if (!live || section !== "discovery") return;
+    const refresh = () => { void client.request({ type: "settings" }); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [client, live, section]);
   const request = useRequest(client);
   const settings = state.settings, compaction = settings?.compaction;
   const usage = useProviderUsage(state, client, live && section === "providers");
   return (
     <div class="settings">
-      <nav class="settings-nav" aria-label="Rubriques">
+      <nav class="settings-nav" aria-label="Sections">
         {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => navigate({ page: "settings", section: id }, { replace: id === section })}>{label}</button>)}
       </nav>
       <section class="settings-body">
-        <h1 class="settings-title">Réglages</h1>
-        <p class="sub">Chaque ligne indique où la valeur est enregistrée.</p>
+        <h1 class="settings-title">Settings</h1>
+        <p class="sub">Each row shows where the setting is saved.</p>
         {section === "appearance" && (
           <>
-            <h2 class="settings-heading">Apparence</h2>
+            <h2 class="settings-heading">Appearance</h2>
             <div class="provider row-like"><div class="provider-head">
-              <div class="grow-wide"><div class="provider-name" id="theme-label">Thème</div><div class="sub">« Système » suit le réglage clair ou sombre de l’ordinateur.</div></div>
-              <span class="pill plain">Cette application</span>
+              <div class="grow-wide"><div class="provider-name" id="theme-label">Theme</div><div class="sub">“System” follows your computer’s light or dark mode.</div></div>
+              <span class="pill plain">This app</span>
               <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
                 {THEMES.map(id => <button key={id} role="radio" aria-checked={chosen === id} class={chosen === id ? "on" : ""} disabled={!theme} onClick={() => theme?.set(id)}>{THEME_LABEL[id]}</button>)}
               </div>
             </div></div>
           </>
         )}
-        {!settings && section !== "appearance" && <p class="muted pad-top">{live ? "Ce moteur ne publie pas ses réglages." : "Réglages indisponibles hors ligne."}</p>}
+        {!settings && section !== "appearance" && <p class="muted pad-top">{live ? "This engine does not report its settings." : "Settings unavailable offline."}</p>}
+        {settings && section === "discovery" && (
+          <>
+            <h2 class="settings-heading">Discover</h2>
+            <Discover discovery={settings.discovery} request={discoveryRequest} live={live} />
+          </>
+        )}
         {settings && section === "sandbox" && <Sandbox state={state} client={client} live={live} />}
         {settings && section === "providers" && (
           <>
-            <h2 class="settings-heading">Fournisseurs</h2>
+            <h2 class="settings-heading">Providers</h2>
             {settings.providers.map(provider => (
               <div key={provider.id}>
                 <Provider provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />
                 {provider.connection !== "none" && (
                   <details class="usage-fold">
-                    <summary class="sub">Quotas et consommation de {provider.name}</summary>
+                    <summary class="sub">Quotas and usage for {provider.name}</summary>
                     <ProviderAnalytics usage={state.providerUsage} providerId={provider.id} error={usage.error} live={live} />
                   </details>
                 )}
@@ -61,25 +76,25 @@ export function Settings({ state, client, live, theme, section = "providers" }: 
         )}
         {settings && section === "model" && (
           <>
-            <h2 class="settings-heading">Modèle et effort</h2>
-            <p class="sub">Le modèle, l’effort et le seuil de compactage de cette session se règlent depuis la zone de saisie et son panneau Contexte.</p>
+            <h2 class="settings-heading">Model and effort</h2>
+            <p class="sub">Change this session’s model, effort and compaction threshold in the composer and its Context panel.</p>
             <div class="provider row-like"><div class="provider-head">
-              <div class="grow-wide"><label class="provider-name" for="defaut-modele">Modèle par défaut</label><div class="sub">Pour les prochaines sessions, dans tous tes projets.</div></div>
+              <div class="grow-wide"><label class="provider-name" for="defaut-modele">Default model</label><div class="sub">For future sessions in all projects.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
-              <ModelSelect id="defaut-modele" value={settings.defaults.model ?? ""} settings={settings} empty="Réglage d’origine" disabled={request.busy || !live} onChange={model => request.run({ type: "set_default", model })} />
+              <ModelSelect id="defaut-modele" value={settings.defaults.model ?? ""} settings={settings} empty="Original setting" disabled={request.busy || !live} onChange={model => request.run({ type: "set_default", model })} />
             </div></div>
             <div class="provider row-like"><div class="provider-head">
-              <div class="grow-wide"><label class="provider-name" for="defaut-effort">Effort par défaut</label><div class="sub">Pour les prochaines sessions.</div></div>
+              <div class="grow-wide"><label class="provider-name" for="defaut-effort">Default effort</label><div class="sub">For future sessions.</div></div>
               <span class="pill plain">Global · {settings.storage}</span>
-              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Réglage d’origine (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
+              <EffortSelect id="defaut-effort" value={settings.defaults.effort ?? ""} levels={EFFORT_CHOICES} empty="Original setting (max)" disabled={request.busy || !live} onChange={effort => request.run({ type: "set_default", effort })} />
             </div></div>
-            <h2 class="settings-heading">Compactage automatique</h2>
-            {!compaction && <p class="sub pad-top">Ce moteur ne publie pas le réglage du compactage automatique.</p>}
+            <h2 class="settings-heading">Auto-compaction</h2>
+            {!compaction && <p class="sub pad-top">This engine does not report its auto-compaction setting.</p>}
             {compaction && (
               <div class="provider row-like"><div class="provider-head">
-                <div class="grow-wide"><label class="provider-name" for="defaut-seuil">Seuil par défaut</label><div class="sub">Pour les prochaines sessions ; la fenêtre de leur modèle le borne.</div></div>
+                <div class="grow-wide"><label class="provider-name" for="defaut-seuil">Default threshold</label><div class="sub">For future sessions, up to the model’s context window.</div></div>
                 <span class="pill plain">Global · {settings.storage}</span>
-                <CompactSelect id="defaut-seuil" value={settings.defaults.compactAt} automatic={compaction.automatic ?? compaction.window} origin="Seuil d’origine du modèle"
+                <CompactSelect id="defaut-seuil" value={settings.defaults.compactAt} automatic={compaction.automatic ?? compaction.window} origin="Model’s original threshold"
                   disabled={request.busy || !live} onChange={compactAt => request.run({ type: "set_default", compactAt })} />
               </div></div>
             )}

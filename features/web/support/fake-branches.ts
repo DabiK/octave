@@ -46,9 +46,9 @@ export class FakeBranches implements EngineBranches {
 
   async settleBranch(id: string, action: "merge" | "discard"): Promise<void> {
     const branch = this.find(id);
-    if (branch.running) throw new AgentRunError("La branche travaille encore : attendez sa remise.");
+    if (branch.running) throw new AgentRunError("The branch is still running. Wait for it to finish.");
     if (action === "merge") {
-      if (branch.files.some(file => this.merged.has(file))) throw new AgentRunError("Conflit de fusion : vérifiez les fichiers du parent. La branche reste disponible.");
+      if (branch.files.some(file => this.merged.has(file))) throw new AgentRunError("Merge conflict. Check the parent files. The branch remains available.");
       for (const file of branch.files) this.merged.add(file);
     }
     this.open.splice(this.open.indexOf(branch), 1);
@@ -57,7 +57,7 @@ export class FakeBranches implements EngineBranches {
 
   private find(id: string): FakeBranch {
     const branch = this.open.find(item => item.id === id);
-    if (!branch) throw new AgentRunError("Branche isolée indisponible.");
+    if (!branch) throw new AgentRunError("Isolated branch unavailable.");
     return branch;
   }
 }

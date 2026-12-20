@@ -67,7 +67,7 @@ assert not (await autre.status())['running']`,
   ];
   const notices: boolean[] = [];
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
-    notices.push(JSON.stringify(context.messages).includes("[Processus terminé"));
+    notices.push(JSON.stringify(context.messages).includes("[Process exited"));
     return reply(model, scripts.shift());
   } }, selector, undefined, { cwd: dir });
   await session.run("tester");
@@ -137,7 +137,7 @@ test("Un modèle texte et un fichier invalide produisent une erreur récupérabl
         if (!step++) return reply(model, "await repl.image('faux.png')");
         const last = ctx.messages.at(-1);
         assert.ok(last?.role === "toolResult" && last.isError);
-        assert.match(JSON.stringify(last.content), vision ? /non reconnu/ : /ne prend pas en charge/);
+        assert.match(JSON.stringify(last.content), vision ? /Unrecognized image format/ : /does not support images/);
         return reply(model);
       }
     }, selector, undefined, { cwd });
@@ -226,7 +226,7 @@ assert (await asyncio.gather(q2.wait(), q2.wait())) == ["libre", "libre"]`,
       childCalls++;
       return reply(model, "await task.finish(dict(status='done', artifact=42, checks=[], remaining=[]))");
     }
-    notices.push(JSON.stringify(context.messages).includes("Réponse utilisateur disponible"));
+    notices.push(JSON.stringify(context.messages).includes("User answer available"));
     return reply(model, scripts.shift());
   } }, selector, undefined, { cwd: folder(t), maxModelCalls: 4, onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; } });
   t.after(() => session.close());
@@ -243,7 +243,7 @@ assert (await asyncio.gather(q2.wait(), q2.wait())) == ["libre", "libre"]`,
   assert.deepEqual(notices, [false, true, false]);
   assert.equal(childCalls, 1);
   assert.equal(session.runtime.hasActiveHostRequest, false);
-  assert.throws(() => session.user.answer("q2", "autre"), /expirée/);
+  assert.throws(() => session.user.answer("q2", "autre"), /expired/);
 });
 
 test("La recherche web fournit des liens directs et la lecture extrait le texte visible", async t => {
@@ -263,11 +263,11 @@ with patch.dict(os.environ, {"HARNESS_NETWORK_MODE": "enabled"}):
         assert page.links == ["https://exemple.org/b"]
     with patch.object(w, "_fetch", return_value=("https://exemple.org", "text/html", "<title>Accès limité</title>")):
         try: await web.search("test")
-        except RuntimeError as e: assert "Aucun résultat" in str(e)
+        except RuntimeError as e: assert "No usable Bing results" in str(e)
         else: assert False
     with patch.object(w.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.1", 80))]), patch.object(w.socket, "socket") as sock:
         try: await web.read("http://exemple.org")
-        except ValueError as e: assert "non publique" in str(e)
+        except ValueError as e: assert "Non-public network address" in str(e)
         else: assert False
         sock.assert_not_called()
     # Dans la VM, l'adresse fictive du DNS invité passe : l'hôte juge la destination réelle.
@@ -285,7 +285,7 @@ with patch.dict(os.environ, {"HARNESS_NETWORK_MODE": "enabled"}):
 with patch.dict(os.environ, {"HARNESS_NETWORK_MODE":"disabled"}):
     for op in [web.search("x"), web.read("https://exemple.org/")]:
         try: await op
-        except RuntimeError as e: assert "désactivé" in str(e)
+        except RuntimeError as e: assert "disabled" in str(e)
         else: assert False`);
   assert.equal(result.status, "ok", JSON.stringify(result.error));
 });
@@ -300,10 +300,10 @@ test("Interrompre une attente ferme la question et laisse le Python réutilisabl
     seen.push(event.type);
     if (event.type === "question") setTimeout(() => session.interrupt(), 30);
   }, true);
-  await assert.rejects(session.runTurn("demander"), /interrompu/);
+  await assert.rejects(session.runTurn("demander"), /interrupted/);
   assert.deepEqual(seen, ["question", "expired"]);
   assert.equal(session.runtime.hasActiveHostRequest, false);
-  assert.throws(() => session.user.answer("q1", "tardive"), /expirée/);
+  assert.throws(() => session.user.answer("q1", "tardive"), /expired/);
   assert.equal(await session.runTurn("suivant"), "fini");
   assert.match(JSON.stringify(session.agent.state.messages.at(-2)), /42/);
 });
@@ -328,7 +328,7 @@ test("Un sous-agent ne peut ni questionner ni notifier la personne", async t => 
 from harness_user import user
 for op in (user.ask("Version ?", options=["V2", "V3"]), user.notify("Information")):
     try: await op
-    except RuntimeError as e: assert "réservé au principal" in str(e), e
+    except RuntimeError as e: assert "Only the main agent can use dialogue" in str(e), e
     else: assert False
 await task.finish(dict(status="done", artifact="refusé", checks=[], remaining=[]))`];
   const main = [`r = await task.wait(await task.spawn("demander"))
@@ -354,7 +354,7 @@ test("Une réponse reçue pendant la dernière décision précède la remise", a
         session.user.answer("q1", "nouveau");
         return reply(model, structured ? 'await task.finish(dict(status="done",artifact="ancien",checks=[],remaining=[]))' : undefined);
       }
-      assert.match(JSON.stringify(context.messages.at(-1)), /Réponse utilisateur disponible/);
+      assert.match(JSON.stringify(context.messages.at(-1)), /User answer available/);
       return reply(model, 'await task.finish(dict(status="done",artifact=q.answer,checks=[],remaining=[]))');
     } }, selector, undefined, { cwd: folder(t), maxModelCalls: 3 });
     session.user.connect(() => {}, true);

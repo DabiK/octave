@@ -47,15 +47,15 @@ When("je copie mon message {texte}", async function (this: OctaveWorld, text: st
 // Vérifications.
 
 Then("la réponse {texte} confirme la copie", async function (this: OctaveWorld, text: string) {
-  await expect(copy(this).ofAnswer(text)).toHaveAccessibleName("Copié");
+  await expect(copy(this).ofAnswer(text)).toHaveAccessibleName("Copied");
 });
 
 Then("mon message {texte} confirme la copie", async function (this: OctaveWorld, text: string) {
-  await expect(copy(this).ofMessage(text)).toHaveAccessibleName("Copié");
+  await expect(copy(this).ofMessage(text)).toHaveAccessibleName("Copied");
 });
 
 Then("la réponse {texte} dit que la copie est impossible", async function (this: OctaveWorld, text: string) {
-  await expect(copy(this).ofAnswer(text)).toHaveAccessibleName("Copie impossible");
+  await expect(copy(this).ofAnswer(text)).toHaveAccessibleName("Copy failed");
 });
 
 Then("le presse-papiers contient :", async function (this: OctaveWorld, text: string) {
@@ -67,7 +67,7 @@ Then("le presse-papiers contient {texte}", async function (this: OctaveWorld, te
 });
 
 Then("mon message {texte} propose de copier seulement l'extrait", async function (this: OctaveWorld, text: string) {
-  await expect(copy(this).ofMessage(text)).toHaveAccessibleName("Copier l’extrait");
+  await expect(copy(this).ofMessage(text)).toHaveAccessibleName("Copy excerpt");
 });
 
 Then("le presse-papiers contient le texte affiché de mon message {texte}, plus court que le message envoyé", async function (this: OctaveWorld, text: string) {
@@ -77,7 +77,7 @@ Then("le presse-papiers contient le texte affiché de mon message {texte}, plus 
   expect(sentLong.get(this)!.startsWith(shown.slice(0, 1000))).toBe(true);
 });
 
-Then("le fil propose {int} bouton « Copier le message » et {int} bouton « Copier la réponse »", async function (this: OctaveWorld, messages: number, answers: number) {
+Then("le fil propose {int} bouton « Copy message » et {int} bouton « Copy response »", async function (this: OctaveWorld, messages: number, answers: number) {
   await expect(copy(this).messageButtons).toHaveCount(messages);
   await expect(copy(this).answerButtons).toHaveCount(answers);
 });

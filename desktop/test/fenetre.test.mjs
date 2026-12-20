@@ -63,7 +63,7 @@ function startEntry(box, extra = [], options = {}) {
 /** Attend que le moteur ait démarré sous le point d'entrée, puis relève l'arbre de ses processus. */
 async function engineStarted(t, { child, output }) {
   await new Promise((done, fail) => {
-    const look = () => { if (/Fichier de connexion : /.test(output.stderr)) done(); };
+    const look = () => { if (/Connection file: /.test(output.stderr)) done(); };
     child.stderr.on("data", look);
     child.once("exit", () => fail(new Error(`point d'entrée sorti : ${output.stderr}`)));
     look();
@@ -132,7 +132,7 @@ function windowState(app) {
 async function threadPage(app) {
   const page = await app.firstWindow();
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/sessions\/[0-9a-f-]+$/, { timeout: 60_000 });
-  await page.getByRole("region", { name: "Zone de saisie", exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByRole("region", { name: "Composer", exact: true }).waitFor({ timeout: 60_000 });
   return page;
 }
 
@@ -307,7 +307,7 @@ test("si le lanceur échoue, l'app quitte et l'erreur reste au terminal", timeou
   const entry = startEntry(box, ["--model", "openai/modele-inexistant"]);
   const { code } = await entry.exited;
   assert.notEqual(code, 0);
-  assert.match(entry.output.stderr, /\[erreur\] Modèle inconnu du catalogue Pi : openai\/modele-inexistant/);
+  assert.match(entry.output.stderr, /\[error\] Unknown model in the Pi catalog: openai\/modele-inexistant/);
   assert.doesNotMatch(entry.output.stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
 });
 
@@ -320,7 +320,7 @@ test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit",
   t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
   process.kill(launcher[0].pid, "SIGKILL");
   assert.deepEqual(await exited, { code: 1, signal: null });
-  assert.match(output.stderr, /\[erreur\] Lanceur arrêté par SIGKILL\./);
+  assert.match(output.stderr, /\[error\] Launcher stopped by SIGKILL\./);
 });
 
 /** Un port que Chromium refuse de charger (ERR_UNSAFE_PORT) et que le lanceur peut ouvrir. */
@@ -347,7 +347,7 @@ test("si la page ne se charge pas, l'app arrête tout en échec sans afficher la
   const { code } = await entry.exited;
   clearInterval(watch);
   assert.notEqual(code, 0);
-  assert.match(entry.output.stderr, /\[erreur\] Page du lanceur injoignable \(ERR_UNSAFE_PORT\)\./);
+  assert.match(entry.output.stderr, /\[error\] Could not reach the launcher page \(ERR_UNSAFE_PORT\)\./);
   assert.doesNotMatch(entry.output.stderr, /#cle=[^…]/, "la clé du lien ne s'affiche jamais");
   assert.ok([...seen.values()].some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")), "le moteur avait démarré");
   assert.deepEqual(await allGone([...seen.keys()]), [], "lanceur, moteur et kernel arrêtés");
@@ -407,7 +407,7 @@ test("un lien refusé arrête l'app en échec sans afficher la clé", timeout, a
   box.env.OCTAVE_HOME = fakeHome(box, REFUSED_LINK_LAUNCHER);
   const entry = startEntry(box);
   assert.deepEqual(await entry.exited, { code: 1, signal: null }, entry.output.stderr);
-  assert.match(entry.output.stderr, /\[erreur\] Le lanceur a donné un lien que la fenêtre refuse\./);
+  assert.match(entry.output.stderr, /\[error\] The window rejected the link supplied by the launcher\./);
   assert.doesNotMatch(entry.output.stdout + entry.output.stderr, /secret-essai/, "la clé ne s'affiche jamais");
 });
 
@@ -489,7 +489,7 @@ test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la
   assert.equal(child.exitCode, null, "l'app l'attend");
   await app.evaluate(({ app }) => app.quit()).catch(() => {});
   assert.deepEqual(await Promise.race([exited, sleep(10_000).then(() => "toujours ouverte")]), { code: 1, signal: null });
-  assert.match(output.stderr, /\[erreur\] Le lanceur ne s’est pas encore arrêté/);
+  assert.match(output.stderr, /\[error\] The launcher is still shutting down/);
   assert.deepEqual(await allGone([launcher.pid], 10_000), [], "canal IPC fermé : le lanceur s'arrête");
 });
 

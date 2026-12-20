@@ -12,11 +12,11 @@ export class Addresses {
   async back() { await this.app.page.goBack(); }
   async forward() { await this.app.page.goForward(); }
 
-  get cells() { return this.app.page.getByRole("region", { name: "Liste des cellules" }); }
+  get cells() { return this.app.page.getByRole("region", { name: "Cell list" }); }
   cell(number: number) { return this.cells.getByRole("button", { name: new RegExp(`^${number}\\b`) }); }
   detail(number: number) {
-    return this.app.page.getByRole("region", { name: "Détail de la cellule" }).getByText(new RegExp(`^Cellule ${number}\\b`));
+    return this.app.page.getByRole("region", { name: "Cell details" }).getByText(new RegExp(`^Cell ${number}\\b`));
   }
-  get unknown() { return this.app.page.getByRole("heading", { name: "Adresse inconnue" }); }
-  get returnButton() { return this.app.page.getByRole("button", { name: "Revenir à la session", exact: true }); }
+  get unknown() { return this.app.page.getByRole("heading", { name: "Unknown address" }); }
+  get returnButton() { return this.app.page.getByRole("button", { name: "Return to session", exact: true }); }
 }

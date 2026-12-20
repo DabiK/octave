@@ -20,7 +20,7 @@ export class SessionList {
     this.page = sidebar.page;
     this.root = sidebar.root;
     this.sidebar = sidebar;
-    this.search = sidebar.root.getByRole("searchbox", { name: "Rechercher une session" });
+    this.search = sidebar.root.getByRole("searchbox", { name: "Search sessions" });
   }
 
   /** Noms des dossiers, dans l'ordre de la barre : les titres de la liste nommée par le titre « Sessions ». */
@@ -36,7 +36,7 @@ export class SessionList {
 
   /** Listes des sessions dépliées : celle d'un dossier, ou toutes. */
   private sessions(folder?: string): Locator {
-    return this.root.getByRole("list", { name: folder === undefined ? /^Sessions de / : `Sessions de ${folder}`, exact: true });
+    return this.root.getByRole("list", { name: folder === undefined ? /^Sessions in / : `Sessions in ${folder}`, exact: true });
   }
 
   /** Titres des sessions affichées dans un dossier, ou dans toute la liste. */
@@ -55,14 +55,14 @@ export class SessionList {
 
   /** Flèche d'une session qui a des agents à montrer, ou à découvrir dans son journal : « Déplier » ou « Replier » suivi du titre, et son `aria-expanded`. */
   sessionFold(title: string): Locator {
-    return this.session(title).getByRole("button", { name: new RegExp(`^(Déplier|Replier) ${escape(title)}$`) });
+    return this.session(title).getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${escape(title)}$`) });
   }
 
   /** État écrit à droite de la session : « prête », « ouverte », « il y a 3 jours »… */
   sessionState(title: string): Locator { return this.sessionButton(title).locator(".nav-state"); }
 
   /** Liste des sous-agents déroulés sous une session. */
-  private agents(title: string): Locator { return this.session(title).getByRole("list", { name: `Agents de ${title}`, exact: true }); }
+  private agents(title: string): Locator { return this.session(title).getByRole("list", { name: `Agents in ${title}`, exact: true }); }
 
   /** Noms des sous-agents déroulés sous une session, dans l'ordre. */
   agentNames(title: string): Locator { return this.agents(title).locator(".ellipsis"); }
@@ -77,5 +77,5 @@ export class SessionList {
   get currentAgents(): Locator { return this.sidebar.agentLists.locator("[aria-current=true]"); }
 
   /** Sous-agents de toute la liste encore affichés « en cours ». */
-  get runningAgents(): Locator { return this.sidebar.agentLists.locator(".nav-state").filter({ hasText: "en cours" }); }
+  get runningAgents(): Locator { return this.sidebar.agentLists.locator(".nav-state").filter({ hasText: "running" }); }
 }

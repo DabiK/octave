@@ -7,20 +7,20 @@ Fonctionnalité: Variables Python des agents
 
   Scénario: la page range les variables lues par agent
     Étant donné le Python de la session qui contient :
-      | nom      | type | aperçu            |
-      | fichiers | list | <14 éléments> […] |
-      | notes    | dict | <2 éléments> {…}  |
+      | nom      | type | aperçu         |
+      | fichiers | list | <14 items> […] |
+      | notes    | dict | <2 items> {…}  |
     Et le Python du worker « revue » qui contient :
       | nom        | type | aperçu |
       | trouvaille | int  | 42     |
     Et l'interface ouverte sur la session
     Quand j'ouvre la vue des variables
     Alors le panneau des variables montre :
-      | nom      | type | taille      | aperçu            |
-      | fichiers | list | 14 éléments | <14 éléments> […] |
-      | notes    | dict | 2 clés      | <2 éléments> {…}  |
+      | nom      | type | taille   | aperçu         |
+      | fichiers | list | 14 items | <14 items> […] |
+      | notes    | dict | 2 keys   | <2 items> {…}  |
     Quand j'ouvre la variable « fichiers »
-    Alors le détail de la variable « fichiers » est ouvert, de type « list · 14 éléments »
+    Alors le détail de la variable « fichiers » est ouvert, de type « list · 14 items »
     Quand je relis les variables
     Alors aucune variable n'est ouverte dans le panneau des variables
     Quand je choisis le Python de « revue »
@@ -46,9 +46,9 @@ Fonctionnalité: Variables Python des agents
       | compteur | int  |        | 2      |
     Et le panneau des variables ne repère aucune variable
     Quand une cellule de la session change ces variables :
-      | nom      | type | aperçu              |
-      | compteur | int  | 3                   |
-      | nouveau  | list | <2 éléments> [1, 2] |
+      | nom      | type | aperçu           |
+      | compteur | int  | 3                |
+      | nouveau  | list | <2 items> [1, 2] |
     Alors le panneau des variables repère « compteur » et « nouveau » comme nouvelles ou modifiées
     Et le panneau des variables annonce un instantané de 2 noms dont 2 nouveaux ou modifiés
     Quand une cellule de la session change ces variables :
@@ -58,9 +58,9 @@ Fonctionnalité: Variables Python des agents
     Quand la session termine le tour resté ouvert
     Alors le panneau des variables ne repère aucune variable
     Et le panneau des variables montre :
-      | nom      | type  | taille     | aperçu              |
-      | compteur | float |            | 3                   |
-      | nouveau  | list  | 2 éléments | <2 éléments> [1, 2] |
+      | nom      | type  | taille  | aperçu           |
+      | compteur | float |         | 3                |
+      | nouveau  | list  | 2 items | <2 items> [1, 2] |
 
   Scénario: un instantané en direct garde ouvert le détail lu au repos
     Étant donné le Python de la session qui contient :

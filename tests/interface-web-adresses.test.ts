@@ -169,7 +169,7 @@ test("le premier message est réservé au moteur et au journal lancés, même ap
   await launcher.open("/projet");
   assert.deepEqual(calls.at(-1), [link, false]);
   link = "http://ailleurs.test" + base + hash;
-  await assert.rejects(launcher.open("/projet"), /illisible/);
+  await assert.rejects(launcher.open("/projet"), /Invalid launcher response/);
 });
 
 /** Stockage de session en mémoire, comme sessionStorage. */

@@ -74,7 +74,7 @@ Fonctionnalité: Fil de la session
     Et la cellule 2 du fil indique sa durée
     Et la cellule 2 du fil montre la sortie « 42 » sur « stdout »
     Et la cellule 3 du fil est en erreur
-    Et la cellule 3 du fil montre la sortie « ModuleNotFoundError: No module named 'elf' » sur « erreur »
+    Et la cellule 3 du fil montre la sortie « ModuleNotFoundError: No module named 'elf' » sur « error »
     Et la cellule 4 du fil est en erreur
     Et la cellule 4 du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer
 
@@ -107,7 +107,7 @@ Fonctionnalité: Fil de la session
     Quand j'envoie le message « bonjour »
     Alors le fil montre la réponse « Réponse à bonjour »
     Quand la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand le moteur redevient joignable
     Alors le bandeau de connexion a disparu
     Quand je déplie les cellules du fil
@@ -132,9 +132,9 @@ Fonctionnalité: Fil de la session
     Et l'interface ouverte sur la session
     Quand j'ouvre l'accès rapide aux cellules
     Alors l'accès rapide liste, de la plus récente à la plus ancienne :
-      | Cellule 3 · conclure       |
-      | Cellule 1 · lire les tests |
+      | Cell 3 · conclure          |
+      | Cell 1 · lire les tests    |
     Quand j'ouvre l'agent « relecteur » dans la barre latérale
     Et j'ouvre l'accès rapide aux cellules
     Alors l'accès rapide liste, de la plus récente à la plus ancienne :
-      | Cellule 2 · relire le module |
+      | Cell 2 · relire le module    |

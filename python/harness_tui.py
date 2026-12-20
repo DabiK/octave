@@ -15,7 +15,7 @@ def _preview(value, depth=0):
         return "str", _json.dumps(value[:96], ensure_ascii=False) + ("…" if _b.len(value) > 96 else "")
     if kind is _b.int:
         bits = _b.int.bit_length(value)
-        return "int", _b.str(value) if bits < 512 else "<entier de %d bits>" % bits
+        return "int", _b.str(value) if bits < 512 else "<%d-bit integer>" % bits
     if kind is _b.float:
         return "float", _b.repr(value)
     for cls, name in ((_b.list, "list"), (_b.tuple, "tuple"), (_b.dict, "dict"),
@@ -31,11 +31,11 @@ def _preview(value, depth=0):
                 else:
                     parts = [_preview(cls.__getitem__(value, i), 1)[1] for i in _b.range(_b.min(count, 3))]
                     body = "[" + ", ".join(parts) + (", …" if count > 3 else "") + "]"
-                preview = "<%d éléments> " % count + body
+                preview = "<%d items> " % count + body
                 return name, preview[:240] + ("…" if _b.len(preview) > 240 else "")
-            return name, "<%d éléments ; contenu non inspecté>" % count
+            return name, "<%d items, contents not inspected>" % count
     # Even __class__, metaclass.__name__, __repr__ and __len__ may execute user code.
-    return "objet personnalisé/module/fonction", "<non inspecté>"
+    return "custom object/module/function", "<not inspected>"
 
 
 def snapshot(namespace):
@@ -74,7 +74,7 @@ def _item(value, index):
         pair = _b.next(_it.islice(_b.dict.items(value), index, index + 1), None)
         if pair is not None:
             return pair[1]
-    raise _b.ValueError("Chemin indisponible dans cet instantané.")
+    raise _b.ValueError("Path unavailable in this snapshot.")
 
 
 def detail(namespace, name, path_json="[]", offset=0):
@@ -83,12 +83,12 @@ def detail(namespace, name, path_json="[]", offset=0):
             or _b.type(path) is not _b.list or _b.len(path) > 8
             or _b.any(_b.type(i) is not _b.int or i < 0 or i >= 10000 for i in path)
             or _b.type(offset) is not _b.int or offset < 0 or offset > 10000):
-        raise _b.ValueError("Demande d’inspection invalide.")
+        raise _b.ValueError("Invalid inspection request.")
     missing = _b.object()
     value = _b.next((v for k, v in _it.islice(_b.dict.items(namespace), 100000)
                     if _b.type(k) is _b.str and k == name), missing)
     if value is missing:
-        raise _b.ValueError("Variable absente de cet instantané borné.")
+        raise _b.ValueError("Variable missing from this bounded snapshot.")
     for index in path:
         value = _item(value, index)
     kind = _b.type(value)

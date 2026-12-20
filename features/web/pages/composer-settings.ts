@@ -8,8 +8,8 @@ export class ComposerSettings {
 
   constructor(page: Page) {
     this.page = page;
-    this.model = page.getByRole("combobox", { name: "Modèle de la session", exact: true });
-    this.effort = page.getByRole("combobox", { name: "Effort de raisonnement", exact: true });
+    this.model = page.getByRole("combobox", { name: "Session model", exact: true });
+    this.effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
   }
 
   /** Libellé de l'option affichée par une liste de choix. */

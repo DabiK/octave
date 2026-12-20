@@ -23,5 +23,5 @@ export function acceptCompaction(world: OctaveWorld, outcome: CompactionOutcome)
 
 /** Session lancée avec `--compaction off` : elle refuse la demande, comme la vraie. */
 export function withoutCompaction(world: OctaveWorld): void {
-  world.engine.bind({ compact() { throw new AgentRunError("Compaction désactivée pour cette session."); } });
+  world.engine.bind({ compact() { throw new AgentRunError("Compaction is disabled for this session."); } });
 }

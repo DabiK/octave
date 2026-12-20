@@ -59,9 +59,9 @@ export function windowArgs(argv, defaultApp) {
     const arg = rest[index];
     if (arg === "--cwd") {
       const value = rest[++index];
-      if (folder !== undefined || !value || value.startsWith("--")) throw new Error("--cwd attend un dossier, une seule fois.");
+      if (folder !== undefined || !value || value.startsWith("--")) throw new Error("Specify --cwd only once, followed by a folder.");
       folder = value;
-    } else if (removedGuiOption(arg)) throw new Error(`${arg} n’est plus disponible. Lancez Octave sans cette option.`);
+    } else if (removedGuiOption(arg)) throw new Error(`${arg} is no longer available. Start Octave without this option.`);
     else launcher.push(arg);
   }
   return folder === undefined ? { launcher } : { folder, launcher };
@@ -69,7 +69,7 @@ export function windowArgs(argv, defaultApp) {
 
 /** Dossier de travail : `--cwd`, sinon le dossier courant, mais jamais la racine par défaut (app ouverte depuis le Finder). */
 export function workFolder(folder, cwd) {
-  if (folder === undefined && resolve(cwd) === "/") throw new Error("Aucun dossier de travail : lancez la fenêtre depuis un projet, ou avec --cwd.");
+  if (folder === undefined && resolve(cwd) === "/") throw new Error("No working folder. Start the window from a project or use --cwd.");
   return resolve(cwd, folder ?? ".");
 }
 

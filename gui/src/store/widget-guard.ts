@@ -13,9 +13,9 @@ export function withinRate(times: readonly number[], now: number, perSecond: num
 
 /** Un brouillon suit un geste dans le widget (geste récent, focus dans son cadre), au plus un toutes les 2 s ; sinon le motif du refus. */
 export function draftRefusal(text: unknown, gesture: boolean, lastAt: number, now: number): string | undefined {
-  if (typeof text !== "string" || !text.trim()) return "Brouillon vide ignoré.";
-  if (!gesture) return "Brouillon ignoré : il doit suivre un clic ou une touche dans le widget.";
-  if (now - lastAt < DRAFT_INTERVAL_MS) return "Brouillon ignoré : un toutes les 2 secondes au plus.";
+  if (typeof text !== "string" || !text.trim()) return "Empty draft ignored.";
+  if (!gesture) return "Draft ignored. Click or press a key in the widget first.";
+  if (now - lastAt < DRAFT_INTERVAL_MS) return "Draft ignored. Only one is allowed every 2 seconds.";
   return undefined;
 }
 
@@ -23,8 +23,8 @@ export function draftRefusal(text: unknown, gesture: boolean, lastAt: number, no
 export function emitRefusal(value: unknown): string | undefined {
   let json: string | undefined;
   try { json = JSON.stringify(value ?? null); } catch { json = undefined; }
-  if (json === undefined) return "Événement ignoré : valeur non JSON.";
-  return json.length > EMIT_JSON_CHARS ? "Événement ignoré : 16 Kio au plus." : undefined;
+  if (json === undefined) return "Event ignored. The value is not JSON.";
+  return json.length > EMIT_JSON_CHARS ? "Event ignored. The limit is 16 KiB." : undefined;
 }
 
 /** Une proposition remplit une zone de saisie vide ; sinon elle attend que la personne choisisse de la reprendre. */

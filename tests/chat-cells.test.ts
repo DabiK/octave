@@ -22,7 +22,7 @@ test("cellules : IDs locaux distincts, tours, fermeture workers et générations
   assert.equal(main!.turn, 1);
   assert.equal(main!.closed, false);
   assert.equal(child!.closed, true);
-  assert.match(cells.detail(child!), /copie, runtime fermé/);
+  assert.match(cells.detail(child!), /snapshot, runtime closed/);
   cells.resetSession();
   cells.observe({ type: "cell_start", agentId: "main", cellId: "cell-2", code: "fresh = 3" });
   assert.equal(cells.list().length, 3);
@@ -47,9 +47,10 @@ test("cellules : copie bornée, erreurs conservées, aucune cellule inventée av
   assert.equal(cells.get(1), undefined);
   const cell = cells.list().at(-1)!;
   assert.match(cells.detail(cell), /preuve-erreur/);
+  assert.match(cells.detail(cell), /\[error\]\nValueError/);
   assert.doesNotMatch(cells.detail(cell), /mutated/);
-  assert.match(cells.detail(cell), /Capture hôte tronquée/);
-  assert.match(cells.detail(cell), /unités UTF-16 omises/);
+  assert.match(cells.detail(cell), /Host capture truncated/);
+  assert.match(cells.detail(cell), /UTF-16 units omitted/);
   assert.ok(cells.detail(cell).length < CELL_CODE_LIMIT + 24000);
 });
 
@@ -76,7 +77,7 @@ test("panneau : navigation, largeur/hauteur, détail reste lié à son ID après
   assert.doesNotMatch(panel.render(30).join("\n"), /ancienne cellule/);
   entries = entries.slice(1);
   panel.handleInput("\x1b[H");
-  assert.match(panel.render(30).join("\n"), /expirée/);
+  assert.match(panel.render(30).join("\n"), /expired/);
   assert.doesNotMatch(panel.render(30).join("\n"), /NEVER-SHOW/);
   rows = 8;
   assert.ok(panel.render(18).length <= rows);

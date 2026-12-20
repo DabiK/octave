@@ -16,41 +16,41 @@ import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRo
 import { loadResume, resumeCompaction, resumeDelegation } from "./session-resume.ts";
 import type { EngineHub } from "./engine/hub.ts";
 
-const usage = `Usage : npm --silent start -- "demande"
-  npm run chat (ou npm --silent start -- --chat) : dialogue terminal persistant
-  --chatgpt  Avec --chat, accès ChatGPT uniquement, sans clé API (npm run chatgpt)
-  --chat     /login, /logout, /model, /effort, /help, /exit, /quit ; en TUI : Ctrl+C arrête le tour, deux au repos quittent
-             Aucun délai global par message ou d'inactivité
-  --max-depth 1|2 : profondeur maximale de délégation (défaut 2)
-  --subagents on|off : capacités de sous-agents (défaut on) ; utilisable avec --chat
-  --debug    Avec --chat : diagnostics techniques en plus des messages et actions
-  --serve [--port N] [--allow-origin URL]… [--widgets on|off] : lancer le moteur sur 127.0.0.1 ; --widgets on donne à l'agent les widgets de la page web (la GUI le passe, défaut off)
-  --resume [id] : reprendre une session fermée avec --chat ou --serve
-  --compaction on|off : compaction du contexte dans le chat et le moteur (défaut on)
-  --model fournisseur/modèle, --effort niveau : modèle et effort de la session, avec --chat ou --serve (avant PI_MODEL et les préférences)
-  --attach [dossier de session] : rejoindre le moteur (TUI dans un terminal, client ligne sinon)
-  --sessions Lister les journaux locaux sans accès fournisseur
-  --session UUID [--worker nom|child:N] [--tail N] : inspecter les activités et derniers événements
-  --help     Afficher l'aide sans accès fournisseur
-  --models   Lister les catalogues OpenAI, Codex et OpenCode Go locaux (accès effectif à vérifier auprès du fournisseur)
-OCTAVE_CHILD_SANDBOX=local|gondolin : environnement des enfants (prioritaire sur les réglages).
-HARNESS_TEAM_REMINDER_EVERY=5 : appels modèle du destinataire entre rappels, 0 pour désactiver.
-OCTAVE_COMPACTION_INVITE=60 et OCTAVE_COMPACTION_NET=85 : seuils de compaction en pourcentage.
-  --model-retries N : nouveaux essais d'un appel modèle en erreur passagère (défaut 3, 0 pour aucun) ; --model-retry-max-wait S : attente maximale, en secondes (défaut 60)
-OCTAVE_MODEL_RETRIES, OCTAVE_MODEL_RETRY_MAX_WAIT : les mêmes réglages ; OCTAVE_MODEL_TIMEOUT et OCTAVE_MODEL_IDLE_TIMEOUT : durées totale et sans activité par appel en secondes.
-OCTAVE_CONTEXT_WINDOW : fenêtre de compaction réduite pour les essais, en jetons.
-OCTAVE_WIDGETS=on|off : impose ou coupe les widgets de l'agent (ui.show) d'un moteur, quel que soit --widgets.
-PI_MODEL=provider/model (défaut ${DEFAULT_MODEL} ; un identifiant sans préfixe désigne OpenAI)
-openai : /login openai (ChatGPT) ou OPENAI_API_KEY ; openai-codex : /login openai-codex.
-opencode-go : OPENCODE_GO_API_KEY prioritaire, sinon OPENCODE_API_KEY. Connexions dans HARNESS_AUTH_DIR (défaut ~/.harness).
-Le chat démarre sans clé pour permettre /login ; authentification requise avant tout appel. .env.local chargé si présent.
-Depuis python_repl : await task.models(), h = await task.spawn('tâche', name='analyse', model='provider/model'), await task.wait(h, timeout=1).
-Raisonnement : par défaut max demandé pour le principal et chaque enfant ; /effort le règle dans le chat. Niveau effectif adapté au modèle. thinking omis (héritage) ou 'max' uniquement au spawn.
-Enfants leaf : ${LIMITS.concurrent} simultanés, ${LIMITS.children} au total. Sortie : capacité native du modèle/fournisseur ; aucun plafond d'appels ni délai global du harness. Arrêt manuel : Ctrl-C.`;
+const usage = `Usage: npm --silent start -- "request"
+  npm run chat (or npm --silent start -- --chat) starts a persistent terminal chat.
+  --chatgpt  Use only ChatGPT with --chat, without an API key (npm run chatgpt)
+  --chat     /login, /logout, /model, /effort, /help, /exit, /quit. In the TUI, press Ctrl+C to stop the turn or twice while idle to quit.
+             No overall message or inactivity timeout
+  --max-depth 1|2   Maximum delegation depth (default 2)
+  --subagents on|off   Enable or disable subagents (default on). Works with --chat.
+  --debug    Show technical diagnostics alongside messages and actions in --chat
+  --serve [--port N] [--allow-origin URL]… [--widgets on|off]   Start the engine on 127.0.0.1. Use --widgets on to give the agent web widgets (enabled by the GUI, otherwise off by default).
+  --resume [id]   Resume a closed session with --chat or --serve
+  --compaction on|off   Compact context in chat and the engine (default on)
+  --model provider/model, --effort level   Set the model and effort for --chat or --serve, overriding PI_MODEL and preferences
+  --attach [session directory]   Connect to the engine (TUI in a terminal, line client otherwise)
+  --sessions List local logs without contacting a provider
+  --session UUID [--worker name|child:N] [--tail N]   Inspect activities and recent events
+  --help     Show help without contacting a provider
+  --models   List local OpenAI, Codex and OpenCode Go catalogs. Verify access with the provider.
+OCTAVE_CHILD_SANDBOX=local|gondolin sets the child environment and overrides preferences.
+HARNESS_TEAM_REMINDER_EVERY=5 sets the number of model calls by the recipient between reminders. Set to 0 to disable.
+OCTAVE_COMPACTION_INVITE=60 and OCTAVE_COMPACTION_NET=85 set compaction thresholds as percentages.
+  --model-retries N   Retry model calls after transient failures (default 3, 0 to disable). --model-retry-max-wait S sets the maximum wait in seconds (default 60).
+OCTAVE_MODEL_RETRIES and OCTAVE_MODEL_RETRY_MAX_WAIT set the same options. OCTAVE_MODEL_TIMEOUT and OCTAVE_MODEL_IDLE_TIMEOUT set total and idle timeouts per call in seconds.
+OCTAVE_CONTEXT_WINDOW sets a smaller compaction window for testing, in tokens.
+OCTAVE_WIDGETS=on|off enables or disables agent widgets (ui.show) in the engine, overriding --widgets.
+PI_MODEL=provider/model (default ${DEFAULT_MODEL}). An unprefixed ID selects OpenAI.
+For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use /login openai-codex.
+opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
+Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
+In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
+By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set it to 'max'.
+Up to ${LIMITS.concurrent} concurrent leaf agents and ${LIMITS.children} total. Output uses the native model/provider limit. The harness sets no call cap or global timeout. Press Ctrl-C to stop.`;
 
 async function main(): Promise<void> {
   if (process.argv[2] === "--attach") {
-    if (process.argv.length > 4 || process.argv[3]?.startsWith("--")) throw new AgentRunError("Usage : --attach [dossier de session]");
+    if (process.argv.length > 4 || process.argv[3]?.startsWith("--")) throw new AgentRunError("Usage: --attach [session directory]");
     const { findEngine } = await import("./engine/discovery.ts");
     const info = findEngine(sessionLogRoot(), process.argv[3]);
     if (process.stdin.isTTY && process.stdout.isTTY) {
@@ -64,25 +64,25 @@ async function main(): Promise<void> {
   }
   const parsed = parseSubagentsArgs(process.argv.slice(2));
   const { args, resume } = parsed;
-  if (resume && !args.includes("--chat") && args[0] !== "--serve") throw new AgentRunError("--resume s’utilise avec --chat ou --serve.");
+  if (resume && !args.includes("--chat") && args[0] !== "--serve") throw new AgentRunError("--resume requires --chat or --serve.");
   if (args[0] === "--sessions" || args[0] === "--session") {
     try {
       const root = sessionLogRoot();
       if (args[0] === "--sessions") {
-        if (args.length !== 1) throw new Error("Usage : --sessions");
+        if (args.length !== 1) throw new Error("Usage: --sessions");
         const sessions = await listSessions(root);
-        process.stdout.write(sessions.length ? sessions.map(item => `${item.identity.sessionId}  ${item.status}  ${item.activity}  ${item.identity.startedAt}  ${item.identity.cwd}`).join("\n") + "\n" : `Aucune session dans ${root}\n`);
+        process.stdout.write(sessions.length ? sessions.map(item => `${item.identity.sessionId}  ${item.status}  ${item.activity}  ${item.identity.startedAt}  ${item.identity.cwd}`).join("\n") + "\n" : `No sessions in ${root}\n`);
       } else {
-        if (!args[1] || args.length % 2 !== 0) throw new Error("Usage : --session UUID [--worker nom|child:N] [--tail N]");
+        if (!args[1] || args.length % 2 !== 0) throw new Error("Usage: --session UUID [--worker name|child:N] [--tail N]");
         const options: { worker?: string; tail?: number } = {};
         for (let i = 2; i < args.length; i += 2) {
           if (args[i] === "--worker" && options.worker === undefined) options.worker = args[i + 1];
           else if (args[i] === "--tail" && options.tail === undefined) options.tail = Number(args[i + 1]);
-          else throw new Error("Option d'inspection inconnue ou répétée.");
+          else throw new Error("Unknown or repeated inspection option.");
         }
         process.stdout.write(JSON.stringify(await inspectSession(root, args[1], options), null, 2) + "\n");
       }
-    } catch (error) { throw new AgentRunError(error instanceof Error ? error.message : "Inspection impossible."); }
+    } catch (error) { throw new AgentRunError(error instanceof Error ? error.message : "Inspection failed."); }
     return;
   }
   const chatGPT = args.includes("--chatgpt");
@@ -97,17 +97,17 @@ async function main(): Promise<void> {
   }
   const prompt = args.join(" ").trim();
   const chat = args.includes("--chat") && args.every(arg => ["--chat", "--debug", "--chatgpt"].includes(arg)) && args.filter(arg => arg === "--chat").length === 1;
-  if (chatGPT && (!chat || args.filter(arg => arg === "--chatgpt").length !== 1)) throw new AgentRunError("Usage : --chat --chatgpt");
+  if (chatGPT && (!chat || args.filter(arg => arg === "--chatgpt").length !== 1)) throw new AgentRunError("Usage: --chat --chatgpt");
   const debug = chat && args.includes("--debug");
   const serve = args[0] === "--serve" ? parseServeArgs(args.slice(1)) : undefined;
   const widgets = widgetsEnabled(serve, process.env);
-  if (parsed.compaction && !chat && !serve) throw new AgentRunError("--compaction s’utilise avec --chat ou --serve.");
-  if ((parsed.model || parsed.effort) && !chat && !serve) throw new AgentRunError("--model et --effort s’utilisent avec --chat ou --serve.");
-  if (parsed.model && chatGPT) throw new AgentRunError("--model ne s’utilise pas avec --chatgpt : choisissez le modèle par /model.");
+  if (parsed.compaction && !chat && !serve) throw new AgentRunError("--compaction requires --chat or --serve.");
+  if ((parsed.model || parsed.effort) && !chat && !serve) throw new AgentRunError("--model and --effort require --chat or --serve.");
+  if (parsed.model && chatGPT) throw new AgentRunError("--model cannot be combined with --chatgpt. Choose the model with /model.");
   if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const skippedResumes: string[] = [];
   let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
-    skippedResumes.push(`Sauvegarde ${id} écartée. ${reason}`);
+    skippedResumes.push(`Skipped snapshot ${id}. ${reason}`);
   }) : undefined;
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
   const compactionMode = resumeCompaction(resumeBase?.transcript, parsed.compaction);
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
     }, { oauthOnly: chatGPT }) });
   } catch (error) {
     if (!(error instanceof ModelAuthDirectoryError)) throw error;
-    authStorageNotice = `${error.message} /login et /logout sont indisponibles tant que HARNESS_AUTH_DIR ne désigne pas un dossier privé (0700).`;
+    authStorageNotice = `${error.message} /login and /logout require HARNESS_AUTH_DIR to point to a private directory (0700).`;
     if (!chat) process.stderr.write(`${authStorageNotice}\n`);
   }
   await access.initialize();
@@ -137,14 +137,14 @@ async function main(): Promise<void> {
   const interval = (name: string, fallback: number) => {
     const raw = process.env[name]?.trim();
     if (!raw) return fallback;
-    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " attend un entier de 1 à 86400.");
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " expects an integer from 1 to 86400.");
     return Number(raw);
   };
   const checkpointEvery = interval("OCTAVE_CHECKPOINT_EVERY", 1), timeoutMs = 1000 * interval("OCTAVE_SNAPSHOT_TIMEOUT", 30);
   const retrySettings = modelRetrySettings(parsed, process.env, preferences);
   Object.assign(providerRetry, retrySettings.provider);
   if (Number(process.env.OCTAVE_PROVIDER_RETRIES) > 0) {
-    process.stderr.write("OCTAVE_PROVIDER_RETRIES est ignoré pour les appels des agents. Utilisez OCTAVE_MODEL_RETRIES.\n");
+    process.stderr.write("OCTAVE_PROVIDER_RETRIES is ignored for agent calls. Use OCTAVE_MODEL_RETRIES.\n");
   }
   // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
@@ -192,8 +192,8 @@ async function main(): Promise<void> {
     try {
       log = new SessionLog({ mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
         resumedFrom: previous?.transcript.sessionId,
-        onFailure: () => diagnostic("[journal] Écriture échouée ; observabilité incomplète.") });
-    } catch { throw new AgentRunError("Impossible de créer le journal privé de session. Vérifiez le dossier HARNESS_SESSION_LOG_DIR (0700)."); }
+        onFailure: () => diagnostic("[log] Write failed. Some events may be missing.") });
+    } catch { throw new AgentRunError("Could not create the private session log. Check the HARNESS_SESSION_LOG_DIR directory (0700)."); }
     const currentLog = log;
     if (serve) {
       const { EngineHub } = await import("./engine/hub.ts");
@@ -216,7 +216,7 @@ async function main(): Promise<void> {
         : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
       onTrace(event) {
         currentLog.onTrace(event); ui?.trace(event); hub?.onTrace(event);
-        if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[raisonnement] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limite=${event.thinkingLimitation}` : ""}`);
+        if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[reasoning] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limitation=${event.thinkingLimitation}` : ""}`);
       },
       onAgent(agent, agentId, runtime) {
         currentLog.onAgent(agent, agentId);
@@ -224,7 +224,7 @@ async function main(): Promise<void> {
         hub?.onAgent(agent, agentId);
         pythons?.attach(agentId, agent, runtime);
       } });
-    if ((!chat && !serve) || debug) diagnostic(`[modèle] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
+    if ((!chat && !serve) || debug) diagnostic(`[model] ${session.agent.state.model.provider}/${session.agent.state.model.id}`);
     if (!chat && !serve) session.user.connect(event => {
       process.stderr.write(terminalText(currentLog.mask(renderUserEvent(event))) + "\n");
     }, false);
@@ -234,8 +234,8 @@ async function main(): Promise<void> {
         const { usage } = event.message;
         diagnostic(`[usage] model=${event.message.model} input=${usage.input} output=${usage.output} cacheRead=${usage.cacheRead}`);
       }
-      if (event.type === "tool_execution_start") diagnostic(`[outil] ${event.toolName} id=${event.toolCallId}`);
-      if (event.type === "tool_execution_end") diagnostic(`[outil terminé] id=${event.toolCallId} erreur=${event.isError}`);
+      if (event.type === "tool_execution_start") diagnostic(`[tool] ${event.toolName} id=${event.toolCallId}`);
+      if (event.type === "tool_execution_end") diagnostic(`[tool finished] id=${event.toolCallId} error=${event.isError}`);
     });
     return session;
   };
@@ -248,13 +248,13 @@ async function main(): Promise<void> {
       onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
     else if (serve) {
       const engineLog = log!;
-      diagnostic("Vérification de l’accès…");
+      diagnostic("Checking access…");
       const check = invalidModel ? { state: "missing" as const, note: invalidModel }
         : await access.verifyAccess(session.agent.state.model, controller.signal);
-      diagnostic({ verified: "Prêt", unverified: "Prêt (accès non vérifié)", denied: "Accès refusé", missing: "Accès non configuré" }[check.state]);
+      diagnostic({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
       if (check.note) diagnostic(engineLog.mask(check.note));
       const unavailableReason = check.state === "missing" || check.state === "denied"
-        ? "Accès au modèle indisponible. Lancez npm run chat puis utilisez /login." : undefined;
+        ? "Model access unavailable. Run npm run chat and use /login." : undefined;
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
       hub!.bindSession(session, unavailableReason);
@@ -268,10 +268,10 @@ async function main(): Promise<void> {
         check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;
-        throw new AgentRunError(`Démarrage du moteur impossible${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);
+        throw new AgentRunError(`Could not start the engine${code && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}.`);
       });
       stopServer = server.close;
-      process.stdout.write(`Moteur à l’écoute sur ${server.url}\nFichier de connexion : ${server.path}\n`);
+      process.stdout.write(`Engine listening on ${server.url}\nConnection file: ${server.path}\n`);
       if (!controller.signal.aborted) await once(controller.signal, "abort");
     } else {
       const answer = await session.run(prompt, controller.signal);
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
   } catch (error) {
     outcome = controller.signal.aborted ? "cancelled" : "error";
     if (!serve || !controller.signal.aborted) {
-      log?.error((error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée (diagnostic brut omis).");
+      log?.error((error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Run failed (raw diagnostic omitted).");
       throw error;
     }
   } finally {
@@ -289,14 +289,14 @@ async function main(): Promise<void> {
       try { await session?.close(); } finally { if (hub) await hub.waitForTurn(); }
     } catch (error) {
       outcome = "error";
-      log?.error("Échec de fermeture de la session.");
+      log?.error("Could not close the session.");
       throw error;
     } finally {
       try { log?.finish(outcome === "error" ? "error" : controller.signal.aborted ? "cancelled" : outcome); }
       finally {
         try {
-          if (stopServer) await stopServer("Arrêt du moteur.");
-          else hub?.close("Arrêt du moteur.");
+          if (stopServer) await stopServer("Engine shutting down.");
+          else hub?.close("Engine shutting down.");
         }
         finally {
           ui?.close();
@@ -311,6 +311,6 @@ async function main(): Promise<void> {
 
 try { await main(); }
 catch (error) {
-  if (!(process.argv.includes("--chat") && [130, 143].includes(Number(process.exitCode)))) process.stderr.write(`[erreur] ${(error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Exécution échouée. Vérifiez la configuration et le réseau."}\n`);
+  if (!(process.argv.includes("--chat") && [130, 143].includes(Number(process.exitCode)))) process.stderr.write(`[error] ${(error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Run failed. Check your configuration and network."}\n`);
   process.exitCode ||= 1;
 }

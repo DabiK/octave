@@ -12,7 +12,7 @@ export class ConnectionView {
   get banner(): Locator { return this.app.banner; }
 
   /** Bouton du bandeau qui relance un essai sans attendre. */
-  get retryButton(): Locator { return this.banner.getByRole("button", { name: "Réessayer maintenant" }); }
+  get retryButton(): Locator { return this.banner.getByRole("button", { name: "Retry now" }); }
 
   /** Zone de saisie entière : message, barre et avis. */
   private get area(): Locator { return this.app.composer.area; }
@@ -21,17 +21,17 @@ export class ConnectionView {
   heldText(text: string): Locator { return this.area.getByText(text); }
 
   /** Pastille « Hors ligne » de la saisie. */
-  get offlineChip(): Locator { return this.area.getByText("Hors ligne", { exact: true }); }
+  get offlineChip(): Locator { return this.area.getByText("Offline", { exact: true }); }
 
   /** Mention « Envoi… » tant que le moteur n'a pas confirmé l'arrivée du message. */
-  get sending(): Locator { return this.area.getByText("Envoi…", { exact: true }); }
+  get sending(): Locator { return this.area.getByText("Sending…", { exact: true }); }
 
   /** Avertissements de la saisie (envoi refusé ou non confirmé…). */
   get warnings(): Locator { return this.area.getByRole("alert"); }
 
   /** En-têtes des cellules du fil, quel que soit leur état. */
-  get cellHeaders(): Locator { return this.app.thread.root.getByRole("button", { name: /^Cellule \d+/ }); }
+  get cellHeaders(): Locator { return this.app.thread.root.getByRole("button", { name: /^Cell \d+/ }); }
 
   /** Vues remplacées par leur barrière d'erreur. */
-  get brokenViews(): Locator { return this.app.page.getByRole("button", { name: "Recharger la vue" }); }
+  get brokenViews(): Locator { return this.app.page.getByRole("button", { name: "Reload view" }); }
 }

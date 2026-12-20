@@ -1,4 +1,4 @@
-"""Widgets : surfaces HTML que l'agent compose dans l'interface web."""
+"""Widgets: HTML surfaces the agent creates in the web interface."""
 import asyncio
 import collections
 import contextvars
@@ -12,39 +12,39 @@ from rlm import host_request, host_request_sync
 from rlm.repl import DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES, current_cell_id, detached_context
 from harness_wait import wait_request
 
-_SDK = """Kit JavaScript du widget (objet global octave) :
-- octave.data : dernière donnée poussée par Python ; octave.on('data', d => ...) rappelée à chaque w.update(d), et tout de suite si une donnée existe.
-- octave.subscribe(sujet, v => ...) : état du harnais, poussé à chaque changement (16 abonnements au plus). Rend une fonction de désabonnement.
+_SDK = """Widget JavaScript SDK (global octave object):
+- octave.data: latest data from Python. octave.on('data', d => ...) runs on every w.update(d) and immediately if data already exists.
+- octave.subscribe(topic, v => ...): receive harness state on each change (up to 16 subscriptions). Returns an unsubscribe function.
     'session'   {title, activity: 'idle'|'turn'|'closed', model, effort, gauge: {tokens, window, percent} | null}
     'agents'    [{id, name, parentId, kind: 'main'|'spawn'|'fork', status: 'running'|'done'|'error'|'cancelled', model, objective, cells, resultStatus, durationMs}]
-    'cells'     [{number, agentId, status: 'running'|'ok'|'error'|'interrupted', label, startedAt, endedAt}] (50 dernières, sans sortie)
+    'cells'     [{number, agentId, status: 'running'|'ok'|'error'|'interrupted', label, startedAt, endedAt}] (latest 50, no output)
     'workflows' {runs: [{id, name, origin, status, started, steps: [{id, name, status, depth, started, ended}]}]}
     'lots'      {lots: [{board, id, version, owner, state, title}], spaces: [{name, version}]}
-- octave.emit(nom, valeur) : événement vers ton Python (valeur JSON, 16 Kio au plus). Un gestionnaire w.on(nom, f) y répond
-  aussitôt, même après la fin de ton tour et sans toi (garde-le court : un calcul long passe par await asyncio.to_thread) ;
-  sinon lis-le avec await w.next_event() pendant ta cellule, ou il t'est annoncé à ton prochain tour. Ce tour attend le
-  message suivant de la personne, sauf pour un nom de réveil (ui.show(…, wake=['nom']) ou w.wake_on('nom')) : un clic ou
-  une touche dans le widget t'ouvre alors un tour sans elle, au plus un toutes les 10 s, et un emit sur minuterie jamais.
-- octave.draft(texte) : propose un texte dans la zone de saisie, seulement juste après un clic ou une touche dans le widget
-  (un toutes les 2 s) ; il remplit une zone vide, sinon la personne choisit de le reprendre, et l'envoie elle-même.
-- octave.flow(élément | sélecteur, spec) : dessine un schéma de flux pas à pas (même spec que ui.flow) ; rend {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|None), pulse(from, to, label)}.
-- octave.theme et variables CSS --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (clair ou sombre),
-  plus les couleurs --o-blue --o-violet --o-teal --o-orange --o-yellow --o-slate --o-green --o-red.
-- Styles prêts, aux couleurs de l'interface : button, .o-card, .o-row, .o-stack, .o-muted, .o-tag, .o-dot (.ok .err .run),
+- octave.emit(name, value): send an event to Python (JSON value, up to 16 KiB). A w.on(name, f) handler responds
+  immediately, even after your turn ends, without calling the model. Keep it short and use await asyncio.to_thread for
+  long computations. Otherwise read the event with await w.next_event() in your cell or receive a notice next turn.
+  That turn waits for the next user message unless you register a wake event (ui.show(…, wake=['name']) or w.wake_on('name')).
+  A click or keypress in the widget can then start a turn, at most once every 10 s. Timer events never wake you.
+- octave.draft(text): suggest text in the composer immediately after a click or keypress in the widget (once every 2 s).
+  This fills an empty composer. Otherwise the user chooses whether to use the draft. The user always sends it.
+- octave.flow(element | selector, spec): draw a step-by-step flow diagram (same spec as ui.flow). Returns {step, steps, goTo(n), next(), prev(), update(spec), status(id, 'running'|'done'|'error'|null), pulse(from, to, label)}.
+- octave.theme and CSS variables --bg --panel --raised --line --text --muted --faint --green --red --amber --sans --mono (light or dark),
+  plus colors --o-blue --o-violet --o-teal --o-orange --o-yellow --o-slate --o-green --o-red.
+- Built-in styles matching the interface: button, .o-card, .o-row, .o-stack, .o-muted, .o-tag, .o-dot (.ok .err .run),
   .o-bar > i (style="--v: 0.4"), .o-table.
-Le widget est isolé : aucun réseau, aucune bibliothèque externe, aucun stockage. Écris du HTML, du SVG, du CSS et du JS autonomes.
-Sa hauteur suit son contenu. Il peut être remonté à tout moment : tire tout son état de octave.data et des abonnements."""
+Widgets are isolated, with no network, external libraries or storage. Write self-contained HTML, SVG, CSS and JS.
+Height follows content. Widgets can remount at any time, so derive all state from octave.data and subscriptions."""
 
 
 _NAME = re.compile(r"^\S(?:.{0,62}\S)?$")
 
 
 def _wake_names(wake):
-    """Noms de réveil de ui.show, contrôlés avant l'envoi."""
+    """Validate wake event names before sending ui.show."""
     if wake is None:
         return []
     if isinstance(wake, str) or not all(isinstance(name, str) and _NAME.match(name) for name in wake):
-        raise ValueError("wake : liste de noms d'événement de 1 à 64 caractères, par exemple wake=['analyser']")
+        raise ValueError("wake must be a list of event names, each 1 to 64 characters long, e.g. wake=['analyze']")
     return sorted(set(wake))
 _ERRORS_KEPT = 20
 # Positionné par harness_fork.snapshot_for_resume : seule la copie de reprise accepte de réduire une poignée.
@@ -71,7 +71,7 @@ class _VerifyLimitExceeded(Exception):
 
 
 class _VerifySink:
-    """Puits de vérification : compte les octets sans les garder, et refuse au-delà de sa limite."""
+    """Count bytes without storing them and reject writes above the limit."""
 
     def __init__(self):
         self.written = 0
@@ -88,7 +88,7 @@ class _VerifySink:
 
 
 def _revive(cls, widget_id, title, flow=None):
-    """Recrée une poignée sans requête à l'hôte ni écoute active ; l'état vient de __setstate__."""
+    """Recreate a handle without a host request or active listener. __setstate__ restores its state."""
     handle = cls.__new__(cls)
     Widget.__init__(handle, {"id": widget_id, "title": title})
     if flow is not None:
@@ -102,7 +102,7 @@ def _revive(cls, widget_id, title, flow=None):
 
 
 def rearm():
-    """Réinstalle les écoutes des poignées revenues d'une copie de reprise ; imprime le compte rendu JSON."""
+    """Restore listeners for handles recovered from a snapshot and print the JSON report."""
     gc.collect()
     pending = []
     for ref in _rearmed_pending:
@@ -147,7 +147,7 @@ def rearm():
 
 
 class Widget:
-    """Poignée d'un widget affiché. print(w) donne l'aide-mémoire."""
+    """Handle to a displayed widget. Use print(w) for a quick reference."""
 
     def __init__(self, info):
         self.id = info["id"]
@@ -162,7 +162,7 @@ class Widget:
     def __reduce__(self):
         global _verifying, _reductions
         if not _resume_copy:
-            raise TypeError("Widget local à cette session, non transférable")
+            raise TypeError("This widget belongs to the current session and cannot be transferred")
         _reductions += 1
         flow = None
         if isinstance(self, FlowWidget):
@@ -170,7 +170,7 @@ class Widget:
         if _resume_no_handlers:
             state = {"handlers": {}, "dropped": list(self._handlers), "wake": sorted(self._wake)}
             if self._handlers:
-                state["droppedReason"] = "gestionnaire non sauvegardé : la variable ne se copiait pas avec ses gestionnaires"
+                state["droppedReason"] = "handler was not saved because the variable could not be copied with its handlers"
             return (_revive, (type(self), self.id, self.title, flow), state)
         if _verifying:
             # Pendant la vérification d'un gestionnaire, une poignée atteinte par cycle se réduit sans rien vérifier.
@@ -231,29 +231,30 @@ class Widget:
             self._wake = set(state.get("wake") or ())
 
     def __repr__(self):
-        return (f"Widget(id={self.id!r}, title={self.title!r}) : @w.on('nom') def f(e): … répond seul, même après ton tour ; "
-                "w.wake_on('nom') demande le réveil si le moteur le prend en charge ; "
-                "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(nom), w.wake_off(nom), w.errors(), await w.pin(True), await w.close()")
+        return (f"Widget(id={self.id!r}, title={self.title!r}): @w.on('name') def f(e): … responds automatically, even after your turn. "
+                "w.wake_on('name') requests a wake-up if the engine supports it. "
+                "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(name), w.wake_off(name), w.errors(), await w.pin(True), await w.close()")
 
     def on(self, name, handler=None):
-        """Répondre seul aux octave.emit(name, …) du widget : handler(e) reçoit {'name', 'value', 'at'}.
+        """Respond automatically to octave.emit(name, …) from the widget. handler(e) receives {'name', 'value', 'at'}.
 
-        Le gestionnaire tourne dans ce kernel, hors de toute cellule : il répond pendant ton tour, après sa fin et
-        sans appel au modèle, tant que le widget reste ouvert. Fonction ou coroutine ; les événements passent un par un,
-        dans l'ordre des clics. Il peut appeler w.update, decide, shared ou une autre poignée de widget ; user et team
-        restent réservés au tour, et ses print ne s'affichent nulle part. Garde-le court : un calcul long bloque le
-        kernel, fais-le dans await asyncio.to_thread(f, …). name='*' prend tout événement sans gestionnaire propre.
-        Un nom pris ne passe plus par next_event() ni events(). Une exception n'arrête pas l'écoute : elle t'est annoncée
-        au tour suivant et w.errors() garde sa trace. À la reprise, la poignée ne revient que si elle est dans une variable
-        publique et ses gestionnaires sérialisables (fonctions du module ou méthodes d'objets copiables) ; sinon le widget
-        revient sans eux et tu en es averti. Sans handler, s'emploie en décorateur : @w.on('analyser'). Rend handler.
+        The handler runs in this kernel outside any cell, during and after your turn, without a model call,
+        while the widget is open. A function or coroutine handles one event at a time in click order.
+        It can call w.update, decide, shared or another widget handle. user and team require an active turn,
+        and print output from the handler is hidden. Keep it short. Long computations block the kernel,
+        so use await asyncio.to_thread(f, …). name='*' catches events without a dedicated handler.
+        Handled events bypass next_event() and events(). After an exception, the listener keeps running.
+        You get a notice next turn and w.errors() stores the traceback. On resume, restoring a handle requires
+        a public variable and serializable handlers (module functions or methods on copyable objects).
+        Otherwise the widget returns without its handlers and you receive a warning.
+        Omit handler to use this as a decorator: @w.on('analyze'). Returns handler.
         """
         if handler is None:
             return lambda function: self.on(name, function)
         if not isinstance(name, str) or not _NAME.match(name):
-            raise ValueError("nom d'événement de 1 à 64 caractères requis, ou '*' pour tous")
+            raise ValueError("Expected an event name of 1 to 64 characters, or '*' for all events")
         if not callable(handler):
-            raise TypeError("handler : fonction ou coroutine requise")
+            raise TypeError("handler must be a function or coroutine")
         loop = asyncio.get_running_loop()
         handlers = {**self._handlers, name: handler}
         host_request_sync("ui.listen", {"id": self.id, "names": list(handlers)})
@@ -265,8 +266,8 @@ class Widget:
         return handler
 
     def off(self, name=None):
-        """Retirer le gestionnaire de name, ou tous sans argument. Les événements qu'il n'a pas pris reviennent à w.events().
-        Permis dans un gestionnaire : celui en cours finit son travail."""
+        """Remove the handler for name or omit name to remove all handlers. Unhandled events return to w.events().
+        You can call this inside a handler. The current handler finishes its work."""
         handlers = {} if name is None else {key: value for key, value in self._handlers.items() if key != name}
         host_request_sync("ui.listen", {"id": self.id, "names": list(handlers)})
         self._handlers = handlers
@@ -276,32 +277,32 @@ class Widget:
             listener.cancel()
 
     def wake_on(self, name):
-        """Si le moteur prend en charge le réveil hors tour, te réveiller quand la personne déclenche octave.emit(name, …) d'un clic ou d'une touche dans le widget.
+        """If the engine supports wake-ups between turns, start a turn when the user triggers octave.emit(name, …) with a click or keypress in the widget.
 
-        Pour un clic qui a besoin de toi (le modèle) et qu'un gestionnaire w.on ne suffit pas à traiter. L'événement doit
-        arriver hors de ton tour, sans gestionnaire ni cellule en attente : un tour s'ouvre alors, que le fil montre comme
-        lancé par le widget, jamais comme un message de la personne ; son texte cite l'id du widget et le nombre
-        d'événements, que tu lis par w.events(). Pendant ton tour, le clic est repris avant sa fin. Une rafale donne un seul
-        tour, deux réveils sont séparés de 10 s au moins, et un emit sans geste (minuterie) ne réveille jamais : chaque réveil
-        coûte un tour de modèle. name='*' : tout événement sans gestionnaire. Rend le widget.
+        Use this for interactions that need the model beyond what a w.on handler can do. If the event arrives
+        between turns with no handler or waiting cell, the thread shows a widget-initiated turn, never a user
+        message. The turn includes the widget ID and event count. Read events with w.events().
+        Clicks during a turn are picked up before it ends. A burst starts a single turn. Wake-ups are at least
+        10 s apart. An emit without a user gesture (such as a timer) never wakes you. Each wake-up costs one
+        model turn. name='*' covers every event without a handler. Returns the widget.
         """
         if not isinstance(name, str) or not _NAME.match(name):
-            raise ValueError("nom d'événement de 1 à 64 caractères requis, ou '*' pour tous")
+            raise ValueError("Expected an event name of 1 to 64 characters, or '*' for all events")
         names = self._wake | {name}
         host_request_sync("ui.wake", {"id": self.id, "names": sorted(names)})
         self._wake = names
         return self
 
     def wake_off(self, name=None):
-        """Ne plus te réveiller sur name, ou sur aucun nom sans argument : ses clics, même déjà reçus, attendent ton prochain
-        tour. Rend le widget."""
+        """Disable wake-ups for name or omit name to disable them all. Matching clicks, including those already
+        received, wait for your next turn. Returns the widget."""
         names = set() if name is None else self._wake - {name}
         host_request_sync("ui.wake", {"id": self.id, "names": sorted(names)})
         self._wake = names
         return self
 
     def errors(self):
-        """Échecs récents des gestionnaires (20 au plus) : liste de {'name', 'at', 'error'}, error étant la trace."""
+        """Recent handler failures (up to 20) as a list of {'name', 'at', 'error'}. error contains the traceback."""
         return list(self._errors)
 
     async def _listen(self):
@@ -331,7 +332,7 @@ class Widget:
                 except asyncio.CancelledError:
                     if me.cancelling():
                         raise
-                    self._fault(event, "CancelledError", "Gestionnaire interrompu.")
+                    self._fault(event, "CancelledError", "Handler interrupted.")
                 except BaseException as error:  # noqa: BLE001 - un gestionnaire ne fait jamais tomber l'écoute ni le kernel
                     self._fault(event, type(error).__name__, "".join(traceback.format_exception(error)))
         finally:
@@ -351,11 +352,11 @@ class Widget:
             pass
 
     async def update(self, data):
-        """Remplacer la donnée du widget ; son JS la reçoit par octave.on('data'). Rend la version."""
+        """Replace the widget data. Its JS receives it via octave.on('data'). Returns the version."""
         return await host_request("ui.update", {"id": self.id, "data": data})
 
     async def next_event(self, timeout=None):
-        """Prochain événement octave.emit : {'name', 'value', 'at'}. Avec timeout en secondes, None à expiration."""
+        """Read the next octave.emit event as {'name', 'value', 'at'}. A timeout in seconds returns None on expiry."""
         if timeout is None:
             return await wait_request("ui.wait", {"id": self.id})
         try:
@@ -364,22 +365,22 @@ class Widget:
             return None
 
     async def wait(self):
-        """Pour wait_any : même effet que next_event() sans délai."""
+        """For wait_any, equivalent to next_event() without a timeout."""
         return await self.next_event()
 
     def events(self):
-        """Vider la file des événements reçus, sans attendre : liste de {'name', 'value', 'at'}."""
+        """Drain the event queue without waiting. Returns a list of {'name', 'value', 'at'}."""
         result = host_request_sync("ui.read", {"id": self.id})
         if result.get("dropped"):
-            print(f"[widget {self.id} : {result['dropped']} événements anciens perdus]")
+            print(f"[widget {self.id}: {result['dropped']} older events dropped]")
         return result["events"]
 
     async def pin(self, on=True):
-        """Épingler le widget à côté du fil (ou le désépingler avec False)."""
+        """Pin the widget next to the thread or pass False to unpin it."""
         return await host_request("ui.pin", {"id": self.id, "on": bool(on)})
 
     async def close(self):
-        """Retirer le widget de l'interface ; ses gestionnaires s'arrêtent."""
+        """Remove the widget from the interface and stop its handlers."""
         self._handlers = {}
         return await host_request("ui.close", {"id": self.id})
 
@@ -391,56 +392,57 @@ octave.on("data", d => flow.update(d));
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _STATES = ("running", "done", "error")
 
-FLOW_SPEC = """Spec (format de flow-explainer ; at, icon et actions sont acceptés et ignorés) :
+FLOW_SPEC = """Spec (flow-explainer format, accepts and ignores at, icon and actions):
 {'title': '…', 'direction': 'LR' | 'TB',
- 'nodes': [{'id': 'api', 'label': 'API', 'sub': 'ligne 2', 'kind': 'client|service|block|store|queue|cache|agent|tool|person|document|gate|slab',
-            'color': 'orange|blue|green|violet|red|teal|yellow|slate', 'detail': 'texte affiché au clic'}],
- 'edges': [{'from': 'app', 'to': 'api', 'label': 'court', 'bidir': False}],      # id du lien : 'app->api'
- 'steps': [{'title': '…', 'text': '**gras**, `code`, - listes',
+ 'nodes': [{'id': 'app', 'label': 'App'},
+           {'id': 'api', 'label': 'API', 'sub': 'line 2', 'kind': 'client|service|block|store|queue|cache|agent|tool|person|document|gate|slab',
+            'color': 'orange|blue|green|violet|red|teal|yellow|slate', 'detail': 'text shown on click'}],
+ 'edges': [{'from': 'app', 'to': 'api', 'label': 'short', 'bidir': False}],      # edge ID: 'app->api'
+ 'steps': [{'title': '…', 'text': '**bold**, `code`, - lists',
             'show': ['app', 'api', 'app->api'] | 'all', 'hide': [...], 'highlight': [...], 'focus': [...],
             'flows': [{'from': 'app', 'to': 'api', 'label': 'GET /x', 'color': 'red', 'loop': True}]}]}
-Ce qui est montré s'accumule d'une étape à l'autre ; highlight et flows ne valent que pour leur étape. Un lien n'apparaît
-qu'avec ses deux blocs. Sans steps, tout est visible : pratique pour un état vivant piloté par w.status()."""
+Visible elements accumulate across steps. Highlights and flows apply only to the current step. An edge appears
+only when both its nodes are visible. Without steps, everything is visible, useful for live updates via w.status()."""
 
 
 def check_flow(spec):
-    """Problèmes d'une spec de schéma, en français ; liste vide si elle est dessinable."""
+    """Return a list of diagram spec errors, empty if the diagram can be drawn."""
     if not isinstance(spec, dict):
-        return ["la spec doit être un dict {'title', 'nodes', 'edges', 'steps'}"]
+        return ["spec must be a dict with keys {'title', 'nodes', 'edges', 'steps'}"]
     problems, nodes, ids, ends = [], set(), set(), {}
     raw_nodes = spec.get("nodes")
     if not isinstance(raw_nodes, list) or not raw_nodes:
-        return ["nodes : liste de blocs requise"]
+        return ["nodes must be a nonempty list of nodes"]
     for i, node in enumerate(raw_nodes):
         node_id = node.get("id") if isinstance(node, dict) else None
         if not isinstance(node_id, str) or not _ID.match(node_id):
-            problems.append(f"nodes[{i}] : id invalide {node_id!r} (lettres, chiffres, - _ .)")
+            problems.append(f"nodes[{i}]: invalid ID {node_id!r} (letters, digits, - _ .)")
         elif node_id in ids:
-            problems.append(f"nodes[{i}] : id « {node_id} » en double")
+            problems.append(f"nodes[{i}]: duplicate ID '{node_id}'")
         else:
             if not isinstance(node.get("label"), str) or not node["label"].strip():
-                problems.append(f"nodes[{i}] « {node_id} » : label requis")
+                problems.append(f"nodes[{i}] '{node_id}': label required")
             nodes.add(node_id)
             ids.add(node_id)
     raw_edges = spec.get("edges") or []
     if not isinstance(raw_edges, list):
-        problems.append("edges : liste attendue")
+        problems.append("edges must be a list")
         raw_edges = []
     for i, edge in enumerate(raw_edges):
         start, end = (edge.get("from"), edge.get("to")) if isinstance(edge, dict) else (None, None)
         unknown = [repr(x) for x in (start, end) if not isinstance(x, str) or x not in nodes]
         if unknown:
-            problems.append(f"edges[{i}] : bout inconnu {', '.join(unknown)}")
+            problems.append(f"edges[{i}]: unknown endpoint {', '.join(unknown)}")
             continue
         if start == end:
-            problems.append(f"edges[{i}] : un lien relie deux blocs différents")
+            problems.append(f"edges[{i}]: an edge must connect two different nodes")
             continue
         edge_id = edge.get("id") or f"{start}->{end}"
         if "id" in edge and (not isinstance(edge_id, str) or not _ID.match(edge_id)):
-            problems.append(f"edges[{i}] : id invalide {edge.get('id')!r} (lettres, chiffres, - _ .)")
+            problems.append(f"edges[{i}]: invalid ID {edge.get('id')!r} (letters, digits, - _ .)")
             continue
         if edge_id in ids:
-            problems.append(f"edges[{i}] : id « {edge_id} » en double (donne un id au second lien)")
+            problems.append(f"edges[{i}]: duplicate ID '{edge_id}' (assign a distinct ID to the second edge)")
             continue
         ids.add(edge_id)
         ends[edge_id] = (start, end)
@@ -448,24 +450,24 @@ def check_flow(spec):
     if steps is None:
         return problems
     if not isinstance(steps, list):
-        return problems + ["steps : liste attendue"]
+        return problems + ["steps must be a list"]
     visible = set()
     for i, step in enumerate(steps):
         if not isinstance(step, dict):
-            problems.append(f"steps[{i}] : dict attendu")
+            problems.append(f"steps[{i}]: expected a dict")
             continue
-        where = f"steps[{i}] « {str(step.get('title', ''))[:40]} »"
+        where = f"steps[{i}] '{str(step.get('title', ''))[:40]}'"
 
         def known(field, allow_all=False):
             value = step.get(field)
             if value is None or (allow_all and value == "all"):
                 return value
             if not isinstance(value, list):
-                problems.append(f"{where} : {field} doit être une liste d'ids")
+                problems.append(f"{where}: {field} must be a list of IDs")
                 return []
             missing = [repr(x) if not isinstance(x, str) else x for x in value if not isinstance(x, str) or x not in ids]
             if missing:
-                problems.append(f"{where} : {field} cite des ids inconnus : {', '.join(missing)}")
+                problems.append(f"{where}: {field} references unknown IDs: {', '.join(missing)}")
             return [x for x in value if isinstance(x, str) and x in ids]
 
         for item in known("hide") or []:
@@ -481,24 +483,24 @@ def check_flow(spec):
 
         for item in shown if isinstance(shown, list) else []:
             if item in ends and not on(item):
-                problems.append(f"{where} : le lien « {item} » ne peut pas apparaître ; montre d'abord ses deux blocs")
+                problems.append(f"{where}: cannot display edge '{item}' until both nodes are visible")
         known("focus", True)
         for item in known("highlight") or []:
             if not on(item):
-                problems.append(f"{where} : highlight « {item} » n'est pas visible à cette étape")
+                problems.append(f"{where}: highlight target '{item}' is not visible at this step")
         flows = step.get("flows") or []
         for flow in flows if isinstance(flows, list) else []:
             start, end = (flow.get("from"), flow.get("to")) if isinstance(flow, dict) else (None, None)
             for item in (start, end):
                 if not isinstance(item, str) or item not in nodes:
-                    problems.append(f"{where} : le paquet {start}→{end} cite un bloc inconnu « {item} »")
+                    problems.append(f"{where}: packet {start}→{end} references unknown node '{item}'")
                 elif item not in visible:
-                    problems.append(f"{where} : le paquet {start}→{end} touche « {item} », pas visible à cette étape")
+                    problems.append(f"{where}: packet {start}→{end} reaches '{item}', which is not visible at this step")
     return problems
 
 
 class FlowWidget(Widget):
-    """Poignée d'un schéma de flux : changer d'étape, marquer l'état d'un bloc, redessiner."""
+    """Flow diagram handle. Change steps, set node status or redraw the diagram."""
 
     def __init__(self, info, spec):
         super().__init__(info)
@@ -508,8 +510,8 @@ class FlowWidget(Widget):
         self._status = dict(spec.get("status") or {})
 
     def __repr__(self):
-        return (f"FlowWidget(id={self.id!r}, title={self.title!r}) : await w.goto(n), await w.status(id, 'running'|'done'|'error'|None), "
-                "await w.redraw(spec), @w.on('nom') def f(e): …, await w.next_event(), await w.pin(True), await w.close()")
+        return (f"FlowWidget(id={self.id!r}, title={self.title!r}): await w.goto(n), await w.status(id, 'running'|'done'|'error'|None), "
+                "await w.redraw(spec), @w.on('name') def f(e): …, await w.next_event(), await w.pin(True), await w.close()")
 
     def _data(self):
         # status part toujours, même vide, pour effacer la dernière marque ; stepRev ne change qu'à une demande d'étape,
@@ -524,13 +526,13 @@ class FlowWidget(Widget):
         return await Widget.update(self, self._data())
 
     async def update(self, data):
-        """Fusionner : 'step' et 'status' pilotent le schéma, les autres clés complètent la spec (contrôlée)."""
+        """Merge updates. 'step' and 'status' control the diagram. Other keys extend the validated spec."""
         if not isinstance(data, dict):
-            raise TypeError("FlowWidget.update attend un dict ; await w.redraw(spec) remplace tout le schéma")
+            raise TypeError("FlowWidget.update expects a dict. Use await w.redraw(spec) to replace the entire diagram")
         spec = {**self._spec, **{key: value for key, value in data.items() if key not in ("step", "status", "stepRev")}}
         problems = check_flow(spec)
         if problems:
-            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
         self._spec = spec
         if "step" in data:
             self._step = None if data["step"] is None else int(data["step"])
@@ -540,32 +542,32 @@ class FlowWidget(Widget):
         return await self._send()
 
     async def goto(self, step):
-        """Afficher l'étape n (à partir de 1) ; la personne peut toujours naviguer elle-même."""
+        """Show step n (starting at 1). Users can still navigate on their own."""
         self._step = int(step)
         self._step_rev += 1
         return await self._send()
 
     async def status(self, node_id, state=None):
-        """Marquer un bloc : 'running' (ambre, pulsé), 'done' (vert), 'error' (rouge) ; None efface."""
+        """Set node status to 'running' (pulsing amber), 'done' (green) or 'error' (red). None clears it."""
         if state is None:
             self._status.pop(node_id, None)
         elif state in _STATES:
             self._status[node_id] = state
         else:
-            raise ValueError("état : 'running', 'done', 'error' ou None")
+            raise ValueError("status must be 'running', 'done', 'error' or None")
         return await self._send()
 
     async def redraw(self, spec):
-        """Remplacer la spec (blocs, liens, étapes), après le même contrôle que ui.flow."""
+        """Replace the spec (nodes, edges, steps) after the same validation as ui.flow."""
         problems = check_flow(spec)
         if problems:
-            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
         self._spec = {key: value for key, value in spec.items() if key not in ("step", "status", "stepRev")}
         return await self._send()
 
 
 class UI:
-    """Widgets dans l'interface web. print(ui) donne l'aide-mémoire, help(ui.show) le kit JavaScript."""
+    """Web interface widgets. Use print(ui) for a quick reference and help(ui.show) for the JavaScript SDK."""
 
     _mode = None
 
@@ -574,51 +576,51 @@ class UI:
 
     def __repr__(self):
         if self._mode is None:
-            return "ui indisponible dans ce Python."
+            return "ui unavailable in this Python environment."
         if self._mode == "off":
-            return "ui : affichage indisponible sans interface web. await ui.list(), await ui.close(id)."
-        wake = ("ui.show(…, wake=['nom']) ou w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour. "
-                if self._mode == "wake" else "wake= configurable, réveil hors tour indisponible. ")
-        return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
-                "@w.on('nom') def f(e): … répond seul à octave.emit, même après ton tour ; "
+            return "ui: display unavailable without the web interface. await ui.list(), await ui.close(id)."
+        wake = ("ui.show(…, wake=['name']) or w.wake_on('name') starts a turn when the user clicks between turns. "
+                if self._mode == "wake" else "wake= configurable, wake-ups between turns unavailable. ")
+        return ("ui: w = await ui.show(html, title='…', data={…}, pin=False) displays an isolated HTML widget in the thread. "
+                "@w.on('name') def f(e): … responds automatically to octave.emit, even after your turn. "
                 + wake +
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
-                "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
-                "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
+                "w = await ui.flow(spec) draws a step-by-step flow diagram without writing HTML. "
+                "Use help(ui.show) for the octave JavaScript SDK and help(ui.flow) for the diagram spec.")
 
     async def show(self, html, title="Widget", data=None, pin=False, wake=None):
         return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id(),
                                                      "wake": _wake_names(wake)}))
 
-    show.__doc__ = ("Interface web connectée requise. Afficher un widget : html est un fragment (div, svg, style, script) rendu dans une iframe isolée, "
-                    "sous la cellule courante. data (JSON) est sa donnée initiale. wake : si le moteur le permet, noms qui te réveillent "
-                    "pour un tour quand la personne clique hors de ton tour (voir w.wake_on) ; sans wake, aucun clic ne te "
-                    "réveille. Rend une poignée Widget.\n\n" + _SDK)
+    show.__doc__ = ("Requires a connected web interface. Display a widget. html is a fragment (div, svg, style, script) rendered in an isolated iframe "
+                    "below the current cell. data (JSON) supplies the initial data. If supported by the engine, wake lists event names that start "
+                    "a turn when the user clicks between turns (see w.wake_on). Without wake, clicks never start "
+                    "a turn. Returns a Widget handle.\n\n" + _SDK)
 
     async def flow(self, spec, title=None, step=None, pin=False):
         problems = check_flow(spec)
         if problems:
-            raise ValueError("Schéma refusé :\n- " + "\n- ".join(problems[:20]))
+            raise ValueError("Invalid diagram:\n- " + "\n- ".join(problems[:20]))
         data = {key: value for key, value in spec.items() if key != "stepRev"}
         if step is not None:
             data["step"] = int(step)
         if data.get("step") is not None:
             data["stepRev"] = 0  # même clé que les données suivantes : une marque d'état ne passe pas pour une demande d'étape
-        info = await host_request("ui.show", {"html": _FLOW_HTML, "title": title or spec.get("title") or "Schéma", "data": data,
+        info = await host_request("ui.show", {"html": _FLOW_HTML, "title": title or spec.get("title") or "Diagram", "data": data,
                                               "pin": bool(pin), "cell": current_cell_id()})
         return FlowWidget(info, data)
 
-    flow.__doc__ = ("Interface web connectée requise. Afficher un schéma de flux pas à pas, aux couleurs de l'interface, sous la cellule courante : blocs, liens, "
-                    "paquets qui circulent, texte de chaque étape, navigation ‹ ›. La spec est contrôlée avant l'envoi : "
-                    "une erreur cite l'étape et les ids en cause. Rend une poignée FlowWidget (goto, status, redraw).\n\n" + FLOW_SPEC)
+    flow.__doc__ = ("Requires a connected web interface. Display a step-by-step flow diagram matching the interface theme below the current cell, with nodes, "
+                    "edges, moving packets, step text and ‹ › navigation. The spec is validated before sending. Errors "
+                    "identify the step and IDs involved. Returns a FlowWidget handle (goto, status, redraw).\n\n" + FLOW_SPEC)
 
     async def list(self):
-        """Widgets ouverts : id, title, pinned, version, cellId, pending (événements non lus), handlers (noms pris par w.on),
-        wake (noms qui te réveillent)."""
+        """Open widgets: id, title, pinned, version, cellId, pending (unread events), handlers (names handled by w.on),
+        wake (names that start a turn)."""
         return await host_request("ui.list", {})
 
     async def close(self, widget_id):
-        """Fermer un widget par son id (voir ui.list()), même sans sa poignée."""
+        """Close a widget by ID (see ui.list()), even without its handle."""
         return await host_request("ui.close", {"id": str(widget_id)})
 
 

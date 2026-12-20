@@ -8,8 +8,8 @@ export class SidebarResizer {
 
   constructor(page: Page) {
     this.page = page;
-    this.handle = page.getByRole("separator", { name: "Largeur de la barre latérale", exact: true });
-    this.sidebar = page.getByRole("navigation", { name: "Sessions et agents", exact: true });
+    this.handle = page.getByRole("separator", { name: "Sidebar width", exact: true });
+    this.sidebar = page.getByRole("navigation", { name: "Sessions and agents", exact: true });
   }
 
   /** Largeur affichée de la barre, en pixels. */

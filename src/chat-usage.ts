@@ -1,5 +1,5 @@
 const fields = ["input", "cacheRead", "cacheWrite", "output"] as const;
-const formatNumber = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 6 }).format;
+const formatNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format;
 
 class UsageTotal {
   input = 0;
@@ -47,20 +47,20 @@ class UsageTotal {
   }
 
   private price(): string {
-    if (!this.priced) return "coût inconnu";
-    const amount = this.cost > 0 && this.cost < 0.000001 ? "< 0,000001" : formatNumber(this.cost);
-    return (this.missingCost ? "coût partiel " : "") + (this.estimated ? "≈ " : "") + amount + " USD";
+    if (!this.priced) return "unknown cost";
+    const amount = this.cost > 0 && this.cost < 0.000001 ? "< 0.000001" : formatNumber(this.cost);
+    return (this.missingCost ? "partial cost " : "") + (this.estimated ? "≈ " : "") + amount + " USD";
   }
 
   format(label: string, durationMs?: number): string {
     const input = this.input + this.cacheRead + this.cacheWrite;
     const total = input + this.output;
     const duration = durationMs === undefined ? "" : ` · ${formatNumber(Math.round(durationMs / 100) / 10)} s`;
-    if (!total) return `${label} · usage inconnu${duration}`;
-    const workers = this.delegated ? ` · dont ${formatNumber(this.delegated)} pour les sous-agents` : "";
-    const summary = `${label} · ${formatNumber(total)} tokens${this.partial ? " · partiel" : ""}${workers} · ${this.price()}${duration}`;
-    const cache = `hors cache ${formatNumber(this.input)} · cache lu ${formatNumber(this.cacheRead)} · écrit ${formatNumber(this.cacheWrite)}`;
-    return `${summary}\nEntrée ${formatNumber(input)} (${cache}) · sortie ${formatNumber(this.output)}`;
+    if (!total) return `${label} · unknown usage${duration}`;
+    const workers = this.delegated ? ` · including ${formatNumber(this.delegated)} for subagents` : "";
+    const summary = `${label} · ${formatNumber(total)} tokens${this.partial ? " · partial" : ""}${workers} · ${this.price()}${duration}`;
+    const cache = `uncached ${formatNumber(this.input)} · cache read ${formatNumber(this.cacheRead)} · written ${formatNumber(this.cacheWrite)}`;
+    return `${summary}\nInput ${formatNumber(input)} (${cache}) · output ${formatNumber(this.output)}`;
   }
 }
 
@@ -85,6 +85,6 @@ export class ChatUsage {
     if (!this.turn) return;
     const turn = this.turn;
     this.turn = undefined;
-    return turn.format("Tour", this.durationMs ?? elapsedMs) + "\n" + this.session.format("Session");
+    return turn.format("Turn", this.durationMs ?? elapsedMs) + "\n" + this.session.format("Session");
   }
 }

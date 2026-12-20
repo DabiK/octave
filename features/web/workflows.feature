@@ -14,7 +14,7 @@ Fonctionnalité: Workflows de la conversation ouverte
     Quand j'ouvre l'onglet Workflows
     Alors l'onglet Workflows montre l'exécution « Contrôle du lot »
     Et l'onglet Workflows ne montre pas l'exécution « Autre travail »
-    Et l'onglet Workflows dit « 1 exécution hors session archivée »
+    Et l'onglet Workflows dit « 1 archived run outside this session »
 
   Scénario: une session reprise voit les exécutions de la session qu'elle reprend
     Étant donné une session passée « Résume le dépôt » du dossier « dossier de la page », qui a répondu « Trois modules. »
@@ -29,7 +29,7 @@ Fonctionnalité: Workflows de la conversation ouverte
     Et une ancienne exécution à plat « Autre ancien travail »
     Et l'interface ouverte sur la session
     Quand j'ouvre l'onglet Workflows
-    Alors l'onglet Workflows dit « 2 exécutions hors session archivées »
+    Alors l'onglet Workflows dit « 2 archived runs outside this session »
 
   Scénario: l'onglet Workflows suit le moteur qui remplace celui de la page
     Étant donné l'interface ouverte sur la session

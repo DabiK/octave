@@ -1,4 +1,4 @@
-"""Copie et évaluation isolée de la règle du principal de confiance (dill exécute du code)."""
+"""Copy and evaluate the trusted parent’s rule in isolation. Loading dill data runs code."""
 import asyncio
 import base64
 import inspect
@@ -21,7 +21,7 @@ class _CallbackPickler(dill.Pickler):
 
 def encode(callback) -> str:
     if not callable(callback):
-        raise TypeError("authorize doit être une fonction.")
+        raise TypeError("authorize must be a function.")
     try:
         buffer = io.BytesIO()
         with warnings.catch_warnings():
@@ -31,7 +31,7 @@ def encode(callback) -> str:
     except Exception:
         # Ne pas remonter l’exception de sérialisation ni sa chaîne de causes.
         pass
-    raise TypeError("Impossible de copier la fonction authorize et ses dépendances.")
+    raise TypeError("Could not copy the authorize function and its dependencies.")
 
 
 def _action(data):

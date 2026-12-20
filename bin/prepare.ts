@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dependenciesReady, packagedApp } from "../desktop/state.mjs";
 import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
+import { discoveryEnabled } from "../src/discovery-config.ts";
 import type { PageState } from "./page.ts";
 import { PYTHON_STAMP, findInPath, pythonRecipe, shellQuote, withNode } from "./update.ts";
 // Type seulement : le module importe des paquets de node_modules, chargé plus bas une fois les dépendances vérifiées.
@@ -20,8 +21,14 @@ export const RUNNER = "@earendil-works/gondolin-krun-runner-darwin-arm64";
 /** Options qui laissent de côté un élément : il n'est ni préparé ni exigé par le bilan. */
 export const SKIP_OPTIONS = ["--sans-gondolin", "--sans-chromium", "--sans-bureau"] as const;
 
-/** « --sans-gondolin, --sans-chromium et --sans-bureau » : les options de saut, pour un message. */
-export const SKIP_LIST = `${SKIP_OPTIONS.slice(0, -1).join(", ")} et ${SKIP_OPTIONS.at(-1)}`;
+// Keep the on-disk installation choices compatible with earlier launchers.
+const aliases = new Map([
+  ["--skip-gondolin", "--sans-gondolin"], ["--skip-chromium", "--sans-chromium"], ["--skip-desktop", "--sans-bureau"],
+  ["--report", "--bilan"], ["--remember", "--retenir"],
+]);
+export const internalOption = (option: string) => aliases.get(option) ?? option;
+const publicOption = (option: string) => [...aliases].find(([, value]) => value === option)?.[0] ?? option;
+export const SKIP_LIST = "--skip-gondolin, --skip-chromium and --skip-desktop";
 
 export interface Wanted { gondolin: boolean; chromium: boolean; desktop: boolean }
 
@@ -79,8 +86,8 @@ const GONDOLIN_IDS = new Set(["guest", "image", "vmm"]);
 function qemuCommand(platform: string, arch: string): string {
   if (platform === "darwin") return "brew install qemu";
   return arch === "arm64"
-    ? "sudo apt install qemu-system-arm (Debian, Ubuntu) ou sudo dnf install qemu-system-aarch64 (Fedora)"
-    : "sudo apt install qemu-system-x86 (Debian, Ubuntu) ou sudo dnf install qemu-system-x86 (Fedora)";
+    ? "sudo apt install qemu-system-arm (Debian, Ubuntu) or sudo dnf install qemu-system-aarch64 (Fedora)"
+    : "sudo apt install qemu-system-x86 (Debian, Ubuntu) or sudo dnf install qemu-system-x86 (Fedora)";
 }
 
 /**
@@ -95,14 +102,14 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
   let runner: string = RUNNER;
   try { runner = `${RUNNER}@${runnerVersion(home)}`; } catch { /* Gondolin absent de node_modules : la version suivra le verrou. */ }
   const actions: Record<string, string> = {
-    platform: "Gondolin demande macOS ou Linux sur ARM64 ou x86-64 : les sous-agents ne pourront pas tourner en micro-VM sur cette machine",
-    project: `lancez cd ${where} && npm run setup:python`,
-    guest: `lancez cd ${where} && npm run setup:gondolin`,
-    image: `lancez cd ${where} && npm run setup:gondolin`,
+    platform: "Gondolin requires macOS or Linux on ARM64 or x86-64. Subagents cannot run in a microVM on this machine",
+    project: `run cd ${where} && npm run setup:python`,
+    guest: `run cd ${where} && npm run setup:gondolin`,
+    image: `run cd ${where} && npm run setup:gondolin`,
     // La commande que la préparation a tentée, pour la relancer et voir pourquoi elle échoue.
-    vmm: krun ? `lancez cd ${where} && npm install --no-save --include=optional ${runner}`
-      : `installez QEMU vous-même : ${qemuCommand(probe.platform, probe.arch)}`,
-    uv: "installez uv (https://docs.astral.sh/uv/) et ajoutez son dossier au PATH",
+    vmm: krun ? `run cd ${where} && npm install --no-save --include=optional ${runner}`
+      : `install QEMU manually using ${qemuCommand(probe.platform, probe.arch)}`,
+    uv: "install uv (https://docs.astral.sh/uv/) and add its directory to PATH",
   };
   const lines: ReadinessLine[] = [];
   for (const check of checks) {
@@ -111,38 +118,38 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     const action = actions[check.id] ?? check.detail;
     if (check.ok) lines.push({ label: check.label, state: "ready" });
     else if (check.id === "platform") lines.push({ label: check.label, state: "warning", action });
-    else if (gondolin && !wanted.gondolin) lines.push({ label: check.label, state: "skipped", action: "--sans-gondolin" });
+    else if (gondolin && !wanted.gondolin) lines.push({ label: check.label, state: "skipped", action: "--skip-gondolin" });
     else lines.push({ label: check.label, state: "missing", action });
   }
   // Une page périmée (sources changées depuis sa construction, après un changement de branche) n'empêche rien :
   // octave --gui la reconstruit au lancement.
-  const page = "Page de l'interface web", state = probe.page();
+  const page = "Web interface", state = probe.page();
   lines.push(state === "current" ? { label: page, state: "ready" }
-    : state === "stale" && built ? { label: page, state: "missing", action: `sa construction vient d'échouer : octave --gui la refait et montre l'erreur ; relancez ensuite ${where}/scripts/install.sh` }
-    : state === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
-    : { label: page, state: "missing", action: `octave --gui la construit au lancement, ou relancez ${where}/scripts/install.sh` });
+    : state === "stale" && built ? { label: page, state: "missing", action: `the build failed. Run octave --gui to rebuild and see the error, then rerun ${where}/scripts/install.sh` }
+    : state === "stale" ? { label: page, state: "warning", action: "outdated. Running octave --gui will rebuild it on startup" }
+    : { label: page, state: "missing", action: `run octave --gui to build on startup, or rerun ${where}/scripts/install.sh` });
   // La fenêtre de bureau : nécessaire à octave --gui. L'app « Octave » attend ses dépendances : une
   // seule ligne à corriger quand elles manquent.
-  const window = "Fenêtre de bureau (Electron)", app = "App Octave (nom et icône dans le Dock)", desktop = probe.desktop();
-  if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--sans-bureau" });
+  const window = "Desktop window (Electron)", app = "Octave app (name and icon in the Dock)", desktop = probe.desktop();
+  if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--skip-desktop" });
   else if (!desktop.dependencies) lines.push({ label: window, state: "missing",
-    action: `lancez cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, ou relancez ${where}/scripts/install.sh` });
+    action: `run cd ${where} && npm --prefix desktop ci --include=dev && node desktop/node_modules/electron/install.js, or rerun ${where}/scripts/install.sh` });
   else {
     lines.push({ label: window, state: "ready" });
-    const repack = `lancez cd ${where} && npm --prefix desktop run package`;
+    const repack = `run cd ${where} && npm --prefix desktop run package`;
     if (desktop.packaged === "current") lines.push({ label: app, state: "ready" });
-    else if (desktop.packaged !== "unsupported") lines.push(built ? { label: app, state: "missing", action: `son empaquetage vient d'échouer : ${repack}` }
+    else if (desktop.packaged !== "unsupported") lines.push(built ? { label: app, state: "missing", action: `packaging failed. To retry, ${repack}` }
       : { label: app, state: "warning",
-        action: `${desktop.packaged === "stale" ? "périmée" : "absente"} : la fenêtre s'ouvre avec Electron de développement, nommé « Electron » dans le Dock ; ${repack}` });
+        action: `${desktop.packaged === "stale" ? "outdated" : "missing"}. The development build opens as “Electron” in the Dock. To package the app, ${repack}` });
   }
-  const chromium = "Chromium (vérifications web, navigateur des agents)";
+  const chromium = "Chromium (web tests and agent browser)";
   if (probe.chromium()) lines.push({ label: chromium, state: "ready" });
-  else if (!wanted.chromium) lines.push({ label: chromium, state: "skipped", action: "--sans-chromium" });
-  else lines.push({ label: chromium, state: "missing", action: `lancez cd ${where} && npm run setup:browser` });
+  else if (!wanted.chromium) lines.push({ label: chromium, state: "skipped", action: "--skip-chromium" });
+  else lines.push({ label: chromium, state: "missing", action: `run cd ${where} && npm run setup:browser` });
   return lines;
 }
 
-const WORDS: Record<LineState, string> = { ready: "Prêt", missing: "Manquant", skipped: "Sauté", warning: "Attention" };
+const WORDS: Record<LineState, string> = { ready: "Ready", missing: "Missing", skipped: "Skipped", warning: "Warning" };
 
 export function readinessFailed(lines: readonly ReadinessLine[]): boolean {
   return lines.some(line => line.state === "missing");
@@ -151,11 +158,11 @@ export function readinessFailed(lines: readonly ReadinessLine[]): boolean {
 export function formatReadiness(lines: readonly ReadinessLine[]): string {
   // Colonne fixe : d'un bilan à l'autre, les libellés restent alignés.
   const width = Math.max(...Object.values(WORDS).map(word => word.length));
-  const body = lines.map(line => `  ${WORDS[line.state].padEnd(width)}  ${line.label}${line.action ? ` : ${line.action}` : ""}`);
+  const body = lines.map(line => `  ${WORDS[line.state].padEnd(width)}  ${line.label}${line.action ? `: ${line.action}` : ""}`);
   const missing = lines.filter(line => line.state === "missing").length;
-  const end = missing > 0 ? `Il manque ${missing} élément${missing > 1 ? "s" : ""} : suivez les indications ci-dessus, puis vérifiez avec octave doctor.`
-    : lines.every(line => line.state === "ready") ? "Tout est prêt." : "Tout ce qui est exigé est prêt.";
-  return ["Bilan d'Octave :", ...body, end].join("\n");
+  const end = missing > 0 ? `${missing} missing component${missing > 1 ? "s" : ""}. Follow the instructions above, then run octave doctor.`
+    : lines.every(line => line.state === "ready") ? "Everything is ready." : "All required components are ready.";
+  return ["Octave status:", ...body, end].join("\n");
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -166,16 +173,16 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
  */
 export async function prepareOctave(home: string, wanted: Wanted, steps: PrepareSteps, probe: Probe, say: (line: string) => void): Promise<ReadinessLine[]> {
   const attempt = (name: string, step: () => void) => {
-    try { step(); } catch (error) { say(`Échec : ${name} : ${message(error)}`); }
+    try { step(); } catch (error) { say(`${name} failed: ${message(error)}`); }
   };
   const ready = async (id: string) => (await probe.sandbox()).find(check => check.id === id)?.ok ?? false;
   const supported = await ready("platform");
 
   // npm peut sauter une dépendance facultative sans erreur : le moteur de VM est réinstallé, puis vérifié de nouveau.
   if (wanted.gondolin && probe.platform === "darwin" && probe.arch === "arm64" && !await ready("vmm")) {
-    say(`Moteur de VM absent : réinstallation de ${RUNNER}…`);
-    attempt("Moteur de VM", () => steps.reinstallRunner());
-    if (!await ready("vmm")) say(`Le moteur de VM manque toujours après la réinstallation de ${RUNNER}.`);
+    say(`VM runtime missing. Reinstalling ${RUNNER}…`);
+    attempt("VM runtime", () => steps.reinstallRunner());
+    if (!await ready("vmm")) say(`VM runtime still missing after reinstalling ${RUNNER}.`);
   }
 
   // setup:python recrée le .venv : seulement s'il ne répond plus, ou si la recette n'est plus celle de son tampon.
@@ -192,13 +199,13 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
   // quand desktop/ a changé depuis son empaquetage. Rien n'est refait de ce qui est prêt.
   if (wanted.desktop) {
     if (!probe.desktop().dependencies) {
-      say("Fenêtre de bureau (npm --prefix desktop ci, binaire d'Electron)…");
-      attempt("Fenêtre de bureau", () => steps.desktop());
+      say("Desktop window (npm --prefix desktop ci, Electron binary)…");
+      attempt("Desktop window", () => steps.desktop());
     }
     const desktop = probe.desktop();
     if (desktop.dependencies && (desktop.packaged === "absent" || desktop.packaged === "stale")) {
-      say("App Octave (npm --prefix desktop run package)…");
-      attempt("App Octave", () => steps.packageApp());
+      say("Octave app (npm --prefix desktop run package)…");
+      attempt("Octave app", () => steps.packageApp());
     }
   }
 
@@ -230,7 +237,7 @@ export function runnerVersion(home: string): string {
   const gondolin = read("node_modules/@earendil-works/gondolin/package.json") as { optionalDependencies?: Record<string, unknown> } | undefined;
   const lock = read("package-lock.json") as { packages?: Record<string, { version?: unknown }> } | undefined;
   const version = gondolin?.optionalDependencies?.[RUNNER] ?? lock?.packages?.[`node_modules/${RUNNER}`]?.version;
-  if (typeof version !== "string") throw new Error(`version de ${RUNNER} introuvable : relancez npm ci`);
+  if (typeof version !== "string") throw new Error(`could not find the version of ${RUNNER}. Rerun npm ci`);
   return version;
 }
 
@@ -260,7 +267,7 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
       const kept = ["package.json", "package-lock.json"].map(file => ({ file, content: readFileSync(join(home, file)) }));
       try {
         run(npm, ["install", "--no-save", "--include=optional", "--no-audit", "--no-fund", `${RUNNER}@${runnerVersion(home)}`], options,
-          `npm install ${RUNNER} a échoué`);
+          `npm install ${RUNNER} failed`);
       } finally {
         for (const { file, content } of kept) if (!readFileSync(join(home, file)).equals(content)) writeFileSync(join(home, file), content);
       }
@@ -269,19 +276,19 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
     pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import dill"], { cwd: home, stdio: "ignore" }).status === 0,
     python: () => {
       // setup:python passe par uv : son absence se dit ici plutôt que par un « spawnSync uv ENOENT ».
-      if (!findInPath("uv", env.PATH)) throw new Error("uv introuvable dans le PATH : installez-le (https://docs.astral.sh/uv/) ou ajoutez son dossier au PATH, puis relancez");
-      run(node, [join(home, "scripts/setup-python.ts")], options, "La préparation de Python a échoué");
+      if (!findInPath("uv", env.PATH)) throw new Error("uv not found in PATH. Install it (https://docs.astral.sh/uv/) or add its directory to PATH and try again");
+      run(node, [join(home, "scripts/setup-python.ts")], options, "Python setup failed");
     },
-    page: () => run(node, [join(home, "bin/page.ts"), "--force"], options, "La construction de la page a échoué"),
-    gondolin: () => run(npm, ["run", "--silent", "setup:gondolin"], options, "npm run setup:gondolin a échoué"),
-    browser: () => run(npm, ["run", "--silent", "setup:browser"], options, "npm run setup:browser a échoué"),
+    page: () => run(node, [join(home, "bin/page.ts"), "--force"], options, "Web page build failed"),
+    gondolin: () => run(npm, ["run", "--silent", "setup:gondolin"], options, "npm run setup:gondolin failed"),
+    browser: () => run(npm, ["run", "--silent", "setup:browser"], options, "npm run setup:browser failed"),
     desktop: () => {
       // --include=dev : Electron est une dépendance de développement, qu'un NODE_ENV=production écarterait.
-      run(npm, ["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], options, "npm --prefix desktop ci a échoué");
+      run(npm, ["--prefix", "desktop", "ci", "--no-audit", "--no-fund", "--include=dev"], options, "npm --prefix desktop ci failed");
       // npm ci pose le paquet electron sans son binaire, qu'il télécharge à son premier require : ici plutôt qu'au premier octave --gui.
-      run(node, [join(home, "desktop/node_modules/electron/install.js")], options, "Le téléchargement d'Electron a échoué");
+      run(node, [join(home, "desktop/node_modules/electron/install.js")], options, "Electron download failed");
     },
-    packageApp: () => run(node, [join(home, "desktop/package.mjs")], options, "L'empaquetage de l'app Octave a échoué"),
+    packageApp: () => run(node, [join(home, "desktop/package.mjs")], options, "Could not package the Octave app"),
   };
 }
 
@@ -293,12 +300,12 @@ export async function defaultProbe(home: string, node: string, environment: Node
     desktop: () => ({ dependencies: dependenciesReady(join(home, "desktop")), packaged: packagedApp(join(home, "desktop")).state }) };
 }
 
-const usage = `Usage : node bin/prepare.ts [--bilan] [--retenir] [--sans-gondolin] [--sans-chromium] [--sans-bureau]
-  --bilan          Afficher le bilan sans rien installer (octave doctor)
-  --retenir        Retenir ces options de saut pour octave update et octave doctor (scripts/install.sh)
-  --sans-gondolin  Ne pas préparer la micro-VM Gondolin (moteur de VM, Python Linux invité, image Alpine)
-  --sans-chromium  Ne pas installer le Chromium de Playwright
-  --sans-bureau    Installer Octave pour le terminal seul, sans la fenêtre Electron`;
+const usage = `Usage: node bin/prepare.ts [--report] [--remember] [--skip-gondolin] [--skip-chromium] [--skip-desktop]
+  --report          Show status without installing anything (octave doctor)
+  --remember        Save skip options for octave update and octave doctor (scripts/install.sh)
+  --skip-gondolin  Skip the Gondolin microVM (VM runtime, guest Linux Python, Alpine image)
+  --skip-chromium  Skip Playwright Chromium
+  --skip-desktop    Install terminal-only Octave without the Electron window`;
 
 /** Ce que le script lance et observe ; remplaçable dans les tests. */
 export interface PrepareRun {
@@ -315,17 +322,25 @@ export interface PrepareRun {
  * s'ajoutent à celles données ; --retenir les remplace par celles données. Rend le code de sortie.
  */
 export async function runPrepare(args: readonly string[], home: string, run: PrepareRun): Promise<number> {
+  args = args.map(internalOption);
   const known: readonly string[] = ["--bilan", "--retenir", ...SKIP_OPTIONS];
   const unknown = args.find(arg => !known.includes(arg));
-  if (unknown !== undefined) { run.error(`[erreur] option inconnue « ${unknown} ».\n${usage}`); return 2; }
+  if (unknown !== undefined) { run.error(`[error] unknown option "${unknown}".\n${usage}`); return 2; }
   const missing = run.missing();
   if (missing) { run.error(missing); return 1; }
   const given = args.filter(arg => (SKIP_OPTIONS as readonly string[]).includes(arg)), remember = args.includes("--retenir");
   if (remember) rememberSkip(home, given);
   const kept = remember ? [] : rememberedSkip(home), skip = [...new Set([...kept, ...given])];
-  if (kept.length > 0) run.say(`Options retenues à l'installation : ${kept.join(" ")}. Relancez ${shellQuote(home)}/scripts/install.sh sans elles pour les retirer.`);
+  if (kept.length > 0) run.say(`Saved installation options: ${kept.map(publicOption).join(" ")}. To clear them, rerun ${shellQuote(home)}/scripts/install.sh without those options.`);
   const wanted = wantedFrom(skip), probe = await run.probe();
   const lines = args.includes("--bilan") ? await readiness(home, wanted, probe) : await prepareOctave(home, wanted, run.steps(), probe, run.say);
+  if (args.includes("--bilan")) {
+    // The saved choice does not imply Ollama is running. Doctor never contacts the model.
+    const where = shellQuote(home);
+    run.say(discoveryEnabled(home)
+      ? `Discover is enabled for new sessions. Ollama availability is unchecked. To disable it, run cd ${where} && npm run disable:discovery.`
+      : `Discover is off. To enable it with local Ollama (~622 MB model if missing), run cd ${where} && npm run setup:discovery.`);
+  }
   run.say(formatReadiness(lines));
   return readinessFailed(lines) ? 1 : 0;
 }
@@ -337,14 +352,14 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exitCode = await runPrepare(process.argv.slice(2), home, {
       // Après une installation --offline sans dépendances : le bilan ne peut pas charger Gondolin.
       missing: () => existsSync(join(home, "node_modules")) ? undefined
-        : `Dépendances absentes (${join(home, "node_modules")}) : relancez ${shellQuote(home)}/scripts/install.sh.`,
+        : `Missing dependencies (${join(home, "node_modules")}). Rerun ${shellQuote(home)}/scripts/install.sh.`,
       probe: () => defaultProbe(home, process.execPath, process.env),
       steps: () => defaultPrepareSteps(home, process.execPath, process.env),
       say: line => console.log(line),
       error: line => console.error(line),
     });
   } catch (error) {
-    console.error(`[erreur] ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`[error] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   }
 }

@@ -49,9 +49,9 @@ test("le moteur range les en-têtes de limite d'une réponse en fenêtres de quo
     "X-RateLimit-Limit-Project-Tokens": "60000", "x-ratelimit-remaining-project-tokens": "57000", "x-ratelimit-reset-project-tokens": "illisible",
   }, at);
   assert.deepEqual(rate.windows, [
-    { id: "requests", label: "Requêtes (limite de débit)", unit: "requests", limit: 60, remaining: 59, resetsAt: "2026-12-16T10:00:01.000Z" },
-    { id: "tokens", label: "Jetons (limite de débit)", unit: "tokens", limit: 150_000, remaining: 149_984, resetsAt: "2026-12-16T10:06:00.000Z" },
-    { id: "project-tokens", label: "Jetons du projet (limite de débit)", unit: "tokens", limit: 60_000, remaining: 57_000 },
+    { id: "requests", label: "Requests (rate limit)", unit: "requests", limit: 60, remaining: 59, resetsAt: "2026-12-16T10:00:01.000Z" },
+    { id: "tokens", label: "Tokens (rate limit)", unit: "tokens", limit: 150_000, remaining: 149_984, resetsAt: "2026-12-16T10:06:00.000Z" },
+    { id: "project-tokens", label: "Project tokens (rate limit)", unit: "tokens", limit: 60_000, remaining: 57_000 },
   ]);
   assert.deepEqual(rate.other, [{ name: "x-ratelimit-reset-project-tokens", value: "illisible" }], "une remise à zéro illisible n'est pas devinée : elle reste visible telle quelle");
 
@@ -61,12 +61,12 @@ test("le moteur range les en-têtes de limite d'une réponse en fenêtres de quo
     "x-codex-secondary-used-percent": "7", "x-codex-secondary-window-minutes": "10080",
   }, at).windows;
   assert.deepEqual(windows, [
-    { id: "codex:primary", label: "5 heures", unit: "percent", usedPercent: 42.5, windowMinutes: 300, resetsAt: new Date(1797422400 * 1000).toISOString() },
-    { id: "codex:secondary", label: "Semaine", unit: "percent", usedPercent: 7, windowMinutes: 10_080 },
+    { id: "codex:primary", label: "5 hours", unit: "percent", usedPercent: 42.5, windowMinutes: 300, resetsAt: new Date(1797422400 * 1000).toISOString() },
+    { id: "codex:secondary", label: "Week", unit: "percent", usedPercent: 7, windowMinutes: 10_080 },
   ]);
   const unnamed = readLimitHeaders({ "x-codex-primary-used-percent": "12", "x-codex-secondary-used-percent": "abc", "x-codex-secondary-window-minutes": "43200" }, at);
-  assert.deepEqual(unnamed.windows, [{ id: "codex:primary", label: "Fenêtre principale", unit: "percent", usedPercent: 12 }], "sans durée annoncée, aucun nom de fenêtre n'est supposé");
-  assert.deepEqual(readLimitHeaders({ "x-codex-primary-used-percent": "1", "x-codex-primary-window-minutes": "43200" }, at).windows[0]?.label, "30 jours");
+  assert.deepEqual(unnamed.windows, [{ id: "codex:primary", label: "Primary window", unit: "percent", usedPercent: 12 }], "sans durée annoncée, aucun nom de fenêtre n'est supposé");
+  assert.deepEqual(readLimitHeaders({ "x-codex-primary-used-percent": "1", "x-codex-primary-window-minutes": "43200" }, at).windows[0]?.label, "30 days");
   assert.deepEqual(readLimitHeaders({ "x-codex-primary-used-percent": "1", "x-codex-primary-window-minutes": "90" }, at).windows[0]?.label, "90 min");
 
   const meter = new ProviderUsageMeter();
@@ -74,7 +74,7 @@ test("le moteur range les en-têtes de limite d'une réponse en fenêtres de quo
   meter.response("openai", 200, { "x-ratelimit-limit-requests": "60", "x-ratelimit-remaining-requests": "12" }, at);
   meter.response("openai", 200, { "content-type": "text/event-stream" }, at + 5000);
   assert.deepEqual(meter.snapshot().providers, [{ id: "openai", models: [],
-    limits: { at: "2026-12-16T10:00:00.000Z", status: 200, windows: [{ id: "requests", label: "Requêtes (limite de débit)", unit: "requests", limit: 60, remaining: 12 }], other: [] } }]);
+    limits: { at: "2026-12-16T10:00:00.000Z", status: 200, windows: [{ id: "requests", label: "Requests (rate limit)", unit: "requests", limit: 60, remaining: 12 }], other: [] } }]);
   // Un refus garde ses en-têtes : c'est souvent là que le fournisseur dit la limite atteinte.
   meter.response("openai", 429, { "x-ratelimit-limit-requests": "60", "x-ratelimit-remaining-requests": "0", "retry-after": "20" }, at + 9000);
   const refused = meter.snapshot().providers[0]!.limits!;
@@ -98,7 +98,7 @@ test("un en-tête d'authentification, d'identifiant ou de cookie n'est jamais re
     assert.ok(!kept.includes(name), `nom écarté : ${name}`);
     assert.ok(!kept.includes(value) && !kept.includes("SECRET"), `valeur écartée : ${name}`);
   }
-  assert.deepEqual(meter.snapshot().providers[0]!.limits!.windows, [{ id: "tokens", label: "Jetons (limite de débit)", unit: "tokens", limit: 150_000, remaining: 149_984 }],
+  assert.deepEqual(meter.snapshot().providers[0]!.limits!.windows, [{ id: "tokens", label: "Tokens (rate limit)", unit: "tokens", limit: 150_000, remaining: 149_984 }],
     "« tokens » dans un nom de limite ne le fait pas prendre pour un jeton d'accès");
   assert.deepEqual(readLimitHeaders(secrets, at), { windows: [], other: [] });
 });
@@ -184,7 +184,7 @@ test("le moteur rend l'analytique du fournisseur au seul client qui la demande",
   hub.attach(other);
   const replayed = other.frames.length;
   hub.handle(asker, JSON.stringify({ type: "provider_usage", id: "a" }));
-  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "a", ok: false, reason: "Analytique du fournisseur indisponible sur ce moteur." });
+  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "a", ok: false, reason: "Provider analytics are unavailable on this engine." });
   hub.bindProviderUsage(() => meter.snapshot());
   // Lecture de l'état JavaScript : elle reste possible pendant un tour.
   hub.handle(asker, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
@@ -192,13 +192,13 @@ test("le moteur rend l'analytique du fournisseur au seul client qui la demande",
   hub.handle(asker, JSON.stringify({ type: "provider_usage", id: "b" }));
   assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "b", ok: true });
   assert.deepEqual(asker.frames.at(-2), { type: "provider_usage", request: "b", usage: { providers: [{ id: "openai",
-    limits: { at: "2026-12-16T10:00:00.000Z", status: 200, windows: [{ id: "codex:primary", label: "5 heures", unit: "percent", usedPercent: 40, windowMinutes: 300 }],
+    limits: { at: "2026-12-16T10:00:00.000Z", status: 200, windows: [{ id: "codex:primary", label: "5 hours", unit: "percent", usedPercent: 40, windowMinutes: 300 }],
       other: [{ name: "x-quota-note", value: "[REDACTED]" }] },
     models: [{ model: "gpt-4.1-mini", calls: 1, input: 10, output: 5, cacheRead: 20, cacheWrite: 0 }] }] } });
   assert.ok(!other.frames.slice(replayed).some(frame => frame.type === "provider_usage" || frame.type === "ack"), "l'autre client ne reçoit rien");
   hub.bindProviderUsage(() => { throw new Error("panne"); });
   hub.handle(asker, JSON.stringify({ type: "provider_usage", id: "c" }));
-  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "Lecture de l’analytique du fournisseur échouée." });
+  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "c", ok: false, reason: "Could not read provider analytics." });
   release();
   await hub.waitForTurn();
   assert.deepEqual(parseCommand(JSON.stringify({ type: "provider_usage", id: "d" })), { type: "provider_usage", id: "d" });
@@ -211,9 +211,9 @@ test("la page range les fenêtres de quota et la consommation du fournisseur", (
   assert.equal(state.providerUsage, undefined);
   const usage = { providers: [
     { id: "openai", limits: { at: "2026-12-16T10:00:00.000Z", status: 200, windows: [
-      { id: "codex:primary", label: "5 heures", unit: "percent", usedPercent: 42.5, windowMinutes: 300, resetsAt: "2026-12-16T12:05:00.000Z" },
-      { id: "requests", label: "Requêtes (limite de débit)", unit: "requests", limit: 60, remaining: 15, resetsAt: "2026-12-16T10:00:40.000Z" },
-      { id: "tokens", label: "Jetons (limite de débit)", unit: "tokens", limit: 150_000, remaining: 149_984 },
+      { id: "codex:primary", label: "5 hours", unit: "percent", usedPercent: 42.5, windowMinutes: 300, resetsAt: "2026-12-16T12:05:00.000Z" },
+      { id: "requests", label: "Requests (rate limit)", unit: "requests", limit: 60, remaining: 15, resetsAt: "2026-12-16T10:00:40.000Z" },
+      { id: "tokens", label: "Tokens (rate limit)", unit: "tokens", limit: 150_000, remaining: 149_984 },
       { id: "seule", label: "Restant seul", unit: "tokens", remaining: 1200 },
       { id: "vide", label: "Sans chiffre", unit: "tokens" }, { id: "mauvaise", label: "Négative", unit: "tokens", limit: -3, remaining: 1 }, { label: "sans identifiant", unit: "tokens", limit: 1 }, "illisible",
     ], other: [{ name: "retry-after", value: "20" }, { name: 3, value: "x" }, "illisible"] },
@@ -227,25 +227,25 @@ test("la page range les fenêtres de quota et la consommation du fournisseur", (
   const now = Date.parse("2026-12-16T10:00:10.000Z");
   const view = providerView(state.providerUsage, "openai", now);
   assert.deepEqual(view.windows, [
-    { id: "codex:primary", label: "5 heures", percent: 42.5, detail: "43 % utilisés", reset: "remise à zéro dans 2 h 04" },
-    { id: "requests", label: "Requêtes (limite de débit)", percent: 75, detail: "15 / 60 restantes", reset: "remise à zéro dans 30 s" },
-    { id: "tokens", label: "Jetons (limite de débit)", percent: 0, detail: "150 k / 150 k restants", reset: "" },
-    { id: "seule", label: "Restant seul", percent: undefined, detail: "1,2 k restants", reset: "" },
+    { id: "codex:primary", label: "5 hours", percent: 42.5, detail: "43% used", reset: "resets in 2 h 04" },
+    { id: "requests", label: "Requests (rate limit)", percent: 75, detail: "15 / 60 remaining", reset: "resets in 30 s" },
+    { id: "tokens", label: "Tokens (rate limit)", percent: 0, detail: "150 k / 150 k remaining", reset: "" },
+    { id: "seule", label: "Restant seul", percent: undefined, detail: "1.2 k remaining", reset: "" },
   ]);
   assert.deepEqual(view.other, [{ name: "retry-after", value: "20" }]);
   assert.deepEqual(view.models, [
-    { model: "gpt-essai", calls: "3 appels", input: "119,2 k", output: "300", cache: "118 k" },
-    { model: "gpt-autre", calls: "1 appel", input: "10", output: "5", cache: "0" },
+    { model: "gpt-essai", calls: "3 calls", input: "119.2 k", output: "300", cache: "118 k" },
+    { model: "gpt-autre", calls: "1 call", input: "10", output: "5", cache: "0" },
   ]);
-  assert.deepEqual([view.seen, view.status, view.empty], ["reçues il y a 10 s", 200, undefined]);
-  assert.equal(providerChip(view, "ChatGPT"), "ChatGPT · 75 %", "l'indicateur donne la fenêtre la plus entamée");
+  assert.deepEqual([view.seen, view.status, view.empty], ["received 10 s ago", 200, undefined]);
+  assert.equal(providerChip(view, "ChatGPT"), "ChatGPT · 75%", "l'indicateur donne la fenêtre la plus entamée");
   assert.deepEqual([resetIn("2026-12-16T10:00:05.000Z", now), resetIn("2026-12-19T10:00:10.000Z", now), resetIn("2026-12-16T10:45:10.000Z", now), resetIn("x", now)],
-    ["remise à zéro échue", "remise à zéro dans 3 jours", "remise à zéro dans 45 min", ""]);
+    ["reset due", "resets in 3 days", "resets in 45 min", ""]);
 
   // Aucune limite reçue : la page le dit, et ne montre que la consommation qu'elle connaît.
   const go = providerView(state.providerUsage, "opencode-go", now);
   assert.deepEqual([go.windows, go.other, go.models, go.empty], [[], [], [], NO_LIMITS]);
-  assert.equal(NO_LIMITS, "Aucune limite reçue de ce fournisseur pour l’instant : elles apparaissent après le premier appel, si le fournisseur les envoie.");
+  assert.equal(NO_LIMITS, "This provider has not reported any limits yet. They appear after the first call if the provider sends them.");
   assert.equal(providerChip(go, "OpenCode Go"), "OpenCode Go");
   assert.equal(providerView(undefined, "openai", now).empty, NO_LIMITS);
   assert.equal(providerView(state.providerUsage, "inconnu", now).empty, NO_LIMITS);
@@ -264,9 +264,9 @@ const goBody = (extra: object = {}) => ({ usage: {
   weekly: { status: "rate-limited", percent: 100, resetsAt: "2026-12-21T00:00:00.000Z" },
   monthly: { status: "ok", percent: 50, resetsAt: "2027-01-01T00:00:00.000Z" }, daily: { status: "ok", percent: 1, resetsAt: "2026-12-17T00:00:00.000Z" } }, plan: "go", ...extra });
 const GO_WINDOWS = [
-  { id: "go:rolling", label: "5 heures", unit: "percent", usedPercent: 30, windowMinutes: 300, resetsAt: "2026-12-16T15:00:00.000Z" },
-  { id: "go:weekly", label: "Semaine", unit: "percent", usedPercent: 100, windowMinutes: 10_080, resetsAt: "2026-12-21T00:00:00.000Z", exhausted: true },
-  { id: "go:monthly", label: "Mois", unit: "percent", usedPercent: 50, resetsAt: "2027-01-01T00:00:00.000Z" },
+  { id: "go:rolling", label: "5 hours", unit: "percent", usedPercent: 30, windowMinutes: 300, resetsAt: "2026-12-16T15:00:00.000Z" },
+  { id: "go:weekly", label: "Week", unit: "percent", usedPercent: 100, windowMinutes: 10_080, resetsAt: "2026-12-21T00:00:00.000Z", exhausted: true },
+  { id: "go:monthly", label: "Month", unit: "percent", usedPercent: 50, resetsAt: "2027-01-01T00:00:00.000Z" },
 ];
 type Call = { url: string; init: RequestInit | undefined };
 function goAccess(answer: (call: Call) => Response | Promise<Response>, environment: Record<string, string> = { OPENCODE_GO_API_KEY: GO_KEY }) {
@@ -307,19 +307,19 @@ test("un point d'usage qui refuse, se tait ou répond mal laisse une raison affi
     assert.deepEqual([quota!.source, quota!.at, quota!.windows], ["usage-endpoint", "2026-12-16T10:00:00.000Z", []]);
     return quota!.reason;
   };
-  assert.equal(await reason(() => json({ type: "error" }, 401)), "Quotas indisponibles : clé refusée");
-  assert.equal(await reason(() => json({ type: "error", error: { type: "EntitlementError", message: "OpenCode Go subscription required." } }, 403)), "Quotas indisponibles : hors abonnement");
-  assert.equal(await reason(() => json({}, 500)), "Quotas indisponibles : réponse 500");
-  assert.equal(await reason(() => json({}, 429)), "Quotas indisponibles : réponse 429");
-  assert.equal(await reason(() => { throw new TypeError("fetch failed"); }), "Quotas indisponibles : fournisseur injoignable");
-  assert.equal(await reason(() => Promise.reject(new DOMException("délai", "TimeoutError"))), "Quotas indisponibles : fournisseur injoignable");
-  assert.equal(await reason(() => new Response("<html>", { status: 200 })), "Quotas indisponibles : réponse illisible");
-  assert.equal(await reason(() => json({ usage: goBody().usage, padding: "x".repeat(70_000) })), "Quotas indisponibles : réponse illisible", "un corps trop long n'est pas lu jusqu'au bout");
+  assert.equal(await reason(() => json({ type: "error" }, 401)), "Quotas unavailable: key rejected");
+  assert.equal(await reason(() => json({ type: "error", error: { type: "EntitlementError", message: "OpenCode Go subscription required." } }, 403)), "Quotas unavailable: outside subscription");
+  assert.equal(await reason(() => json({}, 500)), "Quotas unavailable: response 500");
+  assert.equal(await reason(() => json({}, 429)), "Quotas unavailable: response 429");
+  assert.equal(await reason(() => { throw new TypeError("fetch failed"); }), "Quotas unavailable: provider unreachable");
+  assert.equal(await reason(() => Promise.reject(new DOMException("délai", "TimeoutError"))), "Quotas unavailable: provider unreachable");
+  assert.equal(await reason(() => new Response("<html>", { status: 200 })), "Quotas unavailable: unreadable response");
+  assert.equal(await reason(() => json({ usage: goBody().usage, padding: "x".repeat(70_000) })), "Quotas unavailable: unreadable response", "un corps trop long n'est pas lu jusqu'au bout");
   const broken = (meter: unknown) => json({ usage: { ...goBody().usage, weekly: meter } });
   for (const meter of [undefined, "x", { status: "ok", percent: 101, resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "ok", percent: -1, resetsAt: "2026-12-21T00:00:00.000Z" },
     { status: "ok", percent: "30", resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "ok", percent: NaN, resetsAt: "2026-12-21T00:00:00.000Z" }, { status: "limited", percent: 30, resetsAt: "2026-12-21T00:00:00.000Z" },
     { status: "ok", percent: 30, resetsAt: "demain" }, { status: "ok", percent: 30, resetsAt: 1_800_000_000 }, { status: "ok", percent: 30 }])
-    assert.equal(await reason(() => broken(meter)), "Quotas indisponibles : réponse illisible", JSON.stringify(meter));
+    assert.equal(await reason(() => broken(meter)), "Quotas unavailable: unreadable response", JSON.stringify(meter));
   for (const body of [null, [], "x", { usage: null }, { usage: [] }, { rolling: goBody().usage.rolling }]) assert.equal(readGoUsage(body), undefined);
 
   // Par le moteur : la réponse part quand même, avec la consommation et un accusé positif.
@@ -334,11 +334,11 @@ test("un point d'usage qui refuse, se tait ou répond mal laisse une raison affi
   hub.handle(peer, JSON.stringify({ type: "provider_usage", id: "a" }));
   await tick();
   assert.deepEqual(peer.frames.slice(-2), [{ type: "provider_usage", request: "a", usage: { providers: [{ id: "opencode-go",
-    quota: { source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas indisponibles : hors abonnement" }, models: [] }] } }, { type: "ack", id: "a", ok: true }]);
+    quota: { source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas unavailable: outside subscription" }, models: [] }] } }, { type: "ack", id: "a", ok: true }]);
   hub.bindProviderUsage(() => Promise.reject(new Error("panne")));
   hub.handle(peer, JSON.stringify({ type: "provider_usage", id: "b" }));
   await tick();
-  assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "b", ok: false, reason: "Lecture de l’analytique du fournisseur échouée." });
+  assert.deepEqual(peer.frames.at(-1), { type: "ack", id: "b", ok: false, reason: "Could not read provider analytics." });
   // Un client parti pendant la lecture ne reçoit plus rien.
   const gone = new Peer();
   hub.attach(gone);
@@ -372,10 +372,10 @@ test("un second appel dans la minute ne refait pas de requête au point d'usage"
   await tick();
   assert.equal(calls.length, 2);
   release(json({}, 401));
-  assert.equal(goQuota(await third)!.reason, "Quotas indisponibles : clé refusée");
+  assert.equal(goQuota(await third)!.reason, "Quotas unavailable: key rejected");
   // Un échec borne le coût comme une réussite.
   clock.now = at + 119_000;
-  assert.deepEqual(goQuota(await access.readProviderUsage()), { source: "usage-endpoint", at: "2026-12-16T10:01:00.000Z", windows: [], reason: "Quotas indisponibles : clé refusée" });
+  assert.deepEqual(goQuota(await access.readProviderUsage()), { source: "usage-endpoint", at: "2026-12-16T10:01:00.000Z", windows: [], reason: "Quotas unavailable: key rejected" });
   assert.equal(calls.length, 2);
   clock.now = at + 120_000;
   const fourth = access.readProviderUsage();
@@ -441,17 +441,17 @@ test("la page montre les fenêtres d'OpenCode Go, leur source et une limite atte
   const usage = parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", secret: "x", windows: [...GO_WINDOWS,
     { id: "go:mauvaise", label: "Hors bornes", unit: "percent", usedPercent: -4 }, { id: "go:drapeau", label: "Drapeau illisible", unit: "percent", usedPercent: 10, exhausted: "oui" }, "illisible"] });
   const view = providerView(usage, "opencode-go", now);
-  assert.deepEqual(view.quota, { source: "Point d’usage du fournisseur", seen: "lu il y a 20 s", reason: undefined, windows: [
-    { id: "go:rolling", label: "5 heures", percent: 30, detail: "30 % utilisés", reset: "remise à zéro dans 4 h 59" },
-    { id: "go:weekly", label: "Semaine", percent: 100, detail: "100 % utilisés", reset: "remise à zéro dans 4 jours", exhausted: true },
-    { id: "go:monthly", label: "Mois", percent: 50, detail: "50 % utilisés", reset: "remise à zéro dans 15 jours" },
-    { id: "go:drapeau", label: "Drapeau illisible", percent: 10, detail: "10 % utilisés", reset: "" },
+  assert.deepEqual(view.quota, { source: "Provider usage endpoint", seen: "read 20 s ago", reason: undefined, windows: [
+    { id: "go:rolling", label: "5 hours", percent: 30, detail: "30% used", reset: "resets in 4 h 59" },
+    { id: "go:weekly", label: "Week", percent: 100, detail: "100% used", reset: "resets in 4 days", exhausted: true },
+    { id: "go:monthly", label: "Month", percent: 50, detail: "50% used", reset: "resets in 15 days" },
+    { id: "go:drapeau", label: "Drapeau illisible", percent: 10, detail: "10% used", reset: "" },
   ] });
   assert.deepEqual([view.windows, view.empty], [[], undefined], "les fenêtres du point d'usage ne se mêlent pas aux limites des en-têtes, et le panneau n'est plus vide");
-  assert.equal(providerChip(view, "OpenCode Go"), "OpenCode Go · 100 %");
+  assert.equal(providerChip(view, "OpenCode Go"), "OpenCode Go · 100%");
 
-  const refused = providerView(parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas indisponibles : hors abonnement" }), "opencode-go", now);
-  assert.deepEqual(refused.quota, { source: "Point d’usage du fournisseur", seen: "lu il y a 20 s", reason: "Quotas indisponibles : hors abonnement", windows: [] });
+  const refused = providerView(parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: "Quotas unavailable: outside subscription" }), "opencode-go", now);
+  assert.deepEqual(refused.quota, { source: "Provider usage endpoint", seen: "read 20 s ago", reason: "Quotas unavailable: outside subscription", windows: [] });
   assert.equal(refused.empty, undefined);
   assert.equal(providerChip(refused, "OpenCode Go"), "OpenCode Go");
   // Source inconnue, heure illisible ou raison mal formée : écartées.

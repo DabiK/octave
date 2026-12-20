@@ -3,9 +3,9 @@ import type { Locator, Page } from "playwright";
 
 /** Ce que le fil garde d'une question close, d'après son issue. */
 export const QUESTION_OUTCOMES = {
-  "répondue": "Réponse transmise",
-  "expirée": "Question expirée sans réponse",
-  "close pendant la coupure": "Question close pendant la coupure",
+  "répondue": "Answer sent",
+  "expirée": "Question expired without an answer",
+  "close pendant la coupure": "Question closed while offline",
 } as const;
 export type QuestionOutcome = keyof typeof QUESTION_OUTCOMES;
 
@@ -21,12 +21,12 @@ export class QuestionsPanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.root = page.getByRole("region", { name: "Questions en attente" });
+    this.root = page.getByRole("region", { name: "Pending questions" });
     this.status = this.root.getByRole("status");
-    this.next = this.root.getByRole("button", { name: "Question suivante" });
-    this.previous = this.root.getByRole("button", { name: "Question précédente" });
-    this.freeAnswer = this.root.getByLabel("Réponse libre");
-    this.respondButton = this.root.getByRole("button", { name: "Répondre", exact: true });
+    this.next = this.root.getByRole("button", { name: "Next question" });
+    this.previous = this.root.getByRole("button", { name: "Previous question" });
+    this.freeAnswer = this.root.getByLabel("Free-form answer");
+    this.respondButton = this.root.getByRole("button", { name: "Answer", exact: true });
   }
 
   /** Question affichée, quelle qu'elle soit : un seul groupe à la fois dans le panneau. */
@@ -42,7 +42,7 @@ export class QuestionsPanel {
   option(name: string): Locator { return this.root.getByRole("button", { name, exact: true }); }
 
   /** Boutons d'option de la question affichée, dans l'ordre. */
-  get options(): Locator { return this.root.getByRole("group").getByRole("button").filter({ hasNotText: "Répondre" }); }
+  get options(): Locator { return this.root.getByRole("group").getByRole("button").filter({ hasNotText: "Answer" }); }
 
   /** Écrit une réponse libre et l'envoie. */
   async answerFreely(text: string): Promise<void> {
@@ -51,18 +51,18 @@ export class QuestionsPanel {
   }
 
   /** Fil de la session, où restent les traces des questions closes. */
-  private get thread(): Locator { return this.page.getByRole("region", { name: "Fil", exact: true }); }
+  private get thread(): Locator { return this.page.getByRole("region", { name: "Thread", exact: true }); }
 
   /** Message d'avancement publié par l'agent dans le fil (`user.notify`) : « Étape 12 ». */
   progress(text: string): Locator { return this.thread.getByText(text, { exact: true }); }
 
   /** Ligne du fil qui garde une question close : « Réponse transmise : « Version ? » ». */
   history(text: string, outcome: QuestionOutcome): Locator {
-    return this.thread.getByText(`${QUESTION_OUTCOMES[outcome]} : « ${text} »`, { exact: true });
+    return this.thread.getByText(`${QUESTION_OUTCOMES[outcome]}: “${text}”`, { exact: true });
   }
 
   /** Toutes les lignes du fil qui gardent cette question, quelle que soit son issue. */
-  anyHistory(text: string): Locator { return this.thread.getByText(new RegExp(` : « ${escape(text)} »$`)); }
+  anyHistory(text: string): Locator { return this.thread.getByText(new RegExp(`: “${escape(text)}”$`)); }
 }
 
 function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

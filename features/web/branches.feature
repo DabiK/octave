@@ -22,16 +22,16 @@ Fonctionnalité: Branches isolées des workers
     Alors le panneau des branches dit que « veille » travaille encore, sans bouton pour l'intégrer
     Quand je choisis la branche « index »
     Et je demande d'intégrer la branche au projet
-    Alors le panneau des branches demande « Appliquer ces changements au projet ? »
+    Alors le panneau des branches demande « Apply these changes to the project? »
     Quand je confirme l'intégration de la branche
     Alors le panneau des branches liste les branches « tests » et « veille »
     Quand je choisis la branche « tests »
     Et je demande d'intégrer la branche au projet
     Et je confirme l'intégration de la branche
-    Alors le panneau des branches signale « Conflit de fusion : vérifiez les fichiers du parent. La branche reste disponible. »
+    Alors le panneau des branches signale « Merge conflict. Check the parent files. The branch remains available. »
     Et le panneau des branches liste les branches « tests » et « veille »
     Quand je demande d'abandonner la branche
-    Alors le panneau des branches demande « Supprimer la copie et ses changements ? »
+    Alors le panneau des branches demande « Discard the copy and its changes? »
     Quand je confirme l'abandon de la branche
     Alors le panneau des branches montre la seule branche « veille »
 
@@ -75,7 +75,7 @@ Fonctionnalité: Branches isolées des workers
       | fichier   | changement |
       | src/a.py  | +2 −1      |
       | neuf.txt  | +1 −0      |
-      | logo.png  | binaire    |
+      | logo.png  | binary     |
       | résumé.md | +1 −1      |
     Et le panneau des branches compte « +4 −2 » sur toute la branche
     Quand j'ouvre le fichier « résumé.md » de la branche

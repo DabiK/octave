@@ -9,13 +9,13 @@ export class ThreadThoughts {
   constructor(thread: ThreadPanel) { this.thread = thread; }
 
   /** En-têtes des réflexions, dans l'ordre du fil. */
-  get heads(): Locator { return this.thread.root.getByRole("button", { name: /^Réflexion\b/ }); }
+  get heads(): Locator { return this.thread.root.getByRole("button", { name: /^Thinking\b/ }); }
 
   /** Corps des réflexions dépliées ; chacun porte le nom de son en-tête. */
-  get bodies(): Locator { return this.thread.root.getByRole("group", { name: /^Réflexion\b/ }); }
+  get bodies(): Locator { return this.thread.root.getByRole("group", { name: /^Thinking\b/ }); }
 
   /** En-têtes repliables des réflexions et des cellules, dans l'ordre du fil. */
-  get steps(): Locator { return this.thread.root.getByRole("button", { name: /^(Réflexion|Cellule \d+)\b/ }); }
+  get steps(): Locator { return this.thread.root.getByRole("button", { name: /^(Thinking|Cell \d+)\b/ }); }
 
   /** Déplie la première réflexion du fil. */
   async unfoldFirst(): Promise<void> { await this.heads.first().click(); }

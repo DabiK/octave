@@ -17,29 +17,29 @@ from rlm import BashResult, bash as _bash, emit as _emit
 
 
 async def bash(command: str, *, timeout: float | None = 600) -> BashResult:
-    """Attendre une commande dans le dossier et l'environnement courants de ce Python.
+    """Wait for a command in this kernel’s current directory and environment.
 
     r = await bash('git status --short', timeout=30)
-    r.exit_code, r.output, r.duration  # secondes ; un code non nul est un résultat, pas une exception
+    r.exit_code, r.output, r.duration  # seconds. Nonzero exits return results without raising exceptions.
 
-    stdout et stderr sont fusionnés. La capture garde les 512 premiers Kio et les 1 536 derniers,
-    avec un marqueur des octets écartés entre les deux. Les sorties tardives d'arrière-plan sont exclues.
-    timeout vaut 600 secondes par défaut ; une autre durée positive le remplace, None le désactive.
-    À expiration, TimeoutError est levée après l'arrêt du groupe de processus, qui peut dépasser le délai.
-    Annuler cette attente arrête aussi le groupe. Pas de mot-clé cwd ou env, ni de mode persistant :
-    un cd du shell ne vaut que pour la commande, os.chdir change le dossier de ce Python.
-    Pour une commande longue qui rend la main, utilise process.start.
+    stdout and stderr are merged. The capture retains the first 512 KiB and the last 1,536 KiB,
+    with a marker for omitted bytes. Late output from background processes is excluded.
+    timeout defaults to 600 seconds. Set a positive duration to override it or None to disable it.
+    On timeout, TimeoutError is raised after stopping the process group, which may take longer than the timeout.
+    Cancelling the wait also stops the group. There are no cwd or env arguments or persistent shell sessions.
+    A shell cd applies only to this command. os.chdir changes the kernel’s directory.
+    Use process.start for long-running commands that should return control immediately.
     """
     if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                                 or not math.isfinite(timeout) or timeout <= 0):
-        raise ValueError('timeout : durée positive en secondes ou None requis.')
+        raise ValueError('timeout must be a positive number of seconds or None.')
     if timeout is None:
         result = await _bash(command)
     else:
         try:
             result = await asyncio.wait_for(_bash(command), timeout=timeout)
         except asyncio.TimeoutError as error:
-            raise TimeoutError(f'Commande interrompue après {timeout:g} s ; réduire le périmètre avant de relancer.') from error
+            raise TimeoutError(f'Command stopped after {timeout:g} s. Narrow the scope before retrying.') from error
     # Display stays outside tool/model text. Archive the vendor-retained string
     # even for assignment-form calls; the trace redacts before paging large data.
     _emit({"application/vnd.harness.command-result+json": {
@@ -56,11 +56,11 @@ async def bash(command: str, *, timeout: float | None = 600) -> BashResult:
 
 
 def environment() -> dict:
-    """Décrire les chemins et outils connus, sans jamais afficher les variables d'environnement.
+    """Describe known paths and tools without displaying environment variables.
 
-    kernel.python est l'interpréteur du harness. Les exécutables de commands sont résolus sur le PATH
-    et peuvent appartenir à un autre environnement : choisis explicitement l'interpréteur du projet
-    pour lancer ses contrôles. Le mode réseau est une déclaration du lanceur, pas une garantie d'accès.
+    kernel.python is the harness interpreter. Executables in commands are resolved on PATH and
+    may belong to a different environment. Select the project interpreter explicitly when running
+    its checks. The network mode reports the launcher’s configuration and does not guarantee access.
     """
     shell = os.environ.get("PRIME_AGENT_BASH_SHELL")
     if not shell and os.name == "posix":

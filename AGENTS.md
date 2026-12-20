@@ -1,33 +1,33 @@
-# Consignes pour travailler dans ce dépôt
+# Working in this repository
 
-Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse déléguer à des workers. Ces consignes valent pour tout agent qui modifie ce dépôt ; Octave les charge aussi quand il travaille ici.
+Octave gives a Pi agent one tool, `python_repl`, and lets it delegate to workers. These instructions apply to every agent editing this repository. Octave also loads them when working here.
 
-## Commandes
+## Commands
 
-- `npm run setup:python` une fois : crée `.venv/` (CPython 3.14.2 et `dill`, via `uv`). `npm run setup:browser` une fois : installe Chromium pour les scénarios de la page web.
-- `npm run check` avant chaque commit : typecheck, tests, lien des scénarios de la TUI, puis scénarios de la page web dans Chromium. Les tests lancent de vrais kernels Python et un vrai navigateur, mais n'appellent ni réseau ni modèle. Lancez une seule suite à la fois sur la machine : deux suites en parallèle font échouer les tests de délai. Un échec qui se reproduit sur une suite lancée seule est réel.
-- Le Gherkin ne décrit que les interfaces, en français ; le harnais (moteur, session, lanceur, serveur local, Python) se teste en `node:test`, sans `.feature`.
-  - `features/web/*.feature` : la page web, du point de vue de la personne devant elle. cucumber-js les exécute dans Chromium (`npm run check:web` ; un seul fichier : `npx cucumber-js -p cible features/web/fil.feature`). Les étapes (`features/web/steps`) n'agissent et ne vérifient que par les page objects (`features/web/pages`), face à un faux moteur bâti sur le vrai journal, le vrai hub et le vrai serveur (`features/web/support`). Une étape absente ou ambiguë fait échouer la suite.
-  - `features/tui/*.feature` : chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
-- `npm run chat` (TUI), `npm run gui` (fenêtre Electron) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
+- Run `npm run setup:python` once to create `.venv/` with CPython 3.14.2 and `dill` via `uv`. Run `npm run setup:browser` once to install Chromium for the web scenarios.
+- Run `npm run check` before each commit. It checks types, runs the tests, verifies TUI scenario coverage and runs web scenarios in Chromium. Tests use real Python kernels and a real browser, without external network or model calls. Run only one suite at a time on this machine. Parallel suites cause timeout failures. A failure that repeats in isolation is real.
+- Gherkin covers interfaces only and stays in French. Test the engine, session, launcher, local server and Python harness with `node:test` without feature files.
+  - `features/web/*.feature` describes the page from the user's perspective. cucumber-js runs these scenarios in Chromium with `npm run check:web`. To run one file, use `npx cucumber-js -p cible features/web/fil.feature`. Steps in `features/web/steps` must interact and assert through page objects in `features/web/pages` against a simulated engine using the real log, hub and server in `features/web/support`. Missing or ambiguous steps fail the suite.
+  - Every `Scénario:` in `features/tui/*.feature` needs an active `node:test` with the exact same literal title. No `skip` or `todo`. The checker is `node scripts/check-features.ts`.
+- `npm run chat` (TUI), `npm run gui` (Electron) and `npm start -- "request"` call real models and incur costs. Keep these out of tests.
 
 ## Architecture
 
-- `src/cli.ts` → `AgentSession` (`src/session.ts`) → agent Pi + `python_repl` (`src/repl-tool.ts`) → kernel Python, un par agent.
-- Les interfaces observent sans piloter : `onAgent` (événements Pi) et `onTrace` (événements de l'hôte).
-- `gui/` est l’interface web : `protocol/` (client sans interface) → `store/` (réducteur des trames) → `pages/` et `components/` (Preact, ne lisent que le store). `gui/server/` la sert en local. Voir `docs/interface-web.md`.
-- `SessionLog` (`src/session-log.ts`) écrit `events.jsonl` (`schemaVersion` 1). Un ajout doit rester lisible par les lecteurs existants.
+- `src/cli.ts` → `AgentSession` (`src/session.ts`) → Pi agent and `python_repl` (`src/repl-tool.ts`) → one Python kernel per agent.
+- Interfaces observe Pi events via `onAgent` and host events via `onTrace`. They do not drive execution.
+- The web interface lives in `gui/`. Data flows from `protocol/` (headless client) through `store/` (frame reducer) to `pages/` and `components/` (Preact, reading only from the store). `gui/server/` serves it locally. See `docs/interface-web.md`.
+- `SessionLog` in `src/session-log.ts` writes `events.jsonl` with `schemaVersion` 1. Additions must remain compatible with existing readers.
 
-## Règles
+## Rules
 
-- Des primitives, pas des règles : n'imposez aucune politique (validation de plan, bornes de travail) dans le harnais. Exposez une capacité que l'agent ou le dépôt choisit d'utiliser.
-- Le journal ne garde jamais de secret, de sortie Python, de valeur d'espace partagé ni de pensée privée. Il garde des noms, des versions, des tailles, des compteurs, et des extraits bornés et masqués (`excerpt`) des messages et du code des cellules.
-- Aucune lecture de l'authentification globale de Pi ou de Codex.
-- Toute correction ou fonctionnalité arrive avec un test hors réseau qui échouait avant elle.
-- Textes visibles, documentation et messages de commit en français ; identifiants de code en anglais.
-- Commits : `type: phrase à l'infinitif` (`feat`, `fix`, `docs`, `test`, `bench`, `chore`), un sujet par commit.
+- Expose primitives. Let the agent or repository decide how to use them. Do not enforce policies such as plan validation or work limits in the harness.
+- Never log secrets, Python output, shared state values or private reasoning. Log names, versions, sizes, counters and bounded, redacted excerpts (`excerpt`) of messages and cell code.
+- Never read global Pi or Codex authentication.
+- Every fix or feature needs an offline regression test that failed before the change.
+- Use English for application text, model instructions, built-in help and code identifiers. Preserve the user's language in replies. Keep French documentation and commit messages in French.
+- Use `type: phrase à l'infinitif` for commits (`feat`, `fix`, `docs`, `test`, `bench`, `chore`). Keep one subject per commit.
 
-## Relecture
+## Review
 
-- Chaque changement est relu par un relecteur distinct avant fusion. Le relecteur reçoit le diff, le critère de validation et ces consignes, pas le résumé du développeur.
-- Une PR par lot. Sa description donne le critère, les vérifications lancées et leur résultat.
+- A distinct reviewer reviews every change before merge. Give them the diff, validation criterion and these instructions. Omit the developer's summary.
+- Open one PR per batch with the validation criterion, checks performed and their results.

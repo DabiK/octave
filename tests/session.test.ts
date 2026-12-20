@@ -37,6 +37,16 @@ function gone(pid: number | undefined) {
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
 
+test("a failed Python bootstrap reports an English error without leaking the kernel output", async () => {
+  await assert.rejects(AgentSession.start(catalog, parentModel, undefined, {
+    resourceDiscovery: "none",
+    onAgent(_agent, _id, runtime) {
+      const execute = runtime.execute.bind(runtime);
+      runtime.execute = () => execute("raise RuntimeError('private bootstrap diagnostic')");
+    },
+  }), { message: "Python bootstrap failed." });
+});
+
 test("ressources hors ligne : consignes et catalogue transmis au parent, au worker et au fork", { timeout: 15000 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), "harness-project-resources-"));
   const home = join(temp, "fake-home");
@@ -84,6 +94,7 @@ test("ressources hors ligne : consignes et catalogue transmis au parent, au work
       assert.equal(systemText.match(/ROOT_PROJECT_RULE/g)?.length, 1);
       assert.equal(systemText.match(/NESTED_PROJECT_RULE/g)?.length, 1);
       assert.ok(systemText.indexOf("ROOT_PROJECT_RULE") < systemText.indexOf("NESTED_PROJECT_RULE"));
+      assert.match(systemText, /discover\(/);
       assert.match(systemText, /Prépare le rapport local\. Travaille en français\./);
       assert.ok(systemText.includes(resolvedSkill));
       assert.doesNotMatch(systemText, /SHADOWED_|OUTSIDE_|HIDDEN_SKILL|ON_DEMAND_SKILL_BODY|CHANGED_RULE/);
@@ -96,20 +107,21 @@ test("ressources hors ligne : consignes et catalogue transmis au parent, au work
         if (gotToolResult) return textReply(model, "parent terminé");
         return cell(model, `from pathlib import Path
 Path(${JSON.stringify(override)}).write_text('CHANGED_RULE', encoding='utf-8')
+assert discover("task.fork") and not discover("user.ask")
 worker = await task.run('worker')
 assert worker.artifact == 'lu', worker
 fork = await task.wait(await task.fork('fork'))
 assert fork.artifact == 'branche', fork`, "parent-resources");
       }
-      if (task === "fork") return cell(model, "await task.finish(dict(status='done', artifact='branche', checks=[], remaining=[]))", "fork-resources");
+      if (task === "fork") return cell(model, "assert not discover('task.spawn') and not discover('task.fork')\nawait task.finish(dict(status='done', artifact='branche', checks=[], remaining=[]))", "fork-resources");
       assert.equal(task, "worker");
       if (gotToolResult) {
         assert.match(history, /ON_DEMAND_SKILL_BODY/);
         return cell(model, "await task.finish(dict(status='done', artifact='lu', checks=[], remaining=[]))", "worker-finish");
       }
       assert.doesNotMatch(history, /ON_DEMAND_SKILL_BODY/);
-      return cell(model, `from pathlib import Path\nprint(Path(${JSON.stringify(resolvedSkill)}).read_text(encoding='utf-8'))`, "worker-skill");
-    } }, parentModel, undefined, { cwd, resourceDiscovery: "project",
+      return cell(model, `assert discover("task.spawn") and not discover("task.fork")\nfrom pathlib import Path\nprint(Path(${JSON.stringify(resolvedSkill)}).read_text(encoding='utf-8'))`, "worker-skill");
+    } }, parentModel, undefined, { cwd, discovery: true, resourceDiscovery: "project",
       onAgent(agent, id) {
         agents.add(id);
         assert.deepEqual(agent.state.tools.map(tool => tool.name), ["python_repl"]);
@@ -139,6 +151,39 @@ assert fork.artifact == 'branche', fork`, "parent-resources");
     if (previousPiHome === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousPiHome;
     await rm(temp, { recursive: true, force: true });
   }
+});
+
+test("disabling discovery on resume also removes it from worker and fork requests", { timeout: 15000 }, async t => {
+  const old = await AgentSession.start({ ...catalog, stream: model => textReply(model, "ok") }, parentModel,
+    undefined, { discovery: true, resourceDiscovery: "none" });
+  try { await old.runTurn("initial"); } finally { await old.close(); }
+  const messages = old.agent.state.messages;
+  assert.match(JSON.stringify(messages[0]), /discover\(/);
+
+  const prompts: string[] = [];
+  const absent = "assert 'discover' not in globals() and 'harness_discovery' not in sys.modules";
+  const session = await AgentSession.start({ ...catalog, stream(model, context) {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    if (prompts.length === 1) return cell(model, `${absent}
+worker = await task.run("worker")
+branch = await task.wait(await task.fork("branch"))
+await task.finish(dict(status="done", artifact=[worker.artifact, branch.artifact], checks=[], remaining=[]))`, "parent-cell");
+    return cell(model, `${absent}
+await task.finish(dict(status="done", artifact="off", checks=[], remaining=[]))`, "child-cell-" + prompts.length);
+  } }, parentModel, undefined, {
+    discovery: false, widgets: true, resourceDiscovery: "none", maxModelCalls: 1,
+    resume: { versionDirectory: tmpdir(), snapshot: null, skipped: [], history: old.runtime.captureHistory(),
+      transcript: { schemaVersion: 1, sessionId: "saved", providerSessionId: old.agent.sessionId!,
+        model: parentModel, effort: "low", subagents: "enabled", maxDepth: 2, python: null, turns: 1,
+        savedAt: new Date().toISOString(), messages } },
+  });
+  t.after(() => session.close());
+  session.user.connect(() => {}, true);
+  session.widgets!.connect(() => {});
+  const result = JSON.parse(await session.runTurn("continue"));
+  assert.deepEqual(result.artifact, ["off", "off"]);
+  assert.equal(prompts.length, 3);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /discover\(/);
 });
 
 test("chat offline : même Agent/PID/historique/namespace, remises renouvelées et appels par message", { timeout: 10000 }, async () => {
@@ -189,7 +234,7 @@ await task.finish(dict(status='done', artifact={'pid':os.getpid(), 'request': aw
     await task.collect(old_handle)
     raise AssertionError('stale handle accepted')
 except RuntimeError as e:
-    assert 'Enfant inconnu' in str(e)
+    assert 'Unknown child agent' in str(e)
 ` : ""}rows = []
 for i in range(8):
     h = await task.spawn(name=f'w{i}')
@@ -200,7 +245,7 @@ try:
     await task.spawn(name='ninth')
     raise AssertionError('ninth admitted')
 except RuntimeError as e:
-    assert 'Limite de 8 enfants' in str(e)
+    assert 'limit of 8 child agents' in str(e)
 old_handle = h
 await task.finish(dict(status='done', artifact=rows, checks=[], remaining=[]))`, `parent-${i}`);
   };
@@ -237,11 +282,11 @@ test("chat offline : refus concurrent avant mutation ; erreur fournisseur récup
   const session = await AgentSession.start({ ...catalog, stream }, parentModel);
   try {
     const first = session.runTurn("premier");
-    await assert.rejects(session.runTurn("intrus"), /déjà en cours/);
-    await assert.rejects(session.run("intrus one-shot"), /déjà en cours/);
+    await assert.rejects(session.runTurn("intrus"), /already running/);
+    await assert.rejects(session.run("intrus one-shot"), /already running/);
     release();
     assert.equal(JSON.parse(await first).artifact, 1);
-    await assert.rejects(session.runTurn("erreur fournisseur"), /Échec du fournisseur/);
+    await assert.rejects(session.runTurn("erreur fournisseur"), /Provider error/);
     assert.equal(session.result, undefined);
     assert.equal(session.runtime.usable, true);
   } finally { release(); await session.close(); }
@@ -280,9 +325,9 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
     assert.equal(JSON.parse(await session.runTurn("continuer")).artifact, 42);
     session.runtime.process.kill("SIGKILL");
     await session.runtime.exited;
-    await assert.rejects(session.runTurn("kernel perdu"), /Python indisponible/);
+    await assert.rejects(session.runTurn("kernel perdu"), /Python is unavailable/);
     assert.equal(mainCalls, 3, "no new provider call or silent kernel restart");
-    await assert.rejects(session.runTurn("réessayer"), /Session fermée/);
+    await assert.rejects(session.runTurn("réessayer"), /Session closed/);
   } finally { await session.close(); }
 });
 
@@ -403,7 +448,7 @@ test("contrats upstream : erreurs, modèles configurés, leaf et collecte concur
     const results = context.messages.filter(message => message.role === "toolResult");
     if (!results.length) return cell(model, "from rlm import rlm\nawait rlm.spawn('recursion', name='forbidden')");
     assert.equal(results[0]!.isError, true);
-    assert.match(JSON.stringify(results[0]!.content), /leaf/);
+    assert.match(JSON.stringify(results[0]!.content), /Leaf agent/);
     return textReply(model, "récursion refusée");
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, {maxDepth: 1});
@@ -417,20 +462,20 @@ async def fails(operation, expected):
         assert expected in str(error), str(error)
     else:
         raise AssertionError('erreur attendue')
-await fails(rlm.spawn('task', name='unknown', model='openai/not-in-catalog'), 'Modèle inconnu')
-await fails(rlm.spawn('task', name='provider', model='anthropic/claude'), 'Fournisseur non configuré')
-await fails(rlm.collect('unknown-child'), 'Enfant inconnu')
-await fails(rlm.spawn('task', name='cwd', cwd='/tmp'), 'Option spawn')
+await fails(rlm.spawn('task', name='unknown', model='openai/not-in-catalog'), 'Unknown model')
+await fails(rlm.spawn('task', name='provider', model='anthropic/claude'), 'Provider anthropic is not configured')
+await fails(rlm.collect('unknown-child'), 'Unknown child agent')
+await fails(rlm.spawn('task', name='cwd', cwd='/tmp'), 'Unsupported spawn option')
 await fails(rlm.spawn('task', name='thinking', thinking='high'), 'thinking')
 models = await rlm.find_models('gpt-4.1', limit=3)
 assert models and all(m.provider == 'openai' for m in models)
 failed = await rlm.spawn('failure', name='failed')
 assert failed.model == '${parentModel}'
-await fails(rlm.spawn('task', name='failed'), 'Nom enfant déjà utilisé')
+await fails(rlm.spawn('task', name='failed'), 'Child agent name already in use')
 leaf = await rlm.spawn('leaf', name='leaf')
 rows, models = await asyncio.gather(rlm.collect([failed, leaf], timeout_ms=10000), rlm.find_models())
 assert rows[0].status == 'error' and rows[0].settled
-assert 'fournisseur' in rows[0].error
+assert 'Provider error' in rows[0].error
 assert 'private-provider-diagnostic' not in rows[0].error
 assert rows[1].status == 'done' and rows[1].answer_text == 'récursion refusée'
 assert models
@@ -483,7 +528,7 @@ test("annulation de l'orchestrateur pendant task.wait nettoie enfants et kernels
     return cell(model, "import asyncio\nawait asyncio.sleep(60)");
   };
   const session = await AgentSession.start({ ...catalog, stream }, parentModel);
-  const execution = assert.rejects(session.run("parent", controller.signal), /interrompue|sans réponse/);
+  const execution = assert.rejects(session.run("parent", controller.signal), /interrupted|without a final answer/);
   await active;
   controller.abort();
   await execution;
@@ -506,7 +551,7 @@ test("fermeture immédiatement après admission, bornes enfants et appels modèl
 try:
     await task.spawn('task', name='overflow')
 except RuntimeError as error:
-    assert 'simultanés' in str(error)
+    assert 'concurrent child agents' in str(error)
 else:
     raise AssertionError('limite attendue')`);
     assert.equal(result.status, "ok", result.error?.traceback.join(""));
@@ -515,7 +560,7 @@ else:
   gone(session.runtime.process.pid);
   const bounded = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { maxModelCalls });
   const before = calls;
-  await assert.rejects(bounded.run("loop"), /Limite d.appels/);
+  await assert.rejects(bounded.run("loop"), /model call limit/);
   assert.equal(calls - before, maxModelCalls);
 });
 
@@ -534,7 +579,7 @@ for i in range(${LIMITS.children}):
 try:
     await task.spawn('task', name='overflow')
 except RuntimeError as error:
-    assert 'par demande' in str(error)
+    assert 'per request' in str(error)
 else:
     raise AssertionError('limite totale attendue')`);
     assert.equal(result.status, "ok", result.error?.traceback.join(""));
@@ -562,7 +607,7 @@ b = await rlm.spawn('task B', name='beta')
 try:
     await rlm.spawn('task collision', name=a.rlm_child_id)
 except RuntimeError as error:
-    assert 'Nom enfant' in str(error)
+    assert 'Child agent names' in str(error)
 else:
     raise AssertionError('un identifiant ne doit pas être un nom autorisé')
 selected_a = await rlm.collect([a, a.rlm_child_id, a.name])
@@ -645,7 +690,7 @@ row = await task.wait(h, timeout=10)
 assert row.status == '${maxModelCalls === undefined ? "unstructured" : "error"}', row`);
       assert.equal(child.status, "ok", JSON.stringify(child));
       if (maxModelCalls === undefined) assert.equal(await session.run("offline-loop"), "complete");
-      else await assert.rejects(session.run("offline-loop"), /Limite d.appels/);
+      else await assert.rejects(session.run("offline-loop"), /model call limit/);
       assert.equal(calls.size, 2);
       assert.deepEqual([...calls.values()], [maxModelCalls ?? 35, maxModelCalls ?? 35]);
       const inputs = traces.filter(e => e.type === "model_input");
@@ -670,7 +715,7 @@ await task.finish(review)` : `try:
     await Task().spawn("too deep")
     raise AssertionError("spawn accepted")
 except RuntimeError as err:
-    assert "leaf" in str(err)
+    assert "Leaf agent" in str(err)
 await task.finish(dict(status="done", artifact="${objective.includes("DEV") ? "developed" : "reviewed"}", checks=[], remaining=[]))`;
     return cell(model, code);
   };

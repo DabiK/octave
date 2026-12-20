@@ -29,7 +29,7 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? cell.status === "running";
   const bad = cell.status === "error";
-  const title = `Cellule ${cell.number}${bad ? " en erreur" : ""}${cell.label ? ` · ${cell.label}` : ""}`;
+  const title = `Cell ${cell.number}${bad ? " failed" : ""}${cell.label ? ` · ${cell.label}` : ""}`;
   const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""} ${bad ? "bad" : ""}`}>
@@ -42,7 +42,7 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
         <div class="step-body" {...fold.body}>
           <CellCode cell={cell} />
           <CellOutput cell={cell} />
-          {onOpen && <button class="link" onClick={onOpen}>Ouvrir dans Cellules</button>}
+          {onOpen && <button class="link" onClick={onOpen}>Open in Cells</button>}
         </div>
       )}
     </div>
@@ -58,13 +58,13 @@ function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }
     <div class={`step thinking ${open ? "open" : ""}`}>
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span class="ellipsis">Réflexion</span>
-        <span class="step-meta">{item.live ? "en cours" : item.partial ? "incomplète" : plural(words, "mot")}</span>
+        <span class="ellipsis">Thinking</span>
+        <span class="step-meta">{item.live ? "running" : item.partial ? "incomplete" : plural(words, "word")}</span>
       </button>
       {open && (
         <div class="step-body" {...fold.body}>
           <Markdown text={item.text} class="thinking-text" />
-          <span class="muted small">Reçue en direct : le journal ne la garde pas, elle disparaît au rechargement de la page.</span>
+          <span class="muted small">Received live. The log does not store it, so it disappears when you reload the page.</span>
         </div>
       )}
     </div>
@@ -78,43 +78,43 @@ function Delegation({ agent }: { agent: AgentInfo }) {
     <div class={`step ${open ? "open" : ""}`}>
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span class="ellipsis">{agent.kind === "fork" ? "A ouvert la branche" : "A délégué à"} {agent.name}</span>
+        <span class="ellipsis">{agent.kind === "fork" ? "Opened branch" : "Delegated to"} {agent.name}</span>
         <span class="step-meta">{agent.model}</span>
       </button>
-      {open && <div class="step-body" {...fold.body}><p class="pre-wrap small">{agent.objective || "Objectif non journalisé."}</p></div>}
+      {open && <div class="step-body" {...fold.body}><p class="pre-wrap small">{agent.objective || "Objective not logged."}</p></div>}
     </div>
   );
 }
 
-const outcome = { done: "a terminé", error: "a échoué", cancelled: "a été annulé", running: "travaille" } as const;
-const remise: Record<string, string> = { done: "remise complète", partial: "remise partielle", blocked: "remise bloquée" };
+const outcome = { done: "finished", error: "failed", cancelled: "was cancelled", running: "is working" } as const;
+const remise: Record<string, string> = { done: "complete handoff", partial: "partial handoff", blocked: "blocked handoff" };
 
 function Handoff({ agent, onOpenCells }: { agent: AgentInfo; onOpenCells?: () => void }) {
   const bad = agent.status === "error";
   const facts = [
-    agent.resultStatus ? remise[agent.resultStatus] ?? agent.resultStatus : "sans remise structurée",
-    agent.checks ? plural(agent.checks.length, "vérification déclarée", "vérifications déclarées") : undefined,
+    agent.resultStatus ? remise[agent.resultStatus] ?? agent.resultStatus : "no structured handoff",
+    agent.checks ? plural(agent.checks.length, "reported check", "reported checks") : undefined,
     agent.durationMs !== undefined ? formatDuration(agent.durationMs) : undefined,
   ].filter(Boolean).join(" · ");
   return (
-    <article class={`card ${bad ? "bad" : ""}`} aria-label={`Remise de ${agent.name}`}>
+    <article class={`card ${bad ? "bad" : ""}`} aria-label={`Handoff from ${agent.name}`}>
       <span class={bad ? "bad-icon" : "muted"}>{bad ? <Warning /> : <Branch />}</span>
       <div class="card-text">
         <span>{agent.name} {outcome[agent.status]}</span>
         <span class="sub">{facts}</span>
         {bad && agent.error ? <span class="sub pre-wrap">{agent.error}</span> : null}
-        {agent.remaining?.length ? <span class="sub">À suivre : {agent.remaining.join(" ; ")}</span> : null}
-        {agent.kind === "fork" && <span class="sub">Diff et intégration : onglet Branches, pendant le tour.</span>}
+        {agent.remaining?.length ? <span class="sub">Up next: {agent.remaining.join("; ")}</span> : null}
+        {agent.kind === "fork" && <span class="sub">Diff and merge are available in Branches during this turn.</span>}
       </div>
-      {onOpenCells && <button class="btn" onClick={onOpenCells}>Voir ses cellules</button>}
+      {onOpenCells && <button class="btn" onClick={onOpenCells}>View agent cells</button>}
     </article>
   );
 }
 
 function QuestionHistory({ item }: { item: QuestionItem }) {
   if (item.state === "open") return null;
-  const label = item.state === "answered" ? "Réponse transmise" : item.state === "expired" ? "Question expirée sans réponse" : "Question close pendant la coupure";
-  return <div class="aside"><span class="chevron"><ChevronRight /></span>{label} : « {item.text} »</div>;
+  const label = item.state === "answered" ? "Answer sent" : item.state === "expired" ? "Question expired without an answer" : "Question closed while offline";
+  return <div class="aside"><span class="chevron"><ChevronRight /></span>{label}: “{item.text}”</div>;
 }
 
 function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) {
@@ -122,9 +122,9 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   if (!task) return null;
   return (
     <div class="aside column">
-      <span>Remise · {remise[task.status] ?? task.status}</span>
-      {task.checks.length > 0 && <span>Vérifications déclarées : {task.checks.join(" ; ")}</span>}
-      {task.remaining.length > 0 && <span>À suivre : {task.remaining.join(" ; ")}</span>}
+      <span>Handoff · {remise[task.status] ?? task.status}</span>
+      {task.checks.length > 0 && <span>Reported checks: {task.checks.join("; ")}</span>}
+      {task.remaining.length > 0 && <span>Up next: {task.remaining.join("; ")}</span>}
     </div>
   );
 }
@@ -139,19 +139,19 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
   switch (item.kind) {
     case "user": return (
       <div key={item.key} class="turn user">
-        <article class="bubble" aria-label={main ? "Ton message" : "Consigne"}>
-          {item.steer && <div class="muted small">Réorientation pendant le tour</div>}
+        <article class="bubble" aria-label={main ? "Your message" : "Instruction"}>
+          {item.steer && <div class="muted small">Steering message during the turn</div>}
           <span class="pre-wrap">{item.text}</span>
-          {item.truncated && <div class="muted small">Extrait du journal</div>}
+          {item.truncated && <div class="muted small">Log excerpt</div>}
         </article>
-        <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier le message"} /></div>
+        <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy message"} /></div>
       </div>
     );
     case "assistant": return (
       <div key={item.key} class="column gap turn assistant">
-        <Markdown text={item.text} label="Réponse" />
-        {item.truncated && <div class="muted small">{main && !archived ? "Extrait du journal : la réponse complète arrive avec la fin du tour." : "Extrait du journal."}</div>}
-        {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copier l’extrait" : "Copier la réponse"} /></div>}
+        <Markdown text={item.text} label="Response" />
+        {item.truncated && <div class="muted small">{main && !archived ? "Log excerpt. The full response will appear when the turn ends." : "Log excerpt."}</div>}
+        {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy response"} /></div>}
         <Remise item={item} />
       </div>
     );
@@ -171,7 +171,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     case "notification": return <div key={item.key} class="aside">{item.text}</div>;
     case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
     case "wake": return (
-      <div key={item.key} class="aside" role="note" aria-label="Tour lancé par un widget">
+      <div key={item.key} class="aside" role="note" aria-label="Turn started by a widget">
         {wakeLine(item.widgets.map(({ id, events }) => ({ title: state.widgets[id]?.title ?? id, events })))}
       </div>
     );
@@ -179,13 +179,13 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
       <div key={item.key} class="card bad" role={archived ? undefined : "alert"}>
         <span class="bad-icon"><Warning /></span>
         <div class="card-text">
-          <span>Le tour s’est arrêté</span>
+          <span>The turn stopped</span>
           <span class="sub pre-wrap">{item.reason}</span>
-          {!archived && <span class="sub">L’historique et l’état Python sont conservés tant que la session reste ouverte.</span>}
+          {!archived && <span class="sub">History and Python state are preserved while the session stays open.</span>}
         </div>
       </div>
     );
-    case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Tour interrompu." : "Tour interrompu. L’historique et l’état Python sont conservés."}</div>;
+    case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Turn interrupted." : "Turn interrupted. History and Python state are preserved."}</div>;
     case "note": return <div key={item.key} class="aside">{item.text}</div>;
     case "thinking": return <ThinkingStep key={item.key} item={item} />;
     case "compaction": return <div key={item.key} class="aside">{compactionNote(item)}</div>;
@@ -229,8 +229,8 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
   const earlier = earlierNodes.length === 0 ? null : (
     <>
       {earlierNodes.map(({ segment, nodes, markers }) => (
-        <div key={segment.id} class="thread-earlier" role="group" aria-label="Avant la reprise">
-          {segment.truncated && <div class="aside">Début de cette session non relu : son journal est trop long.</div>}
+        <div key={segment.id} class="thread-earlier" role="group" aria-label="Before resuming">
+          {segment.truncated && <div class="aside">The start of this session was skipped because the log is too long.</div>}
           {segment.state.thread.map((item, index) => {
             if (item.kind !== "widget") return nodes[index];
             const widget = state.widgets[item.id];
@@ -247,11 +247,11 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
       const element = event.currentTarget;
       pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
     }}>
-      <section class="thread" aria-label="Fil">
+      <section class="thread" aria-label="Thread">
         {empty && (
           <div class="empty">
-            <div>{waiting ?? (main ? "Aucun message pour l’instant" : "Aucun message de cet agent pour l’instant")}</div>
-            {!waiting && main && <div class="sub">Écris ci-dessous pour lancer le premier tour.</div>}
+            <div>{waiting ?? (main ? "No messages yet" : "No messages from this agent yet")}</div>
+            {!waiting && main && <div class="sub">Write below to start the first turn.</div>}
           </div>
         )}
         {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
@@ -259,14 +259,14 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
         {visibleItems.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, archived: false }))}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
-            <div class="muted small">Réorientation en attente · l’agent la lira à sa prochaine décision, après la cellule en cours</div>
+            <div class="muted small">Steering message pending · the agent will read it at its next decision, after the current cell</div>
             <span class="pre-wrap">{item.text}</span>
           </div>
         ))}
-        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Réponse en cours" /></div>}
+        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Responding" /></div>}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Réflexion…</div>}
-          {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} travaille…</div>}
+          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Thinking…</div>}
+          {!main && who?.status === "running" && !streaming && live && <div class="aside">{who.name} is working…</div>}
         </>}
       </section>
     </div>

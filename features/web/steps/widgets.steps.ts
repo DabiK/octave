@@ -66,7 +66,7 @@ When(/^j'appuie sur la flèche (droite|gauche) du clavier, sur les onglets des w
 });
 
 When("je ramène le widget épinglé {texte} dans le fil", async function (this: OctaveWorld, name: string) {
-  await pinned(this).shownWidget(name).getByRole("button", { name: "Ramener dans le fil" }).click();
+  await pinned(this).shownWidget(name).getByRole("button", { name: "Return to thread" }).click();
 });
 
 When(/^je tire le bord des widgets épinglés de (\d+) pixels vers la (droite|gauche)$/, async function (this: OctaveWorld, distance: string, side: string) {

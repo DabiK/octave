@@ -65,26 +65,26 @@ export interface Launcher {
 export function createLauncher(secret: string, navigate = (link: string, replace: boolean) => replace ? location.replace(link) : location.assign(link)): Launcher {
   const post = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
-    if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Lanceur indisponible.");
+    if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Launcher unavailable.");
     return response.json() as Promise<unknown>;
   };
   return {
     async workflows() { return parseWorkflows(await post("/api/workflows", {})); },
     async home() {
       const home = parseHome(await post("/api/home", {}));
-      if (!home) throw new Error("Réponse du lanceur illisible.");
+      if (!home) throw new Error("Invalid launcher response.");
       return home;
     },
     async journal(sessionId) {
       const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
-      if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Réponse du lanceur illisible.");
+      if (!fields(reply) || !session || session.id !== sessionId || !Array.isArray(reply.events)) throw new Error("Invalid launcher response.");
       return { session, events: reply.events, truncated: reply.truncated === true };
     },
     async pickFolder(signal) {
       const reply = await post("/api/pick-folder", {}, signal);
       if (fields(reply) && reply.cancelled === true) return undefined;
-      if (!fields(reply) || !text(reply.folder)) throw new Error("Réponse du lanceur illisible.");
+      if (!fields(reply) || !text(reply.folder)) throw new Error("Invalid launcher response.");
       return reply.folder;
     },
     async open(folder, options = {}) {
@@ -92,7 +92,7 @@ export function createLauncher(secret: string, navigate = (link: string, replace
       const reply = await post("/api/start", { folder, ...(options.resume ? { resume: options.resume } : {}),
         ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) });
       const link = fields(reply) && text(reply.link) ? reply.link : undefined;
-      if (!link || !(link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`))) throw new Error("Réponse du lanceur illisible.");
+      if (!link || !(link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`))) throw new Error("Invalid launcher response.");
       const target = new URL(link);
       const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
       if (options.message?.trim() && engine) {

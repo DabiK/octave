@@ -14,12 +14,12 @@ import type { EngineInfo } from "./discovery.ts";
 import type { EngineActivity, EngineMessage } from "./protocol.ts";
 
 const localCommands = new Set(["/vars", "/model", "/effort", "/login", "/logout", "/new", "/compact", "/skills", "/session"]);
-const alternative = "Utilisez npm run chat ou relancez le moteur pour changer sa configuration.";
+const alternative = "Use npm run chat or restart the engine to change its configuration.";
 const commands = CHAT_COMMANDS.filter(({ name }) => !localCommands.has(`/${name}`)).map(command =>
-  command.name === "exit" ? { ...command, description: "Quitter la TUI en laissant tourner le moteur" } : command);
-const help = [...CHAT_KEYS, "Quitter la TUI laisse le moteur actif.", "",
+  command.name === "exit" ? { ...command, description: "Exit the TUI and leave the engine running" } : command);
+const help = [...CHAT_KEYS, "Exiting the TUI leaves the engine running.", "",
   ...commands.map(({ name, description }) => `/${name} — ${description}`),
-  `${[...localCommands].join(", ")} sont indisponibles en mode attaché. ${alternative}`].join("\n");
+  `${[...localCommands].join(", ")} are unavailable in attached mode. ${alternative}`].join("\n");
 
 type AgentListener = (event: ChatAgentEvent) => void;
 interface SignalSource {
@@ -38,7 +38,7 @@ function fakeAgent(model: string) {
 function journalText(value: unknown, forceExcerpt = false): string | undefined {
   const excerpt = value as { text?: unknown; truncated?: unknown } | undefined;
   if (typeof excerpt?.text !== "string") return;
-  return forceExcerpt || excerpt.truncated === true ? `${excerpt.text}\n[Extrait du journal]` : excerpt.text;
+  return forceExcerpt || excerpt.truncated === true ? `${excerpt.text}\n[Log excerpt]` : excerpt.text;
 }
 
 export async function runEngineTui(info: EngineInfo, options: {
@@ -68,16 +68,16 @@ export async function runEngineTui(info: EngineInfo, options: {
       if (command === "/exit" || command === "/quit") finish(0);
       else if (/^\/answer(?:\s|$)/.test(command)) {
         const answer = parseAnswer(command);
-        if (!live || !connection?.send({ type: "answer", id: "answer-" + ++nextId, ...answer })) throw new Error("Connexion au moteur indisponible.");
+        if (!live || !connection?.send({ type: "answer", id: "answer-" + ++nextId, ...answer })) throw new Error("Engine connection unavailable.");
       }
       else if (/^\/steer(?:\s|$)/.test(command)) {
-        if (!live || !connection?.send({ type: "steer", id: "steer-" + ++nextId, text: command.slice(6).trim() })) ui.note("Connexion au moteur indisponible.");
+        if (!live || !connection?.send({ type: "steer", id: "steer-" + ++nextId, text: command.slice(6).trim() })) ui.note("Engine connection unavailable.");
       }
-      else if (command === "/help") ui.showView("Aide Octave · mode attaché", help);
+      else if (command === "/help") ui.showView("Octave help · attached mode", help);
       else {
         const name = command.split(/\s+/, 1)[0]!;
         if (!localCommands.has(name)) return false;
-        ui.note(`${name} indisponible en mode attaché. ${alternative}`);
+        ui.note(`${name} is unavailable in attached mode. ${alternative}`);
       }
       return true;
     } });
@@ -88,7 +88,7 @@ export async function runEngineTui(info: EngineInfo, options: {
   }
   function endInput(): void { ui.endInput(); }
   function interrupt(): void {
-    if (!live || !connection?.send({ type: "interrupt", id: String(++nextId) })) ui.note("Connexion au moteur indisponible.");
+    if (!live || !connection?.send({ type: "interrupt", id: String(++nextId) })) ui.note("Engine connection unavailable.");
   }
   function signalInterrupt(): void { ui.handleInterrupt(); }
   function signalTerminate(): void { finish(143); }
@@ -105,7 +105,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     turn = undefined;
     if (failure) ui.failTurn(failure);
     else if (assistant) ui.finishTurn(assistant);
-    else if (begun) ui.failTurn("Fin du tour non observée.");
+    else if (begun) ui.failTurn("Did not receive the end of the turn.");
   }
   function agent(id: string) {
     let source = agents.get(id);
@@ -123,7 +123,7 @@ export async function runEngineTui(info: EngineInfo, options: {
       if (!live && id === "main" && type === "agent_configured") ui.trace({ ...data, type, agentId: id });
     }
     if (type === "worker_created" && !live) {
-      ui.note(`Délégation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
+      ui.note(`Delegation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
     }
     if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
     if (type === "resume_saved" || type === "resume_checkpoint" || type === "resume_save_failed") {
@@ -146,7 +146,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     } else if (type === "widget_wake") {
       // Tour ouvert par un widget que l'agent a choisi pour le réveiller : aucun message de la personne à montrer.
       if (live && !turn?.begun) begin();
-      ui.note("Tour lancé par un widget, sans message de votre part.");
+      ui.note("A widget started this turn without a message from you.");
     } else if (type === "user_message") {
       const prompt = journalText(data.excerpt);
       if (prompt === undefined) return;
@@ -178,9 +178,9 @@ export async function runEngineTui(info: EngineInfo, options: {
         if (activity === "turn") begin();
         else {
           finishFromJournal();
-          ui.setReadyStatus(activity === "closed" ? "Session fermée" : "Prêt");
+          ui.setReadyStatus(activity === "closed" ? "Session closed" : "Ready");
         }
-        if (rejoining) { ui.note("Connexion au moteur rétablie."); rejoining = false; }
+        if (rejoining) { ui.note("Engine connection restored."); rejoining = false; }
         break;
       case "agent": agent(message.agentId).emit(message.event); break;
       case "trace":
@@ -199,19 +199,19 @@ export async function runEngineTui(info: EngineInfo, options: {
         else ui.failTurn(message.reason);
         turn = undefined;
         if (live && activity !== "closed") activity = "idle";
-        if (live && activity === "closed") ui.setReadyStatus("Session fermée");
+        if (live && activity === "closed") ui.setReadyStatus("Session closed");
         break;
       case "ack":
         if (unconfirmed?.id === message.id) unconfirmed = undefined;
         if (!message.ok) ui.note(message.reason);
-        else if (message.id.startsWith("steer-")) ui.note("Correction en attente de la prochaine décision.");
+        else if (message.id.startsWith("steer-")) ui.note("Steering queued for the next decision.");
         break;
       case "error": ui.note(message.reason); break;
       case "closing": ui.note(message.reason); finish(0); break;
     }
   }
 
-  ui.setReadyStatus("Connexion au moteur…");
+  ui.setReadyStatus("Connecting to engine…");
   ui.start("");
   signals.on("SIGINT", signalInterrupt);
   signals.on("SIGTERM", signalTerminate);
@@ -224,17 +224,17 @@ export async function runEngineTui(info: EngineInfo, options: {
       disconnected() {
         live = false;
         rejoining = true;
-        if (unconfirmed) ui.note(`Envoi non confirmé · ${unconfirmed.id}. Un renvoi identique gardera cette clé.`);
+        if (unconfirmed) ui.note(`Send unconfirmed · ${unconfirmed.id}. Resending the same message will reuse this key.`);
         ui.resetAgentStreams();
       }, failed: () => finish(1) });
     for await (const line of ui.messages()) {
       if (finished) break;
       if (typeof line !== "string" || !line.trim()) continue;
-      if (line.trimStart().startsWith("/")) ui.note("Commande inconnue. /help pour l'aide.");
-      else if (!live) ui.note("Connexion au moteur indisponible.");
+      if (line.trimStart().startsWith("/")) ui.note("Unknown command. Type /help for help.");
+      else if (!live) ui.note("Engine connection unavailable.");
       else {
         if (unconfirmed?.text !== line) unconfirmed = { id: randomUUID(), text: line };
-        if (!connection.send({ type: "send", ...unconfirmed })) ui.note("Connexion au moteur indisponible.");
+        if (!connection.send({ type: "send", ...unconfirmed })) ui.note("Engine connection unavailable.");
       }
     }
   } finally {

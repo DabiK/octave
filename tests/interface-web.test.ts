@@ -123,7 +123,7 @@ test("un message écrit hors ligne part à la reconnexion", async () => {
   h.client.start();
   const queued = h.client.send("bonjour");
   assert.equal(h.client.queued, true);
-  assert.deepEqual(await h.client.send("second"), { ok: false, reason: "Un message attend déjà la reconnexion." });
+  assert.deepEqual(await h.client.send("second"), { ok: false, reason: "A message is already waiting for reconnection." });
   assert.deepEqual(await h.client.steer("corrige"), { ok: false, reason: OFFLINE });
   assert.deepEqual(await h.client.answer("q1", "2"), { ok: false, reason: OFFLINE });
   assert.deepEqual(await h.client.interrupt(), { ok: false, reason: OFFLINE });
@@ -140,8 +140,8 @@ test("un message écrit hors ligne part à la reconnexion", async () => {
 
   // Un refus du moteur revient tel quel, avec sa raison.
   const refused = h.client.send("encore");
-  socket.frame({ type: "ack", id: socket.sent[1]!.id, ok: false, reason: "Une demande est déjà en cours." });
-  assert.deepEqual(await refused, { ok: false, reason: "Une demande est déjà en cours." });
+  socket.frame({ type: "ack", id: socket.sent[1]!.id, ok: false, reason: "A request is already in progress." });
+  assert.deepEqual(await refused, { ok: false, reason: "A request is already in progress." });
 
   // Un message en attente peut être repris avant de partir.
   socket.close();
@@ -161,7 +161,7 @@ test("un envoi sans accusé n'est jamais renvoyé d'office", async () => {
   const steer = h.client.steer("corrige");
   assert.equal(h.last().sent.length, 2);
   h.last().close();
-  assert.deepEqual(await steer, { ok: false, reason: "Connexion perdue avant l’accusé de réception.", uncertain: true });
+  assert.deepEqual(await steer, { ok: false, reason: "Connection lost before acknowledgment.", uncertain: true });
   h.advance(500);
   const second = h.last();
   second.open();
@@ -226,7 +226,7 @@ test("un moteur d'une autre version n'est pas relancé en boucle", async () => {
   h.client.start();
   h.last().open();
   h.last().frame(hello({ protocol: 2 }));
-  assert.deepEqual(h.client.status, { phase: "stopped", kind: "incompatible", reason: "Version du protocole du moteur incompatible avec cette interface." });
+  assert.deepEqual(h.client.status, { phase: "stopped", kind: "incompatible", reason: "The engine protocol version is incompatible with this interface." });
   assert.equal(h.last().readyState, 3);
   h.advance(60000);
   assert.equal(h.sockets.length, 1);
@@ -249,8 +249,8 @@ test("un moteur d'une autre version n'est pas relancé en boucle", async () => {
   const closing = harness();
   closing.client.start();
   goLive(closing.last());
-  closing.last().frame({ type: "closing", reason: "Arrêt du moteur." });
-  assert.deepEqual(closing.client.status, { phase: "stopped", kind: "closing", reason: "Arrêt du moteur." });
+  closing.last().frame({ type: "closing", reason: "Engine shutting down." });
+  assert.deepEqual(closing.client.status, { phase: "stopped", kind: "closing", reason: "Engine shutting down." });
   closing.advance(60000);
   assert.equal(closing.sockets.length, 1);
   closing.client.retryNow();
@@ -448,20 +448,20 @@ test("un tour en échec s'affiche une seule fois", () => {
   assert.ok(failures[0]!.kind === "failure" && failures[0]!.reason === reason);
   assert.equal(state.session?.activity, "idle");
   // Un arrêt demandé s'affiche comme une interruption, pas comme une panne, même si le moteur le rend en échec.
-  feed(state, [event(4, "turn_interrupted", { reason: excerpt("Interruption demandée.") }, { turnId: "s1:2" }),
-    event(5, "turn_failed", { reason: excerpt("Tour interrompu.") }, { turnId: "s1:2" }), { type: "result", turnId: "s1:2", ok: false, reason: "Tour interrompu." },
-    { type: "result", turnId: "s1:9", ok: false, reason: "Échec sans événement de journal." }, { type: "error", reason: "JSON invalide." }]);
+  feed(state, [event(4, "turn_interrupted", { reason: excerpt("Interruption requested.") }, { turnId: "s1:2" }),
+    event(5, "turn_failed", { reason: excerpt("Turn interrupted.") }, { turnId: "s1:2" }), { type: "result", turnId: "s1:2", ok: false, reason: "Turn interrupted." },
+    { type: "result", turnId: "s1:9", ok: false, reason: "Échec sans événement de journal." }, { type: "error", reason: "Invalid JSON." }]);
   assert.deepEqual(kinds(state), ["user", "failure", "interrupted", "failure", "note"]);
   assert.equal(state.session?.activity, "idle");
   // Si l'arrêt a coûté la session (Python tué), l'échec n'est plus masqué.
   const lost = { turnId: "s1:3" };
-  feed(state, [event(6, "turn_interrupted", { reason: excerpt("Interruption demandée.") }, lost),
-    event(7, "turn_failed", { reason: excerpt("Python indisponible ; conversation terminée.") }, lost),
-    { type: "result", turnId: "s1:3", ok: false, reason: "Python indisponible ; conversation terminée." },
+  feed(state, [event(6, "turn_interrupted", { reason: excerpt("Interruption requested.") }, lost),
+    event(7, "turn_failed", { reason: excerpt("Python is unavailable. The conversation has ended.") }, lost),
+    { type: "result", turnId: "s1:3", ok: false, reason: "Python is unavailable. The conversation has ended." },
     event(8, "turn_settled", { reusable: false }, lost)]);
   assert.deepEqual(kinds(state).slice(-2), ["interrupted", "failure"]);
   const shown = state.thread.at(-1)!;
-  assert.ok(shown.kind === "failure" && shown.reason === "Python indisponible ; conversation terminée.");
+  assert.ok(shown.kind === "failure" && shown.reason === "Python is unavailable. The conversation has ended.");
 });
 
 test("la barre latérale suit les agents de la session et leur état", () => {
@@ -685,11 +685,11 @@ test("une réorientation reste visible jusqu'à sa lecture ou revient dans la sa
 
 test("le dernier tour sauvegardé reste visible en cas de panne du disque", () => {
   const state = feed(initialState(), [hello(), event(1, "resume_saved", { state: "complete", turns: 2 })]);
-  assert.match(state.session?.save ?? "", /complète.*2/);
+  assert.match(state.session?.save ?? "", /complete.*2/);
   feed(state, [event(2, "resume_checkpoint", { state: "partial", turns: 3 })]);
-  assert.match(state.session?.save ?? "", /partielle.*3/);
+  assert.match(state.session?.save ?? "", /partial.*3/);
   feed(state, [event(3, "resume_save_failed", { state: "failed", turns: 3 })]);
-  assert.match(state.session?.save ?? "", /échec.*3/);
+  assert.match(state.session?.save ?? "", /failed.*3/);
 });
 
 test("le renvoi explicite du brouillon incertain conserve son identifiant", async () => {

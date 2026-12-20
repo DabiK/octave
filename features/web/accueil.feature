@@ -1,7 +1,7 @@
 # language: fr
 # Accueil de la page et réouverture par l'adresse simple, tels que les voit la personne devant le navigateur.
 Fonctionnalité: Accueil et réouverture de la page
-  L'accueil, ouvert par « Nouvelle session », demande ce qu'on veut créer dans un dossier : celui de la page, un dossier
+  L'accueil, ouvert par « New session », demande ce qu'on veut créer dans un dossier : celui de la page, un dossier
   récent de son menu, avec son nombre de sessions, ou celui choisi dans la fenêtre du système. Il annonce le modèle et
   l'effort que prendra une session lancée sans choix ; la nouvelle session s'ouvre sur ceux qu'on choisit. Après un premier accès
   par le lien du lanceur, le même navigateur rouvre la page par son adresse simple tant que le lanceur et le moteur vivent. Chaque moteur a son propre droit de réouverture ;
@@ -16,9 +16,9 @@ Fonctionnalité: Accueil et réouverture de la page
     Et la saisie de l'accueil s'écrit en 16 px
     Quand j'ouvre le menu du dossier de l'accueil
     Alors le menu du dossier de l'accueil liste ces dossiers récents :
-      | dossier  | sessions  |
-      | projet-b | 0 session |
-      | projet-a | 1 session |
+      | dossier  | sessions   |
+      | projet-b | 0 sessions |
+      | projet-a | 1 session  |
     Quand je choisis le dossier récent « projet-a » dans le menu de l'accueil
     Alors l'accueil propose de créer dans le dossier « projet-a »
     Quand je déplie le dossier « projet-a » dans la liste des sessions
@@ -27,11 +27,11 @@ Fonctionnalité: Accueil et réouverture de la page
 
   Plan du scénario: une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
-    Et un lanceur qui annonce pour une nouvelle session le modèle « gpt-essai-pro » et l'effort « Élevé »
+    Et un lanceur qui annonce pour une nouvelle session le modèle « gpt-essai-pro » et l'effort « High »
     Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « site »
     Et l'interface ouverte sur la session
     Quand j'ouvre l'accueil
-    Alors l'accueil annonce le modèle « Par défaut · gpt-essai-pro » et l'effort « Par défaut · Élevé »
+    Alors l'accueil annonce le modèle « Default · gpt-essai-pro » et l'effort « Default · High »
     Quand je choisis un dossier dans la fenêtre du système depuis l'accueil
     Alors l'accueil propose de créer dans le dossier « site »
     Quand je choisis sur l'accueil le modèle « <modèle> » et l'effort « <effort> »
@@ -44,8 +44,8 @@ Fonctionnalité: Accueil et réouverture de la page
 
     Exemples:
       | modèle                     | effort             | modèle de la session | effort de la session |
-      | gpt-essai                  | Faible             | gpt-essai            | Faible               |
-      | Par défaut · gpt-essai-pro | Par défaut · Élevé | gpt-essai-pro        | Élevé                |
+      | gpt-essai                  | Low                | gpt-essai            | Low                  |
+      | Default · gpt-essai-pro    | Default · High     | gpt-essai-pro        | High                 |
 
   Scénario: le même navigateur rouvre l'adresse simple de la page tant que le lanceur et le moteur vivent
     Étant donné l'interface ouverte sur la session
@@ -66,14 +66,14 @@ Fonctionnalité: Accueil et réouverture de la page
   Plan du scénario: le droit de réouverture tombe <quand>
     Étant donné l'interface ouverte sur la session
     Et je rouvre l'adresse simple de la page dans un nouvel onglet
-    Et l'onglet est en direct sur la session « Nouvelle session »
+    Et l'onglet est en direct sur la session « New session »
     Quand <changement>
     Et je rouvre l'adresse simple de la page dans un nouvel onglet
     Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
 
     Exemples:
-      | quand                             | changement                                    |
-      | quand le lanceur redémarre        | le lanceur redémarre sur le même port         |
+      | quand                             | changement                                     |
+      | quand le lanceur redémarre        | le lanceur redémarre sur le même port          |
       | quand le moteur de la page change | un nouveau moteur remplace celui de la session |
 
   Scénario: chaque moteur garde son droit de réouverture, qu'un autre profil n'a pas

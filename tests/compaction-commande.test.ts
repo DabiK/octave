@@ -46,7 +46,7 @@ test("la commande compact du moteur se lit avec une consigne facultative", () =>
   assert.deepEqual(parseCommand(JSON.stringify({ type: "compact", id: "b", instructions: "garde les chemins" })),
     { type: "compact", id: "b", instructions: "garde les chemins" });
   assert.deepEqual(parseCommand(JSON.stringify({ type: "compact", id: "c", instructions: 42 })),
-    { type: "ack", id: "c", ok: false, reason: "Commande inconnue ou invalide." });
+    { type: "ack", id: "c", ok: false, reason: "Unknown or invalid command." });
 });
 
 test("une compaction demandée par la page se fait au prochain appel du principal", timeout, async t => {
@@ -96,7 +96,7 @@ test("une compaction demandée par la page se fait au prochain appel du principa
   const long = "x".repeat(2001);
   hub.handle(peer, JSON.stringify({ type: "compact", id: "long", instructions: long }));
   await until(() => peer.ack("long") !== undefined);
-  assert.deepEqual(peer.ack("long"), { type: "ack", id: "long", ok: false, reason: "La consigne de compaction doit être un texte de 2 000 caractères au plus." });
+  assert.deepEqual(peer.ack("long"), { type: "ack", id: "long", ok: false, reason: "Compaction instructions must be text of at most 2,000 characters." });
 
   // Sans compaction, la session le dit au lieu d'accepter une demande sans effet.
   const off = await AgentSession.start(access(stream), selector, undefined, { resourceDiscovery: "none" });
@@ -104,7 +104,7 @@ test("une compaction demandée par la page se fait au prochain appel du principa
   hub.bindSession(off);
   hub.handle(peer, JSON.stringify({ type: "compact", id: "off" }));
   await until(() => peer.ack("off") !== undefined);
-  assert.deepEqual(peer.ack("off"), { type: "ack", id: "off", ok: false, reason: "Compaction désactivée pour cette session." });
+  assert.deepEqual(peer.ack("off"), { type: "ack", id: "off", ok: false, reason: "Compaction is disabled for this session." });
 });
 
 test("le moteur accepte une demande de compaction pendant un tour", timeout, async t => {
@@ -131,12 +131,12 @@ test("le moteur accepte une demande de compaction pendant un tour", timeout, asy
   closed.attach(peer);
   closed.handle(peer, JSON.stringify({ type: "compact", id: "fermée" }));
   await until(() => peer.ack("fermée") !== undefined);
-  assert.deepEqual([peer.ack("fermée"), asked.length], [{ type: "ack", id: "fermée", ok: false, reason: "Session fermée." }, 2]);
+  assert.deepEqual([peer.ack("fermée"), asked.length], [{ type: "ack", id: "fermée", ok: false, reason: "Session closed." }, 2]);
 
   // Un moteur dont la session n'offre pas la compaction le dit.
   const bare = new EngineHub({ closed: false, interrupt() {}, runTurn: async () => "fini" }, log);
   bare.attach(peer);
   bare.handle(peer, JSON.stringify({ type: "compact", id: "nu" }));
   await until(() => peer.ack("nu") !== undefined);
-  assert.deepEqual(peer.ack("nu"), { type: "ack", id: "nu", ok: false, reason: "Compaction indisponible sur ce moteur." });
+  assert.deepEqual(peer.ack("nu"), { type: "ack", id: "nu", ok: false, reason: "Compaction is unavailable on this engine." });
 });

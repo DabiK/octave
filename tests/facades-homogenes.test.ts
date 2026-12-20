@@ -138,18 +138,18 @@ test("une erreur d'usage dit en français quoi fournir", { timeout: 20_000 }, as
     else:
         raise AssertionError('appel invalide accepté')
 await refuse(lambda: task.wait(object()), TypeError, 'task.spawn', 'task.list()')
-await refuse(lambda: task.run(''), ValueError, 'objective : texte non vide requis')
-await refuse(lambda: task.spawn('mission', model=''), ValueError, 'model :', 'task.models()')
-await refuse(lambda: task.spawn('mission', scope=''), ValueError, 'scope', 'texte non vide')
-await refuse(lambda: task.wait('enfant', timeout=-1), ValueError, 'timeout : durée en secondes', 'Sans timeout')
-await refuse(lambda: task.fork('mission', workspace='ailleurs'), ValueError, "workspace : 'shared' ou 'isolated'")
-await refuse(lambda: task.checkpoint(''), ValueError, 'name : texte non vide requis')
-await refuse(lambda: bash('true', timeout=-1), ValueError, 'timeout : durée positive')
-await refuse(lambda: process.start(''), ValueError, 'command : texte non vide')
-await refuse(lambda: wait_any(), ValueError, 'sources :')
-await refuse(lambda: web.search('', limit=3), ValueError, 'query :')
-await refuse(lambda: decide({'a': 1}), ValueError, 'choices ou questions')
-await refuse(lambda: decide({'a': 1}, choices=['seul']), ValueError, 'choices :')
+await refuse(lambda: task.run(''), ValueError, 'objective must be nonempty text')
+await refuse(lambda: task.spawn('mission', model=''), ValueError, 'Omit model', 'task.models()')
+await refuse(lambda: task.spawn('mission', scope=''), ValueError, 'scope', 'nonempty text')
+await refuse(lambda: task.wait('enfant', timeout=-1), ValueError, 'timeout must be between 0 and', 'With no timeout')
+await refuse(lambda: task.fork('mission', workspace='ailleurs'), ValueError, "workspace must be 'shared' or 'isolated'")
+await refuse(lambda: task.checkpoint(''), ValueError, 'name must be nonempty text')
+await refuse(lambda: bash('true', timeout=-1), ValueError, 'timeout must be a positive number of seconds')
+await refuse(lambda: process.start(''), ValueError, 'command must be a nonempty string')
+await refuse(lambda: wait_any(), ValueError, 'sources requires')
+await refuse(lambda: web.search('', limit=3), ValueError, 'query must be nonempty text')
+await refuse(lambda: decide({'a': 1}), ValueError, 'choices or questions')
+await refuse(lambda: decide({'a': 1}, choices=['seul']), ValueError, 'choices requires')
 try:
     process.get(-1)
 except KeyError as erreur:
@@ -182,7 +182,7 @@ assert soumis.pending is True and soumis['status'] == 'done' and soumis.checks =
 assert soumis.artifact['ok'] is True and len(soumis.artifact['texte']) == 5000
 affichage = repr(soumis)
 assert 'pending=True' in affichage and "status='done'" in affichage and len(affichage) < 400, affichage
-assert 'pending' in type(soumis).__doc__ and 'lot' in type(soumis).__doc__`]));
+assert 'pending' in type(soumis).__doc__ and 'batch' in type(soumis).__doc__`]));
 });
 
 test("une remise annulée par une erreur du lot en donne la raison", { timeout: 20_000 }, async () => {
@@ -237,15 +237,15 @@ for valeur in (-1, float('nan'), float('inf'), True, '2'):
     try:
         await task.wait(h, timeout=valeur)
     except ValueError as erreur:
-        assert 'Sans timeout' in str(erreur), str(erreur)
+        assert 'With no timeout' in str(erreur), str(erreur)
     else:
         raise AssertionError(valeur)
-assert '30' not in task.wait.__doc__ and 'Sans timeout' in task.wait.__doc__
-assert 'Sans timeout' in wait_any.__doc__`], { onAgent: agent => prompts.push(agent.state.systemPrompt) }, model => reply(model, []));
+assert '30' not in task.wait.__doc__ and 'With no timeout' in task.wait.__doc__
+assert 'With no timeout' in wait_any.__doc__`], { onAgent: agent => prompts.push(agent.state.systemPrompt) }, model => reply(model, []));
   const main = prompts[0]!;
-  assert.doesNotMatch(main, /0 à 30|wait_any\(\*sources, timeout=30\)/);
-  assert.match(main, /e = await wait_any\(\*sources\) attend/);
-  assert.match(main, /r = await task\.wait\(h\) attend la remise sans limite/);
+  assert.doesNotMatch(main, /0 to 30|wait_any\(\*sources, timeout=30\)/);
+  assert.match(main, /e = await wait_any\(\*sources\) waits/);
+  assert.match(main, /r = await task\.wait\(h\) waits indefinitely for the result/);
 });
 
 test("une écriture hors des espaces ouverts dit quoi écrire", { timeout: 20_000 }, async () => {
@@ -265,7 +265,7 @@ def objectif(env):
     env.objective = 'nouveau'
 await refuse(['demo_lot1'], objectif, 'objective', "env.demo_lot1['objective'] = …", "shared('objective')")
 await refuse(['vide'], objectif, "env.vide = {'objective': …}")
-await refuse(['demo_lot1', 'vide'], objectif, 'ouvert demo_lot1, vide', "env.demo_lot1['objective'] = …")
+await refuse(['demo_lot1', 'vide'], objectif, 'opened demo_lot1, vide', "env.demo_lot1['objective'] = …")
 async with shared('demo_lot1') as env:
     try:
         env.objective

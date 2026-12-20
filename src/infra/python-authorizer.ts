@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Authorize } from "../ports/authorize.ts";
 import { localKernelRoot } from "./local-kernel.ts";
 
-const startupError = () => new Error("Impossible de démarrer l’évaluateur authorize.");
+const startupError = () => new Error("Could not start the authorize evaluator.");
 
 /** Le dill vient exclusivement du principal de confiance, jamais d’un invité. */
 export async function startAuthorizer(encoded: string, signal: AbortSignal): Promise<{

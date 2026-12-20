@@ -15,7 +15,7 @@ export class FakePythons extends EnginePythons {
 
   override async list(agentId: string): Promise<VariablesSnapshot> {
     const rows = this.rows.get(agentId);
-    if (!rows) throw new AgentRunError("Aucun Python connu pour cet agent.");
+    if (!rows) throw new AgentRunError("No known Python kernel for this agent.");
     return this.snapshot(rows);
   }
 

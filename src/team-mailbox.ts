@@ -11,7 +11,7 @@ const MAX_MESSAGES_PER_READ = 16;
 
 function boundedText(value: unknown, limit: number, field: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > limit) {
-    throw new AgentRunError(`${field} : texte de 1 à ${limit} caractères requis.`);
+    throw new AgentRunError(`${field}: expected 1 to ${limit} characters of text.`);
   }
   return value.trim();
 }
@@ -32,7 +32,7 @@ export class TeamMailbox {
   private readonly observe?: ReplObserver;
 
   constructor(remindEvery = DEFAULT_TEAM_REMINDER_EVERY, observe?: ReplObserver) {
-    if (!Number.isSafeInteger(remindEvery) || remindEvery < 0) throw new AgentRunError("teamReminderEvery : entier positif ou nul requis.");
+    if (!Number.isSafeInteger(remindEvery) || remindEvery < 0) throw new AgentRunError("teamReminderEvery: expected a nonnegative integer.");
     this.remindEvery = remindEvery;
     this.observe = observe;
   }
@@ -83,16 +83,16 @@ export class TeamMailbox {
       case "team.roster":
         return peers.map(peer => ({ ...peer, progress: this.progress.get(peer.id) ?? null }));
       case "team.report": {
-        if (!canReport) throw new AgentRunError("Aucune mission visible pour cet agent.");
-        this.progress.set(actor, boundedText(data.text, 512, "Progression"));
+        if (!canReport) throw new AgentRunError("No visible mission for this agent.");
+        this.progress.set(actor, boundedText(data.text, 512, "Progress"));
         return null;
       }
       case "team.send": {
-        if (Object.keys(data).some(key => !["type", "to", "text", "detached"].includes(key))) throw new AgentRunError("team.send : seuls to et text sont acceptés.");
+        if (Object.keys(data).some(key => !["type", "to", "text", "detached"].includes(key))) throw new AgentRunError("team.send accepts only to and text.");
         const peer = peers.find(member => member.id === data.to && member.status === "running");
-        if (!peer) throw new AgentRunError("Destinataire indisponible ou hors équipe.");
+        if (!peer) throw new AgentRunError("Recipient unavailable or outside the team.");
         const count = this.sent.get(actor) ?? 0;
-        if (count >= MAX_MESSAGES_PER_SENDER) throw new AgentRunError("Limite de messages par agent atteinte pour ce tour.");
+        if (count >= MAX_MESSAGES_PER_SENDER) throw new AgentRunError("Per-agent message limit reached for this turn.");
         const text = boundedText(data.text, 1024, "Message");
         const message = { seq: this.messages.length + 1, from: actor, to: peer.id, text, receivedAt: new Date().toISOString() };
         this.messages.push(message);
@@ -105,9 +105,9 @@ export class TeamMailbox {
       }
       case "team.messages": {
         const after = data.after ?? 0;
-        if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) throw new AgentRunError("Curseur de messages invalide.");
-        if (data.unread !== undefined && typeof data.unread !== "boolean") throw new AgentRunError("unread : booléen requis.");
-        if (data.peer !== undefined && data.peer !== null && !peers.some(member => member.id === data.peer)) throw new AgentRunError("Agent inconnu ou hors équipe.");
+        if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) throw new AgentRunError("Invalid message cursor.");
+        if (data.unread !== undefined && typeof data.unread !== "boolean") throw new AgentRunError("unread must be a boolean.");
+        if (data.peer !== undefined && data.peer !== null && !peers.some(member => member.id === data.peer)) throw new AgentRunError("Unknown agent or agent outside the team.");
         const batch = this.unread.get(actor);
         const page = this.messages.filter(message => {
           if (message.seq <= after || (data.unread === true && !batch?.ids.has(message.seq))) return false;
@@ -121,7 +121,7 @@ export class TeamMailbox {
         for (const { seq } of page) this.trace({ type: "team_message_delivered", agentId: actor, seq, to: actor });
         return page.map(message => ({ ...message }));
       }
-      default: throw new AgentRunError("Opération team inconnue.");
+      default: throw new AgentRunError("Unknown team operation.");
     }
   }
 }

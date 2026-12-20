@@ -47,17 +47,17 @@ test("projection offline : messages principal/worker, délégation/résultat/usa
   const chat = runChat(session, { input, output: sink, diagnostics: sink, signal: controller.signal, onInterrupt: () => controller.abort(), ui });
   input.end("tester\n/exit\n");
   await chat;
-  assert.match(output, /Vous\ntester/);
-  assert.match(output, /Principal\nJe confie/);
-  assert.match(output, /Délégation → lecture.*deepseek-v4.1-flash\nobjectif neutre exact/);
-  assert.match(output, /Worker lecture · actif/);
+  assert.match(output, /You\ntester/);
+  assert.match(output, /Main\nJe confie/);
+  assert.match(output, /Delegating → lecture.*deepseek-v4.1-flash\nobjectif neutre exact/);
+  assert.match(output, /Worker lecture · active/);
   assert.match(output, /Worker lecture\nRésultat utile/);
-  assert.match(output, /Worker lecture · Python : cellule en cours/);
-  assert.match(output, /Worker lecture · résultat reçu · partial/);
+  assert.match(output, /Worker lecture · Python: cell running/);
+  assert.match(output, /Worker lecture · result received · partial/);
   assert.match(output, /lacune visible/);
-  assert.match(output, /Tour · 54 tokens · dont 18 pour les sous-agents/);
-  assert.match(output, /Session · 54 tokens · dont 18 pour les sous-agents/);
-  assert.match(output, /Entrée 39 \(hors cache 30 · cache lu 6 · écrit 3\) · sortie 15/);
+  assert.match(output, /Turn · 54 tokens · including 18 for subagents/);
+  assert.match(output, /Session · 54 tokens · including 18 for subagents/);
+  assert.match(output, /Input 39 \(uncached 30 · cache read 6 · written 3\) · output 15/);
   assert.doesNotMatch(output, /PRIVATE-|RAW-REPL|toolCallId|requested=|"artifact"/);
   assert.equal((output.match(/Résultat utile/g) ?? []).length, 2, "one body per role, no duplicate handoff body after toolUse text");
   const before = output;
@@ -67,13 +67,13 @@ test("projection offline : messages principal/worker, délégation/résultat/usa
   const workerCell = ui.cells.list().find(row => row.agent.includes("lecture") && row.channels.includes("RAW-REPL-CAPTURE"));
   assert.ok(workerCell, "real worker cells were retained before cleanup");
   assert.equal(workerCell.closed, true);
-  const mainCell = ui.cells.list().find(row => row.agent === "Principal" && row.cellId === workerCell.cellId);
+  const mainCell = ui.cells.list().find(row => row.agent === "Main" && row.cellId === workerCell.cellId);
   assert.ok(mainCell);
   assert.notEqual(mainCell.key, workerCell.key);
   const modelCallsBeforeRead = calls;
   ui.showCells(workerCell.number);
   assert.match(output.slice(before.length), /RAW-REPL-CAPTURE/);
-  assert.match(output.slice(before.length), /copie, runtime fermé/);
+  assert.match(output.slice(before.length), /snapshot, runtime closed/);
   assert.equal(calls, modelCallsBeforeRead, "reading history never calls the model or the closed runtime");
 });
 
@@ -125,7 +125,7 @@ test("TUI /login : interaction host, saisie OAuth éphémère, annulation locale
   assert.deepEqual(opened, [url]);
   assert.deepEqual(copied, [url]);
   assert.doesNotMatch(ui.screenLines().join("\n"), /offline-login\?state=/);
-  click(ui, terminal, "Copier (Ctrl+Y)");
+  click(ui, terminal, "Copy (Ctrl+Y)");
   assert.deepEqual(copied, [url, url], "le clic copie aussi le lien entier");
   terminal.input!("CALLBACK-PRIVATE-URL"); terminal.input!("\r");
   await loginFinished; await delay(30);
@@ -178,14 +178,14 @@ test("TUI OAuth : callback navigateur et EOF annulent la saisie en attente et re
   const flow = new AbortController(), callback = new AbortController();
   ui.beginLogin(() => flow.abort());
   const pending = ui.promptLogin({ type: "manual_code", message: "Attente du navigateur", signal: callback.signal }, flow.signal);
-  const cancelled = assert.rejects(pending, /Connexion annulée/);
+  const cancelled = assert.rejects(pending, /Login cancelled/);
   callback.abort(); await cancelled; ui.endLogin();
   await delay(30);
   assert.match(ui.screenLines().join("\n"), /brouillon conservé/);
   const nextFlow = new AbortController();
   ui.beginLogin(() => nextFlow.abort());
   const next = ui.promptLogin({ type: "select", message: "Méthode", options: [{ id: "browser", label: "Navigateur" }] }, nextFlow.signal);
-  const eof = assert.rejects(next, /Connexion annulée/);
+  const eof = assert.rejects(next, /Login cancelled/);
   ui.endInput(); await eof; ui.endLogin(); ui.close();
   assert.equal(nextFlow.signal.aborted, true);
 });
@@ -246,7 +246,7 @@ test("panneau cellules busy : navigation et sortie Échap préservent le brouill
   ui.trace({ type: "cell_end", agentId: "main", cellId: "cell-2", result: { status: "ok", stdout: "OUTPUT-PANEL", stderr: "", result: "", truncated: false } });
   terminal.columns = 32; terminal.rows = 15; terminal.resize!();
   await delay(30);
-  assert.match(stripTerminalSequences(terminal.output), /copie|Copie/);
+  assert.match(stripTerminalSequences(terminal.output), /snapshot|Snapshot/);
   terminal.input!("\x1b");
   ui.finishTurn("fin");
   terminal.input!("\r");
@@ -276,7 +276,7 @@ test("commandes locales busy : saisie caractère par caractère avec complétion
       terminal.input!("\x1b");
       for (const char of command) { terminal.input!(char); await delay(15); }
       terminal.input!("\r");
-      await until(() => screen(ui).includes(command === "/cells" ? "CELLULES" : "VARIABLES"));
+      await until(() => screen(ui).includes(command === "/cells" ? "CELLS" : "VARIABLES"));
     }
   } finally { ui.close(); }
 });
@@ -293,11 +293,11 @@ test("molette : fil et zone de saisie pendant le travail", async () => {
     terminal.input!("\x1b[<64;30;7M");
     await until(() => first() !== before);
     const afterText = first();
-    const rows = ui.screenLines().map(stripTerminalSequences), border = rows.findIndex(s => s.includes("Message au Principal"));
+    const rows = ui.screenLines().map(stripTerminalSequences), border = rows.findIndex(s => s.includes("Message to Main"));
     terminal.input!(`\x1b[<64;30;${border + 3}M`);
     await until(() => first() !== afterText);
     terminal.input!("\x1b[B");
-    await until(() => screen(ui).includes("←→ changer d’agent"));
+    await until(() => screen(ui).includes("←→ switch agent"));
     const beforePage = first(); terminal.input!("\x1b[5~");
     await until(() => first() !== beforePage);
     terminal.input!("\x1b[A");
@@ -315,7 +315,7 @@ test("workspace : chargement animé sans contenu privé, onglets bas et brouillo
   try {
     ui.start(selector);
     ui.trace({ type: "model_input", agentId: "main", context: "PRIVATE-CONTEXT" });
-    await until(() => screen(ui).includes("Réflexion en cours"));
+    await until(() => screen(ui).includes("Thinking"));
     const before = screen(ui).split("\n")[1]; await delay(150);
     assert.notEqual(screen(ui).split("\n")[1], before, "spinner moves without new model events");
     assert.doesNotMatch(terminal.output, /PRIVATE-CONTEXT/);
@@ -326,10 +326,10 @@ test("workspace : chargement animé sans contenu privé, onglets bas et brouillo
     terminal.input!("brouillon worker"); terminal.input!("\x1b[B"); terminal.input!("\x1b[D"); terminal.input!("\x1b[A");
     await until(() => screen(ui).includes("brouillon principal"));
     terminal.input!("\x15"); terminal.input!("ligne1"); terminal.input!("\x1b\r"); terminal.input!("ligne2"); terminal.input!("\x01"); terminal.input!("\x1b[A"); terminal.input!("\x1b[B");
-    await delay(20); assert.doesNotMatch(screen(ui), /←→ changer d’agent/);
-    terminal.input!("\x1b[B"); await until(() => screen(ui).includes("←→ changer d’agent"));
+    await delay(20); assert.doesNotMatch(screen(ui), /←→ switch agent/);
+    terminal.input!("\x1b[B"); await until(() => screen(ui).includes("←→ switch agent"));
     terminal.input!("\x1b[A"); terminal.input!("\r"); terminal.input!("x".repeat(89)); terminal.input!("\x1b[B");
-    await until(() => screen(ui).includes("←→ changer d’agent"));
+    await until(() => screen(ui).includes("←→ switch agent"));
     terminal.input!("\x1b[A");
     ui.note(Array.from({ length: 80 }, (_, i) => `history-row-${i}`).join("\n"));
     await until(() => screen(ui).includes("history-row-79"));
@@ -377,9 +377,9 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
   const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui });
   try {
     terminal.input!("demande réelle"); terminal.input!("\r");
-    await until(() => screen(ui).includes("Réflexion en cours"));
+    await until(() => screen(ui).includes("Thinking"));
     terminal.input!("/cells"); terminal.input!("\r");
-    await until(() => screen(ui).includes("CELLULES"));
+    await until(() => screen(ui).includes("CELLS"));
     await until(() => screen(ui).includes("RÉPONSE-PRINCIPALE-RÉELLE"));
     const beforeInspection = total;
     terminal.input!("/chat"); terminal.input!("\r"); terminal.input!("/vars data"); terminal.input!("\r");
@@ -388,8 +388,8 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
     releaseDetail();
     await until(() => screen(ui).includes('▸ "numbers"'));
     click(ui, terminal, '▸ "numbers"');
-    await until(() => screen(ui).includes("Page suivante"));
-    click(ui, terminal, "Page suivante");
+    await until(() => screen(ui).includes("Next page"));
+    click(ui, terminal, "Next page");
     await until(() => screen(ui).includes("[25]"));
     assert.equal(total, beforeInspection, "variable pages don't call a model");
     terminal.input!("/chat"); terminal.input!("\r"); terminal.input!("/agent lecture"); terminal.input!("\r");
@@ -397,18 +397,21 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
     const worker = ui.cells.list().find(c => c.agent.includes("lecture") && c.outputs.stdout?.includes("SORTIE-WORKER"))!;
     assert.equal(worker.closed, true);
     await until(() => screen(ui).includes("SORTIE-WORKER"));
-    ui.showCells(worker.number); await until(() => screen(ui).includes("[Résultat]"));
+    ui.showCells(worker.number); await until(() => screen(ui).includes("[Result]"));
     terminal.input!("\t"); terminal.input!("\x1b[D");
     await until(() => screen(ui).includes("[stdout]") && screen(ui).includes("SORTIE-WORKER"));
     terminal.input!("\x1b[D"); terminal.input!("\t");
     await until(() => screen(ui).includes("[Code]") && screen(ui).includes("worker_value"));
-    click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("Cellule repliée"));
+    click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("Cell collapsed"));
     click(ui, terminal, `#${worker.number} ·`); await until(() => screen(ui).includes("worker_value"));
-    terminal.input!("/vars worker_value"); terminal.input!("\r"); await until(() => screen(ui).includes("kernel fermé"));
+    terminal.input!("/vars worker_value"); terminal.input!("\r"); await until(() => screen(ui).includes("kernel closed"));
     assert.match(screen(ui), /worker_value/);
     assert.equal(session.runtime.usable, true, "closed worker inspection doesn't terminate principal");
     terminal.columns = 55; terminal.rows = 20; terminal.resize!(); await delay(30);
     assert.ok(ui.screenLines().every(row => visibleWidth(row) <= terminal.columns));
+    terminal.input!("/chat"); terminal.input!("\r"); terminal.input!("/agent Principal"); terminal.input!("\r");
+    await until(() => ui.variableTarget()?.runtime === session.runtime);
+    assert.equal(ui.variableTarget()?.agent, session.agent, "legacy /agent Principal selects Main");
     assert.equal(total, beforeInspection);
   } catch (error) { throw new Error(`${error instanceof Error ? error.message : String(error)}\nDernier écran :\n${screen(ui)}`); }
   finally { releaseDetail(); controller.abort(); input.end(); await chat.catch(() => {}); ui.close(); }
@@ -424,13 +427,13 @@ test("le retour au direct préserve le brouillon pendant une réponse", async t 
   await until(() => screen(ui).includes("ligne-100"));
   terminal.input!("brouillon du tour suivant");
   terminal.input!("\x1b[5~");
-  await until(() => screen(ui).includes("Ctrl+L direct"));
+  await until(() => screen(ui).includes("Ctrl+L latest"));
   ui.finishTurn("Dernier résultat");
-  await until(() => screen(ui).includes("Prêt"));
+  await until(() => screen(ui).includes("Ready"));
   assert.doesNotMatch(screen(ui), /Dernier résultat/);
   terminal.input!("\x0c");
   await until(() => screen(ui).includes("Dernier résultat"));
-  assert.doesNotMatch(screen(ui), /Ctrl\+L direct/);
+  assert.doesNotMatch(screen(ui), /Ctrl\+L latest/);
   terminal.input!("\r");
   assert.equal((await ui.messages().next()).value, "brouillon du tour suivant");
 });
@@ -443,15 +446,15 @@ test("l’aide défile au clavier sans déplacer le fil", async t => {
   for (let i = 1; i <= 30; i++) ui.note(`étape-${i}`);
   terminal.input!("texte préservé");
   terminal.input!("\x1bOP");
-  await until(() => screen(ui).includes("Aide Octave"));
-  assert.match(screen(ui), /Entrée : envoyer/);
+  await until(() => screen(ui).includes("Octave help"));
+  assert.match(screen(ui), /Enter send/);
   assert.match(screen(ui), /étape-30/);
   terminal.input!("\x1b[6~");
-  await until(() => !screen(ui).includes("Entrée : envoyer"));
+  await until(() => !screen(ui).includes("Enter send"));
   assert.match(screen(ui), /étape-30/);
   assert.match(screen(ui), /\/login/);
   terminal.input!("\x1b");
-  await until(() => !screen(ui).includes("Aide Octave"));
+  await until(() => !screen(ui).includes("Octave help"));
   terminal.input!("\r");
   assert.equal((await ui.messages().next()).value, "texte préservé");
 });
@@ -487,8 +490,8 @@ test("le principal voit les actions et la fin des workers", async t => {
   ui.trace({ type: "cell_end", cellId: "cell-1", result: { status: "ok", stdout: "capture locale" } });
   emit({ type: "tool_execution_end", toolName: "python_repl", isError: false });
   await until(() => screen(ui).includes("n = 10"));
-  assert.doesNotMatch(screen(ui), /AGENTS|cellule en cours|cellule terminée/);
-  assert.match(screen(ui), /Sortie +capture locale/);
+  assert.doesNotMatch(screen(ui), /AGENTS|cell running|cell finished/);
+  assert.match(screen(ui), /Output +capture locale/);
   assert.match(screen(ui), /Python #1 · ok · \d+ ms/);
   terminal.input!("\x0f"); terminal.input!("\x1b");
   ui.trace({ type: "child_admitted", agentId: "child:1", name: "calcul", model: selector, objective: "Revoir le calcul" });
@@ -498,15 +501,15 @@ test("le principal voit les actions et la fin des workers", async t => {
   ui.note("Retour du worker pendant le calcul");
   ui.trace({ type: "cell_end", cellId: "cell-2", result: { status: "error", errorType: "ZeroDivisionError" } });
   emit({ type: "tool_execution_end", toolName: "python_repl", isError: true });
-  ui.trace({ type: "cell_start", cellId: "cell-3", code: "# Inspection locale TUI /vars" });
+  ui.trace({ type: "cell_start", cellId: "cell-3", code: "# Local TUI inspection /vars" });
   ui.trace({ type: "cell_end", cellId: "cell-3", result: { status: "ok" } });
-  await until(() => screen(ui).includes("Worker calcul · résultat reçu · /agent calcul"));
+  await until(() => screen(ui).includes("Worker calcul · result received · /agent calcul"));
   assert.match(screen(ui), /AGENTS/);
-  assert.match(screen(ui), /Erreur +ZeroDivisionError/);
-  assert.doesNotMatch(screen(ui), /erreur de cellule/);
+  assert.match(screen(ui), /Error +ZeroDivisionError/);
+  assert.doesNotMatch(screen(ui), /cell error/);
   terminal.input!("\x0f");
-  await until(() => screen(ui).includes("[Erreur]"));
-  assert.match(screen(ui), /CELLULES #2/);
+  await until(() => screen(ui).includes("[Error]"));
+  assert.match(screen(ui), /CELLS #2/);
 });
 
 test("Ctrl+C ferme le sélecteur ou la connexion sans armer la sortie du chat", async t => {
@@ -525,7 +528,7 @@ test("Ctrl+C ferme le sélecteur ou la connexion sans armer la sortie du chat", 
   ui.endLogin();
   terminal.input!("\x03");
   assert.equal(exits, 0);
-  await until(() => screen(ui).includes("Ctrl+C encore pour quitter"));
+  await until(() => screen(ui).includes("Press Ctrl+C again to quit"));
   assert.match(screen(ui), /ma saisie/);
 });
 
@@ -555,9 +558,9 @@ test("l’usage du tour inclut la synthèse une fois et signale les expirations"
   ui.trace({ type: "compaction_refused", reason: "summary_timeout", usage: null, durationMs: 60000 });
   ui.finishTurn("fin");
   ui.close();
-  assert.match(text, /délai dépassé · contexte précédent conservé/);
-  assert.match(text, /Tour · 23 tokens · partiel/);
-  assert.match(text, /Entrée 10 \(hors cache 7 · cache lu 2 · écrit 1\) · sortie 13/);
+  assert.match(text, /timed out · previous context retained/);
+  assert.match(text, /Turn · 23 tokens · partial/);
+  assert.match(text, /Input 10 \(uncached 7 · cache read 2 · written 1\) · output 13/);
 });
 
 test("une longue réponse reprise laisse le bilan Python visible près de la saisie", async t => {
@@ -569,8 +572,8 @@ test("une longue réponse reprise laisse le bilan Python visible près de la sai
     lastUser: { text: "Revoir le calcul" }, lastAssistant: { text: "résultat\n".repeat(65) } });
   ui.showJournal("01234567-1234", "/journal");
   ui.start(selector);
-  await until(() => screen(ui).includes("Session reprise · 4 tour(s) · 2 variable(s) restaurée(s)"));
-  assert.match(screen(ui), /Variables non restaurées · archive/);
+  await until(() => screen(ui).includes("Session resumed · turns 4 · variables restored 2"));
+  assert.match(screen(ui), /Variables not restored · archive/);
 });
 
 test("La TUI locale corrige le travail sans interrompre la cellule", async t => {
@@ -610,22 +613,22 @@ test("le bilan distingue les entrées totales du cache et cumule les tours de la
   main({ type: "message_update", message });
   main({ type: "message_end", message });
   ui.finishTurn("réponse");
-  assert.match(text, /Tour · 3\s955 tokens · ≈ 0,006 USD/);
-  assert.match(text, /Entrée 3\s878 \(hors cache 166 · cache lu 3\s712 · écrit 0\) · sortie 77/);
+  assert.match(text, /Turn · 3,955 tokens · ≈ 0\.006 USD/);
+  assert.match(text, /Input 3,878 \(uncached 166 · cache read 3,712 · written 0\) · output 77/);
   text = "";
   ui.beginTurn("deuxième");
   worker({ type: "message_end", message });
   child({ type: "message_end", message });
   ui.trace({ type: "compaction_refused", reason: "superseded", durationMs: 15, usage: message.usage });
   ui.failTurn("Tour interrompu.");
-  assert.match(text, /Tour · 11\s865 tokens · dont 7\s910 pour les sous-agents · ≈ 0,018 USD/);
-  assert.match(text, /Session · 15\s820 tokens · dont 7\s910 pour les sous-agents · ≈ 0,024 USD/);
+  assert.match(text, /Turn · 11,865 tokens · including 7,910 for subagents · ≈ 0\.018 USD/);
+  assert.match(text, /Session · 15,820 tokens · including 7,910 for subagents · ≈ 0\.024 USD/);
   ui.resetSession();
   text = "";
   ui.beginTurn("neuf");
   usageAgent(ui, "main")({ type: "message_end", message });
   ui.finishTurn("réponse");
-  assert.match(text, /Session · 3\s955 tokens · ≈ 0,006 USD/);
+  assert.match(text, /Session · 3,955 tokens · ≈ 0\.006 USD/);
   ui.close();
 });
 
@@ -639,18 +642,18 @@ test("un usage absent ou incohérent reste visible dans le cumul", () => {
   ui.beginTurn("interrompu");
   emit({ type: "message_end", message });
   ui.failTurn("Interrompu");
-  assert.match(text, /Tour · usage inconnu/);
+  assert.match(text, /Turn · unknown usage/);
   text = "";
   ui.beginTurn("incohérent");
   emit({ type: "message_end", message: { ...message, usage: { ...message.usage, input: 5, output: 2, totalTokens: 9 } } });
   ui.finishTurn("ok");
-  assert.match(text, /Tour · 7 tokens · partiel · coût inconnu/);
+  assert.match(text, /Turn · 7 tokens · partial · unknown cost/);
   text = "";
   ui.beginTurn("suite");
   ui.trace({ type: "compaction_finished", durationMs: 1, usage: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0, cost: { total: 0.07, totalFromProvider: true } } });
   ui.finishTurn("ok");
-  assert.match(text, /Tour · 6 tokens · 0,07 USD/);
-  assert.match(text, /Session · 13 tokens · partiel · coût partiel/);
+  assert.match(text, /Turn · 6 tokens · 0\.07 USD/);
+  assert.match(text, /Session · 13 tokens · partial · partial cost/);
   assert.doesNotMatch(text, /NaN|Infinity/);
   ui.close();
 });
@@ -664,8 +667,8 @@ test("une réponse interrompue conserve ses compteurs provisoires et rend le bil
     usage: { input: 7, output: 1, cacheRead: 2, cacheWrite: 0, totalTokens: 10,
       cost: { input: 0.01, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } } } });
   ui.finishTurn("fin");
-  assert.match(text, /Tour · 10 tokens · partiel · dont 10 pour les sous-agents · coût partiel ≈ 0,01 USD/);
-  assert.match(text, /Session · 10 tokens · partiel/);
+  assert.match(text, /Turn · 10 tokens · partial · including 10 for subagents · partial cost ≈ 0\.01 USD/);
+  assert.match(text, /Session · 10 tokens · partial/);
   ui.close();
 });
 
@@ -682,20 +685,20 @@ test("le fil affiche les sorties et la valeur de la cellule sans ouvrir le panne
     stderr: "prix estimé\n", result: "42.50" } });
   ui.trace({ type: "repl_end", cellId: "1", output: { content: [{ type: "text", text: "MÉTADONNÉES-OUTIL" }] } });
   await until(() => screen(ui).includes("3 ventes"));
-  assert.match(screen(ui), /Sortie +3 ventes/);
+  assert.match(screen(ui), /Output +3 ventes/);
   assert.match(screen(ui), /stderr +prix estimé/);
-  assert.match(screen(ui), /Résultat +42\.50/);
-  assert.doesNotMatch(screen(ui), /CELLULES|calculer\(\)|MÉTADONNÉES-OUTIL|CLE-PRIVEE|\[31m/);
+  assert.match(screen(ui), /Result +42\.50/);
+  assert.doesNotMatch(screen(ui), /CELLS|calculer\(\)|MÉTADONNÉES-OUTIL|CLE-PRIVEE|\[31m/);
   terminal.input!("\x14");
   await until(() => screen(ui).includes("calculer()"));
-  assert.match(screen(ui), /Résultat +42\.50/);
+  assert.match(screen(ui), /Result +42\.50/);
   terminal.input!("\x0f");
-  await until(() => screen(ui).includes("[Résultat]"));
+  await until(() => screen(ui).includes("[Result]"));
   terminal.input!("\t"); terminal.input!("\x1b[D");
   await until(() => screen(ui).includes("[masqué]"));
   assert.doesNotMatch(screen(ui), /CLE-PRIVEE/);
   terminal.input!("\x1b");
-  await until(() => !screen(ui).includes("CELLULES"));
+  await until(() => !screen(ui).includes("CELLS"));
   assert.match(screen(ui), /mon brouillon/);
 });
 
@@ -712,10 +715,10 @@ test("une sortie longue se consulte depuis son aperçu sans déplacer la saisie"
   ui.trace({ type: "cell_start", cellId: "2", code: "x = 3" });
   ui.trace({ type: "cell_end", cellId: "2", result: { status: "ok", stdout: "" } });
   await until(() => screen(ui).includes("x = 3"));
-  assert.match(screen(ui), /Sortie +début/);
+  assert.match(screen(ui), /Output +début/);
   assert.match(screen(ui), /ligne 3/);
-  assert.doesNotMatch(screen(ui), /ligne 4|Aucune sortie|tronquée/);
-  assert.equal(screen(ui).match(/Sortie/g)?.length, 1);
+  assert.doesNotMatch(screen(ui), /ligne 4|No output|truncated/);
+  assert.equal(screen(ui).match(/Output/g)?.length, 1);
   click(ui, terminal, "/cells 1");
   await until(() => screen(ui).includes("[stdout]"));
   assert.match(screen(ui), /ligne 4/);
@@ -723,7 +726,7 @@ test("une sortie longue se consulte depuis son aperçu sans déplacer la saisie"
   await until(() => screen(ui).includes("界"));
   assert.ok(ui.screenLines().every(line => visibleWidth(line) <= terminal.columns));
   terminal.input!("\x1b");
-  await until(() => !screen(ui).includes("CELLULES"));
+  await until(() => !screen(ui).includes("CELLS"));
   assert.match(screen(ui), /brouillon/);
   assert.doesNotMatch(screen(ui), /liste\(\)|ligne 4/);
 });
@@ -737,12 +740,12 @@ test("une exception reste lisible après une sortie tronquée", async t => {
   ui.trace({ type: "cell_end", cellId: "1", outputTruncated: true, result: { status: "error", stdout: "x".repeat(4000),
     stderr: "diagnostic\n".repeat(50), errorType: "ValueError", error: { evalue: "format inconnu", traceback: ["trace détaillée"] } } });
   await until(() => screen(ui).includes("format inconnu"));
-  assert.match(screen(ui), /Erreur +ValueError: format inconnu/);
-  assert.match(screen(ui), /tronquée/);
+  assert.match(screen(ui), /Error +ValueError: format inconnu/);
+  assert.match(screen(ui), /truncated/);
   assert.doesNotMatch(screen(ui), /trace détaillée/);
   terminal.input!("\x0f");
   await until(() => screen(ui).includes("trace détaillée"));
-  assert.match(screen(ui), /\[Erreur\]/);
+  assert.match(screen(ui), /\[Error\]/);
 });
 
 test("La TUI locale répond pendant la cellule sans démarrer un nouveau tour", { timeout: 10000 }, async t => {

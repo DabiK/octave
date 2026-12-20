@@ -118,22 +118,22 @@ Fonctionnalité: Widgets épinglés
     Étant donné une session passée « Suivi fermé » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
     Et la session de la page reprend la session « Suivi fermé » sans rouvrir ce widget
     Et l'interface ouverte sur la session
-    Alors le repère inerte du widget « Suivi » dit « plus ouvert dans cette session »
+    Alors le repère inerte du widget « Suivi » dit « no longer open in this session »
 
   Scénario: un widget fermé par l'agent dans une session non reprise n'est plus ouvert après rechargement
     Étant donné l'agent qui a montré le widget « Suivi » affichant « Compteur : 3 »
     Et l'interface ouverte sur la session
     Quand l'agent ferme le widget « Suivi »
-    Alors le repère inerte du widget « Suivi » dit « fermé par l’agent »
+    Alors le repère inerte du widget « Suivi » dit « closed by the agent »
     Quand je recharge la page du fil
-    Alors le repère inerte du widget « Suivi » dit « plus ouvert dans cette session »
+    Alors le repère inerte du widget « Suivi » dit « no longer open in this session »
 
   Scénario: une session passée relue dit que le widget n'est pas dans son journal
     Étant donné une session passée « Suivi relu » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
     Et l'interface ouverte sur la session
     Quand je déplie le dossier « projet » dans la liste des sessions
     Et j'ouvre la session « Suivi relu » dans la liste des sessions
-    Alors la session passée « Suivi relu » montre le repère inerte du widget « Suivi » disant « contenu absent du journal : il revient quand on reprend la session, s’il était ouvert à sa dernière sauvegarde »
+    Alors la session passée « Suivi relu » montre le repère inerte du widget « Suivi » disant « content is not stored in the log. Resume the session to restore widgets that were open at the last save »
 
   Scénario: un widget repris puis fermé par l'agent le dit à sa place, une seule fois
     Étant donné une session passée « Suivi refermé » du dossier « projet », qui a exécuté une cellule, montré dessous le widget « Suivi » affichant « Compteur : 3 », puis répondu « Trois. »
@@ -141,5 +141,5 @@ Fonctionnalité: Widgets épinglés
     Et l'interface ouverte sur la session
     Quand l'agent ferme le widget « Suivi »
     Alors le fil d'avant la reprise montre le repère inerte du widget « Suivi » sous la cellule 1
-    Et le repère inerte du widget « Suivi » dit « fermé par l’agent »
+    Et le repère inerte du widget « Suivi » dit « closed by the agent »
     Et le fil ne montre qu'une fois le repère inerte du widget « Suivi »

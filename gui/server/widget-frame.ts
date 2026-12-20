@@ -39,7 +39,7 @@ const runtime = String.raw`(() => {
     const message = String((error && (error.stack || error.message)) || error).slice(0, 800);
     post({ type: "error", message });
     const line = document.createElement("div");
-    line.textContent = "Erreur du widget : " + message.split("\n")[0];
+    line.textContent = "Widget error: " + message.split("\n")[0];
     errors.append(line);
   }
   function safe(fn, value) { try { fn(value); } catch (error) { report(error); } }
@@ -50,23 +50,23 @@ ${FLOW_RUNTIME}
     get data() { return data; },
     get theme() { return theme; },
     on(name, fn) {
-      if (!listeners[name] || typeof fn !== "function") throw new TypeError("octave.on('data' | 'theme', fonction)");
+      if (!listeners[name] || typeof fn !== "function") throw new TypeError("octave.on('data' | 'theme', callback)");
       listeners[name].add(fn);
       if (name === "data" && data !== null) queueMicrotask(() => safe(fn, data));
       return () => listeners[name].delete(fn);
     },
     subscribe(topic, fn) {
-      if (typeof topic !== "string" || typeof fn !== "function") throw new TypeError("octave.subscribe(sujet, fonction)");
+      if (typeof topic !== "string" || typeof fn !== "function") throw new TypeError("octave.subscribe(topic, callback)");
       const id = ++nextSub;
       subscriptions.set(id, fn);
       post({ type: "subscribe", id, topic });
       return () => { subscriptions.delete(id); post({ type: "unsubscribe", id }); };
     },
     emit(name, value) {
-      if (typeof name !== "string" || !name) throw new TypeError("octave.emit(nom, valeur)");
+      if (typeof name !== "string" || !name) throw new TypeError("octave.emit(name, value)");
       let json;
-      try { json = JSON.stringify(value === undefined ? null : value); } catch { throw new TypeError("octave.emit : valeur JSON requise."); }
-      if (json.length > 16384) throw new RangeError("octave.emit : 16 Kio au plus.");
+      try { json = JSON.stringify(value === undefined ? null : value); } catch { throw new TypeError("octave.emit requires a JSON value."); }
+      if (json.length > 16384) throw new RangeError("octave.emit accepts at most 16,384 UTF-16 code units of JSON.");
       post({ type: "emit", name: name.slice(0, 64), value: JSON.parse(json) });
     },
     draft(text) { post({ type: "draft", text: String(text).slice(0, 4096) }); },
@@ -159,7 +159,7 @@ ${FLOW_RUNTIME}
 })();`;
 
 export const WIDGET_FRAME_HTML = `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>Widget</title>
+<html lang="en"><head><meta charset="utf-8"><title>Widget</title>
 <style>
   ${FONTS}
   :root { --bg: #161616; --panel: #1C1C1B; --raised: #262625; --line: #2C2C2A; --line-strong: #3A3A37; --text: #EDEDEA; --muted: #A1A19B;

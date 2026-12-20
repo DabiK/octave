@@ -23,13 +23,13 @@ Fonctionnalité: Lots partagés de l'équipe
     Et l'interface ouverte sur la session
     Quand j'ouvre la vue des lots
     Alors le panneau des lots montre le tableau « jobs » avec 1 réservé et 1 libre :
-      | lot | titre              | état    | propriétaire | version |
-      | T1  | Vérifier les index | libre   | —            | v1      |
-      | T2  | Rejouer les tests  | réservé | session      | v2      |
+      | lot | titre              | état      | propriétaire | version |
+      | T1  | Vérifier les index | available | —            | v1      |
+      | T2  | Rejouer les tests  | reserved  | session      | v2      |
     Et le panneau des lots montre l'espace « infos » en version 3
-    Et le panneau des lots montre les droits de « revue » : « jobs : écriture » et « infos : ajout »
+    Et le panneau des lots montre les droits de « revue » : « jobs: write » et « infos: append »
     Et le panneau des lots montre le message « Garder parse_sections. » de la session à « revue », reçu il y a 4 minutes à une minute près
     Et le panneau des lots montre la progression « Index vérifiés. » de « revue »
     Et le panneau des lots dit que le rappel « Relire le contrat » de la session tombe dans 3 minutes à une minute près
-    Et le panneau des lots dit que le rappel « Voir T2 » de la session tombe « au changement de jobs · T2 »
-    Et le panneau des lots dit que le rappel « Conclure » de la session tombe « avant la remise »
+    Et le panneau des lots dit que le rappel « Voir T2 » de la session tombe « when this space changes: jobs · T2 »
+    Et le panneau des lots dit que le rappel « Conclure » de la session tombe « before handoff »

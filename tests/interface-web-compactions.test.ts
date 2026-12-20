@@ -28,14 +28,14 @@ test("le fil dit qui a voulu chaque compaction et ce qu'elle a donné", () => {
   reduce(state, event(12, "compaction_finished", { durationMs: 900, requestedOutputTokens: 4000 }));
   const notes = state.thread.flatMap(item => item.kind === "compaction" ? [compactionNote(item)] : []);
   assert.deepEqual(notes, [
-    "Contexte compacté à ta demande, avec ta consigne · 117,9 k → 21,4 k jetons",
-    "Contexte compacté automatiquement · 340 k → 30 k jetons",
-    "Contexte compacté par l’agent, avec une consigne · 30 k jetons",
-    "Contexte compacté après un dépassement de la fenêtre · 12 k jetons",
-    "Compaction refusée : historique trop court.",
-    "Compaction refusée : délai de synthèse dépassé.",
-    "Compaction refusée : synthèse non publiée.",
+    "Context compacted at your request, with your instructions · 117.9 k → 21.4 k tokens",
+    "Context compacted automatically · 340 k → 30 k tokens",
+    "Context compacted by the agent, with instructions · 30 k tokens",
+    "Context compacted after a context window overflow · 12 k tokens",
+    "Compaction declined: history too short.",
+    "Compaction declined: summary timed out.",
+    "Compaction declined: summary not published.",
   ]);
   assert.equal(state.session?.gauge?.tokens, 12_000, "la jauge suit la dernière compaction du principal");
-  assert.equal(compactionNote({ trigger: "constructor" }), "Contexte compacté", "un déclencheur inconnu reste muet");
+  assert.equal(compactionNote({ trigger: "constructor" }), "Context compacted", "un déclencheur inconnu reste muet");
 });

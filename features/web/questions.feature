@@ -31,14 +31,14 @@ Fonctionnalité: Questions de l'agent pendant le tour
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Prépare la publication »
     Alors le fil montre le message d'avancement « Étape 60 » mais plus « Étape 1 » à l'écran
-    Et le panneau des questions est à l'écran et dit « Question en attente · 1 sur 2 »
+    Et le panneau des questions est à l'écran et dit « Pending question · 1 of 2 »
     Et le panneau des questions montre « Version ? » avec les options « V2 » et « V3 »
     Quand j'écris la réponse libre « la V4 » sans l'envoyer
     Et je passe à la question suivante
-    Alors le panneau des questions dit « Question en attente · 2 sur 2 »
+    Alors le panneau des questions dit « Pending question · 2 of 2 »
     Et le panneau des questions montre « Dossier ? »
     Quand je réponds librement « dist/ »
-    Alors le panneau des questions dit « Question en attente »
+    Alors le panneau des questions dit « Pending question »
     Et le panneau des questions montre « Version ? » avec les options « V2 » et « V3 »
     Et la réponse libre contient encore « la V4 »
     Et le fil garde la question « Dossier ? » répondue
@@ -48,14 +48,14 @@ Fonctionnalité: Questions de l'agent pendant le tour
     Et un agent qui demande « Version ? » avec les options « V2 » et « V3 », puis « Dossier ? »
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Prépare la publication »
-    Alors le panneau des questions dit « Question en attente · 1 sur 2 »
+    Alors le panneau des questions dit « Pending question · 1 of 2 »
     Quand j'écris la réponse libre « la V4 » sans l'envoyer
     Et la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand la question « Dossier ? » reçoit une réponse d'un autre client du moteur
     Et le moteur redevient joignable
     Alors le bandeau de connexion a disparu
-    Et le panneau des questions dit « Question en attente »
+    Et le panneau des questions dit « Pending question »
     Et le panneau des questions montre « Version ? » avec les options « V2 » et « V3 »
     Et la réponse libre contient encore « la V4 »
     Et le fil garde la question « Dossier ? » close pendant la coupure

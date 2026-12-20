@@ -36,8 +36,8 @@ const admitted = /ratelimit|rate-limit|quota|used-percent|window-minutes|reset-a
 const refused = /authorization|cookie|api-?key|secret|credential|session|request-id|bearer|account|organi[sz]ation|user|email|signature|(?:^|-)token$/;
 
 // Limites de débit documentées par OpenAI : https://developers.openai.com/api/docs/guides/rate-limits
-const RATE_SCOPES = [["requests", "Requêtes (limite de débit)", "requests"], ["tokens", "Jetons (limite de débit)", "tokens"],
-  ["project-tokens", "Jetons du projet (limite de débit)", "tokens"]] as const;
+const RATE_SCOPES = [["requests", "Requests (rate limit)", "requests"], ["tokens", "Tokens (rate limit)", "tokens"],
+  ["project-tokens", "Project tokens (rate limit)", "tokens"]] as const;
 // Fenêtres en pourcentage utilisé, telles que le client Codex d'OpenAI les lit (codex-rs/codex-api/src/rate_limits.rs) :
 // x-<famille>-<primary|secondary>-<used-percent|window-minutes|reset-at>, et x-<famille>-limit-name.
 const percentWindow = /^x-([a-z0-9-]+?)-(primary|secondary)-(used-percent|window-minutes|reset-at)$/;
@@ -57,9 +57,9 @@ const iso = (ms: number): string | undefined => Number.isFinite(ms) && Math.abs(
 /** Nom d'une fenêtre tiré de sa durée annoncée, sans rien supposer de son rang. */
 function durationLabel(minutes: number): string {
   const said = (count: number, one: string, many: string) => count === 1 ? one : `${count} ${many}`;
-  if (minutes % 10_080 === 0) return said(minutes / 10_080, "Semaine", "semaines");
-  if (minutes % 1440 === 0) return said(minutes / 1440, "1 jour", "jours");
-  if (minutes % 60 === 0) return said(minutes / 60, "1 heure", "heures");
+  if (minutes % 10_080 === 0) return said(minutes / 10_080, "Week", "weeks");
+  if (minutes % 1440 === 0) return said(minutes / 1440, "1 day", "days");
+  if (minutes % 60 === 0) return said(minutes / 60, "1 hour", "hours");
   return `${minutes} min`;
 }
 const short = (value: string, max: number): string => {
@@ -90,7 +90,7 @@ export function readLimitHeaders(headers: Record<string, string>, at: number): {
   for (const name of kept.keys()) { const match = percentWindow.exec(name); if (match) families.add(match[1]!); }
   for (const family of [...families].sort()) {
     const named: string[] = [];
-    for (const [slot, fallback] of [["primary", "Fenêtre principale"], ["secondary", "Fenêtre secondaire"]] as const) {
+    for (const [slot, fallback] of [["primary", "Primary window"], ["secondary", "Secondary window"]] as const) {
       const prefix = `x-${family}-${slot}`;
       // Comme le client Codex : sans pourcentage lisible, pas de fenêtre.
       const usedPercent = take(`${prefix}-used-percent`, value => { const percent = value && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN; return Number.isFinite(percent) ? percent : undefined; });
@@ -179,7 +179,7 @@ export const GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
 /** Durée pendant laquelle une lecture du point d'usage, réussie ou non, est resservie sans nouvelle requête. */
 export const USAGE_ENDPOINT_TTL_MS = 60_000;
 const USAGE_TIMEOUT_MS = 3000, USAGE_BODY_BYTES = 16_384;
-const GO_METERS = [["rolling", "5 heures", 300], ["weekly", "Semaine", 10_080], ["monthly", "Mois", undefined]] as const;
+const GO_METERS = [["rolling", "5 hours", 300], ["weekly", "Week", 10_080], ["monthly", "Month", undefined]] as const;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**
@@ -252,22 +252,22 @@ export class UsageEndpoint {
 
   private async fetchOnce(now: number): Promise<ProviderQuota | undefined> {
     const at = new Date(now).toISOString();
-    const failed = (reason: string): ProviderQuota => ({ source: "usage-endpoint", at, windows: [], reason: `Quotas indisponibles : ${reason}` });
+    const failed = (reason: string): ProviderQuota => ({ source: "usage-endpoint", at, windows: [], reason: `Quotas unavailable: ${reason}` });
     const signal = AbortSignal.timeout(USAGE_TIMEOUT_MS);
     let response: Response;
     try {
       const key = await this.options.key(signal);
       if (!key) return;
       response = await (this.options.fetch ?? fetch)(GO_USAGE_URL, { signal, redirect: "error", headers: { Authorization: `Bearer ${key}` } });
-    } catch { return failed("fournisseur injoignable"); }
+    } catch { return failed("provider unreachable"); }
     if (response.status !== 200) {
       void response.body?.cancel().catch(() => {});
-      return failed(response.status === 401 ? "clé refusée" : response.status === 403 ? "hors abonnement" : `réponse ${response.status}`);
+      return failed(response.status === 401 ? "key rejected" : response.status === 403 ? "outside subscription" : `response ${response.status}`);
     }
     try {
       const text = await boundedText(response, USAGE_BODY_BYTES);
       const windows = text === undefined ? undefined : readGoUsage(JSON.parse(text));
-      return windows ? { source: "usage-endpoint", at, windows } : failed("réponse illisible");
-    } catch { return failed("réponse illisible"); }
+      return windows ? { source: "usage-endpoint", at, windows } : failed("unreadable response");
+    } catch { return failed("unreadable response"); }
   }
 }

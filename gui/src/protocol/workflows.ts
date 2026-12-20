@@ -1,6 +1,6 @@
 export const labels = {
-  pending: "À venir", running: "En cours", paused: "En pause", done: "Terminé",
-  failed: "Échec", interrupted: "Interrompu",
+  pending: "Pending", running: "Running", paused: "Paused", done: "Completed",
+  failed: "Failed", interrupted: "Interrupted",
 };
 export type Status = keyof typeof labels;
 export type Step = {
@@ -34,7 +34,7 @@ function valid(v: unknown): v is Workflow {
 }
 export function parseWorkflows(value: unknown): Workflows {
   if (!record(value) || !Array.isArray(value.runs) || !count(value.ignored)
-    || (value.archived !== undefined && !count(value.archived))) throw new Error("Liste des workflows illisible.");
+    || (value.archived !== undefined && !count(value.archived))) throw new Error("Unreadable workflow list.");
   const runs = value.runs.filter(valid);
   return { runs, ignored: value.ignored + value.runs.length - runs.length, archived: value.archived ?? 0 };
 }

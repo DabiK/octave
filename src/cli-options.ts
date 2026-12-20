@@ -24,7 +24,7 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     const arg = input[i]!;
     if (!arg.startsWith("--")) { args.push(...input.slice(i)); break; }
     if (arg === "--resume") {
-      if (resume) throw new AgentRunError("Usage : --resume [identifiant] (une seule fois).");
+      if (resume) throw new AgentRunError("Usage: --resume [id] (only once).");
       const id = input[i + 1];
       resume = id !== undefined && !id.startsWith("--") ? { id: input[++i] } : {};
       continue;
@@ -35,33 +35,33 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
     }
     if (arg === "--max-depth") {
       const value = input[++i];
-      if (maxDepth || (value !== "1" && value !== "2")) throw new AgentRunError("Usage : --max-depth 1|2");
+      if (maxDepth || (value !== "1" && value !== "2")) throw new AgentRunError("Usage: --max-depth 1|2");
       maxDepth = value === "1" ? 1 : 2;
       continue;
     }
     if (arg === "--compaction") {
       const value = input[++i];
-      if (compaction || (value !== "on" && value !== "off")) throw new AgentRunError("Usage : --compaction on|off (une seule fois).");
+      if (compaction || (value !== "on" && value !== "off")) throw new AgentRunError("Usage: --compaction on|off (only once).");
       compaction = value;
       continue;
     }
     if (arg === "--model-retries" || arg === "--model-retry-max-wait") {
       const key = arg === "--model-retries" ? "modelRetries" : "modelRetryMaxWait";
-      if (retry[key] !== undefined) throw new AgentRunError(`${arg} : une seule fois.`);
+      if (retry[key] !== undefined) throw new AgentRunError(`Specify ${arg} only once.`);
       retry[key] = retryNumber(arg, input[++i], key);
       continue;
     }
     if (arg === "--model" || arg === "--effort") {
       const value = input[++i], effort = EFFORT_LEVELS.find(level => level === value);
       if (arg === "--model" ? choice.model !== undefined || !value?.trim() || value.startsWith("--") : choice.effort !== undefined || !effort)
-        throw new AgentRunError(arg === "--model" ? "Usage : --model fournisseur/modèle (une seule fois)." : `Usage : --effort ${EFFORT_LEVELS.join("|")} (une seule fois).`);
+        throw new AgentRunError(arg === "--model" ? "Usage: --model provider/model (only once)." : `Usage: --effort ${EFFORT_LEVELS.join("|")} (only once).`);
       if (arg === "--model") choice.model = value!.trim();
       else choice.effort = effort;
       continue;
     }
     if (arg !== "--subagents") { args.push(arg); continue; }
     const value = input[++i];
-    if (seen || !["on", "off"].includes(value ?? "")) throw new AgentRunError("Usage : --subagents on|off (une seule fois, avant la demande).");
+    if (seen || !["on", "off"].includes(value ?? "")) throw new AgentRunError("Usage: --subagents on|off (only once, before the request).");
     subagents = value === "off" ? "disabled" : "enabled";
     seen = true;
   }
@@ -72,7 +72,7 @@ export function parseSubagentsArgs(input: string[]): { args: string[]; subagents
 function retryNumber(name: string, raw: string | undefined, key: "modelRetries" | "modelRetryMaxWait"): number {
   const [min, max] = key === "modelRetries" ? [0, MAX_MODEL_RETRIES] : [1, MAX_MODEL_RETRY_WAIT];
   const value = Number(raw);
-  if (raw === undefined || !/^\d+$/.test(raw.trim()) || value < min || value > max) throw new AgentRunError(`${name} attend un entier de ${min} à ${max}.`);
+  if (raw === undefined || !/^\d+$/.test(raw.trim()) || value < min || value > max) throw new AgentRunError(`${name} expects an integer from ${min} to ${max}.`);
   return value;
 }
 
@@ -89,7 +89,7 @@ export function modelRetrySettings(options: { modelRetries?: number; modelRetryM
   const seconds = (name: string) => {
     const raw = env[name]?.trim();
     if (!raw) return;
-    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " attend un entier de 1 à 86400 secondes.");
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86400) throw new AgentRunError(name + " expects an integer from 1 to 86400 seconds.");
     return Number(raw) * 1000;
   };
   const timeoutMs = seconds("OCTAVE_MODEL_TIMEOUT"), idleMs = seconds("OCTAVE_MODEL_IDLE_TIMEOUT");
@@ -106,7 +106,7 @@ export function widgetsEnabled(serve: { widgets?: boolean } | undefined, env: No
   if (!serve) return false;
   const value = env.OCTAVE_WIDGETS?.trim();
   if (value === "on" || value === "off") return value === "on";
-  if (value) throw new AgentRunError("OCTAVE_WIDGETS attend on ou off.");
+  if (value) throw new AgentRunError("OCTAVE_WIDGETS expects on or off.");
   return serve.widgets === true;
 }
 
@@ -117,12 +117,12 @@ export function interactiveCompaction(interactive: boolean, directory: string, m
     const raw = env[name]?.trim();
     if (raw === undefined) return;
     const value = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) throw new AgentRunError(`${name} doit être un entier positif.`);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) throw new AgentRunError(`${name} must be a positive integer.`);
     return value;
   };
   try {
     const percentages = compactionPercentages({ invite: integer("OCTAVE_COMPACTION_INVITE"), net: integer("OCTAVE_COMPACTION_NET") });
-    return { directory: join(directory, "compaction"), objective: "Poursuivre la conversation avec l’utilisateur et traiter ses demandes en cours.",
+    return { directory: join(directory, "compaction"), objective: "Continue the conversation with the user and handle their outstanding requests.",
       useProviderUsage: true, percentages: { ...percentages, windowCap: integer("OCTAVE_CONTEXT_WINDOW"), ...(compactAt !== undefined ? { compactAt } : {}) } };
   } catch (error) { throw new AgentRunError((error as Error).message); }
 }
@@ -137,12 +137,12 @@ export function parseServeArgs(args: string[]): { port?: number; allowedOrigins:
     } else if (option === "--allow-origin" && value) {
       const url = URL.parse(value);
       if (!url || url.origin === "null" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-        throw new AgentRunError("--allow-origin attend une origine, sans chemin ni paramètres.");
+        throw new AgentRunError("--allow-origin expects an origin without a path or parameters.");
       }
       allowedOrigins.push(url.origin);
     } else if (option === "--widgets" && widgets === undefined && (value === "on" || value === "off")) {
       widgets = value === "on";
-    } else throw new AgentRunError("Usage : --serve [--port N] [--allow-origin URL]… [--widgets on|off]");
+    } else throw new AgentRunError("Usage: --serve [--port N] [--allow-origin URL]… [--widgets on|off]");
   }
   return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}) };
 }

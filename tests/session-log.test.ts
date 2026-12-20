@@ -228,7 +228,7 @@ test("erreur fournisseur réelle Pi : pas de diagnostic brut, fin erreur après 
   const session = await AgentSession.start({ ...catalog, stream: model => reply(model, [], "error") }, modelName, undefined,
     { onTrace: log.onTrace, onAgent: log.onAgent });
   try {
-    await assert.rejects(session.run("échec contrôlé"), /Échec du fournisseur/);
+    await assert.rejects(session.run("échec contrôlé"), /Provider error/);
     log.error("Échec du fournisseur.");
     log.finish("error");
     const snapshot = await inspectSession(root, log.identity.sessionId, { tail: 100 });
@@ -243,7 +243,7 @@ test("erreur fournisseur réelle Pi : pas de diagnostic brut, fin erreur après 
 test("inspection CLI sans clé : découverte, tail, worker inconnu, identifiant invalide, racine privée", async () => {
   const root = directory();
   try {
-    assert.match(cli(["--sessions"], root).stdout, /Aucune session/);
+    assert.match(cli(["--sessions"], root).stdout, /No sessions/);
     const log = new SessionLog({ root, mode: "chat", model: modelName });
     log.finish("finished");
     const listing = cli(["--sessions"], root);

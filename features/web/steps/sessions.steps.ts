@@ -269,7 +269,7 @@ Then("le fil dit {texte}", async function (this: OctaveWorld, text: string) {
 Then("le fil ne montre rien d'avant la reprise", async function (this: OctaveWorld) {
   await expect(this.app.thread.entries.first()).toBeVisible();
   await expect(this.app.thread.earlier).toHaveCount(0);
-  await expect(this.app.thread.note("Lecture du fil avant la reprise…")).toHaveCount(0);
+  await expect(this.app.thread.note("Loading thread before resuming…")).toHaveCount(0);
 });
 
 Then("le fil montre, dans cet ordre :", async function (this: OctaveWorld, table: DataTable) {

@@ -74,7 +74,7 @@ Then("le bandeau de connexion dit {texte}", async function (this: OctaveWorld, t
 Then("le bandeau de connexion ne propose aucun nouvel essai", async function (this: OctaveWorld) {
   const connection = view(this);
   await expect(connection.banner).toBeVisible();
-  await expect(connection.banner).not.toContainText("Nouvel essai");
+  await expect(connection.banner).not.toContainText("Retry");
   await expect(connection.retryButton).toHaveCount(0);
 });
 
@@ -100,7 +100,7 @@ Then("la saisie propose de réorienter et d'arrêter le tour", async function (t
 
 Then("la saisie hors ligne n'offre ni réorientation ni arrêt du tour", async function (this: OctaveWorld) {
   const { composer } = this.app;
-  await expect(composer.message).toHaveAttribute("placeholder", "Hors ligne : écris ton message, il partira à la reconnexion");
+  await expect(composer.message).toHaveAttribute("placeholder", "Offline. Write a message to send when you reconnect");
   await expect(view(this).offlineChip).toBeVisible();
   await expect(composer.steerButton).toHaveCount(0);
   await expect(composer.stopButton).toBeDisabled();

@@ -80,7 +80,7 @@ try:
     await Task().fork('interdit')
     raise AssertionError('une branche ne délègue pas')
 except Exception as error:
-    assert 'leaf' in str(error), error
+    assert 'Leaf agent' in str(error), error
 ${finish("secret")}`)]);
   } }, selector, undefined, { onTrace: event => traces.push(event) });
   try {
@@ -112,7 +112,7 @@ test("checkpoint : la branche repart du point figé, sans la suite du parent, et
     await task.fork('rien', at='inconnu')
     raise AssertionError('checkpoint inconnu accepté')
 except Exception as error:
-    assert 'Checkpoint inconnu' in str(error), error
+    assert 'Unknown checkpoint' in str(error), error
 h = await task.fork('depuis base', at=cp)
 row = await task.wait(h)
 again = await task.wait(await task.fork('depuis base', at='base', name='second'))
@@ -127,7 +127,7 @@ ${finish("[row.artifact['value'], again.artifact['value'], h.skipped]")}`)]);
     assert.doesNotMatch(seen.at(-1)!, /SUITE-DU-PARENT/);
     const result = context.messages.at(-2);
     assert.ok(result?.role === "toolResult" && result.toolCallId === "base");
-    assert.match(text(result), /Variables non copiées : lock\./);
+    assert.match(text(result), /Variables not copied: lock\./);
     return response(model, [cell("work", `assert x == 1 and 'lock' not in globals()\n${finish("x")}`)]);
   }) }, selector, undefined, { forkSession: "fresh" });
   try {
@@ -155,7 +155,7 @@ assert seed.artifact['value'] == 'seed-' * 1000`),
     const results = context.messages.filter(message => message.role === "toolResult");
     assert.deepEqual(results.map(message => message.toolCallId), ["first", "second"]);
     assert.match(text(results[0]), /MARQUEUR-1/);
-    assert.ok(text(results[1]).includes("Branche : "));
+    assert.ok(text(results[1]).includes("Fork: "));
     return response(model, [cell("work", `from harness_task import Remise
 assert isinstance(seed, Remise) and seed.status == 'done' and seed.name == 'seed'
 assert seed.artifact['value'] == 'seed-' * 1000
@@ -251,7 +251,7 @@ try:
     await task.merge(a)
     raise AssertionError("fusion inattendue")
 except Exception as exc:
-    assert "conflit" in str(exc).lower(), exc
+    assert "conflict" in str(exc).lower(), exc
 assert "branche" in await task.diff(a)
 assert p.read_text() == "autre travail" and not Path("ajout").exists()`, `p.write_text("branche")
 Path("ajout").write_text('addition')`);
@@ -314,7 +314,7 @@ test("Le lanceur enfant reçoit run et fork, sans délégation secondaire ni rep
 try:
     await task.spawn('hors du projet', cwd='..')
 except Exception as error:
-    assert 'projet' in str(error), error
+    assert 'project' in str(error), error
 else:
     raise AssertionError('sortie du projet')
 seed = 41
@@ -331,7 +331,7 @@ try:
     from harness_task import Task
     await Task().spawn('autre')
 except Exception as error:
-    assert 'leaf' in str(error), error
+    assert 'Leaf agent' in str(error), error
 else:
     raise AssertionError('délégation depuis un invité')
 ${finish(request === "branche" ? "seed + 1" : "1")}`)]);
@@ -347,10 +347,10 @@ ${finish(request === "branche" ? "seed + 1" : "1")}`)]);
     assert.equal(session.result?.status, "done", answer);
     assert.deepEqual(JSON.parse(answer).artifact.value, [1, 42]);
     for (const actor of ["parent", "worker", "branche"]) {
-      assert.match(prompts.get(actor)!, /ne voient que leur dossier/, actor);
-      assert.doesNotMatch(prompts.get(actor)!, /le même accès au disque local/);
-      assert.doesNotMatch(prompts.get(actor)!, /authorize=fonction/);
-      if (actor !== "parent") assert.match(prompts.get(actor)!, /repl.image est indisponible/);
+      assert.match(prompts.get(actor)!, /can only see their own directory in the project/, actor);
+      assert.doesNotMatch(prompts.get(actor)!, /the same access to the local filesystem/);
+      assert.doesNotMatch(prompts.get(actor)!, /authorize=function/);
+      if (actor !== "parent") assert.match(prompts.get(actor)!, /repl.image is unavailable/);
     }
     assert.deepEqual(launches.map(k => [k.agentId, k.kind, !!k.snapshot]),
       [["child:1", "spawn", false], ["child:2", "fork", true], ["child:3", "spawn", false]]);
@@ -387,7 +387,7 @@ test("authorize : spawn, run et fork évaluent le filtre pendant l’attente du 
   const session = await AgentSession.start({ ...catalog, stream: guarded((model, context) => {
     const request = lastUser(context.messages);
     if (request === "parent" && ++turns === 1) {
-      assert.match(JSON.stringify(context.messages[0]), /authorize=fonction/);
+      assert.match(JSON.stringify(context.messages[0]), /authorize=function/);
       return response(model, [cell("parent", `
 assert 'authorize' in task.spawn.__doc__ and 'authorize' in task.fork.__doc__
 def authorize(action):
@@ -421,14 +421,14 @@ ${finish("c.artifact['value']")}`)]);
     return response(model, [cell("child", `
 assert 'decide' not in globals()
 if 'marker' in globals():
-    assert 'indisponible' in repr(classify)
+    assert 'unavailable' in repr(classify)
 assert 'spawn' not in dir(task)
 from harness_decide import decide as imported
 for operation in (lambda: imported.models(), lambda: repl.image('x.png')):
     try:
         await operation()
     except RuntimeError as error:
-        assert 'indisponible' in str(error), error
+        assert 'unavailable' in str(error), error
     else:
         raise AssertionError('appel interdit accepté')
 ${finish(request === "branche" ? "marker" : "1")}`)]);
@@ -491,11 +491,11 @@ ${finish("[a.status, a.error, b.status]")}`)]);
     const answer = await session.runTurn("parent");
     const [status, error, other] = JSON.parse(answer).artifact.value;
     assert.deepEqual([status, other], ["error", "done"], answer);
-    assert.match(error, /^Python de l’enfant indisponible : Python : pas prêt après 0,1 s, démarrage de la sandbox compris\.$/);
+    assert.match(error, /^Child Python runtime unavailable: Python: not ready after 0\.1 s, including sandbox startup\.$/);
     const settled = traces.find(t => t.type === "agent_settled" && t.agentId === "child:1")!;
     assert.equal(settled.phase, "kernel");
     assert.deepEqual(settled.cause, { name: "PythonStartError", stage: "ready", elapsedMs: 100, stderrChars: "erreur-privée".length,
-      message: "Python : pas prêt après 0,1 s, démarrage de la sandbox compris.", stack: (settled.cause as { stack: string }).stack });
+      message: "Python: not ready after 0.1 s, including sandbox startup.", stack: (settled.cause as { stack: string }).stack });
     assert.match((settled.cause as { stack: string }).stack, /python-runtime\.ts/);
     assert.doesNotMatch(JSON.stringify(traces), /erreur-privée/);
     assert.equal(traces.some(t => t.type === "kernel_started" && t.agentId === "child:1"), false);
@@ -509,7 +509,7 @@ ${finish("[a.status, a.error, b.status]")}`)]);
     const journal = readFileSync(log.path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
     const logged = journal.find(event => event.type === "agent_settled" && event.agentId === "child:1")!.data as Record<string, unknown>;
     assert.equal(logged.phase, "kernel");
-    assert.match(JSON.stringify(logged.cause), /pas prêt après 0,1 s/);
+    assert.match(JSON.stringify(logged.cause), /not ready after 0\.1 s/);
     assert.ok(journal.some(event => event.type === "kernel_started" && event.agentId === "child:2"));
     assert.doesNotMatch(JSON.stringify(journal), /erreur-privée/);
   } finally { await session.close(); }
@@ -550,7 +550,7 @@ ${finish("[a.status, a.error]")}`)]);
   } });
   try {
     const answer = await session.runTurn("parent");
-    assert.deepEqual(JSON.parse(answer).artifact.value, ["error", "Échec de l'agent enfant ou du runtime Python."]);
+    assert.deepEqual(JSON.parse(answer).artifact.value, ["error", "Child agent or Python runtime failed."]);
     const settled = traces.find(t => t.type === "agent_settled" && t.agentId === "child:1")!;
     assert.equal(settled.phase, "bootstrap");
     const cause = settled.cause as Record<string, unknown>;
@@ -589,7 +589,7 @@ ${finish("1")}`)]);
 try:
     await task.spawn('refus', authorize=lambda action: True)
 except RuntimeError as err:
-    assert 'principal' in str(err), err
+    assert 'main agent' in str(err), err
 else:
     raise AssertionError('désérialisation depuis un enfant')
 ${finish("1")}`)]);
@@ -635,18 +635,18 @@ assert 'create(' not in repr(shared.lots)
 assert await task.request() == '${actor}'
 ${actor === "manager" ? `
 assert 'spawn' in dir(task) and 'task.spawn' in repr(task)
-assert 'indisponible' in task.spawn.__doc__ and 'authorize=fonction' not in repr(task)
+assert 'unavailable' in task.spawn.__doc__ and 'authorize=callback' not in repr(task)
 assert shared.permissions == {'source':'read'}
-assert 'lecture' in repr(shared)
+assert 'read-only access' in repr(shared)
 r = await task.run('feuille')
 assert r.status == 'done', r
 ${finish("r.artifact['value']")}` : `
 assert 'spawn' not in dir(task) and 'task.spawn' not in repr(task)
 await denied('task.models')
-assert not shared.permissions and 'aucun' in repr(shared)
+assert not shared.permissions and 'no authorized spaces' in repr(shared)
 assert 'reminder.on_change(' not in repr(reminder)
 ${actor === "branche" ? `assert alias is task
-assert all('indisponible' in repr(f) for f in (archives, page, channel))
+assert all('unavailable' in repr(f) for f in (archives, page, channel))
 await team.report('en cours')` : "await denied('team.report')"}
 ${finish(actor === "branche" ? "marker" : "42")}`}`)]);
   } }, selector, undefined, { resourceDiscovery: "none", widgets: true, compaction: { directory, objective: "Test GUI" } });
@@ -658,7 +658,7 @@ ${finish(actor === "branche" ? "marker" : "42")}`}`)]);
     assert.deepEqual(JSON.parse(answer).artifact.value, [42, 17, 23]);
     assert.match(inputs.get("principal")!, /user.ask.*ui.show.*compaction.status/);
     assert.match(inputs.get("avis")!, /user.*ui.*compaction.*shared.permissions/);
-    assert.match(inputs.get("branche")!, /principal uniquement.*ui.show.*compaction.status.*fin du bloc/i);
+    assert.match(inputs.get("branche")!, /Principal only.*ui.show.*compaction.status.*End of principal block/i);
     assert.doesNotMatch(inputs.get("feuille")!, /task.spawn\(|task.fork\(|user.ask|ui.show|compaction.status|reminder.on_change\(/);
     assert.match(inputs.get("manager")!, /shared.permissions.*task.spawn\(/);
   } finally { await session.close(); }
@@ -682,12 +682,12 @@ print(r.artifact)`);
     return response(model, [cell("branche", `try:
     await wait_any(h)
 except RuntimeError as err:
-    assert 'indisponible' in str(err)
+    assert 'unavailable' in str(err)
 else:
     raise AssertionError('poignée héritée acceptée')
 await task.finish(dict(status='done', artifact=42, checks=[], remaining=[]))`)]);
   } }, selector, undefined, { resourceDiscovery: "none" });
   t.after(() => session.close());
   assert.equal(await session.runTurn("principal"), "42");
-  assert.match(branch, /Branche.*user, ui et compaction.*indisponibles/);
+  assert.match(branch, /Fork.*user, ui and compaction.*unavailable/);
 });

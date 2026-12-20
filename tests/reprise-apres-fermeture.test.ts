@@ -12,7 +12,7 @@ import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { EngineHub } from "../src/engine/hub.ts";
 import { ChatUI } from "../src/chat-ui.ts";
@@ -92,20 +92,43 @@ test("fermer, relancer, retrouver un fait ancien et une variable Python", limit,
       return cell(model, "assert valeur == 42\nassert 'SORTIE-ANCIENNE' in (await repl.read('cell-2'))['text']\nprint('REPRISE-OK')", "python-2");
     }
     assert.match(JSON.stringify(context.messages.at(-1)), /REPRISE-OK/);
-    assert.equal(JSON.stringify(context.messages).split("Reprise de session").length - 1, 1);
+    assert.equal(JSON.stringify(context.messages).split("Session resumed").length - 1, 1);
     return reply(model, "Turquoise, 42");
   }, { resume });
   assert.deepEqual(next.session.runtime.captureHistory(), history);
   assert.equal(await next.session.runTurn("Quel était le code ?"), "Turquoise, 42");
   assert.match(seen, /code de la porte est turquoise/);
-  assert.match(seen, /Reprise de session.*Quel était le code/);
-  assert.equal(JSON.stringify(next.session.agent.state.messages).split("Reprise de session").length - 1, 1);
+  assert.match(seen, /Session resumed.*Quel était le code/);
+  assert.equal(JSON.stringify(next.session.agent.state.messages).split("Session resumed").length - 1, 1);
   assert.equal(next.session.runtime.captureHistory().sequence, history.sequence + 1);
   await next.close();
   const command = cli("--chat", [old.id]);
   assert.equal(command.status, 0, command.stderr);
-  assert.match(command.stdout, /Session reprise.*1 tour.*1 variable\(s\) restaurée\(s\)/);
-  assert.match(command.stdout, /Dernier message.*Mémorise.*Dernière réponse.*turquoise/s);
+  assert.match(command.stdout, /Session resumed.*turns 1.*variables restored 1/);
+  assert.match(command.stdout, /Last message.*Mémorise.*Last response.*turquoise/s);
+});
+
+test("a restored variable named discover stays private to the session and its fork", limit, async t => {
+  const { start, load } = setup(t);
+  let calls = 0;
+  const old = await start(model => ++calls === 1 ? cell(model, "discover = 42") : reply(model, "saved"), { discovery: false });
+  await old.session.runTurn("save");
+  await old.close();
+  const resume = await load(old.id);
+  assert.ok(resume.snapshot);
+  const prompts: string[] = [];
+  const next = await start((model, context) => {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    return cell(model, prompts.length === 1
+      ? `assert discover == 42
+branch = await task.wait(await task.fork("check the inherited value"))
+await task.finish(dict(status="done", artifact=branch.artifact, checks=[], remaining=[]))`
+      : "await task.finish(dict(status='done', artifact=discover, checks=[], remaining=[]))",
+    "resume-" + prompts.length);
+  }, { discovery: true, resume, maxModelCalls: 1 });
+  assert.equal(JSON.parse(await next.session.runTurn("continue")).artifact, 42);
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /discover\(/);
 });
 
 test("une variable non sérialisable est signalée", limit, async t => {
@@ -118,7 +141,7 @@ test("une variable non sérialisable est signalée", limit, async t => {
   let user = "";
   const next = await start((model, context) => { user = JSON.stringify(context.messages.at(-1)); return reply(model, "Je pourrai le recalculer."); }, { resume: await load(old.id) });
   assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Je pourrai le recalculer.");
-  assert.match(user, /non restaurées : generateur.*à recalculer.*Où en sommes-nous/);
+  assert.match(user, /not restored: generateur.*recompute.*Où en sommes-nous/);
   const resumed = next.events()[0];
   assert.equal(resumed?.type, "session_resumed");
   assert.deepEqual(resumed?.data.failed, ["generateur"]);
@@ -170,7 +193,7 @@ test("une valeur non sérialisable n'emporte que les noms qui en dépendent", li
   const { old, notice } = await resumeAndRun(t, "import itertools, socket\na = [1]\nb = a\nmixte = [a, socket.socket()]\nc = [2]\nd = c\ncompte = [c, itertools.count()]",
     "assert a is b and c is d, 'alias perdu'\nassert 'mixte' not in globals() and 'compte' not in globals()\nprint('LIENS-OK')", "LIENS-OK");
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["mixte", "compte"]);
-  assert.match(notice, /non restaurées : mixte, compte \(/);
+  assert.match(notice, /not restored: mixte, compte \(/);
 });
 
 test("une classe reconstruite au chargement retrouve les noms dont elle dépend", limit, async t => {
@@ -187,7 +210,7 @@ test("une classe reconstruite au chargement retrouve les noms dont elle dépend"
     "assert settings.data == {'a': 1}", "print('CHARGE-OK')",
   ].join("\n"), "CHARGE-OK");
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
-  assert.doesNotMatch(notice, /non restaurées/);
+  assert.doesNotMatch(notice, /not restored/);
 });
 
 test("un nom relu à la seconde passe garde ses liens avec les noms suivants", limit, async t => {
@@ -201,7 +224,7 @@ test("un nom relu à la seconde passe garde ses liens avec les noms suivants", l
     "assert isinstance(result, Settings), 'instance détachée de sa classe'", "assert alias is result.data, 'copie de secours prise à tort'",
     "print('SECONDE-OK')",
   ].join("\n"), "SECONDE-OK");
-  assert.doesNotMatch(notice, /non restaurées/);
+  assert.doesNotMatch(notice, /not restored/);
 });
 
 test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent", limit, async t => {
@@ -214,7 +237,7 @@ test("une variable qui ne se relit pas n'emporte que les noms qui en dépendent"
     "assert 'raw' not in globals() and 'bag' not in globals()",
     "assert len(items) == 2 and isinstance(items[0], Item) and isinstance(other, Other) and empty == ()", "print('ISOLE-OK')",
   ].join("\n"), "ISOLE-OK");
-  assert.match(notice, /non restaurées : raw, bag \(/);
+  assert.match(notice, /not restored: raw, bag \(/);
 });
 
 test("une exception qui ne se relit pas n'emporte pas les objets de la bibliothèque standard qu'elle partage", limit, async t => {
@@ -228,7 +251,7 @@ test("une exception qui ne se relit pas n'emporte pas les objets de la biblioth�
     "assert 'err' not in globals()",
     "assert isinstance(note, email.message.Message) and type(pol).__name__ == 'Compat32'", "print('EXCEPTION-OK')",
   ].join("\n"), "EXCEPTION-OK");
-  assert.match(notice, /non restaurées : err \(/);
+  assert.match(notice, /not restored: err \(/);
 });
 
 test("une classe d'un module disparu n'emporte pas les autres classes", limit, async t => {
@@ -245,7 +268,7 @@ test("une classe d'un module disparu n'emporte pas les autres classes", limit, a
     "assert 'Job' not in globals() and 'job' not in globals()",
     "assert isinstance(orders[1], Order) and orders[1] == Order(2) and repr(orders[0]) == 'Order(id=1)'", "print('CLASSES-OK')",
   ].join("\n"), "CLASSES-OK");
-  assert.match(notice, /non restaurées : disparu, Job, job \(/);
+  assert.match(notice, /not restored: disparu, Job, job \(/);
 });
 
 test("une classe d'un module du dossier de lancement est restaurée", limit, async t => {
@@ -259,7 +282,7 @@ test("une classe d'un module du dossier de lancement est restaurée", limit, asy
   ].join("\n"), [
     "assert isinstance(tache.outil, outils.Outil) and rappel() == 7", "assert rappels[0] is rappel, 'fonction dupliquée'", "print('DOSSIER-OK')",
   ].join("\n"), "DOSSIER-OK", cwd);
-  assert.doesNotMatch(notice, /non restaurées/);
+  assert.doesNotMatch(notice, /not restored/);
 });
 
 test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", limit, async t => {
@@ -283,7 +306,7 @@ test("un fichier restauré fermé se sauvegarde encore à la reprise suivante", 
   const third = await start(run("SOUCHE-2"), { resume: await load(second.id) });
   await third.session.runTurn("Vérifie encore le fichier");
   assert.match(result, /SOUCHE-2/, result);
-  assert.doesNotMatch(notice, /non restaurées/);
+  assert.doesNotMatch(notice, /not restored/);
 });
 
 test("un objet qui laisse lui-même sa ressource vivante de côté est restauré", limit, async t => {
@@ -378,7 +401,7 @@ test("une copie Python d'un ancien format reprend la conversation et nomme les v
   let notice = "";
   const next = await start((model, context) => { notice = JSON.stringify(context.messages.at(-1)); return reply(model, "Compris"); }, { resume: await load(old.id) });
   assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Compris");
-  assert.match(notice, /0 variables restaurées ; non restaurées : valeur/);
+  assert.match(notice, /0 variables restored; not restored: valeur/);
   assert.deepEqual(next.events()[0]?.data.failed, ["valeur"]);
 });
 
@@ -389,7 +412,7 @@ test("un échec de sauvegarde ne casse pas le tour", limit, async t => {
   assert.equal(await session.runTurn("Premier tour"), "Réponse normale");
   assert.equal(session.lastSave?.state, "failed");
   await session.waitForResumeSave();
-  assert.match(String((events().find(event => event.type === "resume_save_failed")?.data.reason as { text: string })?.text), /privé/);
+  assert.match(String((events().find(event => event.type === "resume_save_failed")?.data.reason as { text: string })?.text), /private/);
   assert.equal(session.closed, false);
   rmSync(resumeDir);
   assert.equal(await session.runTurn("Deuxième tour"), "Réponse normale");
@@ -400,7 +423,7 @@ test("un échec de sauvegarde ne casse pas le tour", limit, async t => {
 test("une session encore ouverte ne se reprend pas", limit, async t => {
   const { start, load, cli, root } = setup(t);
   const { session, id, log } = await start(model => reply(model, "En cours"));
-  await assert.rejects(load(id), /encore active/);
+  await assert.rejects(load(id), /still active/);
   await session.runTurn("Tour sauvegardé, session ouverte");
   await session.waitForResumeSave();
   // Simule explicitement une identité ps indisponible, même hors du bac à sable.
@@ -408,7 +431,7 @@ test("une session encore ouverte ne se reprend pas", limit, async t => {
   for (const mode of ["--chat", "--serve"] as const) {
     const command = cli(mode, [id]);
     assert.equal(command.status, 1, command.stderr);
-    assert.match(command.stderr, /session .* encore active/);
+    assert.match(command.stderr, /Session .* is still active/);
   }
   assert.deepEqual(readdirSync(root), [id]);
 });
@@ -615,28 +638,28 @@ test("la sélection prend savedAt et refuse les sources non privées, incompatib
   delete base.transcript.integrity;
   writeFileSync(transcript, JSON.stringify({ ...base.transcript, savedAt: "2099-01-01T00:00:00.000Z" }));
   assert.equal((await load()).transcript.sessionId, first.id);
-  await assert.rejects(load("pas-un-id"), /inconnu/);
+  await assert.rejects(load("pas-un-id"), /Unknown session ID/);
   const collision = first.id.slice(0, -1) + (first.id.endsWith("a") ? "b" : "a");
   mkdirSync(join(root, collision), { mode: 0o700 });
-  await assert.rejects(load(first.id.slice(0, -1)), /ambigu/);
+  await assert.rejects(load(first.id.slice(0, -1)), /Ambiguous session ID/);
   const empty = await start(model => reply(model, "Aucun tour"));
   await empty.close();
-  await assert.rejects(load(empty.id), /Aucune sauvegarde/);
-  await assert.rejects(loadResume(root, dirname(process.cwd()), first.id), /relancez la commande dans le dossier/);
+  await assert.rejects(load(empty.id), /No saved session/);
+  await assert.rejects(loadResume(root, dirname(process.cwd()), first.id), /Run the command again in/);
   assert.ok(base.snapshot);
   const state = join(base.snapshot, "state.bin");
   chmodSync(state, 0o644);
-  await assert.rejects(load(first.id), /privé/);
+  await assert.rejects(load(first.id), /private/);
   chmodSync(state, 0o600);
   renameSync(state, state + ".origin");
   symlinkSync(state + ".origin", state);
-  await assert.rejects(load(first.id), /lien symbolique/);
+  await assert.rejects(load(first.id), /symbolic links/);
   rmSync(state);
   renameSync(state + ".origin", state);
   writeFileSync(transcript, JSON.stringify({ ...base.transcript, schemaVersion: 999 }));
-  await assert.rejects(load(first.id), /version.*inconnue/);
+  await assert.rejects(load(first.id), /Unknown transcript\.json version/);
   writeFileSync(transcript, "{");
-  await assert.rejects(load(first.id), /transcript\.json est illisible/);
+  await assert.rejects(load(first.id), /transcript\.json is unreadable/);
 });
 
 test("les tours en échec et interrompus publient aussi un point de reprise", limit, async t => {
@@ -654,11 +677,11 @@ test("les tours en échec et interrompus publient aussi un point de reprise", li
     began();
     return stream;
   });
-  await assert.rejects(old.session.runTurn("Tour en échec"), /Échec du fournisseur/);
+  await assert.rejects(old.session.runTurn("Tour en échec"), /Provider error/);
   const turn = old.session.runTurn("Tour interrompu");
   await streaming;
   old.session.interrupt();
-  await assert.rejects(turn, /Tour interrompu/);
+  await assert.rejects(turn, /Turn interrupted/);
   assert.equal(old.session.closed, false);
   await old.close();
   assert.equal(old.events().filter(event => event.type === "resume_saved").length, 2);
@@ -677,21 +700,21 @@ test("l'avis de reprise survit à un échec et reste unique pendant le tour avec
     if (calls.length === 2) return cell(model, "print('OUTIL-OK')");
     return reply(model, "Terminé");
   }, { resume: await load(old.id) });
-  await assert.rejects(next.session.runTurn("Première tentative"), /Échec du fournisseur/);
+  await assert.rejects(next.session.runTurn("Première tentative"), /Provider error/);
   assert.equal(await next.session.runTurn("Nouvelle tentative"), "Terminé");
   assert.equal(await next.session.runTurn("Encore un tour"), "Terminé");
   assert.equal(calls.length, 4);
   for (const [index, call] of calls.entries()) {
-    assert.equal(call.split("Reprise de session").length - 1, 1);
-    if (index > 0) assert.match(call, /Reprise de session[^\]]*\].*Nouvelle tentative/);
+    assert.equal(call.split("Session resumed").length - 1, 1);
+    if (index > 0) assert.match(call, /Session resumed[^\]]*\].*Nouvelle tentative/);
   }
-  assert.match(calls[0]!, /Reprise de session.*Première tentative/);
+  assert.match(calls[0]!, /Session resumed.*Première tentative/);
   assert.match(calls[2]!, /OUTIL-OK/);
   await next.close();
   const { messages } = (await load(next.id)).transcript;
-  assert.equal(JSON.stringify(messages).split("Reprise de session").length - 1, 1);
+  assert.equal(JSON.stringify(messages).split("Session resumed").length - 1, 1);
   assert.match(JSON.stringify(messages.find(message => message.role === "user" && JSON.stringify(message.content).includes("Nouvelle tentative"))),
-    /Reprise de session.*Nouvelle tentative/);
+    /Session resumed.*Nouvelle tentative/);
 });
 
 test("la copie Python réussit dès la première sauvegarde après avoir vidé sys.path", limit, async t => {
@@ -736,7 +759,7 @@ test("une copie Python en échec publie le transcript et le chat signale une foi
   }
   const history = old.session.runtime.captureHistory();
   await old.close();
-  assert.equal(output.split("Copie des variables Python indisponible.").length - 1, 2);
+  assert.equal(output.split("Python variable snapshot unavailable.").length - 1, 2);
   assert.equal(old.events().filter(event => event.type === "resume_save_failed" && event.data.transcriptSaved).length, 3);
   const resume = await load(old.id);
   assert.equal(resume.transcript.effort, "low");
@@ -746,14 +769,14 @@ test("une copie Python en échec publie le transcript et le chat signale une foi
   assert.match(JSON.stringify(resume.transcript.messages), /Sans Python.*Réponse conservée/);
   assert.deepEqual(resume.history, history);
   const next = await start((model, context) => {
-    assert.match(JSON.stringify(context.messages), /variables Python non restaurées \(la dernière sauvegarde n'a pas pu les copier\)/);
+    assert.match(JSON.stringify(context.messages), /Python variables were not restored \(the last save could not copy them\)/);
     return reply(model, "Repris");
   }, { resume });
   assert.equal(await next.session.runTurn("Continue"), "Repris");
   await next.close();
   const command = cli("--chat", [old.id]);
   assert.equal(command.status, 0, command.stderr);
-  assert.match(command.stdout, /variables Python non restaurées/);
+  assert.match(command.stdout, /Python variables were not restored/);
 });
 
 test("la perte du kernel pendant un tour conserve le transcript et les cellules précédentes", limit, async t => {
@@ -765,7 +788,7 @@ test("la perte du kernel pendant un tour conserve le transcript et les cellules 
     return reply(model, "Historique prêt");
   });
   await old.session.runTurn("Prépare les données");
-  await assert.rejects(old.session.runTurn("Tour avec arrêt Python"), /Python indisponible/);
+  await assert.rejects(old.session.runTurn("Tour avec arrêt Python"), /Python is unavailable/);
   await old.close();
   const resume = await load(old.id);
   assert.equal(resume.transcript.python, null);
@@ -792,7 +815,7 @@ test("la reprise applique les réglages de délégation et refuse les drapeaux c
   for (const [args, saved] of [[["--subagents", "on"], "--subagents off"], [["--max-depth", "2"], "--max-depth 1"]] as const) {
     const command = cli("--serve", [old.id, ...args]);
     assert.equal(command.status, 1);
-    assert.ok(command.stderr.includes(`valeur sauvegardée est ${saved}`), command.stderr);
+    assert.ok(command.stderr.includes(`saved setting is ${saved}`), command.stderr);
   }
 });
 
@@ -806,11 +829,11 @@ test("la reprise signale les noms privés et borne les listes à 64 noms", limit
   const resume = await load(old.id);
   assert.ok(resume.skipped.includes("_secret"));
   assert.ok(!resume.skipped.includes("__builtins__") && !resume.skipped.includes("_harness_fork"));
-  const skipped = [...resume.skipped.slice(0, 64), "… et 337 autres"];
+  const skipped = [...resume.skipped.slice(0, 64), "… and 337 more"];
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, skipped);
   const next = await start((model, context) => {
     const user = JSON.stringify(context.messages.at(-1));
-    assert.match(user, /les noms qui commencent par _ ne sont jamais sauvegardés/i);
+    assert.match(user, /names that start with _ are never saved/i);
     assert.ok(user.includes(skipped.join(", ")));
     assert.doesNotMatch(user, /var064/);
     return reply(model, "Compris");
@@ -927,11 +950,11 @@ test("les droits et liens de la sauvegarde sont revérifiés juste avant de char
   assert.ok(resume.snapshot);
   const state = join(resume.snapshot, "state.bin");
   chmodSync(state, 0o644);
-  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /privé/);
+  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /private/);
   chmodSync(state, 0o600);
   renameSync(state, state + ".original");
   symlinkSync(state + ".original", state);
-  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /lien symbolique/);
+  await assert.rejects(start(model => reply(model, "Inattendu"), { resume }), /symbolic links/);
 });
 
 test("sans identifiant le démarrage signale la sauvegarde récente invalide et reprend la précédente", limit, async t => {
@@ -946,18 +969,18 @@ test("sans identifiant le démarrage signale la sauvegarde récente invalide et 
   writeFileSync(join(version, "history.json"), "{}");
   const command = cli("--chat", []);
   assert.equal(command.status, 0, command.stderr);
-  assert.match(command.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*history\\.json est invalide`));
-  assert.match(command.stdout, /Dernier message.*Tour valide/);
+  assert.match(command.stdout, new RegExp(`Skipped snapshot ${recent.id.slice(0, 8)}.*Invalid history\\.json`));
+  assert.match(command.stdout, /Last message.*Tour valide/);
   writeFileSync(join(version, "transcript.json"), "{");
   const unreadable = cli("--chat", []);
   assert.equal(unreadable.status, 0, unreadable.stderr);
-  assert.match(unreadable.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*transcript\\.json est illisible`));
-  assert.match(unreadable.stdout, /Dernier message.*Tour valide/);
+  assert.match(unreadable.stdout, new RegExp(`Skipped snapshot ${recent.id.slice(0, 8)}.*transcript\\.json is unreadable`));
+  assert.match(unreadable.stdout, /Last message.*Tour valide/);
   writeFileSync(join(recent.log.directory, "session.json"), "{}");
   const invalidIdentity = cli("--chat", []);
   assert.equal(invalidIdentity.status, 0, invalidIdentity.stderr);
-  assert.match(invalidIdentity.stdout, new RegExp(`Sauvegarde ${recent.id.slice(0, 8)} écartée.*session\\.json est invalide`));
-  assert.match(invalidIdentity.stdout, /Dernier message.*Tour valide/);
+  assert.match(invalidIdentity.stdout, new RegExp(`Skipped snapshot ${recent.id.slice(0, 8)}.*Invalid session\\.json`));
+  assert.match(invalidIdentity.stdout, /Last message.*Tour valide/);
 });
 
 test("une sauvegarde plus récente dans un dossier de session non privé est signalée", limit, async t => {
@@ -987,7 +1010,7 @@ test("le journal d'une session reprise garde le message tapé sans l'avis de rep
   const user = next.events().find(event => event.type === "user_message");
   assert.equal((user?.data.excerpt as { text: string }).text, "Question après reprise");
   const sent = next.session.agent.state.messages.findLast(message => message.role === "user");
-  assert.match(JSON.stringify(sent?.content), /Reprise de session/, "le modèle a bien reçu l'avis");
+  assert.match(JSON.stringify(sent?.content), /Session resumed/, "le modèle a bien reçu l'avis");
 });
 
 test("une copie Python corrompue revient à une génération cohérente", limit, async t => {
@@ -1094,7 +1117,7 @@ test("une copie Python unique endommagée laisse la conversation vérifiée acce
   assert.match(JSON.stringify(recovered.transcript.messages), /à conserver/);
   assert.match(recovered.warning!, /Python/);
   writeFileSync(join(first.versionDirectory, "history.json"), '{"sequence":1,"outputs":[]}');
-  await assert.rejects(load(old.id), /Empreinte/);
+  await assert.rejects(load(old.id), /Invalid snapshot digest/);
 });
 
 test("une lignée refuse deux moteurs même après une pause du premier", limit, async t => {
@@ -1106,7 +1129,7 @@ test("une lignée refuse deux moteurs même après une pause du premier", limit,
   const next = await start(model => reply(model, "fin"), { resume });
   const path = join(old.log.directory, "requests.lock");
   if (existsSync(path)) await fs.utimes(path, new Date(0), new Date(0));
-  await assert.rejects(start(model => reply(model, "autre"), { resume }), /occupée/);
+  await assert.rejects(start(model => reply(model, "autre"), { resume }), /already in use/);
   await next.close();
   await start(model => reply(model, "fin"), { resume });
 });
@@ -1118,7 +1141,7 @@ test("une écriture interrompue en pleine cellule reste incertaine sans rejeu", 
     { timeout: 8000, encoding: "utf8" });
   assert.equal(child.signal, "SIGKILL", child.stderr);
   const base = await load();
-  assert.match(base.warning!, /issue inconnue/);
+  assert.match(base.warning!, /unknown outcomes/);
   assert.equal(base.pending?.operations[0]?.call, "action-unique");
   assert.equal(base.pending?.operations[0]?.state, "unknown");
   const next = await start(() => { throw new Error("Aucun appel attendu."); }, { resume: base });
@@ -1172,7 +1195,7 @@ test("une erreur de lecture du curseur des demandes préserve le point vérifié
   const original = await load(old.id);
   writeFileSync(join(old.log.directory, "request.json"), "{");
   const base = await load(old.id);
-  assert.match(base.warning!, /reçu/i);
+  assert.match(base.warning!, /receipt/i);
   assert.equal(base.snapshot, original.snapshot);
   const next = await start(model => reply(model, "suite"), { resume: base });
   assert.equal(await next.session.runTurn("continuer"), "suite");
@@ -1224,7 +1247,7 @@ test("la reprise projette le profil courant sans réécrire le système sauvegar
   await old.close();
   const resume = await load(old.id);
   const base = structuredClone(resume.transcript.messages[0]);
-  assert.match(JSON.stringify(base), /Widgets activés/);
+  assert.match(JSON.stringify(base), /Widgets are enabled/);
   const systems: string[] = [];
   const next = await start((model, context) => {
     systems.push(JSON.stringify(context.messages[0]));
@@ -1233,7 +1256,7 @@ test("la reprise projette le profil courant sans réécrire le système sauvegar
   next.session.user.connect(() => {}, false);
   await next.session.runTurn("après");
   assert.match(systems[0]!, /user.notify/);
-  assert.doesNotMatch(systems[0]!, /ui.show|user.ask|reminder.after|authorize=fonction/);
+  assert.doesNotMatch(systems[0]!, /ui.show|user.ask|reminder.after|authorize=function/);
   assert.match(systems[0]!, /await repl.image/);
   const initial = await next.session.runtime.execute("print(user, repl)");
   assert.match(initial.stdout, /await user.notify.*await repl.image/);
@@ -1246,7 +1269,7 @@ test("la reprise projette le profil courant sans réécrire le système sauvegar
   assert.deepEqual(next.session.agent.state.messages[0], base);
   const state = await next.session.runtime.execute(`assert 'ui' not in globals() and 'reminder' not in globals()
 assert mission is task
-assert all('indisponible' in repr(f) for f in (repl, image, affichage, rappels))
+assert all('unavailable' in repr(f) for f in (repl, image, affichage, rappels))
 assert 'await user.ask' in repr(user) and 'await user.ask' in repr(dialogue)`);
   assert.equal(state.status, "ok", state.error?.evalue);
   await next.close();

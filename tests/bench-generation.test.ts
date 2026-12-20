@@ -23,6 +23,11 @@ test("deux workers bench : profil réel 4096 / 32 principal et enfants, sans ré
   const fixture = join(root, "fetch.mjs");
   writeFileSync(fixture, `import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
+// Simulate an enabled installation without modifying the developer's checkout.
+const stat=fs.statSync, read=fs.readFileSync;
+const marker=path=>String(path).endsWith('/.harness-state/discovery/enabled.json');
+fs.statSync=(path,...args)=>marker(path)?{isFile:()=>true,size:28}:stat(path,...args);
+fs.readFileSync=(path,...args)=>marker(path)?'{"version":1,"enabled":true}':read(path,...args);
 const open=fs.openSync;
 fs.openSync=(path,...args)=>open(path==='/state/local-trace.jsonl'?process.env.OFFLINE_TRACE:path,...args);
 syncBuiltinESMExports();
@@ -31,7 +36,7 @@ globalThis.fetch=async(input,init)=>{
   const body=JSON.parse(init.body), session=new Headers(init.headers).get('x-opencode-session');
   const n=(counts.get(session)??0)+1;counts.set(session,n);
   const parent=body.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('parent-loop'));
-  const hasResources=body.messages.some(m=>/BENCH_RESOURCE_|available_skills/.test(JSON.stringify(m.content)));
+  const hasResources=body.messages.some(m=>/BENCH_RESOURCE_|available_skills|discover\\(/.test(JSON.stringify(m.content)));
   console.log(JSON.stringify({type:'fixture_payload',session,parent,n,hasResources,maxTokens:body.max_tokens,url:String(input)}));
   const code=parent&&n===1?"h = await task.spawn('child-loop', name='loop')\\nrow = await task.wait(h, timeout=10)\\nassert row.status == 'error', row":"0";
   const chunk={id:'offline',object:'chat.completion.chunk',created:0,model:body.model,choices:[{index:0,delta:{role:'assistant',tool_calls:[{index:0,id:'call-'+n,type:'function',function:{name:'python_repl',arguments:JSON.stringify({code})}}]},finish_reason:'tool_calls'}]};
@@ -55,7 +60,7 @@ globalThis.fetch=async(input,init)=>{
       assert.ok(payloads.every(e => e.maxTokens === 4096 && !e.hasResources));
       assert.ok(payloads.every(e => e.url === (worker === "bench-code" ? "http://gateway:8080/openai/v1/chat/completions"
         : "https://opencode.ai/inference/go/openai/v1/chat/completions")));
-      assert.match(events.find(e => e.type === "error")?.message ?? "", /Limite d.appels/);
+      assert.match(events.find(e => e.type === "error")?.message ?? "", /Per-agent model call limit reached/);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

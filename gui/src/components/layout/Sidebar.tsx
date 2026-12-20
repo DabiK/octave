@@ -10,14 +10,14 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 /** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
-  if (connection.phase === "offline") return { text: "reconnexion", tone: "warn" };
-  if (connection.phase === "stopped") return { text: "moteur arrêté", tone: "off" };
-  if (connection.phase !== "live") return { text: "connexion", tone: "off" };
+  if (connection.phase === "offline") return { text: "reconnecting", tone: "warn" };
+  if (connection.phase === "stopped") return { text: "engine stopped", tone: "off" };
+  if (connection.phase !== "live") return { text: "connecting", tone: "off" };
   const activity = state.session?.activity;
-  return activity === "turn" ? { text: "en cours", tone: "run" } : activity === "closed" ? { text: "fermée", tone: "off" } : { text: "prête", tone: "done" };
+  return activity === "turn" ? { text: "running", tone: "run" } : activity === "closed" ? { text: "closed", tone: "off" } : { text: "ready", tone: "done" };
 }
 function childLabel(agent: AgentInfo): { text: string; tone: string } {
-  if (agent.status === "running") return { text: agent.cells ? plural(agent.cells, "cellule") : "en cours", tone: "run" };
+  if (agent.status === "running") return { text: agent.cells ? plural(agent.cells, "cell") : "running", tone: "run" };
   return { text: agentStatusLabel[agent.status], tone: agent.status === "done" ? "done" : agent.status === "error" ? "bad" : "off" };
 }
 
@@ -65,7 +65,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     if (!launcher || opening) return;
     setFailure(undefined);
     setOpening(`dossier:${path}`);
-    launcher.open(path).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Lancement impossible."); setOpening(undefined); });
+    launcher.open(path).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Could not start session."); setOpening(undefined); });
   };
   const open = (entry: SessionEntry) => {
     if (entry.kind === "current") { onSelect("main"); return; }
@@ -76,7 +76,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
     if (entry.kind === "past" && onPast) { onPast(entry.id); return; }
     setOpening(entry.id);
-    launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Ouverture impossible."); setOpening(undefined); });
+    launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Could not open session."); setOpening(undefined); });
   };
   // La session parle d'elle-même : sous elle, seulement les agents qu'elle a lancés, en liste nommée d'après elle.
   // Un agent n'est marqué lu que dans la session affichée : deux sessions peuvent donner le même identifiant à leurs agents.
@@ -85,7 +85,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
     const current = entry.kind === "current";
     const chosen = current ? selected : entry.id === pastOpen ? pastSelected : undefined;
     return (
-      <div role="list" aria-label={`Agents de ${entry.title}`}>
+      <div role="list" aria-label={`Agents in ${entry.title}`}>
         {agents.map(agent => {
           const label = childLabel(agent);
           const on = chosen === agent.id;
@@ -117,32 +117,32 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
       <div key={entry.id} class="nav-session" role="listitem">
         <div class={`nav-row session ${on ? "on" : ""}`}>
           {foldable ? (
-            <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Replier ${entry.title}` : `Déplier ${entry.title}`} onClick={() => toggle(entry, unfolded)}>
+            <button class="nav-fold" aria-expanded={unfolded} aria-label={unfolded ? `Collapse ${entry.title}` : `Expand ${entry.title}`} onClick={() => toggle(entry, unfolded)}>
               {unfolded ? <ChevronDown /> : <ChevronRight />}
             </button>
           ) : <span class={`dot ${tone}`} aria-hidden="true" />}
           <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
             title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
             aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
-            <span class="ellipsis">{opening === entry.id ? "Ouverture…" : entry.title}</span>
-            <span class="nav-state">{status ? status.text : entry.kind === "live" ? "ouverte" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+            <span class="ellipsis">{opening === entry.id ? "Opening…" : entry.title}</span>
+            <span class="nav-state">{status ? status.text : entry.kind === "live" ? "open" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
           </button>
         </div>
-        {unfolded && (agents ? agentList(entry, agents) : <div class="nav-empty nested">Lecture du journal…</div>)}
+        {unfolded && (agents ? agentList(entry, agents) : <div class="nav-empty nested">Reading log…</div>)}
       </div>
     );
   };
   const cwd = folderName(state.session?.cwd ?? "");
   const sessionsTitle = useId();
   return (
-    <nav class="sidebar" aria-label="Sessions et agents">
+    <nav class="sidebar" aria-label="Sessions and agents">
       <div class="brand">Octave</div>
-      {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />Nouvelle session</button>
-        : <button class="nav-action" disabled title="Page ouverte sans le lanceur : relancez npm run gui"><Plus />Nouvelle session</button>}
+      {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />New session</button>
+        : <button class="nav-action" disabled title="Opened without the launcher. Run npm run gui again."><Plus />New session</button>}
       <h2 class="nav-title" id={sessionsTitle}>Sessions</h2>
       <label class="nav-search">
         <Search />
-        <input type="search" placeholder="Rechercher" aria-label="Rechercher une session" value={query} spellcheck={false} autocomplete="off"
+        <input type="search" placeholder="Search" aria-label="Search sessions" value={query} spellcheck={false} autocomplete="off"
           onInput={event => search(event.currentTarget.value)}
           onKeyDown={event => {
             // Échap vide d'abord la recherche, sans fermer en même temps un panneau ouvert ; champ vide, il lui revient.
@@ -153,7 +153,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
           }} />
       </label>
       <div class="nav-list">
-        {groups.length === 0 && <div class="nav-empty">{searching ? "Aucune session ne correspond." : "Aucune session pour l’instant."}</div>}
+        {groups.length === 0 && <div class="nav-empty">{searching ? "No matching sessions." : "No sessions yet."}</div>}
         {/* Dossiers en liste ; chaque dossier est un titre qui replie la liste de ses sessions. */}
         {groups.length > 0 && <div class="nav-folders" role="list" aria-labelledby={sessionsTitle}>
           {groups.map(group => {
@@ -165,28 +165,28 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
                   <h3 class="nav-folder-heading">
                     <button class="nav-folder-name" aria-expanded={unfolded} title={group.path || undefined}
                       onClick={() => (searching ? setSearchFolds : setFolderFolds)(now => ({ ...now, [group.path]: !unfolded }))}>
-                      <span class="ellipsis">{launching ? `${group.name} · ouverture…` : group.name}</span>
+                      <span class="ellipsis">{launching ? `${group.name} · opening…` : group.name}</span>
                       {unfolded ? <ChevronDown /> : <ChevronRight />}
                     </button>
                   </h3>
                   {launcher && group.path && (
-                    <button class="nav-folder-new" aria-label={`Nouvelle session dans ${group.name}`} title={`Nouvelle session dans ${group.path}`}
+                    <button class="nav-folder-new" aria-label={`New session in ${group.name}`} title={`New session in ${group.path}`}
                       disabled={opening !== undefined} onClick={() => openFolder(group.path)}><Plus /></button>
                   )}
                 </div>
                 {unfolded && (group.entries.length
-                  ? <div class="nav-sessions" role="list" aria-label={`Sessions de ${group.name}`}>{group.entries.map(entry => sessionLine(entry))}</div>
-                  : <div class="nav-empty nested">Aucune session récente.</div>)}
+                  ? <div class="nav-sessions" role="list" aria-label={`Sessions in ${group.name}`}>{group.entries.map(entry => sessionLine(entry))}</div>
+                  : <div class="nav-empty nested">No recent sessions.</div>)}
               </div>
             );
           })}
         </div>}
-        {!launcher && <div class="nav-empty">Les autres sessions s’affichent depuis npm run gui.</div>}
+        {!launcher && <div class="nav-empty">Run npm run gui to see other sessions.</div>}
       </div>
       {failure && <div class="nav-empty bad-text" role="alert">{failure}</div>}
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}
-      <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Réglages</button>
+      <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Settings</button>
     </nav>
   );
 }

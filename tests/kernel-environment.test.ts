@@ -78,7 +78,7 @@ test("HOME invalide échoue avant le lancement ; un cwd absent ne laisse pas de 
   const original = process.env.HOME;
   try {
     process.env.HOME = "relative-home";
-    await assert.rejects(PythonRuntime.start(), /HOME.*absolu/);
+    await assert.rejects(PythonRuntime.start(), /HOME must be an absolute path/);
     const file = join(directory, "file");
     await writeFile(file, "not a directory");
     process.env.HOME = file;

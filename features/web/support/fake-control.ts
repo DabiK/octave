@@ -29,6 +29,16 @@ export class FakeControl implements EngineControl {
   defaults: Preferences = {};
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
+  discoveryEnabled = false;
+  failDiscoveryOnce = false;
+  async setDiscovery(enabled: boolean): Promise<void> {
+    if (enabled && this.failDiscoveryOnce) {
+      this.failDiscoveryOnce = false;
+      throw new AgentRunError("Start Ollama and try again.");
+    }
+    if (enabled) await this.world.engine.wait("Discover");
+    this.discoveryEnabled = enabled;
+  }
   sandboxProfile?: SandboxProfile;
   /** Faux : la session suit les réglages, sans OCTAVE_CHILD_SANDBOX. */
   sandboxImposed = true;
@@ -36,12 +46,12 @@ export class FakeControl implements EngineControl {
   startupError?: string;
   setup: GondolinSetup = {
     status: async () => [
-      { id: "guest", label: "Python Linux invité", ok: true },
-      { id: "image", label: "Image Alpine", ok: this.imageReady },
+      { id: "guest", label: "Guest Linux Python", ok: true },
+      { id: "image", label: "Alpine image", ok: this.imageReady },
     ],
     prepare: async (signal, notify) => {
-      notify("Python Linux invité…");
-      notify("Image Alpine…");
+      notify("Guest Linux Python…");
+      notify("Alpine image…");
       await this.world.engine.wait("image Alpine");
       signal.throwIfAborted();
       this.imageReady = true;
@@ -73,6 +83,7 @@ export class FakeControl implements EngineControl {
       available, ...(available ? {} : { reason: "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
       models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
+      discovery: { enabled: this.discoveryEnabled },
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },
       ...(this.compaction ? { compaction: this.compaction } : {}),
@@ -91,7 +102,7 @@ export class FakeControl implements EngineControl {
   async login(provider: string, interaction: AuthInteraction): Promise<void> {
     interaction.notify({ state: "url", url: AUTH_URL });
     await this.world.engine.wait(AUTHORIZED);
-    if (interaction.signal.aborted) throw new AgentRunError("Connexion annulée.");
+    if (interaction.signal.aborted) throw new AgentRunError("Sign-in canceled.");
     this.connections[provider] = "oauth";
   }
 

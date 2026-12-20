@@ -43,23 +43,23 @@ When("je clique sur {texte} dans les réglages de la sandbox", async function (t
   await sandbox(this).button(name).click();
 });
 Then("le prérequis {texte} est signalé manquant", async function (this: OctaveWorld, name: string) {
-  await expect(sandbox(this).checks.filter({ hasText: name })).toContainText("Manquant");
+  await expect(sandbox(this).checks.filter({ hasText: name })).toContainText("Missing");
 });
 Then("la zone d'annonce de la préparation est prête, encore vide", async function (this: OctaveWorld) {
-  await expect(sandbox(this).status("Préparation")).toHaveText("");
+  await expect(sandbox(this).status("Setup")).toHaveText("");
 });
 Then("la préparation indique {texte}", async function (this: OctaveWorld, message: string) {
-  await expect(sandbox(this).status("Préparation")).toHaveText(message);
+  await expect(sandbox(this).status("Setup")).toHaveText(message);
 });
 When("le téléchargement de l'image se termine", function (this: OctaveWorld) { this.engine.open("image Alpine"); });
 Then("tous les prérequis de la sandbox sont prêts", async function (this: OctaveWorld) {
-  await expect(sandbox(this).checks).toHaveText([/Prêt/, /Prêt/]);
-  await expect(sandbox(this).button("Préparer")).toHaveCount(0);
+  await expect(sandbox(this).checks).toHaveText([/Ready/, /Ready/]);
+  await expect(sandbox(this).button("Prepare")).toHaveCount(0);
 });
 Then("le test de la sandbox indique {texte}", async function (this: OctaveWorld, message: string) {
-  await expect(sandbox(this).status("Test de la sandbox")).toHaveText(message);
+  await expect(sandbox(this).status("Sandbox test")).toHaveText(message);
 });
 Then("le choix et les actions de la sandbox sont désactivés", async function (this: OctaveWorld) {
   await expect(sandbox(this).choice).toBeDisabled();
-  for (const name of ["Vérifier", "Préparer", "Tester la sandbox"]) await expect(sandbox(this).button(name)).toBeDisabled();
+  for (const name of ["Verify", "Prepare", "Test sandbox"]) await expect(sandbox(this).button(name)).toBeDisabled();
 });

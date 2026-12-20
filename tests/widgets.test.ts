@@ -106,9 +106,9 @@ test("Un événement de widget non lu s'annonce au prochain appel du modèle", t
   session.widgets!.connect(frame => { if (frame.op === "open") session.widgets!.deliver(frame.widget.id, "clic", null); });
   await session.runTurn("choisir");
   assert.equal(contexts.length, 3);
-  assert.ok(!contexts[0]!.includes("Événement de widget en attente"));
-  assert.ok(contexts[1]!.includes("Événement de widget en attente"), "avis au deuxième appel");
-  assert.ok(!contexts[2]!.includes("Événement de widget en attente · "), "avis donné une seule fois");
+  assert.ok(!contexts[0]!.includes("Widget event pending"));
+  assert.ok(contexts[1]!.includes("Widget event pending"), "avis au deuxième appel");
+  assert.ok(!contexts[2]!.includes("Widget event pending · "), "avis donné une seule fois");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
@@ -121,12 +121,12 @@ test("Un clic sans gestionnaire reçu entre deux tours s'annonce au premier appe
   let id = "";
   session.widgets!.connect(frame => { if (frame.op === "open") id = frame.widget.id; });
   await session.runTurn("montrer");
-  assert.ok(id && !contexts.some(context => context.includes("Événement de widget en attente")));
+  assert.ok(id && !contexts.some(context => context.includes("Widget event pending")));
   session.widgets!.deliver(id, "clic", null);
   await session.runTurn("et alors ?");
   assert.equal(contexts.length, 4);
-  assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id), "avis au premier appel du tour suivant");
-  assert.ok(!contexts[3]!.includes("Événement de widget en attente · "), "avis donné une seule fois");
+  assert.ok(contexts[2]!.includes("Widget event pending · " + id), "avis au premier appel du tour suivant");
+  assert.ok(!contexts[3]!.includes("Widget event pending · "), "avis donné une seule fois");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
@@ -145,7 +145,7 @@ async def analyser(e):
   session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
 
   await session.runTurn("montrer");
-  assert.ok(contexts[0]!.includes("@w.on('nom')"), "la consigne présente le gestionnaire");
+  assert.ok(contexts[0]!.includes("@w.on('name')"), "la consigne présente le gestionnaire");
   assert.equal(contexts.length, 2);
   session.widgets!.deliver(id, "analyser", { texte: "coucou" });
   session.widgets!.deliver(id, "analyser", { texte: "jonathan" });
@@ -159,7 +159,7 @@ async def analyser(e):
   session.widgets!.deliver(id, "autre", null);
   await session.runTurn("et alors ?");
   assert.equal(contexts.length, 4);
-  assert.ok(contexts[2]!.includes("Événement de widget en attente · " + id + " (1)"), "seul l'événement sans gestionnaire s'annonce");
+  assert.ok(contexts[2]!.includes("Widget event pending · " + id + " (1)"), "seul l'événement sans gestionnaire s'annonce");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
@@ -187,10 +187,10 @@ assert "ValueError" in erreurs[0]["error"] and "trace privee" in erreurs[0]["err
   while (!frames.some(frame => frame.op === "data") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(frames.find(frame => frame.op === "data")?.op === "data" && (frames.find(frame => frame.op === "data") as { data: unknown }).data, { vu: 2 }, "l'écoute survit à l'échec");
   await session.runTurn("et alors ?");
-  assert.ok(contexts[2]!.includes("Gestionnaire de widget en échec · " + id + " · analyser : ValueError"), contexts[2]);
+  assert.ok(contexts[2]!.includes("Widget handler failed · " + id + " · analyser: ValueError"), contexts[2]);
   assert.ok(!contexts[2]!.includes("trace privee"), "l'avis ne porte que des noms");
-  assert.ok(!contexts[2]!.includes("Événement de widget en attente"), "un événement pris par le gestionnaire ne s'annonce pas");
-  assert.ok(!contexts[3]!.includes("Gestionnaire de widget en échec"), "avis donné une seule fois");
+  assert.ok(!contexts[2]!.includes("Widget event pending"), "un événement pris par le gestionnaire ne s'annonce pas");
+  assert.ok(!contexts[3]!.includes("Widget handler failed"), "avis donné une seule fois");
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok", session.runtime.captureHistory().outputs.at(-1)?.[1].error?.traceback.join(""));
 });
 
@@ -255,7 +255,7 @@ async def lent(e):
   session.widgets!.deliver(id, "clic", 2);
   await until(() => data().length > 1);
   assert.deepEqual(data(), [{ debut: 1 }, { vu: 2 }], "le clic interrompu n'aboutit pas, le suivant si");
-  assert.match(session.widgets!.notice() ?? "", new RegExp(`Gestionnaire de widget en échec · ${id} · clic : KeyboardInterrupt`));
+  assert.match(session.widgets!.notice() ?? "", new RegExp(`Widget handler failed · ${id} · clic: KeyboardInterrupt`));
 });
 
 test("Un gestionnaire à usage unique publie un lot hors tour, se retire lui-même et rend les clics suivants à l'agent", timeout, async t => {
@@ -311,11 +311,11 @@ test("Le tableau des widgets route vers le gestionnaire les seuls noms qu'il pre
   board.connect(() => {});
   const signal = new AbortController().signal;
   const { id } = board.handle({ type: "ui.show", html: "<p>x</p>" }, signal) as { id: string };
-  assert.throws(() => board.handle({ type: "ui.next", id }, signal), /Aucun gestionnaire/);
+  assert.throws(() => board.handle({ type: "ui.next", id }, signal), /No handler/);
   assert.equal(board.handle({ type: "ui.listen", id, names: ["analyser"] }, signal), true);
   board.deliver(id, "analyser", 1);
   board.deliver(id, "autre", 2);
-  assert.equal(board.notice(), `[Événement de widget en attente · ${id} (1) · w.events() ou await w.next_event() sur la poignée ; w.on(nom, f) y répond seul, même après ton tour]`);
+  assert.equal(board.notice(), `[Widget event pending · ${id} (1) · use w.events() or await w.next_event() on the handle. w.on(name, f) handles events independently, even after your turn]`);
   const first = await board.handle({ type: "ui.next", id }, signal) as { name: string; value: unknown };
   assert.deepEqual([first.name, first.value], ["analyser", 1]);
   const waiting = board.handle({ type: "ui.next", id }, signal) as Promise<{ name: string; value: unknown }>;
@@ -331,9 +331,9 @@ test("Le tableau des widgets route vers le gestionnaire les seuls noms qu'il pre
   const pending = board.handle({ type: "ui.next", id }, signal) as Promise<unknown>;
   board.handle({ type: "ui.fault", id, name: "analyser", error: "ValueError" }, signal);
   board.handle({ type: "ui.fault", id, name: "analyser", error: "ValueError" }, signal);
-  assert.equal(board.notice(), `[Gestionnaire de widget en échec · ${id} · analyser : ValueError (×2) · w.errors() donne la trace]`);
+  assert.equal(board.notice(), `[Widget handler failed · ${id} · analyser: ValueError (×2) · w.errors() provides the traceback]`);
   board.handle({ type: "ui.close", id }, signal);
-  await assert.rejects(pending, /fermé/, "la fermeture libère le gestionnaire");
+  await assert.rejects(pending, /closed/, "la fermeture libère le gestionnaire");
 });
 
 test("L'avis d'échec d'un gestionnaire tient sur une ligne bornée, la file pleine s'annonce et une écoute abandonnée rend sa file", async () => {
@@ -346,16 +346,16 @@ test("L'avis d'échec d'un gestionnaire tient sur une ligne bornée, la file ple
   for (let n = 0; n < 10; n++) board.handle({ type: "ui.fault", id, name: `n${n}`, error: "KeyError" }, signal);
   const notice = board.notice() ?? "";
   assert.ok(!notice.includes("\n"), notice);
-  assert.match(notice, /· a b : Exception, n0 : KeyError, .* n6 : KeyError, 3 autres ·/);
+  assert.match(notice, /· a b: Exception, n0: KeyError, .* n6: KeyError, 3 more ·/);
   for (let n = 0; n <= MAX_WIDGET_EVENTS; n++) board.deliver(id, "clic", n);
-  assert.equal(board.notice(), `[Gestionnaire de widget débordé · ${id} · 1 événements perdus, file pleine (${MAX_WIDGET_EVENTS})]`);
+  assert.equal(board.notice(), `[Widget handler overflow · ${id} · 1 events lost, queue full (${MAX_WIDGET_EVENTS})]`);
   for (let n = 0; n < MAX_WIDGET_EVENTS; n++) await board.handle({ type: "ui.next", id }, signal);
   const abandon = new AbortController();
   const waiting = board.handle({ type: "ui.next", id }, abandon.signal) as Promise<unknown>;
   abandon.abort();
   await assert.rejects(waiting);
   board.deliver(id, "clic", "orphelin");
-  assert.match(board.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(1\\)`), "plus de file sans lecteur");
+  assert.match(board.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(1\\)`), "plus de file sans lecteur");
   assert.deepEqual((board.handle({ type: "ui.list" }, signal) as { handlers: string[] }[])[0]!.handlers, []);
 });
 
@@ -366,10 +366,10 @@ test("Sans interface web, ui.show refuse clairement", timeout, async t => {
     await ui.show("<p>x</p>")
     raise AssertionError("accepté")
 except Exception as error:
-    assert "Aucune interface web" in str(error), error`);
+    assert "No web interface" in str(error), error`);
   assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
-  const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nassert "juste après un clic" in inspect.getdoc(ui.show) and "16 abonnements" in inspect.getdoc(ui.show)\nassert "ui.close(id)" in repr(ui)\nprint(ui)`);
-  assert.match(help.stdout, /indisponible sans interface web/);
+  const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nassert "immediately after a click" in inspect.getdoc(ui.show) and "16 subscriptions" in inspect.getdoc(ui.show)\nassert "ui.close(id)" in repr(ui)\nprint(ui)`);
+  assert.match(help.stdout, /unavailable without the web interface/);
 });
 
 test("Sans le drapeau des widgets, ui n'existe pas et le moteur de la GUI ne laisse passer aucun widget", timeout, async t => {
@@ -389,7 +389,7 @@ try:
     await importee.show("<p>x</p>", title="T")
     raise AssertionError("accepté")
 except Exception as error:
-    assert "Widgets désactivés" in str(error), error`);
+    assert "Widgets are disabled" in str(error), error`);
   assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
   hub.handle(peer, JSON.stringify({ type: "widget_event", id: "e1", widget: "w1-0000", name: "clic", value: null }));
   assert.deepEqual(peer.frames.filter(frame => frame.type === "widget"), [], "aucune trame de widget");
@@ -407,7 +407,7 @@ test("Seul un moteur qui les demande a les widgets : le lanceur de la GUI passe 
   assert.equal(widgetsEnabled(bare, { OCTAVE_WIDGETS: "on" }), true, "imposés par la variable");
   assert.equal(widgetsEnabled(parseServeArgs(["--widgets", "off"]), {}), false);
   assert.equal(widgetsEnabled(undefined, { OCTAVE_WIDGETS: "on" }), false, "hors moteur, jamais");
-  assert.throws(() => widgetsEnabled(gui, { OCTAVE_WIDGETS: "0" }), /OCTAVE_WIDGETS attend on ou off/);
+  assert.throws(() => widgetsEnabled(gui, { OCTAVE_WIDGETS: "0" }), /OCTAVE_WIDGETS expects on or off/);
   assert.throws(() => parseServeArgs(["--widgets", "oui"]), /Usage/);
   assert.throws(() => parseServeArgs(["--widgets", "on", "--widgets", "off"]), /Usage/);
   assert.throws(() => parseGuiArgs(["--widgets", "off"]), /Usage/, "réservé au lanceur");
@@ -432,10 +432,10 @@ test("Un vrai moteur n'a les widgets qu'avec --widgets on ; OCTAVE_WIDGETS=off l
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Moteur muet.")), 60000);
-        child.stdout.on("data", chunk => { out += chunk; if (/Fichier de connexion : .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
+        child.stdout.on("data", chunk => { out += chunk; if (/Connection file: .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
         child.on("exit", code => { clearTimeout(timer); reject(new Error(`Moteur arrêté (${code}) : ${err.trim()}`)); });
       });
-      const info = JSON.parse(readFileSync(/Fichier de connexion : (.+)\n/.exec(out)![1]!, "utf8")) as { url: string; token: string };
+      const info = JSON.parse(readFileSync(/Connection file: (.+)\n/.exec(out)![1]!, "utf8")) as { url: string; token: string };
       const socket = new WsClient(`${info.url}?token=${info.token}`);
       socket.on("error", () => {});
       try {
@@ -454,10 +454,10 @@ test("Un vrai moteur n'a les widgets qu'avec --widgets on ; OCTAVE_WIDGETS=off l
   };
   // Un moteur à la fois : trois Pythons en même temps chargent la machine pendant les tests de délai.
   const bare = await engine([]), gui = await engine(["--widgets", "on", "--compaction", "off"]), off = await engine(["--widgets", "on"], { OCTAVE_WIDGETS: "off" });
-  assert.equal(bare, "Widgets indisponibles sur ce moteur.", "--serve seul, comme npm run serve");
-  assert.equal(gui, "Widget inconnu ou fermé.", "le moteur a ses widgets");
-  assert.equal(off, "Widgets indisponibles sur ce moteur.", "OCTAVE_WIDGETS=off l'emporte");
-  await assert.rejects(engine(["--widgets", "on"], { OCTAVE_WIDGETS: "0" }), /Moteur arrêté \(1\) : \[erreur\] OCTAVE_WIDGETS attend on ou off\./);
+  assert.equal(bare, "Widgets are unavailable on this engine.", "--serve seul, comme npm run serve");
+  assert.equal(gui, "Unknown or closed widget.", "le moteur a ses widgets");
+  assert.equal(off, "Widgets are unavailable on this engine.", "OCTAVE_WIDGETS=off l'emporte");
+  await assert.rejects(engine(["--widgets", "on"], { OCTAVE_WIDGETS: "0" }), /Moteur arrêté \(1\) : \[error\] OCTAVE_WIDGETS expects on or off\./);
 });
 
 test("Une variable ui de l'agent entre dans les copies de branche et de reprise ; seule la façade des widgets en est écartée", timeout, async t => {
@@ -566,7 +566,7 @@ test("Le tableau des widgets ne demande le réveil que pour un nom choisi, aprè
   assert.ok(wakes >= 1 && board.wakePending);
   const taken = board.takeWake();
   assert.deepEqual(taken?.widgets, [{ id, events: 3 }]);
-  assert.equal(taken?.text, `[Réveil par widget · ${id} (3) · la personne a agi dans le widget hors de ton tour ; ce n'est pas un message de sa part · w.events() ou await w.next_event() sur la poignée]`);
+  assert.equal(taken?.text, `[Widget wake-up · ${id} (3) · the user interacted with a widget outside your turn. This is a widget event, not a user message · use w.events() or await w.next_event() on the handle]`);
   assert.equal(board.takeWake(), undefined, "une rafale, un seul réveil");
   assert.equal(board.notice(), undefined, "le réveil porte déjà l'annonce de ses événements");
   assert.equal((board.handle({ type: "ui.read", id }, signal) as { events: unknown[] }).events.length, 3, "les événements restent à lire");
@@ -579,7 +579,7 @@ test("Le tableau des widgets ne demande le réveil que pour un nom choisi, aprè
   board.deliver(id, "analyser", 9, true);
   board.cancelWake();
   assert.equal(board.wakePending, false);
-  assert.match(board.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(2\\)`), "le réveil annulé laisse ses événements à l'agent");
+  assert.match(board.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(2\\)`), "le réveil annulé laisse ses événements à l'agent");
   board.handle({ type: "ui.read", id }, signal);
   board.handle({ type: "ui.wake", id, names: ["analyser", "relancer"] }, signal);
   board.deliver(id, "analyser", 9.5, true);
@@ -600,8 +600,8 @@ test("Le tableau des widgets ne demande le réveil que pour un nom choisi, aprè
   assert.equal(board.wakePending, false, "un widget fermé ne réveille plus");
   const other = board.handle({ type: "ui.show", html: "<p>y</p>" }, signal) as { id: string; wake: string[] };
   assert.deepEqual(other.wake, []);
-  assert.throws(() => board.handle({ type: "ui.wake", id: other.id, names: "analyser" }, signal), /64 noms/);
-  assert.throws(() => board.handle({ type: "ui.show", html: "<p>z</p>", wake: [""] }, signal), /64 noms/);
+  assert.throws(() => board.handle({ type: "ui.wake", id: other.id, names: "analyser" }, signal), /64 event names/);
+  assert.throws(() => board.handle({ type: "ui.show", html: "<p>z</p>", wake: [""] }, signal), /64 event names/);
 });
 
 test("Un clic qui réveille l'agent ouvre un seul tour au repos, venu du widget au journal, sans le nom ni la valeur de l'événement", async t => {
@@ -624,7 +624,7 @@ test("Un clic qui réveille l'agent ouvre un seul tour au repos, venu du widget 
   await hub.waitForTurn();
   await pause(30);
   assert.equal(prompts.length, 1, "une rafale, un seul tour");
-  assert.match(prompts[0]!, new RegExp(`^\\[Réveil par widget · ${id} \\(5\\) · `));
+  assert.match(prompts[0]!, new RegExp(`^\\[Widget wake-up · ${id} \\(5\\) · `));
   assert.ok(peer.frames.some(frame => frame.type === "result" && frame.ok && frame.text === "vu"), "le tour réveillé rend son résultat aux pages");
   hub.handle(peer, JSON.stringify({ type: "send", id: "m1", text: "Et maintenant ?" }));
   await hub.waitForTurn();
@@ -636,7 +636,7 @@ test("Un clic qui réveille l'agent ouvre un seul tour au repos, venu du widget 
   assert.deepEqual(journal.filter(event => event.type === "user_message").map(event => [(event.data.excerpt as { text: string }).text, event.turnId]),
     [["Et maintenant ?", turns[1]!.turnId]], "le réveil n'est jamais un message de la personne");
   const text = readFileSync(log.path, "utf8");
-  for (const leak of ["analyser", "VALEUR", "Réveil par widget"]) assert.ok(!text.includes(leak), `${leak} absent du journal`);
+  for (const leak of ["analyser", "VALEUR", "Widget wake-up"]) assert.ok(!text.includes(leak), `${leak} absent du journal`);
 });
 
 test("Un clic de réveil pendant un tour est repris à sa fin, après un débit minimal ; une interruption l'éteint ; fermé ou sans accès, il reste en file", async t => {
@@ -658,7 +658,7 @@ test("Un clic de réveil pendant un tour est repris à sa fin, après un débit 
   assert.equal(fake.prompts.length, 1, "pas de second tour pendant le premier");
   open();
   await until(() => fake.prompts.length === 2);
-  assert.match(fake.prompts[1]!, /^\[Réveil par widget · /, "le clic est repris à la fin du tour");
+  assert.match(fake.prompts[1]!, /^\[Widget wake-up · /, "le clic est repris à la fin du tour");
   await hub.waitForTurn();
   hub.handle(peer, wakeEvent("e2", id, "analyser", 2));
   await until(() => fake.prompts.length === 3);
@@ -676,7 +676,7 @@ test("Un clic de réveil pendant un tour est repris à sa fin, après un débit 
   await pause(400);
   assert.equal(fake.prompts.length, 4, "une interruption éteint le réveil en attente");
   // Le faux agent ne lit jamais ses événements : les deux clics des réveils précédents attendent encore avec celui-ci.
-  assert.match(widgets.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(3\\)`), "son événement reste pour le tour suivant");
+  assert.match(widgets.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(3\\)`), "son événement reste pour le tour suivant");
   widgets.handle({ type: "ui.read", id }, signal);
 
   const blocked = new EngineHub(fake.session, log, { wakeSettleMs: 0, wakeIntervalMs: 0, unavailableReason: "Aucun accès au modèle." });
@@ -710,8 +710,8 @@ test("La page montre un tour lancé par un widget comme une note, jamais comme u
   reduce(state, parseFrame(JSON.stringify(event(4, "s:2", "user_message", { excerpt: { text: "plutôt ceci", truncated: false } })))!);
   const steer = state.thread.at(-1);
   assert.ok(steer?.kind === "user" && steer.steer, "un message de la personne pendant le tour réveillé est une réorientation");
-  assert.equal(wakeLine([{ title: "Analyse", events: 3 }]), "Tour lancé par le widget « Analyse » (3 événements), sans message de ta part");
-  assert.equal(wakeLine([{ title: "A", events: 1 }, { title: "B", events: 2 }]), "Tour lancé par les widgets « A » (1 événement) et « B » (2 événements), sans message de ta part");
+  assert.equal(wakeLine([{ title: "Analyse", events: 3 }]), "Turn started by widget “Analyse” (3 events), without a message from you");
+  assert.equal(wakeLine([{ title: "A", events: 1 }, { title: "B", events: 2 }]), "Turn started by widgets “A” (1 event) and “B” (2 events), without a message from you");
   assert.deepEqual(parseCommand(wakeEvent("x", "w1", "n", null)), { type: "widget_event", id: "x", widget: "w1", name: "n", value: null, gesture: true });
 });
 
@@ -735,9 +735,9 @@ assert [x["wake"] for x in await ui.list()] == [["analyser", "relancer"]]`];
   session.widgets!.connect(frame => { if (frame.op === "open" && !id) id = frame.widget.id; }, () => {});
   await session.runTurn("montrer");
   assert.equal(session.runtime.captureHistory().outputs.at(0)?.[1].status, "ok", session.runtime.captureHistory().outputs.at(0)?.[1].error?.traceback.join(""));
-  assert.ok(contexts[0]!.includes("wake=['nom']"), "la consigne présente le réveil");
+  assert.ok(contexts[0]!.includes("wake=['name']"), "la consigne présente le réveil");
   assert.equal(contexts.length, 3, "le clic relance le modèle dans le même tour");
-  assert.ok(contexts[2]!.includes(`Événement de widget en attente · ${id} (1)`));
+  assert.ok(contexts[2]!.includes(`Widget event pending · ${id} (1)`));
 });
 
 // Relecture : un clic de réveil ne corrige pas la demande, alors qu'une réponse tardive de la personne invalide la remise.
@@ -784,12 +784,12 @@ test("Un tour réveillé a toujours son résultat, même quand ses événements 
   assert.equal(fake.prompts.length, 1, "le tour annoncé a lieu");
   assert.ok(late.frames.some(frame => frame.type === "result"), "et rend son résultat");
 
-  const failing = { ...fake.session, async runTurn() { throw new AgentRunError("Session fermée."); } };
+  const failing = { ...fake.session, async runTurn() { throw new AgentRunError("Session closed."); } };
   hub.bindSession(failing);
   hub.handle(peer, wakeEvent("e2", id, "analyser", 2));
   await until(() => peer.frames.some(frame => frame.type === "result" && !frame.ok));
   assert.equal(journalOf(log).filter(event => event.type === "widget_wake").length, 1, "pas de réveil au journal pour un tour non démarré");
-  assert.match(widgets.notice() ?? "", new RegExp(`Événement de widget en attente · ${id} \\(1\\)`), "ses événements s'annoncent au tour suivant");
+  assert.match(widgets.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(1\\)`), "ses événements s'annoncent au tour suivant");
   assert.equal(widgets.wakePending, false, "sans relancer de réveil");
 });
 
@@ -916,18 +916,18 @@ test("Une marque d'état ou une nouvelle spec ne ramène pas la personne à l'é
 });
 
 test("La page n'accepte d'un widget qu'un brouillon qui suit un geste, sans écraser la saisie, et borne ses messages", () => {
-  assert.match(draftRefusal("Oui, supprime tout", false, 0, 10_000) ?? "", /clic ou une touche/, "sans geste : refusé");
-  assert.match(draftRefusal("Je choisis A", true, 9_000, 10_000) ?? "", /2 secondes/, "deux brouillons rapprochés : refusé");
+  assert.match(draftRefusal("Oui, supprime tout", false, 0, 10_000) ?? "", /Click or press a key/, "sans geste : refusé");
+  assert.match(draftRefusal("Je choisis A", true, 9_000, 10_000) ?? "", /2 seconds/, "deux brouillons rapprochés : refusé");
   assert.equal(draftRefusal("Je choisis A", true, 0, 10_000), undefined);
-  assert.match(draftRefusal("  ", true, 0, 10_000) ?? "", /vide/);
+  assert.match(draftRefusal("  ", true, 0, 10_000) ?? "", /Empty draft/);
   assert.deepEqual(placeProposal("", "Je choisis A"), { fill: "Je choisis A" });
   assert.deepEqual(placeProposal("non", "Je choisis A"), { offer: "Je choisis A" }, "une saisie en cours n'est pas touchée");
   assert.equal(emitRefusal({ a: 1 }), undefined);
-  assert.match(emitRefusal("x".repeat(20_000)) ?? "", /16 Kio/);
-  assert.match(emitRefusal(10n) ?? "", /non JSON/);
+  assert.match(emitRefusal("x".repeat(20_000)) ?? "", /16 KiB/);
+  assert.match(emitRefusal(10n) ?? "", /not JSON/);
   const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
-  assert.match(emitRefusal(cyclic) ?? "", /non JSON/);
+  assert.match(emitRefusal(cyclic) ?? "", /not JSON/);
   let times: number[] = [];
   for (let i = 0; i < 5; i++) times = withinRate(times, 1000 + i, 5)!;
   assert.equal(withinRate(times, 1005, 5), undefined, "sixième message dans la seconde : refusé");
@@ -1003,7 +1003,7 @@ test("Deux onglets de widgets épinglés n'ont jamais le même nom", () => {
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
-  assert.match(session.agent.state.systemPrompt, /affichage indisponible/);
+  assert.match(session.agent.state.systemPrompt, /display is unavailable/);
   const frames: WidgetFrame[] = [];
   session.widgets!.connect(frame => frames.push(structuredClone(frame)));
   const cell = await session.runtime.execute(`import asyncio
@@ -1017,13 +1017,13 @@ try:
     raise AssertionError("spec acceptée")
 except ValueError as error:
     message = str(error)
-for expected in ["steps[0] « Début »", "« app->api » ne peut pas apparaître", "« zzz »", "highlight « api »"]:
+for expected in ["steps[0] 'Début'", "cannot display edge 'app->api'", "'zzz'", "highlight target 'api'"]:
     assert expected in message, message
-assert check_flow({"nodes": []}) == ["nodes : liste de blocs requise"]
-assert any("show cite des ids inconnus" in p for p in check_flow({**spec, "steps": [{"show": [["app"]]}]})), "liste imbriquée : refus, pas TypeError"
-assert any("bout inconnu" in p for p in check_flow({**spec, "edges": [{"from": ["app"], "to": "api"}]}))
-assert any("id invalide 5" in p for p in check_flow({**spec, "edges": [{"id": 5, "from": "app", "to": "api"}]}))
-assert any("bloc inconnu" in p for p in check_flow({**spec, "steps": [{"show": "all", "flows": [{"from": {"x": 1}, "to": "api"}]}]}))
+assert check_flow({"nodes": []}) == ["nodes must be a nonempty list of nodes"]
+assert any("show references unknown IDs" in p for p in check_flow({**spec, "steps": [{"show": [["app"]]}]})), "liste imbriquée : refus, pas TypeError"
+assert any("unknown endpoint" in p for p in check_flow({**spec, "edges": [{"from": ["app"], "to": "api"}]}))
+assert any("invalid ID 5" in p for p in check_flow({**spec, "edges": [{"id": 5, "from": "app", "to": "api"}]}))
+assert any("unknown node" in p for p in check_flow({**spec, "steps": [{"show": "all", "flows": [{"from": {"x": 1}, "to": "api"}]}]}))
 w = await ui.flow(spec, step=1)
 assert type(w).__name__ == "FlowWidget" and w.title == "Connexion"
 assert await w.goto(2) == 2
@@ -1061,21 +1061,24 @@ test("l’aide du principal suit la connexion à la page et la prise en charge d
   const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
     systems.push(JSON.stringify(context.messages[0]));
     return reply(model);
-  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true, subagents: "disabled" });
+  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true, discovery: true, subagents: "disabled" });
   t.after(() => session.close());
   await session.runTurn("avant");
+  assert.equal((await session.runtime.execute("assert discover('ui.list') and not discover('ui.show')")).status, "ok");
   assert.doesNotMatch(systems[0]!, /await ui.show|await ui.flow/);
-  assert.match((await session.runtime.execute("print(ui)")).stdout, /indisponible/);
+  assert.match((await session.runtime.execute("print(ui)")).stdout, /unavailable/);
   assert.equal((await session.runtime.execute("await ui.show('<p>x</p>')")).status, "error");
   session.widgets!.connect(() => {});
   await session.runTurn("page");
+  assert.equal((await session.runtime.execute("assert discover('ui.show') and not discover('widget.wake_on')")).status, "ok");
   assert.match(systems[1]!, /await ui.show.*@w.on.*await ui.flow/);
-  assert.doesNotMatch(systems[1]!, /t'ouvre un tour/);
+  assert.doesNotMatch(systems[1]!, /starts a widget-initiated turn/);
   const displayed = await session.runtime.execute("w = await ui.show('<p>x</p>')\nprint(ui)");
   assert.equal(displayed.status, "ok", displayed.error?.evalue);
-  assert.match(displayed.stdout, /réveil hors tour indisponible/);
+  assert.match(displayed.stdout, /wake-ups between turns unavailable/);
   session.widgets!.connect(() => {}, () => {});
   await session.runTurn("réveil");
-  assert.match(systems[2]!, /wake=.*t'ouvre un tour/);
-  assert.match((await session.runtime.execute("print(ui)")).stdout, /wake=.*te réveille/);
+  assert.equal((await session.runtime.execute("assert discover('widget.wake_on')")).status, "ok");
+  assert.match(systems[2]!, /wake=.*starts a widget-initiated turn/);
+  assert.match((await session.runtime.execute("print(ui)")).stdout, /wake=.*starts a turn/);
 });

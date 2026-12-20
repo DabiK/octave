@@ -19,7 +19,7 @@ Fonctionnalité: Réorientation d'un tour en cours
     Alors le fil montre la réorientation « utilise glab » lue par l'agent
     Et le fil montre la réorientation « et sois bref » toujours en attente
     Quand l'agent termine son tour sans lire d'autre réorientation
-    Alors le fil montre l'arrêt du tour avec la raison « Correction non transmise avant la fin du tour. Renvoyez-la. »
+    Alors le fil montre l'arrêt du tour avec la raison « Your correction did not reach the agent before the turn ended. Please send it again. »
     Et le fil ne montre plus de réorientation en attente
     Et la zone de saisie contient de nouveau « et sois bref » avec l'avis que le tour s'est terminé avant de la lire
     Et le fil ne montre pas « et sois bref » comme lue par l'agent
@@ -34,7 +34,7 @@ Fonctionnalité: Réorientation d'un tour en cours
   Scénario: une réorientation lue pendant une coupure quitte l'attente au retour de la connexion
     Quand je réoriente le tour avec « utilise glab »
     Et la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand l'agent lit la prochaine réorientation
     Et le moteur redevient joignable
     Alors le bandeau de connexion a disparu
@@ -44,10 +44,10 @@ Fonctionnalité: Réorientation d'un tour en cours
   Scénario: une réorientation que le tour n'a pas lue pendant une coupure l'arrête et revient dans la saisie
     Quand je réoriente le tour avec « jamais lue »
     Et la connexion au moteur tombe
-    Alors le bandeau de connexion dit « Connexion au moteur perdue »
+    Alors le bandeau de connexion dit « Lost connection to the engine »
     Quand l'agent termine son tour sans lire d'autre réorientation
     Et le moteur redevient joignable
     Alors le bandeau de connexion a disparu
-    Et le fil montre l'arrêt du tour avec la raison « Correction non transmise avant la fin du tour. Renvoyez-la. »
+    Et le fil montre l'arrêt du tour avec la raison « Your correction did not reach the agent before the turn ended. Please send it again. »
     Et le fil ne montre plus de réorientation en attente
     Et la zone de saisie contient de nouveau « jamais lue » avec l'avis que le tour s'est terminé avant de la lire

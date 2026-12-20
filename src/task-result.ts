@@ -22,8 +22,8 @@ function freeze(value: unknown): void {
 function failedCells(turn: AgentTurnContext): string[] {
   return turn.toolResults.filter(result => result.isError).map(result => {
     const details = result.details as { id?: unknown; errorType?: unknown } | undefined;
-    const id = typeof details?.id === "string" ? details.id : "un appel python_repl";
-    return typeof details?.errorType === "string" && details.errorType ? `${id} a levé ${details.errorType}` : `${id} a échoué`;
+    const id = typeof details?.id === "string" ? details.id : "a python_repl call";
+    return typeof details?.errorType === "string" && details.errorType ? `${id} raised ${details.errorType}` : `${id} failed`;
   });
 }
 
@@ -43,16 +43,16 @@ export class TaskCompletion {
   }
 
   submit(data: Record<string, unknown>, activeCellId?: string, deferFinish?: () => { unread: number; reminder: boolean } | undefined) {
-    if (!activeCellId || data.cell !== activeCellId) throw new AgentRunError("task.finish doit provenir de la cellule active.");
-    if (this.pending || this.accepted) throw new AgentRunError("task.finish déjà demandé pour ce run.");
-    if (!envelope.check(data.result)) throw new AgentRunError("task.finish : status done|partial|blocked, artifact JSON, checks et remaining listes de textes requis.");
+    if (!activeCellId || data.cell !== activeCellId) throw new AgentRunError("task.finish must originate from the active cell.");
+    if (this.pending || this.accepted) throw new AgentRunError("task.finish already requested for this run.");
+    if (!envelope.check(data.result)) throw new AgentRunError("task.finish requires a status of done, partial or blocked, a JSON artifact and lists of strings for checks and remaining.");
     const serialized = JSON.stringify(data.result);
-    if (serialized.length > MAX_CELL_CHARS) throw new AgentRunError("Résultat task.finish trop volumineux ; utiliser des références.");
+    if (serialized.length > MAX_CELL_CHARS) throw new AgentRunError("task.finish result too large. Use references.");
     const copy: TaskResult = JSON.parse(serialized);
     const deferred = deferFinish?.();
     if (deferred) return { pending: false, unread: deferred.unread, message: deferred.unread
-      ? "Consulte les messages avec await team.messages(unread=True), puis remets ton résultat."
-      : "Point de contrôle demandé. Examine le rappel au prochain appel, puis remets ton résultat." };
+      ? "Read the messages with await team.messages(unread=True), then submit your result."
+      : "Checkpoint requested. Review the reminder on the next call, then submit your result." };
     freeze(copy);
     this.pending = copy;
     this.pendingCell = activeCellId;
@@ -67,10 +67,10 @@ export class TaskCompletion {
     // The entire tool batch must settle successfully: the agent never sees a later error, so the remise cannot account for it.
     const failed = failedCells(turn);
     if (failed.length) {
-      this.failure = `task.finish accepté dans ${cell}, mais erreur dans le lot : ${failed.join(", ")}. `
-        + "Une remise n'est transmise que si toutes les cellules du lot réussissent ; aucun résultat final transféré.";
+      this.failure = `task.finish accepted in ${cell}, but an error occurred in the batch: ${failed.join(", ")}. `
+        + "A submission is delivered only when all cells in the batch succeed. No final result was transferred.";
     } else if (signal?.aborted || ["error", "aborted", "length"].includes(turn.message.stopReason)) {
-      this.failure = `task.finish accepté dans ${cell}, mais remise interrompue ou réponse incomplète du modèle ; aucun résultat final transféré.`;
+      this.failure = `task.finish accepted in ${cell}, but the submission was interrupted or the model response was incomplete. No final result was transferred.`;
     } else this.accepted = candidate;
     return { action: "end" };
   }

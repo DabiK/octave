@@ -49,7 +49,7 @@ Fonctionnalité: Adresses de la page
     Quand j'ouvre les réglages de la sandbox
     Alors l'adresse de la page est « /settings/sandbox »
     Quand je recharge l'onglet de la page
-    Alors les réglages sont ouverts sur la section « Sandbox des sous-agents »
+    Alors les réglages sont ouverts sur la section « Subagent sandbox »
 
   Scénario: l'accueil a son adresse
     Étant donné l'interface ouverte sur la session

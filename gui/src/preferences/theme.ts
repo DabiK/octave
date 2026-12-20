@@ -2,7 +2,7 @@
 
 export type Theme = "system" | "dark" | "light";
 export const THEMES: readonly Theme[] = ["system", "dark", "light"];
-export const THEME_LABEL: Record<Theme, string> = { system: "Système", dark: "Sombre", light: "Clair" };
+export const THEME_LABEL: Record<Theme, string> = { system: "System", dark: "Dark", light: "Light" };
 const KEY = "octave:theme";
 
 interface Storage { getItem(key: string): string | null; setItem(key: string, value: string): void }

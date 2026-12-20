@@ -12,9 +12,9 @@ export const DEFAULT_PROVIDER_RETRY = { maxRetries: 0, maxRetryDelayMs: 60_000 }
 export type ProviderRetry = typeof DEFAULT_PROVIDER_RETRY;
 
 export const FAILURE_LABELS = {
-  rate_limit: "limite de débit", server: "erreur du serveur", network: "réseau ou flux interrompu", timeout: "délai dépassé",
-  auth: "accès refusé", quota: "quota ou abonnement épuisé", invalid_request: "requête refusée", context_overflow: "contexte trop long",
-  unknown: "erreur non classée",
+  rate_limit: "rate limit", server: "server error", network: "network or stream interrupted", timeout: "timeout",
+  auth: "access denied", quota: "quota or subscription exhausted", invalid_request: "request rejected", context_overflow: "context too long",
+  unknown: "unclassified error",
 } as const;
 export type FailureCategory = keyof typeof FAILURE_LABELS;
 /** Ce qu'Octave garde d'un échec du fournisseur : jamais son message. `retries` compte les nouveaux essais déjà faits. */
@@ -44,9 +44,9 @@ export function failureLabel(failure: { category: FailureCategory; status?: numb
 }
 
 export function failureMessage(failure: ProviderFailure): string {
-  const tries = failure.retries === 0 ? "" : failure.retries === 1 ? " après 1 nouvel essai" : ` après ${failure.retries} nouveaux essais`;
-  const later = failure.retryAt ? " Prochain essai possible à partir de " + new Date(failure.retryAt).toISOString() + "." : "";
-  return `Échec du fournisseur${tries} : ${failureLabel(failure)}.${failure.category === "unknown" ? " Vérifiez la clé, l'accès au modèle et le réseau." : ""}${later}`;
+  const tries = failure.retries === 0 ? "" : failure.retries === 1 ? " after 1 retry" : ` after ${failure.retries} retries`;
+  const later = failure.retryAt ? " Next retry available at " + new Date(failure.retryAt).toISOString() + "." : "";
+  return `Provider error${tries}: ${failureLabel(failure)}.${failure.category === "unknown" ? " Check your key, model access and network connection." : ""}${later}`;
 }
 
 /** L'échec nommé par `withModelRetry` sur un message d'assistant en erreur. */
@@ -162,7 +162,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
         const wait = Math.max(0, recovery.at - Date.now());
         if (recovery.probing || wait > cap || recovery.at >= deadline) {
           category = recovery.category;
-          return failure("Fournisseur temporairement suspendu.");
+          return failure("Provider temporarily suspended.");
         }
         recovery.probing = probe = true;
         if (wait) await sleep(wait, undefined, { signal });
@@ -198,7 +198,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
 
     void run().catch(() => {
       category = lifetime.signal.aborted ? "timeout" : "unknown";
-      return failure("Appel interrompu.", !!options?.signal?.aborted);
+      return failure("Call interrupted.", !!options?.signal?.aborted);
     }).then(async final => {
       clearTimeout(timer);
       window.active--;
@@ -231,7 +231,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
             return;
           }
         } catch { /* En cas de refus, rendre l'erreur initiale sans exposer de détail. */ }
-        if (signal.aborted) final = failure("Appel interrompu.", true);
+        if (signal.aborted) final = failure("Call interrupted.", true);
       }
       if (final.stopReason === "error" || final.stopReason === "aborted") events.push({ type: "error", reason: final.stopReason, error: final });
       else events.push({ type: "done", reason: final.stopReason as "stop" | "length" | "toolUse", message: final });

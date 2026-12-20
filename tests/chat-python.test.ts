@@ -38,15 +38,15 @@ answer = 42
     const snapshot = await inspectPython(session, new AbortController().signal);
     const row = (name: string) => snapshot.variables.find(row => row.name === name)!;
     assert.equal(row("answer").preview, "42");
-    assert.equal(row("trap").preview, "<non inspecté>");
+    assert.equal(row("trap").preview, "<not inspected>");
     assert.equal(row("items").type, "list");
-    assert.match(row("items").preview, /non inspecté/);
-    assert.match(row("big").preview, /bits/);
+    assert.match(row("items").preview, /not inspected/);
+    assert.equal(row("big").preview, "<33220-bit integer>");
     assert.ok(row("text").preview.length < 110);
     assert.ok(!row("_hidden"));
     assert.ok(!row("OPENAI_API_KEY"));
     const detail = await inspectPythonValue(session, { name: "items", path: [], offset: 0 }, new AbortController().signal);
-    assert.equal(detail.children[0]?.preview, "<non inspecté>");
+    assert.equal(detail.children[0]?.preview, "<not inspected>");
     assert.equal(detail.children[0]?.expandable, false);
     const verify = await session.runtime.execute("print(answer, len(text), len(items))");
     assert.equal(verify.stdout, "42 5000 1\n");
@@ -88,12 +88,12 @@ globals()[Key()] = 'unlisted'
     assert.equal(text.text, "a".repeat(1000));
     assert.equal(text.next, 2000);
     const keys = await inspectPythonValue(session, { name: "mapping", path: [], offset: 0 }, signal);
-    assert.equal(keys.children[0]?.label, "<non inspecté>");
+    assert.equal(keys.children[0]?.label, "<not inspected>");
     const child = await inspectPythonValue(session, { name: "mapping", path: [0], offset: 0 }, signal);
     assert.equal(child.children[0]?.preview, "42");
-    await assert.rejects(inspectPythonValue(session, { name: "missing", path: [], offset: 0 }, signal), /échouée/);
-    await assert.rejects(inspectPythonValue(session, { name: "_private", path: [], offset: 0 }, signal), /invalide/);
-    await assert.rejects(inspectPythonValue(session, { name: "data", path: Array(9).fill(0), offset: 0 }, signal), /invalide/);
+    await assert.rejects(inspectPythonValue(session, { name: "missing", path: [], offset: 0 }, signal), /failed/);
+    await assert.rejects(inspectPythonValue(session, { name: "_private", path: [], offset: 0 }, signal), /Invalid/);
+    await assert.rejects(inspectPythonValue(session, { name: "data", path: Array(9).fill(0), offset: 0 }, signal), /Invalid/);
   } finally { await session.close(); }
 });
 
@@ -101,10 +101,10 @@ test("variables Python : refuse le runtime occupé ou fermé sans cellule d'insp
   const session = await AgentSession.start(access, selector);
   try {
     const busy = session.runtime.execute("import asyncio\nawait asyncio.sleep(0.1)");
-    await assert.rejects(inspectPython(session, new AbortController().signal), /occupé/);
+    await assert.rejects(inspectPython(session, new AbortController().signal), /busy/);
     await busy;
     await session.close();
-    await assert.rejects(inspectPython(session, new AbortController().signal), /indisponible/);
+    await assert.rejects(inspectPython(session, new AbortController().signal), /unavailable/);
     await delay(1);
   } finally { await session.close(); }
 });

@@ -88,7 +88,7 @@ ${finish("messages")}`)]);
   const peer = new Peer();
   hub.attach(peer);
   hub.handle(peer, JSON.stringify({ type: "branches", id: "x" }));
-  assert.deepEqual(peer.ack("x"), { type: "ack", id: "x", ok: false, reason: "Branches indisponibles sur ce moteur." });
+  assert.deepEqual(peer.ack("x"), { type: "ack", id: "x", ok: false, reason: "Branches are unavailable on this engine." });
   hub.bindBranches(session);
 
   const turn = session.runTurn("parent");
@@ -100,7 +100,7 @@ ${finish("messages")}`)]);
   const [a, b, c] = listed.branches.map(branch => branch.id);
   hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "c1", agentId: c, action: "merge" }));
   await until(() => peer.ack("c1") !== undefined);
-  assert.deepEqual(peer.ack("c1"), { type: "ack", id: "c1", ok: false, reason: "La branche travaille encore : attendez sa remise." });
+  assert.deepEqual(peer.ack("c1"), { type: "ack", id: "c1", ok: false, reason: "The branch is still running. Wait for it to finish." });
 
   hub.handle(peer, JSON.stringify({ type: "branch_diff", id: "d", agentId: a }));
   await until(() => peer.ack("d") !== undefined);
@@ -115,7 +115,7 @@ ${finish("messages")}`)]);
   assert.equal(peer.ack("m")?.ok, true, JSON.stringify(peer.ack("m")));
   const conflict = peer.ack("k");
   assert.ok(conflict && !conflict.ok);
-  assert.match(conflict.reason, /Conflit de fusion/, "le conflit refuse la seconde");
+  assert.match(conflict.reason, /Merge conflict/, "le conflit refuse la seconde");
   assert.ok(session.branches().some(branch => branch.id === b), "la branche en conflit est gardée");
   hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "r", agentId: b, action: "discard" }));
   await until(() => peer.ack("r") !== undefined);
@@ -130,12 +130,12 @@ ${finish("messages")}`)]);
   assert.deepEqual(session.branches(), []);
   hub.handle(peer, JSON.stringify({ type: "branch_settle", id: "n", agentId: a, action: "merge" }));
   await until(() => peer.ack("n") !== undefined);
-  assert.deepEqual(peer.ack("n"), { type: "ack", id: "n", ok: false, reason: "Branche isolée indisponible." });
+  assert.deepEqual(peer.ack("n"), { type: "ack", id: "n", ok: false, reason: "Isolated branch unavailable." });
 
   writeFileSync(join(root, "feu-vert"), "");
   await turn;
   assert.deepEqual((session.result?.artifact as { value: string[] }).value,
-    ["Branche déjà intégrée au projet depuis l’interface.", "Branche déjà abandonnée depuis l’interface."]);
+    ["Branch already merged into the project from the UI.", "Branch already discarded from the UI."]);
   const journal = readFileSync(log.path, "utf8");
   const settled = journal.split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(event => event.type === "branch_settled");
   assert.deepEqual(settled.map(event => [event.agentId, event.data.action, event.data.source]), [[a, "merge", "interface"], [b, "discard", "interface"], [c, "discard", "interface"]]);

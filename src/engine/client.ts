@@ -48,7 +48,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
         const now = performance.now();
         if (idleInterrupt && now - idleInterrupt < 2000) { finish(130); return; }
         idleInterrupt = now;
-        note("Ctrl+C encore pour quitter.");
+        note("Press Ctrl+C again to quit.");
       } else idleInterrupt = 0;
       if (live) send({ type: "interrupt", id: String(++nextId) });
     }
@@ -100,7 +100,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
           pump();
         } catch (error) { note((error as Error).message); }
       } else if (/^\/steer(?:\s|$)/.test(line)) {
-        note("Entrée redirigée séquentielle. Utilisez la TUI ou le protocole moteur pour réorienter un tour.");
+        note("Redirected input runs sequentially. Use the TUI or engine protocol to steer a turn.");
       } else { queued.push(line); idleInterrupt = 0; pump(); }
     });
     lines.on("close", () => { eof = true; pump(); });
@@ -109,7 +109,7 @@ export function runEngineClient(info: EngineInfo): Promise<number> {
     connection = openEngineConnection(info, { receive, note, failed: () => finish(1),
       disconnected() {
         live = false;
-        if (pendingId) note(`Connexion interrompue. Vérifiez le résultat de la demande ${pendingId} avant de la renvoyer.`);
+        if (pendingId) note(`Connection interrupted. Check the result of request ${pendingId} before resending it.`);
         pendingId = undefined;
       } });
   });

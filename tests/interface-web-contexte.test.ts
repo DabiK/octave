@@ -61,24 +61,24 @@ const partsOf = (parts: { id: string; tokens: number; count: number }[]) => Obje
 test("la zone de saisie dit les jetons utilisés et la fenêtre du modèle", () => {
   const state = initialState();
   reduce(state, hello());
-  assert.equal(gaugeLabel(state.session!), "Contexte");
+  assert.equal(gaugeLabel(state.session!), "Context");
   reduce(state, event(1, "context_gauge", { tokens: 117_900, window: 400_000, percent: 29, source: "usage" }));
   assert.deepEqual(state.session?.gauge, { tokens: 117_900, window: 400_000, percent: 29, source: "usage" });
   assert.equal(state.session?.contextPercent, 29);
-  assert.equal(gaugeLabel(state.session!), "117,9 k / 400 k · 29 %");
+  assert.equal(gaugeLabel(state.session!), "117.9 k / 400 k · 29%");
   reduce(state, event(2, "context_gauge", { tokens: 9_000, window: 128_000, percent: 7, source: "estimate" }, "child:1"));
   assert.equal(state.session?.gauge?.tokens, 117_900, "la jauge d'un worker ne change rien");
   reduce(state, event(3, "compaction_finished", { trigger: "net", before: { tokens: 340_000, window: 400_000, percent: 85, source: "usage" },
     after: { tokens: 21_400, window: 400_000, percent: 5, source: "estimate" } }));
   assert.deepEqual(state.session?.gauge, { tokens: 21_400, window: 400_000, percent: 5, source: "estimate" });
-  assert.equal(gaugeLabel(state.session!), "21,4 k / 400 k · 5 %");
+  assert.equal(gaugeLabel(state.session!), "21.4 k / 400 k · 5%");
   // Un journal qui ne porte que le pourcentage garde l'ancien affichage.
   const old = initialState();
   reduce(old, hello());
   reduce(old, event(1, "context_gauge", { percent: 62 }));
   assert.equal(old.session?.gauge, undefined);
-  assert.equal(gaugeLabel(old.session!), "Contexte 62 %");
-  assert.deepEqual([850, 1_000, 117_949, 400_000, 1_000_000, 1_048_576].map(formatTokens), ["850", "1 k", "117,9 k", "400 k", "1 M", "1,05 M"]);
+  assert.equal(gaugeLabel(old.session!), "Context 62%");
+  assert.deepEqual([850, 1_000, 117_949, 400_000, 1_000_000, 1_048_576].map(formatTokens), ["850", "1 k", "117.9 k", "400 k", "1 M", "1.05 M"]);
   assert.equal(state.dropped + old.dropped, 0);
 });
 
@@ -123,7 +123,7 @@ test("le moteur répartit le contexte du principal en compteurs seulement", time
   hub.attach(other);
   const replayed = other.frames.length;
   hub.handle(asker, JSON.stringify({ type: "context", id: "a" }));
-  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "a", ok: false, reason: "Répartition du contexte indisponible sur ce moteur." });
+  assert.deepEqual(asker.frames.at(-1), { type: "ack", id: "a", ok: false, reason: "The context breakdown is unavailable on this engine." });
   hub.bindContext(() => session.context());
   // Lecture de l'état JavaScript : elle reste possible pendant un tour.
   hub.handle(asker, JSON.stringify({ type: "send", id: "s", text: "encore" }));
@@ -165,18 +165,18 @@ test("la page range la répartition et la ramène au total mesuré", () => {
   const view = contextRows(kept);
   // 100 000 jetons estimés pour 120 000 mesurés : chaque portion est ramenée au total, l'espace libre complète la fenêtre.
   assert.deepEqual(view.rows.map(row => [row.id, row.label, row.tokens, row.count]), [
-    ["system", "Invite système", 6_000, 1], ["tools", "Définitions d’outils", 1_200, 1], ["user", "Messages de l’utilisateur", 2_400, 4],
-    ["assistant", "Réponses de l’assistant", 9_600, 9], ["tool_calls", "Appels d’outil", 4_800, 20], ["tool_results", "Résultats d’outil (cellules)", 93_600, 20],
-    ["summary", "Résumé de compaction", 2_400, 1]]);
+    ["system", "System prompt", 6_000, 1], ["tools", "Tool definitions", 1_200, 1], ["user", "User messages", 2_400, 4],
+    ["assistant", "Assistant responses", 9_600, 9], ["tool_calls", "Tool calls", 4_800, 20], ["tool_results", "Tool results (cells)", 93_600, 20],
+    ["summary", "Compaction summary", 2_400, 1]]);
   assert.equal(view.rows.reduce((total, row) => total + row.tokens, 0), 120_000);
   assert.deepEqual([view.free, view.freePercent, view.scaled], [280_000, 70, true]);
   assert.equal(view.rows.find(row => row.id === "tool_results")?.percent, 23.4);
-  assert.match(view.note, /estimation/);
-  assert.match(view.note, /fournisseur/);
+  assert.match(view.note, /estimate/);
+  assert.match(view.note, /provider/);
   // Total lui-même estimé : rien n'est ramené, et la page le dit.
   const rough = contextRows({ ...kept, tokens: 100_000, percent: 25, source: "estimate" });
   assert.equal(rough.rows.find(row => row.id === "system")?.tokens, 5_000);
-  assert.ok(!/fournisseur/.test(rough.note) && /estimation/.test(rough.note));
+  assert.ok(!/provider/.test(rough.note) && /estimate/.test(rough.note));
   assert.equal(contextRows({ ...kept, tokens: 500_000 }).free, 0, "un total au-delà de la fenêtre ne donne pas d'espace négatif");
 
   assert.equal(parseFrame(JSON.stringify({ type: "context", request: "r", context: { tokens: "x", window: 1, parts: [] } })), undefined);
@@ -255,7 +255,7 @@ test("le seuil de compactage automatique se règle pour la session", timeout, as
   hub.handle(peer, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
   await tick();
   hub.handle(peer, JSON.stringify({ type: "configure", id: "b", compactAt: 20_000 }));
-  assert.deepEqual(peer.ack("b"), { type: "ack", id: "b", ok: false, reason: "Attendre la fin du tour avant de changer le seuil de compactage." });
+  assert.deepEqual(peer.ack("b"), { type: "ack", id: "b", ok: false, reason: "Wait for the turn to finish before changing the compaction threshold." });
   assert.equal(calls.length, 1);
   release();
   await hub.waitForTurn();
@@ -269,7 +269,7 @@ test("le seuil de compactage automatique se règle pour la session", timeout, as
   assert.deepEqual((await bare.settings()).compaction, { enabled: false, window: model.contextWindow });
   const off = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none" });
   f.sessions.push(off);
-  assert.throws(() => off.configure({ compactAt: 20_000 }), /Compaction désactivée pour cette session/);
+  assert.throws(() => off.configure({ compactAt: 20_000 }), /Compaction is disabled for this session/);
 });
 
 test("le seuil de compactage préféré vaut pour les sessions suivantes", timeout, async t => {
@@ -312,10 +312,10 @@ test("le seuil de compactage préféré vaut pour les sessions suivantes", timeo
     child.stderr.on("data", () => {});
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("Moteur muet.")), 40000);
-      child.stdout.on("data", chunk => { out += chunk; if (/Fichier de connexion : .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
+      child.stdout.on("data", chunk => { out += chunk; if (/Connection file: .+\n/.test(out)) { clearTimeout(timer); resolve(); } });
       child.on("exit", () => { clearTimeout(timer); reject(new Error("Moteur arrêté avant d'écouter.")); });
     });
-    const info = JSON.parse(readFileSync(/Fichier de connexion : (.+)\n/.exec(out)![1]!, "utf8")) as { url: string; token: string };
+    const info = JSON.parse(readFileSync(/Connection file: (.+)\n/.exec(out)![1]!, "utf8")) as { url: string; token: string };
     const socket = new WsClient(`${info.url}?token=${info.token}`);
     const frames: EngineMessage[] = [];
     socket.on("message", data => { frames.push(JSON.parse(String(data)) as EngineMessage); });

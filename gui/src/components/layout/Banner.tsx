@@ -8,19 +8,19 @@ export function Banner({ connection, everLive, onRetry }: { connection: Connecti
   if (connection.phase === "live" || connection.phase === "replaying") return null;
   if (connection.phase === "connecting" && connection.attempt === 0) return null;
   let text: string, retry = true;
-  if (connection.phase === "connecting") text = `Reconnexion au moteur en cours (essai ${connection.attempt})…`, retry = false;
+  if (connection.phase === "connecting") text = `Reconnecting to engine (attempt ${connection.attempt})…`, retry = false;
   else if (connection.phase === "offline") {
     const seconds = Math.max(0, Math.ceil((connection.retryAt - now) / 1000));
     text = everLive
-      ? `Connexion au moteur perdue. Nouvel essai dans ${seconds} s (essai ${connection.attempt}). Le moteur continue de travailler : le fil reprendra là où il s’est arrêté.`
-      : `Moteur injoignable. Nouvel essai dans ${seconds} s (essai ${connection.attempt}). Vérifie que npm run gui tourne toujours.`;
-  } else if (retry = false, connection.kind === "closing") text = `Le moteur s’est arrêté : ${connection.reason} Relance npm run gui pour reprendre la session.`;
+      ? `Lost connection to the engine. Retrying in ${seconds} s (attempt ${connection.attempt}). The engine is still running. The thread will pick up where it left off.`
+      : `Engine unreachable. Retrying in ${seconds} s (attempt ${connection.attempt}). Check that npm run gui is still running.`;
+  } else if (retry = false, connection.kind === "closing") text = `The engine stopped: ${connection.reason} Run npm run gui again to resume the session.`;
   else text = connection.reason;
   return (
     <div class="banner" role="status">
       <span class="warn-icon"><Warning /></span>
       <span class="grow-wide">{text}</span>
-      {retry && <button class="btn" onClick={onRetry}>Réessayer maintenant</button>}
+      {retry && <button class="btn" onClick={onRetry}>Retry now</button>}
     </div>
   );
 }

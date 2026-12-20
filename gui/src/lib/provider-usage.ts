@@ -4,11 +4,11 @@ import { formatPercent, formatTokens } from "./context.ts";
 import { plural } from "./format.ts";
 import type { ProviderUsage, QuotaWindow } from "../protocol/frames.ts";
 
-export const NO_LIMITS = "Aucune limite reçue de ce fournisseur pour l’instant : elles apparaissent après le premier appel, si le fournisseur les envoie.";
+export const NO_LIMITS = "This provider has not reported any limits yet. They appear after the first call if the provider sends them.";
 
 export interface QuotaRow { id: string; label: string; /** Part utilisée, de 0 à 100 ; absente quand le fournisseur ne donne pas de quoi la calculer. */ percent: number | undefined; detail: string; reset: string;
   /** Le fournisseur dit la limite atteinte. */ exhausted?: true }
-export const QUOTA_SOURCE = "Point d’usage du fournisseur";
+export const QUOTA_SOURCE = "Provider usage endpoint";
 export interface ConsumptionRow { model: string; calls: string; input: string; output: string; cache: string }
 export interface ProviderView {
   windows: QuotaRow[];
@@ -30,25 +30,24 @@ function span(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
-  return plural(Math.floor(minutes / 1440), "jour");
+  return plural(Math.floor(minutes / 1440), "day");
 }
 
 /** Remise à zéro en temps relatif : « remise à zéro dans 2 h 04 », « remise à zéro échue », rien si l'heure est illisible. */
 export function resetIn(resetsAt: string | undefined, now: number): string {
   const at = resetsAt === undefined ? NaN : Date.parse(resetsAt);
   if (!Number.isFinite(at)) return "";
-  return at <= now ? "remise à zéro échue" : `remise à zéro dans ${span(at - now)}`;
+  return at <= now ? "reset due" : `resets in ${span(at - now)}`;
 }
 
 function quotaRow(window: QuotaWindow, now: number): QuotaRow | undefined {
   const { limit, remaining } = window, reset = resetIn(window.resetsAt, now);
-  const amount = (value: number) => window.unit === "tokens" ? formatTokens(value) : value.toLocaleString("fr-FR");
-  const left = window.unit === "requests" ? "restantes" : "restants";
-  if (window.usedPercent !== undefined) return { id: window.id, label: window.label, percent: Math.min(100, window.usedPercent), detail: `${formatPercent(window.usedPercent)} utilisés`, reset, ...(window.exhausted ? { exhausted: true as const } : {}) };
+  const amount = (value: number) => window.unit === "tokens" ? formatTokens(value) : value.toLocaleString("en-US");
+  if (window.usedPercent !== undefined) return { id: window.id, label: window.label, percent: Math.min(100, window.usedPercent), detail: `${formatPercent(window.usedPercent)} used`, reset, ...(window.exhausted ? { exhausted: true as const } : {}) };
   if (limit !== undefined && limit > 0 && remaining !== undefined)
-    return { id: window.id, label: window.label, percent: Math.min(100, Math.max(0, Math.round((limit - remaining) / limit * 1000) / 10)), detail: `${amount(remaining)} / ${amount(limit)} ${left}`, reset };
-  if (remaining !== undefined) return { id: window.id, label: window.label, percent: undefined, detail: `${amount(remaining)} ${left}`, reset };
-  if (limit !== undefined) return { id: window.id, label: window.label, percent: undefined, detail: `limite de ${amount(limit)}`, reset };
+    return { id: window.id, label: window.label, percent: Math.min(100, Math.max(0, Math.round((limit - remaining) / limit * 1000) / 10)), detail: `${amount(remaining)} / ${amount(limit)} remaining`, reset };
+  if (remaining !== undefined) return { id: window.id, label: window.label, percent: undefined, detail: `${amount(remaining)} remaining`, reset };
+  if (limit !== undefined) return { id: window.id, label: window.label, percent: undefined, detail: `limit of ${amount(limit)}`, reset };
   // Une fenêtre sans aucun chiffre n'a rien à montrer.
   return undefined;
 }
@@ -61,11 +60,11 @@ export function providerView(usage: ProviderUsage | undefined, providerId: strin
   const age = limits ? now - Date.parse(limits.at) : NaN;
   const read = provider?.quota;
   return {
-    ...(read ? { quota: { source: QUOTA_SOURCE, seen: `lu il y a ${span(now - Date.parse(read.at))}`, windows: read.windows.flatMap(window => quotaRow(window, now) ?? []), reason: read.reason } } : {}),
+    ...(read ? { quota: { source: QUOTA_SOURCE, seen: `read ${span(now - Date.parse(read.at))} ago`, windows: read.windows.flatMap(window => quotaRow(window, now) ?? []), reason: read.reason } } : {}),
     windows, other,
-    models: (provider?.models ?? []).map(model => ({ model: model.model, calls: plural(model.calls, "appel"), input: formatTokens(model.input + model.cacheRead + model.cacheWrite),
+    models: (provider?.models ?? []).map(model => ({ model: model.model, calls: plural(model.calls, "call"), input: formatTokens(model.input + model.cacheRead + model.cacheWrite),
       output: formatTokens(model.output), cache: formatTokens(model.cacheRead) })),
-    seen: Number.isFinite(age) ? `reçues il y a ${span(age)}` : "",
+    seen: Number.isFinite(age) ? `received ${span(age)} ago` : "",
     status: limits?.status,
     empty: windows.length || other.length || read ? undefined : NO_LIMITS,
   };
@@ -74,5 +73,5 @@ export function providerView(usage: ProviderUsage | undefined, providerId: strin
 /** Indicateur de la zone de saisie : le fournisseur, et la part utilisée de sa fenêtre la plus entamée quand il en annonce une. */
 export function providerChip(view: ProviderView, name: string): string {
   const used = [...view.windows, ...(view.quota?.windows ?? [])].flatMap(window => window.percent ?? []);
-  return used.length ? `${name} · ${Math.round(Math.max(...used))} %` : name;
+  return used.length ? `${name} · ${Math.round(Math.max(...used))}%` : name;
 }

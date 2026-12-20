@@ -68,13 +68,13 @@ test("une erreur fournisseur termine la boucle sans réponse de succès", async 
   const reply = message([], "error");
   reply.errorMessage = "Erreur simulée du fournisseur";
   const agent = testAgent(model, () => stream(reply));
-  await assert.rejects(runPrompt(agent, "Bonjour"), /fournisseur/);
+  await assert.rejects(runPrompt(agent, "Bonjour"), /Provider error/);
   assert.equal(agent.state.isStreaming, false);
 });
 
 test("une sortie tronquée est signalée comme incomplète", async () => {
   const agent = testAgent(model, () => stream(message([{ type: "text", text: "Début" }], "length")));
-  await assert.rejects(runPrompt(agent, "Bonjour"), /limite de sortie/);
+  await assert.rejects(runPrompt(agent, "Bonjour"), /Output limit reached/);
 });
 
 test("une interruption annule le flux et rend l'agent inactif", async () => {
@@ -88,13 +88,13 @@ test("une interruption annule le flux et rend l'agent inactif", async () => {
     queueMicrotask(() => agent.abort());
     return events;
   });
-  await assert.rejects(runPrompt(agent, "Bonjour"), /interrompue/);
+  await assert.rejects(runPrompt(agent, "Bonjour"), /Execution interrupted/);
   assert.equal(agent.state.isStreaming, false);
 });
 
 test("runPrompt distingue crédits API épuisés, quota insuffisant et erreurs de débit sans exposer le diagnostic", async () => {
-  const billingMessage = "Crédits ou quota API OpenAI épuisés. Vérifiez la facturation : https://platform.openai.com/settings/organization/billing/";
-  const genericMessage = "Échec du fournisseur. Vérifiez la clé, l'accès au modèle et le réseau.";
+  const billingMessage = "Your OpenAI API credits or quota have run out. Check billing at https://platform.openai.com/settings/organization/billing/";
+  const genericMessage = "Provider error. Check your key, model access and network connection.";
   const cases = [
     ["You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.", billingMessage],
     ['{"error":{"code":"insufficient_quota","message":"private-diagnostic-sensitive"}}', billingMessage],
@@ -128,7 +128,7 @@ test("une clé Go expirée produit un diagnostic constant sans exposer l'erreur 
   reply.errorMessage = diagnostic;
   await assert.rejects(runPrompt(testAgent(model, () => stream(reply)), "Bonjour"), error => {
     assert.ok(error instanceof AgentRunError);
-    assert.equal(error.message, "Clé API OpenCode Go expirée. Créez une nouvelle clé et remplacez la clé configurée : https://opencode.ai/console/account#api-keys");
+    assert.equal(error.message, "Your OpenCode Go API key has expired. Create a new key at https://opencode.ai/console/account#api-keys and replace the configured key.");
     assert.doesNotMatch(error.message, /private-diagnostic-sensitive/);
     return true;
   });
@@ -137,7 +137,7 @@ test("une clé Go expirée produit un diagnostic constant sans exposer l'erreur 
     other.provider = provider!;
     other.errorMessage = errorMessage;
     await assert.rejects(runPrompt(testAgent(model, () => stream(other)), "Bonjour"), {
-      message: "Échec du fournisseur. Vérifiez la clé, l'accès au modèle et le réseau.",
+      message: "Provider error. Check your key, model access and network connection.",
     });
   }
 });

@@ -45,7 +45,7 @@ export const MAX_CELL_CHARS = 32_768;
 export const DEFAULT_DISPLAY_CHARS = 4_096;
 export const OUTPUT_HISTORY_CELLS = 64;
 export const MAX_OUTPUT_PAGE_CHARS = MAX_CELL_CHARS;
-export const TRUNCATION_NOTICE = `[capture tronquée : limite de ${MAX_CELL_CHARS} unités UTF-16 par cellule]`;
+export const TRUNCATION_NOTICE = `[capture truncated: limit of ${MAX_CELL_CHARS} UTF-16 code units per cell]`;
 // Vendor owned-bash cancellation can spend 0.5 s TERM grace + 2 s confirming
 // group death. Leave protocol/scheduling room before declaring the kernel lost.
 // This deadline starts only on interruption, never on a running task/model.
@@ -59,7 +59,7 @@ export interface RuntimeOptions {
 export interface RuntimeHistory { sequence: number; outputs: [string, CellResult][] }
 
 const DEFAULT_READY_MS = 5_000;
-const seconds = (ms: number) => (ms / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 });
+const seconds = (ms: number) => (ms / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 });
 
 /** Échec entre le lancement et ready. Porte l’attente et la taille de stderr, jamais son contenu. */
 export class PythonStartError extends Error {
@@ -129,7 +129,7 @@ export class PythonRuntime {
       this.readyReject = reject;
     });
     this.exited = child.closed.then(() => {
-      this.fail(new Error(`Python fermé (code=${child.exitCode}, signal=${child.signalCode}).`));
+      this.fail(new Error(`Python exited (code=${child.exitCode}, signal=${child.signalCode}).`));
     }, error => {
       this.cleanupFailure = error instanceof Error ? error : new Error(String(error));
       this.fail(this.cleanupFailure);
@@ -143,11 +143,11 @@ export class PythonRuntime {
     lines.on("line", line => {
       try {
         const event: RuntimeEvent = JSON.parse(line);
-        if (!event || typeof event.event !== "string") throw new Error("Événement JSONL invalide.");
+        if (!event || typeof event.event !== "string") throw new Error("Invalid JSONL event.");
         this.handle(event);
       } catch (error) {
         // Le message de JSON.parse recopierait la ligne : une sortie Python qui ne doit pas atteindre le journal.
-        this.fail(error instanceof SyntaxError ? new Error("Ligne illisible sur la sortie standard de Python.")
+        this.fail(error instanceof SyntaxError ? new Error("Could not parse a line from Python stdout.")
           : error instanceof Error ? error : new Error(String(error)));
         this.process.kill("SIGKILL");
       }
@@ -157,11 +157,11 @@ export class PythonRuntime {
   static async start(onEvent: (event: RuntimeEvent) => void = () => {}, hostHandler?: HostRequestHandler, cwd?: string, onCell?: CellObserver, options: RuntimeOptions = {}): Promise<PythonRuntime> {
     const displayChars = options.displayChars ?? DEFAULT_DISPLAY_CHARS;
     if (!Number.isSafeInteger(displayChars) || displayChars < 1024 || displayChars > MAX_CELL_CHARS) {
-      throw new Error(`displayChars : 1024..${MAX_CELL_CHARS} unités UTF-16 requises.`);
+      throw new Error(`displayChars: expected 1024..${MAX_CELL_CHARS} UTF-16 code units.`);
     }
     const sessionId = options.sessionId;
     if (sessionId !== undefined && (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId))) {
-      throw new Error("sessionId : UUID complet requis.");
+      throw new Error("sessionId: a full UUID is required.");
     }
     const directory = resolve(cwd ?? localKernelRoot);
     const { kernel } = options;
@@ -178,10 +178,10 @@ export class PythonRuntime {
       runtime.fail(error);
       child.kill("SIGKILL");
     };
-    const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Lancement Python annulé.", "AbortError"));
+    const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Python startup canceled.", "AbortError"));
     const deadline = setTimeout(() => stop(new PythonStartError(child.readyTimeoutMs === undefined
-      ? "Python : délai de ready dépassé ; lancer npm run setup:python."
-      : `Python : pas prêt après ${seconds(timeout)} s, démarrage de la sandbox compris.`, timeout, runtime.stderrChars)), timeout);
+      ? "Python: timed out waiting for ready. Run npm run setup:python."
+      : `Python: not ready after ${seconds(timeout)} s, including sandbox startup.`, timeout, runtime.stderrChars)), timeout);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     try {
@@ -222,7 +222,7 @@ export class PythonRuntime {
       this.onEvent({ ...event, data: { ...event.data, authorize: true } });
     } else if (!this.pending?.internal || !("id" in event) || event.id !== this.pending.value.id) this.onEvent(event);
     if (event.event === "ready") {
-      if (event.protocol !== 3) throw new Error(`Protocole Python ${event.protocol} non supporté.`);
+      if (event.protocol !== 3) throw new Error(`Unsupported Python protocol ${event.protocol}.`);
       this.readyResolve();
     } else if (event.event === "host_request") {
       // Ne jamais attendre ici : la cellule attend sa réponse sur ce même lecteur. Une requête détachée (gestionnaire
@@ -270,14 +270,14 @@ export class PythonRuntime {
         signal.throwIfAborted();
         if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
         else if (event.data.type === "repl.image") {
-          if (!this.allowHostImages) throw new Error("repl.image indisponible avec un kernel injecté.");
+          if (!this.allowHostImages) throw new Error("repl.image is unavailable with an injected kernel.");
           const cell = this.activeCellId;
-          if (!cell || this.pending?.internal || event.data.cell !== cell) throw new Error("Image hors cellule.");
+          if (!cell || this.pending?.internal || event.data.cell !== cell) throw new Error("Image outside a cell.");
           data = { status: "ok", result: await this.images.add(event.data.path, cell, signal) };
         } else if (event.data.type === "process.exit") {
           const { pid, code } = event.data;
-          if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(code)) throw new Error("Avis de processus invalide.");
-          this.processNotices.push(`[Processus terminé · pid ${pid} · code ${code}]`);
+          if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(code)) throw new Error("Invalid process notification.");
+          this.processNotices.push(`[Process exited · pid ${pid} · code ${code}]`);
           if (this.processNotices.length > 32) this.processNotices.shift();
           data = { status: "ok", result: true };
         } else {
@@ -287,7 +287,7 @@ export class PythonRuntime {
             this.waits.get(waitId)?.abort();
             data = { status: "ok", result: true };
           } else if ((type === "task.wait" || type === "user.wait" || type === "ui.wait" || type === "ui.next" || type === "decide.classify") && typeof waitId === "string") {
-            if (this.waits.has(waitId)) throw new Error("Identifiant d’attente déjà utilisé.");
+            if (this.waits.has(waitId)) throw new Error("Wait ID already in use.");
             const wait = new AbortController();
             this.waits.set(waitId, wait);
             try { data = { status: "ok", result: await this.hostHandler(event.data, AbortSignal.any([signal, wait.signal])) }; }
@@ -295,27 +295,27 @@ export class PythonRuntime {
           } else data = { status: "ok", result: await this.hostHandler(event.data, signal) };
         }
       } catch (error) {
-        data = { status: "error", error: error instanceof Error ? error.message : "Échec de la demande hôte." };
+        data = { status: "error", error: error instanceof Error ? error.message : "Host request failed." };
       }
       if (!this.failure && !this.closing) {
         try { this.send({ type: "host_reply", id: event.id, data }); }
-        catch (error) { this.fail(error instanceof Error ? error : new Error("Échec host_reply.")); }
+        catch (error) { this.fail(error instanceof Error ? error : new Error("host_reply failed.")); }
       }
     } finally { if (counted) this.hostRequests--; }
   }
 
   /** Read retained host data only: never execute another cell while host_request is pending. */
   private readOutput(data: Record<string, unknown>) {
-    if (typeof data.cell !== "string") throw new Error("repl.read : cell requis.");
+    if (typeof data.cell !== "string") throw new Error("repl.read: cell is required.");
     const cell = this.outputs.get(data.cell);
-    if (!cell) throw new Error("repl.read : cellule inconnue ou expirée dans ce runtime.");
+    if (!cell) throw new Error("repl.read: unknown or expired cell in this runtime.");
     const channels: Record<string, string> = { stdout: cell.stdout, stderr: cell.stderr, result: cell.result,
       "error.ename": cell.error?.ename ?? "", "error.evalue": cell.error?.evalue ?? "", "error.traceback": cell.error?.traceback.join("") ?? "" };
-    if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read : canal invalide.");
+    if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read: invalid channel.");
     const text = channels[data.channel]!;
     const offset = Number(data.offset), limit = Number(data.limit);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_OUTPUT_PAGE_CHARS) {
-      throw new Error(`repl.read : offset 0..taille, limit 1..${MAX_OUTPUT_PAGE_CHARS} unités UTF-16 requis.`);
+      throw new Error(`repl.read: offset must be 0..size and limit must be 1..${MAX_OUTPUT_PAGE_CHARS} UTF-16 code units.`);
     }
     const end = Math.min(offset + limit, text.length);
     return { cell: cell.id, channel: data.channel, offset, totalChars: text.length, text: text.slice(offset, end),
@@ -326,7 +326,7 @@ export class PythonRuntime {
   captureHistory(): RuntimeHistory { return { sequence: this.sequence, outputs: structuredClone([...this.outputs]) }; }
 
   adoptHistory(history: RuntimeHistory): void {
-    if (this.pending) throw new Error("Historique REPL : runtime occupé.");
+    if (this.pending) throw new Error("REPL history: runtime busy.");
     // Never reuse an id this runtime already issued for its own bootstrap cells.
     this.sequence = Math.max(this.sequence, history.sequence);
     this.outputs.clear();
@@ -352,7 +352,7 @@ export class PythonRuntime {
     if (!pending || pending.value.id !== id || pending.interruptDeadline) return;
     this.send({ type: "interrupt", id });
     pending.interruptDeadline = setTimeout(() => {
-      this.fail(new Error(`Python : interruption sans réponse pour ${id}.`));
+      this.fail(new Error(`Python: no response to interrupt for ${id}.`));
       this.process.kill("SIGKILL");
     }, INTERRUPT_GRACE_MS);
   }
@@ -360,9 +360,9 @@ export class PythonRuntime {
   async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay }: {
     internal?: boolean; numbered?: boolean; onDisplay?: PendingCell["onDisplay"];
   } = {}): Promise<CellResult> {
-    if (this.closing) throw new Error("Python est en cours de fermeture.");
+    if (this.closing) throw new Error("Python is shutting down.");
     if (this.failure) throw this.failure;
-    if (this.pending) throw new Error("Une cellule Python est déjà en cours ; exécuter séquentiellement.");
+    if (this.pending) throw new Error("A Python cell is already running. Run cells sequentially.");
     signal?.throwIfAborted();
     const id = internal && !numbered ? `internal-${++this.internalSequence}` : `cell-${++this.sequence}`;
     this.cellSignal = signal;

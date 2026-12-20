@@ -9,7 +9,7 @@ export interface DialogOutcome { code: number | null; stdout: string; stderr: st
 export type DialogRun = (command: string, args: string[], signal: AbortSignal) => Promise<DialogOutcome>;
 interface Dialog { command: string; args: string[]; cancelled(outcome: DialogOutcome): boolean }
 
-const PROMPT = "Choisir le dossier de la session";
+const PROMPT = "Choose the session folder";
 // Script fixe : le dossier de départ arrive en argument, jamais dans le texte du script. `activate` met la fenêtre devant le navigateur.
 // Un dossier de départ disparu ouvre la fenêtre sans point de départ.
 const MAC_SCRIPT = [
@@ -64,11 +64,11 @@ export function createFolderPicker(options: { platform?: NodeJS.Platform; run?: 
   let open: AbortController | undefined;
   return {
     async pick(start, signal) {
-      if (open) throw new Error("Un sélecteur de dossier est déjà ouvert.");
+      if (open) throw new Error("A folder picker is already open.");
       const dialogs = folderDialogs(platform, start);
-      if (!dialogs.length) throw new Error("Pas de sélecteur de dossier sur ce système : saisissez le chemin.");
+      if (!dialogs.length) throw new Error("This system has no folder picker. Enter the path.");
       // Sans affichage, zenity et kdialog sortiraient comme une annulation : la page ne saurait pas pourquoi rien ne s'ouvre.
-      if (platform === "linux" && !environment.DISPLAY && !environment.WAYLAND_DISPLAY) throw new Error("Pas d’affichage graphique pour la fenêtre de choix : saisissez le chemin.");
+      if (platform === "linux" && !environment.DISPLAY && !environment.WAYLAND_DISPLAY) throw new Error("The folder picker requires a graphical display. Enter the path.");
       const controller = new AbortController();
       open = controller;
       const abort = () => controller.abort();
@@ -82,10 +82,10 @@ export function createFolderPicker(options: { platform?: NodeJS.Platform; run?: 
           if (outcome.missing) continue;
           if (dialog.cancelled(outcome)) return undefined;
           const chosen = outcome.stdout.replace(/\r?\n$/, "");
-          if (outcome.code !== 0 || !chosen) throw new Error("Le sélecteur de dossier a échoué : saisissez le chemin.");
+          if (outcome.code !== 0 || !chosen) throw new Error("The folder picker failed. Enter the path.");
           return await resolveFolder(chosen);
         }
-        throw new Error("Aucun sélecteur de dossier sur cette machine (zenity ou kdialog) : saisissez le chemin.");
+        throw new Error("No folder picker found (zenity or kdialog). Enter the path.");
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);

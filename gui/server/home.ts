@@ -23,13 +23,13 @@ export { SESSION_ID };
 
 /** Chemin saisi dans la page → dossier réel. Absolu ou commençant par `~`, existant, et un dossier. */
 export async function resolveFolder(input: unknown): Promise<string> {
-  if (typeof input !== "string" || !input.trim() || input.length > 4096 || input.includes("\0")) throw new Error("Chemin de dossier invalide.");
+  if (typeof input !== "string" || !input.trim() || input.length > 4096 || input.includes("\0")) throw new Error("Invalid folder path.");
   const typed = input.trim();
   const expanded = typed === "~" ? homedir() : typed.startsWith("~/") ? join(homedir(), typed.slice(2)) : typed;
-  if (!isAbsolute(expanded)) throw new Error("Chemin absolu ou commençant par ~ requis.");
+  if (!isAbsolute(expanded)) throw new Error("Enter an absolute path or a path starting with ~.");
   let path: string;
-  try { path = await realpath(resolve(expanded)); } catch { throw new Error("Dossier introuvable."); }
-  if (!statSync(path).isDirectory()) throw new Error("Ce chemin n’est pas un dossier.");
+  try { path = await realpath(resolve(expanded)); } catch { throw new Error("Folder not found."); }
+  if (!statSync(path).isDirectory()) throw new Error("This path is not a folder.");
   return path;
 }
 
@@ -164,7 +164,7 @@ export const JOURNAL_BYTES = 8 * 1024 * 1024;
  * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
  */
 export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
-  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new Error("Session inconnue.");
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new Error("Unknown session.");
   for (const entry of readFolders(directory)) {
     // Seule la session demandée est inspectée, et seulement dans un dossier où elle existe : pas de parcours de toutes les sessions.
     const root = sessionLogRoot(entry.path, environment);
@@ -191,12 +191,12 @@ export async function readJournal(directory: string, sessionId: unknown, environ
         }
         text = buffer.subarray(0, filled).toString("utf8");
       } finally { closeSync(descriptor); }
-    } catch { throw new Error("Journal de session illisible."); }
+    } catch { throw new Error("Could not read the session log."); }
     const lines = text.split("\n");
     if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
     const events: unknown[] = [];
     for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
     return { session, events, truncated: start > 0 };
   }
-  throw new Error("Session inconnue.");
+  throw new Error("Unknown session.");
 }

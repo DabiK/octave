@@ -9,9 +9,9 @@ export class VariablesDetailResizer {
 
   constructor(page: Page) {
     this.page = page;
-    this.handle = page.getByRole("separator", { name: "Largeur du détail de la variable", exact: true });
-    this.detail = page.getByRole("region", { name: "Détail de la variable", exact: true });
-    this.list = page.getByRole("region", { name: "Variables Python", exact: true });
+    this.handle = page.getByRole("separator", { name: "Variable detail width", exact: true });
+    this.detail = page.getByRole("region", { name: "Variable details", exact: true });
+    this.list = page.getByRole("region", { name: "Python variables", exact: true });
   }
 
   /** Largeur affichée du détail, en pixels. */

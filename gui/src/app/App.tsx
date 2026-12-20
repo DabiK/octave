@@ -9,6 +9,7 @@ import { Cells } from "../pages/session/Cells.tsx";
 import { CellsPeek } from "../components/thread/CellsPeek.tsx";
 import { Composer } from "../components/thread/Composer.tsx";
 import { Onboarding } from "../pages/Onboarding.tsx";
+import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
 import { continuesConversation } from "../store/sessions.ts";
@@ -41,13 +42,15 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
   const [onboarding, setOnboarding] = useState(false);
+  // Keep the install status and any failure visible when switching pages during a download.
+  const discoveryRequest = useRequest(client);
   const offered = useRef(false);
   const [home, setHome] = useState<HomeData>();
   const [homeError, setHomeError] = useState<string>();
   const readHome = () => {
     if (!launcher) return;
     setHomeError(undefined);
-    launcher.home().then(setHome, cause => setHomeError(cause instanceof Error ? cause.message : "Lanceur indisponible."));
+    launcher.home().then(setHome, cause => setHomeError(cause instanceof Error ? cause.message : "Launcher unavailable."));
   };
   // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
   useEffect(readHome, [launcher, state.session?.activity === "turn"]);
@@ -79,7 +82,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const unconnected = needsConnection(state);
   useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding(true); } }, [unconnected]);
   const pageTitle = page === "past" ? past?.journal?.session.title || pastState?.title
-    : page === "settings" ? "Réglages" : page === "home" ? "Nouvelle session" : page === "unknown" ? "Adresse inconnue" : title;
+    : page === "settings" ? "Settings" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
@@ -90,21 +93,21 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
     if (sessionId) navigate({ page: "session", sessionId, view, agentId: agent || undefined, cell });
   };
   const openCells = (agent: string, key?: string) => openView("cells", agent, key ? state.cells[key]?.number : undefined);
-  const waiting = connection.phase === "stopped" ? "Moteur arrêté"
+  const waiting = connection.phase === "stopped" ? "Engine stopped"
     : everLive.current ? undefined
-    : connection.phase === "offline" ? "Moteur injoignable pour l’instant"
-    : connection.phase === "replaying" ? "Relecture du journal…" : connection.phase === "connecting" ? "Connexion au moteur…" : undefined;
+    : connection.phase === "offline" ? "Engine temporarily unavailable"
+    : connection.phase === "replaying" ? "Replaying log…" : connection.phase === "connecting" ? "Connecting to engine…" : undefined;
   const tab = (id: View, label: string) => (
     <button class={`tab ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => openView(id)}>{label}</button>
   );
   return (<>
     {onboarding && (
       <div class="app column">
-        <Boundary name="Connexion">
+        <Boundary name="Sign in">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
         </Boundary>
-        <Boundary name="Connexion aux fournisseurs">
-          <Onboarding state={state} client={client} live={live} onDone={() => setOnboarding(false)} />
+        <Boundary name="Provider sign-in">
+          <Onboarding discoveryRequest={discoveryRequest} state={state} client={client} live={live} onDone={() => setOnboarding(false)} />
         </Boundary>
       </div>
     )}
@@ -120,57 +123,57 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
       {route.page === "settings" && (
         <main class="main">
-          <Boundary name="Connexion">
+          <Boundary name="Sign in">
             <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
           </Boundary>
-          <Boundary name="Réglages">
-            <Settings section={route.section} state={state} client={client} live={live} theme={theme} />
+          <Boundary name="Settings">
+            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} />
           </Boundary>
         </main>
       )}
       {page === "home" && launcher && (
         <main class="main">
-          <Boundary name="Accueil">
+          <Boundary name="Home">
             <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} />
           </Boundary>
         </main>
       )}
       {page === "past" && launcher && past && (
-        <main class="main" aria-label="Session passée">
-          <Boundary name="Session passée">
+        <main class="main" aria-label="Past session">
+          <Boundary name="Past session">
             {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent || "main"} onClose={returnToSession} />
-              : <div class="empty"><div>{past.error ?? "Lecture du journal…"}</div>
-                {past.error && <button class="btn" onClick={returnToSession}>Fermer</button>}</div>}
+              : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
+                {past.error && <button class="btn" onClick={returnToSession}>Close</button>}</div>}
           </Boundary>
         </main>
       )}
       <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page !== "session"}>
         <header class="topbar">
-          <h1 class="title ellipsis">{child ? <><span class="muted">{title || "Nouvelle session"} › </span>{child.name}</> : title || "Nouvelle session"}</h1>
+          <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
           <div class="grow" />
-          <nav class="tabs" aria-label="Vues de la session">
-            {tab("thread", "Fil")}
-            {tab("cells", `Cellules · ${state.cellCount}`)}
+          <nav class="tabs" aria-label="Session views">
+            {tab("thread", "Thread")}
+            {tab("cells", `Cells · ${state.cellCount}`)}
             {tab("variables", "Variables")}
             {tab("lots", "Lots")}
             {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
           </nav>
         </header>
-        <Boundary name="Connexion">
+        <Boundary name="Sign in">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
         </Boundary>
         <div class="view peek-host" hidden={view !== "thread"}>
-          <Boundary name="Accès rapide aux cellules">
+          <Boundary name="Quick access to cells">
             <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
-          <Boundary name="Fil">
+          <Boundary name="Thread">
             <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
           </Boundary>
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">
-              <span class="grow-wide">{state.settings.reason ?? "Aucun accès au modèle."}</span>
-              <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connecter un fournisseur" : "Ouvrir les réglages"}</button>
+              <span class="grow-wide">{state.settings.reason ?? "No model access."}</span>
+              <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connect a provider" : "Open settings"}</button>
             </div>
           )}
           <Boundary name="Questions">
@@ -178,15 +181,15 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
           </Boundary>
           {child ? (
             <div class="access neutral">
-              <span class="grow-wide">Conversation de {child.name}. Il reçoit ses consignes de l’agent qui l’a lancé ; écris dans la session pour le relancer.</span>
+              <span class="grow-wide">Conversation with {child.name}. This agent takes instructions from its parent. Send a message in the session to start it again.</span>
               {state.session?.activity === "turn" && (
-                <button class="btn" onClick={() => { void client.interrupt(); }}>Arrêter le tour</button>
+                <button class="btn" onClick={() => { void client.interrupt(); }}>Stop turn</button>
               )}
-              <button class="btn" onClick={returnToSession}>Revenir à la session</button>
-              <button class="btn" onClick={() => openCells(child.id)}>Ses cellules</button>
+              <button class="btn" onClick={returnToSession}>Return to session</button>
+              <button class="btn" onClick={() => openCells(child.id)}>Agent cells</button>
             </div>
           ) : (
-            <Boundary name="Saisie">
+            <Boundary name="Composer">
               <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                 takeDrafts={() => store.takeDrafts()} />
             </Boundary>
@@ -215,7 +218,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
         )}
         {view === "cells" && (
           <div class="view">
-            <Boundary name="Cellules">
+            <Boundary name="Cells">
               <Cells state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
             </Boundary>
           </div>

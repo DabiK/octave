@@ -82,7 +82,7 @@ assert set(r.keys()) == {'choice', 'confidence', 'probabilities', 'model', 'usag
 s = await decide('Merci, ça marche.', {'merci': 'La personne remercie', 'plainte': 'La personne se plaint'}, model='opencode-go/gemini-decision-1')
 assert s.choice == 'merci' and s.model == 'opencode-go/gemini-decision-1', s
 assert 'decide' in repr(decide) and 'choices' in repr(decide) and 'decide.models' in repr(decide)
-assert 'modèle de décision' in decide.__call__.__doc__
+assert 'decision model' in decide.__call__.__doc__
 async def refuse(call, kind, text):
     try:
         await call()
@@ -90,9 +90,9 @@ async def refuse(call, kind, text):
         assert text in str(error), (text, error)
     else:
         raise AssertionError(text)
-await refuse(lambda: decide({'a': 1}), ValueError, 'choices ou questions')
+await refuse(lambda: decide({'a': 1}), ValueError, 'choices or questions')
 await refuse(lambda: decide({'a': 1}, choices=['seul']), ValueError, 'choices')
-await refuse(lambda: decide({'a': 1}, choices=['même', 'même']), ValueError, 'distincts')
+await refuse(lambda: decide({'a': 1}, choices=['même', 'même']), ValueError, 'distinct')
 await refuse(lambda: decide({'a': 1}, choices={'a': 'x', 'b': ''}), ValueError, 'choices')
 await refuse(lambda: decide(['pas', 'un', 'objet'], choices=['a', 'b']), TypeError, 'state')
 await refuse(lambda: decide({'x': float('nan')}, choices=['a', 'b']), ValueError, 'state')
@@ -113,7 +113,7 @@ print('ok')`], classifier(calls), { onTrace: event => traces.push(event) });
   assert.deepEqual(calls[0]!.context, { state: { ticket: "plantage au démarrage" }, questions: {
     decision: { type: "choice", instructions: "Classe le ticket.", criteria: { bug: "bug", question: "question" } } } });
   assert.deepEqual(calls[1]!.context, { state: { text: "Merci, ça marche." }, questions: { decision: { type: "choice",
-    instructions: "Choisis le critère qui correspond le mieux à l'état.", criteria: { merci: "La personne remercie", plainte: "La personne se plaint" } } } });
+    instructions: "Choose the criterion that best matches the state.", criteria: { merci: "La personne remercie", plainte: "La personne se plaint" } } } });
   const finished = traces.filter(event => event.type === "decision_finished");
   assert.equal(finished.length, 2);
   const first = finished[0]!;
@@ -148,14 +148,14 @@ async def refuse(call, kind, text):
     else:
         raise AssertionError(text)
 await refuse(lambda: decide({'a': 1}, questions=questions, instructions='non'), ValueError, 'instructions')
-await refuse(lambda: decide({'a': 1}, choices=['a', 'b'], questions=questions), ValueError, 'choices ou questions')
+await refuse(lambda: decide({'a': 1}, choices=['a', 'b'], questions=questions), ValueError, 'choices or questions')
 await refuse(lambda: decide({'a': 1}, questions={}), ValueError, 'questions')
-await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'score', 'instructions': 'x', 'criteria': ['seul']}}), RuntimeError, 'decide :')
-await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'bool', 'instructions': 'x', 'criteria': {'true': 'oui'}}}), RuntimeError, 'decide :')
+await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'score', 'instructions': 'x', 'criteria': ['seul']}}), RuntimeError, 'decide:')
+await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'bool', 'instructions': 'x', 'criteria': {'true': 'oui'}}}), RuntimeError, 'decide:')
 await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'choice', 'instructions': '', 'criteria': {'a': 'x', 'b': 'y'}}}), RuntimeError, 'instructions')
 await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'choice', 'instructions': 'x', 'criteria': {'a': 'x'}}}), RuntimeError, 'criteria')
-await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'vote', 'instructions': 'x', 'criteria': ['a', 'b']}}), RuntimeError, 'choice, score ou bool')
-await refuse(lambda: decide({'a': 1}, questions={'': {'type': 'bool', 'instructions': 'x', 'criteria': {'true': 'a', 'false': 'b'}}}), RuntimeError, 'nom')
+await refuse(lambda: decide({'a': 1}, questions={'u': {'type': 'vote', 'instructions': 'x', 'criteria': ['a', 'b']}}), RuntimeError, 'choice, score or bool')
+await refuse(lambda: decide({'a': 1}, questions={'': {'type': 'bool', 'instructions': 'x', 'criteria': {'true': 'a', 'false': 'b'}}}), RuntimeError, 'name')
 print('ok')`], classifier(calls));
   await session.run("trier");
   assert.deepEqual(toolErrors(session.agent.state.messages), []);
@@ -167,7 +167,7 @@ print('ok')`], classifier(calls));
 test("decide refuse un modèle de chat avant tout appel", { timeout: 20000 }, async t => {
   const calls: { model: string; context: ClassifierContext }[] = [];
   const traces: Record<string, unknown>[] = [];
-  const session = await principal(t, [`for selecteur, attendu in [('opencode-go/deepseek-v4.1-flash', 'est un modèle de chat'), ('opencode-go/inconnu', 'Modèle de décision inconnu')]:
+  const session = await principal(t, [`for selecteur, attendu in [('opencode-go/deepseek-v4.1-flash', 'is a chat model'), ('opencode-go/inconnu', 'Unknown decision model')]:
     try:
         await decide({'a': 1}, choices=['oui', 'non'], model=selecteur)
         raise AssertionError(selecteur)
@@ -186,14 +186,14 @@ test("task.spawn refuse un modèle de décision", { timeout: 20000 }, async t =>
         await lancer()
         raise AssertionError('un modèle de décision a conduit un worker')
     except RuntimeError as error:
-        assert 'est un modèle de décision : il ne peut pas conduire un agent' in str(error), error
+        assert 'is a decision model and cannot run an agent' in str(error), error
 assert await task.list() == []
 print('ok')`], classifier());
   // Principal et /model passent par la même résolution.
-  assert.throws(() => session.configure({ model: DEFAULT_DECISION_MODEL }), /modèle de décision : il ne peut pas conduire un agent/);
+  assert.throws(() => session.configure({ model: DEFAULT_DECISION_MODEL }), /decision model and cannot run an agent/);
   await session.run("déléguer");
   assert.deepEqual(toolErrors(session.agent.state.messages), []);
-  await assert.rejects(AgentSession.start(catalog, DEFAULT_DECISION_MODEL), /modèle de décision : il ne peut pas conduire un agent/);
+  await assert.rejects(AgentSession.start(catalog, DEFAULT_DECISION_MODEL), /decision model and cannot run an agent/);
 });
 
 test("Un échec du modèle de décision lève une erreur Python", { timeout: 20000 }, async t => {
@@ -206,12 +206,12 @@ test("Un échec du modèle de décision lève une erreur Python", { timeout: 200
     async model => ({ api: model.api, provider: model.provider, model: model.id, stopReason: "stop", timestamp: Date.now(), answers: {} }),
   ];
   let call = 0;
-  const session = await principal(t, [`for attendu in ['quota-du-fournisseur', 'autre type', 'manquante']:
+  const session = await principal(t, [`for attendu in ['quota-du-fournisseur', 'answer type mismatch', 'missing answer']:
     try:
         r = await decide({'a': 1}, choices=['oui', 'non'])
         raise AssertionError('résultat partiel')
     except RuntimeError as error:
-        assert str(error).startswith('decide : ') and attendu in str(error), error
+        assert str(error).startswith('decide: ') and attendu in str(error), error
 assert 'r' not in globals()
 print('ok')`], (...args) => failures[call++]!(...args), { onTrace: event => traces.push(event) });
   await session.run("échouer");
@@ -221,7 +221,7 @@ print('ok')`], (...args) => failures[call++]!(...args), { onTrace: event => trac
   assert.deepEqual(finished.map(event => event.status), ["error", "error", "error"]);
   assert.deepEqual(finished[0]!.usage, { input: 5, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 5, cost: { total: 0.0005 } });
   assert.equal(finished[1]!.usage, undefined);
-  for (const event of finished) assert.match(String(event.error), /^decide : /);
+  for (const event of finished) assert.match(String(event.error), /^decide: /);
   // Le message brut du fournisseur reste réservé au Python de l'agent.
   assert.ok(!JSON.stringify(finished).includes("quota-du-fournisseur"));
 });
@@ -286,7 +286,7 @@ try:
     await task.spawn('interdit')
     raise AssertionError('délégation acceptée')
 except Exception as error:
-    assert 'Sous-agents désactivés' in str(error) or 'spawn' in str(error), error
+    assert 'Subagents disabled' in str(error) or 'spawn' in str(error), error
 print('ok')`], classifier(calls), { subagents: "disabled" });
   await session.run("seul");
   assert.deepEqual(toolErrors(session.agent.state.messages), []);
@@ -465,13 +465,13 @@ test("Un enfant lancé avec authorize= ne peut pas appeler decide", { timeout: 3
     if (request === "enfant filtré") {
       assert.doesNotMatch(JSON.stringify(context.messages[0]), /await decide|await repl.image|task.spawn\(/);
       return reply(model, `assert 'decide' not in globals()
-assert 'indisponible' in repr(repl) and 'indisponible' in repl.image.__doc__
+assert 'unavailable' in repr(repl) and 'unavailable' in repl.image.__doc__
 from harness_decide import decide
 try:
     await decide({'ticket': 'filtré'}, choices=['bug', 'question'])
     raise AssertionError('decide accepté')
 except RuntimeError as error:
-    assert "decide : indisponible pour un enfant lancé avec authorize= ; ses données sortiraient par l'hôte, hors de son filtre." in str(error), error
+    assert "decide: unavailable to a child started with authorize= because its data would bypass the filter via the host." in str(error), error
 await task.finish(dict(status='done', artifact='refusé', checks=[], remaining=[]))`);
     }
     if (request === "enfant libre") return reply(model, `r = await decide({'ticket': 'libre'}, choices=['bug', 'question'])
@@ -512,7 +512,7 @@ test("Une réponse absente n'est pas lue sur le prototype", async () => {
     answers: {}, usage: structuredClone(usage), stopReason: "stop", timestamp: Date.now() }) };
   const service = new DecisionService(access, 1);
   await assert.rejects(service.handle("main", undefined, { type: "decide.classify", state: {}, questions: { toString: boolQuestion } }, new AbortController().signal),
-    /decide : réponse manquante pour la question "toString"\./);
+    /decide: missing answer for question "toString"\./);
 });
 
 test("Une décision annulée au moment où elle reçoit sa place n'appelle pas le modèle et rend la place", async () => {
@@ -534,7 +534,7 @@ test("Une décision annulée au moment où elle reçoit sa place n'appelle pas l
   await new Promise(resolve => setTimeout(resolve, 10));
   finishFirst();
   await a;
-  await assert.rejects(b, /decide : attente interrompue avant l'appel au modèle\./);
+  await assert.rejects(b, /decide: wait interrupted before the model call\./);
   await ask("c", new AbortController().signal);
   assert.deepEqual(started, ["a", "c"], "« b » n'appelle pas le modèle et rend sa place à « c »");
 });

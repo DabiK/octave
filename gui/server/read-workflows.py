@@ -16,10 +16,10 @@ SESSION_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-
 CONVERSATION = set()
 for raw in sys.argv[2:]:
     if not SESSION_ID.fullmatch(raw):
-        sys.exit("Identifiant de session invalide.")
+        sys.exit("Invalid session ID.")
     CONVERSATION.add(raw)
-STEPS = {"baseline": "Diagnostic", "implement": "Modification", "validate": "Validation",
-         "review": "Revue", "deliver": "Livraison"}
+STEPS = {"baseline": "Diagnosis", "implement": "Implementation", "validate": "Validation",
+         "review": "Review", "deliver": "Delivery"}
 LIMIT = 64
 SESSIONS_LIMIT = 64_000
 
@@ -103,22 +103,22 @@ def evidence(name, key, data):
         data = data.get("report", data)
     if "example" in data:
         example = data["example"]
-        return f'{example["function"]}{example["args"]}\nAttendu  {example["expected"]}\nObtenu   {data.get("actual", data.get("error"))}', ""
+        return f'{example["function"]}{example["args"]}\nExpected {example["expected"]}\nActual   {data.get("actual", data.get("error"))}', ""
     if "error" in data:
         return data["error"], ""
     if key == "implement" and "source" in data:
         source = data["source"]
         before = original(name)
         patch = "".join(difflib.unified_diff(before.splitlines(True), source.splitlines(True),
-                                              "avant", "candidat", n=1)) if before else ""
-        who = "Candidat fourni" if data.get("manual") else "Candidat enregistré"
-        return who + " · " + str(len(source.splitlines())) + " lignes", patch or source
+                                              "before", "candidate", n=1)) if before else ""
+        who = "Supplied candidate" if data.get("manual") else "Saved candidate"
+        return who + " · " + str(len(source.splitlines())) + " lines", patch or source
     if key == "validate" and data.get("ok"):
-        return f'{data["count"]} vérifications réussies', ""
+        return f'{data["count"]} checks passed', ""
     if key == "review":
         return data.get("reason", ""), ""
     if key == "deliver" and data.get("ok"):
-        return f'{data["tests"]} vérifications · SHA-256 {data["sha256"]}', data["diff"]
+        return f'{data["tests"]} checks · SHA-256 {data["sha256"]}', data["diff"]
     return "", ""
 
 
@@ -145,7 +145,7 @@ def factory(folder):
         item = dict(id=number, name=STEPS[key], kind=key, status=status, started=start, ended=end,
                     detail=detail[:800], patch=patch[:6000], stats=stats, depth=0)
         if len(patch) > 6000:
-            item["patch"] += "\n… extrait tronqué"
+            item["patch"] += "\n… excerpt truncated"
         (steps if current else previous).append(item)
     seen = {step["kind"] for step in steps}
     status = "running" if active else "paused"

@@ -11,19 +11,19 @@ export class HomePanel {
 
   constructor(page: Page) {
     this.page = page;
-    this.root = page.getByRole("region", { name: "Accueil", exact: true });
+    this.root = page.getByRole("region", { name: "Home", exact: true });
   }
 
   /** Question de l'accueil : « Que voulez-vous créer dans projet ? ». */
   get question(): Locator { return this.root.getByRole("heading", { level: 1 }); }
 
   /** Bouton du dossier, qui ouvre son menu : « Dossier : projet », ou « Choisir un dossier » sans dossier. */
-  get folderButton(): Locator { return this.root.getByRole("button", { name: /^(Dossier : .+|Choisir un dossier)$/ }); }
+  get folderButton(): Locator { return this.root.getByRole("button", { name: /^(Folder: .+|Choose a folder)$/ }); }
 
-  get folderMenu(): Locator { return this.root.getByRole("menu", { name: "Dossier de la session", exact: true }); }
+  get folderMenu(): Locator { return this.root.getByRole("menu", { name: "Session folder", exact: true }); }
 
   /** Entrée du menu qui ouvre la fenêtre de choix de dossier de l'ordinateur. */
-  get pickFolder(): Locator { return this.folderMenu.getByRole("menuitem", { name: /^Choisir un dossier…/ }); }
+  get pickFolder(): Locator { return this.folderMenu.getByRole("menuitem", { name: /^Choose a folder…/ }); }
 
   /** Dossiers récents du menu, dans l'ordre affiché. */
   get recentFolders(): Locator { return this.folderMenu.getByRole("menuitemradio"); }
@@ -38,12 +38,12 @@ export class HomePanel {
   /** Nombre de sessions d'un dossier récent : « 1 session », « 2 sessions · 1 active ». */
   static sessionCount(folder: Locator): Locator { return folder.locator(".home-menu-line .sub"); }
 
-  get message(): Locator { return this.root.getByRole("textbox", { name: "Premier message (facultatif)", exact: true }); }
+  get message(): Locator { return this.root.getByRole("textbox", { name: "First message (optional)", exact: true }); }
 
-  get model(): Locator { return this.root.getByRole("combobox", { name: "Modèle de la nouvelle session", exact: true }); }
+  get model(): Locator { return this.root.getByRole("combobox", { name: "New session model", exact: true }); }
 
-  get effort(): Locator { return this.root.getByRole("combobox", { name: "Effort de la nouvelle session", exact: true }); }
+  get effort(): Locator { return this.root.getByRole("combobox", { name: "New session effort", exact: true }); }
 
   /** Bouton d'envoi de l'accueil, distinct de « Nouvelle session » de la barre latérale. */
-  get start(): Locator { return this.root.getByRole("button", { name: "Nouvelle session", exact: true }); }
+  get start(): Locator { return this.root.getByRole("button", { name: "New session", exact: true }); }
 }

@@ -110,8 +110,8 @@ export async function loadAgentResources(cwd: string, discovery: ResourceDiscove
     .map(skill => ({ ...skill, name: skill.name.slice(0, 64), description: skill.description.replace(/\s+/g, " ").trim().slice(0, 240) }));
   const catalog = formatSkillsForPrompt(visibleSkills, "indirect").trim();
   const prompt = [
-    ...(instructions.length ? ["# Consignes du dépôt\n\nApplique les consignes dans l’ordre indiqué. En cas de conflit, la consigne du dossier le plus proche du répertoire de travail prévaut.\n\n" + instructions.join("\n\n")] : []),
-    ...(catalog ? ["Quand une description correspond à la tâche, lis le SKILL.md indiqué via python_repl. Utilise from pathlib import Path puis Path(chemin).read_text(encoding='utf-8').\n\n" + catalog] : []),
+    ...(instructions.length ? ["# Repository instructions\n\nFollow these instructions in order. In a conflict, the instructions closest to the working directory take precedence.\n\n" + instructions.join("\n\n")] : []),
+    ...(catalog ? ["When a description matches the task, read the indicated SKILL.md via python_repl. Use from pathlib import Path followed by Path(path).read_text(encoding='utf-8').\n\n" + catalog] : []),
   ].join("\n\n");
   return { prompt, skills: visibleSkills.map(skill => ({ name: skill.name, description: skill.description, path: skill.filePath })) };
 }

@@ -31,8 +31,8 @@ function Gate() {
   return (
     <main class="gate">
       <div class="brand">Octave</div>
-      <p>Cette fenêtre n’a plus accès à la session.</p>
-      <p class="muted">Relance Octave avec <code>npm run gui</code> ou <code>octave --gui</code>, puis reprends la session.</p>
+      <p>This window no longer has access to the session.</p>
+      <p class="muted">Restart Octave with <code>npm run gui</code> or <code>octave --gui</code>, then resume the session.</p>
     </main>
   );
 }

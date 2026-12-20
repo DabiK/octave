@@ -79,14 +79,14 @@ export class EnginePythons {
     if (!target) {
       const saved = this.closed.get(agentId);
       if (saved) return saved;
-      throw new AgentRunError("Aucun Python connu pour cet agent.");
+      throw new AgentRunError("No known Python kernel for this agent.");
     }
     return this.queue(target.runtime, async () => ({ ...await inspectPython(target, signal, { internal: true }), closed: false, at: this.now().toISOString() }));
   }
 
   async detail(agentId: string, request: PythonValueRequest, signal: AbortSignal): Promise<PythonValue> {
     const target = this.target(agentId);
-    if (!target) throw new AgentRunError(this.closed.has(agentId) ? "Python fermé : seul l’aperçu enregistré à la fermeture reste disponible." : "Aucun Python connu pour cet agent.");
+    if (!target) throw new AgentRunError(this.closed.has(agentId) ? "Python kernel closed. Only the preview saved at shutdown is available." : "No known Python kernel for this agent.");
     return this.queue(target.runtime, () => inspectPythonValue(target, request, signal, { internal: true }));
   }
 

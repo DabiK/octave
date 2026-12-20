@@ -41,10 +41,10 @@ test("shared : droits contrôlés sur tout le bloc, valeurs imbriquées et révo
   assert.deepEqual(begin(store).values.tasks, [1]);
   assert.equal(commit(store, "a", begin(store, "a"), { tasks: [2] }).error?.kind, "permission");
   assert.equal(commit(store, "a", begin(store, "a"), { tasks: [1, 2] }).ok, true);
-  assert.throws(() => store.grant("b", { tasks: "write" }, "a"), /Délégation/);
+  assert.throws(() => store.grant("b", { tasks: "write" }, "a"), /Cannot delegate permission/);
   assert.equal(begin(store, "a", ["secret"]).error?.kind, "permission");
   assert.equal(begin(store, "a", ["constructor"]).error?.kind, "permission");
-  assert.throws(() => store.grant("b", { toString: "write" }, "a"), /non autorisé/);
+  assert.throws(() => store.grant("b", { toString: "write" }, "a"), /Access denied/);
   const stale = begin(store, "a");
   store.revoke("a");
   assert.equal(commit(store, "a", stale).error?.kind, "permission");

@@ -20,8 +20,8 @@ export function renderChatAnswer(answer: string, result?: TaskResult): string {
     ? (artifact as Record<string, unknown>).answer ?? (artifact as Record<string, unknown>).source ?? artifact
     : artifact;
   return [`[${result.status}]`, typeof body === "string" ? body : JSON.stringify(body, null, 2),
-    ...(result.checks.length ? [`Vérifications : ${result.checks.join(" ; ")}`] : []),
-    ...(result.remaining.length ? [`À suivre : ${result.remaining.join(" ; ")}`] : [])].join("\n");
+    ...(result.checks.length ? [`Checks: ${result.checks.join(", ")}`] : []),
+    ...(result.remaining.length ? [`Remaining: ${result.remaining.join(", ")}`] : [])].join("\n");
 }
 
 export interface ChatOptions {
@@ -45,7 +45,7 @@ export interface ChatOptions {
 /** Entrées redirigées séquentielles. La TUI transmet directement les corrections du tour. */
 export async function runChat(session: AgentSession, options: ChatOptions): Promise<void> {
   const terminal = options.terminal ?? false;
-  const lines = options.ui && terminal ? undefined : createInterface({ input: options.input, output: options.output, terminal, prompt: "vous> " });
+  const lines = options.ui && terminal ? undefined : createInterface({ input: options.input, output: options.output, terminal, prompt: "you> " });
   // Subscribe before any asynchronous work so piped lines and EOF are retained.
   const iterator = lines ? lines[Symbol.asyncIterator]() : options.ui!.messages();
   const endInput = () => options.ui?.endInput();
@@ -58,15 +58,15 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
   const view = (title: string, text: string) => options.ui ? options.ui.showView(title, text) : note(`${title}\n${text}`);
   const checkAccess = async () => {
     if (!options.ui || !options.verifyAccess) return;
-    options.ui.setReadyStatus("Vérification de l’accès…");
+    options.ui.setReadyStatus("Checking access…");
     const check = await options.verifyAccess(session.agent.state.model, options.signal);
-    options.ui.setReadyStatus({ verified: "Prêt", unverified: "Prêt (accès non vérifié)", denied: "Accès refusé", missing: "Accès non configuré" }[check.state]);
+    options.ui.setReadyStatus({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
     if (check.note) note(check.note);
   };
   let inputClosed = false;
   lines?.once("close", () => { inputClosed = true; });
   const abort = () => {
-    options.ui?.note("Conversation annulée · fermeture des agents et de Python…");
+    options.ui?.note("Chat cancelled · closing agents and Python…");
     lines?.close();
     options.ui?.endInput();
   };
@@ -74,7 +74,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
   options.signal.addEventListener("abort", abort, { once: true });
   try {
     if (options.requestMs !== undefined && (!Number.isSafeInteger(options.requestMs) || options.requestMs < 1 || options.requestMs > 2_147_483_647)) {
-      throw new AgentRunError("requestMs : entier de 1 à 2147483647 millisecondes requis.");
+      throw new AgentRunError("requestMs must be an integer from 1 to 2147483647 milliseconds.");
     }
     options.signal.throwIfAborted();
     if (options.ui) {
@@ -97,15 +97,15 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           options.ui?.showVariableValue(value, target.key);
         } catch (error) {
           options.signal.throwIfAborted();
-          options.ui?.showVariables(undefined, target.key, error instanceof Error ? error.message : "Inspection échouée.");
-          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+          options.ui?.showVariables(undefined, target.key, error instanceof Error ? error.message : "Inspection failed.");
+          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python unavailable. Chat ended.");
         } finally { options.ui?.endInspection(target.key); }
         continue;
       }
       const command = line.trim();
       if (["/exit", "/quit"].includes(command)) break;
-      if (/^\/steer(?:\s|$)/.test(command)) note("En entrée redirigée les demandes sont séquentielles. Utilisez la TUI ou le protocole moteur pour réorienter un tour.");
-      else if (command === "/help") view("Aide Octave", help);
+      if (/^\/steer(?:\s|$)/.test(command)) note("Piped requests run sequentially. Use the TUI or engine protocol to steer a turn.");
+      else if (command === "/help") view("Octave help", help);
       else if (/^\/(login|logout|model|effort)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
@@ -113,10 +113,10 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           if (name === "/model" || name === "/effort") await session.waitForResumeSave();
           if ((name === "/login" || name === "/logout") && options.authStorageNotice) throw new AgentRunError(options.authStorageNotice);
           if (name === "/login") {
-            if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
-            if (!terminal || !options.ui) throw new AgentRunError("/login nécessite la TUI interactive : lancez npm run chat dans un terminal.");
+            if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
+            if (!terminal || !options.ui) throw new AgentRunError("/login requires the interactive TUI. Run npm run chat in a terminal.");
             const provider = arg || "openai";
-            if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage : /login [openai|openai-codex]");
+            if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
             const login = new AbortController();
             const signal = AbortSignal.any([options.signal, login.signal]);
             const ui = options.ui;
@@ -129,61 +129,61 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
                   if (event.type === "auth_url") ui.showLoginUrl(event.url);
                   else if (event.type === "device_code") {
                     ui.showLoginUrl(event.verificationUri);
-                    ui.note(`Code appareil : ${event.userCode}`);
+                    ui.note(`Device code: ${event.userCode}`);
                   }
-                  else ui.note([event.message, ...(event.type === "info" ? (event.links ?? []).map(link => `${link.label ?? "Lien"} : ${link.url}`) : [])].join("\n"));
+                  else ui.note([event.message, ...(event.type === "info" ? (event.links ?? []).map(link => `${link.label ?? "Link"}: ${link.url}`) : [])].join("\n"));
                 },
               });
               signal.throwIfAborted();
               connected = true;
-              note(`ChatGPT connecté (${provider}). /model pour choisir un modèle. L'usage consomme les limites de votre abonnement.`);
+              note(`Connected to ChatGPT (${provider}). Use /model to choose a model. Usage counts toward your subscription limits.`);
             } catch (error) {
               options.signal.throwIfAborted();
-              note(login.signal.aborted ? "Connexion annulée." : error instanceof AgentRunError ? error.message
-                : "Connexion échouée. Vérifiez le réseau, l'autorisation ChatGPT et la disponibilité du port 1455, puis relancez /login.");
+              note(login.signal.aborted ? "Login cancelled." : error instanceof AgentRunError ? error.message
+                : "Login failed. Check your network, ChatGPT authorization and port 1455 availability, then retry /login.");
             } finally { ui.endLogin(); }
             if (connected && session.agent.state.model.provider === provider) await checkAccess();
           } else if (name === "/logout") {
-            if (!options.modelAccess) throw new AgentRunError("Connexion non configurée pour ce chat.");
+            if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
             const provider = arg || "openai";
             await options.modelAccess.logout(provider, options.signal);
-            note(`Connexion retirée (${provider}).`);
+            note(`Disconnected (${provider}).`);
             if (session.agent.state.model.provider === provider) await checkAccess();
           } else if (name === "/model") {
-            if (!options.modelAccess) throw new AgentRunError("Catalogue des modèles indisponible pour ce chat.");
+            if (!options.modelAccess) throw new AgentRunError("Model catalog unavailable for this chat.");
             let selected = arg;
             if (!selected) {
               const models = options.modelAccess.list({ configuredOnly: true });
               const current = `${session.agent.state.model.provider}/${session.agent.state.model.id}`;
               if (terminal && options.ui && models.length) selected = await options.ui.chooseModel(models, current) ?? "";
-              else view("Modèles connectés", [`Actuel : ${current}`,
+              else view("Connected models", [`Current: ${current}`,
                 ...models.map(model => `${model.provider}/${model.id} · ${model.name}`),
-                models.length ? "Choisir : /model provider/modèle." : "Aucun fournisseur connecté. /login openai pour connecter ChatGPT."].join("\n"));
+                models.length ? "Select with /model provider/model." : "No provider connected. Use /login openai to connect ChatGPT."].join("\n"));
             }
             if (selected) {
               session.configure({ model: selected }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
               const policy = session.thinking;
-              note(`Modèle : ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
+              note(`Model: ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
               await checkAccess();
             }
           } else if (!arg) {
             const p = session.thinking;
-            view("Effort de raisonnement", `Demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}\nNiveaux du modèle : ${p.supportedThinkingLevels.join(", ")}\nChoisir : /effort ${EFFORT_LEVELS.join("|")}\nLes prochains workers héritent du réglage et Pi l'adapte à leur modèle. Au spawn, vous pouvez demander explicitement thinking='max'.`);
+            view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can explicitly request thinking='max' at spawn.`);
           } else {
             session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
             const p = session.thinking;
-            note(`Effort demandé : ${p.requestedThinkingLevel} · effectif : ${p.effectiveThinkingLevel}${p.thinkingLimitation ? `\n${p.thinkingLimitation}` : ""}`);
+            note(`Requested effort: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}${p.thinkingLimitation ? `\n${p.thinkingLimitation}` : ""}`);
           }
         } catch (error) {
           options.signal.throwIfAborted();
-          note(error instanceof AgentRunError ? error.message : "Réglage impossible ; configuration actuelle conservée.");
+          note(error instanceof AgentRunError ? error.message : "Could not apply the setting. Current configuration retained.");
         }
       }
       else if (command === "/new") {
-        if (!options.createSession) note("/new indisponible : aucune factory de session configurée. Le contexte actuel est conservé.");
+        if (!options.createSession) note("/new unavailable. No session factory configured. Current context retained.");
         else {
           const previous = session;
-          note("Fermeture de l'ancien contexte et du Python…");
+          note("Closing the previous context and Python session…");
           await previous.close();
           options.ui?.resetSession();
           session = await options.createSession(options.signal);
@@ -191,30 +191,30 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           options.signal.throwIfAborted();
           if (session === previous || session.runtime === previous.runtime || session.agent === previous.agent
             || session.agent.sessionId === previous.agent.sessionId || !session.runtime.usable) {
-            throw new AgentRunError("/new : la factory n'a pas créé une session et un Python neufs.");
+            throw new AgentRunError("/new failed. The factory did not create a fresh session and Python process.");
           }
-          note(`Nouveau contexte · ${session.agent.state.model.provider}/${session.agent.state.model.id} · Python neuf (PID ${session.runtime.process.pid})`);
+          note(`New context · ${session.agent.state.model.provider}/${session.agent.state.model.id} · fresh Python (PID ${session.runtime.process.pid})`);
           await checkAccess();
         }
       }
       else if (/^\/cells(?:\s|$)/.test(command)) {
         const arg = command.slice(6).trim();
-        if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) note("Usage : /cells ou /cells N (numéro de la liste).");
+        if (arg && (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg)))) note("Usage: /cells or /cells N (number from the list).");
         else if (options.ui) options.ui.showCells(arg ? Number(arg) : undefined);
-        else note("Cellules indisponibles : aucune TUI observatrice configurée.");
+        else note("Cells unavailable. No TUI observer configured.");
       }
       else if (/^\/vars(?:\s|$)/.test(command)) {
         await session.waitForResumeSave();
         const target = options.ui ? options.ui.variableTarget() : { key: "main", agent: session.agent, runtime: session.runtime };
-        if (!target) { view("Variables Python", "Kernel de cet agent indisponible ; aucun instantané récupérable."); continue; }
-        note("/vars · inspection locale du namespace Python au repos ; une cellule d'inspection, aucun appel modèle.");
+        if (!target) { view("Python variables", "This agent’s kernel is unavailable. No snapshot can be retrieved."); continue; }
+        note("/vars · local inspection of the idle Python namespace using one inspection cell and no model call.");
         options.ui?.beginInspection(target.key);
         try {
           const snapshot = await inspectPython(target, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
           if (options.ui) options.ui.showVariables(snapshot, target.key, undefined, command.slice(5).trim());
-          else view("Variables Python · instantané local", ["Noms publics uniquement ; objets personnalisés non inspectés ; aucune variable d'environnement shell.",
+          else view("Python variables · local snapshot", ["Public names only. Custom objects and shell environment variables are excluded.",
             ...snapshot.variables.map(row => `${row.name} · ${row.type} · ${row.preview}`),
-            `${snapshot.omitted} noms omis (64 lignes / 20000 caractères JSON maximum).`].join("\n"));
+            `${snapshot.omitted} names omitted (limit of 64 rows / 20,000 JSON characters).`].join("\n"));
           const name = command.slice(5).trim();
           if (options.ui && name && snapshot.variables.some(v => v.name === name)) {
             const value = await inspectPythonValue(target, { name, path: [], offset: 0 }, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
@@ -222,50 +222,50 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           }
         } catch (error) {
           options.signal.throwIfAborted();
-          const message = error instanceof Error ? error.message : "Inspection Python échouée.";
+          const message = error instanceof Error ? error.message : "Python inspection failed.";
           if (options.ui) options.ui.showVariables(undefined, target.key, message);
           else note(message);
-          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python indisponible ; conversation terminée.");
+          if (target.runtime === session.runtime && !session.runtime.usable) throw new AgentRunError("Python unavailable. Chat ended.");
         } finally { options.ui?.endInspection(target.key); }
       }
       else if (/^\/compact(?:\s|$)/.test(command)) {
-        if (!session.compaction) note("Compaction désactivée pour cette session.");
+        if (!session.compaction) note("Compaction disabled for this session.");
         else if (/^\/compact\s+status$/.test(command)) {
           const state = session.compaction.status();
-          const label = { idle: "au repos", pending: "en attente", published: "publiée", refused: "refusée" }[state.status];
-          const source = state.source === "usage" ? "usage fournisseur + ajouts estimés" : "estimation";
-          note(`Compaction · ${label} · ${state.percent} % · ${state.tokens} / ${state.window} jetons (${source})${state.reason ? " · " + state.reason : ""}`);
+          const label = { idle: "idle", pending: "pending", published: "published", refused: "refused" }[state.status];
+          const source = state.source === "usage" ? "provider usage + estimated additions" : "estimate";
+          note(`Compaction · ${label} · ${state.percent}% · ${state.tokens} / ${state.window} tokens (${source})${state.reason ? " · " + state.reason : ""}`);
           const last = session.compaction.lastSummaryUsage;
           if (last) {
-            const output = last.observed === null ? "sortie inconnue" : `${last.observed} jetons observés${last.partial ? " (partiel)" : ""}`;
-            const excess = last.observed !== null && last.observed > last.requested ? " · dépassement de la demande" : "";
-            note(`Dernière synthèse · ${last.durationMs} ms · ${last.requested} jetons demandés · ${output}${excess}`);
+            const output = last.observed === null ? "unknown output" : `${last.observed} tokens observed${last.partial ? " (partial)" : ""}`;
+            const excess = last.observed !== null && last.observed > last.requested ? " · exceeded requested length" : "";
+            note(`Last summary · ${last.durationMs} ms · ${last.requested} tokens requested · ${output}${excess}`);
           }
         }
         else {
           try {
             session.compaction.request("user", command.slice("/compact".length).trim() || undefined);
-            note("Compaction demandée pour la prochaine requête.");
+            note("Compaction requested for the next request.");
           } catch (error) { note((error as Error).message); }
         }
       }
       else if (command === "/skills") {
         const { skills } = session.resources;
-        view("Skills du catalogue de la session", skills.length
+        view("Session skills", skills.length
           ? skills.map(skill => `${skill.name}
 ${skill.description}
 ${skill.path}`).join("\n\n")
-          : "Aucune ressource trouvée.");
+          : "No resources found.");
       }
       else if (/^\/settings(?:\s|$)/.test(command)) {
         if (options.ui) options.ui.settings(command.split(/\s+/).slice(1));
-        else note("Réglages d'affichage indisponibles sans TUI.");
+        else note("Display settings require the TUI.");
       }
-      else if (command.startsWith("/")) { if (options.ui) options.ui.note("Commande inconnue. /help pour l'aide."); else options.diagnostics.write("[chat] Commande inconnue. /help pour l'aide.\n"); }
+      else if (command.startsWith("/")) { if (options.ui) options.ui.note("Unknown command. Use /help for help."); else options.diagnostics.write("[chat] Unknown command. Use /help for help.\n"); }
       else if (command) {
         if (options.modelAccess) {
           try { options.modelAccess.resolve(`${session.agent.state.model.provider}/${session.agent.state.model.id}`); }
-          catch (error) { note(error instanceof AgentRunError ? error.message : "Connexion indisponible. /login puis /model pour choisir un modèle."); continue; }
+          catch (error) { note(error instanceof AgentRunError ? error.message : "Connection unavailable. Use /login and then /model to choose a model."); continue; }
         }
         options.ui?.beginTurn(line, () => session.interrupt());
         const deadline = new AbortController();
@@ -277,9 +277,9 @@ ${skill.path}`).join("\n\n")
           if (options.ui) options.ui.finishTurn(rendered, session.result);
           else options.output.write(`${rendered}\n`);
         } catch (error) {
-          if (deadline.signal.aborted && !options.signal.aborted) throw new AgentRunError("Délai du message dépassé ; conversation terminée.");
+          if (deadline.signal.aborted && !options.signal.aborted) throw new AgentRunError("Message timed out. Chat ended.");
           if (options.signal.aborted || session.closed) throw error;
-          const message = error instanceof AgentRunError ? error.message : "Échec de la requête.";
+          const message = error instanceof AgentRunError ? error.message : "Request failed.";
           if (options.ui) options.ui.failTurn(message);
           else note(message);
         } finally { clearTimeout(timer); }

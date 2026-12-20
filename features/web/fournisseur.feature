@@ -11,9 +11,9 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
     # « Sans chiffre » n'a rien à montrer et « Négative » est mal formée : la page n'affiche ni l'une ni l'autre.
     Et des limites annoncées par ChatGPT il y a 10 secondes :
       | fenêtre                    | unité    | utilisé | limite | restant | remise à zéro dans |
-      | 5 heures                   | pourcent | 42,5    |        |         | 2 h 04             |
-      | Requêtes (limite de débit) | requêtes |         | 60     | 15      | 40 s               |
-      | Jetons (limite de débit)   | jetons   |         | 150000 | 149984  |                    |
+      | 5 hours                    | pourcent | 42,5    |        |         | 2 h 04             |
+      | Requests (rate limit)      | requêtes |         | 60     | 15      | 40 s               |
+      | Tokens (rate limit)        | jetons   |         | 150000 | 149984  |                    |
       | Restant seul               | jetons   |         |        | 1200    |                    |
       | Sans chiffre               | jetons   |         |        |         |                    |
       | Négative                   | jetons   |         | -3     | 1       |                    |
@@ -24,27 +24,27 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
       | gpt-autre | 1      | 10     | 5      | 0        |
       | mauvais   | -1     | 1      | 1      | 0        |
     Et l'interface ouverte sur la session
-    Alors l'indicateur du fournisseur affiche « ChatGPT · 75 % »
+    Alors l'indicateur du fournisseur affiche « ChatGPT · 75% »
     Quand j'ouvre le panneau du fournisseur
-    Alors le panneau du fournisseur titre « Limites annoncées par le fournisseur · reçues il y a … s »
+    Alors le panneau du fournisseur titre « Provider limits · received … s ago »
     Et le panneau du fournisseur montre ces fenêtres :
       | fenêtre                    | détail                                     |
-      | 5 heures                   | 43 % utilisés · remise à zéro dans 2 h …   |
-      | Requêtes (limite de débit) | 15 / 60 restantes · remise à zéro dans … s |
-      | Jetons (limite de débit)   | 150 k / 150 k restants                     |
-      | Restant seul               | 1,2 k restants                             |
+      | 5 hours                    | 43% used · resets in 2 h …                 |
+      | Requests (rate limit)      | 15 / 60 remaining · resets in … s          |
+      | Tokens (rate limit)        | 150 k / 150 k remaining                    |
+      | Restant seul               | 1.2 k remaining                            |
     Et le panneau du fournisseur compte cette consommation :
       | modèle    | appels   | entrée  | dont cache lu | sortie |
-      | gpt-essai | 3 appels | 119,2 k | 118 k         | 300    |
-      | gpt-autre | 1 appel  | 10      | 0             | 5      |
+      | gpt-essai | 3 calls  | 119.2 k | 118 k         | 300    |
+      | gpt-autre | 1 call   | 10      | 0             | 5      |
 
   Scénario: le panneau du fournisseur dit qu'aucune limite n'est encore arrivée
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
     Et aucune limite ni consommation reçue des fournisseurs
     Et l'interface ouverte sur la session
     Quand j'ouvre le panneau du fournisseur
-    Alors le panneau du fournisseur dit « Aucune limite reçue de ce fournisseur pour l’instant : elles apparaissent après le premier appel, si le fournisseur les envoie. »
-    Et le panneau du fournisseur dit « Aucun appel à ce fournisseur depuis le lancement du moteur. »
+    Alors le panneau du fournisseur dit « This provider has not reported any limits yet. They appear after the first call if the provider sends them. »
+    Et le panneau du fournisseur dit « No calls to this provider since engine startup. »
     Et l'indicateur du fournisseur affiche « ChatGPT »
 
   Scénario: la page montre les fenêtres d'OpenCode Go, leur source et une limite atteinte
@@ -52,25 +52,25 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
     # « Hors bornes » donne une part négative : la page l'écarte.
     Et le point d'usage d'OpenCode Go lu il y a 20 secondes :
       | fenêtre     | utilisé | remise à zéro dans | état            |
-      | 5 heures    | 30      | 4 h 59             |                 |
-      | Semaine     | 100     | 4 jours            | limite atteinte |
-      | Mois        | 50      | 15 jours           |                 |
+      | 5 hours     | 30      | 4 h 59             |                 |
+      | Week        | 100     | 4 jours            | limite atteinte |
+      | Month       | 50      | 15 jours           |                 |
       | Hors bornes | -4      |                    |                 |
     Et l'interface ouverte sur la session
-    Alors l'indicateur du fournisseur affiche « OpenCode Go · 100 % »
+    Alors l'indicateur du fournisseur affiche « OpenCode Go · 100% »
     Quand j'ouvre le panneau du fournisseur
-    Alors le panneau du fournisseur titre « Point d’usage du fournisseur · lu il y a … s »
+    Alors le panneau du fournisseur titre « Provider usage endpoint · read … s ago »
     Et le panneau du fournisseur montre ces fenêtres :
       | fenêtre                   | détail                                      |
-      | 5 heures                  | 30 % utilisés · remise à zéro dans 4 h …    |
-      | Semaine · limite atteinte | 100 % utilisés · remise à zéro dans 4 jours |
-      | Mois                      | 50 % utilisés · remise à zéro dans 15 jours |
+      | 5 hours                   | 30% used · resets in 4 h …                  |
+      | Week · limit reached      | 100% used · resets in 4 days                |
+      | Month                     | 50% used · resets in 15 days                |
 
   Scénario: le panneau d'OpenCode Go dit pourquoi ses quotas manquent
     Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », avec ChatGPT et OpenCode Go connectés
-    Et le point d'usage d'OpenCode Go lu il y a 20 secondes, sans fenêtre : « Quotas indisponibles : hors abonnement »
+    Et le point d'usage d'OpenCode Go lu il y a 20 secondes, sans fenêtre : « Quotas unavailable: outside subscription »
     Et l'interface ouverte sur la session
     Quand j'ouvre le panneau du fournisseur
-    Alors le panneau du fournisseur titre « Point d’usage du fournisseur · lu il y a … s »
-    Et le panneau du fournisseur dit « Quotas indisponibles : hors abonnement »
+    Alors le panneau du fournisseur titre « Provider usage endpoint · read … s ago »
+    Et le panneau du fournisseur dit « Quotas unavailable: outside subscription »
     Et l'indicateur du fournisseur affiche « OpenCode Go »

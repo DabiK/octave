@@ -11,7 +11,7 @@ export class WorkflowsPanel {
   constructor(page: Page) {
     this.page = page;
     this.toggle = page.locator(".peek").getByRole("button", { name: /^Workflows/ });
-    this.panel = page.getByRole("region", { name: "Workflows de la conversation", exact: true });
+    this.panel = page.getByRole("region", { name: "Conversation workflows", exact: true });
   }
 
   /** Ouvre l'onglet et attend que la lecture du dossier soit terminée. */
@@ -19,7 +19,7 @@ export class WorkflowsPanel {
     await expect(this.toggle).toBeVisible();
     if (await this.toggle.getAttribute("aria-expanded") !== "true") await this.toggle.click();
     await expect(this.panel).toBeVisible();
-    await expect(this.panel.getByRole("status")).toHaveText("Suivi actif");
+    await expect(this.panel.getByRole("status")).toHaveText("Live tracking");
   }
 
   /** Entrée d'une exécution nommée `name` dans la liste du panneau. */

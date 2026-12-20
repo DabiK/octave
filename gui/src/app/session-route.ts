@@ -78,8 +78,8 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
         journal ??= await launcher.journal(id);
         if (active) setReading({ id, journal });
       } catch (cause) {
-        const error = cause instanceof Error ? cause.message : "Journal illisible.";
-        if (active) setReading({ id, error, unknown: error === "Session inconnue." });
+        const error = cause instanceof Error ? cause.message : "Unreadable log.";
+        if (active) setReading({ id, error, unknown: error === "Unknown session." });
       }
     };
     void read();

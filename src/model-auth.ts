@@ -11,16 +11,16 @@ import { AgentRunError } from "./agent-run.ts";
 /** Harness-owned store, separate from Pi and Codex accounts. Tokens never enter session logs. */
 export function modelAuthDirectory(): string { return process.env.HARNESS_AUTH_DIR?.trim() || join(homedir(), ".harness"); }
 
-const storageError = () => new AgentRunError("Stockage de connexion Harness indisponible. Vérifiez HARNESS_AUTH_DIR (dossier 0700, fichiers 0600).");
+const storageError = () => new AgentRunError("Harness credential storage unavailable. Check HARNESS_AUTH_DIR permissions (directory 0700, files 0600).");
 export class ModelAuthDirectoryError extends AgentRunError {}
 function authRoot(directory: string): string {
-  if (!isAbsolute(directory)) throw new ModelAuthDirectoryError("HARNESS_AUTH_DIR doit être un chemin absolu.");
+  if (!isAbsolute(directory)) throw new ModelAuthDirectoryError("HARNESS_AUTH_DIR must be an absolute path.");
   return resolve(directory);
 }
 function checkDirectory(dir: Stats): void {
   if (!dir.isDirectory() || (process.platform !== "win32" &&
     ((dir.mode & 0o077) !== 0 || process.getuid && dir.uid !== process.getuid()))) {
-    throw new ModelAuthDirectoryError("Stockage de connexion Harness indisponible.");
+    throw new ModelAuthDirectoryError("Harness credential storage unavailable.");
   }
 }
 
@@ -134,7 +134,7 @@ Promise<{ credentials: CredentialStore; login: LoginOptions; oauthOnly: boolean 
         const id = readFileSync(path, "utf8").trim();
         if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)) throw new Error("invalid host ID");
         return id;
-      } catch { throw new AgentRunError("Identifiant d'installation Harness illisible. Vérifiez HARNESS_AUTH_DIR (dossier 0700, fichiers 0600)."); }
+      } catch { throw new AgentRunError("Could not read the Harness installation ID. Check HARNESS_AUTH_DIR permissions (directory 0700, files 0600)."); }
     } } };
   } catch (error) { if (error instanceof ModelAuthDirectoryError) throw error; throw storageError(); }
 }

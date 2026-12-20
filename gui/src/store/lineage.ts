@@ -18,7 +18,7 @@ export async function loadLineage(read: (sessionId: string) => Promise<Journal>,
   const journals: Journal[] = [], seen = new Set<string>(self ? [self] : []);
   let next = from, missing: string | undefined;
   while (next !== undefined && !seen.has(next)) {
-    if (journals.length >= limit) { missing = `Fil plus ancien non relu : plus de ${limit} reprises.`; break; }
+    if (journals.length >= limit) { missing = `Earlier thread skipped. More than ${limit} resumptions.`; break; }
     seen.add(next);
     try {
       const journal = await read(next);
@@ -26,7 +26,7 @@ export async function loadLineage(read: (sessionId: string) => Promise<Journal>,
       next = journal.session.resumedFrom;
     } catch (cause) {
       // Une coupure réseau donne un message du navigateur, en anglais : seul le refus du lanceur est cité.
-      missing = `Fil plus ancien indisponible : ${cause instanceof TypeError ? "lanceur injoignable." : cause instanceof Error && cause.message ? cause.message : "journal illisible."}`;
+      missing = `Earlier thread unavailable: ${cause instanceof TypeError ? "launcher unreachable." : cause instanceof Error && cause.message ? cause.message : "unreadable log."}`;
       break;
     }
   }

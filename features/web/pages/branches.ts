@@ -12,8 +12,8 @@ export class BranchesPanel {
   constructor(app: OctavePage) {
     this.app = app;
     this.page = app.page;
-    this.list = this.page.getByRole("region", { name: "Branches et fichiers" });
-    this.detail = this.page.getByRole("region", { name: "Diff de la branche" });
+    this.list = this.page.getByRole("region", { name: "Branches and files" });
+    this.detail = this.page.getByRole("region", { name: "Branch diff" });
   }
 
   async open(): Promise<void> {
@@ -26,7 +26,7 @@ export class BranchesPanel {
   choice(name: string): Locator { return this.choices.filter({ hasText: new RegExp(`^${escape(name)}$`) }); }
 
   /** Titre du détail : « Branche index ». */
-  get title(): Locator { return this.detail.getByText(/^Branche /); }
+  get title(): Locator { return this.detail.getByText(/^Branch /); }
 
   /** Fichiers modifiés de la branche affichée : des boutons nommés par leur chemin et leur bilan, qu'aucune liste ne
    * regroupe ; la classe les distingue des autres boutons de la région. */
@@ -38,17 +38,17 @@ export class BranchesPanel {
   /** En-tête du détail : nom, totaux de la branche et boutons. Un simple bandeau dans la région « Diff de la branche »,
    * déjà nommée : aucun rôle n'y ajouterait rien pour un lecteur d'écran, d'où la classe. */
   get head(): Locator { return this.detail.locator(".detail-head"); }
-  get mergeButton(): Locator { return this.detail.getByRole("button", { name: "Intégrer au projet", exact: true }); }
-  get discardButton(): Locator { return this.detail.getByRole("button", { name: "Abandonner", exact: true }); }
-  get confirmMergeButton(): Locator { return this.detail.getByRole("button", { name: "Intégrer", exact: true }); }
+  get mergeButton(): Locator { return this.detail.getByRole("button", { name: "Merge into project", exact: true }); }
+  get discardButton(): Locator { return this.detail.getByRole("button", { name: "Discard", exact: true }); }
+  get confirmMergeButton(): Locator { return this.detail.getByRole("button", { name: "Merge", exact: true }); }
   question(text: string): Locator { return this.detail.getByText(text, { exact: true }); }
-  get stillRunning(): Locator { return this.detail.getByText("La branche travaille encore : diff provisoire.", { exact: true }); }
+  get stillRunning(): Locator { return this.detail.getByText("This branch is still running. The diff is provisional.", { exact: true }); }
   get alert(): Locator { return this.detail.getByRole("alert"); }
 
-  diff(path: string): Locator { return this.page.getByLabel(`Diff de ${path}`, { exact: true }); }
+  diff(path: string): Locator { return this.page.getByLabel(`Diff for ${path}`, { exact: true }); }
   /** Lignes ajoutées ou retirées du diff affiché, distinguées par leur seule classe. */
   diffLines(path: string, kind: "add" | "remove"): Locator { return this.diff(path).locator(`.diff-${kind}`); }
-  get binaryNotice(): Locator { return this.detail.getByText("Fichier binaire : pas d’aperçu.", { exact: true }); }
+  get binaryNotice(): Locator { return this.detail.getByText("Binary file. No preview available.", { exact: true }); }
 }
 
 function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

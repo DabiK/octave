@@ -81,7 +81,7 @@ for (const mode of ["annulation", "délai"] as const) {
     assert.deepEqual(kernel.signals, ["SIGKILL"]);
     assert.equal(kernel.child.stdin.writableEnded, true);
     kernel.finish();
-    await assert.rejects(started, mode === "annulation" ? /Annulé/ : /délai de ready/);
+    await assert.rejects(started, mode === "annulation" ? /Annulé/ : /timed out waiting for ready/);
   });
 }
 
@@ -100,7 +100,7 @@ test("port Python : le kernel fixe son délai de ready ; l’échec dit l’éta
   kernel.finish();
   const error = await started.then(() => assert.fail("ready attendu en échec"), (error: unknown) => error);
   assert.ok(error instanceof PythonStartError);
-  assert.match(error.message, /pas prêt après 30 s, démarrage de la sandbox compris/);
+  assert.match(error.message, /not ready after 30 s, including sandbox startup/);
   assert.deepEqual([error.stage, error.stderrChars], ["ready", "trace privée".length]);
   assert.doesNotMatch(error.message, /trace privée/);
 });
@@ -123,7 +123,7 @@ test("port Python : un délai dépassé reste la cause quand la VM ne se ferme p
   t.mock.timers.tick(30_000);
   await setImmediate();
   kernel.finish(new Error("fermeture de la VM ratée"));
-  await assert.rejects(started, error => error instanceof PythonStartError && /pas prêt après 30 s/.test(error.message));
+  await assert.rejects(started, error => error instanceof PythonStartError && /not ready after 30 s/.test(error.message));
 });
 
 test("port Python : une ligne illisible sur stdout n’est pas recopiée dans l’erreur", async () => {
@@ -133,7 +133,7 @@ test("port Python : une ligne illisible sur stdout n’est pas recopiée dans l�
   await setImmediate();
   await setImmediate();
   kernel.finish();
-  await assert.rejects(started, error => error instanceof Error && !error.message.includes("sortie-privée") && /illisible/.test(error.message));
+  await assert.rejects(started, error => error instanceof Error && !error.message.includes("sortie-privée") && /Could not parse a line/.test(error.message));
 });
 
 test("port Python : un kernel prêt donne ses durées de lancement et d’attente", async () => {
@@ -169,7 +169,7 @@ test("port Python : un kernel injecté ne peut pas faire lire un chemin hôte pa
   await setImmediate();
   assert.equal(add.mock.callCount(), 0);
   assert.deepEqual(kernel.requests.at(-1), { type: "host_reply", id: "image",
-    data: { status: "error", error: "repl.image indisponible avec un kernel injecté." } });
+    data: { status: "error", error: "repl.image is unavailable with an injected kernel." } });
   kernel.send({ event: "done", id: "cell-1", status: "error" });
   await execution;
   kernel.finish();

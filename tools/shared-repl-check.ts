@@ -43,7 +43,7 @@ Une erreur de worker doit être signalée telle quelle; n'en masque pas l'échec
   }) satisfies typeof access.stream };
   const started = Date.now();
   try {
-    session = await AgentSession.start(limited, selector, controller.signal, { maxModelCalls: 8,
+    session = await AgentSession.start(limited, selector, controller.signal, { discovery: false, maxModelCalls: 8,
       onTrace(event) {
         if (event.type === "shared_commit") commits.push({ ...event, elapsedMs: Date.now() - started });
         if (event.type === "child_admitted") admissions.push({ agent: event.agentId, name: event.name });

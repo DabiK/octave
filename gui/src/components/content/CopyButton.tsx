@@ -18,7 +18,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     // Sans presse-papiers (contexte non sécurisé, droit refusé), l'écriture échoue et le bouton le dit.
     try { await navigator.clipboard.writeText(text); setState("done"); } catch { setState("failed"); }
   };
-  const name = state === "done" ? "Copié" : state === "failed" ? "Copie impossible" : label;
+  const name = state === "done" ? "Copied" : state === "failed" ? "Copy failed" : label;
   return (
     <>
       <button type="button" class={`icon-btn ${state}`} aria-label={name} title={name} onClick={copy}>

@@ -5,7 +5,7 @@ import { ago, reminderDue } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
 import { useRequest } from "../../hooks/use-request.ts";
 
-const rightLabel = { read: "lecture", append: "ajout", write: "écriture" } as const;
+const rightLabel = { read: "read", append: "append", write: "write" } as const;
 
 /** Coordination de l'équipe : tableaux de lots, droits sur les espaces, messages, progressions et rappels du tour. */
 export function Lots({ state, client, live }: { state: AppState; client: EngineClient; live: boolean }) {
@@ -36,29 +36,29 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
   return (
     <div class="lots">
       <div class="chips pad-bottom">
-        <button class="chip" disabled={!live || read.busy} onClick={refresh}>{read.busy ? "Lecture…" : "Relire"}</button>
-        <span class="sub">{!live ? "Hors ligne : la dernière lecture reste affichée." : activity === "turn" ? "Relu toutes les 2 s pendant le tour." : "Messages, progressions et rappels ne vivent que le temps d’un tour."}</span>
+        <button class="chip" disabled={!live || read.busy} onClick={refresh}>{read.busy ? "Loading…" : "Refresh"}</button>
+        <span class="sub">{!live ? "Offline. Showing the last available data." : activity === "turn" ? "Updated every 2 s during the turn." : "Messages, progress updates and reminders last for one turn only."}</span>
       </div>
       {read.error && <div class="sub bad-text pad-bottom" role="alert">{read.error}</div>}
       {empty && (
         <div class="empty left">
-          <div>Aucune coordination dans cette session</div>
-          <div class="sub">Les lots apparaissent quand la session crée un tableau avec <span class="mono">shared.lots</span>, les droits quand elle délègue un accès à un espace partagé.</div>
+          <div>No coordination in this session</div>
+          <div class="sub">Lots appear when the session creates a board with <span class="mono">shared.lots</span>. Permissions appear when it grants access to a shared space.</div>
         </div>
       )}
       {view?.lots.map(table => {
         const reserved = table.lots.filter(lot => lot.state === "reserved").length;
         return (
-          <section key={table.name} class="lots-section" aria-label={`Lots de ${table.name}`}>
-            <h2 class="section-title">Lots partagés <span class="chip static">espace : {table.name}</span> <span class="sub">{reserved} réservé{reserved > 1 ? "s" : ""} · {table.lots.length - reserved} libre{table.lots.length - reserved > 1 ? "s" : ""}</span></h2>
+          <section key={table.name} class="lots-section" aria-label={`Lots in ${table.name}`}>
+            <h2 class="section-title">Shared lots <span class="chip static">space: {table.name}</span> <span class="sub">{reserved} reserved · {table.lots.length - reserved} available</span></h2>
             <table class="table">
-              <thead><tr><th scope="col">Lot</th><th scope="col">Titre</th><th scope="col">État</th><th scope="col">Propriétaire</th><th scope="col">Version</th></tr></thead>
+              <thead><tr><th scope="col">Lot</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Version</th></tr></thead>
               <tbody>
                 {table.lots.map(lot => (
                   <tr key={lot.id}>
                     <th scope="row" class="mono">{lot.id}</th>
                     <td>{lot.title ?? <span class="muted">—</span>}</td>
-                    <td><span class={`dot-label ${lot.state === "reserved" ? "strong" : "muted"}`}>{lot.state === "reserved" ? "réservé" : "libre"}</span></td>
+                    <td><span class={`dot-label ${lot.state === "reserved" ? "strong" : "muted"}`}>{lot.state === "reserved" ? "reserved" : "available"}</span></td>
                     <td>{lot.owner ? name(lot.owner) : <span class="muted">—</span>}</td>
                     <td class="mono">v{lot.version}</td>
                   </tr>
@@ -69,15 +69,15 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
         );
       })}
       {view && view.spaces.length > 0 && (
-        <section class="lots-section" aria-label="Espaces partagés">
-          <h2 class="section-title">Espaces partagés</h2>
+        <section class="lots-section" aria-label="Shared spaces">
+          <h2 class="section-title">Shared spaces</h2>
           <div class="chips">{view.spaces.map(space => <span key={space.name} class="chip static"><span class="mono">{space.name}</span> · v{space.version}</span>)}</div>
-          <div class="sub pad-top">Les valeurs des espaces ne quittent pas le moteur.</div>
+          <div class="sub pad-top">Space values never leave the engine.</div>
         </section>
       )}
       {agents.length > 0 && (
-        <section class="lots-section" aria-label="Droits sur les espaces">
-          <h2 class="section-title">Droits sur les espaces</h2>
+        <section class="lots-section" aria-label="Space permissions">
+          <h2 class="section-title">Space permissions</h2>
           <table class="table">
             <tbody>
               {agents.map(([agent, access]) => {
@@ -85,18 +85,18 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
                 return (
                   <tr key={agent}>
                     <th scope="row">{name(agent)}</th>
-                    <td>{entries.length ? entries.map(([space, right]) => <span key={space} class="chip static"><span class="mono">{space}</span> : {rightLabel[right]}</span>) : <span class="muted">aucun accès</span>}</td>
+                    <td>{entries.length ? entries.map(([space, right]) => <span key={space} class="chip static"><span class="mono">{space}</span>: {rightLabel[right]}</span>) : <span class="muted">no access</span>}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          <div class="sub pad-top">La session écrit dans tous les espaces.</div>
+          <div class="sub pad-top">This session can write to all spaces.</div>
         </section>
       )}
       {(view?.messages.length || progress.length) ? (
-        <section class="lots-section" aria-label="Messages de l'équipe">
-          <h2 class="section-title">Messages de l’équipe</h2>
+        <section class="lots-section" aria-label="Team messages">
+          <h2 class="section-title">Team messages</h2>
           {view!.messages.map(message => (
             <div key={message.seq} class="message-row">
               <div class="sub">{name(message.from)} → {name(message.to)} · {ago(message.receivedAt, now)}</div>
@@ -105,15 +105,15 @@ export function Lots({ state, client, live }: { state: AppState; client: EngineC
           ))}
           {progress.map(([agent, text]) => (
             <div key={agent} class="message-row">
-              <div class="sub">{name(agent)} · progression</div>
+              <div class="sub">{name(agent)} · progress</div>
               <div>{text}</div>
             </div>
           ))}
         </section>
       ) : null}
       {reminders.length > 0 && (
-        <section class="lots-section" aria-label="Rappels">
-          <h2 class="section-title">Rappels</h2>
+        <section class="lots-section" aria-label="Reminders">
+          <h2 class="section-title">Reminders</h2>
           {reminders.flatMap(([agent, entries]) => entries.map(reminder => (
             <div key={`${agent}-${reminder.id}`} class="message-row">
               <div>{reminder.message}</div>

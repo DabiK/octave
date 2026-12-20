@@ -10,17 +10,17 @@ export class Boundary extends Component<Props, State> {
 
   static getDerivedStateFromError(): State { return { failed: true }; }
 
-  componentDidCatch(error: unknown): void { console.error(`Vue ${this.props.name} en panne`, error); }
+  componentDidCatch(error: unknown): void { console.error(`View ${this.props.name} unavailable`, error); }
 
   render() {
     if (!this.state.failed) return this.props.children;
     return (
       <div class="boundary" role="alert">
         <div class="grow">
-          <div>La vue {this.props.name} n’a pas pu s’afficher</div>
-          <div class="sub">Le reste de l’application fonctionne. Le détail de l’erreur est dans la console de développement.</div>
+          <div>The {this.props.name} view could not load</div>
+          <div class="sub">The rest of the app is still available. See the developer console for details.</div>
         </div>
-        <button class="btn" onClick={() => this.setState({ failed: false })}>Recharger la vue</button>
+        <button class="btn" onClick={() => this.setState({ failed: false })}>Reload view</button>
       </div>
     );
   }

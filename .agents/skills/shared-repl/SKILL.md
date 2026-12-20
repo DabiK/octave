@@ -1,41 +1,41 @@
 ---
 name: shared-repl
-description: Collaborer entre agents du Harness avec des espaces de données partagés, des listes et dictionnaires Python, et des droits par espace. Utiliser pour partager tâches, informations ou résultats entre plusieurs contextes Python.
+description: Coordinate Octave agents using shared data spaces, Python lists and dictionaries, and per-space permissions. Use this skill to share tasks, information or results across Python sessions.
 ---
 
-# Espaces REPL partagés
+# Shared REPL spaces
 
-Chaque agent garde son Python. `shared` donne accès aux données communes de la session selon les droits accordés par l'hôte. `shared.me` et `shared.permissions` indiquent ton identité et tes accès.
-
-```python
-async with shared('tasks', 'infos') as env:
-    env.tasks.append({'title': 'Vérifier les index', 'state': 'todo'})
-    env.infos['tables'] = ['users', 'courses']
-```
-
-Le principal initialise les espaces absents par affectation (`env.tasks = []`, `env.infos = {}`). Les noms commencent par une lettre et contiennent au plus 64 lettres ASCII, chiffres, `_` ou `-`. La notation `env['nom']` est aussi disponible.
-
-À l'entrée, le bloc reçoit un instantané des seuls espaces demandés. À la sortie sans erreur, l'hôte vérifie droits et versions, puis publie tous les changements ensemble. Une exception abandonne les changements du tableau. Une valeur conservée après le bloc reste une copie locale.
-
-Utilise les opérations Python ordinaires : affectation, indexation, `append`, `extend`, `+=`, `del`, boucles et filtres. Un simple `x = ...` reste local. `+` calcule une valeur; seule une affectation ou mutation du contenu du bloc sera publiée.
-
-## Droits et délégation
+Each agent has its own Python session. `shared` exposes common session data according to the permissions the host grants. Check `shared.me` for your identity and `shared.permissions` for your access.
 
 ```python
-h = await task.spawn('Contribue aux tâches communes',
-    access={'brief': 'read', 'tasks': 'write', 'infos': 'append'})
-# task.fork accepte aussi access=...
+async with shared('tasks', 'info') as env:
+    env.tasks.append({'title': 'Check the indexes', 'state': 'todo'})
+    env.info['tables'] = ['users', 'courses']
 ```
 
-- `read` : consulter seulement.
-- `append` : ajouter en fin de liste ou de nouvelles clés de dictionnaire, sans modifier l'existant.
-- `write` : ajouter, remplacer et supprimer, y compris les éléments imbriqués.
+The principal creates missing spaces by assigning values (`env.tasks = []`, `env.info = {}`). Names must start with a letter and contain up to 64 ASCII letters, digits, underscores or hyphens. You can also use `env['name']`.
 
-Sans `access`, un enfant n'a aucun accès au tableau. Il ne peut transmettre plus de droits qu'il n'en possède. Les forks restent incapables de déléguer, même avec accès à shared. Le tableau reste courant lorsqu'un fork repart d'un ancien checkpoint; ses variables privées restent celles du checkpoint.
+On entry, a block receives a snapshot of just the requested spaces. On successful exit, the host checks permissions and versions, then publishes all changes together. An exception discards the changes to the board. Any value you keep after the block is a local copy.
 
-## Concurrence et coopération
+Use normal Python operations such as assignment, indexing, `append`, `extend`, `+=`, `del`, loops and filters. A simple `x = ...` stays local. The `+` operator computes a value. Assign or mutate a value on the board to publish it.
 
-Garde les blocs courts : lis ou publie les données utiles, puis effectue calculs longs et outils à l'extérieur. Si un espace sélectionné change, la publication peut lever `SharedConflict` et ne publie rien. Ouvre un nouveau bloc, relis et réexamine l'action. Le corps n'est jamais rejoué automatiquement. Un effet extérieur déjà exécuté n'est pas annulé par un conflit.
+## Permissions and delegation
+
+```python
+h = await task.spawn('Contribute to the shared tasks',
+    access={'brief': 'read', 'tasks': 'write', 'info': 'append'})
+# task.fork also accepts access=...
+```
+
+- `read` allows inspection only.
+- `append` allows adding items to the end of a list and new keys to a dictionary while preserving all existing entries.
+- `write` allows adding, replacing and deleting items, including nested entries.
+
+Without `access`, a child has no access to the board. A child can pass on only permissions it holds. Forks cannot delegate, even with access to shared spaces. When a fork starts from an older checkpoint, its private variables come from that checkpoint and the board stays current.
+
+## Concurrency and cooperation
+
+Keep blocks short. Read or publish the data you need, then do expensive work and call tools outside the block. If a selected space changes, publication can raise `SharedConflict` and discard all changes. Open a new block, reread the data and reconsider the action. The host never replays the block automatically. A conflict cannot undo an external effect.
 
 ```python
 try:
@@ -46,28 +46,28 @@ try:
                 row['state'] = 'doing'
                 break
 except SharedConflict:
-    # La liste a changé : relire avant de choisir de nouveau.
+    # The list changed. Read it again before making another choice.
     pass
 ```
 
-Les champs des tâches et leur organisation sont libres. Si un champ désigne un propriétaire, respecte cette convention; le runtime vérifie les droits sur l'espace, pas le sens métier du champ. Publie les sources des observations et le hash ou la version exacte des artefacts testés. Préserve les contradictions utiles plutôt que de remplacer une preuve par une affirmation.
+Choose your own task structure and fields. If a field identifies an owner, honor that convention. The runtime enforces space permissions and leaves the meaning of fields to you. Publish sources for observations and the exact hash or version of tested artifacts. Preserve useful conflicting evidence when reporting conclusions.
 
-Dans un espace classique, la version est celle de l’espace entier. Deux ajouts indépendants à une même liste peuvent donc entrer en conflit. Pour un tableau de tâches à répartir, utilise les lots versionnés ci-dessous.
+In a regular space, one version covers the entire space. Two independent additions to the same list can therefore conflict. To distribute tasks across agents, use versioned lots as described below.
 
-## Lots versionnés
+## Versioned lots
 
-Le principal crée un tableau de lots en choisissant un ID stable et unique par lot. Chaque valeur est un dictionnaire de données. Le tableau utilise un nom distinct des espaces classiques. Le principal peut ajouter de nouveaux lots en appelant à nouveau `create` avec des IDs inédits.
+The principal creates a board of lots with a stable, unique ID for each lot. Each value is a dictionary of data. Give the board a different name from any regular space. The principal can call `create` again with new IDs to add more lots.
 
 ```python
 await shared.lots.create('jobs', {
-    'T1': {'titre': 'Vérifier les index'},
-    'T2': {'titre': 'Rejouer les tests'},
+    'T1': {'title': 'Check the indexes'},
+    'T2': {'title': 'Rerun the tests'},
 })
-h = await task.spawn('Prendre un lot et publier son résultat',
-    access={'jobs': 'write'}, team_brief='Analyser les requêtes')
+h = await task.spawn('Claim a lot and publish its result',
+    access={'jobs': 'write'}, team_brief='Analyze the queries')
 ```
 
-Le worker peut lister les états, choisir un lot disponible puis le réserver. Fais le travail coûteux après la confirmation de la réservation.
+The worker can list the states, choose an available lot and reserve it. Wait for confirmation of the reservation before doing expensive work.
 
 ```python
 available = [lot for lot in await shared.lots.list('jobs') if lot['state'] == 'available']
@@ -77,37 +77,37 @@ if available:
         async with shared.lots('jobs', lot_id) as lots:
             lots.reserve(lot_id)
     except SharedConflict as error:
-        print(error.details)  # Relire la liste et choisir en fonction du motif.
+        print(error.details)  # Read the list again and use the reason to guide your choice.
 ```
 
-- `lots[lot_id]` contient une copie des données du lot. `lots.metadata(lot_id)` donne l’ID, la version, l’état et le propriétaire vus à l’ouverture.
-- L’hôte garde les versions et l’identité de l’appelant. Il vérifie la version de tous les lots sélectionnés avant de publier, y compris les lots lus pour prendre une décision. Deux blocs sur des lots distincts peuvent aboutir si leurs conditions restent valides.
-- Un conflit sur un lot donne `space`, `id`, `reason`, `expectedVersion`, `currentVersion` et les métadonnées `current` observées au refus. Un bloc inconnu ou expiré demande une nouvelle lecture.
-- `write` permet de modifier un lot libre ou de le réserver. Un lot réservé est modifiable par son propriétaire et le principal. `lots.release(lot_id)` le rend disponible. Le propriétaire ou le principal peut libérer le lot, y compris après la fin du worker pour le principal. Les réservations restent dans le tableau jusqu’à leur libération ou jusqu’à la fin de la session.
-- Pour publier un résultat associé à un lot, modifie ses données dans un bloc court. Les changements sur plusieurs lots d’un même bloc s’appliquent ensemble. Sélectionne aussi le lot portant un éventuel quota ou une autre donnée qui conditionne l’opération.
+- `lots[lot_id]` contains a copy of the lot data. `lots.metadata(lot_id)` returns the ID, version, state and owner seen on entry.
+- The host tracks versions and the caller's identity. Before publishing, it checks the versions of all selected lots, including those read to make a decision. Two blocks on separate lots can both succeed if their conditions remain valid.
+- A lot conflict reports `space`, `id`, `reason`, `expectedVersion`, `currentVersion` and the `current` metadata at rejection. If the block has expired or is unknown, read the data again.
+- With `write`, you can edit an available lot or reserve it. Only the owner and the principal can edit a reserved lot or release it with `lots.release(lot_id)`. The principal can also release it after the worker finishes. Reservations last until release or the end of the session.
+- To publish a lot's result, edit its data in a short block. Changes to multiple lots in the same block take effect together. If a quota or another value affects the operation, also select the lot that holds that value.
 
-## Coordination ciblée
+## Team messages
 
-`team_brief` sur `task.spawn` ou `task.fork` publie un court résumé de mission. Un agent inscrit peut échanger avec son parent et les coéquipiers inscrits auprès du même parent. Un parent peut échanger avec les enfants qu’il a inscrits. Le propriétaire indiqué par `shared.lots.list` utilise le même ID que `team.roster()`.
+Set `team_brief` on `task.spawn` or `task.fork` to publish a short mission summary. A registered agent can exchange messages with its parent and teammates registered by that same parent. A parent can exchange messages with the children it registered. The owner in `shared.lots.list` has the same ID as in `team.roster()`.
 
 ```python
-await team.report('T1 en cours : je vérifie le plan de requête.')
-# Depuis un autre agent, retrouver le propriétaire du lot et lui proposer une aide.
+await team.report('T1 in progress. I am checking the query plan.')
+# From another agent, find the lot owner and offer help.
 lot = next((row for row in await shared.lots.list('jobs') if row['id'] == 'T1'), None)
 if lot:
     peer = next((row for row in await team.roster()
                  if row['id'] == lot['owner'] and row['status'] == 'running'), None)
     if peer:
-        await team.send(peer['id'], 'J’ai un cas de test utile pour T1.')
+        await team.send(peer['id'], 'I have a useful test case for T1.')
 messages = await team.messages()
 ```
 
-Choisis le destinataire concerné et précise le lot et l’information utile. Le prochain appel modèle du destinataire peut afficher un avis avec le nombre de messages non lus et leurs heures d’arrivée en UTC. Lis `await team.messages(unread=True)` au moment utile. Chaque message retourné contient `receivedAt` et son numéro `seq`. Une lecture marque comme reçus les messages entrants effectivement retournés, même avec un filtre. `await team.messages()` donne aussi l’historique des échanges envoyés ou reçus. Utilise `after=dernier_seq` pour parcourir cet historique par pages.
+Choose the relevant recipient and mention the lot and the information they need. The recipient's next model call may show the number of unread messages and their arrival times in UTC. Read `await team.messages(unread=True)` when useful. Each message includes `receivedAt` and its sequence number `seq`. Reading marks only the incoming messages returned as received, even when filtering. Use `await team.messages()` for the history of sent and received messages and `after=last_seq` to page through it.
 
-Par défaut, le rappel revient tous les cinq appels modèle du destinataire tant qu’il reste des messages à lire. Les nouvelles arrivées dans une boîte qui a déjà des messages non lus rejoignent le prochain rappel. À la fin du travail, Octave peut différer une fois la remise pour proposer une dernière lecture. Si tu as déjà le nécessaire, tu peux remettre une deuxième fois. Le réglage CLI `HARNESS_TEAM_REMINDER_EVERY` change l’intervalle, et `0` conserve la consultation manuelle. Les missions, progressions et messages de l’équipe vivent le temps du tour. La vue d’équipe montre ce que les agents publient pour se coordonner.
+By default, reminders repeat every five model calls by the recipient while unread messages remain. New messages in an inbox with unread messages join the next reminder. Octave may defer submission once for a final read. If you already have what you need, submit again. The CLI setting `HARNESS_TEAM_REMINDER_EVERY` controls the interval. Set it to `0` to check manually. Team missions, progress and messages last for the turn. The team view shows what agents publish to coordinate.
 
-## Valeurs et limites
+## Values and limits
 
-Partage des listes, dictionnaires à clés texte, chaînes, booléens, nombres finis et `None`. Les entiers doivent tenir exactement sur 53 bits. Fonctions, générateurs, connexions et tâches asyncio restent locaux. Référence les gros fichiers/logs : une vue ou publication est limitée à 1 Mio et à 16 espaces par bloc. Un bloc expire après cinq minutes.
+Share lists, dictionaries with string keys, strings, booleans, finite numbers and `None`. Integers must fit exactly in 53 bits. Functions, generators, connections and asyncio tasks stay local. Reference large files and logs by location. Reads and publications are limited to 1 MiB and 16 spaces per block. A block expires after five minutes.
 
-`SharedPermissionError` indique un droit insuffisant; `SharedValueError`, un nom, type ou volume invalide. Les droits concernent le tableau et ne constituent pas une sandbox du Python ou des commandes système. Ils ne retirent pas les données déjà lues.
+`SharedPermissionError` means you lack permission. `SharedValueError` indicates an invalid name, type or size. Permissions apply to the board. They do not isolate Python or system commands or revoke previously read data.
