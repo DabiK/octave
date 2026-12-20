@@ -119,7 +119,7 @@ export interface AppState {
    * Message en cours de chaque agent, pour sa réflexion : longueur de son fil au début du message (`at`) et,
    * dès que de la réflexion est arrivée, clé de sa section.
    */
-  thinking: Record<string, { at: number; key?: string }>;
+  thinking: Record<string, { at: number; item?: Extract<ThreadItem, { kind: "thinking" }> }>;
   /** Tours dont le résultat est déjà affiché. */
   results: Record<string, true>;
   /** Trames qui ont fait lever le réducteur et ont été écartées. */

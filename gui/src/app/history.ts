@@ -1,14 +1,25 @@
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useMemo, useState } from "preact/hooks";
 import { formatRoute, parseRoute } from "./route.ts";
 import type { Route } from "./route.ts";
 
 const current = () => parseRoute(location.pathname, location.search);
 const changed = "octave:navigation";
 
+let opening: AbortController | undefined;
+export function cancelOpening() {
+  opening?.abort();
+  opening = undefined;
+}
+export function beginOpening(): AbortSignal {
+  cancelOpening();
+  opening = new AbortController();
+  return opening.signal;
+}
+
 export function useRoute(): Route {
-  const [route, setRoute] = useState(current);
+  const [, refresh] = useState(0);
   useLayoutEffect(() => {
-    const read = () => setRoute(current());
+    const read = () => refresh(value => value + 1);
     addEventListener("popstate", read);
     addEventListener(changed, read);
     return () => {
@@ -16,10 +27,12 @@ export function useRoute(): Route {
       removeEventListener(changed, read);
     };
   }, []);
-  return route;
+  // La bascule de moteur publie l'adresse et les nouvelles propriétés dans le même rendu.
+  return useMemo(current, [location.pathname, location.search]);
 }
 
 export function navigate(route: Route, { replace = false } = {}): void {
+  cancelOpening();
   const address = formatRoute(route);
   if (address === location.pathname + location.search) return;
   if (replace) history.replaceState(history.state, "", address);

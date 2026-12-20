@@ -31,12 +31,12 @@ export function markReload(storage: Marks | undefined, address: string): boolean
 }
 
 /**
- * Adresse d'une session que le moteur de la page ne sert pas. Vivante ailleurs (ou sans lanceur pour le savoir) : on la rouvre
- * sur son moteur, une seule fois par adresse (`mark`). Sinon on la relit dans son journal ; sans lanceur, l'adresse est inconnue.
+ * Adresse d'une session que le moteur de la page ne sert pas. Le lanceur peut rejoindre le moteur sans changer de
+ * document. Sans lanceur, un seul rechargement est tenté pour éviter les boucles.
  */
 export function otherSessionStep(live: boolean, hasLauncher: boolean, mark: () => boolean): "open" | "assign" | "read" | "unknown" {
-  if ((live || !hasLauncher) && mark()) return hasLauncher ? "open" : "assign";
-  return hasLauncher ? "read" : "unknown";
+  if (hasLauncher) return live ? "open" : "read";
+  return mark() ? "assign" : "unknown";
 }
 
 type Reading = { id: string; journal?: Journal; error?: string; unknown?: boolean };
@@ -47,7 +47,6 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
   const id = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
   const [reading, setReading] = useState<Reading>();
   const live = !!id && home?.live.includes(id);
-  const folder = live ? home?.sessions.find(item => item.id === id)?.folder : undefined;
   const address = id && (live || !launcher) ? formatRoute(route) : undefined;
   const ready = !!sessionId && (!launcher || !!home || !!homeError);
 
@@ -61,7 +60,6 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
     let active = true;
     setReading({ id });
     const read = async () => {
-      let journal: Journal | undefined;
       try {
         let storage: Marks | undefined;
         try { storage = sessionStorage; } catch { /* Stockage refusé : aucun rechargement. */ }
@@ -69,13 +67,10 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
         if (step === "assign") { location.assign(formatRoute(route)); return; }
         if (step === "unknown" || !launcher) { setReading({ id, unknown: true }); return; }
         if (step === "open") {
-          // La liste des conversations récentes peut omettre un moteur toujours vivant.
-          const project = folder ?? (journal = await launcher.journal(id)).session.folder;
-          if (!active) return;
-          try { await launcher.open(project, { resume: id, restoreView: true }); return; }
+          try { await launcher.open({ live: id }, { restoreView: true }); return; }
           catch { /* Si le moteur vient de disparaître, tenter la lecture du journal. */ }
         }
-        journal ??= await launcher.journal(id);
+        const journal = await launcher.journal(id);
         if (active) setReading({ id, journal });
       } catch (cause) {
         const error = cause instanceof Error ? cause.message : "Unreadable log.";
@@ -84,7 +79,7 @@ export function useOtherSession(route: Route, sessionId: string | undefined, lau
     };
     void read();
     return () => { active = false; };
-  }, [id, ready, address, folder, launcher]);
+  }, [id, ready, address, launcher]);
 
   return id ? reading?.id === id ? reading : { id } : undefined;
 }

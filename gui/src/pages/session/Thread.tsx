@@ -2,11 +2,12 @@ import { AgentMark, AgentResult, answerPreview } from "../../components/thread/A
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { formatDuration, plural, retryNotice } from "../../lib/format.ts";
 import { compactionNote } from "../../lib/context.ts";
-import { useNow } from "../../hooks/index.ts";
+import { useStreamingText } from "../../hooks/index.ts";
+import type { Store } from "../../store/store.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
 import { working } from "../../store/state.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../../store/state.ts";
-import { CellCode, CellOutput, cellState, foldAttributes } from "../../components/thread/CellParts.tsx";
+import { CellCode, CellOutput, CellDuration, foldAttributes } from "../../components/thread/CellParts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
@@ -14,6 +15,7 @@ import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
+  store?: Store;
   state: AppState;
   live: boolean;
   updateTarget?: string;
@@ -30,7 +32,7 @@ interface Props {
   historyNote?: string;
 }
 
-function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () => void }) {
+function CellStep({ cell, onOpen }: { cell: Cell; onOpen?: () => void }) {
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? cell.status === "running";
   const bad = cell.status === "error";
@@ -41,7 +43,7 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
       <button class="step-head" {...fold.head} onClick={() => setChosen(!open)}>
         <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span class="ellipsis">{title}</span>
-        <span class="step-meta">{cellState(cell, now)}</span>
+        <span class="step-meta"><CellDuration cell={cell} /></span>
       </button>
       {open && (
         <div class="step-body" {...fold.body}>
@@ -55,10 +57,12 @@ function CellStep({ cell, now, onOpen }: { cell: Cell; now: number; onOpen?: () 
 }
 
 /** Réflexion lisible d'un message : repliée par défaut pour ne pas noyer le fil, dépliable à la demande. */
-function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }> }) {
+function ThinkingStep({ item, store, agentId, onGrow }: {
+  item: Extract<ThreadItem, { kind: "thinking" }>; store?: Store; agentId: string; onGrow?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const fold = foldAttributes(useId(), open);
-  const words = useMemo(() => item.text.split(/\s+/).filter(Boolean).length, [item.text]);
+  const words = useMemo(() => item.live ? 0 : item.text.split(/\s+/).filter(Boolean).length, [item.live, item.text]);
   return (
     <div class={`step thinking ${open ? "open" : ""}`}>
       <button class="step-head" {...fold.head} onClick={() => setOpen(!open)}>
@@ -68,7 +72,9 @@ function ThinkingStep({ item }: { item: Extract<ThreadItem, { kind: "thinking" }
       </button>
       {open && (
         <div class="step-body" {...fold.body}>
-          <Markdown text={item.text} class="thinking-text" />
+          {item.live && store && onGrow
+            ? <StreamingResponse store={store} agentId={agentId} thought={item} onGrow={onGrow} />
+            : <Markdown text={item.text} class="thinking-text" />}
           <span class="muted small">Received live. The log does not store it, so it disappears when you reload the page.</span>
         </div>
       )}
@@ -140,16 +146,12 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
   );
 }
 
-/**
- * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
- * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
- */
-function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, onOpenAgent, archived }: {
-  state: AppState; main: boolean; agentId: string; now: number; onOpenCells?: (agentId: string, cell?: string) => void; onOpenAgent?: Props["onOpenAgent"]; archived: boolean;
+// Le réducteur peut compléter un extrait et sa remise en place, sans changer la référence du message.
+function MessageTurn({ item, main, archived }: {
+  item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean; archived: boolean;
 }) {
-  switch (item.kind) {
-    case "user": return (
-      <div key={item.key} class="turn user">
+  return useMemo(() => item.kind === "user" ? (
+      <div class="turn user">
         <article class="bubble" aria-label={main ? "Your message" : "Instruction"}>
           {item.steer && <div class="muted small">Steering message during the turn</div>}
           <span class="pre-wrap">{item.text}</span>
@@ -157,18 +159,29 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
         </article>
         <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy message"} /></div>
       </div>
-    );
-    case "assistant": return (
-      <div key={item.key} class="column gap turn assistant">
+    ) : (
+      <div class="column gap turn assistant">
         <Markdown text={item.text} label="Response" />
         {item.truncated && <div class="muted small">{main && !archived ? "Log excerpt. The full response will appear when the turn ends." : "Log excerpt."}</div>}
         {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy response"} /></div>}
         <Remise item={item} />
       </div>
-    );
+    ), [item, main, archived, item.text, item.truncated, item.kind === "user" ? item.steer : item.task]);
+}
+
+/**
+ * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
+ * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
+ */
+function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onOpenCells, onOpenAgent, archived }: {
+  state: AppState; main: boolean; agentId: string; store?: Store; onGrow?: () => void; onOpenCells?: (agentId: string, cell?: string) => void; onOpenAgent?: Props["onOpenAgent"]; archived: boolean;
+}) {
+  switch (item.kind) {
+    case "user":
+    case "assistant": return <MessageTurn key={item.key} item={item} main={main} archived={archived} />;
     case "cell": {
       const cell = state.cells[item.cell];
-      return cell ? <CellStep key={item.key} cell={cell} now={now} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
+      return cell ? <CellStep key={item.key} cell={cell} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
     }
     case "delegation": {
       const agent = state.agents[item.agentId];
@@ -204,7 +217,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
     );
     case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Turn interrupted." : "Turn interrupted. History and Python state are preserved."}</div>;
     case "note": return <div key={item.key} class="aside">{item.text}</div>;
-    case "thinking": return <ThinkingStep key={item.key} item={item} />;
+    case "thinking": return <ThinkingStep key={item.key} item={item} store={store} agentId={agentId} onGrow={onGrow} />;
     case "compaction": return <div key={item.key} class="aside">{compactionNote(item)}</div>;
   }
 }
@@ -213,18 +226,36 @@ function atEnd(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
 }
 
-export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOpenCells, onOpenAgent, agentId = "main", history = [], historyNote }: Props) {
+/** Seul le texte en train de s'allonger suit les mises à jour intermédiaires de cet agent. */
+function StreamingResponse({ store, agentId, onGrow, thought }: {
+  store: Store; agentId: string; onGrow(): void; thought?: { text: string };
+}) {
+  const text = useStreamingText(store, agentId, thought);
+  // Le fil assure déjà le défilement au montage et au changement d'agent.
+  const previous = useRef(text);
+  useLayoutEffect(() => {
+    if (previous.current !== text) onGrow();
+    previous.current = text;
+  }, [text]);
+  if (thought) return <Markdown text={thought.text} class="thinking-text" />;
+  return text ? <div aria-live="off"><Markdown text={text} class="streaming" label="Responding" /></div> : null;
+}
+
+export function Thread({ store, state, live, waiting, updateTarget, onUpdateShown, onOpenCells, onOpenAgent, agentId = "main", history = [], historyNote }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
-  const now = useNow(running);
   const streaming = state.streaming[agentId];
   // Une réflexion en cours dit déjà que l'agent réfléchit.
   const thinking = items.some(item => item.kind === "thinking" && item.live);
   // Un autre agent ouvert repart du bas de son fil, quelle que soit la position lue dans le précédent.
   const shown = useRef(agentId);
+  const followEnd = () => {
+    const element = scroller.current;
+    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+  };
   useLayoutEffect(() => {
     const element = scroller.current;
     if (shown.current !== agentId) { shown.current = agentId; pinned.current = true; }
@@ -236,7 +267,7 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
         pinned.current = atEnd(element);
       }
       onUpdateShown?.();
-    } else if (element && pinned.current) element.scrollTop = element.scrollHeight;
+    } else followEnd();
   });
   const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
   // Fils des sessions reprises : les éléments sans widget restent mémorisés sur la lignée, et chaque widget suit l'état
@@ -245,9 +276,9 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
   const earlierNodes = useMemo(() => history.map(segment => ({
     segment,
     nodes: segment.state.thread.map(item => item.kind === "widget" ? null
-      : threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true })),
+      : threadItem(item, { state: segment.state, main: true, agentId: "main", archived: true })),
     markers: new Map(segment.state.thread.flatMap(item => item.kind === "widget"
-      ? [[item.key, threadItem(item, { state: segment.state, main: true, agentId: "main", now: 0, archived: true })] as const]
+      ? [[item.key, threadItem(item, { state: segment.state, main: true, agentId: "main", archived: true })] as const]
       : [])),
   })), [history]);
   const earlierWidgetIds = useMemo(
@@ -270,7 +301,7 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
     </>
   );
   // Un widget déjà rendu dans l'historique n'apparaît pas une seconde fois en fin de fil courant.
-  const visibleItems = main ? items.filter(item => !(item.kind === "widget" && shownInHistory.has(item.id))) : items;
+  const visibleItems = main && shownInHistory.size ? items.filter(item => !(item.kind === "widget" && shownInHistory.has(item.id))) : items;
   return (
     <div class="scroll" ref={scroller} onScroll={event => {
       pinned.current = atEnd(event.currentTarget);
@@ -284,7 +315,10 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
         )}
         {main && historyNote && <div class="aside" role="status">{historyNote}</div>}
         {main && earlier}
-        {visibleItems.map(item => threadItem(item, { state, main, agentId, now, onOpenCells, onOpenAgent, archived: false }))}
+        {/* Pendant une réponse, le navigateur peut réutiliser la mise en page du bloc précédent. */}
+        <div class="thread-items">
+          {visibleItems.map(item => threadItem(item, { state, main, agentId, store, onGrow: followEnd, onOpenCells, onOpenAgent, archived: false }))}
+        </div>
         {!main && who && <AgentResult agent={who} />}
         {main && state.pendingSteers.map(item => (
           <div key={item.key} class="bubble pending" role="status">
@@ -292,7 +326,7 @@ export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOp
             <span class="pre-wrap">{item.text}</span>
           </div>
         ))}
-        {streaming && <div aria-live="off"><Markdown text={streaming} class="streaming" label="Responding" /></div>}
+        {streaming && store && <StreamingResponse key={agentId} store={store} agentId={agentId} onGrow={followEnd} />}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
           {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Thinking…</div>}
           {!main && who && working(who) && !streaming && live && <div class="aside">{who.name} is working…</div>}

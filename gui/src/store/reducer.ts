@@ -68,15 +68,15 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
   const current = state.thinking[agentId];
   if (text) {
     const line = lineOf(state, agentId);
-    const item = current?.key === undefined ? undefined : line.find(entry => entry.key === current.key);
-    if (item?.kind === "thinking") { item.text = text; item.live = true; item.partial = false; }
+    const item = current?.item;
+    if (item) { item.text = text; item.live = true; item.partial = false; }
     else {
       const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
       const at = Math.min(current?.at ?? line.length, line.length);
       line.splice(at, 0, section);
       // Les échecs du principal sont rangés par index dans son fil : ceux d'après la section reculent d'un rang.
       if (line === state.thread) for (const [turn, index] of Object.entries(state.failures)) if (index >= at) state.failures[turn] = index + 1;
-      state.thinking[agentId] = { at, key: section.key };
+      state.thinking[agentId] = { at, item: section };
     }
   }
   if (type === "message_end") endThinking(state, agentId);
@@ -86,9 +86,7 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
 function endThinking(state: AppState, agentId: string): void {
   const current = state.thinking[agentId];
   delete state.thinking[agentId];
-  if (current?.key === undefined) return;
-  const item = (agentId === "main" ? state.thread : state.conversations[agentId])?.find(entry => entry.key === current.key);
-  if (item?.kind === "thinking") item.live = false;
+  if (current?.item) current.item.live = false;
 }
 
 /** `host` : cellule lancée par l'hôte hors de tout appel d'outil (amorçage du runtime). Elle reste hors du fil. */
@@ -516,9 +514,8 @@ function apply(state: AppState, frame: Frame): void {
       state.streaming = {};
       // Coupure : les sections en cours se figent, incomplètes. Si leur message continue, sa prochaine trame les reprend ;
       // s'il s'est terminé pendant la coupure, le `model_started` de l'appel suivant, relu dans le journal, les clôt.
-      for (const [id, current] of Object.entries(state.thinking)) {
-        const item = (id === "main" ? state.thread : state.conversations[id])?.find(entry => entry.key === current.key);
-        if (item?.kind === "thinking" && item.live) { item.live = false; item.partial = true; }
+      for (const { item } of Object.values(state.thinking)) {
+        if (item?.live) { item.live = false; item.partial = true; }
       }
       agent(state, "main").model = frame.model;
       // Les questions sont éphémères : le moteur renvoie après `live` celles qui restent ouvertes.

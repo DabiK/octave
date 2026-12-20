@@ -43,3 +43,57 @@ function fakeParent(): Element {
     removeChild(child: unknown) { node.childNodes = node.childNodes.filter(other => other !== child); node.firstChild = node.childNodes[0] ?? null; return child; } };
   return node as unknown as Element;
 }
+
+function update(text: string, agentId = "main") {
+  return { type: "agent", agentId, event: { type: "message_update",
+    message: { role: "assistant", content: [{ type: "text", text }] } } } as const;
+}
+
+test("le texte en cours change sans redessiner la page, sauf à son apparition et à sa disparition", () => {
+  const store = createStore();
+  let renders = 0;
+  function Page() { useStore(store.page); renders++; return null; }
+  const parent = fakeParent();
+  act(() => { render(h(Page, {}), parent); });
+  act(() => { store.receive(update("A")); });
+  assert.equal(renders, 2);
+  const texts: string[] = [];
+  const stop = store.subscribe(() => texts.push(store.state.streaming.main ?? ""));
+  act(() => { store.receive(update("AB")); });
+  act(() => { store.receive(update("ABC")); });
+  assert.deepEqual(texts, ["AB", "ABC"]);
+  assert.equal(renders, 2);
+  act(() => { store.receive(update("")); });
+  assert.equal(renders, 3);
+  act(() => { store.receive(update("D")); });
+  act(() => { store.receive({ type: "agent", agentId: "main", event: { type: "message_end" } }); });
+  assert.equal(renders, 5);
+  stop();
+  act(() => { render(null, parent); });
+});
+
+test("une notification groupée conserve les changements de la page et les sections de réflexion", () => {
+  const queue: (() => void)[] = [];
+  const store = createStore(flush => queue.push(flush));
+  const flush = () => { assert.equal(queue.length, 1); queue.shift()!(); };
+  store.receive(update("A", "worker"));
+  flush();
+  const before = store.page.version;
+  store.receive(update("AB", "worker"));
+  store.setConnection({ phase: "live" });
+  store.receive(update("ABC", "worker"));
+  flush();
+  assert.ok(store.page.version > before);
+  const connected = store.page.version;
+  store.receive(update("ABCD", "worker"));
+  flush();
+  assert.equal(store.page.version, connected);
+  for (const thinking of ["one", "two"]) {
+    const version = store.page.version;
+    store.receive({type: "agent", agentId: "worker", event: {type: "message_update", message: {role: "assistant",
+      content: [{type: "thinking", thinking}, {type: "text", text: "ABCDE"}]}}});
+    flush();
+    if (thinking === "one") assert.ok(store.page.version > version);
+    else assert.equal(store.page.version, version);
+  }
+});

@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { restoredDraft } from "../lib/format.ts";
 import type { Launcher } from "../protocol/launcher.ts";
 import { historySegments, lineageTitle, loadLineage } from "../store/lineage.ts";
 import type { HistorySegment, Lineage } from "../store/lineage.ts";
-import type { Store } from "../store/store.ts";
+import type { Store, Subscription } from "../store/store.ts";
 
 /** Redessine le composant à chaque notification du store. Les vues lisent ensuite `store.state`. */
-export function useStore(store: Store): number {
+export function useStore(store: Subscription): number {
   const [, refresh] = useState(0);
   const rendered = store.version;
   useEffect(() => followStore(store, rendered, refresh), [store]);
@@ -17,10 +17,23 @@ export function useStore(store: Store): number {
  * Abonne une vue au store et rattrape ce qui a été publié entre son rendu et l'abonnement : le client démarre juste
  * après le premier rendu, et un passage en direct publié avant l'effet laisserait sinon la page « Hors ligne ».
  */
-export function followStore(store: Store, rendered: number, refresh: (version: number) => void): () => void {
+export function followStore(store: Subscription, rendered: number, refresh: (version: number) => void): () => void {
   const unsubscribe = store.subscribe(() => refresh(store.version));
   if (store.version !== rendered) refresh(store.version);
   return unsubscribe;
+}
+
+/** La réponse et son aperçu suivent le texte de leur seul agent entre deux rendus de la page. */
+export function useStreamingText(store: Store, agentId: string, thought?: { text: string }) {
+  const text = thought?.text ?? store.state.streaming[agentId];
+  const [, refresh] = useState(text);
+  useLayoutEffect(() => {
+    const read = () => refresh(thought?.text ?? store.state.streaming[agentId]);
+    const stop = store.subscribe(read);
+    read();
+    return stop;
+  }, [store, agentId, thought]);
+  return text;
 }
 
 /** Horloge qui avance tant que `active` est vrai, pour les comptes à rebours et les durées en cours. */

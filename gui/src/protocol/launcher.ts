@@ -1,5 +1,5 @@
 // Accueil et lancement de sessions : demandes au lanceur local (gui/server), authentifiées par le secret de cette page.
-// Changer de session recharge la page sur un nouveau lien : chaque page n'est autorisée à joindre que son propre moteur.
+// Chaque moteur reçoit un nouveau droit d'accès, même quand la barre des sessions reste montée.
 
 import { SESSION_ID } from "../../session-id.ts";
 import { parseWorkflows } from "./workflows.ts";
@@ -70,12 +70,14 @@ export interface Launcher {
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
    */
-  open(folder: string, options?: { resume?: string; restoreView?: boolean; message?: string; model?: string; effort?: string }): Promise<void>;
+  open(folder: string | { live: string }, options?: { resume?: string; restoreView?: boolean; message?: string; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
-export function createLauncher(secret: string, navigate = (link: string, replace: boolean) => replace ? location.replace(link) : location.assign(link)): Launcher {
+export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void) => void | Promise<void>;
+
+export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal): Launcher {
   const post = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
     if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Launcher unavailable.");
@@ -110,26 +112,31 @@ export function createLauncher(secret: string, navigate = (link: string, replace
       return reply.folder;
     },
     async open(folder, options = {}) {
+      const signal = begin();
       const current = options.restoreView ? location.href : undefined;
-      const reply = await post("/api/start", { folder, ...(options.resume ? { resume: options.resume } : {}),
-        ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) });
+      const reply = await post("/api/start", typeof folder === "object" ? folder : { folder, ...(options.resume ? { resume: options.resume } : {}),
+        ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) }, signal)
+        .catch(cause => { if (!signal.aborted) throw cause; });
+      if (signal.aborted) return;
       const link = fields(reply) && text(reply.link) ? reply.link : undefined;
       if (!link || !(link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`))) throw new Error("Invalid launcher response.");
       const target = new URL(link);
       const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
-      if (options.message?.trim() && engine) {
+      if (!engine) throw new Error("Invalid launcher response.");
+      const remember = () => {
+        if (!options.message?.trim()) return;
         const session = target.pathname.split("/")[2];
         try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
-      }
+      };
       // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.
       if (current) {
         if (location.href !== current) return;
-        if (target.pathname === `/sessions/${options.resume}`) {
+        if (target.pathname === `/sessions/${typeof folder === "string" ? options.resume : folder.live}`) {
           target.pathname = location.pathname;
           target.search = location.search;
         }
       }
-      navigate(target.href, !!current);
+      await navigate(target.href, !!current, engine, signal, remember);
     },
   };
 }

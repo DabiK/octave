@@ -18,6 +18,11 @@ export class SessionList {
     this.search = sidebar.root.getByRole("searchbox", { name: "Search sessions" });
   }
 
+  /** Un remplacement du document ou de la barre ferait disparaître ce repère. */
+  async markSidebar(): Promise<void> {
+    await this.root.evaluate(element => element.setAttribute("data-original-sidebar", "true"));
+  }
+
   /** Noms des dossiers, dans l'ordre de la barre : les titres de la liste nommée par le titre « Sessions ». */
   get folderNames(): Locator { return this.root.getByRole("list", { name: "Sessions", exact: true }).getByRole("heading", { level: 3 }); }
 

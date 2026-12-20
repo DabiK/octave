@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { useNow } from "../../hooks/index.ts";
+import { useNow, useStreamingText } from "../../hooks/index.ts";
 import { ago, formatDuration, plural } from "../../lib/format.ts";
 import { working } from "../../store/state.ts";
 import type { AgentInfo, AppState } from "../../store/state.ts";
+import type { Store } from "../../store/store.ts";
 import { agentRows } from "../../store/sessions.ts";
 import { ChevronRight } from "../../components/content/icons.tsx";
 import { AgentMark, AgentStatus, answerPreview } from "../../components/thread/AgentResult.tsx";
@@ -68,7 +69,14 @@ function preview(state: AppState, agent: AgentInfo): string {
   return agent.error || answerPreview(agent) || agent.remaining?.[0] || message?.text || agent.objective || agent.model;
 }
 
+const cleanPreview = (text: string) => text.replace(/^#+\s*|\*\*/g, "");
+
+function StreamingPreview({ store, id }: { store: Store; id: string }) {
+  return <>{cleanPreview(useStreamingText(store, id) ?? "")}</>;
+}
+
 interface Props {
+  store?: Store;
   state: AppState;
   agentId?: string;
   live: boolean;
@@ -76,7 +84,7 @@ interface Props {
   onOpenCells?(id: string, key?: string): void;
 }
 
-export function Agents({ state, agentId, live, onSelect, onOpenCells }: Props) {
+export function Agents({ store, state, agentId, live, onSelect, onOpenCells }: Props) {
   const agent = agentId && Object.hasOwn(state.agents, agentId) ? state.agents[agentId] : undefined;
   const now = useNow(!agent && live, 30_000);
   const back = useRef<HTMLButtonElement>(null);
@@ -103,7 +111,7 @@ export function Agents({ state, agentId, live, onSelect, onOpenCells }: Props) {
         </div>
         {onOpenCells && agent.cells > 0 && <button class="btn" onClick={() => onOpenCells(agent.id)}>{plural(agent.cells, "cell")}</button>}
       </header>
-      <Thread key={agent.id} state={state} agentId={agent.id} live={live} onOpenCells={onOpenCells} onOpenAgent={onSelect} />
+      <Thread key={agent.id} store={store} state={state} agentId={agent.id} live={live} onOpenCells={onOpenCells} onOpenAgent={onSelect} />
       <div class="agent-foot">Read only · Instructions come from {parent
         ? <button onClick={() => onSelect(parent.id)}>{parent.name}</button> : "the main session"}</div>
     </div>
@@ -121,7 +129,8 @@ export function Agents({ state, agentId, live, onSelect, onOpenCells }: Props) {
             <AgentMark agent={item} />
             <span class="agent-identity">
               <span class="agent-name">{item.name}</span>
-              <span class="agent-preview">{preview(state, item).replace(/^#+\s*|\*\*/g, "")}</span>
+              <span class="agent-preview">{store && working(item) && state.streaming[item.id]
+                ? <StreamingPreview store={store} id={item.id} /> : cleanPreview(preview(state, item))}</span>
               {parent && <span class="agent-parent">From {parent.name}</span>}
             </span>
             <span class="agent-timing"><AgentStatus agent={item} />

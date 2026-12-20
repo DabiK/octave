@@ -4,7 +4,7 @@ Fonctionnalité: Adresses de la page
   Chaque vue de la page a son adresse : /sessions/{id} pour le fil de la session, /sessions/{id}/agents/{agent}
   pour la conversation d'un sous-agent, /sessions/{id}/cells pour les cellules, /sessions/new pour l'accueil et
   /settings pour les réglages. Recharger la page garde la vue, et Précédent ou Suivant passent d'une vue à l'autre.
-  Passer à une autre session vivante recharge toujours la page : chaque page ne joint que le moteur de sa session.
+  En changeant de session vivante, je garde la barre des conversations et je rejoins le moteur choisi.
   Les anciennes adresses en ?moteur= mènent à l'adresse de leur session.
 
   Scénario: l'adresse de la page nomme sa session
@@ -98,3 +98,26 @@ Fonctionnalité: Adresses de la page
     Quand je reviens à la session depuis l'avis d'adresse inconnue
     Alors l'adresse de la page est celle du fil de la session
     Et le fil de la session est affiché
+
+  Scénario: changer de moteur conserve la barre des conversations et isole les brouillons
+    Étant donné la session de la page « Analyse du parseur »
+    Et une autre session « Revue du parseur » servie par un second moteur du lanceur
+    Et l'interface ouverte sur la session
+    Quand je garde le brouillon « Brouillon A » dans la session
+    Et je cherche « parseur » dans la liste des sessions
+    Et je repère la barre des conversations
+    Et j'ouvre la session « Revue du parseur » dans la liste des sessions
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Et la barre des conversations reste en place avec la recherche « parseur »
+    Et la zone de saisie est vide
+    Quand je garde le brouillon « Brouillon B » dans la session
+    Et je reviens en arrière dans le navigateur
+    Alors l'onglet est en direct sur la session « Analyse du parseur »
+    Et la barre des conversations reste en place avec la recherche « parseur »
+    Et la zone de saisie contient « Brouillon A »
+    Quand j'avance dans le navigateur
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Et la barre des conversations reste en place avec la recherche « parseur »
+    Et la zone de saisie contient « Brouillon B »
+    Quand j'envoie le message « Sur le second moteur »
+    Alors le fil montre la réponse « Réponse à Sur le second moteur »
