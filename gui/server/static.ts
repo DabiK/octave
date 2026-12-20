@@ -14,6 +14,7 @@ export interface EngineAccess { url: string; token: string; id?: string; session
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
+  rename?(sessionId: string, name: string): Promise<void>;
   workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
   start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string>;
@@ -149,7 +150,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "home" | "rename" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
     const fields = await body(request, response, action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, page = find(pages, fields.launcher);
@@ -169,6 +170,15 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         if (request.socket.destroyed) closed.abort();
         const folder = await supervisor.pickFolder(pages.get(page)!, closed.signal);
         json(response, folder === undefined ? { cancelled: true } : { folder });
+        return;
+      }
+      if (action === "rename") {
+        if (!supervisor.rename) { refuse(response, 404, "Renaming is unavailable."); return; }
+        if (typeof fields.session !== "string" || !SESSION_ID.test(fields.session) || typeof fields.name !== "string") {
+          refuse(response, 400, "Invalid session or name."); return;
+        }
+        await supervisor.rename(fields.session, fields.name);
+        json(response, {});
         return;
       }
       if (action === "journal") {
@@ -239,6 +249,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
+      else if (pathname === "/api/rename") await supervise(request, response, "rename");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);

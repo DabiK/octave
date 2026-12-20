@@ -42,6 +42,7 @@ function conversationTitle(home: Home | undefined, from: string): string | undef
     seen.add(next);
     const session = byId.get(next);
     if (!session) break;
+    if (session.name) return session.name;
     if (session.title) title = session.title;
     next = session.resumedFrom;
   }
@@ -71,7 +72,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   if (currentId) {
     // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
     const folder = trimFolder(state.session?.cwd || home?.current || currentRow?.folder || "");
-    const title = (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "New session";
+    const title = home?.currentName || currentRow?.name || (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "New session";
     const current: SessionEntry = { id: currentId, kind: "current", title, folder };
     if (matches(current)) out.push(current);
   }
@@ -79,7 +80,7 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   for (const session of home?.sessions ?? []) {
     if (others >= limit) break;
     if (session.id === currentId || session.id === currentOrigin || out.some(entry => entry.id === session.id)) continue;
-    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
+    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
     if (!matches(entry)) continue;
     out.push(entry);
     others++;

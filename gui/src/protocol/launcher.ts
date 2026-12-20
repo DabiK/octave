@@ -6,10 +6,10 @@ import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
 /** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; resumedFrom?: string }
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
 
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -23,9 +23,10 @@ export function parseHome(value: unknown): Home | undefined {
     folders: value.folders.filter((item): item is RecentFolder => fields(item) && text(item.path) && text(item.openedAt) && count(item.sessions) && count(item.active)
       && (item.lastAt === undefined || text(item.lastAt))).map(({ path, openedAt, sessions, lastAt, active }) => ({ path, openedAt, sessions, active, ...(lastAt ? { lastAt } : {}) })),
     sessions: value.sessions.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder) && text(item.startedAt) && text(item.status) && text(item.model)
-      && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, resumedFrom }) => ({ id, folder, startedAt, status, model,
-        ...(title ? { title } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) })),
+      && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, name, resumedFrom }) => ({ id, folder, startedAt, status, model,
+        ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) })),
     ...(text(value.current) ? { current: value.current } : {}),
+    ...(text(value.currentName) ? { currentName: value.currentName } : {}),
     ...(text(value.currentSession) ? { currentSession: value.currentSession } : {}),
     live: Array.isArray(value.live) ? value.live.filter(text) : [],
     ...(fields(value.defaults) && text(value.defaults.model) && text(value.defaults.effort) ? { defaults: { model: value.defaults.model, effort: value.defaults.effort } } : {}),
@@ -51,6 +52,7 @@ export interface Journal { session: RecentSession; events: unknown[]; truncated:
 
 export interface Launcher {
   home(): Promise<Home>;
+  rename(sessionId: string, name: string): Promise<void>;
   workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
   /**
@@ -75,6 +77,7 @@ export function createLauncher(secret: string, navigate = (link: string, replace
       if (!home) throw new Error("Invalid launcher response.");
       return home;
     },
+    async rename(sessionId, name) { await post("/api/rename", { session: sessionId, name }); },
     async journal(sessionId) {
       const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;

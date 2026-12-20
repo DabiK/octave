@@ -47,10 +47,16 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const offered = useRef(false);
   const [home, setHome] = useState<HomeData>();
   const [homeError, setHomeError] = useState<string>();
+  const homeRequest = useRef(0);
   const readHome = () => {
     if (!launcher) return;
     setHomeError(undefined);
-    launcher.home().then(setHome, cause => setHomeError(cause instanceof Error ? cause.message : "Launcher unavailable."));
+    const request = ++homeRequest.current;
+    launcher.home().then(data => {
+      if (request === homeRequest.current) setHome(data);
+    }, cause => {
+      if (request === homeRequest.current) setHomeError(cause instanceof Error ? cause.message : "Launcher unavailable.");
+    });
   };
   // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
   useEffect(readHome, [launcher, state.session?.activity === "turn"]);
@@ -74,14 +80,15 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const returnToSession = () => openThread();
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien, et le titre de la conversation.
   const lineage = useLineage(launcher, state.session?.resumedFrom, state.session?.id, connection.phase === "live");
-  const title = (continuesConversation(state) ? lineage.title : undefined) || state.title;
+  const title = home?.currentName || (continuesConversation(state) ? lineage.title : undefined) || state.title;
+  const pastName = past && home?.sessions.find(session => session.id === past.id)?.name;
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
   useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding(true); } }, [unconnected]);
-  const pageTitle = page === "past" ? past?.journal?.session.title || pastState?.title
+  const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
     : page === "settings" ? "Settings" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
@@ -114,7 +121,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
     <div class="app" hidden={onboarding}>
       <Boundary name="Agents">
         <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : (view === "cells" || view === "thread") && agentId ? agentId : "main"} settingsOpen={page === "settings"}
-          homeOpen={page === "home"} recent={home} launcher={launcher} onHome={launcher ? openHome : undefined}
+          homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
           pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
           onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
           onSelect={id => openThread(id)} onSettings={openSettings} />
@@ -141,7 +148,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Past session">
           <Boundary name="Past session">
-            {past.journal && pastState ? <Past journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent || "main"} onClose={returnToSession} />
+            {past.journal && pastState ? <Past name={pastName} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent || "main"} onClose={returnToSession} />
               : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
                 {past.error && <button class="btn" onClick={returnToSession}>Close</button>}</div>}
           </Boundary>
