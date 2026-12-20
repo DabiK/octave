@@ -54,6 +54,7 @@ export type QuestionState = "open" | "answered" | "expired" | "lost";
 /** POC des widgets. `lost` : connu par le journal ou d'avant une coupure, sans contenu ; le moteur renvoie les ouverts. */
 export interface WidgetInfo { id: string; agentId: string; cellId: string | null; title: string; html: string; data: unknown; version: number; pinned: boolean;
   phase: "open" | "closed" | "lost" }
+export interface AgentUpdate { kind: "notification"; key: string; text: string }
 export type ThreadItem =
   | { kind: "user"; key: string; turnId: string | null; text: string; truncated: boolean; steer: boolean }
   | { kind: "assistant"; key: string; turnId: string | null; text: string; truncated: boolean; task?: TaskResult }
@@ -61,7 +62,7 @@ export type ThreadItem =
   | { kind: "delegation"; key: string; agentId: string }
   | { kind: "handoff"; key: string; agentId: string }
   | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
-  | { kind: "notification"; key: string; text: string }
+  | AgentUpdate
   | { kind: "widget"; key: string; id: string }
   /** Tour lancé par des widgets que l'agent a choisis pour le réveiller : ni texte ni message de la personne. */
   | { kind: "wake"; key: string; turnId: string | null; widgets: { id: string; events: number }[] }
@@ -92,6 +93,8 @@ export interface AppState {
   agents: Record<string, AgentInfo>;
   agentOrder: string[];
   thread: ThreadItem[];
+  /** Dernière prise de parole en direct, déjà présente dans le fil. */
+  latestUpdate?: AgentUpdate;
   /** Conversation de chaque sous-agent : consignes reçues, réponses, cellules et délégations, comme le fil du principal. */
   conversations: Record<string, ThreadItem[]>;
   cells: Record<string, Cell>;
