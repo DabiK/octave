@@ -15,6 +15,7 @@ import { needsConnection } from "../store/reducer.ts";
 import { continuesConversation } from "../store/sessions.ts";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
+import { UpdateCapsule } from "../components/thread/UpdateCapsule.tsx";
 import { Thread } from "../pages/session/Thread.tsx";
 import { Variables } from "../pages/session/Variables.tsx";
 import { Lots } from "../pages/session/Lots.tsx";
@@ -78,6 +79,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
     if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
   };
   const returnToSession = () => openThread();
+  const [updateTarget, setUpdateTarget] = useState<string>();
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien, et le titre de la conversation.
   const lineage = useLineage(launcher, state.session?.resumedFrom, state.session?.id, connection.phase === "live");
   const title = home?.currentName || (continuesConversation(state) ? lineage.title : undefined) || state.title;
@@ -156,16 +158,21 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       )}
       <WidgetHostContext.Provider value={widgetHost}>
       <main class="main" hidden={page !== "session"}>
-        <header class="topbar">
-          <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
-          <div class="grow" />
-          <nav class="tabs" aria-label="Session views">
-            {tab("thread", "Thread")}
-            {tab("cells", `Cells · ${state.cellCount}`)}
-            {tab("variables", "Variables")}
-            {tab("lots", "Lots")}
-            {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
-          </nav>
+        <header class="topbar session-bar">
+          <div class="session-tools">
+            <h1 class="title ellipsis">{child ? <><span class="muted">{title || "New session"} › </span>{child.name}</> : title || "New session"}</h1>
+            <UpdateCapsule key={sessionId} latest={state.latestUpdate} onShow={key => {
+              setUpdateTarget(key);
+              openThread();
+            }} />
+            <nav class="tabs" aria-label="Session views">
+              {tab("thread", "Thread")}
+              {tab("cells", `Cells · ${state.cellCount}`)}
+              {tab("variables", "Variables")}
+              {tab("lots", "Lots")}
+              {tab("branches", state.branches?.length && state.session?.activity === "turn" ? `Branches · ${state.branches.length}` : "Branches")}
+            </nav>
+          </div>
         </header>
         <Boundary name="Sign in">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
@@ -175,7 +182,8 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
             <CellsPeek launcher={launcher} visible={page === "session" && view === "thread"} state={state} agentId={child?.id ?? "main"} onOpenCells={openCells} />
           </Boundary>
           <Boundary name="Thread">
-            <Thread state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
+            <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
+              state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
           </Boundary>
           {state.settings && !state.settings.available && (
             <div class="access" role="alert">

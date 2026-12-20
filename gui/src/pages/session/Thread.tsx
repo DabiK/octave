@@ -14,6 +14,8 @@ import { wakeLine } from "../../store/widget-labels.ts";
 interface Props {
   state: AppState;
   live: boolean;
+  updateTarget?: string;
+  onUpdateShown?(): void;
   /** Phrase d'attente quand le fil est vide. */
   waiting?: string;
   onOpenCells(agentId: string, cell?: string): void;
@@ -168,7 +170,12 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
       return agent ? <Handoff key={item.key} agent={agent} onOpenCells={onOpenCells && (() => onOpenCells(agent.id))} /> : null;
     }
     case "question": return <QuestionHistory key={item.key} item={item} />;
-    case "notification": return <div key={item.key} class="aside">{item.text}</div>;
+    case "notification": return (
+      <article key={item.key} class="thread-update" aria-label="Octave update" tabIndex={-1} data-update={archived ? undefined : item.key}>
+        <span class="update-mark" aria-hidden="true" />
+        <span class="pre-wrap">{item.text}</span>
+      </article>
+    );
     case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
     case "wake": return (
       <div key={item.key} class="aside" role="note" aria-label="Turn started by a widget">
@@ -192,7 +199,11 @@ function threadItem(item: ThreadItem, { state, main, agentId, now, onOpenCells, 
   }
 }
 
-export function Thread({ state, live, waiting, onOpenCells, agentId = "main", history = [], historyNote }: Props) {
+function atEnd(element: HTMLElement): boolean {
+  return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+}
+
+export function Thread({ state, live, waiting, updateTarget, onUpdateShown, onOpenCells, agentId = "main", history = [], historyNote }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -207,7 +218,15 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
   useLayoutEffect(() => {
     const element = scroller.current;
     if (shown.current !== agentId) { shown.current = agentId; pinned.current = true; }
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+    if (element && main && updateTarget) {
+      const update = element.querySelector<HTMLElement>(`[data-update="${updateTarget}"]`);
+      if (update) {
+        update.focus({ preventScroll: true });
+        update.scrollIntoView({ block: "center" });
+        pinned.current = atEnd(element);
+      }
+      onUpdateShown?.();
+    } else if (element && pinned.current) element.scrollTop = element.scrollHeight;
   });
   const empty = items.length === 0 && !streaming && !(main && (history.some(segment => segment.state.thread.length > 0) || historyNote));
   // Fils des sessions reprises : les éléments sans widget restent mémorisés sur la lignée, et chaque widget suit l'état
@@ -244,8 +263,7 @@ export function Thread({ state, live, waiting, onOpenCells, agentId = "main", hi
   const visibleItems = main ? items.filter(item => !(item.kind === "widget" && shownInHistory.has(item.id))) : items;
   return (
     <div class="scroll" ref={scroller} onScroll={event => {
-      const element = event.currentTarget;
-      pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      pinned.current = atEnd(event.currentTarget);
     }}>
       <section class="thread" aria-label="Thread">
         {empty && (

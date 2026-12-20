@@ -405,7 +405,12 @@ function result(state: AppState, frame: Extract<Frame, { type: "result" }>): voi
 }
 
 function user(state: AppState, event: UserEvent): void {
-  if (event.type === "notification") { state.thread.push({ kind: "notification", key: key(state, "t"), text: event.text }); return; }
+  if (event.type === "notification") {
+    const item = { kind: "notification" as const, key: key(state, "t"), text: event.text };
+    state.thread.push(item);
+    if (!state.replaying && item.text.trim()) state.latestUpdate = item;
+    return;
+  }
   const item = state.thread.findLast(entry => entry.kind === "question" && entry.id === event.id);
   if (event.type === "question") {
     if (item?.kind === "question") { if (item.state === "lost") item.state = "open"; return; }
