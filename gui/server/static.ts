@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { projectRequest } from "./project.ts";
+import { ENGINE_WORKER } from "./engine-worker.ts";
 import { SESSION_ID } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
@@ -31,8 +32,7 @@ export interface GuiServer {
   origins: string[];
   /**
    * Lien d'ouverture avec une clé à usage unique, portée par le fragment : elle ne part dans aucune requête d'URL.
-   * La clé ouvre le moteur `engine` ; un autre moteur s'ouvre par une nouvelle page, car la politique de contenu
-   * de chaque page n'autorise que le moteur qu'elle a reçu.
+   * La clé ouvre le moteur `engine`. Chaque page ou worker ne joint que son moteur.
    */
   mintLink(engine: string): string;
   close(): Promise<void>;
@@ -195,6 +195,14 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         json(response, await supervisor.journal(fields.session));
         return;
       }
+      // Rejoindre un moteur connu ne relit aucun dossier et ne relance jamais un moteur disparu.
+      if (fields.live !== undefined) {
+        const session = fields.live;
+        const id = typeof session === "string" && SESSION_ID.test(session) ? options.engineForSession?.(session) : undefined;
+        if (!id || options.engine(id)?.sessionId !== session) { refuse(response, 404, "Session unavailable."); return; }
+        json(response, { engine: id, link: mint(id, String(request.headers.origin)) });
+        return;
+      }
       // La page ne donne qu'un dossier et, pour une reprise, un identifiant ; pour une nouvelle session, un modèle et un effort au plus.
       // Le lanceur valide chaque valeur et bâtit lui-même la commande.
       const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
@@ -237,6 +245,18 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     response.end(request.method === "HEAD" ? undefined : content);
   }
 
+  function engineWorker(request: IncomingMessage, response: ServerResponse, url: URL): void {
+    if (request.method !== "GET") { refuse(response, 405, "Method not allowed."); return; }
+    const session = url.searchParams.get("session");
+    const id = session && SESSION_ID.test(session) ? options.engineForSession?.(session) : undefined;
+    const engine = id && options.engine(id);
+    if (!engine || engine.sessionId !== session) { refuse(response, 404, "Session unavailable."); return; }
+    const address = new URL(engine.url);
+    if (address.protocol !== "ws:" || address.hostname !== "127.0.0.1") { refuse(response, 403, "Invalid engine."); return; }
+    response.writeHead(200, headers({ "Content-Type": "text/javascript; charset=utf-8",
+      "Content-Security-Policy": `default-src 'none'; connect-src ${address.origin}; frame-ancestors 'none'` }, null)).end(ENGINE_WORKER);
+  }
+
   /** Cadre isolé des widgets : sa politique remplace celle de la page, il ne porte aucun secret. */
   function widgetFrame(request: IncomingMessage, response: ServerResponse): void {
     if (request.method !== "GET" && request.method !== "HEAD") { refuse(response, 405, "Method not allowed."); return; }
@@ -262,6 +282,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/rename") await supervise(request, response, "rename");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
+      else if (pathname === "/engine-worker.js") engineWorker(request, response, url);
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);
       else await file(request, response, url);
     })().catch(() => { if (!response.headersSent) refuse(response, 500, "Local server error."); else response.destroy(); });

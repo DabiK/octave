@@ -20,7 +20,8 @@ export function Past({ name, journal, state, launcher, agentId, agentsOpen, onAg
   const resume = async () => {
     setBusy(true); setError(undefined);
     try { await launcher.open(journal.session.folder, { resume: journal.session.id }); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resume session."); setBusy(false); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resume session."); }
+    finally { setBusy(false); }
   };
   return (
     <div class="session-workspace">

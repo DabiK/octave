@@ -65,7 +65,7 @@ export function continuesConversation(state: AppState): boolean {
 export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS, query = ""): SessionEntry[] {
   const currentId = home?.currentSession ?? state.session?.id;
   const words = searchWords(query);
-  const matches = (entry: SessionEntry) => containsAll(`${entry.title} ${folderName(entry.folder)}`, words);
+  const matches = (entry: SessionEntry) => !words.length || containsAll(`${entry.title} ${folderName(entry.folder)}`, words);
   const out: SessionEntry[] = [];
   const currentRow = home?.sessions.find(session => session.id === currentId);
   const currentOrigin = continuesConversation(state) ? state.session?.resumedFrom : undefined;
@@ -76,14 +76,15 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
     const current: SessionEntry = { id: currentId, kind: "current", title, folder };
     if (matches(current)) out.push(current);
   }
-  let others = 0;
+  const seen = new Set<string>();
+  const live = new Set(home?.live);
   for (const session of home?.sessions ?? []) {
-    if (others >= limit) break;
-    if (session.id === currentId || session.id === currentOrigin || out.some(entry => entry.id === session.id)) continue;
-    const entry: SessionEntry = { id: session.id, kind: home!.live.includes(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
+    if (seen.size >= limit) break;
+    if (session.id === currentId || session.id === currentOrigin || seen.has(session.id)) continue;
+    const entry: SessionEntry = { id: session.id, kind: live.has(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
     if (!matches(entry)) continue;
     out.push(entry);
-    others++;
+    seen.add(session.id);
   }
   return out;
 }
@@ -108,7 +109,7 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
   for (const entry of sessionEntries(state, home, Infinity, query)) {
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;
-    if (entry.kind === "current" || entry.id === keep || target.entries.filter(item => item.kind !== "current").length < limit) target.entries.push(entry);
+    if (entry.kind === "current" || entry.id === keep || target.entries.length < limit + Number(target.current)) target.entries.push(entry);
   }
   // Le dossier de la page vient en tête même quand la recherche écarte sa session.
   const currentFolder = trimFolder(state.session?.cwd || home?.current || "");

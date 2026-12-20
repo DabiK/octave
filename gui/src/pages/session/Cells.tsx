@@ -1,7 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
-import { useNow } from "../../hooks/index.ts";
 import type { AppState, Cell } from "../../store/state.ts";
-import { CellCode, CellOutput, cellState } from "../../components/thread/CellParts.tsx";
+import { CellCode, CellOutput, CellDuration, cellState } from "../../components/thread/CellParts.tsx";
 
 interface Props {
   state: AppState;
@@ -17,7 +16,6 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
   const [host, setHost] = useState<string>();
   const [copied, setCopied] = useState(false);
   const all = state.cellOrder.map(key => state.cells[key]!).filter(Boolean);
-  const now = useNow(all.some(cell => cell.status === "running"));
   const ofAgent = agentId ? all.filter(cell => cell.agentId === agentId) : all;
   const errors = ofAgent.filter(cell => cell.status === "error").length;
   const shown = (errorsOnly ? ofAgent.filter(cell => cell.status === "error") : ofAgent).toReversed();
@@ -74,7 +72,7 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
             <div class="detail-head">
               <span class="detail-title">{current.host ? "Host cell (bootstrap)" : `Cell ${current.number}${current.label ? ` · ${current.label}` : ""}`}</span>
               <span class="chip static">{name(current.agentId)}</span>
-              <span class={`chip static ${current.status === "error" ? "bad-text" : current.status === "running" ? "strong" : ""}`}>{cellState(current, now)}</span>
+              <span class={`chip static ${current.status === "error" ? "bad-text" : current.status === "running" ? "strong" : ""}`}><CellDuration cell={current} /></span>
               <div class="grow" />
               <button class="btn" disabled={current.code === undefined} onClick={() => copy(current.code ?? "")}>{copied ? "Code copied" : "Copy code"}</button>
             </div>

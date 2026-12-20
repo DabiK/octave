@@ -39,40 +39,116 @@ import type { WidgetScaleControl } from "../preferences/widget-scale.ts";
 import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
-import type { SessionRoute, View } from "./route.ts";
+import type { Route, SessionRoute, View } from "./route.ts";
 
-export function App({ engine, initialSession, matched, store, client, launcher, theme, sidebar, detailWidth, widgetScale }: {
-  engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
+interface Props {
+  generation: number; engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
   theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl; widgetScale?: WidgetScaleControl;
-}) {
-  useStore(store);
+}
+
+// Le réducteur modifie l'état en place. Ne remonter vers la barre que les valeurs qu'elle lit.
+function useSidebarChanges(store: Store) {
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => {
+    const snapshot = () => {
+      const { session, title } = store.state;
+      return [store.connection.phase, session?.id, session?.cwd, session?.activity, session?.resumedFrom, title];
+    };
+    let last = snapshot();
+    return store.page.subscribe(() => {
+      const next = snapshot();
+      if (next.some((value, i) => value !== last[i])) {
+        last = next;
+        redraw(version => version + 1);
+      }
+    });
+  }, [store]);
+}
+
+export function App(props: Props) {
+  const { store, generation, sidebar, launcher, matched, initialSession } = props;
+  useSidebarChanges(store);
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
-  const fileDrafts = useMemo(() => new Map<string, FileDraft>(), [sessionId]);
-  const [onboarding, setOnboarding] = useState(false);
+  const [signIn, setSignIn] = useState<number>();
+  const onboarding = signIn === generation;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarAction = sidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar";
-  // Keep the install status and any failure visible when switching pages during a download.
-  const discoveryRequest = useRequest(client);
-  const offered = useRef(false);
-  const [home, setHome] = useState<HomeData>();
+  const [listing, setListing] = useState<{ source: Launcher; data: HomeData }>();
+  // Garder la liste pendant la relecture des dossiers. Les informations du dossier et du nom
+  // courants appartiennent au moteur et ne doivent jamais venir du précédent.
+  const home = useMemo(() => {
+    if (!listing || listing.source === launcher) return listing?.data;
+    const row = listing.data.sessions.find(item => item.id === sessionId);
+    return { ...listing.data, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder };
+  }, [listing, launcher, sessionId, state.session?.cwd]);
+  // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
+  const drafts = useRef(new Map<string, Map<string, FileDraft>>());
+  const fileDrafts = useMemo(() => (sessionId && drafts.current.get(sessionId)) || new Map<string, FileDraft>(), [sessionId]);
+  useLayoutEffect(() => () => {
+    if (!sessionId) return;
+    if (fileDrafts.size) drafts.current.set(sessionId, fileDrafts);
+    else drafts.current.delete(sessionId);
+  }, [sessionId]);
   const [homeError, setHomeError] = useState<string>();
   const homeRequest = useRef(0);
+  const currentLauncher = useRef(launcher);
+  useLayoutEffect(() => {
+    currentLauncher.current = launcher;
+    return () => { homeRequest.current++; };
+  }, [launcher]);
   const readHome = () => {
-    if (!launcher) return;
+    if (!launcher || currentLauncher.current !== launcher) return;
     setHomeError(undefined);
     const request = ++homeRequest.current;
     launcher.home().then(data => {
-      if (request === homeRequest.current) setHome(data);
+      if (request === homeRequest.current) setListing({ source: launcher, data });
     }, cause => {
       if (request === homeRequest.current) setHomeError(cause instanceof Error ? cause.message : "Launcher unavailable.");
     });
   };
   // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
-  useEffect(readHome, [launcher, state.session?.activity === "turn"]);
+  const turn = state.session?.activity === "turn";
+  useEffect(() => { if (!turn || !home || listing?.source !== launcher) readHome(); }, [launcher, turn]);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
   const openSettings = () => navigate({ page: "settings" });
+  const openThread = (agent?: string, id = sessionId) => {
+    if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });
+  };
+  const returnToSession = () => openThread();
+  const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
+  const selected = route.page === "root" || (route.page === "session" && !pastId);
+  return <div class="app">
+      <div hidden={onboarding} class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
+        <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
+          aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
+        <Boundary name="Agents">
+          <Sidebar state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
+            homeOpen={route.page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
+            pastOpen={pastId} onPast={id => openThread(undefined, id)}
+            onSelect={returnToSession} onSettings={openSettings} />
+        </Boundary>
+      </div>
+      {sidebar && !onboarding && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
+      <Workspace key={generation} fileDrafts={fileDrafts} {...props} route={route} home={home} homeError={homeError} readHome={readHome}
+        onboarding={onboarding} setOnboarding={show => setSignIn(show ? generation : undefined)} />
+  </div>;
+}
+
+/** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
+function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
+  readHome, onboarding, setOnboarding, fileDrafts }: Props & {
+  fileDrafts: Map<string, FileDraft>;
+  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding: boolean; setOnboarding(show: boolean): void;
+}) {
+  useStore(store.page);
+  const { state, connection } = store;
+  const sessionId = state.session?.id ?? initialSession;
+  const openSettings = () => navigate({ page: "settings" });
+  // Keep the install status and any failure visible when switching pages during a download.
+  const discoveryRequest = useRequest(client);
+  const offered = useRef(false);
   const past = useOtherSession(route, sessionId, launcher, home, homeError);
   // Chaque journal est relu une fois pour le fil et le panneau Agents.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
@@ -97,7 +173,6 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   }, []);
   const panelButton = useRef<HTMLButtonElement>(null);
   const panelOpen = view !== "thread";
-  const workflows = useWorkflows(page === "session" && panelOpen ? launcher : undefined, view === "workflows", state.session?.activity === "turn");
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
     // La capsule peut déjà avoir placé le focus sur une communication dans le fil.
@@ -125,7 +200,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = conversation && conversation !== "main" && Object.hasOwn(state.agents, conversation) ? state.agents[conversation] : undefined;
-  const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale };
+  const widgetHost = useMemo(() => ({ client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale }), [client, launcher, live, store, widgetScale]);
   const panelAgent = view === "cells" || view === "variables" || view === "agents" ? agentId : conversation || "";
   const openAgents = (agentId?: string) => {
     const id = past?.id ?? sessionId;
@@ -151,18 +226,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
         </Boundary>
       </div>
     )}
-    <div class="app" hidden={onboarding}>
-      <div class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
-        <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
-          aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
-        <Boundary name="Agents">
-          <Sidebar state={state} connection={connection} selected={page === "session"} settingsOpen={page === "settings"} collapsed={sidebarCollapsed}
-            homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
-            pastOpen={past?.id} onPast={id => openThread(undefined, id)}
-            onSelect={returnToSession} onSettings={openSettings} />
-        </Boundary>
-      </div>
-      {sidebar && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
+    <div class="session-views" hidden={onboarding}>
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
       {route.page === "settings" && (
         <main class="main">
@@ -217,7 +281,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
                 <WidgetsPeek visible={page === "session" && chatVisible} state={state} />
               </Boundary>
               <Boundary name="Thread">
-                <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
+                <Thread store={store} updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
                   state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} onOpenAgent={openAgents} history={lineage.history} historyNote={lineage.note} />
               </Boundary>
               {state.settings && !state.settings.available && (
@@ -248,23 +312,17 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
             </div>
           </div>
           {view !== "thread" && (
-            <SessionPanel view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
-              workflows={launcher ? { count: workflows.data?.runs.length, running: workflows.data?.runs.some(run => run.status === "running") } : undefined}
+            <LivePanel state={state} launcher={page === "session" ? launcher : undefined} turn={state.session?.activity === "turn"} view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
               onView={openView} onClose={() => openThread(conversation)}>
               {view === "agents" && (
                 <Boundary name="Agents">
-                  <Agents state={state} live={live} agentId={agentId} onSelect={openAgents} onOpenCells={openCells} />
+                  <Agents store={store} state={state} live={live} agentId={agentId} onSelect={openAgents} onOpenCells={openCells} />
                 </Boundary>
               )}
               {view === "files" && page === "session" && (
                 <Boundary name="Files">
                   {launcher ? <Files drafts={fileDrafts} project={launcher.project} turn={state.session?.activity === "turn"} folder={home?.current ?? state.session?.cwd} />
                     : <div class="empty">Files are available when Octave runs with the launcher.</div>}
-                </Boundary>
-              )}
-              {view === "workflows" && (
-                <Boundary name="Workflows">
-                  {launcher ? <WorkflowPanel state={state} {...workflows} /> : <div class="empty">Workflows are available when Octave runs with the launcher.</div>}
                 </Boundary>
               )}
               {view === "branches" && (
@@ -295,11 +353,27 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
                   </Boundary>
                 </div>
               )}
-            </SessionPanel>
+            </LivePanel>
           )}
         </div>
       </main>
       </WidgetHostContext.Provider>
     </div>
   </>);
+}
+
+
+// Le polling du panneau ne doit pas réveiller le fil, les widgets et la barre latérale.
+function LivePanel({ launcher, turn, children, state, ...panel }: Omit<Parameters<typeof SessionPanel>[0], "workflows"> & {
+  launcher?: Launcher; turn: boolean; state: Store["state"];
+}) {
+  const workflows = useWorkflows(launcher, panel.view === "workflows", turn);
+  const runs = workflows.data?.runs;
+  return <SessionPanel {...panel} workflows={launcher ? { count: runs?.length, running: runs?.some(run => run.status === "running") } : undefined}>
+    {panel.view === "workflows" ? (
+      <Boundary name="Workflows">
+        {panel.files ? <WorkflowPanel state={state} {...workflows} /> : <div class="empty">Workflows are available when Octave runs with the launcher.</div>}
+      </Boundary>
+    ) : children}
+  </SessionPanel>;
 }

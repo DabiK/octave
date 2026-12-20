@@ -4,11 +4,16 @@ import type { Frame } from "../protocol/frames.ts";
 import { initialState, pinWidget, queueSteer, reduce, takeDrafts, takeReturnedSteers } from "./reducer.ts";
 import type { AppState } from "./state.ts";
 
-export interface Store {
+export interface Subscription {
+  readonly version: number;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface Store extends Subscription {
+  /** Toute la page, sauf le texte qui continue dans une réponse déjà affichée. */
+  readonly page: Subscription;
   readonly state: AppState;
   readonly connection: ConnectionStatus;
-  /** Change à chaque notification : sert de clé de rafraîchissement aux vues. */
-  readonly version: number;
   receive(frame: Frame): void;
   setConnection(status: ConnectionStatus): void;
   /** Réorientation acceptée par le moteur : affichée en attente dans le fil. */
@@ -21,7 +26,6 @@ export interface Store {
   proposeDraft(text: string): void;
   takeDrafts(): string[];
   reset(): void;
-  subscribe(listener: () => void): () => void;
 }
 
 /** `schedule` regroupe les notifications (une par image dans le navigateur, immédiate par défaut pour les tests). */
@@ -29,20 +33,41 @@ export function createStore(schedule: (flush: () => void) => void = flush => flu
   let state = initialState(), connection: ConnectionStatus = { phase: "connecting", attempt: 0 };
   let version = 0, scheduled = false;
   const listeners = new Set<() => void>();
-  const notify = () => {
+  let pageVersion = 0, pageChanged = false;
+  const pageListeners = new Set<() => void>();
+  const notify = (refreshPage = true) => {
+    pageChanged ||= refreshPage;
     if (scheduled) return;
     scheduled = true;
     schedule(() => {
       scheduled = false;
       version++;
-      for (const listener of [...listeners]) { try { listener(); } catch { /* Une vue en panne ne bloque pas les autres. */ } }
+      const pending = [...listeners];
+      if (pageChanged) {
+        pageChanged = false;
+        pageVersion++;
+        pending.push(...pageListeners);
+      }
+      for (const listener of pending) { try { listener(); } catch { /* Une vue en panne ne bloque pas les autres. */ } }
     });
   };
   return {
     get state() { return state; },
     get connection() { return connection; },
     get version() { return version; },
-    receive(frame) { reduce(state, frame); notify(); },
+    page: {
+      get version() { return pageVersion; },
+      subscribe(listener) { pageListeners.add(listener); return () => { pageListeners.delete(listener); }; },
+    },
+    receive(frame) {
+      // L'apparition et la disparition du texte modifient les indicateurs du fil.
+      // Une section de réflexion peut aussi apparaître ou évoluer dans la même trame.
+      const id = frame.type === "agent" && frame.event.type === "message_update" ? frame.agentId : undefined;
+      const hadText = id !== undefined && !!state.streaming[id];
+      const thinking = id !== undefined && !!state.thinking[id]?.item?.live;
+      reduce(state, frame);
+      notify(id === undefined || hadText !== !!state.streaming[id] || thinking !== !!state.thinking[id]?.item?.live);
+    },
     setConnection(status) { connection = status; notify(); },
     steered(text) { queueSteer(state, text); notify(); },
     takeReturnedSteers() { return takeReturnedSteers(state); },

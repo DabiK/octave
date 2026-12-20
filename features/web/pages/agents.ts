@@ -41,9 +41,11 @@ export class AgentsView {
   /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
   instruction(text: string): Locator { return this.workerThread.getByRole("article", { name: "Instruction", exact: true }).filter({ hasText: text }); }
 
-  /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. Elles n'ont pas de rôle
-   * commun : seule leur place d'enfant direct du fil les désigne toutes. */
-  entries(worker: boolean): Locator { return (worker ? this.workerThread : this.app.thread.root).locator(":scope > *"); }
+  /** Le bloc des entrées et ses voisins en direct forment une seule suite, dans l'ordre de lecture. */
+  entries(worker: boolean): Locator {
+    const thread = worker ? this.workerThread : this.app.thread.root;
+    return thread.locator(":scope > .thread-items > *, :scope > :not(.thread-items)");
+  }
 
   /** Ligne d'activité en bas du fil : « Réflexion… » pour la session, « ouvrier travaille… » pour un worker. */
   activityLine(text: string): Locator {

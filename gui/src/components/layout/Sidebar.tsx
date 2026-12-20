@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, Close, Gear, Pencil, Plus, Search } f
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 
 /** État de la session de la page, accordé à « session ». */
 function mainLabel(state: AppState, connection: ConnectionStatus): { text: string; tone: string } {
@@ -54,7 +54,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
   const [query, setQuery] = useState("");
   const searching = query.trim() !== "";
-  const groups = folderGroups(state, recent, { query, keep: pastOpen });
+  const groups = useMemo(() => folderGroups(state, recent, { query, keep: pastOpen }),
+    [state, state.title, state.session?.id, state.session?.cwd, state.session?.resumedFrom, state.session?.activity, recent, query, pastOpen]);
   const [editing, setEditing] = useState<string>();
   const [opening, setOpening] = useState<string>();
   const [failure, setFailure] = useState<string>();
@@ -66,21 +67,24 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
   const editingVisible = editing && groups.some(group => isFolderOpen(group) && group.entries.some(entry => entry.id === editing));
   useEffect(() => { if (editing && !editingVisible) setEditing(undefined); }, [editing, editingVisible]);
   const search = (next: string) => { setQuery(next); setSearchFolds({}); };
-  // Le + d'un dossier y lance un moteur neuf, puis ouvre sa page.
-  const openFolder = (path: string) => {
-    if (!launcher || opening) return;
+  const attempt = useRef(0);
+  const launch = async (id: string, target: string | { live: string }) => {
+    if (!launcher) return;
+    const current = ++attempt.current;
     setFailure(undefined);
-    setOpening(`dossier:${path}`);
-    launcher.open(path).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Could not start session."); setOpening(undefined); });
+    setOpening(id);
+    try { await launcher.open(target); }
+    catch (cause) {
+      if (current === attempt.current) setFailure(cause instanceof Error ? cause.message : "Could not open session.");
+    } finally {
+      if (current === attempt.current) setOpening(undefined);
+    }
   };
   const open = (entry: SessionEntry) => {
-    if (entry.kind === "current") { onSelect(); return; }
-    if (!launcher || opening || !entry.session) return;
     setFailure(undefined);
-    // Une session servie par un moteur de ce lanceur s'ouvre dans sa page ; une session passée se lit ici, sans moteur.
-    if (entry.kind === "past" && onPast) { onPast(entry.id); return; }
-    setOpening(entry.id);
-    launcher.open(entry.session.folder, { resume: entry.id }).catch(cause => { setFailure(cause instanceof Error ? cause.message : "Could not open session."); setOpening(undefined); });
+    if (entry.kind === "current") onSelect();
+    else if (entry.kind === "past") onPast?.(entry.id);
+    else void launch(entry.id, { live: entry.id });
   };
   const sessionLine = (entry: SessionEntry) => {
     const status = entry.kind === "current" ? mainLabel(state, connection) : undefined;
@@ -93,7 +97,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
             onSaved={() => { setEditing(id => id === entry.id ? undefined : id); onRenamed(); }} />
         ) : <div class={`nav-row session ${on ? "on" : ""}`}>
           <span class={`dot ${tone}`} aria-hidden="true" />
-          <button class="nav-open" disabled={entry.kind !== "current" && opening !== undefined}
+          <button class="nav-open" disabled={opening === entry.id}
             title={entry.session ? `${entry.title}\n${entry.session.folder} · ${SESSION_STATUS[entry.session.status] ?? entry.session.status}` : entry.title}
             aria-current={on ? "page" : undefined} onClick={() => open(entry)}>
             <span class="ellipsis">{opening === entry.id ? "Opening…" : entry.title}</span>
@@ -144,7 +148,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
                   </h3>
                   {launcher && group.path && (
                     <button class="nav-folder-new" aria-label={`New session in ${group.name}`} title={`New session in ${group.path}`}
-                      disabled={opening !== undefined} onClick={() => openFolder(group.path)}><Plus /></button>
+                      disabled={opening !== undefined} onClick={() => void launch(`dossier:${group.path}`, group.path)}><Plus /></button>
                   )}
                 </div>
                 {unfolded && (group.entries.length

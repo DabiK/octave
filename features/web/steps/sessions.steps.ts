@@ -292,3 +292,12 @@ Then("la session passée {texte} montre, dans cet ordre :", async function (this
 Then("la session s'intitule {texte}", async function (this: OctaveWorld, title: string) {
   await expect(this.app.title).toHaveText(title);
 });
+
+When("je repère la barre des conversations", async function (this: OctaveWorld) {
+  await list(this).markSidebar();
+});
+
+Then("la barre des conversations reste en place avec la recherche {texte}", async function (this: OctaveWorld, query: string) {
+  await expect(list(this).root).toHaveAttribute("data-original-sidebar", "true", { timeout: 1000 });
+  await expect(list(this).search).toHaveValue(query);
+});

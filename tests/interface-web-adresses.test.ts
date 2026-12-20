@@ -158,7 +158,7 @@ test("le premier message est réservé au moteur et au journal lancés, même ap
     return Response.json({ engine: "m2", link });
   });
   const calls: [string, boolean][] = [];
-  const launcher = createLauncher("secret", (url, replace) => { calls.push([url, replace]); });
+  const launcher = createLauncher("secret", (url, replace, _engine, _signal, remember) => { remember(); calls.push([url, replace]); });
   await launcher.open("/projet", { message: "Bonjour" });
   assert.equal(takePending("principal", second), undefined);
   assert.equal(takePending("m2", first), undefined);
@@ -179,14 +179,8 @@ function memoryStorage(): { getItem(key: string): string | null; setItem(key: st
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); } };
 }
 
-test("une session vivante sur un autre moteur se rouvre une seule fois par adresse, puis se relit dans son journal", () => {
-  const storage = memoryStorage();
-  const mark = (address: string) => () => markReload(storage, address);
-  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "open");
-  // Retombée sur la même adresse : pas de boucle, la page relit le journal.
-  assert.equal(otherSessionStep(true, true, mark(`${base}/cells`)), "read");
-  // Une autre adresse a droit à son propre essai.
-  assert.equal(otherSessionStep(true, true, mark(base)), "open");
+test("le changement de moteur dans le document reste disponible sans marqueur de rechargement", () => {
+  assert.equal(otherSessionStep(true, true, () => assert.fail("aucun rechargement")), "open");
 });
 
 test("une session sans moteur vivant se relit dans son journal, sans consommer l'essai de rechargement", () => {
@@ -207,10 +201,63 @@ test("sans stockage de session, la page ne recharge jamais vers une autre sessio
   assert.equal(markReload(undefined, base), false);
   const refusing = { getItem(): string | null { throw new Error("refusé"); }, setItem(): void { throw new Error("refusé"); } };
   assert.equal(markReload(refusing, base), false);
-  assert.equal(otherSessionStep(true, true, () => markReload(refusing, base)), "read");
+  assert.equal(otherSessionStep(true, true, () => markReload(refusing, base)), "open");
   assert.equal(otherSessionStep(true, false, () => markReload(undefined, base)), "unknown");
 });
 
 test("l'ancienne adresse de l'agent principal revient au fil sans le dupliquer", () => {
   assert.equal(formatRoute(parseRoute(`${base}/agents/main`, "")), base);
+});
+
+test("la connexion déléguée ne peut joindre que le moteur de la session demandée", async t => {
+  const { get, engines } = await serve(t);
+  const worker = await get(`/engine-worker.js?session=${second}`);
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get("content-security-policy")!, /connect-src ws:\/\/127\.0\.0\.1:5002;/);
+  assert.equal(worker.headers.get("cache-control"), "no-store");
+  assert.ok(!(await worker.text()).includes(engines.m2!.token));
+  assert.equal((await get("/engine-worker.js")).status, 404);
+  assert.equal((await get(`/engine-worker.js?session=${previous}`)).status, 404);
+  delete engines.m2;
+  assert.equal((await get(`/engine-worker.js?session=${second}`)).status, 404);
+});
+
+test("rejoindre une session vivante exige le lanceur, sans relancer de moteur ni lire le dossier", async t => {
+  const { directory } = directoryFixture();
+  let starts = 0;
+  const server = await startGuiServer({ root: ".", ...directory, supervisor: {
+    async start() { starts++; return "m2"; }, async journal() {}, async home() {},
+  } });
+  t.after(() => server.close());
+  const origin = server.origins[0]!;
+  const post = (path: string, fields: object) => fetch(origin + path, { method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(fields) });
+  const key = new URL(server.mintLink("principal")).hash.slice(5);
+  const { launcher } = await (await post("/api/session", { key })).json() as { launcher: string };
+  assert.equal((await post("/api/start", { live: second })).status, 403);
+  assert.equal((await post("/api/start", { launcher, live: previous })).status, 404);
+  const result = await post("/api/start", { launcher, live: second });
+  assert.equal(result.status, 200);
+  const link = (await result.json() as { link: string }).link;
+  assert.equal(new URL(link).pathname, base);
+  assert.equal(starts, 0);
+});
+
+test("la dernière navigation annule la requête précédente sans afficher son erreur ni envoyer son message", async t => {
+  const { beginOpening, cancelOpening } = await import("../gui/src/app/history.ts");
+  t.after(cancelOpening);
+  const requests: AbortSignal[] = [];
+  t.mock.method(globalThis, "fetch", async (_path: string, init: RequestInit) => {
+    const { signal } = init;
+    assert.ok(signal);
+    requests.push(signal);
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  });
+  const launcher = createLauncher("secret", () => assert.fail("navigation abandonnée"), beginOpening);
+  const first = launcher.open("/projet", { message: "Un essai" });
+  const second = launcher.open({ live: previous });
+  cancelOpening();
+  await Promise.all([first, second]);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(signal => signal.aborted));
 });

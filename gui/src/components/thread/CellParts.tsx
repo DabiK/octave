@@ -1,4 +1,5 @@
 import { useId, useState } from "preact/hooks";
+import { useNow } from "../../hooks/index.ts";
 import { elapsed, formatDuration } from "../../lib/format.ts";
 import type { Cell } from "../../store/state.ts";
 import { Highlighted } from "../content/Code.tsx";
@@ -28,6 +29,12 @@ export function cellState(cell: Cell, now?: number): string {
   if (cell.status === "error") return text ? `error · ${text}` : "error";
   if (cell.status === "interrupted") return text ? `interrupted · ${text}` : "interrupted";
   return text || "finished";
+}
+
+/** Seul le compteur de la cellule active avance chaque seconde. */
+export function CellDuration({ cell }: { cell: Cell }) {
+  const now = useNow(cell.status === "running");
+  return <>{cellState(cell, now)}</>;
 }
 
 export function CellCode({ cell }: { cell: Cell }) {

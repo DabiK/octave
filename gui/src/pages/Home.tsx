@@ -66,7 +66,8 @@ export function Home({ launcher, home, settings, error, onRefresh }: {
     if (!folder.trim() || busy) return;
     setBusy("new"); setFailure(undefined);
     try { await launcher.open(folder.trim(), { message, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }); }
-    catch (cause) { setFailure(reason(cause, "Could not start session.")); setBusy(undefined); }
+    catch (cause) { setFailure(reason(cause, "Could not start session.")); }
+    finally { setBusy(undefined); }
   };
 
   const defaults = home?.defaults;
