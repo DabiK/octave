@@ -1,5 +1,5 @@
 // Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
-// Le seul état propre au lanceur est la liste des dossiers déjà ouverts, gardée dans le dossier privé des réglages.
+// Les dossiers déjà ouverts et les noms choisis restent dans le dossier privé des réglages, hors des journaux.
 import { SESSION_ID } from "../session-id.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -12,9 +12,9 @@ import { readPreferences } from "../../src/preferences.ts";
 import { inspectSession, listSessions, sessionLogRoot } from "../../src/session-log.ts";
 
 /** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
-export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; resumedFrom?: string }
+export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[] }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string }
 /** Modèle et effort d'une nouvelle session lancée sans choix. */
 export interface SessionDefaults { model: string; effort: string }
 
@@ -129,31 +129,59 @@ export function conversations(sessions: RecentSession[]): RecentSession[] {
   const continued = new Set(sessions.filter(continues).map(session => session.resumedFrom));
   return sessions.filter(session => !continued.has(session.id)).map(session => {
     if (!continues(session)) return session;
-    let title = session.title, next = session.resumedFrom;
+    let title = session.title, name = session.name, next = session.resumedFrom;
     const seen = new Set([session.id]);
     while (next !== undefined && !seen.has(next) && seen.size <= CONVERSATION_DEPTH) {
       seen.add(next);
       const origin = byId.get(next);
       if (!origin) break;
+      name ??= origin.name;
       if (origin.title) title = origin.title;
       next = origin.resumedFrom;
     }
-    return title ? { ...session, title } : session;
+    return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}) };
   });
 }
 
-export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env): Promise<Home> {
+/** Un fichier privé par identifiant : deux lanceurs peuvent renommer des sessions différentes sans conflit. */
+export function saveSessionName(directory: string, id: string, name: string): void {
+  if (!SESSION_ID.test(id)) throw new Error("Unknown session.");
+  name = name.trim();
+  if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) throw new Error("Invalid session name.");
+  const names = join(directory, "noms-sessions");
+  const target = join(names, id), temporary = `${target}.${process.pid}.tmp`;
+  try {
+    mkdirSync(names, { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, name, { mode: 0o600 });
+    renameSync(temporary, target);
+  } catch { throw new Error("Could not save the session name."); }
+}
+
+function sessionName(directory: string, id: string): string | undefined {
+  if (!SESSION_ID.test(id)) return;
+  const path = join(directory, "noms-sessions", id);
+  try { if (existsSync(path)) return readFileSync(path, "utf8"); } catch { /* Le titre automatique reste disponible. */ }
+}
+
+export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string): Promise<Home> {
   const folders: RecentFolder[] = [], sessions: RecentSession[] = [];
   for (const entry of readFolders(directory)) {
     try { if (!statSync(entry.path).isDirectory()) continue; } catch { continue; }
     // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
-    const listed = conversations((await folderSessions(entry.path, environment)).sessions);
+    const { sessions: rows } = await folderSessions(entry.path, environment);
+    for (const row of rows) {
+      const name = sessionName(directory, row.id);
+      if (name) row.name = name;
+    }
+    const listed = conversations(rows);
     folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: listed[0].startedAt } : {}),
       active: listed.filter(item => item.status === "active").length });
     sessions.push(...listed);
   }
   sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  return { folders, sessions: sessions.slice(0, MAX_SESSIONS) };
+  // La session de la page peut être plus ancienne que les trente dernières.
+  const currentName = currentId && (sessions.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
+  return { folders, sessions: sessions.slice(0, MAX_SESSIONS), ...(currentName ? { currentName } : {}) };
 }
 
 /** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */

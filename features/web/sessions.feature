@@ -8,6 +8,32 @@ Fonctionnalité: Sessions dans la barre latérale
   reprendre. Reprendre une session continue sa conversation : la page montre le fil des sessions reprises
   au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
+  Scénario: renommer la session de la page et retrouver son nom après rechargement
+    Étant donné la session de la page « Audit du dépôt »
+    Et l'interface ouverte sur la session
+    Quand je renomme la session « Audit du dépôt » en « Préparer la sortie » dans la liste des sessions
+    Alors la liste des sessions ne montre que « Préparer la sortie »
+    Quand je recharge l'onglet de la page
+    Alors la liste des sessions ne montre que « Préparer la sortie »
+
+  Scénario: renommer une session passée sans changer son premier message
+    Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
+    Et l'interface ouverte sur la session
+    Quand je déplie le dossier « projet » dans la liste des sessions
+    Et je renomme la session « Résume le dépôt » en « Architecture » dans la liste des sessions
+    Et je cherche « architecture » dans la liste des sessions
+    Alors la liste des sessions ne montre que « Architecture »
+    Quand j'ouvre la session « Architecture » dans la liste des sessions
+    Alors la session passée « Architecture » montre le message « Résume le dépôt » et la réponse « Trois modules. »
+
+  Scénario: masquer une session pendant le renommage annule la saisie
+    Étant donné la session de la page « Audit du dépôt »
+    Et l'interface ouverte sur la session
+    Quand je saisis « Brouillon » comme nom de la session « Audit du dépôt » sans valider
+    Et je cherche « introuvable » dans la liste des sessions
+    Et je vide la recherche de la liste des sessions
+    Alors la liste des sessions ne montre que « Audit du dépôt »
+
   Scénario: la page relit une session passée depuis son journal sans lancer de moteur
     Étant donné une session passée « Résume le dépôt » du dossier « projet », qui a répondu « Trois modules. »
     Et l'interface ouverte sur la session

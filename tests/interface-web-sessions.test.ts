@@ -4,7 +4,8 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { conversations, folderSessions, readJournal, rememberFolder } from "../gui/server/home.ts";
+import { Engines } from "../gui/server/launch.ts";
+import { conversations, folderSessions, readHome, readJournal, rememberFolder } from "../gui/server/home.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
@@ -179,6 +180,31 @@ test("la barre latérale range les sessions par dossier, le dossier de la page e
   assert.deepEqual(open({ "/p/octave": false, "/p/site": true }, false), [false, true, false], "le choix de l'utilisateur l'emporte");
   assert.deepEqual(open({}, true), [true, true, true]);
   assert.deepEqual(open({ "/p/site": false }, true), [true, false, true]);
+});
+
+test("le nom choisi suit la conversation sans rendre une reprise vide durable", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-noms-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const settings = join(root, "reglages"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const launcher = new Engines({ origins: [], settings, environment });
+  rememberFolder(settings, root);
+  const options = { cwd: root, mode: "chat", model: "openai/gpt-essai", environment } as const;
+  const first = new SessionLog(options);
+  const id = first.identity.sessionId;
+  first.finish("finished");
+  await assert.rejects(launcher.rename(crypto.randomUUID(), "Autre"), /Unknown session/);
+  for (const invalid of ["  ", "deux\nlignes", "a".repeat(121)]) await assert.rejects(launcher.rename(id, invalid), /Invalid session name/);
+  await launcher.rename(id, "  Ma conversation  ");
+  const next = new SessionLog({ ...options, resumedFrom: id });
+  const current = next.identity.sessionId;
+  const home = () => readHome(settings, environment, current);
+  assert.equal((await home()).currentName, "Ma conversation");
+  await launcher.rename(current, "Ma reprise");
+  assert.equal((await home()).currentName, "Ma reprise");
+  next.finish("finished");
+  const rows = (await home()).sessions;
+  assert.equal(rows.find(row => row.id === id)?.name, "Ma conversation");
+  assert.equal(rows.find(row => row.id === current)?.name, "Ma reprise");
 });
 
 test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {

@@ -6,7 +6,7 @@ import type { AppState } from "../store/state.ts";
 import { Thread } from "./session/Thread.tsx";
 
 /** Session passée, lue dans son journal sans lancer de moteur. « Reprendre » la relance comme `--resume`. */
-export function Past({ journal, state, launcher, agentId, onClose }: { journal: Journal; state: AppState; launcher: Launcher; agentId: string; onClose(): void }) {
+export function Past({ name, journal, state, launcher, agentId, onClose }: { name?: string; journal: Journal; state: AppState; launcher: Launcher; agentId: string; onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien.
@@ -20,7 +20,7 @@ export function Past({ journal, state, launcher, agentId, onClose }: { journal: 
     <>
       <header class="topbar">
         {/* Une reprise fermée avant tout message ne continue rien : elle garde le titre de sa ligne. */}
-        <h1 class="title ellipsis">{(journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>
+        <h1 class="title ellipsis">{name ?? (journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>
         <div class="grow" />
         <span class="sub">{folderName(journal.session.folder)}</span>
       </header>

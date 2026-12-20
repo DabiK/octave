@@ -118,6 +118,14 @@ When("je déplie le dossier {texte} dans la liste des sessions", async function 
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
+When("je saisis {texte} comme nom de la session {texte} sans valider", async function (this: OctaveWorld, name: string, title: string) {
+  await list(this).editName(title, name);
+});
+
+When("je renomme la session {texte} en {texte} dans la liste des sessions", async function (this: OctaveWorld, title: string, name: string) {
+  await list(this).rename(title, name);
+});
+
 When("j'ouvre la session {texte} dans la liste des sessions", async function (this: OctaveWorld, title: string) {
   await list(this).sessionButton(title).click();
 });

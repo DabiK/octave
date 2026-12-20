@@ -53,6 +53,17 @@ export class SessionList {
   /** Bouton qui ouvre la session : son fil, sa relecture ou sa page. Il précède les agents de la session. */
   sessionButton(title: string): Locator { return this.session(title).getByRole("button", { name: startsWith(title) }).first(); }
 
+  async editName(title: string, name: string): Promise<void> {
+    await this.session(title).getByRole("button", { name: `Rename ${title}`, exact: true }).click();
+    const input = this.root.getByRole("textbox", { name: "Session name" });
+    await input.fill(name);
+  }
+
+  async rename(title: string, name: string): Promise<void> {
+    await this.editName(title, name);
+    await this.root.getByRole("textbox", { name: "Session name" }).press("Enter");
+  }
+
   /** Flèche d'une session qui a des agents à montrer, ou à découvrir dans son journal : « Déplier » ou « Replier » suivi du titre, et son `aria-expanded`. */
   sessionFold(title: string): Locator {
     return this.session(title).getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${escape(title)}$`) });

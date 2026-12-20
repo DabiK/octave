@@ -10,6 +10,8 @@ function Icon({ size = 14, children }: { size?: number; children: ComponentChild
 export const ChevronRight = () => <Icon><path d="M9 6l6 6-6 6" /></Icon>;
 export const ChevronDown = () => <Icon><path d="M6 9l6 6 6-6" /></Icon>;
 export const Plus = () => <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>;
+export const Pencil = () => <Icon><path d="m15 5 4 4M4 16 17 3a2.83 2.83 0 0 1 4 4L8 20l-5 1z" /></Icon>;
+export const Close = () => <Icon><path d="m6 6 12 12M6 18 18 6" /></Icon>;
 export const Gear = () => <Icon size={16}><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></Icon>;
 export const Branch = () => <Icon size={16}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-6 7" /></Icon>;
 export const Warning = ({ size = 16 }: { size?: number }) => <Icon size={size}><path d="M12 4l9 16H3zM12 10v4M12 17h.01" /></Icon>;

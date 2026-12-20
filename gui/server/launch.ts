@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { modelAuthDirectory } from "../../src/model-auth.ts";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder, sessionDefaults } from "./home.ts";
+import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { startGuiServer } from "./static.ts";
@@ -193,7 +193,7 @@ export class Engines implements Supervisor {
 
   async home(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
-    return { ...await readHome(this.options.settings, this.options.environment), current: current?.folder, currentSession: current?.sessionId,
+    return { ...await readHome(this.options.settings, this.options.environment, current?.sessionId), current: current?.folder, currentSession: current?.sessionId,
       live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId),
       defaults: sessionDefaults({ flags: this.options.flags, environment: this.options.environment, envFile: this.envFile, settings: this.options.settings }) };
   }
@@ -203,6 +203,14 @@ export class Engines implements Supervisor {
     // Une fenêtre ouverte pendant l'arrêt retiendrait le serveur jusqu'à son délai.
     if (this.stopping) return Promise.reject(new Error("The launcher is shutting down."));
     return this.picker.pick(this.engines.get(engine)?.folder, signal);
+  }
+
+  async rename(sessionId: string, name: string): Promise<void> {
+    const { settings, environment } = this.options;
+    if (!this.serving(sessionId) && !(await readHome(settings, environment)).sessions.some(row => row.id === sessionId)) {
+      throw new Error("Unknown session.");
+    }
+    saveSessionName(settings, sessionId, name);
   }
 
   journal(sessionId: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.options.environment); }
@@ -248,6 +256,7 @@ async function main(): Promise<number> {
   let engines: Engines | undefined, stopping = false;
   const server = await startGuiServer({ root: dist, port: options.port, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
+    rename: (id, name) => engines!.rename(id, name),
     home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id),
     pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
   const say = (text: string) => process.stderr.write(`${text}\n`);

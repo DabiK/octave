@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { After } from "@cucumber/cucumber";
-import { readHome, readJournal, rememberFolder } from "../../../gui/server/home.ts";
+import { readHome, readJournal, rememberFolder, saveSessionName } from "../../../gui/server/home.ts";
 import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
 import { conversationWorkflows } from "../../../gui/server/launch.ts";
 import type { Supervisor } from "../../../gui/server/static.ts";
@@ -154,13 +154,13 @@ export class HomeLauncher implements Supervisor {
   }
 
   async home(engine: string): Promise<unknown> {
-    const real = await readHome(this.settings, this.environment);
+    const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
+    const real = await readHome(this.settings, this.environment, current);
     const served = [...this.served.values()].map(item => item.session);
     const sessions = [...real.sessions, ...served, ...this.rows.map(row => row.session)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const folders = [...real.folders, ...this.folders.filter(folder => !real.folders.some(item => item.path === folder.path))];
-    const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
-    return { folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
+    return { folders, sessions, currentName: real.currentName, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
       live: [this.world.engine.log.identity.sessionId, ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
       ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
@@ -177,6 +177,8 @@ export class HomeLauncher implements Supervisor {
     this.held.get(sessionId)?.answer();
     this.held.delete(sessionId);
   }
+
+  async rename(id: string, name: string): Promise<void> { saveSessionName(this.settings, id, name); }
 
   async journal(sessionId: string): Promise<unknown> {
     await this.held.get(sessionId)?.answered;
