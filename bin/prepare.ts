@@ -121,7 +121,7 @@ export async function readiness(home: string, wanted: Wanted, probe: Probe, buil
     : state === "stale" && built ? { label: page, state: "missing", action: `sa construction vient d'échouer : octave --gui la refait et montre l'erreur ; relancez ensuite ${where}/scripts/install.sh` }
     : state === "stale" ? { label: page, state: "warning", action: "périmée depuis sa construction ; octave --gui la reconstruit au lancement" }
     : { label: page, state: "missing", action: `octave --gui la construit au lancement, ou relancez ${where}/scripts/install.sh` });
-  // La fenêtre de bureau : sans elle, octave --gui ouvre le navigateur. L'app « Octave » attend ses dépendances : une
+  // La fenêtre de bureau : nécessaire à octave --gui. L'app « Octave » attend ses dépendances : une
   // seule ligne à corriger quand elles manquent.
   const window = "Fenêtre de bureau (Electron)", app = "App Octave (nom et icône dans le Dock)", desktop = probe.desktop();
   if (!wanted.desktop) lines.push({ label: window, state: "skipped", action: "--sans-bureau" });
@@ -298,7 +298,7 @@ const usage = `Usage : node bin/prepare.ts [--bilan] [--retenir] [--sans-gondoli
   --retenir        Retenir ces options de saut pour octave update et octave doctor (scripts/install.sh)
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin (moteur de VM, Python Linux invité, image Alpine)
   --sans-chromium  Ne pas installer le Chromium de Playwright
-  --sans-bureau    Ne pas installer la fenêtre de bureau (Electron, app Octave) : octave --gui ouvre le navigateur`;
+  --sans-bureau    Installer Octave pour le terminal seul, sans la fenêtre Electron`;
 
 /** Ce que le script lance et observe ; remplaçable dans les tests. */
 export interface PrepareRun {

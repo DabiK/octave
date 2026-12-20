@@ -2,26 +2,13 @@
 // Sans Electron ni code du dépôt : main.mjs les applique, tests/app-bureau.test.ts les vérifie sous Node.
 import { dirname, join, resolve } from "node:path";
 
-/** Ligne du canal machine : un objet JSON qui porte un lien, valable ou non. */
-function linkObject(line) {
-  let value;
-  try { value = JSON.parse(line); } catch { return undefined; }
-  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.hasOwn(value, "link") ? value : undefined;
-}
-
-/** Ligne que le lanceur destine à la fenêtre : un lien, même refusé, ne s'affiche jamais tel quel. */
-export function isLinkLine(line) {
-  return linkObject(line) !== undefined;
-}
-
-/** Le lien que le lanceur écrit avec --link-json : http://127.0.0.1:port, avec sa clé à usage unique. Rien d'autre. */
-export function linkFromLine(line) {
-  const value = linkObject(line);
-  if (typeof value?.link !== "string") return undefined;
+/** Seule la fenêtre reçoit le lien du lanceur, par le canal privé entre les deux processus. */
+export function launcherLink(value) {
+  if (typeof value !== "string") return undefined;
   let url;
-  try { url = new URL(value.link); } catch { return undefined; }
+  try { url = new URL(value); } catch { return undefined; }
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.username || url.password || !url.hash.startsWith("#cle=")) return undefined;
-  return value.link;
+  return value;
 }
 
 /** Retire la clé à usage unique d'un texte destiné au terminal (message d'erreur, avertissement d'Electron). */
@@ -47,8 +34,11 @@ export function permissionAllowed(origin, permission, requesting, isMainFrame) {
   return permission === "clipboard-sanitized-write" && isMainFrame === true && navigationAllowed(origin, requesting);
 }
 
-/** Options gérées par la fenêtre elle-même : le lanceur les reçoit toujours. */
-const RESERVED = new Set(["--no-open", "--link-json"]);
+/** Ces anciennes options ne doivent jamais être transmises au moteur. */
+export function removedGuiOption(arg) {
+  return arg === "--navigateur" || arg === "--no-open" || arg === "--link-json";
+}
+
 /** Options de Chromium, Node ou Playwright (débogage, profil), et numéro de processus du Finder sur les anciens macOS. */
 const FOREIGN = /^(--(inspect(-brk|-port)?|remote-debugging-(port|pipe)|user-data-dir)(=.*)?|-psn_.*)$/;
 
@@ -71,7 +61,7 @@ export function windowArgs(argv, defaultApp) {
       const value = rest[++index];
       if (folder !== undefined || !value || value.startsWith("--")) throw new Error("--cwd attend un dossier, une seule fois.");
       folder = value;
-    } else if (RESERVED.has(arg)) throw new Error(`${arg} est réservée à la fenêtre.`);
+    } else if (removedGuiOption(arg)) throw new Error(`${arg} n’est plus disponible. Lancez Octave sans cette option.`);
     else launcher.push(arg);
   }
   return folder === undefined ? { launcher } : { folder, launcher };

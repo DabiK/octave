@@ -33,7 +33,7 @@ export function Settings({ state, client, live, theme, section = "providers" }: 
             <h2 class="settings-heading">Apparence</h2>
             <div class="provider row-like"><div class="provider-head">
               <div class="grow-wide"><div class="provider-name" id="theme-label">Thème</div><div class="sub">« Système » suit le réglage clair ou sombre de l’ordinateur.</div></div>
-              <span class="pill plain">Ce navigateur</span>
+              <span class="pill plain">Cette application</span>
               <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
                 {THEMES.map(id => <button key={id} role="radio" aria-checked={chosen === id} class={chosen === id ? "on" : ""} disabled={!theme} onClick={() => theme?.set(id)}>{THEME_LABEL[id]}</button>)}
               </div>

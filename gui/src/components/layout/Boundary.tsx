@@ -18,7 +18,7 @@ export class Boundary extends Component<Props, State> {
       <div class="boundary" role="alert">
         <div class="grow">
           <div>La vue {this.props.name} n’a pas pu s’afficher</div>
-          <div class="sub">Le reste de l’application fonctionne. Le détail de l’erreur est dans la console du navigateur.</div>
+          <div class="sub">Le reste de l’application fonctionne. Le détail de l’erreur est dans la console de développement.</div>
         </div>
         <button class="btn" onClick={() => this.setState({ failed: false })}>Recharger la vue</button>
       </div>

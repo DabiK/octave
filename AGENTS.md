@@ -9,7 +9,7 @@ Octave donne à un agent Pi un seul outil, `python_repl`, et le laisse délégue
 - Le Gherkin ne décrit que les interfaces, en français ; le harnais (moteur, session, lanceur, serveur local, Python) se teste en `node:test`, sans `.feature`.
   - `features/web/*.feature` : la page web, du point de vue de la personne devant elle. cucumber-js les exécute dans Chromium (`npm run check:web` ; un seul fichier : `npx cucumber-js -p cible features/web/fil.feature`). Les étapes (`features/web/steps`) n'agissent et ne vérifient que par les page objects (`features/web/pages`), face à un faux moteur bâti sur le vrai journal, le vrai hub et le vrai serveur (`features/web/support`). Une étape absente ou ambiguë fait échouer la suite.
   - `features/tui/*.feature` : chaque `Scénario:` a un test `node:test` actif (ni `skip` ni `todo`) dont le titre littéral est exactement le sien ; `node scripts/check-features.ts` le vérifie.
-- `npm run chat` (TUI), `npm run gui` (interface web) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
+- `npm run chat` (TUI), `npm run gui` (fenêtre Electron) et `npm start -- "demande"` appellent un vrai modèle : ils coûtent et ne servent pas de test.
 
 ## Architecture
 

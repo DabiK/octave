@@ -113,7 +113,7 @@ Le moteur écoute sur `127.0.0.1` avec un port choisi par le système. `npm run 
 
 Après une coupure, le client tente jusqu’à trois reconnexions à partir du dernier événement reçu. **Ctrl+C** interrompt le tour et deux pressions rapprochées au repos quittent le client. Dans la TUI, `/exit` quitte aussi le client et `/help` liste les commandes disponibles. SIGTERM et SIGHUP ferment la TUI en restaurant le terminal. Le moteur conserve Python et l’historique quand le client se déconnecte. [TUI attachée](tui.md#rejoindre-un-moteur-détaché).
 
-`npm run gui` lance le moteur et ouvre une interface web locale sur la même session : fil, agents, cellules et questions. [Interface web](interface-web.md).
+`npm run gui` reconstruit l’interface, lance le moteur et ouvre la [fenêtre Octave](app-bureau.md) avec Electron.
 
 Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez `/login`, puis redémarrez le moteur. Pour arrêter le moteur v1, utilisez **Ctrl+C** dans son terminal ou envoyez SIGTERM au `pid` d’`engine.json` avec `kill`. L’arrêt normal supprime ce fichier. [Protocole WebSocket v1](protocole-moteur.md).
 
@@ -161,7 +161,7 @@ cd /chemin/du/projet
 octave --chat --chatgpt
 ```
 
-La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier, ou dans le navigateur avec `--navigateur`. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
+La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
 
 À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
 

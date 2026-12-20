@@ -146,7 +146,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
 
 ### Watch it, steer it
 
-`@observe` records each call as a step in `.harness-state/workflows/<session>/` when it runs in an Octave session that keeps a save (chat, web page), `.harness-state/workflows/` otherwise, with its kind, status and timing. In the web page (`npm run gui`), the **Workflows** panel lists these steps live, including those that raised or were interrupted.
+`@observe` records each call as a step in `.harness-state/workflows/<session>/` when it runs in an Octave session that keeps a save (chat, web page), `.harness-state/workflows/` otherwise, with its kind, status and timing. In the desktop app (`npm run gui`), the **Workflows** panel lists these steps live, including those that raised or were interrupted.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/en/octave-workflows-mobile.svg">
@@ -179,7 +179,7 @@ The script then prepares the rest. It always rebuilds the page, and redoes the o
 - the [Gondolin micro-VM](#sandbox-children-in-a-micro-vm) for subagents (`npm run setup:gondolin`);
 - Playwright’s Chromium, for the web checks and the agents’ browser (`npm run setup:browser`).
 
-It ends with a report, the same as `octave doctor`: each item is « Prêt » (ready), or « Manquant » (missing) with the command to run. The install fails if anything is missing. `--sans-gondolin`, `--sans-chromium` and `--sans-bureau` leave out the micro-VM, Chromium or the desktop window. These choices are kept for `octave update` and `octave doctor`; run the install again without them to drop them. `--offline` only writes the command: it refuses these options and leaves the kept choices unchanged. Except on Apple Silicon Macs, install QEMU yourself: the report gives the command (Homebrew on Intel Macs, apt or dnf on Linux). On a platform Gondolin does not support, the micro-VM is only a warning.
+It ends with a report, the same as `octave doctor`: each item is « Prêt » (ready), or « Manquant » (missing) with the command to run. The install fails if anything is missing. `--sans-gondolin`, `--sans-chromium` and `--sans-bureau` leave out the micro-VM, Chromium or the desktop window. With `--sans-bureau`, only the terminal interface is available. These choices are kept for `octave update` and `octave doctor`; run the install again without them to drop them. `--offline` only writes the command: it refuses these options and leaves the kept choices unchanged. Except on Apple Silicon Macs, install QEMU yourself: the report gives the command (Homebrew on Intel Macs, apt or dnf on Linux). On a platform Gondolin does not support, the micro-VM is only a warning.
 
 The first time you sign in, type `/login openai` in the terminal and press **Ctrl+O** to open the link. To use Octave in another repository, [run `octave` from that project](docs/guide.md#travailler-sur-un-autre-projet).
 
@@ -187,7 +187,7 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | --- | --- |
 | `octave` | Terminal chat, with the keys from Octave’s `.env.local` (like `npm run chat`) |
 | `octave --chat --chatgpt` | Chat with ChatGPT sign-ins only, no API key (like `npm run chatgpt`) |
-| `octave --gui` | [Interface](docs/interface-web.md) in the [Octave window](docs/app-bureau.md); its first session works in the current folder. `--navigateur` opens it in the browser |
+| `octave --gui` | [Interface](docs/interface-web.md) in the [Octave window](docs/app-bureau.md); its first session works in the current folder. |
 | `octave update` | Update Octave |
 | `octave doctor` | Report of what is ready and what is missing, without installing anything |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |
@@ -380,7 +380,7 @@ Assigning a value to a variable keeps it in Python. The agent chooses what to pr
 
 Start the [detached engine](docs/guide.md#moteur-détaché) with `npm run serve` and leave that terminal open. Run `node src/cli.ts --attach` in a second terminal. You can close the client and reconnect without interrupting the work.
 
-`npm run gui` starts the engine and opens a local web interface on the same session: thread, agents, cells and questions. [Web interface](docs/interface-web.md).
+`npm run gui` rebuilds the interface, starts the engine and opens the [Octave desktop app](docs/app-bureau.md) with Electron.
 
 ![Web interface: a past session with its table, delegation and handoff, and the sessions sidebar with each session's agents](assets/interface-web/fil.png)
 

@@ -59,9 +59,9 @@ Fonctionnalité: Accueil et réouverture de la page
     Étant donné une autre session « Revue du parseur » servie par un second moteur du lanceur
     Et l'interface ouverte sur la session
     Quand j'ouvre l'adresse simple de la page sur l'autre origine locale
-    Alors l'onglet dit que ce navigateur n'a pas encore accès à cette session
+    Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
     Quand j'ouvre l'adresse simple de la session « Revue du parseur » dans un nouvel onglet
-    Alors l'onglet dit que ce navigateur n'a pas encore accès à cette session
+    Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
 
   Plan du scénario: le droit de réouverture tombe <quand>
     Étant donné l'interface ouverte sur la session
@@ -69,7 +69,7 @@ Fonctionnalité: Accueil et réouverture de la page
     Et l'onglet est en direct sur la session « Nouvelle session »
     Quand <changement>
     Et je rouvre l'adresse simple de la page dans un nouvel onglet
-    Alors l'onglet dit que ce navigateur n'a pas encore accès à cette session
+    Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
 
     Exemples:
       | quand                             | changement                                    |
@@ -88,10 +88,10 @@ Fonctionnalité: Accueil et réouverture de la page
     Quand je reviens à l'adresse simple de la session « Revue du parseur » dans le même onglet
     Alors l'onglet est en direct sur la session « Revue du parseur »
     Quand j'ouvre l'adresse simple de la page dans un autre profil du navigateur
-    Alors l'onglet dit que ce navigateur n'a pas encore accès à cette session
+    Alors la fenêtre annonce la perte d’accès et propose de relancer Octave
 
   Scénario: sans stockage, le lien du lanceur ouvre la page mais l'adresse simple ne la rouvre pas
     Étant donné un navigateur qui refuse le stockage local
     Et l'interface ouverte sur la session
     Quand je rouvre l'adresse simple de la page dans un nouvel onglet
-    Alors l'onglet dit que ce navigateur n'a pas encore accès à cette session
+    Alors la fenêtre annonce la perte d’accès et propose de relancer Octave

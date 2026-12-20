@@ -146,7 +146,7 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   const hiddenWindow = { visible: false, focused: false, dock: false, painted: true, page: "visible", throttled: false };
   assert.deepEqual(await windowState(app), hiddenWindow, "fenêtre cachée, mais dessinée");
   const { tree, launcher, engines } = harnessProcesses(child);
-  assert.equal(launcher[0].command.includes("--link-json"), true);
+  assert.doesNotMatch(launcher[0].command, /--link-json|--no-open|#cle=/);
   assert.ok(tree.some(row => row.command.includes("rlm.repl")), "le kernel Python du moteur tourne sous l'app");
   assert.ok(engines[0].command.includes(`--env-file-if-exists=${box.envFile} `), "le moteur lit OCTAVE_ENV_FILE, pas le .env.local du projet");
 
@@ -273,7 +273,7 @@ test("une app tuée sans prévenir n'abandonne ni lanceur ni moteur", timeout, a
   t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
   process.kill(child.pid, "SIGKILL");
   await exited;
-  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "l'entrée standard du lanceur s'est fermée : il arrête ses moteurs");
+  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "le canal IPC du lanceur s'est fermé : il arrête ses moteurs");
   assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
 });
 
@@ -397,19 +397,17 @@ test("le point d'entrée résout OCTAVE_NODE, OCTAVE_HOME et OCTAVE_ENV_FILE dep
   assert.equal(received.OCTAVE_ENV_FILE, join(root, "cles.env"), "jamais <projet>/cles.env");
 });
 
-/** Lanceur de remplacement qui écrit une ligne à clé puis un lien au port implicite (80), que la fenêtre refuse. */
-const REFUSED_LINK_LAUNCHER = `process.stdout.write("Lien pour un autre navigateur : http://127.0.0.1:5000/#cle=secret-essai\\n");
-process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:80/?moteur=principal#cle=secret-essai" }) + "\\n");
-process.stdin.once("end", () => process.exit(0)).resume();
+/** Le lien au port implicite (80) doit être refusé sans apparaître au terminal. */
+const REFUSED_LINK_LAUNCHER = `process.send("http://127.0.0.1:80/?moteur=principal#cle=secret-essai");
+process.once("disconnect", () => process.exit(0));
 `;
 
-test("un lien refusé arrête l'app en échec, et la sortie du lanceur passe sans clé", timeout, async t => {
+test("un lien refusé arrête l'app en échec sans afficher la clé", timeout, async t => {
   const box = sandbox(t);
   box.env.OCTAVE_HOME = fakeHome(box, REFUSED_LINK_LAUNCHER);
   const entry = startEntry(box);
   assert.deepEqual(await entry.exited, { code: 1, signal: null }, entry.output.stderr);
   assert.match(entry.output.stderr, /\[erreur\] Le lanceur a donné un lien que la fenêtre refuse\./);
-  assert.match(entry.output.stdout, /Lien pour un autre navigateur : http:\/\/127\.0\.0\.1:5000\/#cle=…/);
   assert.doesNotMatch(entry.output.stdout + entry.output.stderr, /secret-essai/, "la clé ne s'affiche jamais");
 });
 
@@ -420,9 +418,9 @@ const server = createServer((_request, response) => {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.end("<!doctype html><title>essai</title><p>Lanceur d'essai</p>");
 });
-server.listen(0, "127.0.0.1", () => process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:" + server.address().port + "/#cle=essai" }) + "\\n"));
+server.listen(0, "127.0.0.1", () => process.send("http://127.0.0.1:" + server.address().port + "/#cle=essai"));
 process.on("SIGTERM", () => process.exit(0));
-process.stdin.once("end", () => process.exit(0)).resume();
+process.once("disconnect", () => process.exit(0));
 `;
 
 /** Sous macOS, ce que LaunchServices dit d'un processus : son type d'app (Foreground : dans le Dock) et s'il est au premier plan. */
@@ -467,18 +465,18 @@ test("cachée, l'app quitte le Dock dès son démarrage et ne passe jamais au pr
   assert.deepEqual(await exited, { code: 0, signal: null });
 });
 
-/** Lanceur de remplacement qui ignore SIGTERM : il sert une page et ne s'arrête qu'à la fermeture de son entrée standard. */
+/** Lanceur de remplacement qui ignore SIGTERM : il sert une page et ne s'arrête qu'à la fermeture du canal IPC. */
 const FROZEN_LAUNCHER = `import { createServer } from "node:http";
 process.on("SIGTERM", () => {});
 const server = createServer((_request, response) => {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
   response.end("<!doctype html><title>essai</title><p>Lanceur figé</p>");
 });
-server.listen(0, "127.0.0.1", () => process.stdout.write(JSON.stringify({ link: "http://127.0.0.1:" + server.address().port + "/#cle=essai" }) + "\\n"));
-process.stdin.once("end", () => process.exit(0)).resume();
+server.listen(0, "127.0.0.1", () => process.send("http://127.0.0.1:" + server.address().port + "/#cle=essai"));
+process.once("disconnect", () => process.exit(0));
 `;
 
-test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la fermeture de son entrée", timeout, async t => {
+test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la fermeture du canal IPC", timeout, async t => {
   const box = sandbox(t);
   const home = fakeHome(box, FROZEN_LAUNCHER);
   const { app, child, exited, output } = await launch(t, { ...box, env: { ...box.env, OCTAVE_HOME: home, OCTAVE_NODE: process.execPath } });
@@ -492,7 +490,7 @@ test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la
   await app.evaluate(({ app }) => app.quit()).catch(() => {});
   assert.deepEqual(await Promise.race([exited, sleep(10_000).then(() => "toujours ouverte")]), { code: 1, signal: null });
   assert.match(output.stderr, /\[erreur\] Le lanceur ne s’est pas encore arrêté/);
-  assert.deepEqual(await allGone([launcher.pid], 10_000), [], "entrée standard fermée : le lanceur s'arrête");
+  assert.deepEqual(await allGone([launcher.pid], 10_000), [], "canal IPC fermé : le lanceur s'arrête");
 });
 
 // À la main seulement (npm --prefix desktop run essai:visible) : la vraie fenêtre, pour regarder l'icône d'Octave dans le Dock.

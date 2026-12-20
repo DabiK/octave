@@ -16,7 +16,7 @@
     "chatgpt": "node src/cli.ts --chat --chatgpt",
     "chat": "node --env-file-if-exists=.env.local src/cli.ts --chat",
     "serve": "node --env-file-if-exists=.env.local src/cli.ts --serve",
-    "gui": "npm run --silent gui:build && node gui/server/launch.ts",
+    "gui": "npm run --silent gui:build && node desktop/start.mjs",
     "gui:build": "vite build --config gui/vite.config.ts --logLevel warn",
     "bench": "node --env-file-if-exists=.env.local tools/bench/cli.ts",
     "typecheck": "tsc --noEmit",

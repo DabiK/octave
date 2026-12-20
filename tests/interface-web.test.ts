@@ -556,9 +556,9 @@ test("le serveur local ne remet le jeton qu'à la page ouverte par le lanceur", 
     assert.ok(!response.body.includes(token) || response === granted, "le jeton n'apparaît que dans la réponse accordée");
   }
 
-  assert.deepEqual(parseGuiArgs(["--port", "4100", "--no-open", "--resume", "abc"]), { port: 4100, open: false, linkJson: false, engine: ["--resume", "abc"] });
-  assert.deepEqual(parseGuiArgs([]), { port: undefined, open: true, linkJson: false, engine: [] });
-  for (const args of [["--allow-origin", "https://ailleurs.test"], ["--serve"], ["--port", "99999"], ["--port"]]) assert.throws(() => parseGuiArgs(args), /Usage/);
+  assert.deepEqual(parseGuiArgs(["--port", "4100", "--resume", "abc"]), { port: 4100, engine: ["--resume", "abc"] });
+  assert.deepEqual(parseGuiArgs([]), { port: undefined, engine: [] });
+  for (const args of [["--navigateur"], ["--no-open"], ["--link-json"], ["--allow-origin", "https://ailleurs.test"], ["--serve"], ["--port", "99999"], ["--port"]]) assert.throws(() => parseGuiArgs(args), /Usage/);
 });
 
 async function until(check: () => boolean, signal: AbortSignal): Promise<void> {

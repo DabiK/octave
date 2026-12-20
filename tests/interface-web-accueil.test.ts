@@ -9,7 +9,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import WebSocket from "ws";
 import { readHome, rememberFolder, sessionDefaults } from "../gui/server/home.ts";
-import { choiceFlags, createLinkOffer, Engines } from "../gui/server/launch.ts";
+import { choiceFlags, Engines } from "../gui/server/launch.ts";
 import { createFolderPicker, folderDialogs, runDialog } from "../gui/server/pick-folder.ts";
 import type { DialogOutcome } from "../gui/server/pick-folder.ts";
 import { startGuiServer } from "../gui/server/static.ts";
@@ -249,21 +249,6 @@ test("Le navigateur isole les droits de réouverture des moteurs et des profils"
   assert.equal(await pageAccess("principal", undefined, blocked, send), undefined);
   assert.equal(await pageAccess("principal", undefined, browser, async () => undefined), undefined);
   assert.deepEqual(await pageAccess("principal", "f".repeat(64), browser, send), undefined);
-});
-
-test("Entrée donne un lien utilisable dans un autre navigateur", async () => {
-  const opened: string[] = [], printed: string[] = [];
-  const first = "http://127.0.0.1:5000/?moteur=principal#cle=" + "a".repeat(64);
-  const next = first.replace(/a{64}$/, "b".repeat(64));
-  const offer = createLinkOffer(true, line => printed.push(line), async link => { opened.push(link); return true; });
-  await offer(first);
-  await offer(next);
-  assert.deepEqual(opened, [first]);
-  assert.ok(!printed[0]?.includes("#cle="));
-  assert.ok(printed[1]?.includes(next));
-  const manual = createLinkOffer(false, line => printed.push(line), async () => assert.fail("Ouverture inattendue"));
-  await manual(first);
-  assert.ok(printed[2]?.includes(first));
 });
 
 test("le lanceur ouvre la fenêtre de choix de dossier du système pour une page autorisée", timeout, async t => {

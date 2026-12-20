@@ -31,13 +31,13 @@ function Gate() {
   return (
     <main class="gate">
       <div class="brand">Octave</div>
-      <p>Ce navigateur n’a pas encore accès à cette session.</p>
-      <p class="muted">Dans le terminal de <code>npm run gui</code>, appuie sur Entrée et ouvre le lien dans ce navigateur. Tu pourras ensuite réutiliser l’adresse tant que le lanceur reste ouvert.</p>
+      <p>Cette fenêtre n’a plus accès à la session.</p>
+      <p class="muted">Relance Octave avec <code>npm run gui</code> ou <code>octave --gui</code>, puis reprends la session.</p>
     </main>
   );
 }
 
-// Un nouveau lien collé dans le même onglet ne change que le fragment : la page se recharge pour échanger la clé.
+// En revenant à une session, le lanceur peut renouveler la clé sans changer le chemin de la vue.
 addEventListener("hashchange", () => { if (location.hash.startsWith("#cle=")) location.reload(); });
 
 const granted = await pageAccess(engine, key, storage, async body => {

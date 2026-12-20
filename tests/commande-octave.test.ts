@@ -38,15 +38,14 @@ test("octave lit ses arguments : chat par défaut, --gui n'importe où, update e
   assert.deepEqual(parseOctaveArgs(["doctor", "--sans-chromium", "--sans-gondolin"]), { kind: "doctor", skip: ["--sans-chromium", "--sans-gondolin"] });
   assert.throws(() => parseOctaveArgs(["doctor", "maintenant"]), UsageError);
   assert.deepEqual(parseOctaveArgs(["doctor", "--sans-bureau"]), { kind: "doctor", skip: ["--sans-bureau"] });
-  assert.deepEqual(parseOctaveArgs(["--gui"]), { kind: "gui", args: [], browser: false });
-  assert.deepEqual(parseOctaveArgs(["--gui", "--port", "4100"]), { kind: "gui", args: ["--port", "4100"], browser: false });
-  assert.deepEqual(parseOctaveArgs(["--resume", "--gui"]), { kind: "gui", args: ["--resume"], browser: false });
-  // --navigateur reste à octave ; --no-open va au lanceur, et la fenêtre le réserve : c'est le lien affiché, pour un navigateur.
-  assert.deepEqual(parseOctaveArgs(["--gui", "--navigateur", "--resume"]), { kind: "gui", args: ["--resume"], browser: true });
-  assert.deepEqual(parseOctaveArgs(["--gui", "--no-open", "--port", "4100"]), { kind: "gui", args: ["--no-open", "--port", "4100"], browser: true });
-  assert.deepEqual(parseOctaveArgs(["--gui", "--link-json"]), { kind: "gui", args: ["--link-json"], browser: true }, "la fenêtre la réserve aussi");
+  assert.deepEqual(parseOctaveArgs(["--gui"]), { kind: "gui", args: [] });
+  assert.deepEqual(parseOctaveArgs(["--gui", "--port", "4100"]), { kind: "gui", args: ["--port", "4100"] });
+  assert.deepEqual(parseOctaveArgs(["--resume", "--gui"]), { kind: "gui", args: ["--resume"] });
+  for (const option of ["--navigateur", "--no-open", "--link-json"]) {
+    assert.throws(() => parseOctaveArgs(["--gui", option]), UsageError);
+  }
   assert.throws(() => parseOctaveArgs(["--gui", "--gui"]), UsageError);
-  assert.throws(() => parseOctaveArgs(["--navigateur"]), (error: Error) => error instanceof UsageError && error.message === "--navigateur ne va qu’avec --gui.");
+  assert.throws(() => parseOctaveArgs(["--navigateur"]), UsageError);
   assert.deepEqual(parseOctaveArgs(["--chat", "--chatgpt"]), { kind: "cli", args: ["--chat", "--chatgpt"] });
   assert.deepEqual(parseOctaveArgs(["--chat", "--resume"]), { kind: "cli", args: ["--chat", "--resume"] });
   assert.deepEqual(parseOctaveArgs(["--sessions"]), { kind: "cli", args: ["--sessions"] });
@@ -61,12 +60,8 @@ test("octave passe toujours le .env.local d'Octave et ajoute le Node figé en fi
     env: { PATH: "/usr/bin:/opt/node/bin", OCTAVE_ENV_FILE: "/projet/.env.local", OCTAVE_HOME: home, OCTAVE_NODE: node } });
   assert.deepEqual(launchFor({ kind: "cli", args: ["--chat", "--chatgpt"] }, home, node, environment).args, ["/opt/octave/src/cli.ts", "--chat", "--chatgpt"],
     "comme npm run chatgpt, aucune clé");
-  const gui = launchFor({ kind: "gui", args: ["--no-open"], browser: true }, home, node, environment);
-  assert.deepEqual([gui.file, gui.args], [node, ["/opt/octave/gui/server/launch.ts", "--no-open"]]);
-  // La fenêtre : desktop/start.mjs sur le même Node, avec le même environnement ; il lance le lanceur avec --no-open --link-json.
-  const window = launchFor({ kind: "gui", args: ["--resume"], browser: false }, home, node, environment);
-  assert.deepEqual([window.file, window.args], [node, ["/opt/octave/desktop/start.mjs", "--resume"]]);
-  assert.deepEqual(window.env, gui.env);
+  const gui = launchFor({ kind: "gui", args: ["--resume"] }, home, node, environment);
+  assert.deepEqual([gui.file, gui.args], [node, ["/opt/octave/desktop/start.mjs", "--resume"]]);
   assert.equal(gui.env.OCTAVE_ENV_FILE, "/opt/octave/.env.local", "jamais celui du dossier ouvert");
   assert.deepEqual([gui.env.OCTAVE_HOME, gui.env.OCTAVE_NODE, gui.env.PATH], [home, node, "/usr/bin:/opt/node/bin"],
     "les outils #!/usr/bin/env node de l'agent (playwright-cli) trouvent ce Node");
@@ -82,9 +77,9 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   const runtime: OctaveRuntime = { home: "/opt/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
     ensurePage: () => { calls.push("page"); }, update: options => { calls.push("update"); updates.push(options); },
     window: () => { calls.push("fenêtre"); return "ready"; }, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
-  assert.equal(runOctave(["--gui", "--no-open"], runtime), 0);
-  assert.deepEqual(calls, ["page", "lancement"]);
-  assert.deepEqual(launches[0]!.args, ["/opt/octave/gui/server/launch.ts", "--no-open"]);
+  assert.equal(runOctave(["--gui", "--port", "4100"], runtime), 0);
+  assert.deepEqual(calls, ["fenêtre", "page", "lancement"]);
+  assert.deepEqual(launches[0]!.args, ["/opt/octave/desktop/start.mjs", "--port", "4100"]);
   calls.length = 0;
   runOctave([], runtime);
   assert.deepEqual(calls, ["lancement"], "le chat ne construit rien");
@@ -102,41 +97,16 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   assert.deepEqual([calls, said], [[], [usage]]);
 });
 
-test("octave --gui ouvre la fenêtre quand elle est installée, sinon le navigateur, en le disant sauf après --sans-bureau", () => {
-  const calls: string[] = [], launches: Launch[] = [], said: string[] = [];
-  let state: "ready" | "missing" | "skipped" | "headless" = "ready";
-  const runtime: OctaveRuntime = { home: "/Users/a b/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
-    ensurePage: () => { calls.push("page"); }, update: () => { calls.push("update"); },
-    window: home => { calls.push(`fenêtre ${home}`); return state; }, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
-  assert.equal(runOctave(["--gui", "--resume"], runtime), 0);
-  assert.deepEqual(calls, ["page", "fenêtre /Users/a b/octave", "lancement"], "la page d'abord : la fenêtre la sert telle quelle");
-  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/desktop/start.mjs", "--resume"]);
-  assert.deepEqual(said, []);
-
-  state = "missing";
-  runOctave(["--gui", "--resume"], runtime);
-  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/gui/server/launch.ts", "--resume"]);
-  assert.deepEqual(said, ["Fenêtre de bureau absente : l’interface s’ouvre dans le navigateur. Pour l’installer, relancez '/Users/a b/octave'/scripts/install.sh ; avec --sans-bureau, le navigateur reste le choix, sans ce message."]);
-
-  // Linux sans affichage (SSH, serveur) : Electron ne démarrerait pas ; le lanceur ouvre le navigateur ou affiche le lien.
-  state = "headless";
-  said.length = 0;
-  runOctave(["--gui"], runtime);
-  assert.deepEqual([launches.at(-1)!.args, said], [["/Users/a b/octave/gui/server/launch.ts"],
-    ["Pas d’affichage graphique (ni DISPLAY ni WAYLAND_DISPLAY) : l’interface s’ouvre dans le navigateur. Sur cette machine, '/Users/a b/octave'/scripts/install.sh --sans-bureau évite d’installer la fenêtre."]]);
-
-  // Installée avec --sans-bureau : le navigateur est le choix retenu, rien à dire.
-  state = "skipped";
-  said.length = 0;
-  runOctave(["--gui"], runtime);
-  assert.deepEqual([launches.at(-1)!.args, said], [["/Users/a b/octave/gui/server/launch.ts"], []]);
-
-  // --navigateur : la fenêtre n'est même pas cherchée.
-  state = "ready";
-  calls.length = 0;
-  runOctave(["--gui", "--navigateur"], runtime);
-  assert.deepEqual(calls, ["page", "lancement"]);
-  assert.deepEqual(launches.at(-1)!.args, ["/Users/a b/octave/gui/server/launch.ts"]);
+test("octave --gui s’arrête sans lancer de serveur si la fenêtre Electron est indisponible", () => {
+  for (const state of ["missing", "skipped", "headless"] as const) {
+    const said: string[] = [];
+    const runtime: OctaveRuntime = { home: "/Users/a b/octave", node: "/opt/node/bin/node", environment: {}, say: line => said.push(line),
+      window: () => state, ensurePage: () => assert.fail("Construction inutile"), update: () => assert.fail(),
+      handOver: () => assert.fail("Aucun lancement sans Electron") };
+    assert.equal(runOctave(["--gui", "--resume"], runtime), 1);
+    assert.match(said.join(" "), state === "headless" ? /affichage graphique/ : /'\/Users\/a b\/octave'\/scripts\/install.sh/);
+    assert.doesNotMatch(said.join(" "), /navigateur|http:/);
+  }
 });
 
 test("la fenêtre d'octave --gui : écartée par --sans-bureau retenu, impossible sans affichage sous Linux, prête dès que son binaire est là", t => {
@@ -150,7 +120,7 @@ test("la fenêtre d'octave --gui : écartée par --sans-bureau retenu, impossibl
   assert.equal(windowState(home, "linux", {}), "headless", "SSH ou serveur : ni DISPLAY ni WAYLAND_DISPLAY");
   assert.equal(windowState(home, "linux", { DISPLAY: ":0" }), "ready");
   assert.equal(windowState(home, "linux", { WAYLAND_DISPLAY: "wayland-0" }), "ready");
-  // L'installation a retenu --sans-bureau : le navigateur, même avec une fenêtre présente.
+  // L'installation a retenu --sans-bureau : la commande reste en mode terminal.
   mkdirSync(join(home, dirname(CHOICES)), { recursive: true });
   writeFileSync(join(home, CHOICES), JSON.stringify({ skip: ["--sans-chromium", "--sans-bureau"] }));
   assert.equal(windowState(home, "darwin", {}), "skipped");
@@ -804,7 +774,7 @@ test("la préparation installe la fenêtre de bureau et l'app Octave s'ils manqu
   const outdated = formatReadiness(await readiness("/Users/a b/octave", wantedFrom([]), machine("darwin", "arm64", "app-stale").probe));
   assert.ok(outdated.includes("  Attention  App Octave (nom et icône dans le Dock) : périmée : la fenêtre s'ouvre avec Electron de développement"), outdated);
 
-  // --sans-bureau : rien n'est installé ni exigé ; octave --gui ouvre le navigateur.
+  // --sans-bureau : rien n'est installé ni exigé ; l’installation se limite au terminal.
   const skipped = machine("darwin", "arm64", "desktop", "app");
   const none = noted(skipped.absent);
   const skippedLines = await prepareOctave(home, wantedFrom(["--sans-bureau"]), none.steps, skipped.probe, () => {});

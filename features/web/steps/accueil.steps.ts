@@ -140,7 +140,7 @@ Then("l'onglet est en direct sur la session {texte}", async function (this: Octa
   await expect(access(this).sessionTitle).toHaveText(title);
 });
 
-Then("l'onglet dit que ce navigateur n'a pas encore accès à cette session", async function (this: OctaveWorld) {
+Then("la fenêtre annonce la perte d’accès et propose de relancer Octave", async function (this: OctaveWorld) {
   await expect(access(this).denied).toBeVisible();
   await expect(access(this).advice).toBeVisible();
   await expect(this.app.composer.message).toHaveCount(0);

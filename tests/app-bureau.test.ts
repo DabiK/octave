@@ -1,38 +1,43 @@
 // App de bureau (desktop/) : canal machine du lanceur et règles pures de la fenêtre Electron, testés sans Electron.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { createLinkOffer, parseGuiArgs } from "../gui/server/launch.ts";
-import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { externalLink, findHome, launcherLink, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
 import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
 
-test("avec --link-json, le lanceur donne chaque lien sur une ligne JSON sans ouvrir de navigateur", async () => {
-  assert.deepEqual(parseGuiArgs(["--no-open", "--link-json", "--resume", "abc"]), { port: undefined, open: false, linkJson: true, engine: ["--resume", "abc"] });
-  assert.equal(parseGuiArgs([]).linkJson, false);
-  const printed: string[] = [];
-  const offer = createLinkOffer("json", line => printed.push(line), async () => assert.fail("Navigateur ouvert"));
-  const next = link.replace(/a{64}$/, "b".repeat(64));
-  await offer(link);
-  await offer(next);
-  assert.deepEqual(printed.map(line => JSON.parse(line)), [{ link }, { link: next }], "une ligne JSON par lien, le premier compris");
-  assert.deepEqual(printed.map(linkFromLine), [link, next], "la fenêtre lit ce que le lanceur écrit");
+test("npm run gui reconstruit la page puis ouvre Electron avec les options demandées", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-gui-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  // Seule la commande gui est réelle. Les deux points d'entrée sont inertes, sans moteur ni navigateur.
+  const { gui } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { gui, "gui:build": "echo construction" } }));
+  mkdirSync(join(cwd, "desktop"));
+  mkdirSync(join(cwd, "gui/server"), { recursive: true });
+  writeFileSync(join(cwd, "desktop/start.mjs"), 'console.log("Electron", JSON.stringify(process.argv.slice(2)))');
+  writeFileSync(join(cwd, "gui/server/launch.ts"), 'console.log("navigateur")');
+  const args = ["--cwd", "mon projet", "--resume", "abc"];
+  const output = execFileSync("npm", ["--offline", "--silent", "run", "gui", "--", ...args], { cwd, encoding: "utf8" });
+  assert.deepEqual(output.trim().split(/\r?\n/), ["construction", `Electron ${JSON.stringify(args)}`]);
+});
+
+test("le lanceur lancé sans Electron refuse de démarrer et ne publie aucun lien", () => {
+  const result = spawnSync(process.execPath, ["gui/server/launch.ts"], { cwd: join(import.meta.dirname, ".."), encoding: "utf8", timeout: 5000 });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Lanceur interne à Electron/);
+  assert.equal(result.stdout, "");
 });
 
 test("la fenêtre ne retient qu'un lien local du lanceur", () => {
-  assert.equal(linkFromLine(JSON.stringify({ link })), link);
-  for (const line of ["Ouvrez ce lien (valable une fois, dix minutes) :", link, "{", "null", "[]", JSON.stringify({ link: 3 }),
-    JSON.stringify({ link: link.replace("127.0.0.1", "localhost") }), JSON.stringify({ link: link.replace("http:", "https:") }),
-    JSON.stringify({ link: link.replace(":5123", "") }), JSON.stringify({ link: link.split("#")[0] }),
-    JSON.stringify({ link: link.replace("http://", "http://moi@") }), JSON.stringify({ link: "file:///etc/passwd#cle=x" })])
-    assert.equal(linkFromLine(line), undefined, line);
-  // Un lien refusé reste une ligne du canal machine : la fenêtre échoue sans l'afficher.
-  for (const line of [JSON.stringify({ link }), JSON.stringify({ link: link.replace(":5123", ":80") }), JSON.stringify({ link: 3 }), '{"link": null}'])
-    assert.equal(isLinkLine(line), true, line);
-  for (const line of ["Ouvrez ce lien :", link, "{", "null", "[]", '["link"]', JSON.stringify({ lien: link }), "3"]) assert.equal(isLinkLine(line), false, line);
+  assert.equal(launcherLink(link), link);
+  for (const value of [null, 3, { link }, JSON.stringify({ link }), "pas un lien", link.replace("127.0.0.1", "localhost"),
+    link.replace("http:", "https:"), link.replace(":5123", ""), link.replace(":5123", ":80"), link.split("#")[0],
+    link.replace("http://", "http://moi@"), "file:///Applications/Calculator.app#cle=x"])
+    assert.equal(launcherLink(value), undefined);
 });
 
 test("la fenêtre ne navigue que dans l'origine du lanceur et n'ouvre ailleurs que des liens web", () => {
@@ -68,7 +73,7 @@ test("la fenêtre transmet au lanceur les options de npm run gui et trouve node 
   assert.deepEqual(windowArgs(["/Octave", "--port", "4100"], false), { launcher: ["--port", "4100"] });
   for (const argv of [["/Octave", "--cwd"], ["/Octave", "--cwd", "--resume"], ["/Octave", "--cwd", "/a", "--cwd", "/b"]])
     assert.throws(() => windowArgs(argv, false), /--cwd/, argv.join(" "));
-  for (const reserved of ["--no-open", "--link-json"]) assert.throws(() => windowArgs(["/Octave", reserved], false), /réservée/, reserved);
+  for (const option of ["--navigateur", "--no-open", "--link-json"]) assert.throws(() => windowArgs(["/Octave", option], false), /plus disponible/, option);
 
   const repo = new Set(["/depot/gui/server/launch.ts", "/depot/desktop/package.json"]);
   const exists = (path: string) => repo.has(path);

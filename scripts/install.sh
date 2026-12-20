@@ -16,7 +16,7 @@ usage() {
 Usage : scripts/install.sh [--sans-gondolin] [--sans-chromium] [--sans-bureau] [--force] [--offline]
   --sans-gondolin  Ne pas préparer la micro-VM Gondolin des sous-agents (moteur de VM, Python Linux invité, image Alpine).
   --sans-chromium  Ne pas installer le Chromium de Playwright (vérifications web, navigateur des agents).
-  --sans-bureau    Ne pas installer la fenêtre de bureau (Electron, app Octave) : octave --gui ouvre alors le navigateur.
+  --sans-bureau    Installer Octave pour le terminal seul, sans la fenêtre Electron.
                    Ces trois options sont retenues pour octave update et octave doctor ; relancez sans elles pour les retirer.
   --force          Remplacer une commande octave qui lance une autre copie d'Octave encore présente.
   --offline        N'écrire que la commande, sans rien télécharger ni préparer ni changer les choix retenus

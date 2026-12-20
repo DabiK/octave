@@ -5,8 +5,7 @@ import { app, BrowserWindow, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { externalLink, findHome, isLinkLine, linkFromLine, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
+import { externalLink, findHome, launcherLink, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -43,9 +42,9 @@ function prepare() {
   return { node: nodeCommand(process.env), launch: join(home, "gui/server/launch.ts"), folder, args: options.launcher };
 }
 
-/** Le lanceur garde la sortie d'erreur du terminal ; sa sortie standard ne porte que ses liens, son entrée standard reste ouverte tant que l'app vit. */
+/** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. */
 function startLauncher({ node, launch, folder, args }) {
-  launcher = spawn(node, [launch, "--no-open", "--link-json", ...args], { cwd: folder, env: process.env, stdio: ["pipe", "pipe", "inherit"] });
+  launcher = spawn(node, [launch, ...args], { cwd: folder, env: process.env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
   launcher.once("error", error => {
     fail(`Lancement de ${node} impossible (${error.message}). Définissez OCTAVE_NODE : un Node 24 ou plus récent.`);
     app.exit(1);
@@ -58,16 +57,10 @@ function startLauncher({ node, launch, folder, args }) {
     if (window && !window.isDestroyed()) window.destroy();
     app.exit(failure ?? code ?? (requested ? 0 : 1));
   });
-  createInterface({ input: launcher.stdout }).on("line", line => {
-    const link = linkFromLine(line);
-    if (!link) {
-      // Un lien que la fenêtre refuse (port implicite, autre hôte) : échec, sans afficher sa clé.
-      if (isLinkLine(line)) { fail("Le lanceur a donné un lien que la fenêtre refuse."); stop(1); }
-      else if (line.trim()) process.stdout.write(`${maskKey(line)}\n`);
-      return;
-    }
-    // Un seul lien ouvre la fenêtre : la page change ensuite de moteur en naviguant dans la même origine.
-    if (window || quitting) return;
+  launcher.once("message", message => {
+    if (quitting) return;
+    const link = launcherLink(message);
+    if (!link) { fail("Le lanceur a donné un lien que la fenêtre refuse."); stop(1); return; }
     origin = new URL(link).origin;
     openWindow(link);
   });
@@ -103,7 +96,7 @@ function stop(status) {
   else app.exit(failure ?? 0);
 }
 
-/** Cmd+Q. Répété pendant un arrêt qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture de son entrée standard. */
+/** Cmd+Q. Répété pendant un arrêt qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture du canal IPC. */
 function quit() {
   if (!quitting || !running() || Date.now() - quittingSince < FORCE_AFTER_MS) { stop(); return; }
   fail("Le lanceur ne s’est pas encore arrêté : la fenêtre quitte sans l’attendre, il arrêtera ses moteurs de lui-même.");
@@ -127,7 +120,7 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 // Electron change le premier SIGINT, SIGTERM ou SIGHUP en app.quit(), comme Cmd+Q, sans passer par process.on ;
-// le signal suivant tue l'app, et le lanceur s'arrête alors à la fermeture de son entrée standard.
+// le signal suivant tue l'app, et le lanceur s'arrête alors à la fermeture du canal IPC.
 app.on("before-quit", event => {
   if (running()) { event.preventDefault(); quit(); }
 });

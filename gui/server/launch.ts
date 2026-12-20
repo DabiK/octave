@@ -1,6 +1,7 @@
-// `npm run gui` : sert l'interface sur 127.0.0.1, lance le moteur détaché avec cette origine autorisée, puis ouvre la page.
+// Lanceur interne de la fenêtre Electron : sert l'interface sur 127.0.0.1 et lance le moteur avec cette origine autorisée.
 // Le moteur garde tous ses contrôles (Host, Origin, jeton) : la page s'y connecte directement, sans relais.
 // Depuis l'accueil, la page peut demander un moteur dans un autre dossier : le lanceur les supervise tous et les arrête avec lui.
+import { removedGuiOption } from "../../desktop/rules.mjs";
 import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -16,29 +17,24 @@ import type { FolderPicker } from "./pick-folder.ts";
 import { startGuiServer } from "./static.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
-const usage = `Usage : npm run gui -- [--port N] [--no-open] [--link-json] [options du moteur]
+const usage = `Usage : npm run gui -- [--cwd dossier] [--port N] [options du moteur]
   --port N    Port local de l’interface (défaut : un port libre)
-  --no-open   Afficher le lien au lieu d’ouvrir le navigateur
-  --link-json Pour un programme : chaque lien sur une ligne JSON {"link": …} de la sortie standard, le reste sur la sortie d’erreur ;
-              le lanceur s’arrête quand son entrée standard se ferme (l’app de bureau, desktop/)
   Options transmises au moteur : --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model fournisseur/modèle, --effort niveau
   OCTAVE_WIDGETS=off : moteurs sans widgets de l'agent (actifs par défaut)`;
 
-export function parseGuiArgs(args: string[]): { port?: number; open: boolean; linkJson: boolean; engine: string[] } {
+export function parseGuiArgs(args: string[]): { port?: number; engine: string[] } {
   const engine: string[] = [];
-  let port: number | undefined, open = true, linkJson = false;
+  let port: number | undefined;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (arg === "--no-open") open = false;
-    else if (arg === "--link-json") linkJson = true;
-    else if (arg === "--port") {
+    if (arg === "--port") {
       const value = args[++index];
       if (port !== undefined || !value || !/^\d+$/.test(value) || Number(value) > 65535) throw new Error(usage);
       port = Number(value);
-    } else if (arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--chat" || arg === "--attach") throw new Error(usage);
+    } else if (removedGuiOption(arg) || arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--chat" || arg === "--attach") throw new Error(usage);
     else engine.push(arg);
   }
-  return { port, open, linkJson, engine };
+  return { port, engine };
 }
 
 /** Arguments d'un moteur du lanceur : la page s'y branche, il a donc les widgets de l'agent, que `OCTAVE_WIDGETS=off` coupe. */
@@ -52,32 +48,6 @@ export function readEngineAccess(path: string): EngineAccess {
   if (typeof info?.url !== "string" || !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(info.url) || typeof info.token !== "string" || !/^[0-9a-f]{64}$/.test(info.token))
     throw new Error("Fichier engine.json invalide.");
   return { url: info.url, token: info.token };
-}
-
-function openBrowser(url: string): Promise<boolean> {
-  const [command, args] = process.platform === "darwin" ? ["open", [url]]
-    : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  return new Promise(done => {
-    try {
-      const child = spawn(command as string, args as string[], { stdio: "ignore", detached: true });
-      child.once("error", () => done(false));
-      child.once("spawn", () => { child.unref(); done(true); });
-    } catch { done(false); }
-  });
-}
-
-/**
- * Seul le premier lien s’ouvre automatiquement. Entrée laisse le choix du navigateur.
- * `json` (--link-json) : chaque lien part tel quel sur une ligne JSON, pour le programme qui ouvre la page à notre place.
- */
-export function createLinkOffer(auto: boolean | "json", say: (line: string) => void, open = openBrowser) {
-  return async (link: string) => {
-    if (auto === "json") { say(JSON.stringify({ link })); return; }
-    const launch = auto;
-    auto = false;
-    if (launch && await open(link)) say(`Interface ouverte dans le navigateur · ${link.split("#")[0]}`);
-    else say(`Ouvrez ce lien (valable une fois, dix minutes) :\n${link}`);
-  };
 }
 
 /** Reprises relues au plus pour une conversation, comme `LINEAGE_LIMIT` de la page. */
@@ -133,7 +103,7 @@ export function choiceFlags(flags: string[], request: { resume?: string; model?:
 /**
  * Moteurs lancés par l'interface : un par dossier ou reprise demandée. Chaque moteur reçoit les origines de l'interface
  * et le fichier `.env.local` d'Octave, jamais celui du projet ouvert : celui que nomme OCTAVE_ENV_FILE (la commande `octave`
- * le pose), sinon celui du dossier d'où le lanceur est parti (`npm run gui`, depuis le dépôt).
+ * le pose), sinon celui du dossier d'où le lanceur est parti.
  */
 export class Engines implements Supervisor {
   private readonly engines = new Map<string, Engine>();
@@ -271,6 +241,7 @@ export class Engines implements Supervisor {
 }
 
 async function main(): Promise<number> {
+  if (!process.send || !process.connected) throw new Error("Lanceur interne à Electron. Utilisez npm run gui ou octave --gui.");
   const options = parseGuiArgs(process.argv.slice(2));
   const dist = fileURLToPath(new URL("../dist/", import.meta.url));
   if (!existsSync(`${dist}index.html`)) throw new Error("Interface non construite. Lancez npm run gui (ou npm run gui:build).");
@@ -279,32 +250,23 @@ async function main(): Promise<number> {
     engineForSession: session => engines?.engineForSession(session), supervisor: {
     home: engine => engines!.home(engine), workflows: engine => engines!.workflows(engine), start: request => engines!.start(request), journal: id => engines!.journal(id),
     pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
-  // Avec --link-json, la sortie standard ne porte que les liens : les lignes pour la personne passent par la sortie d’erreur.
-  const say = (text: string) => (options.linkJson ? process.stderr : process.stdout).write(`${text}\n`);
+  const say = (text: string) => process.stderr.write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
   const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
   // OCTAVE_ENV_FILE (commande octave, app de bureau) : les clés du dépôt, même quand le lanceur tourne dans un autre projet.
   engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say, envFile: process.env.OCTAVE_ENV_FILE?.trim() || undefined });
-  const present = options.linkJson ? createLinkOffer("json", line => process.stdout.write(`${line}\n`)) : createLinkOffer(options.open, say);
-  const offer = () => present(server.mintLink(engines!.access()?.id ?? "principal"));
   try {
     const first = engines.launch(process.cwd(), options.engine);
     const stop = (signal: NodeJS.Signals) => { stopping = true; void engines!.stop(signal); };
     process.on("SIGINT", () => stop("SIGINT"));
     process.on("SIGTERM", () => stop("SIGTERM"));
     process.on("SIGHUP", () => stop("SIGTERM"));
-    // Le programme qui lit les liens garde l’entrée standard ouverte : s’il disparaît, même tué, le lanceur arrête ses moteurs.
-    if (options.linkJson) {
-      process.stdin.once("end", () => stop("SIGTERM")).resume();
-      process.stdout.on("error", () => stop("SIGTERM"));
-    }
+    process.once("disconnect", () => stop("SIGTERM"));
+    if (!process.connected) stop("SIGTERM");
     void first.ready.then(() => {
+      if (stopping) return;
       try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
-      void offer();
-      if (process.stdin.isTTY) {
-        say("Entrée : lien pour un autre navigateur · Ctrl+C : arrêter les moteurs et l’interface.");
-        createInterface({ input: process.stdin }).on("line", () => { if (!stopping) void offer(); });
-      }
+      process.send!(server.mintLink(first.id), error => { if (error) stop("SIGTERM"); });
     }, error => { say(error instanceof Error ? error.message : "Moteur indisponible."); });
     // Chaque moteur a sa propre durée de vie. Le serveur reste joignable tant qu’il en reste un.
     let code = await first.exited;
@@ -313,7 +275,7 @@ async function main(): Promise<number> {
   } finally {
     await engines.stop();
     await server.close();
-    process.stdin.pause();
+    if (process.connected) process.disconnect();
   }
 }
 

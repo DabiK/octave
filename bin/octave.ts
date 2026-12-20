@@ -4,6 +4,7 @@
 import { realpathSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removedGuiOption } from "../desktop/rules.mjs";
 import { windowAvailable } from "../desktop/state.mjs";
 import { ensurePage } from "./page.ts";
 import { SKIP_LIST, SKIP_OPTIONS, rememberedSkip } from "./prepare.ts";
@@ -14,7 +15,6 @@ export const usage = `Usage : octave [--gui [options] | update | doctor | --help
   octave                    Chat dans le terminal (comme npm run chat), dans le dossier courant
   octave --chat --chatgpt   Chat avec les seules connexions ChatGPT (comme npm run chatgpt)
   octave --gui [options]    Interface dans la fenêtre Octave (app de bureau) ; la première session travaille dans le dossier courant
-      --navigateur : dans le navigateur plutôt que la fenêtre ; --no-open : afficher le lien, pour un navigateur
       --port N, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model fournisseur/modèle, --effort niveau : options de npm run gui
   octave update             Avancer main sur sa branche distante, puis npm ci, préparer ce qui manque et afficher le bilan
@@ -29,7 +29,7 @@ export type OctaveCommand =
   | { kind: "help" }
   | { kind: "update"; skip: string[] }
   | { kind: "doctor"; skip: string[] }
-  | { kind: "gui"; args: string[]; browser: boolean }
+  | { kind: "gui"; args: string[] }
   | { kind: "cli"; args: string[] };
 
 export class UsageError extends Error {}
@@ -45,14 +45,9 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
   }
   const gui = args.filter(arg => arg === "--gui").length;
   if (gui > 1) throw new UsageError("--gui est répété.");
-  const browser = args.includes("--navigateur");
-  if (gui === 1) {
-    const rest = args.filter(arg => arg !== "--gui" && arg !== "--navigateur");
-    // La fenêtre passe elle-même --no-open et --link-json au lanceur et les refuse d'ailleurs : demandés ici, c'est le lien
-    // affiché ou donné à un programme, pour un navigateur.
-    return { kind: "gui", args: rest, browser: browser || rest.includes("--no-open") || rest.includes("--link-json") };
-  }
-  if (browser) throw new UsageError("--navigateur ne va qu’avec --gui.");
+  const removed = args.find(removedGuiOption);
+  if (removed) throw new UsageError(`${removed} n’est plus disponible. Lancez octave --gui pour ouvrir la fenêtre Electron.`);
+  if (gui === 1) return { kind: "gui", args: args.filter(arg => arg !== "--gui") };
   return { kind: "cli", args: [...args] };
 }
 
@@ -61,15 +56,14 @@ export interface Launch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 /**
  * Ligne de commande d'une commande lancée : le chat et le moteur reçoivent `.env.local` d'Octave par --env-file-if-exists,
  * le lanceur par OCTAVE_ENV_FILE (il le passe à chacun de ses moteurs). `--chatgpt` n'en lit aucun, comme npm run chatgpt.
- * L'interface s'ouvre dans la fenêtre par desktop/start.mjs, qui lance le même lanceur, ou dans le navigateur par le lanceur.
+ * L'interface s'ouvre dans la fenêtre par desktop/start.mjs, qui démarre le lanceur interne.
  * Le Node figé complète le PATH, en dernier : les outils `#!/usr/bin/env node` de l'agent le trouvent sans masquer celui du projet.
  */
 export function launchFor(command: Extract<OctaveCommand, { kind: "gui" | "cli" }>, home: string, node: string, environment: NodeJS.ProcessEnv): Launch {
   const envFile = join(home, ".env.local");
   const env: NodeJS.ProcessEnv = { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node };
   if (command.kind === "gui") {
-    const entry = command.browser ? "gui/server/launch.ts" : "desktop/start.mjs";
-    return { file: node, args: [join(home, entry), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
+    return { file: node, args: [join(home, "desktop/start.mjs"), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
   }
   const keys = command.args.includes("--chatgpt") ? [] : [`--env-file-if-exists=${envFile}`];
   return { file: node, args: [...keys, join(home, "src/cli.ts"), ...command.args], env };
@@ -99,13 +93,9 @@ export interface OctaveRuntime {
   handOver(launch: Launch): void;
 }
 
-/**
- * Exécute `octave` : la page n'est vérifiée que pour --gui, avant de céder la place à la fenêtre ou au lanceur. Sans
- * fenêtre installée ou sans affichage graphique, l'interface s'ouvre dans le navigateur, en le disant, sauf si
- * l'installation a écarté la fenêtre (--sans-bureau).
- */
+/** Seule la fenêtre Electron a besoin de la page construite. */
 export function runOctave(args: readonly string[], runtime: OctaveRuntime): number {
-  let command = parseOctaveArgs(args);
+  const command = parseOctaveArgs(args);
   const { home, node, environment, say } = runtime;
   if (command.kind === "help") { say(usage); return 0; }
   if (command.kind === "update") { runtime.update({ home, node, environment, say, skip: command.skip }); return 0; }
@@ -116,11 +106,14 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     return 0;
   }
   if (command.kind === "gui") {
+    const window = runtime.window(home);
+    if (window !== "ready") {
+      say(window === "headless"
+        ? "La fenêtre Electron nécessite un affichage graphique (DISPLAY ou WAYLAND_DISPLAY). Lancez octave pour le terminal."
+        : `Fenêtre Electron ${window === "skipped" ? "désactivée" : "absente"}. Relancez ${shellQuote(home)}/scripts/install.sh sans --sans-bureau.`);
+      return 1;
+    }
     runtime.ensurePage(home, say, node);
-    const window = command.browser ? "skipped" : runtime.window(home);
-    if (window === "missing") say(`Fenêtre de bureau absente : l’interface s’ouvre dans le navigateur. Pour l’installer, relancez ${shellQuote(home)}/scripts/install.sh ; avec --sans-bureau, le navigateur reste le choix, sans ce message.`);
-    if (window === "headless") say(`Pas d’affichage graphique (ni DISPLAY ni WAYLAND_DISPLAY) : l’interface s’ouvre dans le navigateur. Sur cette machine, ${shellQuote(home)}/scripts/install.sh --sans-bureau évite d’installer la fenêtre.`);
-    if (window !== "ready") command = { ...command, browser: true };
   }
   runtime.handOver(launchFor(command, home, node, environment));
   return 0;
