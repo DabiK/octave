@@ -24,7 +24,9 @@ L’adresse du fil contient l’UUID du journal de la session. Recharger garde l
 | `/sessions/{id}/variables`, `/sessions/{id}/lots`, `/sessions/{id}/branches` | Variables, lots ou branches |
 | `/settings`, `/settings/{section}` | Réglages, avec les rubriques `providers`, `model`, `sandbox` et `appearance` |
 
-Les vues Cellules et Variables acceptent le filtre `?agent=…`. Les panneaux flottants et le premier lancement ne changent pas l’adresse. Les anciens liens en `/?moteur=…` redirigent vers la session du moteur. Si un moteur a repris la session d’un favori, le lien mène à sa suite en conservant la vue et le filtre. Une adresse inconnue propose de revenir à la session.
+Dans une session, le bouton **Open session panel** en haut à droite ouvre les onglets **Cells**, **Variables**, **Lots** et **Branches** à côté du fil. **Expand panel** étend le panneau jusqu’à la liste des conversations, **Restore panel** rétablit les deux colonnes et **Close panel** revient au fil seul. Si la place manque, le panneau prend automatiquement toute la largeur disponible. Le fil et le brouillon restent montés.
+
+Les vues Cellules et Variables acceptent le filtre `?agent=…`. Le paramètre `thread` conserve indépendamment le fil du sous-agent affiché à côté du panneau. Les panneaux flottants et le premier lancement ne changent pas l’adresse. Les anciens liens en `/?moteur=…` redirigent vers la session du moteur. Si un moteur a repris la session d’un favori, le lien mène à sa suite en conservant la vue et le filtre. Une adresse inconnue propose de revenir à la session.
 
 | Option | Effet |
 | --- | --- |

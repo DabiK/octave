@@ -5,7 +5,7 @@ import { expect } from "playwright/test";
 
 export class CellsPeekPanel {
   readonly page: Page;
-  /** Bouton « Cellules · N » du fil ; l'onglet du même nom, en haut de la page, est un autre bouton. */
+  /** Bouton « Cellules · N » du fil ; l'onglet du même nom, dans le panneau de session, est un autre bouton. */
   readonly toggle: Locator;
   readonly panel: Locator;
 

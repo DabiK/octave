@@ -17,7 +17,7 @@ export class BranchesPanel {
   }
 
   async open(): Promise<void> {
-    await this.app.tab("Branches").click();
+    await this.app.openView("Branches");
     await expect(this.list).toBeVisible();
   }
 

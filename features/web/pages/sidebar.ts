@@ -16,6 +16,7 @@ export class SidebarPanel {
   /** Ligne d'un agent (principal ou worker) dont le texte contient `name`. */
   agent(name: string): Locator { return this.agentLists.getByRole("listitem").getByRole("button").filter({ hasText: name }); }
 
+  get ready(): Locator { return this.root.getByText("ready", { exact: true }); }
   get settings(): Locator { return this.root.getByRole("button", { name: "Settings", exact: true }); }
   /** Bouton général ; chaque dossier a aussi le sien, « Nouvelle session dans … ». */
   get newSession(): Locator { return this.root.getByRole("button", { name: "New session", exact: true }); }

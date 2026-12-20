@@ -27,6 +27,7 @@ Fonctionnalité: Variables Python des agents
     Alors le panneau des variables montre :
       | nom        | type | taille | aperçu |
       | trouvaille | int  |        | 42     |
+    Et la zone de saisie est vide
 
   Scénario: la page repère les variables nouvelles ou modifiées depuis l'instantané précédent
     Étant donné le Python de la session qui contient :

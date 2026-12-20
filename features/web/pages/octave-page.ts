@@ -32,7 +32,7 @@ export class OctavePage {
   async reload(): Promise<void> {
     await this.page.reload();
     // Le fil peut être masqué ou ouvert sur un agent sans zone de saisie.
-    await expect(this.sidebar.root.getByText("ready", { exact: true })).toBeVisible();
+    await expect(this.sidebar.ready).toBeVisible();
   }
 
   /** Titre de la session, en haut de la page : le premier message de la conversation. */
@@ -57,6 +57,30 @@ export class OctavePage {
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /engine/i }); }
 
-  /** Onglet des vues de la session : « Fil », « Cellules · 2 », « Variables », « Lots », « Branches ». */
+  get sessionPanel() { return this.page.getByRole("complementary", { name: "Session panel" }); }
+  get openPanel() { return this.page.getByRole("button", { name: "Open session panel" }); }
+  get expandPanel() { return this.sessionPanel.getByRole("button", { name: "Expand panel" }); }
+  get restorePanel() { return this.sessionPanel.getByRole("button", { name: "Restore panel" }); }
+  get closePanel() { return this.sessionPanel.getByRole("button", { name: "Close panel" }); }
+
+  async openView(name: string | RegExp) {
+    if (!await this.sessionPanel.isVisible()) await this.openPanel.click();
+    await this.tab(name).click();
+  }
+
+  async checkPanelLayout(expanded: boolean) {
+    await expect(this.sidebar.root).toBeVisible();
+    await expect(this.thread.root).toBeVisible({ visible: !expanded });
+    await expect(this.composer.area).toBeVisible({ visible: !expanded });
+    const left = expanded ? this.sidebar.root : this.thread.root;
+    await expect.poll(async () => {
+      const before = await left.boundingBox(), panel = await this.sessionPanel.boundingBox();
+      if (!before || !panel) return false;
+      const gap = panel.x - before.x - before.width;
+      return (expanded ? Math.abs(gap) < 1 : gap >= -1) && Math.abs(panel.x + panel.width - this.page.viewportSize()!.width) < 1;
+    }).toBe(true);
+    expect(await this.pageOverflow()).toEqual({ vertical: 0, horizontal: 0 });
+  }
+
   tab(name: string | RegExp) { return this.page.getByRole("navigation", { name: "Session views" }).getByRole("button", { name }); }
 }

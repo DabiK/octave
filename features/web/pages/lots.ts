@@ -13,7 +13,7 @@ export class LotsPanel {
   }
 
   async open(): Promise<void> {
-    await this.app.tab("Lots").click();
+    await this.app.openView("Lots");
     await expect(this.page.getByRole("button", { name: /^(Refresh|Loading…)$/ })).toBeVisible();
   }
 

@@ -40,7 +40,6 @@ When("la session termine le tour resté ouvert", function (this: OctaveWorld) {
 });
 
 When("j'envoie le message {texte} depuis le fil", async function (this: OctaveWorld, text: string) {
-  await this.app.tab("Thread").click();
   await this.app.composer.send(text);
   await expect(this.app.thread.userMessage(text)).toHaveCount(1);
 });

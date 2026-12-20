@@ -22,3 +22,6 @@ export const Folder = () => <Icon><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 
 export const Prompt = () => <Icon size={30}><rect x="3" y="4" width="18" height="16" rx="4" /><path d="M7.5 10l3 2.5-3 2.5M13 15.5h4" /></Icon>;
 export const Check = ({ size = 12 }: { size?: number }) => <Icon size={size}><path d="M5 12l5 5 9-10" /></Icon>;
 export const Copy = () => <Icon size={15}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></Icon>;
+export const PanelRight = () => <Icon size={18}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></Icon>;
+export const Expand = () => <Icon size={16}><path d="M14 4h6v6M20 4l-6 6M4 14v6h6M4 20l6-6" /></Icon>;
+export const Restore = () => <Icon size={16}><path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6" /></Icon>;

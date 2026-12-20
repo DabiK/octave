@@ -29,9 +29,10 @@ async function expectShown(world: OctaveWorld, selector: string, width: number, 
   const panel = pinned(world);
   await expect.poll(async () => {
     const size = await panel.shownSize(selector);
-    return Math.abs(size.width - width) <= 1 && Math.abs(size.height - height) <= 1 ? "ok" : `${size.width} × ${size.height}`;
+    if (Math.abs(size.width - width) > 1 || Math.abs(size.height - height) > 1) return `${size.width} × ${size.height}`;
+    // Le bloc peut déjà avoir sa taille avant que le cadre ait signalé ses dimensions au panneau.
+    return await panel.isWhole(selector) ? "ok" : "bloc rogné";
   }).toBe("ok");
-  expect(await panel.isWhole(selector)).toBe(true);
 }
 
 Given("l'agent qui a épinglé le widget {texte} d'un bloc de {int} pixels de large sur {int} de haut", function (this: OctaveWorld, title: string, width: number, height: number) {
