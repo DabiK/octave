@@ -52,8 +52,8 @@ function RenameSession({ entry, launcher, onCancel, onSaved }: {
   </>);
 }
 
-export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, recent, launcher, onRenamed, onHome, onSelect, onSettings, pastOpen, pastState, pastSelected, onPast, onPastAgent }: {
-  state: AppState; connection: ConnectionStatus; selected: string; settingsOpen: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher;
+export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, onRenamed, onHome, onSelect, onSettings, pastOpen, pastState, pastSelected, onPast, onPastAgent }: {
+  state: AppState; connection: ConnectionStatus; selected: string; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher;
   onRenamed(): void; onHome?(): void; onSelect(agentId: string): void; onSettings(): void;
   /** Session passée ouverte en lecture, son état relu, l'agent lu, son ouverture et le choix d'un agent d'une session passée. */
   pastOpen?: string; pastState?: AppState; pastSelected?: string; onPast?(sessionId: string): void; onPastAgent?(sessionId: string, agentId: string): void;
@@ -175,7 +175,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, homeOpen, r
   const cwd = folderName(state.session?.cwd ?? "");
   const sessionsTitle = useId();
   return (
-    <nav class="sidebar" aria-label="Sessions and agents">
+    <nav id="conversations-sidebar" class="sidebar" aria-label="Sessions and agents" hidden={collapsed}>
       <div class="brand">Octave</div>
       {onHome ? <button class={`nav-action ${homeOpen ? "on" : ""}`} aria-current={homeOpen ? "page" : undefined} onClick={onHome}><Plus />New session</button>
         : <button class="nav-action" disabled title="Opened without the launcher. Run npm run gui again."><Plus />New session</button>}

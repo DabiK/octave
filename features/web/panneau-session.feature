@@ -6,6 +6,7 @@ Fonctionnalité: Panneau de session à droite du fil
       | print("un")   | un     |
       | print("deux") | deux   |
     Et l'interface ouverte sur la session
+    Alors les raccourcis Cells et Workflows ne flottent plus dans le fil
     Quand je tape « Brouillon » dans la zone de saisie
     Et j'ouvre la cellule 1 dans la vue des cellules
     Alors le panneau de session est à droite du fil

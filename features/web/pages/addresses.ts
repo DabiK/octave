@@ -13,6 +13,8 @@ export class Addresses {
   async forward() { await this.app.page.goForward(); }
 
   get cells() { return this.app.page.getByRole("region", { name: "Cell list" }); }
+  get cellAgent() { return this.cells.getByRole("combobox", { name: "Agent", exact: true }); }
+  get cellLabels() { return this.cells.locator(".cell-name .ellipsis"); }
   cell(number: number) { return this.cells.getByRole("button", { name: new RegExp(`^${number}\\b`) }); }
   detail(number: number) {
     return this.app.page.getByRole("region", { name: "Cell details" }).getByText(new RegExp(`^Cell ${number}\\b`));

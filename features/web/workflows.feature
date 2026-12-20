@@ -2,7 +2,7 @@
 # Onglet Workflows de la conversation ouverte : les exécutions de la session et de ses reprises, les autres sessions
 # ne s'affichent pas, et les exécutions sans session sont seulement comptées comme archivées.
 Fonctionnalité: Workflows de la conversation ouverte
-  L'onglet Workflows du fil lit les traces sur disque par le lanceur. Il montre les exécutions de la session ouverte
+  L'onglet Workflows du panneau à droite du fil lit les traces sur disque par le lanceur. Il montre les exécutions de la session ouverte
   et des sessions qu'elle reprend, jamais celles des autres sessions du dossier. Les exécutions sans session restent
   sur le disque et sont seulement comptées.
 
@@ -37,3 +37,19 @@ Fonctionnalité: Workflows de la conversation ouverte
     Et une exécution « Nouveau moteur » de la session de la page
     Et j'ouvre l'onglet Workflows
     Alors l'onglet Workflows montre l'exécution « Nouveau moteur »
+
+  Scénario: Workflows partage le panneau des cellules et reste ouvert au rechargement
+    Étant donné une exécution « Contrôle du lot » de la session de la page
+    Et l'interface ouverte sur la session
+    Quand j'ouvre la vue des cellules
+    Et j'agrandis le panneau de session
+    Et j'ouvre l'onglet Workflows
+    Alors le panneau de session remplit l'espace à droite des conversations
+    Et l'onglet Workflows montre l'exécution « Contrôle du lot »
+    Quand je réduis le panneau de session
+    Alors le panneau de session est à droite du fil
+    Quand je recharge l'onglet de la page
+    Alors l'onglet Workflows montre l'exécution « Contrôle du lot »
+    Et le panneau de session est à droite du fil
+    Quand je ferme le panneau de session
+    Alors les raccourcis Cells et Workflows ne flottent plus dans le fil

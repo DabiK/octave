@@ -119,7 +119,7 @@ function PythonDetail({ run, now, state }: { run: Workflow; now: number; state: 
   return <>
     <div class="wf-meta">Python · {date(run.started)} · {duration(root, now) || labels[root.status]}</div>
     {run.status === "running" && <div class="wf-next wf-follow" role="status">
-      <span class="peek-dot" />{last ? "Running · " + last.name : "Main call in progress"}
+      <span class="workflow-dot" aria-hidden="true" />{last ? "Running · " + last.name : "Main call in progress"}
     </div>}
     {errors.length > 0 && <div class="wf-next bad-text">{plural(errors.length, "failed call", "failed calls")} · {errors.at(-1)?.name}</div>}
     {metrics.length > 0 && <div class="wf-results" aria-label="Observed results">
@@ -184,19 +184,18 @@ function Detail({ run, state }: { run: Workflow; state: AppState }) {
 }
 
 type Filter = "all" | "running" | "paused" | "issues" | "done";
-export function WorkflowPanel({ data, error, onClose, state }: { state: AppState; data?: Workflows; error: boolean; onClose(): void }) {
+export function WorkflowPanel({ data, error, state }: { state: AppState; data?: Workflows; error: boolean }) {
   const [id, setId] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const all = data?.runs ?? [];
   const selected = all.find(run => identity(run) === id);
   const runs = all.filter(run => filter === "all" || run.status === filter ||
     (filter === "issues" && ["interrupted", "failed"].includes(run.status)));
-  return <section class="peek-panel wf-panel" aria-label="Conversation workflows">
+  return <section class="wf-panel" aria-label="Conversation workflows">
     <header class="wf-header">
       {selected ? <button class="wf-back" onClick={() => setId("")}>← All workflows</button> : <strong>Conversation workflows</strong>}
       <span class="grow" />
       <span class="wf-meta wf-live" role="status">{error ? "Offline" : data ? "Live tracking" : "Loading…"}</span>
-      <button class="wf-close" aria-label="Close workflows" onClick={onClose}>×</button>
     </header>
     {error && <div class="wf-next">Could not refresh. The displayed information may be out of date.</div>}
     {!!data?.ignored && <div class="wf-next">Runs unavailable or over the limit · {data.ignored}</div>}

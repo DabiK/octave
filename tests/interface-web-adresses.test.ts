@@ -21,7 +21,7 @@ test("chaque vue retrouve son adresse, sa section, son agent et son numéro de c
   for (const address of ["/", "/?moteur=m2", "/sessions/new", base, `${base}/agents/${encoded}`, `${base}/cells`,
     `${base}/cells?agent=`, `${base}/cells?agent=${encoded}`, `${base}/cells/2`, `${base}/cells/2?agent=main`,
     `${base}/cells/2?agent=main&thread=${encoded}`, `${base}/lots?thread=${encoded}`,
-    `${base}/variables`, `${base}/variables?agent=${encoded}`, `${base}/lots`, `${base}/branches`,
+    `${base}/variables`, `${base}/variables?agent=${encoded}`, `${base}/lots`, `${base}/branches`, `${base}/workflows`, `${base}/workflows?thread=${encoded}`,
     "/settings", "/settings/providers", "/settings/model", "/settings/sandbox", "/settings/appearance"]) {
     const url = new URL(address, "http://localhost");
     const route = parseRoute(url.pathname, url.search);

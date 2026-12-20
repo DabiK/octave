@@ -7,7 +7,7 @@ import { PAGE_FOLDER, homeLauncher } from "../support/home-launcher.ts";
 import { writeWorkflowRun } from "../support/workflows.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
-const panel = (world: OctaveWorld) => new WorkflowsPanel(world.app.page);
+const panel = (world: OctaveWorld) => new WorkflowsPanel(world.app);
 const pageFolder = (world: OctaveWorld) => homeLauncher(world).path(PAGE_FOLDER);
 
 Given("une exécution {texte} de la session de la page", function (this: OctaveWorld, name: string) {

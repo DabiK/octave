@@ -63,9 +63,23 @@ export class OctavePage {
   get restorePanel() { return this.sessionPanel.getByRole("button", { name: "Restore panel" }); }
   get closePanel() { return this.sessionPanel.getByRole("button", { name: "Close panel" }); }
 
+  async checkNoFloatingTools() {
+    await expect(this.page.getByRole("button", { name: /^(Cells ·|Workflows(?: ·|$))/ })).toHaveCount(0);
+  }
+
   async openView(name: string | RegExp) {
     if (!await this.sessionPanel.isVisible()) await this.openPanel.click();
     await this.tab(name).click();
+  }
+
+  async checkSplitWithoutSidebar() {
+    await expect(this.thread.root).toBeVisible();
+    await expect(this.sessionPanel).toBeVisible();
+    await expect.poll(async () => {
+      const [toggle, thread, panel] = await Promise.all([this.sidebar.expand.boundingBox(), this.thread.root.boundingBox(), this.sessionPanel.boundingBox()]);
+      return !!(toggle && thread && panel && thread.x >= toggle.x + toggle.width && thread.x + thread.width <= panel.x + 1);
+    }).toBe(true);
+    expect(await this.pageOverflow()).toEqual({ vertical: 0, horizontal: 0 });
   }
 
   async checkPanelLayout(expanded: boolean) {

@@ -160,11 +160,6 @@ export function initialState(): AppState {
     streaming: {}, thinking: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
 }
 
-/** Cellules écrites par un agent, la plus récente d'abord, sans celles de l'hôte : l'accès rapide du fil. */
-export function peekCells(state: AppState, agentId: string): Cell[] {
-  return state.cellOrder.map(key => state.cells[key]).filter((cell): cell is Cell => !!cell && !cell.host && cell.agentId === agentId).reverse();
-}
-
 export type QuestionItem = Extract<ThreadItem, { kind: "question" }>;
 
 /** Le panneau suit les questions ouvertes dans l'ordre du fil, même quand d'autres messages arrivent. */

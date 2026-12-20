@@ -45,3 +45,7 @@ Then("la zone de saisie reste accessible en défilant", async function (this: Oc
   await this.app.composer.message.scrollIntoViewIfNeeded();
   await expect(this.app.composer.message).toBeInViewport({ ratio: 1 });
 });
+
+Then("les raccourcis Cells et Workflows ne flottent plus dans le fil", async function (this: OctaveWorld) {
+  await this.app.checkNoFloatingTools();
+});

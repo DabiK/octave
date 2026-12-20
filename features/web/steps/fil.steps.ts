@@ -1,9 +1,9 @@
 // Étapes du fil (fil.feature) : relecture du journal puis direct, texte en cours, cellules dépliées, échec d'un tour,
-// rechargement de la page et accès rapide aux cellules. Les étapes « … du fil » et « l'accès rapide … » sont propres à ce lot.
+// rechargement de la page et liste des cellules.
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
-import { CellsPeekPanel } from "../pages/cells-peek.ts";
+import { Addresses } from "../pages/addresses.ts";
 import { expectColoredTokens } from "../pages/code-colors.ts";
 import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
@@ -123,10 +123,6 @@ When("je recharge la page du fil", async function (this: OctaveWorld) {
   await details(this).reload();
 });
 
-When("j'ouvre l'accès rapide aux cellules", async function (this: OctaveWorld) {
-  await new CellsPeekPanel(this.app.page).open();
-});
-
 // Vérifications.
 
 Then("le fil montre le texte en cours {texte}", async function (this: OctaveWorld, text: string) {
@@ -241,6 +237,10 @@ Then("le fil montre un seul échec, dont la raison va de {texte} à {texte}", as
   await expect(failures).toContainText(end);
 });
 
-Then("l'accès rapide liste, de la plus récente à la plus ancienne :", async function (this: OctaveWorld, table: DataTable) {
-  await expect(new CellsPeekPanel(this.app.page).titles).toHaveText(table.raw().map(([title]) => title!));
+Then("le panneau Cells liste, de la plus récente à la plus ancienne :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(new Addresses(this.app).cellLabels).toHaveText(table.raw().map(([title]) => title!));
+});
+
+When("je choisis tous les agents dans le panneau Cells", async function (this: OctaveWorld) {
+  await new Addresses(this.app).cellAgent.selectOption({ label: "All agents" });
 });
