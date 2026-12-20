@@ -17,7 +17,7 @@ export function replayJournal(sessionId: string, model: string, events: unknown[
   }
   // Un journal qui s'arrête en plein travail (moteur arrêté, fin tronquée) ne laisse rien « en cours » : rien ne reprendra.
   for (const cell of Object.values(state.cells)) if (cell.status === "running") { cell.status = "interrupted"; if (last) cell.endedAt = last; }
-  for (const agent of Object.values(state.agents)) if (agent.status === "running") agent.status = "cancelled";
+  for (const agent of Object.values(state.agents)) if (agent.status === "running") agent.status = agent.endedAt ? "done" : "cancelled";
   state.streaming = {};
   reduce(state, { type: "live", seq } as Frame);
   if (state.session) state.session.activity = "closed";

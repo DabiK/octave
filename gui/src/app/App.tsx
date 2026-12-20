@@ -1,3 +1,4 @@
+import { AgentCapsule, Agents } from "../pages/session/Agents.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { replayJournal } from "../store/journal.ts";
 import type { EngineClient } from "../protocol/client.ts";
@@ -14,7 +15,7 @@ import { Onboarding } from "../pages/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
-import { continuesConversation } from "../store/sessions.ts";
+import { agentRows, continuesConversation } from "../store/sessions.ts";
 import { Folder, PanelLeft, PanelRight } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
@@ -73,9 +74,9 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   const openHome = () => { navigate({ page: "home" }); readHome(); };
   const openSettings = () => navigate({ page: "settings" });
   const past = useOtherSession(route, sessionId, launcher, home, homeError);
-  // Relue une fois par journal, partagée par la barre latérale (ses agents) et la vue de lecture.
+  // Chaque journal est relu une fois pour le fil et le panneau Agents.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
-  const threadAgent = route.page === "session" ? (route.view === "thread" ? route.agentId : route.threadId) : undefined;
+  const threadAgent = route.page === "session" ? (route.view === "agents" || route.view === "thread" ? route.agentId : route.threadId) : undefined;
   const source = past ? pastState : connection.phase === "live" ? state : undefined;
   const missingAgent = threadAgent && threadAgent !== "main" && source && !Object.hasOwn(source.agents, threadAgent);
   const unknown = missingAgent || past?.unknown || (route.page === "home" && !launcher);
@@ -125,8 +126,13 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
   const child = conversation && conversation !== "main" && Object.hasOwn(state.agents, conversation) ? state.agents[conversation] : undefined;
   const widgetHost = { client, launcher, live, pin: (id: string, pinned: boolean) => store.pinWidget(id, pinned), draft: (text: string) => store.proposeDraft(text), scale: widgetScale };
-  const panelAgent = view === "cells" || view === "variables" ? agentId : conversation || "";
+  const panelAgent = view === "cells" || view === "variables" || view === "agents" ? agentId : conversation || "";
+  const openAgents = (agentId?: string) => {
+    const id = past?.id ?? sessionId;
+    if (id) navigate({ page: "session", sessionId: id, view: "agents", agentId });
+  };
   const openView = (next: Exclude<View, "thread">, agent = panelAgent, cell?: number) => {
+    if (next === "agents") return openAgents();
     if (sessionId) navigate({ page: "session", sessionId, view: next, threadId: conversation || undefined, agentId: agent || undefined, cell });
   };
   const openCells = (agent: string, key?: string) => openView("cells", agent, key ? state.cells[key]?.number : undefined);
@@ -150,11 +156,10 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
         <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
           aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
         <Boundary name="Agents">
-          <Sidebar state={state} connection={connection} selected={page !== "session" ? "" : conversation || "main"} settingsOpen={page === "settings"} collapsed={sidebarCollapsed}
+          <Sidebar state={state} connection={connection} selected={page === "session"} settingsOpen={page === "settings"} collapsed={sidebarCollapsed}
             homeOpen={page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
-            pastOpen={past?.id} pastState={pastState} pastSelected={past ? threadAgent || "main" : undefined}
-            onPast={id => openThread(undefined, id)} onPastAgent={(session, agent) => openThread(agent, session)}
-            onSelect={id => openThread(id)} onSettings={openSettings} />
+            pastOpen={past?.id} onPast={id => openThread(undefined, id)}
+            onSelect={returnToSession} onSettings={openSettings} />
         </Boundary>
       </div>
       {sidebar && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
@@ -179,7 +184,8 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Past session">
           <Boundary name="Past session">
-            {past.journal && pastState ? <Past name={pastName} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent || "main"} onClose={returnToSession} />
+            {past.journal && pastState ? <Past name={pastName} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"}
+              onAgents={openAgents} onCloseAgents={() => openThread(undefined, past.id)} onClose={returnToSession} />
               : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
                 {past.error && <button class="btn" onClick={returnToSession}>Close</button>}</div>}
           </Boundary>
@@ -212,7 +218,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
               </Boundary>
               <Boundary name="Thread">
                 <Thread updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
-                  state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} history={lineage.history} historyNote={lineage.note} />
+                  state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} onOpenAgent={openAgents} history={lineage.history} historyNote={lineage.note} />
               </Boundary>
               {state.settings && !state.settings.available && (
                 <div class="access" role="alert">
@@ -234,6 +240,7 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
                 </div>
               ) : (
                 <Boundary name="Composer">
+                  <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
                   <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
                 </Boundary>
@@ -241,9 +248,14 @@ export function App({ engine, initialSession, matched, store, client, launcher, 
             </div>
           </div>
           {view !== "thread" && (
-            <SessionPanel view={view} files={!!launcher} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
+            <SessionPanel view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
               workflows={launcher ? { count: workflows.data?.runs.length, running: workflows.data?.runs.some(run => run.status === "running") } : undefined}
               onView={openView} onClose={() => openThread(conversation)}>
+              {view === "agents" && (
+                <Boundary name="Agents">
+                  <Agents state={state} live={live} agentId={agentId} onSelect={openAgents} onOpenCells={openCells} />
+                </Boundary>
+              )}
               {view === "files" && page === "session" && (
                 <Boundary name="Files">
                   {launcher ? <Files drafts={fileDrafts} project={launcher.project} turn={state.session?.activity === "turn"} folder={home?.current ?? state.session?.cwd} />

@@ -1,3 +1,4 @@
+import { publicValue } from "../../../src/public-value.ts";
 // Réduit les trames du moteur en état d'affichage. Fonction pure du couple (état, trame) : elle modifie l'état reçu
 // et le rend, sans horloge ni accès au navigateur. Les durées viennent du champ `at` du journal.
 import { contextGauge, isFields } from "../protocol/frames.ts";
@@ -149,6 +150,23 @@ function endCell(cell: Cell | undefined, status: Cell["status"], at: string): vo
   cell.endedAt = at;
 }
 
+function readHandoff(info: AgentInfo, result: unknown) {
+  if (!isFields(result)) return;
+  if (typeof result.status === "string") info.resultStatus = result.status;
+  if (Array.isArray(result.checks)) info.checks = result.checks.filter(item => typeof item === "string");
+  if (Array.isArray(result.remaining)) info.remaining = result.remaining.filter(item => typeof item === "string");
+  if (info.id !== "main" && Object.hasOwn(result, "artifact")) {
+    info.artifact = result.artifact;
+    delete info.resultUnavailable;
+  }
+}
+
+function endRequest(state: AppState, info: AgentInfo, at: string) {
+  if (info.endedAt) return;
+  info.endedAt = at;
+  if (!state.replaying) state.lastSettledAgent = info.id;
+}
+
 function journal(state: AppState, event: JournalEvent): void {
   if (event.seq <= state.lastSeq) return;
   state.lastSeq = event.seq;
@@ -213,15 +231,14 @@ function journal(state: AppState, event: JournalEvent): void {
     }
     case "task_finished": {
       const info = agent(state, agentId), result = excerpt(data.result);
-      info.resultStatus = str(data.status);
+      info.resultStatus = str(data.status) ?? info.resultStatus;
       if (result && !result.truncated) {
-        try {
-          const parsed: unknown = JSON.parse(result.text);
-          if (isFields(parsed)) {
-            if (Array.isArray(parsed.checks)) info.checks = parsed.checks.filter(item => typeof item === "string");
-            if (Array.isArray(parsed.remaining)) info.remaining = parsed.remaining.filter(item => typeof item === "string");
-          }
-        } catch { /* Extrait illisible : le statut seul suffit. */ }
+        try { readHandoff(info, JSON.parse(result.text)); }
+        catch { /* Un extrait illisible ne remplace pas une remise reçue en direct. */ }
+      }
+      if (!main && info.resultStatus) {
+        if (info.artifact === undefined) info.resultUnavailable = true;
+        endRequest(state, info, event.at);
       }
       break;
     }
@@ -233,7 +250,17 @@ function journal(state: AppState, event: JournalEvent): void {
     }
     // Un nouvel appel au modèle clôt l'attente du précédent (une compaction ne se termine par aucun message d'assistant).
     // Il clôt aussi la réflexion du message précédent : rien d'un nouvel appel ne doit s'écrire dans sa section.
-    case "model_started": endThinking(state, agentId); if (state.agents[agentId]) delete state.agents[agentId]!.retry; break;
+    case "model_started": {
+      endThinking(state, agentId);
+      const info = state.agents[agentId];
+      if (info) delete info.retry;
+      // Un rappel peut prolonger une réponse libre sans nouvelle consigne du parent.
+      if (!main && info?.status === "running" && info.endedAt && !info.resultStatus) {
+        delete info.endedAt;
+        if (state.lastSettledAgent === agentId) delete state.lastSettledAgent;
+      }
+      break;
+    }
     case "agent_settled": {
       for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
       delete state.streaming[agentId];
@@ -243,6 +270,7 @@ function journal(state: AppState, event: JournalEvent): void {
       const info = agent(state, agentId), status = str(data.status);
       const error = excerpt(data.error)?.text;
       if (error) info.error = error;
+      endRequest(state, info, event.at);
       info.status = status === "error" || status === "cancelled" ? status : "done";
       if (typeof data.durationMs === "number") info.durationMs = data.durationMs;
       info.resultStatus = str(data.resultStatus) ?? info.resultStatus;
@@ -289,7 +317,22 @@ function journal(state: AppState, event: JournalEvent): void {
     case "user_message": {
       const message = excerpt(data.excerpt);
       if (!message) break;
-      if (!main) { lineOf(state, agentId).push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false }); break; }
+      if (!main) {
+        const info = state.agents[agentId], line = lineOf(state, agentId);
+        // task.follow_up réutilise le même identifiant. La remise précédente reste à sa place dans le fil.
+        if (info?.endedAt) {
+          if (info.resultStatus) line.push({ kind: "agent-result", key: key(state, "t"), agent: { ...info, status: "done" } });
+          delete info.endedAt;
+          delete info.artifact;
+          delete info.checks;
+          delete info.remaining;
+          delete info.resultStatus;
+          delete info.resultUnavailable;
+          if (state.lastSettledAgent === agentId) delete state.lastSettledAgent;
+        }
+        line.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer: false });
+        break;
+      }
       // Un second message sous le même tour est une réorientation (`steer`), comme un message pendant un tour réveillé.
       const steer = turnId !== null && state.thread.some(item => (item.kind === "user" || item.kind === "wake") && item.turnId === turnId);
       // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
@@ -306,7 +349,11 @@ function journal(state: AppState, event: JournalEvent): void {
       if (state.agents[agentId]) delete state.agents[agentId]!.retry;
       const message = excerpt(data.excerpt);
       if (!message?.text.trim()) break;
-      if (!main) { lineOf(state, agentId).push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated }); break; }
+      if (!main) {
+        lineOf(state, agentId).push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated });
+        if (data.stopReason === "stop" && state.agents[agentId]) endRequest(state, state.agents[agentId]!, event.at);
+        break;
+      }
       if (turnId !== null && state.results[turnId]) break;
       state.thread.push({ kind: "assistant", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated });
       break;
@@ -427,6 +474,12 @@ function liveText(message: unknown): string | undefined {
 const CHANNELS = ["stdout", "stderr", "result"] as const;
 function trace(state: AppState, event: Fields & { type: string }): void {
   const agentId = str(event.agentId) ?? "main";
+  // La trace en direct peut compléter une enveloppe trop longue pour l’extrait du journal.
+  if (event.type === "task_finished" && agentId !== "main") {
+    const info = state.agents[agentId];
+    if (info && info.artifact === undefined) readHandoff(info, publicValue(event.result));
+    return;
+  }
   const cell = byCell(state, agentId, event.cellId);
   if (event.omitted === true) {
     if (cell && cell.output === "unseen") { cell.output = "omitted"; cell.omittedBytes = typeof event.bytes === "number" ? event.bytes : undefined; }

@@ -1,5 +1,4 @@
-// Page object des sous-agents : leurs lignes dans la barre latérale, leurs délégations et remises dans le fil,
-// la conversation d'un worker ouverte depuis la barre latérale, et la ligne de nouvel essai du fournisseur.
+// Capsule, liste et conversations du panneau Agents.
 import type { Locator, Page } from "playwright";
 import type { OctavePage } from "./octave-page.ts";
 
@@ -12,19 +11,23 @@ export class AgentsView {
     this.page = app.page;
   }
 
-  /** Ligne d'un agent dans la barre latérale, sous la session. */
-  row(name: string): Locator { return this.app.sidebar.agent(name); }
-
-  /** État affiché à droite de la ligne : « 1 cellule », « en cours », « terminé », « échec »… Un morceau du nom du bouton, d'où la classe. */
-  rowState(name: string): Locator { return this.row(name).locator(".nav-state"); }
-
-  /** Noms des agents dans l'ordre de la barre latérale : des morceaux du nom de chaque bouton, d'où la classe. */
-  get rowNames(): Locator { return this.app.sidebar.agentLists.getByRole("listitem").locator(".ellipsis"); }
-
-  /** Retrait de la ligne, en pixels : un agent délégué par un worker est plus en retrait que lui. */
-  async indent(name: string): Promise<number> {
-    return this.row(name).evaluate(element => parseFloat(getComputedStyle(element).paddingLeft));
+  get capsule() { return this.page.getByRole("button", { name: /^Show agents/ }); }
+  get result() { return this.app.sessionPanel.getByRole("article", { name: "Agent result" }); }
+  get emphasis() { return this.result.locator(".md strong"); }
+  async fits(name: string) {
+    return this.capsule.getByText(name, { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
   }
+
+  row(name: string) {
+    return this.app.sessionPanel.getByRole("button").filter({ has: this.page.getByText(name, { exact: true }) });
+  }
+  rowState(name: string) { return this.row(name).locator(".agent-status"); }
+  get rowNames() { return this.app.sessionPanel.locator(".agent-name"); }
+  get workerThread() { return this.app.sessionPanel.getByRole("region", { name: "Agent thread" }); }
+  get title() { return this.app.sessionPanel.getByRole("heading", { level: 2 }); }
+  get readOnly() { return this.app.sessionPanel.getByText(/^Read only/); }
+  get pastAgents() { return this.page.getByRole("main", { name: "Past session" }).getByRole("button", { name: /^Agents/ }); }
+  async openHandoff(name: string) { await this.handoff(name).getByRole("button", { name: "Open chat" }).click(); }
 
   /** Ligne repliable du fil : « A délégué à revue-contrat » ou « A ouvert la branche essai-parseur », avec le modèle. */
   delegation(name: string, kind: "délégation" | "branche" = "délégation"): Locator {
@@ -33,30 +36,22 @@ export class AgentsView {
   }
 
   /** Carte de remise d'un agent dans le fil, article « Remise de … » : « revue-contrat a terminé », « ouvrier a échoué »… */
-  handoff(name: string): Locator { return this.app.thread.root.getByRole("article", { name: `Handoff from ${name}`, exact: true }); }
+  handoff(name: string): Locator { return this.page.getByRole("article", { name: `Handoff from ${name}`, exact: true }); }
 
   /** Consigne reçue par un worker, en tête de sa conversation : elle s'affiche comme un message, mais s'annonce autrement. */
-  instruction(text: string): Locator { return this.app.thread.root.getByRole("article", { name: "Instruction", exact: true }).filter({ hasText: text }); }
+  instruction(text: string): Locator { return this.workerThread.getByRole("article", { name: "Instruction", exact: true }).filter({ hasText: text }); }
 
   /** Entrées du fil affiché, dans l'ordre : messages, cellules, délégations, remises, réponses. Elles n'ont pas de rôle
    * commun : seule leur place d'enfant direct du fil les désigne toutes. */
-  get entries(): Locator { return this.app.thread.root.locator(":scope > *"); }
-
-  /** Titre de la page : « session › worker » pendant la lecture d'une conversation de worker. */
-  get title(): Locator { return this.page.getByRole("heading", { level: 1 }); }
-
-  /** Bandeau qui remplace la saisie dans la conversation d'un worker. */
-  workerBar(name: string): Locator { return this.page.getByText(new RegExp(`^Conversation with ${escape(name)}\\. This agent takes instructions`)); }
-
-  get backToSession(): Locator { return this.page.getByRole("button", { name: "Return to session", exact: true }); }
+  entries(worker: boolean): Locator { return (worker ? this.workerThread : this.app.thread.root).locator(":scope > *"); }
 
   /** Ligne d'activité en bas du fil : « Réflexion… » pour la session, « ouvrier travaille… » pour un worker. */
   activityLine(text: string): Locator {
-    return text === "Thinking…" ? this.app.thread.thinking : this.app.thread.root.getByText(text, { exact: true });
+    return text === "Thinking…" ? this.app.thread.thinking : this.workerThread.getByText(text, { exact: true });
   }
 
   /** Ligne d'attente d'un nouvel essai, en bas du fil de l'agent concerné. */
-  get retryNotice(): Locator { return this.app.thread.root.getByRole("status").filter({ hasText: /^Retry / }); }
+  get retryNotice(): Locator { return this.page.getByRole("status").filter({ hasText: /^Retry / }); }
 }
 
 function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

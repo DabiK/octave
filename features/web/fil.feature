@@ -134,7 +134,7 @@ Fonctionnalité: Fil de la session
       | conclure         |
       | relire le module |
       | lire les tests   |
-    Quand j'ouvre l'agent « relecteur » dans la barre latérale
+    Quand j'ouvre l'agent « relecteur » dans le panneau Agents
     Et j'ouvre la vue des cellules
     Alors le panneau Cells liste, de la plus récente à la plus ancienne :
       | relire le module |

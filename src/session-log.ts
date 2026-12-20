@@ -1,3 +1,4 @@
+import { publicValue } from "./public-value.ts";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -57,14 +58,6 @@ function publicText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.filter(block => block?.type === "text" && typeof block.text === "string").map(block => block.text).join("");
-}
-const omittedKeys = /^(?:thinking|reasoning|redacted_thinking|thinkingSignature|thoughtSignature|reasoning_content|encrypted_content|signature)$/i;
-const secretKeys = /^(?:apiKey|api_key|authorization|headers|auth|password|credentials|token|secret)$/i;
-function publicValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.filter(item => !(item && typeof item === "object" && omittedKeys.test(String(item.type)))).map(publicValue);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => !omittedKeys.test(key)).map(([key, item]) => [key, secretKeys.test(key) ? "[REDACTED]" : publicValue(item)]));
-  return value;
 }
 const usageCounts = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "reasoning", "totalTokens"] as const;
 /** Provider counts only, as reported; absent or malformed usage is omitted, never invented. */

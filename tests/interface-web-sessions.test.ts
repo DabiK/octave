@@ -10,7 +10,7 @@ import { parseHome } from "../gui/src/protocol/launcher.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
 import { loadLineage } from "../gui/src/store/lineage.ts";
-import { agentRows, folderGroups, folderOpen, sessionEntries, sessionRow } from "../gui/src/store/sessions.ts";
+import { agentRows, folderGroups, folderOpen, sessionEntries } from "../gui/src/store/sessions.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
@@ -85,7 +85,7 @@ test("une session arrêtée en plein travail se relit sans cellule ni worker en 
   assert.equal(state.agents["child:1"]?.status, "cancelled");
 });
 
-test("la barre latérale range chaque session avec ses sous-agents", () => {
+test("les sessions et les agents sont listés séparément", () => {
   const id = "11111111-2222-4333-8444-555555555555", at = "2026-12-01T10:00:00.000Z";
   let seq = 0;
   const event = (type: string, data: Record<string, unknown>, agentId?: string) => ({ schemaVersion: 1, sessionId: id, seq: ++seq, at, type, data, ...(agentId ? { agentId } : {}) });
@@ -100,14 +100,7 @@ test("la barre latérale range chaque session avec ses sous-agents", () => {
   assert.deepEqual(sessionEntries(state, home).map(entry => [entry.id, entry.kind, entry.title]),
     [[id, "current", "Audit du dépôt"], ["b", "live", "Autre moteur"], ["c", "past", "Session without messages"], ["a", "past", "Ancienne"]]);
   assert.equal(sessionEntries(state, home, 2).length, 3, "la session de la page s'ajoute à la limite");
-  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["lecteur", 1], ["vérificateur", 2]], "la session est la ligne au-dessus de ses agents");
-  const [current, live, past] = sessionEntries(state, home);
-  assert.deepEqual(sessionRow(current!, { agents: 0, selected: "main", folded: false }), { foldable: false, on: true }, "sans sous-agent, pas de flèche");
-  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "child:1", folded: false }), { foldable: true, on: false });
-  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "child:1", folded: true }), { foldable: true, on: true }, "repliée, la session garde la surbrillance");
-  assert.deepEqual(sessionRow(current!, { agents: 2, selected: "", folded: true }), { foldable: true, on: false }, "réglages ouverts : rien de surligné");
-  assert.deepEqual(sessionRow(live!, { folded: true }), { foldable: false, on: false });
-  assert.deepEqual(sessionRow(past!, { folded: true }), { foldable: true, on: false }, "session passée pas encore relue : ses agents restent à découvrir");
+  assert.deepEqual(agentRows(state).map(agent => [agent.name, agent.depth]), [["lecteur", 1], ["vérificateur", 2]], "le principal ne figure pas parmi les sous-agents");
 });
 
 test("la recherche de la barre latérale filtre les sessions par titre et par dossier", () => {

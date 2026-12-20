@@ -18,7 +18,7 @@ const agent = "child:1/été ?#&+";
 const encoded = encodeURIComponent(agent);
 
 test("chaque vue retrouve son adresse, sa section, son agent et son numéro de cellule", () => {
-  for (const address of ["/", "/?moteur=m2", "/sessions/new", base, `${base}/agents/${encoded}`, `${base}/cells`,
+  for (const address of ["/", "/?moteur=m2", "/sessions/new", base, `${base}/agents`, `${base}/agents/${encoded}`, `${base}/cells`,
     `${base}/cells?agent=`, `${base}/cells?agent=${encoded}`, `${base}/cells/2`, `${base}/cells/2?agent=main`,
     `${base}/cells/2?agent=main&thread=${encoded}`, `${base}/lots?thread=${encoded}`,
     `${base}/variables`, `${base}/variables?agent=${encoded}`, `${base}/lots`, `${base}/branches`, `${base}/workflows`, `${base}/workflows?thread=${encoded}`,
@@ -28,7 +28,7 @@ test("chaque vue retrouve son adresse, sa section, son agent et son numéro de c
     assert.notEqual(route.page, "unknown", address);
     assert.equal(formatRoute(route), address);
   }
-  assert.deepEqual(parseRoute(`${base}/agents/${encoded}`, ""), { page: "session", view: "thread", sessionId: second, agentId: agent });
+  assert.deepEqual(parseRoute(`${base}/agents/${encoded}`, ""), { page: "session", view: "agents", sessionId: second, agentId: agent });
   assert.deepEqual(parseRoute(`${base}/cells/42`, `?agent=${encoded}`), { page: "session", view: "cells", sessionId: second, agentId: agent, cell: 42 });
 });
 
@@ -209,4 +209,8 @@ test("sans stockage de session, la page ne recharge jamais vers une autre sessio
   assert.equal(markReload(refusing, base), false);
   assert.equal(otherSessionStep(true, true, () => markReload(refusing, base)), "read");
   assert.equal(otherSessionStep(true, false, () => markReload(undefined, base)), "unknown");
+});
+
+test("l'ancienne adresse de l'agent principal revient au fil sans le dupliquer", () => {
+  assert.equal(formatRoute(parseRoute(`${base}/agents/main`, "")), base);
 });

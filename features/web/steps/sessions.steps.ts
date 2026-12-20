@@ -1,3 +1,4 @@
+import { AgentsView } from "../pages/agents.ts";
 // Étapes de la liste « Sessions » de la barre latérale et de la relecture d'une session passée (features/web/sessions.feature).
 import { basename } from "node:path";
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -130,15 +131,12 @@ When("j'ouvre la session {texte} dans la liste des sessions", async function (th
   await list(this).sessionButton(title).click();
 });
 
-When("je déplie la session {texte} dans la liste des sessions", async function (this: OctaveWorld, title: string) {
-  const fold = list(this).sessionFold(title);
-  await expect(fold).toHaveAttribute("aria-expanded", "false");
-  await fold.click();
-  await expect(fold).toHaveAttribute("aria-expanded", "true");
+When("je consulte les agents de la session passée", async function (this: OctaveWorld) {
+  await new AgentsView(this.app).pastAgents.click();
 });
 
-When("j'ouvre le worker {texte} sous la session {texte} dans la liste des sessions", async function (this: OctaveWorld, worker: string, title: string) {
-  await list(this).agent(title, worker).click();
+When("je consulte le worker archivé {texte}", async function (this: OctaveWorld, name: string) {
+  await new AgentsView(this.app).row(name).click();
 });
 
 When("je cherche {texte} dans la liste des sessions", async function (this: OctaveWorld, query: string) {
@@ -204,21 +202,16 @@ Then("la liste des sessions montre {int} sessions dans le dossier {texte}, dont 
   await expect(list(this).sessionIn(folder, title)).toHaveCount(1);
 });
 
-Then("sous la session {texte}, la liste des sessions déroule {texte} puis {texte}", async function (this: OctaveWorld, title: string, first: string, second: string) {
-  await expect(list(this).agentNames(title)).toHaveText([first, second]);
+Then("la liste des sessions ne contient pas le worker {texte}", async function (this: OctaveWorld, name: string) {
+  await expect(this.app.sidebar.root).not.toContainText(name);
 });
 
-Then("la liste des sessions garde repliée la session {texte}", async function (this: OctaveWorld, title: string) {
-  await expect(list(this).sessionFold(title)).toHaveAttribute("aria-expanded", "false");
-  await expect(list(this).agentNames(title)).toHaveCount(0);
+Then("aucun panneau de session n'est ouvert", async function (this: OctaveWorld) {
+  await expect(this.app.sessionPanel).toBeHidden();
 });
 
 Then("la liste des sessions marque la session {texte} {texte}", async function (this: OctaveWorld, title: string, state: string) {
   await expect(list(this).sessionState(title)).toHaveText(state);
-});
-
-Then("sous la session {texte}, la liste des sessions montre le worker {texte} {texte}", async function (this: OctaveWorld, title: string, worker: string, state: string) {
-  await expect(list(this).agentState(title, worker)).toHaveText(state);
 });
 
 Then("la session passée {texte} montre le message {texte} et la réponse {texte}", async function (this: OctaveWorld, title: string, message: string, answer: string) {
@@ -234,8 +227,10 @@ Then("la session passée {texte} montre la réponse {texte}", async function (th
 
 Then("la session passée {texte} s'ouvre sur son worker {texte}", async function (this: OctaveWorld, title: string, worker: string) {
   await expect(past(this).title).toHaveText(title);
-  await expect(list(this).agent(title, worker)).toHaveAttribute("aria-current", "true");
-  await expect(list(this).currentAgents).toHaveCount(1);
+  const agents = new AgentsView(this.app);
+  await expect(agents.title).toHaveText(worker);
+  await expect(agents.workerThread).toBeVisible();
+  await expect(agents.readOnly).toBeVisible();
 });
 
 Then("la session passée se lit sans zone de saisie, avec le bouton {texte}", async function (this: OctaveWorld, button: string) {
@@ -252,7 +247,7 @@ Then("la session passée montre la cellule {int} {texte} et la délégation à {
 Then("rien n'est plus affiché en cours dans la session passée", async function (this: OctaveWorld) {
   await expect(past(this).notice).toBeVisible();
   await expect(past(this).running).toHaveCount(0);
-  await expect(list(this).runningAgents).toHaveCount(0);
+  await expect(new AgentsView(this.app).capsule).toBeHidden();
 });
 
 Then("le fil montre, avant la reprise, le message {texte} et la réponse {texte}", async function (this: OctaveWorld, message: string, answer: string) {

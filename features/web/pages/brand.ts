@@ -13,7 +13,7 @@ export class BrandView {
   /** Nom d'Octave d'un endroit de la page. */
   at(place: "la barre latérale" | "la page d'accès" | "le premier lancement"): Locator {
     // Dans la barre latérale, un dossier, une session ou un agent peut aussi s'appeler « Octave » : la marque y garde sa classe.
-    if (place === "la barre latérale") return this.page.getByRole("navigation", { name: "Sessions and agents" }).locator(".brand");
+    if (place === "la barre latérale") return this.page.getByRole("navigation", { name: "Conversations" }).locator(".brand");
     // La page d'accès et le premier lancement occupent chacun seuls le contenu principal de la page, sans autre « Octave ».
     return this.page.getByRole("main").getByText("Octave", { exact: true });
   }

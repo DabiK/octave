@@ -1,0 +1,81 @@
+.agent-mark {
+  --petal-0: #bc93ee; --petal-1: #e38ca1; --petal-2: #77b7ef;
+  --petal-3: #70c7ac; --petal-4: #dfa363; --petal-5: #9796fa;
+  flex: none; width: 23px; height: 23px;
+}
+.agent-island { flex: none; display: grid; justify-items: center; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px; grid-template-columns: minmax(0, 1fr); }
+.agent-capsule {
+  display: flex; align-items: center; gap: 11px; max-width: 100%; padding: 8px 12px 8px 16px; min-height: 40px;
+  position: relative; isolation: isolate; border: 0; background: transparent; border-radius: 22px; font-size: 13px; text-align: left;
+}
+.agent-surface {
+  position: absolute; inset: 0; z-index: -1; background: var(--panel); border-radius: inherit;
+  box-shadow: 0 3px 12px #0000000d; border: 1px solid var(--line-strong); pointer-events: none;
+}
+.agent-capsule:is(:hover, :focus-visible) .agent-surface { background: var(--raised); border-color: var(--faint); }
+.agent-capsule > svg { width: 14px; flex: none; color: var(--muted); }
+.agent-names { min-width: 0; display: flex; flex-wrap: wrap; gap: 5px 15px; max-height: 18vh; overflow-y: auto; scrollbar-width: thin; }
+.agent-chip { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.agent-chip .agent-mark { width: 18px; height: 18px; }
+.agent-count { flex: none; color: var(--muted); font-size: 12px; }
+.agent-live { height: 16px; display: flex; align-items: center; gap: 2px; flex: none; }
+.agent-live i { height: 6px; width: 2px; border-radius: 2px; background: var(--green); }
+.agent-live i:nth-child(2) { height: 12px; animation-delay: -.3s; }
+.agent-live i:nth-child(3) { height: 8px; animation-delay: -.6s; }
+.agent-list { padding: 4px 12px 20px; }
+.agent-list section { max-width: 760px; margin: 0 auto; }
+.agent-list h2 { margin: 18px 12px 6px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.agent-row, .agent-heading { display: flex; align-items: center; gap: 12px; padding: 11px 12px; text-align: left; width: 100%; }
+.agent-row { background: transparent; border: 0; border-radius: 12px; }
+.agent-row:hover, .agent-row:focus-visible { background: var(--hover); }
+.agent-identity { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.agent-name, .agent-heading h2 { font-size: 14px; font-weight: 500; margin: 0; line-height: 1.4; }
+.agent-preview, .agent-parent, .agent-meta, .agent-foot, .agent-timing { font-size: 12.5px; color: var(--muted); }
+.agent-preview { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.agent-parent { font-size: 11.5px; }
+.agent-timing { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 11.5px; }
+.agent-status { font-size: 12px; color: var(--muted); }
+.agent-status.running, .agent-status.partial, .agent-status.blocked { color: var(--amber); }
+.agent-status.finished { color: var(--green); }
+.agent-status.failed { color: var(--red); }
+.delegation-name { overflow-wrap: anywhere; }
+.agent-handoff { display: flex; gap: 11px; align-items: center; overflow-wrap: anywhere; margin: -2px 0; }
+.agent-handoff .card-text { flex: 1; }
+.agent-handoff strong { font-weight: 500; }
+.agent-handoff .link { display: inline-flex; align-self: center; text-decoration: none; align-items: center; flex: none; font-size: 12px; color: var(--muted); }
+.agent-handoff .link svg { width: 14px; }
+.agent-handoff .link:hover { color: var(--text); }
+.agent-heading { border-bottom: 1px solid var(--line); padding: 14px 18px 14px 10px; max-height: 26vh; overflow-y: auto; }
+.agent-heading .icon-btn { transform: rotate(180deg); flex: none; }
+.agent-heading .agent-mark { width: 30px; height: 30px; }
+.agent-heading h2 { font-size: 15px; }
+.agent-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; font-size: 12px; }
+.agent-detail .thread { padding: 22px 20px; gap: 14px; }
+.agent-detail .message, .agent-detail .bubble { font-size: 14px; }
+.agent-foot { text-align: center; padding: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.agent-foot button { font-size: inherit; padding: 0; border: 0; background: transparent; text-decoration: underline; overflow-wrap: anywhere; }
+.agent-result { border-top: 1px solid var(--line-strong); padding: 14px 0 8px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.agent-result-head { display: flex; align-items: center; gap: 10px; }
+.agent-result-head .icon-btn { margin-left: auto; }
+.agent-result > .md-code { overflow-x: auto; margin: 0; padding: 12px; background: var(--panel); border-radius: 10px; }
+.agent-fields { margin: 0; padding: 4px 12px; border-radius: 10px; background: var(--panel); }
+.agent-fields > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; padding: 7px 0; }
+.agent-fields > div + div { border-top: 1px solid var(--line); }
+.agent-fields dt, .agent-facts h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--muted); }
+.agent-fields dd { margin: 0; white-space: pre-wrap; }
+.agent-facts > div { display: flex; align-items: baseline; gap: 7px; margin-top: 5px; }
+.agent-facts svg { flex: none; color: var(--green); transform: translateY(2px); }
+.agent-facts.remaining svg { color: var(--amber); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-island { animation: agent-arrive .38s cubic-bezier(.18,.89,.28,1.08); }
+  .agent-island.settling { animation: agent-leave .3s 2.3s ease-in forwards; }
+  .agent-capsule { transition: transform .22s; }
+  .agent-surface { transition: background .2s, border-color .2s; }
+  .agent-capsule:hover { transform: translateY(-2px); }
+  .agent-live i { animation: agent-wave .92s ease-in-out infinite alternate; }
+  .agent-chip, .agent-status, .agent-row, .agent-result { animation: agent-reveal .24s ease-out; }
+  @keyframes agent-wave { from { transform: scaleY(.55); } to { transform: scaleY(1.35); } }
+  @keyframes agent-arrive { from { opacity: 0; transform: translateY(10px) scale(.82,.7); } }
+  @keyframes agent-leave { to { opacity: 0; transform: translateY(8px) scale(.86,.74); } }
+  @keyframes agent-reveal { from { opacity: 0; transform: translateY(4px); } }
+}

@@ -39,10 +39,10 @@ Fonctionnalité: Adresses de la page
     Et un principal qui répond ensuite « Analyse terminée. »
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Analyse le dépôt »
-    Et j'ouvre l'agent « analyste » dans la barre latérale
+    Et j'ouvre l'agent « analyste » dans le panneau Agents
     Alors l'adresse de la page est celle de l'agent « analyste » de la session
     Quand je recharge l'onglet de la page
-    Alors la page titre la conversation « Analyse le dépôt › analyste »
+    Alors le panneau titre la conversation « analyste »
 
   Scénario: les réglages ont leur adresse, section comprise
     Étant donné l'interface ouverte sur la session

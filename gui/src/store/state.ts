@@ -14,6 +14,10 @@ export interface AgentInfo {
   cells: number;
   /** Statut de la remise structurée (`done`, `partial`, `blocked`), quand il y en a une. */
   resultStatus?: string;
+  artifact?: unknown;
+  resultUnavailable?: boolean;
+  /** Fin de la demande, qui peut précéder la fermeture d’un worker conservé. */
+  endedAt?: string;
   checks?: string[];
   remaining?: string[];
   durationMs?: number;
@@ -22,6 +26,11 @@ export interface AgentInfo {
   /** Raison de l'échec telle que le journal la donne : une catégorie, jamais le message du fournisseur. */
   error?: string;
 }
+/** Un worker conservé peut avoir rendu son résultat tout en gardant son Python ouvert. */
+export function working(agent: AgentInfo): boolean {
+  return agent.status === "running" && !agent.endedAt;
+}
+
 export interface ModelRetry { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }
 
 export type CellStatus = "running" | "ok" | "error" | "interrupted";
@@ -60,6 +69,7 @@ export type ThreadItem =
   | { kind: "assistant"; key: string; turnId: string | null; text: string; truncated: boolean; task?: TaskResult }
   | { kind: "cell"; key: string; cell: string }
   | { kind: "delegation"; key: string; agentId: string }
+  | { kind: "agent-result"; key: string; agent: AgentInfo }
   | { kind: "handoff"; key: string; agentId: string }
   | { kind: "question"; key: string; id: string; text: string; options: string[]; state: QuestionState }
   | AgentUpdate
@@ -92,6 +102,8 @@ export interface AppState {
   title: string;
   agents: Record<string, AgentInfo>;
   agentOrder: string[];
+  /** Fin reçue en direct, pour le dernier état de la capsule. */
+  lastSettledAgent?: string;
   thread: ThreadItem[];
   /** Dernière prise de parole en direct, déjà présente dans le fil. */
   latestUpdate?: AgentUpdate;

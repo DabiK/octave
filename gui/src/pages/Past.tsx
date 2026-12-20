@@ -1,3 +1,6 @@
+import { SessionPanel } from "../components/layout/SessionPanel.tsx";
+import { agentRows } from "../store/sessions.ts";
+import { Agents } from "./session/Agents.tsx";
 import { useState } from "preact/hooks";
 import { folderName } from "../lib/format.ts";
 import { useLineage } from "../hooks/index.ts";
@@ -6,7 +9,10 @@ import type { AppState } from "../store/state.ts";
 import { Thread } from "./session/Thread.tsx";
 
 /** Session passée, lue dans son journal sans lancer de moteur. « Reprendre » la relance comme `--resume`. */
-export function Past({ name, journal, state, launcher, agentId, onClose }: { name?: string; journal: Journal; state: AppState; launcher: Launcher; agentId: string; onClose(): void }) {
+export function Past({ name, journal, state, launcher, agentId, agentsOpen, onAgents, onCloseAgents, onClose }: {
+  name?: string; journal: Journal; state: AppState; launcher: Launcher; agentId?: string; agentsOpen: boolean;
+  onAgents(id?: string): void; onCloseAgents(): void; onClose(): void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien.
@@ -17,22 +23,28 @@ export function Past({ name, journal, state, launcher, agentId, onClose }: { nam
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not resume session."); setBusy(false); }
   };
   return (
-    <>
-      <header class="topbar">
-        {/* Une reprise fermée avant tout message ne continue rien : elle garde le titre de sa ligne. */}
-        <h1 class="title ellipsis">{name ?? (journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>
-        <div class="grow" />
-        <span class="sub">{folderName(journal.session.folder)}</span>
-      </header>
-      <div class="view">
-        <Thread state={state} live={false} waiting="No messages in this log" agentId={agentId} onOpenCells={() => {}} history={lineage.history} historyNote={lineage.note} />
-        <div class="access neutral">
-          <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
-          {error && <span class="bad-text" role="alert">{error}</span>}
-          <button class="btn" onClick={onClose}>Close</button>
-          <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+    <div class="session-workspace">
+      <div class="session-chat">
+        <header class="topbar">
+          {/* Une reprise fermée avant tout message ne continue rien : elle garde le titre de sa ligne. */}
+          <h1 class="title ellipsis">{name ?? (journal.session.title ? lineage.title ?? journal.session.title : undefined) ?? (state.title || "Session without messages")}</h1>
+          <div class="grow" />
+          <span class="sub">{folderName(journal.session.folder)}</span>
+          {!agentsOpen && <button class="btn" onClick={() => onAgents()}>Agents · {agentRows(state).length}</button>}
+        </header>
+        <div class="view">
+          <Thread state={state} live={false} waiting="No messages in this log" onOpenAgent={onAgents} history={lineage.history} historyNote={lineage.note} />
+          <div class="access neutral">
+            <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
+            {error && <span class="bad-text" role="alert">{error}</span>}
+            <button class="btn" onClick={onClose}>Close</button>
+            <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+          </div>
         </div>
       </div>
-    </>
+      {agentsOpen && <SessionPanel agentsOnly view="agents" cells={0} agents={agentRows(state).length} onView={() => onAgents()} onClose={onCloseAgents}>
+        <Agents state={state} live={false} agentId={agentId} onSelect={onAgents} />
+      </SessionPanel>}
+    </div>
   );
 }
