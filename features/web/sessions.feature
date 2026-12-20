@@ -155,6 +155,9 @@ Fonctionnalité: Sessions dans la barre latérale
       | Ancienne                 |
     Et la liste des sessions ne contient pas le worker « lecteur »
     Et la liste des sessions ne contient pas le worker « vérificateur »
+    Et la ligne de session « Audit du dépôt » affiche un rond de statut sans chevron
+    Et la ligne de session « Autre moteur » affiche un rond de statut sans chevron
+    Et la ligne de session « Ancienne » affiche un rond de statut sans chevron
     Et la liste des sessions marque la session « Autre moteur » « open »
 
   Plan du scénario: la recherche de la barre latérale filtre les sessions par titre et par dossier
