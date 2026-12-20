@@ -223,11 +223,16 @@ class _LotTransaction:
 
 
 class _Lots:
-    """Lots versionnés un par un : await shared.lots.create(espace, {id: données}), await shared.lots.list(espace),
-    puis async with shared.lots(espace, id) as lots: lots.reserve(id) ou lots.release(id).
+    """Lots selon shared.permissions. Création réservée au principal.
+    La réservation, la libération et les modifications exigent write.
     """
 
     def __repr__(self):
+        if _identity != 'main':
+            if not _permissions:
+                return "shared.lots : aucun espace autorisé."
+            return ("shared.lots : await shared.lots.list(espace) sur un espace autorisé. "
+                    "Réserver, modifier ou libérer un lot exige write. Création réservée au principal.")
         return ("shared.lots : await shared.lots.create('espace', {'T1': {…}}) ; await shared.lots.list('espace') ; "
                 "async with shared.lots('espace', 'T1') as lots: lots.reserve('T1') ou lots.release('T1') ; lots['T1'] lit ses données.")
 
@@ -235,7 +240,7 @@ class _Lots:
         return _LotTransaction(space, ids)
 
     async def create(self, space, values):
-        """Créer un tableau de lots, ou y ajouter des lots : {'T1': {…}, 'T2': {…}} avec un identifiant stable par lot."""
+        """Principal uniquement. Créer un tableau de lots, ou y ajouter des lots : {'T1': {…}, 'T2': {…}} avec un identifiant stable par lot."""
         return record((await _request('lots.create', space=space, values=_copy(values)))['lots'])
 
     async def list(self, space):
@@ -259,7 +264,8 @@ class Shared:
         return dict(_permissions)
 
     def __call__(self, *spaces):
-        """async with shared('tasks', 'infos') as env: … publie les changements à la sortie réussie du bloc.
+        """Selon shared.permissions (read en lecture seule, append pour ajouter, write pour modifier).
+        async with shared('tasks', 'infos') as env: … publie les changements à la sortie réussie du bloc.
 
         Listes et dictionnaires ordinaires. Garde le bloc court. Un changement concurrent lève
         SharedConflict : relis puis décide à nouveau. Ni le bloc ni ses effets extérieurs ne sont rejoués.
@@ -272,6 +278,11 @@ class Shared:
         return (_shared_handle, ())
 
     def __repr__(self):
+        if not _permissions:
+            return f"shared(me={_identity!r}) : aucun espace autorisé. Voir shared.permissions."
+        if _identity != 'main':
+            return (f"shared(me={_identity!r}, access={_permissions!r}) : read en lecture seule, append pour ajouter, "
+                    "write pour modifier. Lots versionnés : print(shared.lots).")
         return (f"shared(me={_identity!r}, access={_permissions!r}) : async with shared('espace') as env: … publie listes et "
                 "dictionnaires à la sortie du bloc ; SharedConflict demande de relire. Lots versionnés : print(shared.lots).")
 

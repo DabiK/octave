@@ -311,7 +311,8 @@ try:
 except SharedPermissionError:
     pass
 try:
-    await task.fork('interdit')
+    from harness_task import Task
+    await Task().fork('interdit')
     raise AssertionError('délégation leaf autorisée')
 except Exception as error:
     assert 'leaf' in str(error)

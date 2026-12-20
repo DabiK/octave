@@ -312,6 +312,8 @@ test("un fork part de l'historique compacté", limits, async t => {
       if (count === 1) return cell(model, `vérifie-${mission}`, [
         "assert valeur == 42",
         "try:",
+        "    assert 'compaction' not in globals()",
+        "    from harness_compaction import compaction",
         "    await compaction.status()",
         "except Exception as e:",
         "    assert 'Compaction désactivée' in str(e), e",

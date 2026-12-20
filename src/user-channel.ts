@@ -40,6 +40,8 @@ export class UserChannel {
   private interactive = false;
   private readonly unread = new Set<string>();
 
+  get mode(): "interactive" | "notify" | undefined { return !this.emit ? undefined : this.interactive ? "interactive" : "notify"; }
+
   get hasUnread() { return this.unread.size > 0; }
 
   connect(emit: (event: UserEvent) => void, interactive: boolean) {

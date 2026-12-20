@@ -462,12 +462,18 @@ test("Un enfant lancé avec authorize= ne peut pas appeler decide", { timeout: 3
     const turn = (turns.get(request) ?? 0) + 1;
     turns.set(request, turn);
     if (turn > 1) return reply(model);
-    if (request === "enfant filtré") return reply(model, `try:
+    if (request === "enfant filtré") {
+      assert.doesNotMatch(JSON.stringify(context.messages[0]), /await decide|await repl.image|task.spawn\(/);
+      return reply(model, `assert 'decide' not in globals()
+assert 'indisponible' in repr(repl) and 'indisponible' in repl.image.__doc__
+from harness_decide import decide
+try:
     await decide({'ticket': 'filtré'}, choices=['bug', 'question'])
     raise AssertionError('decide accepté')
 except RuntimeError as error:
     assert "decide : indisponible pour un enfant lancé avec authorize= ; ses données sortiraient par l'hôte, hors de son filtre." in str(error), error
 await task.finish(dict(status='done', artifact='refusé', checks=[], remaining=[]))`);
+    }
     if (request === "enfant libre") return reply(model, `r = await decide({'ticket': 'libre'}, choices=['bug', 'question'])
 await task.finish(dict(status='done', artifact=r.choice, checks=[], remaining=[]))`);
     return reply(model, `assert 'decide' in task.spawn.__doc__, task.spawn.__doc__

@@ -112,7 +112,12 @@ def snapshot():
     directory = tempfile.mkdtemp(prefix='harness-fork-')
     try:
         # Façades sans état à copier : le bootstrap de la branche les relie après la restauration.
-        result = _write_snapshot(directory, ("process", "user", "web", "wait_any", "decide") + (("ui",) if _ui_facade() else ()))
+        excluded = FACADES + ("team",)
+        if _ui_facade():
+            excluded += ("ui",)
+        if 'harness_compaction' in sys.modules and _namespace().get('compaction') is sys.modules['harness_compaction'].compaction:
+            excluded += ('compaction',)
+        result = _write_snapshot(directory, excluded)
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise

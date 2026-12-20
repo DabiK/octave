@@ -232,7 +232,7 @@ class Widget:
 
     def __repr__(self):
         return (f"Widget(id={self.id!r}, title={self.title!r}) : @w.on('nom') def f(e): … répond seul, même après ton tour ; "
-                "w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour ; "
+                "w.wake_on('nom') demande le réveil si le moteur le prend en charge ; "
                 "await w.update(data), await w.next_event(timeout=None), w.events(), w.off(nom), w.wake_off(nom), w.errors(), await w.pin(True), await w.close()")
 
     def on(self, name, handler=None):
@@ -276,7 +276,7 @@ class Widget:
             listener.cancel()
 
     def wake_on(self, name):
-        """Te réveiller pour un tour quand la personne déclenche octave.emit(name, …) d'un clic ou d'une touche dans le widget.
+        """Si le moteur prend en charge le réveil hors tour, te réveiller quand la personne déclenche octave.emit(name, …) d'un clic ou d'une touche dans le widget.
 
         Pour un clic qui a besoin de toi (le modèle) et qu'un gestionnaire w.on ne suffit pas à traiter. L'événement doit
         arriver hors de ton tour, sans gestionnaire ni cellule en attente : un tour s'ouvre alors, que le fil montre comme
@@ -567,10 +567,21 @@ class FlowWidget(Widget):
 class UI:
     """Widgets dans l'interface web. print(ui) donne l'aide-mémoire, help(ui.show) le kit JavaScript."""
 
+    _mode = None
+
+    def _configure(self, mode):
+        UI._mode = mode
+
     def __repr__(self):
+        if self._mode is None:
+            return "ui indisponible dans ce Python."
+        if self._mode == "off":
+            return "ui : affichage indisponible sans interface web. await ui.list(), await ui.close(id)."
+        wake = ("ui.show(…, wake=['nom']) ou w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour. "
+                if self._mode == "wake" else "wake= configurable, réveil hors tour indisponible. ")
         return ("ui : w = await ui.show(html, title='…', data={…}, pin=False) affiche un widget HTML isolé dans le fil ; "
                 "@w.on('nom') def f(e): … répond seul à octave.emit, même après ton tour ; "
-                "ui.show(…, wake=['nom']) ou w.wake_on('nom') te réveille pour un tour quand la personne clique hors de ton tour ; "
+                + wake +
                 "await w.update(data), await w.next_event(), w.events(), await w.pin(), await w.close(), await ui.list(), await ui.close(id). "
                 "w = await ui.flow(spec) dessine un schéma de flux pas à pas sans HTML à écrire. "
                 "help(ui.show) décrit le kit JavaScript octave, help(ui.flow) la spec du schéma.")
@@ -579,8 +590,8 @@ class UI:
         return Widget(await host_request("ui.show", {"html": html, "title": title, "data": data, "pin": bool(pin), "cell": current_cell_id(),
                                                      "wake": _wake_names(wake)}))
 
-    show.__doc__ = ("Afficher un widget : html est un fragment (div, svg, style, script) rendu dans une iframe isolée, "
-                    "sous la cellule courante. data (JSON) est sa donnée initiale. wake : noms d'événement qui te réveillent "
+    show.__doc__ = ("Interface web connectée requise. Afficher un widget : html est un fragment (div, svg, style, script) rendu dans une iframe isolée, "
+                    "sous la cellule courante. data (JSON) est sa donnée initiale. wake : si le moteur le permet, noms qui te réveillent "
                     "pour un tour quand la personne clique hors de ton tour (voir w.wake_on) ; sans wake, aucun clic ne te "
                     "réveille. Rend une poignée Widget.\n\n" + _SDK)
 
@@ -597,7 +608,7 @@ class UI:
                                               "pin": bool(pin), "cell": current_cell_id()})
         return FlowWidget(info, data)
 
-    flow.__doc__ = ("Afficher un schéma de flux pas à pas, aux couleurs de l'interface, sous la cellule courante : blocs, liens, "
+    flow.__doc__ = ("Interface web connectée requise. Afficher un schéma de flux pas à pas, aux couleurs de l'interface, sous la cellule courante : blocs, liens, "
                     "paquets qui circulent, texte de chaque étape, navigation ‹ ›. La spec est contrôlée avant l'envoi : "
                     "une erreur cite l'étape et les ids en cause. Rend une poignée FlowWidget (goto, status, redraw).\n\n" + FLOW_SPEC)
 

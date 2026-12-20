@@ -76,7 +76,8 @@ assert 'exploration faite' in str(page)
 secret += ord(${JSON.stringify(letter)})
 data['k'].clear()
 try:
-    await task.fork('interdit')
+    from harness_task import Task
+    await Task().fork('interdit')
     raise AssertionError('une branche ne délègue pas')
 except Exception as error:
     assert 'leaf' in str(error), error
@@ -327,7 +328,8 @@ ${finish("[a.artifact['value'], b.artifact['value']]")}`)]);
     }
     return response(model, [cell("child", `
 try:
-    await task.spawn('autre')
+    from harness_task import Task
+    await Task().spawn('autre')
 except Exception as error:
     assert 'leaf' in str(error), error
 else:
@@ -347,6 +349,7 @@ ${finish(request === "branche" ? "seed + 1" : "1")}`)]);
     for (const actor of ["parent", "worker", "branche"]) {
       assert.match(prompts.get(actor)!, /ne voient que leur dossier/, actor);
       assert.doesNotMatch(prompts.get(actor)!, /le même accès au disque local/);
+      assert.doesNotMatch(prompts.get(actor)!, /authorize=fonction/);
       if (actor !== "parent") assert.match(prompts.get(actor)!, /repl.image est indisponible/);
     }
     assert.deepEqual(launches.map(k => [k.agentId, k.kind, !!k.snapshot]),
@@ -403,6 +406,7 @@ def authorize(action):
 
     return False
 marker = 37
+classify = decide
 h = await task.spawn("Analyse le projet", authorize=authorize)
 a = await task.wait(h)
 b = await task.run('autre', authorize=lambda action: False)
@@ -413,7 +417,21 @@ ${finish("c.artifact['value']")}`)]);
     if (request === "parent" || context.messages.at(-1)?.role === "toolResult") {
       return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
     }
-    return response(model, [cell("child", finish(request === "branche" ? "marker" : "1"))]);
+    assert.doesNotMatch(JSON.stringify(context.messages[0]), /await decide|task.spawn\(|await repl.image/);
+    return response(model, [cell("child", `
+assert 'decide' not in globals()
+if 'marker' in globals():
+    assert 'indisponible' in repr(classify)
+assert 'spawn' not in dir(task)
+from harness_decide import decide as imported
+for operation in (lambda: imported.models(), lambda: repl.image('x.png')):
+    try:
+        await operation()
+    except RuntimeError as error:
+        assert 'indisponible' in str(error), error
+    else:
+        raise AssertionError('appel interdit accepté')
+${finish(request === "branche" ? "marker" : "1")}`)]);
   }) }, selector, undefined, { resourceDiscovery: "none", onTrace(event) {
     if (event.type !== "runtime_event") return;
     const request = event.event as { event: string; data?: { authorize?: unknown } };
@@ -580,4 +598,96 @@ ${finish("1")}`)]);
     const answer = await session.runTurn("parent");
     assert.equal(session.result?.status, "done", answer);
   } finally { await session.close(); }
+});
+
+test("capacités GUI au checkpoint, chez le manager, sa feuille et la branche", { timeout: 30_000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "octave-profils-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const inputs = new Map<string, string>();
+  const session = await AgentSession.start({ ...catalog, stream(model, context) {
+    const actor = lastUser(context.messages);
+    if (inputs.has(actor)) return response(model, [{ type: "text", text: text(context.messages.at(-1)) }], "stop");
+    inputs.set(actor, JSON.stringify(context.messages[0]));
+    if (actor === "principal") return response(model, [cell(actor, `
+assert await compaction.status()
+assert await ui.show('<p>test</p>')
+await user.notify('en cours')
+alias, archives, page, channel = task, compaction, ui, user
+marker = 17
+await task.checkpoint('etat')
+marker = 23
+a = await task.run('manager', access={'source':'read'})
+b = await task.wait(await task.fork('branche', at='etat', team_brief='copie'))
+assert a.status == b.status == 'done', (a,b)
+${finish("[a.artifact['value'], b.artifact['value'], marker]")}`)]);
+    if (actor === "branche") inputs.set("avis", text(context.messages.at(-2)));
+    return response(model, [cell(actor, `
+assert not {'user', 'ui', 'compaction'} & globals().keys()
+from rlm import host_request
+async def denied(op):
+    try: await host_request(op)
+    except RuntimeError: return
+    raise AssertionError(op)
+for op in ('compaction.status', 'ui.list', 'user.notify', 'task.checkpoint'):
+    await denied(op)
+assert 'fork' not in dir(task) and 'task.fork' not in repr(task)
+assert 'create(' not in repr(shared.lots)
+assert await task.request() == '${actor}'
+${actor === "manager" ? `
+assert 'spawn' in dir(task) and 'task.spawn' in repr(task)
+assert 'indisponible' in task.spawn.__doc__ and 'authorize=fonction' not in repr(task)
+assert shared.permissions == {'source':'read'}
+assert 'lecture' in repr(shared)
+r = await task.run('feuille')
+assert r.status == 'done', r
+${finish("r.artifact['value']")}` : `
+assert 'spawn' not in dir(task) and 'task.spawn' not in repr(task)
+await denied('task.models')
+assert not shared.permissions and 'aucun' in repr(shared)
+assert 'reminder.on_change(' not in repr(reminder)
+${actor === "branche" ? `assert alias is task
+assert all('indisponible' in repr(f) for f in (archives, page, channel))
+await team.report('en cours')` : "await denied('team.report')"}
+${finish(actor === "branche" ? "marker" : "42")}`}`)]);
+  } }, selector, undefined, { resourceDiscovery: "none", widgets: true, compaction: { directory, objective: "Test GUI" } });
+  session.user.connect(() => {}, true);
+  session.widgets!.connect(() => {}, () => {});
+  try {
+    const answer = await session.runTurn("principal");
+    assert.equal(session.result?.status, "done", answer);
+    assert.deepEqual(JSON.parse(answer).artifact.value, [42, 17, 23]);
+    assert.match(inputs.get("principal")!, /user.ask.*ui.show.*compaction.status/);
+    assert.match(inputs.get("avis")!, /user.*ui.*compaction.*shared.permissions/);
+    assert.match(inputs.get("branche")!, /principal uniquement.*ui.show.*compaction.status.*fin du bloc/i);
+    assert.doesNotMatch(inputs.get("feuille")!, /task.spawn\(|task.fork\(|user.ask|ui.show|compaction.status|reminder.on_change\(/);
+    assert.match(inputs.get("manager")!, /shared.permissions.*task.spawn\(/);
+  } finally { await session.close(); }
+});
+
+test("une branche sans appel d’outil ouvert reçoit son rôle et refuse les poignées du parent", { timeout: 15_000 }, async t => {
+  let branch = "";
+  const session = await AgentSession.start({ ...catalog, stream: async (model, context) => {
+    const actor = lastUser(context.messages);
+    if (actor === "principal") {
+      const result = await session.runtime.execute(`h = await task.spawn('premier')
+await task.wait(h)
+r = await task.wait(await task.fork('détachée'))
+print(r.artifact)`);
+      return response(model, [{ type: "text", text: result.stdout.trim() || result.error?.evalue || "erreur" }], "stop");
+    }
+    if (actor === "premier" || context.messages.at(-1)?.role === "toolResult") {
+      return response(model, [{ type: "text", text: "fin" }], "stop");
+    }
+    branch = JSON.stringify(context.messages.at(-2));
+    return response(model, [cell("branche", `try:
+    await wait_any(h)
+except RuntimeError as err:
+    assert 'indisponible' in str(err)
+else:
+    raise AssertionError('poignée héritée acceptée')
+await task.finish(dict(status='done', artifact=42, checks=[], remaining=[]))`)]);
+  } }, selector, undefined, { resourceDiscovery: "none" });
+  t.after(() => session.close());
+  assert.equal(await session.runTurn("principal"), "42");
+  assert.match(branch, /Branche.*user, ui et compaction.*indisponibles/);
 });

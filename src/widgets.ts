@@ -125,6 +125,8 @@ export class WidgetBoard {
     }
   }
 
+  get mode(): "off" | "display" | "wake" { return !this.emit ? "off" : this.wake ? "wake" : "display"; }
+
   get hasUnread() { return this.unread.size > 0; }
 
   /** Un gestionnaire a reçu un événement et n'a pas encore redemandé le suivant. */

@@ -171,6 +171,14 @@ Les skills sont découverts dans `.agents/skills/`, `.pi/skills/` et `.codex/ski
 
 Quand la délégation est active, Octave ajoute son guide `shared-repl` au catalogue, même pour un autre projet. En solo, il omet ce guide intégré. Un skill du projet de même nom reste disponible dans les deux modes. Les profils sans découverte de ressources gardent un catalogue vide.
 
+### Connaître les droits de l’agent
+
+Dans une cellule, `print(task)` indique les opérations liées au rôle courant. Une feuille ou une branche peut relire sa mission et remettre son résultat. Un manager peut aussi lancer des workers vierges. Seul le principal avec délégation peut créer des branches. Une branche locale conserve le préfixe de la conversation pour le cache. Son avis de départ indique les restrictions qui s’appliquent à la place du bloc réservé au principal.
+
+Les signatures décrivent les paramètres acceptés par Python. L’hôte vérifie chaque opération. Par exemple, `authorize` exige un lanceur compatible et `shared.permissions` indique les droits accordés dans ce Python. Copier une variable qui désigne une façade ne transmet aucun droit.
+
+Les consignes envoyées au modèle et les aides Python suivent le contexte à chaque appel, y compris après reprise. Une question exige une interface interactive, un nouveau widget exige une page connectée et son réveil hors tour dépend du moteur. Pour joindre une image, il faut un modèle compatible et un kernel local.
+
 ### Vérifier une interface web
 
 `npm ci` installe [Playwright CLI](https://github.com/microsoft/playwright-cli) dans Octave. `scripts/install.sh` et `octave update` préparent Chromium s’il manque, y compris après un changement de version de Playwright. Sans la commande `octave`, lancez `npm run setup:browser` à la racine d’Octave. Cette commande télécharge le navigateur dans `.harness-state/browsers/`. Sous Linux, les bibliothèques système nécessaires à Chromium doivent aussi être présentes. Aucun paquet global ni fichier de configuration dans le projet cible n’est requis.

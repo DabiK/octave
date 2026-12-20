@@ -143,8 +143,9 @@ async def analyser(e):
   const frames: WidgetFrame[] = [];
   let id = "";
   session.widgets!.connect(frame => { frames.push(frame); if (frame.op === "open") id = frame.widget.id; });
-  assert.ok(session.agent.state.systemPrompt.includes("@w.on('nom')"), "la consigne présente le gestionnaire");
+
   await session.runTurn("montrer");
+  assert.ok(contexts[0]!.includes("@w.on('nom')"), "la consigne présente le gestionnaire");
   assert.equal(contexts.length, 2);
   session.widgets!.deliver(id, "analyser", { texte: "coucou" });
   session.widgets!.deliver(id, "analyser", { texte: "jonathan" });
@@ -368,7 +369,7 @@ except Exception as error:
     assert "Aucune interface web" in str(error), error`);
   assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
   const help = await session.runtime.execute(`import inspect\nassert "octave.subscribe" in inspect.getdoc(ui.show)\nassert "juste après un clic" in inspect.getdoc(ui.show) and "16 abonnements" in inspect.getdoc(ui.show)\nassert "ui.close(id)" in repr(ui)\nprint(ui)`);
-  assert.match(help.stdout, /await ui\.show/);
+  assert.match(help.stdout, /indisponible sans interface web/);
 });
 
 test("Sans le drapeau des widgets, ui n'existe pas et le moteur de la GUI ne laisse passer aucun widget", timeout, async t => {
@@ -731,10 +732,10 @@ assert [x["wake"] for x in await ui.list()] == [["analyser", "relancer"]]`];
     return reply(model, scripts.shift());
   } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
-  session.widgets!.connect(frame => { if (frame.op === "open" && !id) id = frame.widget.id; });
-  assert.ok(session.agent.state.systemPrompt.includes("wake=['nom']"), "la consigne présente le réveil");
+  session.widgets!.connect(frame => { if (frame.op === "open" && !id) id = frame.widget.id; }, () => {});
   await session.runTurn("montrer");
   assert.equal(session.runtime.captureHistory().outputs.at(0)?.[1].status, "ok", session.runtime.captureHistory().outputs.at(0)?.[1].error?.traceback.join(""));
+  assert.ok(contexts[0]!.includes("wake=['nom']"), "la consigne présente le réveil");
   assert.equal(contexts.length, 3, "le clic relance le modèle dans le même tour");
   assert.ok(contexts[2]!.includes(`Événement de widget en attente · ${id} (1)`));
 });
@@ -1002,7 +1003,7 @@ test("Deux onglets de widgets épinglés n'ont jamais le même nom", () => {
 test("ui.flow contrôle la spec avant l'envoi et pilote le schéma par goto et status ; la consigne le présente", timeout, async t => {
   const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
   t.after(() => session.close());
-  assert.ok(session.agent.state.systemPrompt.includes("ui.show") && session.agent.state.systemPrompt.includes("ui.flow"), "consigne présente avec widgets: true");
+  assert.match(session.agent.state.systemPrompt, /affichage indisponible/);
   const frames: WidgetFrame[] = [];
   session.widgets!.connect(frame => frames.push(structuredClone(frame)));
   const cell = await session.runtime.execute(`import asyncio
@@ -1053,4 +1054,28 @@ print(repr(w))`);
   assert.deepEqual([lastData.step, lastData.stepRev, lastData.status], [1, 2, {}], "statut vidé envoyé ; la marque ne change pas la révision d'étape");
   assert.ok(frames.some(frame => frame.op === "close"), "ui.close(id) ferme sans la poignée");
   assert.equal((last.data as { nodes?: unknown[] }).nodes?.length, 2, "update fusionne au lieu d'effacer la spec");
+});
+
+test("l’aide du principal suit la connexion à la page et la prise en charge du réveil", timeout, async t => {
+  const systems: string[] = [];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    systems.push(JSON.stringify(context.messages[0]));
+    return reply(model);
+  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true, subagents: "disabled" });
+  t.after(() => session.close());
+  await session.runTurn("avant");
+  assert.doesNotMatch(systems[0]!, /await ui.show|await ui.flow/);
+  assert.match((await session.runtime.execute("print(ui)")).stdout, /indisponible/);
+  assert.equal((await session.runtime.execute("await ui.show('<p>x</p>')")).status, "error");
+  session.widgets!.connect(() => {});
+  await session.runTurn("page");
+  assert.match(systems[1]!, /await ui.show.*@w.on.*await ui.flow/);
+  assert.doesNotMatch(systems[1]!, /t'ouvre un tour/);
+  const displayed = await session.runtime.execute("w = await ui.show('<p>x</p>')\nprint(ui)");
+  assert.equal(displayed.status, "ok", displayed.error?.evalue);
+  assert.match(displayed.stdout, /réveil hors tour indisponible/);
+  session.widgets!.connect(() => {}, () => {});
+  await session.runTurn("réveil");
+  assert.match(systems[2]!, /wake=.*t'ouvre un tour/);
+  assert.match((await session.runtime.execute("print(ui)")).stdout, /wake=.*te réveille/);
 });

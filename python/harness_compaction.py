@@ -5,9 +5,14 @@ from harness_record import record
 
 
 class Compaction:
-    """Synthèse du contexte et relecture de ses sources. print(compaction) donne l'aide-mémoire."""
+    """Principal uniquement, avec compaction active. Synthèse du contexte et relecture de ses sources. print(compaction) donne l'aide-mémoire."""
+
+    # Un alias hérité retrouve les droits du kernel courant.
+    _available = False
 
     def __repr__(self):
+        if not self._available:
+            return "compaction indisponible (réservée au principal avec compaction active)."
         return ("compaction : await compaction.status() ; await compaction.compact('éléments à garder') ; "
                 "page = await compaction.sources(cursor=0, limit=8) puis await compaction.read_json(source.ref).")
 
@@ -18,7 +23,7 @@ class Compaction:
         return record(await host_request("compaction.compact", {"instructions": instructions}))
 
     async def status(self):
-        """Occupation du contexte et référence de la dernière synthèse."""
+        """Principal avec compaction active. Occupation du contexte et référence de la dernière synthèse."""
         return record(await host_request("compaction.status"))
 
     async def sources(self, cursor=0, limit=8):
