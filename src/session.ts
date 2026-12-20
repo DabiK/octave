@@ -87,6 +87,7 @@ function bootstrap(profile: Profile, model: Model<Api>) {
     `repl._configure(${sandbox !== "child" && model.input.includes("image") ? "True" : "False"})`,
     "from harness_process import process",
     "from harness_wait import wait_any",
+    "if 'observe' not in sys.modules['__main__'].__dict__: from harness_observe import observe",
     "from harness_web import web",
     !filtered && "from harness_decide import decide\ndecide.__class__._available = True",
     principal && "from harness_user import user",
@@ -95,7 +96,7 @@ function bootstrap(profile: Profile, model: Model<Api>) {
     "from harness_shell import bash, environment",
     "from harness_shared import bind_shared, SharedConflict, SharedPermissionError, SharedValueError",
     `shared = bind_shared(${JSON.stringify(identity)}, ${JSON.stringify(access)})`,
-    profile.discovery && `if 'discover' not in globals():\n    discover = __import__('harness_discovery').Discovery(role='${role}', access=shared.permissions, ${options})`,
+    profile.discovery && `if 'discover' not in sys.modules['__main__'].__dict__:\n    discover = __import__('harness_discovery').Discovery(role='${role}', access=shared.permissions, ${options})`,
   ].filter(Boolean).join("\n");
 }
 const compactionBootstrap = "\nfrom harness_compaction import compaction\ncompaction.__class__._available = True";

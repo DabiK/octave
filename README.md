@@ -42,10 +42,6 @@
 </picture>
 
 ```python
-import sys
-sys.path.insert(0, ".agents/skills/factory")    # the Factory skill, kept in the project
-from observe import observe
-
 SOL, ASTRA = "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"
 ROUTES = {                        # the shape of the run depends on the ticket
     "bug":     ("Find the bug's cause and how to reproduce it.", [SOL, SOL, ASTRA]),
@@ -98,7 +94,7 @@ await factory(123)
 **Every decision in this run is code the agent wrote.** The readiness threshold, the route for each kind of ticket, the model for each round and the permissions of each worker are plain Python. Ask for another policy and the agent rewrites the cell. There is no configuration file to edit. The reviewer only sees the diff, never the dev's summary, and a missing verdict counts as a refusal. The ticket and the diff are cut to fit a child prompt, which holds 32,768 characters. The filters `read_only` and `edit_code` are defined [below](#permissions-written-per-worker).
 
 > [!NOTE]
-> This cell is an example of what the agent can write, not a built-in command. To run it, sign in to `glab` and run children in the [Gondolin VM](#sandbox-children-in-a-micro-vm). Copy the [Factory skill](showcase/factory/.agents/skills/factory/SKILL.md) to `.agents/skills/factory` in your project and commit it. Give Octave an API key for the decision model: `npm run chat` reads it from `.env.local`, while `npm run chatgpt` ignores API keys.
+> This cell is an example of what the agent can write, not a built-in command. To run it, sign in to `glab` and run children in the [Gondolin VM](#sandbox-children-in-a-micro-vm). Give Octave an API key for the decision model: `npm run chat` reads it from `.env.local`, while `npm run chatgpt` ignores API keys.
 
 ### Gates the agent scripts
 
@@ -360,7 +356,7 @@ Octave uses Pi’s agent loop. Each agent runs its own Python process and can co
 | **Check a user interface** | Search and read public pages, drive Chromium with [Playwright](docs/guide.md#vérifier-une-interface-web), and inspect screenshots with a compatible model. |
 | **Gate a workflow** | Ask a decision model typed questions with `decide` to sort, route or stop work without starting an agent. |
 | **Sandbox a worker** | Run children in a Gondolin micro-VM and narrow each one with its own `authorize=` filter. |
-| **Trace a workflow** | Mark functions with `@observe` from the [Factory skill](showcase/factory/.agents/skills/factory/SKILL.md) and follow their steps live in the web page’s Workflows panel. |
+| **Trace a workflow** | Use the built-in `@observe` decorator in `python_repl` to follow steps live in the Workflows panel. See `help(observe)`. |
 | **Resume a session** | Restore the conversation, cells, and saved Python variables with `npm run chatgpt -- --resume`. |
 
 ### Build context once. Explore multiple leads.

@@ -111,6 +111,8 @@ Le lanceur local accède aux fichiers directement, sans les transmettre au modè
 
 Dans le panneau à droite du fil, ouvrez **Workflows**. Les exécutions montrées sont celles de la conversation ouverte : la session et celles qu’elle reprend. Les autres sessions du dossier n’y figurent pas. Les exécutions sans session, plus anciennes ou lancées hors d’Octave, sont archivées et seulement comptées. Pour une observation Python, chaque étape regroupe les passages successifs de la même fonction sous la racine. Dépliez-la pour examiner un passage, puis un appel, sa durée et son parent. Si une étape revient après une autre, elle reste distincte. Un échec interne reste visible même quand le parent termine normalement.
 
+Dans `python_repl`, placez `@observe(kind="workflow", name="Revue")` sur la fonction principale et `@observe(name="Vérification")` sur une étape. Appelez la fonction principale pour démarrer le suivi. Le décorateur est intégré au REPL. Tapez `help(observe)` pour un exemple.
+
 Le Python d’une session qui garde une sauvegarde (chat, moteur, page) et ses programmes reçoivent l’identifiant de session dans `OCTAVE_SESSION_ID`. `@observe` range alors ses traces sous `.harness-state/workflows/<session>/`. Une commande ponctuelle (`npm start -- "…"`) n’en a pas. Un worker lancé dans un autre dossier (`cwd=`, fork isolé) écrit ses traces sous ce dossier : elles n’apparaissent pas dans la fenêtre.
 
 La Factory note dans `<exécution>/sessions` chaque session qui la lance ou la reprend. Une exécution reprise depuis une autre session reste visible dans toutes les sessions qui l’ont touchée, y compris une branche sœur.

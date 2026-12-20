@@ -32,6 +32,9 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
         ui_module._verified_bytes = 0
         ui_module._reductions = 0
         ui_module._resume_no_handlers = False
+    observation = sys.modules.get('harness_observe')
+    if observation and _namespace().get('observe') is observation.observe:
+        excluded = (*excluded, 'observe')
     discovery = sys.modules.get('harness_discovery')
     if discovery and isinstance(_namespace().get('discover'), discovery.Discovery):
         excluded = (*excluded, 'discover')
