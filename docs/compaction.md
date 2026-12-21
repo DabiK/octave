@@ -1,7 +1,7 @@
 # Compaction du contexte
 
 Le chat (`npm run chatgpt` ou `npm run chat`) et le moteur détaché (`--serve`) activent la compaction du
-principal. Pour la désactiver, ajoutez `--compaction off` au lancement. Le mode
+principal, des workers et des forks. Pour la désactiver, ajoutez `--compaction off` au lancement. Le mode
 one-shot utilise sa configuration habituelle.
 
 La vue projetée conserve le système, la première demande, la synthèse courante,
@@ -10,17 +10,34 @@ et chaque lot d’appels d’outil et de résultats forme un ensemble indivisibl
 publication exige une vue plus petite selon l’estimation de taille. Le principal
 continue avec le même Python et ses variables.
 
+## Workers et forks
+
+Un enfant dont le contexte se remplit compacte et continue avec son Python, comme
+le principal. Il reprend les mêmes seuils, appliqués à la fenêtre de son modèle,
+et le même secours après un refus du fournisseur pour contexte trop long. Trois
+différences :
+
+- il n’a ni la façade `compaction`, ni l’invitation à compacter, ni `/compact` ;
+- son archive reste en mémoire et disparaît avec lui ; sa synthèse n’y renvoie pas ;
+- sa mission reste mot pour mot : l’objectif ou la dernière suite (`task.follow_up`),
+  leurs corrections, et pour un fork l’avis qui lui dit qu’il est une branche.
+
+Les événements portent l’`agentId` de l’enfant. Les interfaces ne les affichent
+pas dans le fil, mais la TUI compte leur coût dans le bilan.
+
 ## Répartition entre Pi et Octave
 
 Octave utilise les fonctions publiques `findCutPoint` et `compact` de
-`@earendil-works/pi-coding-agent`. Pi choisit la coupure, actualise la synthèse
-précédente et, si la coupure traverse un tour, peut résumer séparément le début
-de ce tour. Octave ajuste la coupure pour préserver les demandes protégées,
+`@earendil-works/pi-coding-agent`. Pi choisit la coupure et actualise la synthèse
+précédente. Un seul appel couvre tout le passé retiré, même si la coupure
+traverse un tour. Un passé trop grand pour cet appel (de la moitié à 70 % de la fenêtre selon sa taille)
+est résumé en commençant par le plus ancien ; Octave recommence sur la suite tant
+que la vue dépasse le filet. Octave ajuste la coupure pour préserver les demandes protégées,
 les lots d’outils et les images en attente. Un lot clos trop volumineux peut
 passer dans l’archive dès le premier dépassement du seuil interactif.
 
 Le résumeur reçoit les messages filtrés avec leurs références. Pour une longue
-sortie d’outil, il voit le début et la fin (2 000 caractères au total). Les
+sortie d’outil, il voit le début et la fin (8 192 caractères au total, soit deux affichages ordinaires). Les
 demandes protégées restent entières pour l’agent. Au-delà de 2 048 jetons
 estimés ou de 10 % de la fenêtre, seule leur référence est dupliquée pour le
 résumeur. Une synthèse peut omettre des détails. Les sources restent lisibles
@@ -76,7 +93,11 @@ pendant ce délai. Le moteur évite aussi de répéter une tentative automatique
 
 La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons, ajustée si le seuil d’invitation est très haut. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
 
-Chaque synthèse utilise un ou deux appels du modèle courant, décomptés du quota de la session. Les deux appels partagent un délai de 60 secondes et une seule publication. Si le quota ne permet pas deux synthèses suivies d’un appel agent, Octave demande une synthèse unique. Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
+Chaque synthèse publiée utilise un seul appel du modèle courant, décompté du quota de la session, avec l’effort de raisonnement de la session. Elle dispose de 180 secondes. En session interactive, elle demande au plus 32 768 jetons de sortie, dans la limite du modèle et de la moitié de la place estimée libre dans la fenêtre : chez la plupart des fournisseurs, le raisonnement compte dans cette sortie.
+
+La consigne demande 8 192 caractères au plus. Les modèles dépassent souvent cette longueur : Octave publie telle quelle une synthèse de 16 384 caractères au plus. Au-delà, ou si la vue dépassait le filet, il garde les lignes entières du début et de la fin, et une ligne signale la coupe. Le texte complet reste lisible par la référence d’archive citée en tête de la synthèse, et c’est lui qui sert de base à la synthèse suivante, y compris après une reprise si l’archive est disponible. Une synthèse vide, ou trop longue et sans saut de ligne où couper, est refusée (`summary_size_refused`), comme une synthèse interrompue par le fournisseur (`summary_incomplete`).
+
+Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
 
 Si le fournisseur refuse le contexte avant le premier fragment de réponse,
 Octave peut forcer une compaction malgré le délai entre deux tentatives.
@@ -116,7 +137,7 @@ Seul le snapshot Python permet de restaurer les valeurs sérialisées.
 ## Mesurer un essai
 
 Le journal `events.jsonl` contient l’occupation après chaque appel du principal
-(`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
+et de ses enfants (`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
 (`compaction_finished`) indique le déclencheur (`agent`, `user`, `net` ou `overflow`),
 l’occupation avant et après avec la source de chaque mesure, la durée et l’usage
 du résumeur, et la présence éventuelle d’une consigne. `compaction_refused`

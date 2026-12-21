@@ -90,3 +90,20 @@ Fonctionnalité: Sous-agents de la session
     Alors la capsule affiche en entier le nom du premier agent
     Quand le premier agent remet « Seconde partie » en restant disponible
     Alors le chat conserve les deux remises « Première partie » et « Seconde partie » dans cet ordre
+
+  Scénario: le principal a répondu et le tour reste ouvert tant que ses agents travaillent
+    Étant donné un principal qui délègue à « analyste » la consigne « Lis src/ »
+    Et un principal qui délègue à « testeur » la consigne « Lance les tests »
+    Et un principal qui répond longuement de « Ils sont lancés » à « Je vous préviens. », puis attend ses agents
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Analyse et teste »
+    Alors le fil montre une seule réponse complète, de « Ils sont lancés » à « Je vous préviens. »
+    Et le fil annonce « analyste and testeur are working… » à la place de « Thinking… »
+    Quand l'agent « analyste » remet un travail complet avec les vérifications « pytest » et « ruff », et « documenter » à suivre
+    Et le modèle du principal est rappelé
+    Et l'agent « testeur » exécute une cellule
+    Alors le fil annonce « Thinking… » à la place de « testeur is working… »
+    Quand le principal répond « L'analyse est prête. »
+    Alors le fil annonce « testeur is working… » à la place de « Thinking… »
+    Quand je recharge la page pendant le tour
+    Alors le fil annonce « testeur is working… » à la place de « Thinking… »

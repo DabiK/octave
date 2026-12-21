@@ -19,10 +19,11 @@ const repo = fileURLToPath(new URL("../../../", import.meta.url));
 let browser: Browser | undefined;
 let dist = "";
 
-// La page est construite une fois par exécution, depuis les sources : un scénario ne dépend pas d'un gui/dist périmé.
+// La page est construite une fois par processus de test, depuis les sources : un scénario ne dépend pas d'un gui/dist périmé.
+// Chacun écrit dans son propre dossier : le verrou de Vite, qui refuse deux constructions à la fois, ne protège rien ici.
 BeforeAll({ timeout: 180_000 }, async () => {
   dist = mkdtempSync(join(tmpdir(), "octave-bdd-page-"));
-  execFileSync(join(repo, "node_modules/.bin/vite"), ["build", "--config", join(repo, "gui/vite.config.ts"), "--outDir", dist, "--emptyOutDir", "--logLevel", "warn"],
+  execFileSync(join(repo, "node_modules/.bin/vite"), ["build", "--config", join(repo, "gui/vite.config.ts"), "--outDir", dist, "--emptyOutDir", "--logLevel", "warn", "--bypass-lock"],
     { cwd: repo, stdio: ["ignore", "inherit", "inherit"] });
   // Chromium complet (celui de `npm run setup:browser`) en mode sans fenêtre : le shell sans tête n'est pas installé.
   browser = await chromium.launch({ channel: "chromium" });

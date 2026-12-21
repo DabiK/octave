@@ -10,6 +10,7 @@ import { CompactionService } from "../src/compaction/service.ts";
 import type { CompactionOptions, Summarize } from "../src/compaction/service.ts";
 import { contextSize, messageGroups } from "../src/compaction/context.ts";
 import { createModelAccess } from "../src/models.ts";
+import { DEFAULT_DISPLAY_CHARS } from "../src/python-runtime.ts";
 
 const model = createModelAccess({ OPENCODE_GO_API_KEY: "test" }).resolve("opencode-go/deepseek-v4.1-flash");
 export function assistant(content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage {
@@ -56,6 +57,8 @@ test("trois compactions automatiques : résumé remplacé, suffixe verbatim et l
   }
   assert.ok(Math.max(...sizes) - Math.min(...sizes) < 20);
   assert.ok(JSON.stringify(f.service.archive.read(firstRef!).payload).includes("DOCUMENT-1"));
+  const boundary = f.service.archive.list().find(row => row.kind === "boundary")!.payload as { options: { directory?: string } };
+  assert.equal(boundary.options.directory, f.directory, "la trace de départ dit où est l'archive");
   assert.equal(f.service.archive.list().filter(row => row.kind === "summary").length, 3);
   assert.equal(f.service.archive.list().filter(row => row.kind === "compaction_usage").length, 3);
   t.diagnostic(JSON.stringify({ unit: "UTF-16 JSON active view; not provider tokens", sizes }));
@@ -112,20 +115,19 @@ test("réserve et demande utilisateur protégées : refus explicite d'une vue tr
   const messages = [...base(), ...batch("big", "x".repeat(21000)), { role: "user" as const, content: "REQUEST-EXACT".repeat(1800), timestamp: 0 }, ...batch("tail", "tail")];
   assert.deepEqual(await f.service.transform(messages, undefined, async () => { assert.fail("retained context cannot fit; do not call provider"); }), messages);
   assert.equal(f.service.status().reason, "retained_context_over_budget");
-  for (const extra of [{ reserveTokens: 16000 }, { keepRecentTokens: 5000 }, { summaryTokens: 4097 }, { timeoutMs: 180001 }, { thresholdTokens: NaN }, { maxSummaryChars: 0 }]) {
+  for (const extra of [{ reserveTokens: 16000 }, { keepRecentTokens: 5000 }, { summaryTokens: 32769 }, { timeoutMs: 180001 }, { thresholdTokens: NaN }, { maxSummaryChars: 0 }]) {
     assert.throws(() => new CompactionService({ directory: join(f.directory, "invalid"), objective: "x", contextWindow: 16000, thresholdTokens: 5000, ...extra }));
   }
 });
 
-test("défauts 4096 tokens / 60 s : réserve 4096 admise, 4095 refusée ; reasoning seul tronqué ne remplace pas la synthèse", async t => {
+test("défauts 4096 tokens / 180 s ; reasoning seul tronqué ne remplace pas la synthèse", async t => {
   const directory = mkdtempSync(join(tmpdir(), "compaction-defaults-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const service = new CompactionService({ directory, objective: "Continuer", contextWindow: 16000,
     thresholdTokens: 5000, keepRecentTokens: 80, reserveTokens: 4096 });
   assert.equal(service.options.summaryTokens, 4096);
-  assert.equal(service.options.timeoutMs, 60000);
-  assert.equal(service.options.maxSummaryChars, 8192);
-  assert.throws(() => new CompactionService({ directory: join(directory, "invalid"), objective: "x", contextWindow: 16000, reserveTokens: 4095 }), /Inconsistent compaction limits/);
+  assert.equal(service.options.timeoutMs, 180000);
+  assert.equal(service.options.maxSummaryChars, 16384);
   const messages = [...base(), ...batch("large", "x".repeat(21000)), ...batch("recent", "tail")];
   const before = await service.transform(messages, undefined, async request => {
     assert.equal(request.maxTokens, 4096);
@@ -149,7 +151,20 @@ test("défauts 4096 tokens / 60 s : réserve 4096 admise, 4095 refusée ; reason
   assert.equal(usage.usage.output, 4096); assert.equal(usage.usage.reasoning, 4096);
 });
 
-test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupliqué, archive et messages exacts", async t => {
+test("un affichage ordinaire arrive entier au résumeur : ce que l'agent a lu au milieu n'est pas perdu", async t => {
+  const f = fixture({ thresholdTokens: 1000 }); t.after(f.close);
+  const output = "cell=cell-2 status=ok\n" + "x".repeat(DEFAULT_DISPLAY_CHARS / 2) + "CODE-DU-MILIEU" + "y".repeat(DEFAULT_DISPLAY_CHARS / 2);
+  const messages = [...base(), ...batch("lecture", output), ...batch("recent", "Continue")];
+  let seen = "";
+  await f.service.transform(messages, undefined, async request => {
+    seen = JSON.stringify(summaryInput(request.context).conversation);
+    return assistant([{ type: "text", text: "Continuer." }]);
+  });
+  assert.match(seen, /CODE-DU-MILIEU/);
+  assert.doesNotMatch(seen, /omission/);
+});
+
+test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, archive et messages exacts", async t => {
   const f = fixture(); t.after(f.close);
   const output = 'HEAD-MARKER-' + '🧭'.repeat(6000) + '-MIDDLE-EXACT-8492-' + 'y'.repeat(10000) + '-TAIL-MARKER';
   const messages = [...base(), ...batch('dump', output), ...batch('recent', 'Continue')];
@@ -161,14 +176,15 @@ test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupl
   const view = await f.service.transform(messages, undefined, async request => {
     const body = summaryInput(request.context);
     const text = JSON.stringify(body);
-    assert.ok(text.length < 8000, `summary input unexpectedly large: ${text.length}`);
+    assert.ok(text.length < 16_000, `summary input unexpectedly large: ${text.length}`);
     assert.ok(!text.includes('"details"'));
     assert.ok(!text.includes('"usage"'));
     assert.ok(!text.includes('MIDDLE-EXACT-8492'));
     assert.match(text, /HEAD-MARKER/); assert.match(text, /TAIL-MARKER/);
     const projected = body.conversation.flat().find((row: { role: string }) => row.role === 'toolResult');
     assert.ok(projected.omittedChars > 0);
-    assert.ok(projected.head.length + projected.tail.length <= 2000);
+    assert.ok(projected.head.length + projected.tail.length <= 2 * DEFAULT_DISPLAY_CHARS);
+    assert.match(projected.omission, /agent saw it/);
     assert.ok(!/[\uD800-\uDBFF]$/.test(projected.head));
     assert.ok(!/^[\uDC00-\uDFFF]/.test(projected.tail));
     assert.equal(projected.originalChars, output.length);
@@ -187,7 +203,7 @@ test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupl
 test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calculées à la même frontière", async t => {
   const secret = 'private-credential-across-preview-cut';
   const f = fixture({}, [secret]); t.after(f.close);
-  const output = 'a'.repeat(990) + secret + 'z'.repeat(22000);
+  const output = 'a'.repeat(DEFAULT_DISPLAY_CHARS - 10) + secret + 'z'.repeat(22000);
   const messages = [...base(), ...batch('secret', output), ...batch('recent', 'Continue')];
   let observed = false;
   await f.service.transform(messages, undefined, async request => {
@@ -201,7 +217,7 @@ test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calcu
     const full = source.message.content[0]!.text;
     assert.equal(result.originalChars, full.length);
     assert.equal(result.omittedChars, full.length - result.head.length - result.tail.length);
-    assert.equal(result.head, full.slice(0, 1000));
+    assert.equal(result.head, full.slice(0, DEFAULT_DISPLAY_CHARS));
     assert.ok(!JSON.stringify(body).includes(secret));
     assert.ok(!JSON.stringify(body).includes('private-cr')); // no partial credential at the cut
     observed = true;
@@ -354,4 +370,177 @@ test("une consigne concurrente conserve son tour et le coût de la synthèse rem
   assert.equal((refusals[0]!.payload as { usage: { output: number } }).usage.output, 22);
   await f.service.transform(messages, undefined, summary);
   assert.equal(f.service.status().status, "published");
+});
+
+test("une synthèse trop longue est publiée raccourcie par lignes entières, le texte complet reste dans l'archive", async t => {
+  const f = fixture(); t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const lines = ["## Goal", "Port 48213", ...Array.from({ length: 60 }, (_, i) => `- [x] étape ${i} ${"m".repeat(20)}`), "## Critical Context", "- cache_iris_v4"];
+  const view = await f.service.transform(messages, undefined, async request => {
+    // Le modèle dépasse souvent la longueur demandée : la consigne vise la moitié du plafond.
+    assert.match(JSON.stringify(request.context), /at most 500 characters/);
+    return assistant([{ type: "text", text: lines.join("\n") }]);
+  });
+  assert.equal(f.service.status().status, "published");
+  const published = (view.find(m => m.role === "user" && String(m.content).startsWith("[Current handoff summary")) as { content: string }).content;
+  const [heading, ...body] = published.split("\n");
+  assert.ok(body.join("\n").length <= 1000, String(body.join("\n").length));
+  assert.deepEqual([body[0], body[1], body.at(-2), body.at(-1)], ["## Goal", "Port 48213", "## Critical Context", "- cache_iris_v4"]);
+  assert.equal(body.filter(line => !lines.includes(line)).length, 1);
+  assert.match(published, /\n\[.*omitted.*archive.*\]\n/);
+  const ref = JSON.parse(/archive (\{.*?\})\]/.exec(heading!)![1]!);
+  assert.equal((f.service.archive.read(ref).payload as { summary: string }).summary, lines.join("\n"));
+});
+
+test("une synthèse lente mais vivante est publiée", async t => {
+  const f = fixture(); t.after(f.close);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  await f.service.transform(messages, undefined, async request => {
+    t.mock.timers.tick(150_000);
+    request.signal.throwIfAborted();
+    return summary(request);
+  });
+  assert.equal(f.service.status().status, "published");
+});
+
+test("en session interactive, le raisonnement du modèle ne prend pas la place de la synthèse", async t => {
+  const f = fixture({ summaryTokens: undefined, percentages: {}, contextWindow: 100000, reserveTokens: undefined, thresholdTokens: undefined });
+  t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const budgets: number[] = [];
+  const reasoner: Summarize = async request => {
+    budgets.push(request.maxTokens);
+    return request.maxTokens > 4097 + 2500 ? summary(request) : assistant([], "length");
+  };
+  f.service.request("user");
+  await f.service.transform(messages, undefined, reasoner);
+  assert.equal(f.service.status().status, "published");
+  // Le budget reste borné par le modèle courant.
+  messages.push(...batch("next", "B".repeat(22000)), ...batch("last", "ok"));
+  f.service.request("user");
+  await f.service.transform(messages, undefined, reasoner, { model: { ...model, maxTokens: 7000 } });
+  assert.deepEqual(budgets, [32768, 7000]);
+});
+
+test("près de la fenêtre pleine, la synthèse demande au plus la moitié de la place estimée", async t => {
+  const f = fixture({ contextWindow: 16000, thresholdTokens: 8000, summaryTokens: 9000, maxSummaryChars: 2000 }); t.after(f.close);
+  const messages = [...base()];
+  for (let i = 0; i < 20; i++) messages.push(...batch(`lot-${i}`, "A".repeat(1900)));
+  let budget = 0, input = 0;
+  await f.service.transform(messages, undefined, async request => {
+    budget = request.maxTokens;
+    input = contextSize(request.context.messages).estimatedTokens;
+    return summary(request);
+  });
+  assert.equal(f.service.status().status, "published");
+  assert.ok(input > 7000, String(input));
+  assert.equal(budget, Math.ceil((16000 - input) / 2));
+});
+
+const longSummary = ["## Goal", ...Array.from({ length: 60 }, (_, i) => i === 30 ? "- port 48213" : `- [x] étape ${i} ${"m".repeat(20)}`), "- fin"].join("\n");
+
+test("la synthèse suivante repart du texte complet d'une synthèse raccourcie, aussi après une reprise", async t => {
+  const f = fixture(); t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const view = await f.service.transform(messages, undefined, async () => assistant([{ type: "text", text: longSummary }]));
+  assert.doesNotMatch(JSON.stringify(view), /48213/);
+  const directory = mkdtempSync(join(tmpdir(), "compaction-reprise-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const resume = async (archives: (typeof f.service.archive)[]) => {
+    const service = new CompactionService({ ...f.service.options, directory: join(directory, String(archives.length)) }, [], undefined, undefined, undefined, archives);
+    return { service, messages: await service.restore(structuredClone(view)), expected: archives.length ? longSummary : /Middle of this summary omitted/ };
+  };
+  for (const { service, messages: history, expected } of [await resume([f.service.archive]), await resume([]), { service: f.service, messages, expected: longSummary }]) {
+    const more = [...history, ...batch("next", "B".repeat(22000)), ...batch("last", "ok")];
+    service.request("user");
+    await service.transform(more, undefined, async request => {
+      const { previousSummary } = summaryInput(request.context);
+      if (typeof expected === "string") assert.equal(previousSummary, expected); else assert.match(previousSummary!, expected);
+      return summary(request);
+    });
+    assert.equal(service.status().status, "published");
+  }
+});
+
+test("un passé plus grand que la fenêtre est résumé en commençant par le plus ancien, en autant d’appels qu’il faut", async t => {
+  for (const [turns, recovery, count, repeated] of [[4, true, 36, false], [1, true, 36, false], [4, false, 36, false], [4, false, 90, true], [4, true, 90, true]] as const) {
+    const f = fixture({ percentages: {}, contextWindow: 32000, thresholdTokens: undefined, reserveTokens: undefined, summaryTokens: undefined, maxSummaryChars: undefined });
+    t.after(f.close);
+    const messages = base();
+    for (let i = 0; i < count; i++) {
+      if (i % Math.floor(count / turns) === 1) messages.push({ role: "user", content: `TOUR ${i}`, timestamp: 1 });
+      messages.push(assistant([{ type: "text", text: `REPONSE-${i}. ${"p".repeat(3800)}` }]));
+    }
+    messages.push(...batch("fin", "ok"));
+    assert.ok(contextSize(messages).estimatedTokens > 32000);
+    let calls = 0, input = "";
+    if (!recovery) f.service.request("user", "garde les ports");
+    const view = await f.service.transform(messages, undefined, async request => { calls++; input += JSON.stringify(request.context);
+      if (!recovery) assert.equal(summaryInput(request.context).agentInstructions, "garde les ports");
+      return summary(request); }, { recovery });
+    assert.equal(f.service.status().status, "published", String(f.service.status().reason));
+    assert.equal(calls > 1, repeated, String(calls));
+    assert.ok(contextSize(view).estimatedTokens <= f.service.ceiling);
+    // Chaque réponse est soit résumée, soit encore visible.
+    for (let i = 0; i < count; i++) assert.notEqual(input.includes(`REPONSE-${i}.`), JSON.stringify(view).includes(`REPONSE-${i}.`), `réponse ${i}`);
+    assert.match(input, /REPONSE-0\./);
+  }
+});
+
+test("une synthèse qui dépasserait le filet est raccourcie davantage", async t => {
+  const f = fixture({ thresholdTokens: 1500, maxSummaryChars: 16384 }); t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const text = Array.from({ length: 200 }, (_, i) => `- [x] étape ${i} ${"m".repeat(50)}`).join("\n");
+  const view = await f.service.transform(messages, undefined, async () => assistant([{ type: "text", text }]));
+  assert.equal(f.service.status().status, "published");
+  assert.ok(contextSize(view).estimatedTokens <= f.service.ceiling);
+  assert.match(JSON.stringify(view), /étape 0 .*omitted/);
+});
+
+test("sans dossier, l'archive reste en mémoire et la synthèse n'y renvoie pas", async () => {
+  const service = new CompactionService({ objective: "Mission", contextWindow: 16000, percentages: {}, useProviderUsage: true, maxSummaryChars: 1000 });
+  const correction: AgentMessage = { role: "user", content: "CORRECTION EXACTE", timestamp: 1 };
+  const kept = new CompactionService({ objective: "Mission", contextWindow: 16000, percentages: {}, maxSummaryChars: 1000, keeps: message => message === correction });
+  const messages = [...base(), correction, ...batch("old", "A".repeat(60000)), { role: "user", content: "Suite", timestamp: 2 } as AgentMessage, ...batch("recent", "ok")];
+  const long = Array.from({ length: 60 }, (_, i) => `- étape ${i} ${"m".repeat(50)}`).join("\n");
+  let prompt = "";
+  for (const current of [service, kept]) {
+    const view = JSON.stringify(await current.transform(messages, undefined, async request => {
+      prompt = JSON.stringify(request.context);
+      return assistant([{ type: "text", text: long }]);
+    }));
+    assert.equal(current.status().status, "published");
+    assert.match(view, /\[Current handoff summary compact-1\]\\n- étape 0 .*\[Middle of this summary omitted\.\]/);
+    assert.doesNotMatch(view, /archive/);
+    assert.match(prompt, /Omit archive references because the agent cannot read them/);
+    assert.equal(view.includes("CORRECTION EXACTE"), current === kept);
+    // La synthèse suivante repart du texte complet, relu en mémoire.
+    const first = current.archive.list().find(row => row.kind === "summary")!;
+    assert.equal((current.archive.read(first).payload as { summary: string }).summary, long);
+    assert.throws(() => current.archive.read({ ...first, digest: "0".repeat(64) }), /Source not found/);
+  }
+  service.agentCallEnded({ ...assistant([{ type: "text", text: "plein" }]), usage: { ...assistant([]).usage, input: 15900 } });
+  assert.equal(service.notice(), undefined, "l'invitation cite une façade que l'enfant n'a pas");
+});
+
+test("une longue dernière ligne ne fait pas perdre le début de la synthèse", async t => {
+  const f = fixture(); t.after(f.close);
+  const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];
+  const view = await f.service.transform(messages, undefined, async () => assistant([{ type: "text", text: `## Goal\nPort 48213\n${"z".repeat(3000)}` }]));
+  assert.equal(f.service.status().status, "published");
+  assert.match(JSON.stringify(view), /Port 48213\\n\[Middle/);
+});
+
+test("les passages successifs laissent un appel à l'agent", async t => {
+  const f = fixture({ percentages: {}, contextWindow: 32000, thresholdTokens: undefined, reserveTokens: undefined }); t.after(f.close);
+  const messages = base();
+  for (let i = 0; i < 90; i++) messages.push(assistant([{ type: "text", text: "p".repeat(3800) }]));
+  for (const [remainingCalls, expected] of [[2, 1], [3, 2]] as const) {
+    let calls = 0;
+    f.service.request("user");
+    await f.service.transform(messages, undefined, async request => { calls++; return summary(request); }, { remainingCalls });
+    assert.equal(calls, expected);
+    assert.equal(f.service.status().status, "published");
+  }
 });

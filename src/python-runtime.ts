@@ -23,20 +23,47 @@ export interface CellResult {
   stderr: string;
   result: string;
   truncated: boolean;
+  /** Units missing from each truncated channel. Absent from captures saved by earlier versions. */
+  lost?: Partial<Record<Channel, number>>;
   error?: { ename: string; evalue: string; traceback: string[] };
-  /** Independent of capture saturation, so an error remains identifiable. */
+  /** Exception name cut to 120 units, for headers and logs. */
   errorType?: string;
+}
+
+const CHANNELS = ["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"] as const;
+export type Channel = typeof CHANNELS[number];
+
+/** The channels a cell can be reread by, in display order. */
+export function cellChannels(cell: CellResult): Record<Channel, string> {
+  return { stdout: cell.stdout, stderr: cell.stderr, result: cell.result, "error.ename": cell.error?.ename ?? "",
+    "error.evalue": cell.error?.evalue ?? "", "error.traceback": cell.error?.traceback.join("") ?? "" };
+}
+
+/**
+ * Bound a text and keep both ends: the start gives the context, the end usually gives the outcome.
+ * The mark says what is missing and counts within `limit`. `total` counts units already dropped from the middle.
+ */
+export function clip(text: string, limit: number, reason: string, total = text.length): { text: string; omitted: number } {
+  if (total <= limit) return { text, omitted: 0 };
+  const mark = (omitted: number) => `\n[... ${omitted} UTF-16 code units ${reason} ...]\n`;
+  const room = limit - mark(total).length;
+  if (room < 0) return { text: "", omitted: total };
+  const half = Math.floor(room / 2);
+  // A surrogate pair cut in two is dropped whole.
+  const head = text.slice(0, room - half).replace(/[\uD800-\uDBFF]$/, "");
+  const tail = text.slice(text.length - half).replace(/^[\uDC00-\uDFFF]/, "");
+  const omitted = total - head.length - tail.length;
+  return { text: head + mark(omitted) + tail, omitted };
 }
 
 interface PendingCell {
   value: CellResult;
   internal: boolean;
   onDisplay?: (data: Record<string, unknown>) => void;
-  remaining: number;
+  captured: Record<Channel, { text: string; received: number }>;
   resolve: (value: CellResult) => void;
   reject: (error: Error) => void;
   interruptDeadline?: ReturnType<typeof setTimeout>;
-  lengths?: Record<string, { received: number; retained: number }>;
 }
 
 export type CellObserver = (event: { type: string; cellId: string; [key: string]: unknown }) => void;
@@ -45,7 +72,7 @@ export const MAX_CELL_CHARS = 32_768;
 export const DEFAULT_DISPLAY_CHARS = 4_096;
 export const OUTPUT_HISTORY_CELLS = 64;
 export const MAX_OUTPUT_PAGE_CHARS = MAX_CELL_CHARS;
-export const TRUNCATION_NOTICE = `[capture truncated: limit of ${MAX_CELL_CHARS} UTF-16 code units per cell]`;
+export const TRUNCATION_NOTICE = `[capture truncated: limit of ${MAX_CELL_CHARS} UTF-16 code units per channel]`;
 // Vendor owned-bash cancellation can spend 0.5 s TERM grace + 2 s confirming
 // group death. Leave protocol/scheduling room before declaring the kernel lost.
 // This deadline starts only on interruption, never on a running task/model.
@@ -236,24 +263,22 @@ export class PythonRuntime {
       const pending = this.pending;
       if (!pending) return;
       if (event.event === "display") pending.onDisplay?.(event.data);
-      else if (event.event === "stdout" || event.event === "stderr") pending.value[event.event] += this.capture(pending, event.text, event.event);
-      else if (event.event === "result") pending.value.result = this.capture(pending, event.text, "result");
+      else if (event.event === "stdout" || event.event === "stderr") this.capture(pending, event.event, event.text);
+      else if (event.event === "result") this.capture(pending, "result", event.text);
       else if (event.event === "error") {
         pending.value.errorType = event.ename.slice(0, 120);
-        pending.value.error = {
-          ename: this.capture(pending, event.ename, "error.ename"), evalue: this.capture(pending, event.evalue, "error.evalue"),
-          traceback: event.traceback.map(line => this.capture(pending, line, "error.traceback")).filter(Boolean),
-        };
+        this.capture(pending, "error.ename", event.ename);
+        this.capture(pending, "error.evalue", event.evalue);
+        this.capture(pending, "error.traceback", event.traceback.join(""));
       } else if (event.event === "done") {
         clearTimeout(pending.interruptDeadline);
         pending.value.status = event.status;
+        const lengths = this.settle(pending);
         if (!pending.internal) {
           this.outputs.set(event.id, structuredClone(pending.value));
           if (this.outputs.size > OUTPUT_HISTORY_CELLS) this.outputs.delete(this.outputs.keys().next().value!);
           this.onCell?.({ type: "cell_end", cellId: event.id, result: pending.value,
-            lengths: pending.lengths && Object.fromEntries(Object.entries(pending.lengths).map(([channel, lengths]) => [channel,
-              { ...lengths, omitted: lengths.received - lengths.retained, truncated: lengths.received > lengths.retained }])),
-            lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
+            lengths, lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
         }
         this.pending = undefined;
         pending.resolve(pending.value);
@@ -310,8 +335,7 @@ export class PythonRuntime {
     if (typeof data.cell !== "string") throw new Error("repl.read: cell is required.");
     const cell = this.outputs.get(data.cell);
     if (!cell) throw new Error("repl.read: unknown or expired cell in this runtime.");
-    const channels: Record<string, string> = { stdout: cell.stdout, stderr: cell.stderr, result: cell.result,
-      "error.ename": cell.error?.ename ?? "", "error.evalue": cell.error?.evalue ?? "", "error.traceback": cell.error?.traceback.join("") ?? "" };
+    const channels: Record<string, string> = cellChannels(cell);
     if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read: invalid channel.");
     const text = channels[data.channel]!;
     const offset = Number(data.offset), limit = Number(data.limit);
@@ -320,7 +344,7 @@ export class PythonRuntime {
     }
     const end = Math.min(offset + limit, text.length);
     return { cell: cell.id, channel: data.channel, offset, totalChars: text.length, text: text.slice(offset, end),
-      next: end < text.length ? end : null, captureTruncated: cell.truncated, upstreamOmitted: "unknown", lengthUnit: "UTF-16 code units" };
+      next: end < text.length ? end : null, captureTruncated: cell.lost ? Object.hasOwn(cell.lost, data.channel) : cell.truncated, upstreamOmitted: "unknown", lengthUnit: "UTF-16 code units" };
   }
 
   /** Cell numbering and retained outputs, so a fork keeps reading the cells its transcript cites. */
@@ -334,16 +358,34 @@ export class PythonRuntime {
     for (const [id, cell] of structuredClone(history.outputs)) this.outputs.set(id, cell);
   }
 
-  private capture(pending: PendingCell, text: string, channel: string): string {
-    const captured = text.slice(0, pending.remaining);
-    pending.remaining -= captured.length;
-    if (captured.length < text.length) pending.value.truncated = true;
-    if (pending.lengths) {
-      const lengths = pending.lengths[channel] ??= { received: 0, retained: 0 };
-      lengths.received += text.length;
-      lengths.retained += captured.length;
+  /** Each channel has its own bound, so a chatty stdout never costs the error. Only the middle is ever dropped. */
+  private capture(pending: PendingCell, channel: Channel, text: string): void {
+    const captured = pending.captured[channel];
+    captured.received += text.length;
+    captured.text += text;
+    // Slack between two cuts, so many small writes do not copy the buffer each time.
+    if (captured.text.length > 4 * MAX_CELL_CHARS) {
+      captured.text = captured.text.slice(0, MAX_CELL_CHARS) + captured.text.slice(-MAX_CELL_CHARS);
     }
-    return captured;
+  }
+
+  /** Write the bounded channels into the cell. Returns lengths of original output, marks excluded. */
+  private settle({ value, captured }: PendingCell) {
+    const kept = Object.fromEntries(CHANNELS.map(channel =>
+      [channel, clip(captured[channel].text, MAX_CELL_CHARS, "lost: capture limit", captured[channel].received)])) as Record<Channel, ReturnType<typeof clip>>;
+    value.stdout = kept.stdout.text;
+    value.stderr = kept.stderr.text;
+    value.result = kept.result.text;
+    if (value.errorType !== undefined) {
+      value.error = { ename: kept["error.ename"].text, evalue: kept["error.evalue"].text, traceback: [kept["error.traceback"].text] };
+    }
+    const lost = CHANNELS.filter(channel => kept[channel].omitted > 0);
+    value.truncated = lost.length > 0;
+    if (value.truncated) value.lost = Object.fromEntries(lost.map(channel => [channel, kept[channel].omitted]));
+    return Object.fromEntries(CHANNELS.map(channel => {
+      const { received } = captured[channel], { omitted } = kept[channel];
+      return [channel, { received, retained: received - omitted, omitted, truncated: omitted > 0 }];
+    }));
   }
 
   private interrupt(id: string): void {
@@ -376,9 +418,8 @@ export class PythonRuntime {
       const result = new Promise<CellResult>((resolve, reject) => {
         this.pending = {
           value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
-          internal, onDisplay, remaining: MAX_CELL_CHARS, resolve, reject,
-          ...(this.onCell && !internal ? { lengths: Object.fromEntries(["stdout", "stderr", "result", "error.ename", "error.evalue", "error.traceback"]
-            .map(channel => [channel, { received: 0, retained: 0 }])) } : {}),
+          internal, onDisplay, resolve, reject,
+          captured: Object.fromEntries(CHANNELS.map(channel => [channel, { text: "", received: 0 }])) as PendingCell["captured"],
         };
       });
       this.pendingCompletion = result.then(() => {}, () => {});

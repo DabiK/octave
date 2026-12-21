@@ -49,7 +49,7 @@ test("cellules : copie bornée, erreurs conservées, aucune cellule inventée av
   assert.match(cells.detail(cell), /preuve-erreur/);
   assert.match(cells.detail(cell), /\[error\]\nValueError/);
   assert.doesNotMatch(cells.detail(cell), /mutated/);
-  assert.match(cells.detail(cell), /Host capture truncated/);
+  assert.match(cells.detail(cell), /Host capture truncated \(32,768 UTF-16 units per channel\)/);
   assert.match(cells.detail(cell), /UTF-16 units omitted/);
   assert.ok(cells.detail(cell).length < CELL_CODE_LIMIT + 24000);
 });

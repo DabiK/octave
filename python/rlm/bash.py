@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
@@ -194,6 +195,19 @@ def _consume_notice_task(task: asyncio.Task[None]) -> None:
     """Retrieve detached notifier failures so they never become loop warnings."""
     if not task.cancelled():
         task.exception()
+
+
+def _kill_unclaimed(handle_ref: weakref.ref[BashHandle], launcher: asyncio.Task[Any]) -> None:
+    """Kill a command whose launching task was interrupted before anything awaited or used it.
+
+    A KeyboardInterrupt can land on any line between the launch and the await's
+    suspension: no except block inside the handle covers its callers.
+    """
+    handle = handle_ref()
+    if handle is None or handle._released or launcher.cancelled():
+        return
+    if isinstance(launcher.exception(), KeyboardInterrupt):
+        handle.kill(signal.SIGKILL if _IS_POSIX else signal.SIGTERM)
 
 
 def _capped(command: str) -> str:
@@ -481,6 +495,10 @@ class BashHandle:
             if self._job is None:
                 # Nothing spawned yet, so nothing can leak: refuse to start.
                 raise RuntimeError("bash(): Windows job containment could not be established")
+        # An interrupt raises into this very step. Hold it from the spawn until the
+        # watcher threads run: a tear would leave a command that nothing can stop.
+        # Popen returns first, as the child would inherit the mask.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, ()) if _IS_POSIX else None
         try:
             self._proc: subprocess.Popen[bytes] | _winjob.JobProcess
             if _IS_POSIX:
@@ -497,19 +515,37 @@ class BashHandle:
                 self._proc = _winjob.spawn_in_job(
                     self._job, [_shell(), "-c", script], cwd=os.getcwd(), env=_child_env()
                 )
+            if mask is not None:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
         except BaseException:
+            # Closing the gate also ends a child that was already waiting on it.
             for fd in (self._status_read, self._wake_read, self._wake_write):
                 if fd >= 0:
                     os.close(fd)
             if self._job is not None:
                 job, self._job = self._job, None
                 _winjob.close(job)
+            if mask is not None:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             raise
         finally:
             if status_write >= 0:
                 os.close(status_write)
         self._pid: int = self._proc.pid
         self._released = False
+        try:
+            self._launch()
+        finally:
+            if mask is not None:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+    def _launch(self) -> None:
+        try:
+            launcher = asyncio.current_task()
+        except RuntimeError:
+            launcher = None
+        if launcher is not None:
+            launcher.add_done_callback(functools.partial(_kill_unclaimed, weakref.ref(self)))
         with _live_lock:
             _live_handles.add(self)
             _activity_handles[self._activity_id] = self
@@ -1080,7 +1116,7 @@ class BashHandle:
                 if self._reap_callback is wake:
                     self._reap_callback = None
 
-    async def _wait(self) -> BashResult:
+    async def _wait(self, claim: bool = False) -> BashResult:
         # Asyncio-native wakeup: no executor thread is parked for the command's
         # duration, so many concurrent awaits cannot exhaust the default pool.
         loop = asyncio.get_running_loop()
@@ -1093,6 +1129,9 @@ class BashHandle:
                 pass  # awaiting loop already closed
 
         self._add_done_callback(_wake)
+        if claim:
+            # From here an interrupt cancels this await. Nothing may come between.
+            self._released = True
         await fut
         assert self._result is not None
         return self._result
@@ -1103,7 +1142,7 @@ class BashHandle:
         # grace, group KILL, then a bounded confirmed-exit wait before the
         # CancelledError propagates, so no side effect can land after it.
         try:
-            return await self._wait()
+            return await self._wait(claim=True)
         except asyncio.CancelledError:
             # Signal synchronously first: even if the cleanup awaits below are
             # re-cancelled, TERM is already delivered and the escalation timer
@@ -1237,7 +1276,6 @@ class BashHandle:
         bound = _YIELD_AFTER_SECONDS if _completion_notices_wired else None
         owned = not self._released
         wait = self._wait_owned() if owned else self._wait()
-        self._released = True
         completed = False
         degraded = False
         self._begin_await()

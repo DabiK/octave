@@ -147,8 +147,8 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
 }
 
 // Le réducteur peut compléter un extrait et sa remise en place, sans changer la référence du message.
-function MessageTurn({ item, main, archived }: {
-  item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean; archived: boolean;
+function MessageTurn({ item, main }: {
+  item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean;
 }) {
   return useMemo(() => item.kind === "user" ? (
       <div class="turn user">
@@ -162,11 +162,11 @@ function MessageTurn({ item, main, archived }: {
     ) : (
       <div class="column gap turn assistant">
         <Markdown text={item.text} label="Response" />
-        {item.truncated && <div class="muted small">{main && !archived ? "Log excerpt. The full response will appear when the turn ends." : "Log excerpt."}</div>}
+        {item.truncated && <div class="muted small">Log excerpt.</div>}
         {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy response"} /></div>}
         <Remise item={item} />
       </div>
-    ), [item, main, archived, item.text, item.truncated, item.kind === "user" ? item.steer : item.task]);
+    ), [item, main, item.text, item.truncated, item.kind === "user" ? item.steer : item.task]);
 }
 
 /**
@@ -178,7 +178,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
 }) {
   switch (item.kind) {
     case "user":
-    case "assistant": return <MessageTurn key={item.key} item={item} main={main} archived={archived} />;
+    case "assistant": return <MessageTurn key={item.key} item={item} main={main} />;
     case "cell": {
       const cell = state.cells[item.cell];
       return cell ? <CellStep key={item.key} cell={cell} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
@@ -228,6 +228,13 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
   }
 }
 
+/** Ce que fait le principal pendant son tour : il réfléchit, ou il a répondu et attend ces workers. */
+function activity(awaited: string[]): string {
+  if (!awaited.length) return "Thinking…";
+  const who = awaited.length > 3 ? `${awaited.length} agents` : new Intl.ListFormat("en").format(awaited);
+  return `${who} ${awaited.length > 1 ? "are" : "is"} working…`;
+}
+
 function atEnd(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
 }
@@ -252,7 +259,8 @@ export function Thread({ store, state, live, waiting, updateTarget, onUpdateShow
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
+  const running = state.cellOrder.some(key => state.cells[key]?.agentId === "main" && state.cells[key].status === "running");
+  const awaited = state.replied ? Object.values(state.agents).filter(agent => agent.parentId === "main" && working(agent)).map(agent => agent.name) : [];
   const streaming = state.streaming[agentId];
   // Une réflexion en cours dit déjà que l'agent réfléchit.
   const thinking = items.some(item => item.kind === "thinking" && item.live);
@@ -334,7 +342,7 @@ export function Thread({ store, state, live, waiting, updateTarget, onUpdateShow
         ))}
         {streaming && store && <StreamingResponse key={agentId} store={store} agentId={agentId} onGrow={followEnd} />}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Thinking…</div>}
+          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">{activity(awaited)}</div>}
           {!main && who && working(who) && !streaming && live && <div class="aside">{who.name} is working…</div>}
         </>}
       </section>

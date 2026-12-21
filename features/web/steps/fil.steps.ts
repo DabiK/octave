@@ -32,7 +32,7 @@ Given("un agent qui écrit {texte} en direct puis répond longuement de {texte} 
   playTurns(this.engine, async (_prompt, engine) => {
     writeLive(engine, live);
     await engine.wait(LIVE_TEXT);
-    // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive qu'avec la fin du tour.
+    // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive que par le direct ou avec la fin du tour.
     return `${start} : ${"le second parseur ne lit chaque ligne qu'une fois. ".repeat(100)}${end}`;
   });
 });
@@ -65,8 +65,16 @@ Given("sa cellule {texte} qui échoue sur {texte}", function (this: OctaveWorld,
   cellPlan(this).push({ code, error: failure(reason) });
 });
 
-Given("sa cellule {texte} dont la pile d'erreur est trop volumineuse pour le direct", function (this: OctaveWorld, code: string) {
-  cellPlan(this).push({ code, error: { ename: "RecursionError", evalue: "maximum recursion depth exceeded" }, traceback: hugeTraceback(code) });
+Given("sa cellule {texte} dont la trace de fin est trop volumineuse pour le direct", function (this: OctaveWorld, code: string) {
+  cellPlan(this).push({ code, error: failure("RecursionError: maximum recursion depth exceeded"), oversized: true });
+});
+
+Given("sa cellule {texte} dont la pile d'erreur compte des milliers d'étapes", function (this: OctaveWorld, code: string) {
+  cellPlan(this).push({ code, error: failure("RecursionError: maximum recursion depth exceeded"), traceback: hugeTraceback(code) });
+});
+
+Given("sa cellule {texte} qui affiche des milliers de lignes, de {texte} à {texte}", function (this: OctaveWorld, code: string, start: string, end: string) {
+  cellPlan(this).push({ code, stdout: `${start}\n${"controle ok\n".repeat(6000)}${end}\n` });
 });
 
 Given("un agent dont le premier tour échoue sur une longue raison, de {texte} à {texte}, puis qui répond {texte}", function (this: OctaveWorld, start: string, end: string, answer: string) {
@@ -210,6 +218,13 @@ Then("la cellule {int} du fil montre la sortie {texte} sur {texte}", async funct
   const view = details(this);
   await expect(view.channels(number)).toHaveText([channel]);
   await expect(view.output(number, channel)).toHaveText(text);
+});
+
+Then("la cellule {int} du fil montre le début {texte} et la fin {texte} sur {texte}, avec une marque entre les deux", async function (this: OctaveWorld, number: number, start: string, end: string, channel: string) {
+  const text = (await details(this).output(number, channel).innerText()).trim();
+  expect(text.startsWith(start), text.slice(0, 200)).toBe(true);
+  expect(text.endsWith(end), text.slice(-200)).toBe(true);
+  expect(text).toMatch(/\n\[\.\.\. \d+ UTF-16 code units not sent \.\.\.\]\n/);
 });
 
 Then("la cellule {int} du fil est en erreur", async function (this: OctaveWorld, number: number) {

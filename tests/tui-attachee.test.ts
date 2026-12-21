@@ -184,6 +184,31 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   assert.match(resumed.screen.output, /Session · 72 tokens · including 18 for subagents/);
 });
 
+test("la TUI attachée compte les synthèses des enfants, en direct comme à la relecture", timeout, async t => {
+  let calls = 0;
+  const { hub, log, session, connect, tui } = await engine(t, model => {
+    if (++calls === 1) return response(model, [cell("r = await task.run('lire', name='lecture')")], "toolUse");
+    if (calls === 2) {
+      const event = { type: "compaction_finished", agentId: "child:1", trigger: "net", durationMs: 5, usage: { input: 70, output: 20, cacheRead: 10, cacheWrite: 0, totalTokens: 100, cost: { total: 0.01 } } };
+      log.onTrace(event); hub.onTrace(event);
+    }
+    return response(model, [text("terminé")]);
+  });
+  const client = tui();
+  await client.ready();
+  send(hub, connect(), "délègue");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("Session · "), "bilan en direct");
+  assert.match(client.screen.output, /Session · 154 tokens · including 118 for subagents/);
+  assert.doesNotMatch(client.screen.output, /Compaction ·/);
+  const restarted = new EngineHub(session, log);
+  t.after(() => restarted.close("Fin de l’essai."));
+  const resumed = tui(restarted);
+  await resumed.ready();
+  await until(() => resumed.screen.output.includes("Session · "), "bilan relu");
+  assert.match(resumed.screen.output, /Session · 154 tokens · including 118 for subagents/);
+});
+
 test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
   const { hub, connect, tui } = await engine(t, model => response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse"));
   const sender = connect();
@@ -250,7 +275,8 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   const stdout = (end.event.result as { stdout: string }).stdout;
   assert.ok(stdout.length <= 4096);
   assert.match(stdout, /\[REDACTED\]/);
-  assert.match(stdout, /output truncated/);
+  assert.match(stdout, /UTF-16 code units not sent/);
+  assert.ok(stdout.endsWith("\n9998\n9999\n"), "la fin de la sortie arrive aussi");
   const journal = readFileSync(log.path, "utf8");
   assert.doesNotMatch(journal, /"type":"(?:agent|trace)"|PENSÉE|SIGNATURE-PENSÉE|CHIFFRÉ-PENSÉE|secret-de-cellule-confidentiel|SORTIE-RUNTIME/);
   const events = journal.trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
@@ -512,6 +538,38 @@ test("les traces bornent le code, filtrent les requêtes hôte et résument les 
   assert.ok(JSON.stringify(oversized).length < 64 * 1024 && bytes > 64 * 1024);
   relay.onTrace(oversized);
   assert.deepEqual(frames.at(-1), { type: "trace", event: { type: "essai", ...locator, omitted: true, bytes } });
+});
+
+test("les traces gardent le début et la fin des sorties et de la trace d'erreur, dans la limite", () => {
+  const frames: EngineLiveMessage[] = [];
+  const relay = new EngineLiveRelay(value => value, () => frame => frames.push(frame));
+  const relayed = (event: Record<string, unknown>) => {
+    relay.onTrace({ agentId: "main", cellId: "cell-1", ...event } as never);
+    const frame = frames.at(-1);
+    assert.equal(frame?.type, "trace");
+    return frame.event as any;
+  };
+  // Assez d'étapes pour qu'une part égale par étape ne laisse rien de lisible.
+  const traceback = ["Traceback (most recent call last):\n", ...Array.from({ length: 300 }, (_, i) => `  File "<cell-1>", line ${i}, in etape_${i}\n`), "ValueError: CAUSE\n"];
+  const stdout = "PREMIER\n" + "x".repeat(20_000) + "\nFAILED";
+  const error = { ename: "ValueError", evalue: "CAUSE", traceback };
+  const { result, outputTruncated } = relayed({ type: "cell_end", result: { status: "error", stdout, stderr: "alerte", result: "", errorType: "ValueError", error } });
+  assert.equal(outputTruncated, true);
+  assert.match(result.stdout, /^PREMIER\n[\s\S]*\n\[\.\.\. \d+ UTF-16 code units not sent \.\.\.\]\n[\s\S]*\nFAILED$/);
+  assert.equal(result.stderr, "alerte");
+  assert.equal(result.error.evalue, "CAUSE");
+  assert.match(result.error.traceback.join(""), /^Traceback [\s\S]*etape_0\n[\s\S]*not sent[\s\S]*etape_299\nValueError: CAUSE\n$/);
+  const size = [result.stdout, result.stderr, result.errorType, result.error.ename, result.error.evalue, ...result.error.traceback].join("").length;
+  assert.ok(size <= 4096, String(size));
+  const live = relayed({ type: "runtime_event", event: { event: "error", id: "cell-1", ...error } });
+  assert.match(live.event.traceback.join(""), /^Traceback [\s\S]*ValueError: CAUSE\n$/);
+  assert.ok(live.event.traceback.join("").length <= 4096);
+  // Les données de l'hôte ne changent pas, et une trace courte part entière.
+  assert.equal(error.traceback.length, 302);
+  const short = relayed({ type: "cell_end", result: { status: "error", stdout: "", stderr: "", result: "", error: { ...error, traceback: ["a\n", "b\n"] } } });
+  assert.equal(short.result.error.traceback.join(""), "a\nb\n");
+  assert.equal(short.outputTruncated, undefined);
+  relay.close();
 });
 
 test("les traces regroupent les compteurs des flux sans texte ni données MIME", timeout, async t => {

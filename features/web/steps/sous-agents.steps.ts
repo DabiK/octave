@@ -5,6 +5,7 @@ import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { AgentsView } from "../pages/agents.ts";
 import { admitWorker, handIn, settleWorker } from "../support/workers.ts";
+import { replyLive, runCell } from "../support/fil.ts";
 import type { FakeEngine } from "../support/fake-engine.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -29,6 +30,7 @@ class DelegationPlan {
   constructor(world: OctaveWorld) {
     world.engine.turn = async (_prompt, engine) => {
       for (const agent of this.agents) this.run(engine, agent);
+      if (this.reply) replyLive(engine, this.reply);
       if (this.answer !== undefined) return this.answer;
       await engine.wait("fin du tour");
       return "Tour terminé.";
@@ -46,6 +48,9 @@ class DelegationPlan {
     if (!agent) throw new Error(`Agent absent du plan : ${name}`);
     return agent;
   }
+
+  /** Le principal répond sans remise : son tour reste ouvert sur ses agents. */
+  reply?: string;
 
   private depth(agent: PlannedAgent): number {
     return agent.parent === "principal" ? 1 : this.depth(this.byName(agent.parent)) + 1;
@@ -99,6 +104,27 @@ Given("l'agent {texte} qui exécute une cellule, délègue à {texte}, puis rép
 
 Given("un principal qui répond ensuite {texte}", function (this: OctaveWorld, answer: string) {
   plan(this).answer = answer;
+});
+
+Given("un principal qui répond longuement de {texte} à {texte}, puis attend ses agents", function (this: OctaveWorld, start: string, end: string) {
+  // Plus long que l'extrait du journal : le texte complet n'arrive que par le direct, le tour n'étant pas fini.
+  plan(this).reply = `${start} : ${"chaque agent lit une partie du dépôt. ".repeat(130)}${end}`;
+});
+
+When("le modèle du principal est rappelé", function (this: OctaveWorld) {
+  this.engine.trace({ type: "model_input", agentId: "main", callId: "rappel", purpose: "agent" } as never);
+});
+
+When("le principal répond {texte}", function (this: OctaveWorld, answer: string) {
+  replyLive(this.engine, answer);
+});
+
+When("je recharge la page pendant le tour", async function (this: OctaveWorld) {
+  await this.app.reloadDuringTurn();
+});
+
+When("l'agent {texte} exécute une cellule", function (this: OctaveWorld, name: string) {
+  void runCell(this.engine, { code: "pytest()", agentId: idOf(this, name), gate: "cellule de l'agent" });
 });
 
 When("l'agent {texte} remet un travail complet avec les vérifications {texte} et {texte}, et {texte} à suivre",

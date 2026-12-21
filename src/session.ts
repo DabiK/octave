@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
 import { contextParts } from "./context-breakdown.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
-import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
+import { parseWidgetRearm, RESUME_NOTICE_PREFIX, widgetReport, withoutResumeNotice, type WidgetRearm, type WidgetRow } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
@@ -116,6 +116,7 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
 /**
  * waitMs : plus grand délai d’une minuterie Node, pas une politique. Sans délai, une attente dure jusqu’à la remise.
  * decisions : appels `decide` en vol pour toute la session ; les suivants attendent dans l'ordre d'arrivée.
+ * children, concurrent : valeurs par défaut de `childLimits`.
  */
 export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
@@ -136,31 +137,6 @@ function parseSnapshot(value: unknown): Snapshot {
   if (!data || typeof data.directory !== "string" || !existsSync(data.directory) || !Array.isArray(data.skipped)
     || !data.skipped.every(name => typeof name === "string")) throw new AgentRunError("Invalid Python state for the fork.");
   return { directory: data.directory, skipped: data.skipped as string[] };
-}
-
-interface WidgetRearm {
-  rearmed: string[]; dead: string[]; dropped: Record<string, string[]>;
-  deadHandlers?: Record<string, string[]>; droppedReasons?: Record<string, string>;
-}
-
-function parseWidgetRearm(stdout: string): WidgetRearm {
-  const line = stdout.trim().split("\n").at(-1) ?? "";
-  let value: unknown;
-  try { value = JSON.parse(line); } catch { throw new AgentRunError("Could not read widget rearming data."); }
-  const data = value as { rearmed?: unknown; dead?: unknown; dropped?: unknown; deadHandlers?: unknown; droppedReasons?: unknown } | null;
-  const names = (item: unknown): item is string[] => Array.isArray(item) && item.every(name => typeof name === "string");
-  const map = (item: unknown): item is Record<string, string[]> => !!item && typeof item === "object" && !Array.isArray(item)
-    && Object.values(item as Record<string, unknown>).every(names);
-  const reasons = (item: unknown): item is Record<string, string> => !!item && typeof item === "object" && !Array.isArray(item)
-    && Object.values(item as Record<string, unknown>).every(reason => typeof reason === "string");
-  if (!data || !names(data.rearmed) || !names(data.dead) || !map(data.dropped)
-    || (data.deadHandlers !== undefined && !map(data.deadHandlers))
-    || (data.droppedReasons !== undefined && !reasons(data.droppedReasons))) {
-    throw new AgentRunError("Could not read widget rearming data.");
-  }
-  return { rearmed: data.rearmed, dead: data.dead, dropped: data.dropped,
-    ...(data.deadHandlers !== undefined ? { deadHandlers: data.deadHandlers } : {}),
-    ...(data.droppedReasons !== undefined ? { droppedReasons: data.droppedReasons } : {}) };
 }
 
 /** Answer every tool call left open at capture time, so the branch transcript stays well-formed. */
@@ -246,23 +222,16 @@ interface Child {
   reminders?: Reminders;
   /** Branche intégrée ou abandonnée depuis une interface : l'agent l'apprend à sa prochaine demande. */
   settledBy?: "merge" | "discard";
+  /** Remise lue par le principal, ou annoncée une fois. */
+  known?: boolean;
   done: Promise<void>;
 }
 
-/** Foreground wait on existing completion promises; no polling and no extra model turn. */
+/** Début de l'annonce d'une remise non lue. Elle ne vaut que pour le tour en cours. */
+const FINISHED = "[Worker ";
+
 function roundDone(child: Child) {
   return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
-}
-
-async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs?: number): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
-    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
-    const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
-    signal.addEventListener("abort", abort, { once: true });
-    void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
-  });
 }
 
 export interface SessionOptions {
@@ -279,12 +248,14 @@ export interface SessionOptions {
   subagents?: SubagentPolicy;
   /** Main is depth zero. Spawned workers at the limit cannot delegate. */
   maxDepth?: 1 | 2;
+  /** Enfants par demande et enfants simultanés, pour tout l'arbre ; `LIMITS` par défaut. */
+  childLimits?: { children: number; concurrent: number };
   cwd?: string;
   /** Project resources by default. Fixed benchmark profiles explicitly select "none". */
   resourceDiscovery?: ResourceDiscovery;
   /** Override the installation opt-in for controlled sessions and benchmarks. */
   discovery?: boolean;
-  /** Standard automatic/manual compaction. Main agent only. */
+  /** Standard automatic compaction for every agent. Manual requests and the archive are main-only. */
   compaction?: CompactionOptions;
   resume?: ResumeBase;
   resumeSave?: ResumeSaveOptions;
@@ -348,7 +319,7 @@ function traceHooks(options: SessionOptions, agentId: string) {
 
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
-  readonly user = new UserChannel();
+  readonly user = new UserChannel(() => this.wakeWaits());
   private readonly profile: Profile;
 
   private discoveryShadowed = false;
@@ -377,7 +348,7 @@ export class AgentSession {
   private readonly decisions: DecisionService;
   private readonly reminders?: Reminders;
   private readonly mailbox: TeamMailbox;
-  readonly btwInbox = new BtwInbox();
+  readonly btwInbox = new BtwInbox(() => this.wakeWaits());
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private admissions = 0;
@@ -410,13 +381,15 @@ export class AgentSession {
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
+  /** Attentes en cours : celles de `task.wait` et celle du tour tenu. Chacune est relue par `wakeWaits`. */
+  private readonly waits = new Set<() => void>();
   get result(): TaskResult | undefined { return this.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
 
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
-    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event })) : undefined;
+    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.wakeWaits()) : undefined;
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
@@ -453,7 +426,7 @@ export class AgentSession {
       },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       btwInbox: this.btwInbox,
-      reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
+      reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), holdTurn: signal => this.holdTurn(signal), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
@@ -525,7 +498,7 @@ export class AgentSession {
         const { transcript } = options.resume, { restored: count, failed } = restored;
         if (compaction) session.agent.state.messages = await compaction.restore(session.agent.state.messages, signal);
         const status = options.resume.snapshot
-          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (recompute if needed)` : ""}`
+          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (their values are lost; rerunning a cell repeats its side effects and may give different values)` : ""}`
           : PYTHON_RESUME_MISSING;
         const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
         const pending = options.resume.pending;
@@ -537,63 +510,13 @@ export class AgentSession {
           operations: request.operations.slice(-24).map(({ agent, call, cell, state }) => ({ agent, call, cell, state })),
           result: request.result?.ok ? request.result.text : request.result?.reason ?? "unknown",
         }))) : "";
-        const restoredWidgets = session.widgets?.list() ?? [];
         const ignored = widgetRestore?.ignored ?? 0;
-        const widgetsLost = ignored;
-        const savedHandlers = new Map<string, string[]>();
-        for (const item of options.resume.widgets ?? []) {
-          if (!item || typeof item !== "object") continue;
-          const row = item as { id?: unknown; handlers?: unknown };
-          if (typeof row.id !== "string" || !Array.isArray(row.handlers)) continue;
-          const names = row.handlers.filter((name): name is string => typeof name === "string");
-          if (names.length) savedHandlers.set(row.id, names);
-        }
-        let widgetHandlers = 0;
-        let widgetHandlersLost = 0;
-        for (const dropped of Object.values(widgetRearm.dropped)) widgetHandlersLost += dropped.length;
-        for (const dead of Object.values(widgetRearm.deadHandlers ?? {})) widgetHandlersLost += dead.length;
-        let widgetNotice = "";
-        if (session.widgets && ((options.resume.widgets?.length ?? 0) > 0 || restoredWidgets.length > 0 || ignored > 0
-          || widgetRearm.dead.length > 0 || Object.keys(widgetRearm.dropped).length > 0)) {
-          const listed = session.widgets.handle({ type: "ui.list" }, new AbortController().signal) as { id: string; handlers: string[] }[];
-          const handlerRows = listed.filter(row => row.handlers.length > 0);
-          widgetHandlers = handlerRows.reduce((total, row) => total + row.handlers.length, 0);
-          const lostHandlers: { id: string; name: string }[] = [];
-          if (!widgetRearmFailed) {
-            for (const row of listed) {
-              const savedNames = savedHandlers.get(row.id);
-              if (!savedNames) continue;
-              const activeNames = new Set(row.handlers);
-              const droppedNames = new Set(widgetRearm.dropped[row.id] ?? []);
-              for (const name of savedNames) if (!activeNames.has(name) && !droppedNames.has(name)) lostHandlers.push({ id: row.id, name });
-            }
-            widgetHandlersLost += lostHandlers.length;
-          } else {
-            for (const row of listed) widgetHandlersLost += (savedHandlers.get(row.id) ?? []).length;
-          }
-          const restoredText = restoredWidgets.length ? restoredWidgets.map(widget => `${widget.id} « ${widget.title} »`).join(", ") : "none";
-          const rearmedText = handlerRows.length ? handlerRows.map(row => `${row.id} (${row.handlers.join(", ")})`).join(", ") : "none";
-          const lost: string[] = [];
-          if (ignored) lost.push(`${ignored} widget${ignored > 1 ? "s" : ""} ignored`);
-          for (const id of widgetRearm.dead) lost.push(id);
-          for (const [id, dropped] of Object.entries(widgetRearm.dropped)) for (const name of dropped) {
-            lost.push(`${id} (${name}) ${widgetRearm.droppedReasons?.[id] ?? "cannot be copied or too large"}`);
-          }
-          const lostParts: string[] = [];
-          if (lost.length) lostParts.push(`not restored: ${lost.join(", ")}`);
-          if (lostHandlers.length) {
-            lostParts.push(`handlers not restored: ${lostHandlers.map(({ id, name }) => `${id} ${name} (handle not restored: not a public variable or variable not saved)`).join(", ")}`);
-          }
-          if (!lostParts.length) lostParts.push("not restored: none");
-          const restoredLabel = restoredWidgets.length === 1 ? "1 widget reopened" : `${restoredWidgets.length} widgets reopened`;
-          const rearmedLabel = widgetRearmFailed ? "handlers not rearmed"
-            : widgetHandlers === 1 ? `handler rearmed: ${rearmedText}` : `handlers rearmed: ${rearmedText}`;
-          widgetNotice = ` ${restoredLabel} (${restoredText}); ${rearmedLabel}; ${lostParts.join("; ")}`;
-        }
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
+        const listed = session.widgets?.handle({ type: "ui.list" }, new AbortController().signal) as WidgetRow[] | undefined;
+        const report = widgetReport(listed, options.resume.widgets, ignored, widgetRearm, widgetRearmFailed);
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${report.notice}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
-          widgets: restoredWidgets.length, widgetHandlers, widgetsLost, widgetHandlersLost,
+          widgets: listed?.length ?? 0, widgetHandlers: report.handlers, widgetsLost: ignored, widgetHandlersLost: report.handlersLost,
           ms: Math.round(performance.now() - resumeStarted), lastUser: pending && pending.source !== "btw" ? pending.prompt : lastMessageText(transcript.messages, "user"),
           ...(options.resume.warning ? { warning: options.resume.warning } : {}),
           lastAssistant: lastMessageText(transcript.messages, "assistant"),
@@ -973,6 +896,8 @@ export class AgentSession {
         this.children.clear();
         this.mailbox.clear();
         this.reminders?.clear();
+        const { processNotices } = this.runtime;
+        processNotices.splice(0, Infinity, ...processNotices.filter(notice => !notice.startsWith(FINISHED)));
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
         if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Failed to clean up isolated branches.");
@@ -1021,6 +946,61 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.request += "\n\nUser correction: " + text;
+    this.wakeWaits();
+  }
+
+  /** Un message, une réponse, un clic ou une remise vient d'arriver : chaque attente relit son état, puis rend la main ou continue. */
+  private wakeWaits(): void {
+    for (const wake of this.waits) wake();
+  }
+
+  /**
+   * Foreground wait on existing completion promises; no polling and no extra model turn.
+   * Le modèle ne lit une correction qu'une fois la cellule finie : tant qu'il en reste une en file, l'attente échoue
+   * au lieu de bloquer. Les workers continuent.
+   */
+  private async waitForChildren(selected: Child[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
+      const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); this.waits.delete(wake); };
+      const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
+      const wake = () => {
+        const running = selected.filter(child => child.status === "running").map(child => child.name);
+        if (!running.length || !corrected()) return;
+        cleanup();
+        reject(new AgentRunError(`Wait interrupted by a correction to your request. You will read it after the current batch of cells. Workers still running: ${running.join(", ")}. Apply the correction, then resume with task.wait(name).`));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      this.waits.add(wake);
+      void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+      wake();
+    });
+  }
+
+  /**
+   * Le principal a répondu sans remise : tant que ses workers travaillent, son tour reste ouvert.
+   * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
+   */
+  private async holdTurn(signal: AbortSignal): Promise<boolean> {
+    const working = () => this.directChildren("main").some(child => child.status === "running");
+    if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
+    while (!signal.aborted) {
+      const finished = this.directChildren("main").filter(child => !child.known && (child.status === "done" || child.status === "error"));
+      for (const child of finished) {
+        child.known = true;
+        this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
+      }
+      if (finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
+      if (!working()) return false;
+      // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
+      await new Promise<void>(resolve => {
+        const wake = () => { this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        signal.addEventListener("abort", wake, { once: true });
+        this.waits.add(wake);
+      });
+    }
+    return false;
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1297,7 +1277,7 @@ export class AgentSession {
         const message = correction(data.text);
         const resume = child.resume;
         child.resume = undefined;
-        child.attempt = undefined;
+        child.attempt = child.known = undefined;
         child.round = deferred<void>();
         child.corrections = [];
         child.answer = child.result = child.duration = undefined;
@@ -1311,6 +1291,7 @@ export class AgentSession {
         const message = correction(data.text);
         child.corrections.push(message);
         child.agent?.steer(message);
+        this.wakeWaits();
         return true;
       }
       case "rlm.delete_subagent":
@@ -1319,6 +1300,7 @@ export class AgentSession {
         const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
+        if (data.detached !== true) child.known = true;
         if (data.type !== "task.cancel") {
           if (child.workspace) await this.workspaceOperation(async () => {
             await child.workspace?.dispose();
@@ -1344,9 +1326,14 @@ export class AgentSession {
           throw new AgentRunError(`timeout_ms must be between 0 and ${LIMITS.waitMs}.`);
         }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
-        if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
+        // Une attente laissée en arrière-plan par une cellule finie, ou par un gestionnaire de widget, ne retient pas l'agent.
+        const { agent, runtime } = owner ?? this;
+        const foreground = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId;
+        const corrected = () => foreground() && !!agent?.hasQueuedMessages();
+        if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
+          if (child.status !== "running" && data.peek !== true && foreground()) child.known = true;
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
           attempt.settle(child.status);
@@ -1454,6 +1441,14 @@ export class AgentSession {
     return { encoded, start: launcher.startAuthorized.bind(launcher) };
   }
 
+  private checkChildLimits(): void {
+    const { children, concurrent } = this.options.childLimits ?? LIMITS;
+    if (this.admissions >= children) throw new AgentRunError(`Reached the limit of ${children} child agents per request (OCTAVE_MAX_CHILDREN).`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= concurrent) {
+      throw new AgentRunError(`Reached the limit of ${concurrent} concurrent child agents (OCTAVE_MAX_CONCURRENT_CHILDREN). Collect results before starting more.`);
+    }
+  }
+
   private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Child) {
     if (!this.acceptingChildren) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     const kwargs = data.kwargs;
@@ -1462,15 +1457,14 @@ export class AgentSession {
     for (const key of Object.keys(args)) {
       if (!["name", "model", "thinking", "access", "team_brief"].includes(key)) throw new AgentRunError(`Unsupported spawn option: ${key}.`);
     }
-    if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Shared policy: set thinking='max' or omit thinking. All other levels are rejected.");
+    if (args.thinking !== undefined && !EFFORT_LEVELS.includes(args.thinking as ModelThinkingLevel)) throw new AgentRunError(`Invalid thinking level. Choose one of ${EFFORT_LEVELS.join(", ")}.`);
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Child prompt is empty or too long.");
     const checkAdmission = () => {
       if (!this.acceptingChildren || this.stopped || this.turnInterrupted || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
       const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
       if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
       if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-      if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
-      if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
+      this.checkChildLimits();
       return name;
     };
     let name = checkAdmission();
@@ -1489,7 +1483,7 @@ export class AgentSession {
     }
     const inherited = owner?.model ?? this.model;
     const brief = teamBrief(args.team_brief);
-    const effort = args.thinking === "max" ? "max" : owner?.effort ?? this.effort;
+    const effort = args.thinking as ModelThinkingLevel | undefined ?? owner?.effort ?? this.effort;
     const actor = owner?.runtime ?? this.runtime;
     let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     let routing: Route | undefined;
@@ -1527,7 +1521,7 @@ export class AgentSession {
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
-    child.done = this.runChild(child, data.prompt, filter);
+    child.done = this.runChild(child, data.prompt, filter).finally(() => this.wakeWaits());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}`, routing };
   }
 
@@ -1555,8 +1549,7 @@ export class AgentSession {
     const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
     if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
     if (this.directChildren("main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-    if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
-    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
+    this.checkChildLimits();
     const brief = teamBrief(data.team_brief);
     let base: ForkBase, owned = false;
     if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }
@@ -1574,9 +1567,21 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
-    child.done = this.runChild(child, data.objective, filter, { base, owned });
+    child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.wakeWaits());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
+  }
+
+  /** Réglages `percentages` du principal, dont `compactAt` et `windowCap`, sur la fenêtre du modèle de l'enfant. Les autres, comme `thresholdTokens`, ne sont pas transmis. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
+  private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
+    if (!this.options.compaction) return;
+    return new CompactionService({ keeps, objective: "Complete the delegated mission.",
+      contextWindow: child.model.contextWindow, useProviderUsage: true,
+      percentages: { ...this.options.compaction.percentages, compactAt: this.compaction?.thresholds.chosen } },
+      [...environmentSecrets(process.env), ...(this.options.secrets ?? [])],
+      signal => inspectPythonNames(child.runtime!, signal, { internal: true }),
+      this.options.onTrace && (event => this.options.onTrace?.({ ...event, agentId: child.id })),
+      () => child.agent?.state.messages ?? []);
   }
 
   private async runChild(child: Child, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
@@ -1587,6 +1592,7 @@ export class AgentSession {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
+      let mission: UserMessage | undefined;
       let launcher = this.options.childKernel;
       child.launch = new AbortController();
       if (filter) {
@@ -1673,13 +1679,17 @@ export class AgentSession {
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
       const stream = child.costOwner?.meter(this.access.stream) ?? this.access.stream;
-      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      const notice = branch?.messages.at(-1);
+      const compaction = this.childCompaction(child, message => message === notice || message === mission || child.corrections.some(c => c === message));
+      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, compaction, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
+      this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${child.model.provider}/${child.model.id}`, contextWindow: child.model.contextWindow, ...thinkingPolicy(child.model, child.effort) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {
-        const answer = await runPrompt(child.agent, prompt, completion);
+        mission = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
+        const answer = await runPrompt(child.agent, mission, completion);
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
         child.answer = answer;
         child.result = completion.result;
@@ -1691,6 +1701,7 @@ export class AgentSession {
         child.resume = next.resolve;
         child.attempt?.settle(child.status);
         child.round.resolve();
+        this.wakeWaits();
         const instruction = await next.promise;
         if (instruction === undefined) break;
         prompt = instruction;

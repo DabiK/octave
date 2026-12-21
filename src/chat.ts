@@ -168,7 +168,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             }
           } else if (!arg) {
             const p = session.thinking;
-            view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can explicitly request thinking='max' at spawn.`);
+            view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can set another level with thinking= at spawn.`);
           } else {
             session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
             const p = session.thinking;
@@ -237,7 +237,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           note(`Compaction · ${label} · ${state.percent}% · ${state.tokens} / ${state.window} tokens (${source})${state.reason ? " · " + state.reason : ""}`);
           const last = session.compaction.lastSummaryUsage;
           if (last) {
-            const output = last.observed === null ? "unknown output" : `${last.observed} tokens observed${last.partial ? " (partial)" : ""}`;
+            const output = last.observed === null ? "unknown output" : `${last.observed} tokens observed`;
             const excess = last.observed !== null && last.observed > last.requested ? " · exceeded requested length" : "";
             note(`Last summary · ${last.durationMs} ms · ${last.requested} tokens requested · ${output}${excess}`);
           }

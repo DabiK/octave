@@ -10,7 +10,10 @@ import type { PythonNames } from "../python-state.ts";
 import type { ReplObserver } from "../repl-tool.ts";
 
 export interface CompactionOptions {
-  directory: string;
+  /** Archive relisible par l'agent. Sans dossier (un enfant), elle reste en mémoire et rien ne renvoie l'agent vers elle ni vers `compaction`. */
+  directory?: string;
+  /** Messages gardés mot pour mot en plus de la première et de la dernière demande : la mission d'un enfant. */
+  keeps?: (message: AgentMessage) => boolean;
   objective: string;
   /** Model window, capped by the real model window at session startup. */
   contextWindow?: number;
@@ -18,8 +21,9 @@ export interface CompactionOptions {
   thresholdTokens?: number;
   reserveTokens?: number;
   keepRecentTokens?: number;
+  /** Sortie demandée au plus. Chez la plupart des fournisseurs, le raisonnement y compte aussi. */
   summaryTokens?: number;
-  /** Hard admission bound in UTF-16 units, independent of provider token accounting. */
+  /** Longueur publiée au plus, en unités UTF-16. La consigne en demande la moitié, car les modèles dépassent. */
   maxSummaryChars?: number;
   timeoutMs?: number;
   useProviderUsage?: boolean;
@@ -40,29 +44,28 @@ export function compactionPercentages({ invite = DEFAULT_INVITE, net = DEFAULT_N
   }
   return { invite, net };
 }
-type Bounds = Required<Omit<CompactionOptions, "percentages" | "useProviderUsage">>;
+type Bounds = Required<Omit<CompactionOptions, "directory" | "keeps" | "percentages" | "useProviderUsage">>;
 export interface SummaryRequest { context: TranscriptContext; signal: AbortSignal; maxTokens: number }
 export type Summarize = (request: SummaryRequest) => Promise<AssistantMessage>;
 const interactiveEvents = new Set(["message", "compaction_usage", "compaction_refused"]);
 const archivedEvents = new Set(["agent_created", "model_input", "model_payload", "runtime_event", "cell_start", "cell_end", "cell_failure",
   "message", "repl_start", "repl_end", "repl_failure", "tool_execution_end", "compaction_usage", "compaction_refused"]);
-interface Active { id: string; summary: string; hidden: Set<string>; ref: SourceRef; pythonState?: string }
+/** `summary` est complète et sert de base à la synthèse suivante ; `shown`, raccourcie au besoin, va dans la vue. */
+interface Active { id: string; summary: string; shown: string; hidden: Set<string>; ref: SourceRef; pythonState?: string }
 // Pi ne rejoue pas les flux interrompus. Un appel partiel n'a jamais été
 // exécuté et n'aura donc pas de résultat à apparier dans le prochain tour.
 function replayable(messages: AgentMessage[]): AgentMessage[] {
   const interrupted = (m: AgentMessage) => m.role === "assistant" && (m.stopReason === "aborted" || m.stopReason === "error");
   return messages.some(interrupted) ? messages.filter(m => !interrupted(m)) : messages;
 }
-// En cas d'échec au second appel, Pi ne renvoie pas le total de la passation.
-function addSummaryUsage(previous: Usage | null | undefined, next: Usage | null) {
-  if (!previous || !next) return previous ?? next;
-  const sum = { ...previous, cost: { ...previous.cost } };
-  for (const key of ["input", "cacheRead", "cacheWrite", "output", "reasoning", "cacheWrite1h", "imageOutput", "totalTokens"] as const) {
-    if (next[key] !== undefined) sum[key] = (previous[key] ?? 0) + next[key]!;
-  }
-  for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) sum.cost[key] += next.cost[key];
-  sum.cost.totalFromProvider = previous.cost.totalFromProvider === true && next.cost.totalFromProvider === true;
-  return sum;
+/** Garde les lignes entières du début et de la fin. Sans saut de ligne où couper, il ne reste rien et la synthèse est refusée. */
+function shorten(summary: string, max: number, readable: boolean): string {
+  if (summary.length <= max) return summary;
+  const notice = `[Middle of this summary omitted.${readable ? " Read the full text via the archive reference above." : ""}]\n`;
+  const half = Math.floor((max - notice.length) / 2);
+  if (half < 1) return "";
+  const head = summary.lastIndexOf("\n", half - 1) + 1, end = summary.indexOf("\n", summary.length - half - 1) + 1;
+  return head || end ? summary.slice(0, head) + notice + (end ? summary.slice(end) : "") : "";
 }
 
 interface TransformOptions {
@@ -70,6 +73,7 @@ interface TransformOptions {
   protectLatestTools?: boolean;
   recovery?: boolean;
   model?: Model<Api>;
+  /** Appels encore permis, prochain appel agent compris. */
   remainingCalls?: number;
 }
 type SnapshotNames = (signal?: AbortSignal) => Promise<PythonNames>;
@@ -83,7 +87,7 @@ export class CompactionService {
   private baseline?: { message: AssistantMessage; tokens: number };
   private agentCalls = 0;
   private invited = false;
-  private lastUsage?: Readonly<{ requested: number; observed: number | null; partial?: true; durationMs: number }>;
+  private lastUsage?: Readonly<{ requested: number; observed: number | null; durationMs: number }>;
 
   private netRefusal?: { tokens: number; calls: number };
   private readonly references = new WeakMap<object, SourceRef>();
@@ -114,8 +118,8 @@ export class CompactionService {
     this.bounds = this.resolveBounds(this.modelWindow);
     const options = this.options;
     if (!options.objective?.trim() || options.objective.length > 16_384) throw new Error("Invalid compaction objective.");
-    this.archive = new Archive(options.directory, secrets);
-    this.archive.append("boundary", { mode: "standard-compaction", options: this.options,
+    this.archive = new Archive(configuration.directory, secrets);
+    this.archive.append("boundary", { mode: "standard-compaction", options: { directory: configuration.directory, ...this.options },
       messages: "Pi message_end and transformContext backfill; full Pi history retained in host memory",
       runtime: configuration.percentages ? "interactive: messages and summary metrics only, no raw runtime events or provider payloads"
         : "main runtime events and cells at existing captured boundaries; kernel never restarted",
@@ -123,6 +127,8 @@ export class CompactionService {
       durability: "immutable files fsynced before atomic pointer rename; directory fsync/power-loss recovery not guaranteed",
       estimation: contextSize([]).estimation });
   }
+  /** L'agent a-t-il la façade Python qui relit l'archive et demande une synthèse ? */
+  private get readable(): boolean { return this.configuration.directory !== undefined; }
   get lastSummaryUsage() { return this.lastUsage; }
   get options(): Readonly<Bounds> { return this.bounds; }
 
@@ -134,7 +140,7 @@ export class CompactionService {
   }
 
   private resolveBounds(modelWindow: number, percentages = this.configuration.percentages): Bounds {
-    const { percentages: _policy, useProviderUsage: _, ...options } = this.configuration;
+    const { percentages: _policy, useProviderUsage: _, directory: _directory, keeps: _keeps, ...options } = this.configuration;
     const cap = percentages?.windowCap, at = percentages?.compactAt;
     if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1)) throw new Error("Invalid compaction window.");
     if (at !== undefined && (!Number.isSafeInteger(at) || at < MIN_COMPACT_AT)) throw new Error(COMPACT_AT_INVALID);
@@ -146,14 +152,14 @@ export class CompactionService {
     const o: Bounds = { ...options, contextWindow: window, thresholdTokens: options.thresholdTokens ?? threshold,
       reserveTokens: options.reserveTokens ?? reserve,
       keepRecentTokens: options.keepRecentTokens ?? (percentages ? Math.min(8000, Math.max(1, Math.floor(threshold / 3))) : 8000),
-      summaryTokens: options.summaryTokens ?? (percentages ? Math.min(4096, reserve) : 4096),
-      maxSummaryChars: options.maxSummaryChars ?? 8192, timeoutMs: options.timeoutMs ?? 60_000 };
+      summaryTokens: options.summaryTokens ?? (percentages ? 32_768 : 4096),
+      maxSummaryChars: options.maxSummaryChars ?? 16_384, timeoutMs: options.timeoutMs ?? 180_000 };
     for (const [key, value] of Object.entries(o)) {
-      if (!["directory", "objective"].includes(key) && (!Number.isSafeInteger(value) || Number(value) < 1)) throw new Error(`Invalid compaction parameter ${key}.`);
+      if (key !== "objective" && (!Number.isSafeInteger(value) || Number(value) < 1)) throw new Error(`Invalid compaction parameter ${key}.`);
     }
     const ceiling = Math.min(o.thresholdTokens, o.contextWindow - o.reserveTokens);
     if (o.contextWindow > 10_000_000 || o.thresholdTokens > o.contextWindow || o.reserveTokens >= o.contextWindow
-      || (policy && invitation >= ceiling) || o.keepRecentTokens >= ceiling || o.summaryTokens > 4096 || o.summaryTokens > o.reserveTokens
+      || (policy && invitation >= ceiling) || o.keepRecentTokens >= ceiling || o.summaryTokens > 32_768
       || o.maxSummaryChars > 65_536 || o.timeoutMs > 180_000) throw new Error("Inconsistent compaction limits.");
     return o;
   }
@@ -249,7 +255,7 @@ export class CompactionService {
   }
 
   notice(): { text: string; percent: number } | undefined {
-    if (!this.configuration.percentages) return;
+    if (!this.configuration.percentages || !this.readable) return;
     const { tokens, window, percent } = this.occupation();
     if (tokens <= this.policyTokens(window, this.configuration.percentages).invitation) {
       this.invited = false;
@@ -289,10 +295,7 @@ export class CompactionService {
       }
       case "compaction.read": {
         const ref = data.ref as SourceRef;
-        const prefix = typeof ref?.id === "string" ? ref.id.split(":", 1)[0] : undefined;
-        const archive = prefix === this.archive.sessionId ? this.archive : this.previousArchives.find(source => source.sessionId === prefix);
-        if (!archive) throw new Error("Unknown source or previous compaction archive unavailable.");
-        const row = archive.read(ref);
+        const row = this.record(ref);
         const offset = data.offset ?? 0, limit = data.limit ?? 4096;
         if (!Number.isSafeInteger(offset) || Number(offset) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 8192) throw new Error("Invalid archive page.");
         const text = JSON.stringify(row.payload), end = Math.min(text.length, Number(offset) + Number(limit));
@@ -304,6 +307,13 @@ export class CompactionService {
     }
   }
 
+  private record(ref: SourceRef) {
+    const prefix = typeof ref?.id === "string" ? ref.id.split(":", 1)[0] : undefined;
+    const archive = prefix === this.archive.sessionId ? this.archive : this.previousArchives.find(source => source.sessionId === prefix);
+    if (!archive) throw new Error("Unknown source or previous compaction archive unavailable.");
+    return archive.read(ref);
+  }
+
   private view(messages: AgentMessage[], refs: Map<AgentMessage, SourceRef>, active = this.active, added?: AgentMessage[]): AgentMessage[] {
     if (!active) return messages;
     const visible = messages.filter(message => !active.hidden.has(refs.get(message)?.id ?? ""));
@@ -312,7 +322,7 @@ export class CompactionService {
     let prefix = 0;
     while (visible[prefix]?.role === "system") prefix++;
     if (visible[prefix]?.role === "user") prefix++;
-    const summary: AgentMessage = { role: "user", content: `[Current handoff summary ${active.id}; archive ${JSON.stringify(active.ref)}]\n${active.summary}`, timestamp: 0 };
+    const summary: AgentMessage = { role: "user", content: `[Current handoff summary ${active.id}${this.readable ? `; archive ${JSON.stringify(active.ref)}` : ""}]\n${active.shown}`, timestamp: 0 };
     const projection = [...visible.slice(0, prefix), summary, ...visible.slice(prefix)];
     added?.push(summary);
     if (active.pythonState) {
@@ -339,7 +349,13 @@ export class CompactionService {
     try { ref = JSON.parse(match[3]!); } catch { return source; }
     if (!ref || typeof ref.id !== "string" || !/^[a-f0-9]{64}$/.test(ref.digest)) return source;
     this.sequence = Number(match[2]);
-    const active: Active = { id: match[1]!, summary: match[4]!, ref, hidden: new Set() };
+    const shown = match[4]!;
+    let summary = shown;
+    try {
+      const full = (this.record(ref).payload as { summary?: unknown }).summary;
+      if (typeof full === "string" && full) summary = full;
+    } catch { /* Archive absente : la synthèse visible sert de base. */ }
+    const active: Active = { id: match[1]!, summary, shown, ref, hidden: new Set() };
     if (this.snapshotNames) active.pythonState = unavailableNames(active.id);
     this.active = active;
     const original = source.filter(m => m !== entry);
@@ -395,7 +411,7 @@ export class CompactionService {
   }
 
   async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize,
-    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls }: TransformOptions = {}): Promise<AgentMessage[]> {
+    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity }: TransformOptions = {}): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -410,13 +426,14 @@ export class CompactionService {
     const pending = this.pending;
     const trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
     let before: ContextGauge | undefined;
-    let metrics: { durationMs: number; usage: Usage | null; usageResponses: number; usagePartial?: true; requestedOutputTokens: number } | undefined;
+    let metrics: { durationMs: number; usage: Usage | null; requestedOutputTokens: number } | undefined;
     try {
       for (const message of original) refs.set(message, this.reference(message));
       const view = previous();
       before = this.measure(messages, () => contextSize(view).estimatedTokens);
       const refusal = this.netRefusal;
-      if (!recovery && !pending && (before.tokens < this.ceiling || (refusal
+      // Le dernier appel permis revient à l'agent.
+      if (!recovery && !pending && (before.tokens < this.ceiling || remainingCalls < 2 || (refusal
         && before.tokens - refusal.tokens < this.options.contextWindow * 0.05 && this.agentCalls - refusal.calls < 3))) return view;
       if (reserveLastCall) throw new Error("review_reserved");
       if (this.archiveFailed) throw new Error("archive_failed");
@@ -426,7 +443,7 @@ export class CompactionService {
       const sizeBefore = contextSize(view);
       this.lastAttempt = attempt;
       this.pending = undefined;
-      const groups = messageGroups(messages, message => refs.get(message)!);
+      const groups = messageGroups(messages, message => refs.get(message)!, this.configuration.keeps);
       if (groups.some(group => !group.closed)) throw new Error("incomplete_tool_batch");
       const visible = groups.filter(group => !group.sources.every(ref => this.active?.hidden.has(ref.id)));
       const pi = await nativeCompaction();
@@ -434,8 +451,7 @@ export class CompactionService {
       const latestUser = messages.findLast(message => message.role === "user");
       const newRequest = messages.at(-1) === latestUser && latestUser?.timestamp !== 0;
       const keep = recovery || (pending && newRequest) ? 1 : this.options.keepRecentTokens;
-      const cut = piBoundary(pi, visible, keep);
-      let suffix = cut.suffix;
+      let suffix = piBoundary(pi, visible, keep);
       // Pi peut garder le lot qui remplit à lui seul la fenêtre. Une demande
       // explicite ou la pression mémoire doit néanmoins libérer le passé.
       if (!visible.slice(0, suffix).some(g => !g.protected && !g.messages.includes(latestUser!))) {
@@ -457,22 +473,33 @@ export class CompactionService {
         const tools = visible.findLastIndex(group => group.messages.some(message => message.role === "toolResult"));
         if (tools >= 0) suffix = Math.min(suffix, tools);
       }
-      const selected = visible.slice(0, suffix).filter(group => !group.protected && !group.messages.includes(latestUser!));
-      if (!selected.length) throw new Error("no_compactable_groups");
-      const selectedRefs = selected.flatMap(group => group.sources);
-      const hidden = new Set([...(this.active?.hidden ?? []), ...selectedRefs.map(ref => ref.id)]);
+      const candidates = visible.slice(0, suffix).filter(group => !group.protected && !group.messages.includes(latestUser!));
+      if (!candidates.length) throw new Error("no_compactable_groups");
+      const previousSummary = this.active ? this.archive.clean(this.active.summary).payload as string : undefined;
       // Do not pay for a summary if the protected/recent messages alone cannot fit.
-      const minimum = this.view(messages, refs, { id: "pending", summary: "", hidden,
+      const minimum = this.view(messages, refs, { id: "pending", summary: "", shown: "",
+        hidden: new Set([...(this.active?.hidden ?? []), ...candidates.flatMap(group => group.sources.map(ref => ref.id))]),
         ref: { id: `${this.archive.sessionId}:pending`, digest: "0".repeat(64) } });
       if (contextSize(minimum).estimatedTokens >= this.ceiling) throw new Error("retained_context_over_budget");
-      // Repasser l'archive dans le filtre courant avant de découper les aperçus.
-      const sourceMessages: AgentMessage[] = [];
-      const conversation = selected.map(group => group.messages.map(message => {
-        const ref = refs.get(message)!;
-        const captured = (this.archive.clean(this.archive.read(ref).payload).payload as { message: AgentMessage }).message;
-        sourceMessages.push(captured);
-        return summaryMessage(captured, ref);
-      }));
+      // Un passé trop grand pour un seul appel : résumer d'abord le plus ancien, la suite reste visible.
+      // L'estimation manque souvent un quart des jetons réels, d'où les 70 %. Une petite fenêtre garde aussi la place
+      // de la sortie, raisonnement compris.
+      const { contextWindow, summaryTokens } = this.options;
+      let left = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) - contextSize(previousSummary ?? "").estimatedTokens;
+      const selected: typeof candidates = [], conversation: ReturnType<typeof summaryMessage>[][] = [], sourceMessages: AgentMessage[] = [];
+      for (const group of candidates) {
+        // Repasser l'archive dans le filtre courant avant de découper les aperçus.
+        const captured = group.messages.map(message =>
+          (this.archive.clean(this.archive.read(refs.get(message)!).payload).payload as { message: AgentMessage }).message);
+        const rows = captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!));
+        left -= contextSize(JSON.stringify(rows)).estimatedTokens;
+        if (left < 0 && selected.length) break;
+        selected.push(group);
+        conversation.push(rows);
+        sourceMessages.push(...captured);
+      }
+      const selectedRefs = selected.flatMap(group => group.sources);
+      const hidden = new Set([...(this.active?.hidden ?? []), ...selectedRefs.map(ref => ref.id)]);
       const serialization = { strategy: "tool-previews-v1", maxToolOutputChars: MAX_SUMMARY_TOOL_CHARS,
         sourceSize: contextSize(sourceMessages),
         projectedSize: contextSize(conversation),
@@ -488,18 +515,14 @@ export class CompactionService {
         ...(pending?.instructions !== undefined ? { agentInstructions: pending.instructions } : {}) }).payload as object;
       // Le format d'archive conserve les références, les deux extrémités des sorties
       // et le masquage avant coupe. Pi l'encadre avec son prompt de passation.
-      const pack = (rows: typeof conversation): AgentMessage[] => rows.length ? [{
-        role: "user", timestamp: 0, content: JSON.stringify({ ...metadata, serialization, conversation: rows }),
-      }] : [];
-      const turnStart = cut.turn === undefined ? undefined : visible.slice(cut.turn, suffix).find(g => !pinned.includes(g));
-      const turn = turnStart ? selected.indexOf(turnStart) : -1;
-      // N'entamer une double synthèse que si le prochain appel agent reste possible.
-      const split = turn > 0 && suffix === cut.suffix && this.options.maxSummaryChars > 64 && (remainingCalls ?? Infinity) >= 3 ? turn : selected.length;
+      const messagesToSummarize: AgentMessage[] = [{
+        role: "user", timestamp: 0, content: JSON.stringify({ ...metadata, serialization, conversation }),
+      }];
       const preparation = {
         firstKeptEntryId: (visible[suffix] ?? visible.find(g => g.messages.includes(latestUser!)))!.sources[0]!.id,
         tokensBefore: before.tokens,
-        previousSummary: this.active ? this.archive.clean(this.active.summary).payload as string : undefined,
-        messagesToSummarize: pack(conversation.slice(0, split)), turnPrefixMessages: pack(conversation.slice(split)),
+        previousSummary,
+        messagesToSummarize,
         settings: { enabled: true, reserveTokens: this.options.reserveTokens, keepRecentTokens: keep },
       };
       const controller = new AbortController();
@@ -510,15 +533,14 @@ export class CompactionService {
       signal?.addEventListener("abort", abort, { once: true });
       const timer = setTimeout(() => controller.abort(new Error("summary_timeout")), this.options.timeoutMs);
       const started = Date.now();
-      let requested = 0;
       const send = async (context: TranscriptContext) => {
         controller.signal.throwIfAborted();
         const inputSize = contextSize(context.messages);
-        if (inputSize.estimatedTokens > this.options.contextWindow - this.options.summaryTokens) throw new Error("summary_input_over_budget");
-        const maxTokens = this.options.summaryTokens;
-        requested += maxTokens;
+        const room = this.options.contextWindow - inputSize.estimatedTokens;
+        if (room < Math.min(4096, this.options.reserveTokens, this.options.summaryTokens)) throw new Error("summary_input_over_budget");
+        // L'estimation peut manquer un quart des jetons réels : ne demander que la moitié de la place restante.
+        const maxTokens = Math.min(this.options.summaryTokens, Math.ceil(room / 2), model?.maxTokens ?? Infinity);
         let response: AssistantMessage | undefined;
-        const callStarted = requested === maxTokens ? started : Date.now();
         try {
           response = await Promise.race([cancelled, summarize({ context, signal: controller.signal, maxTokens })]);
           if (response.stopReason !== "stop" || response.content.some(block => block.type === "toolCall")) throw new Error("summary_incomplete");
@@ -529,24 +551,19 @@ export class CompactionService {
           const unknown = response && (response.stopReason === "aborted" || response.stopReason === "error")
             && ![raw?.input, raw?.output, raw?.cacheRead, raw?.cacheWrite, raw?.totalTokens].some(count => count && count > 0);
           const usage = unknown ? null : raw ?? null;
-          const ended = Date.now();
-          metrics = { durationMs: ended - started, requestedOutputTokens: requested, usage: addSummaryUsage(metrics?.usage, usage),
-            usageResponses: (metrics?.usageResponses ?? 0) + (usage ? 1 : 0),
-            ...(metrics && (!metrics.usage || !usage) ? { usagePartial: true } : {}) };
-          this.report({ type: "compaction_usage", durationMs: ended - callStarted, requestedOutputTokens: maxTokens, usage,
+          metrics = { durationMs: Date.now() - started, requestedOutputTokens: maxTokens, usage };
+          this.report({ type: "compaction_usage", ...metrics,
             stopReason: response?.stopReason ?? null, aborted: controller.signal.aborted, inputSize, serialization, outputBudgetTokens: maxTokens });
         }
       };
       let text: string;
       try {
-        const result = await compactWithPi(pi, preparation, model, this.options.maxSummaryChars, controller.signal, send);
+        const result = await compactWithPi(pi, preparation, model, Math.ceil(this.options.maxSummaryChars / 2), this.readable, controller.signal, send);
         text = result.summary.trim();
-        if (metrics && result.usage) metrics.usage = result.usage;
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
-        if (metrics) this.lastUsage = Object.freeze({ requested, observed: metrics.usage?.output ?? null,
-          ...(metrics.usagePartial ? { partial: true as const } : {}), durationMs: metrics.durationMs });
+        if (metrics) this.lastUsage = Object.freeze({ requested: metrics.requestedOutputTokens, observed: metrics.usage?.output ?? null, durationMs: metrics.durationMs });
       }
       if (signal?.aborted || controller.signal.aborted) throw new Error("summary_aborted");
       if (this.pending) {
@@ -555,16 +572,23 @@ export class CompactionService {
         this.report({ type: "compaction_refused", reason: "superseded", trigger, ...metrics });
         return previous();
       }
-      const summary = this.archive.clean(text).payload as string;
-      if (!summary || Math.max(text.length, summary.length) > this.options.maxSummaryChars) throw new Error("summary_size_refused");
+      const full = this.archive.clean(text).payload as string;
+      if (!shorten(full, this.options.maxSummaryChars, this.readable)) throw new Error("summary_size_refused");
       const id = `compact-${++this.sequence}`;
-      const ref = this.archive.append("summary", { id, summary, previous: this.active?.ref ?? null, sources: selectedRefs,
+      const ref = this.archive.append("summary", { id, summary: full, previous: this.active?.ref ?? null, sources: selectedRefs,
         ...(pending?.instructions !== undefined ? { agentInstructions: pending.instructions } : {}) });
-      const candidate: Active = { id, summary, hidden, ref,
+      const candidate: Active = { id, summary: full, shown: "", hidden, ref,
         // En mode interactif, un inventaire trop grand cède la place à l'avis court.
         ...(this.snapshotNames ? { pythonState: this.configuration.percentages ? unavailableNames(id) : "\\".repeat(MAX_PYTHON_STATE_NOTICE_CHARS) } : {}) };
-      const after = this.view(messages, refs, candidate), sizeAfter = contextSize(after);
-      if (sizeAfter.estimatedTokens > this.ceiling || sizeAfter.utf16 >= sizeBefore.utf16) throw new Error("projection_over_budget_or_not_smaller");
+      // Une synthèse qui ne tient pas sous le filet est raccourcie davantage : le texte complet est déjà archivé.
+      let sizeAfter = sizeBefore;
+      for (let max = this.options.maxSummaryChars; ; max = Math.floor(max / 2)) {
+        candidate.shown = shorten(full, max, this.readable);
+        if (!candidate.shown) throw new Error("projection_over_budget_or_not_smaller");
+        sizeAfter = contextSize(this.view(messages, refs, candidate));
+        if (selected.length < candidates.length || sizeAfter.estimatedTokens <= this.ceiling) break;
+      }
+      if (sizeAfter.utf16 >= sizeBefore.utf16) throw new Error("projection_over_budget_or_not_smaller");
       if (this.archiveFailed) throw new Error("archive_failed");
       if (this.snapshotNames) candidate.pythonState = unavailableNames(id);
       this.archive.append("compaction_prepared", { id, ref, hidden: [...hidden], before: sizeBefore, after: sizeAfter });
@@ -580,6 +604,12 @@ export class CompactionService {
       return this.afterPublication(candidate, messages, refs, sizeBefore.utf16, signal).finally(() => {
         this.report({ type: "compaction_finished", ...metrics, trigger, before,
           after: this.measure(messages, () => contextSize(this.view(messages, refs)).estimatedTokens), instructions: Boolean(pending?.instructions) });
+      }).then(view => {
+        // Chaque passage retire au moins un groupe : la reprise sur le reste se termine toujours.
+        // Garder un appel pour l'agent, après celui-ci et le suivant.
+        if (sizeAfter.estimatedTokens <= this.ceiling || remainingCalls < 3) return view;
+        this.pending ??= pending;
+        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1 });
       });
     } catch (error) {
       const allowed = /^(review_reserved|archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;

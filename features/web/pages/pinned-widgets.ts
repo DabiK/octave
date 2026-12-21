@@ -44,6 +44,11 @@ export class PinnedWidgetsPanel {
     return this.frame.evaluate((frame: HTMLIFrameElement) => frame.getBoundingClientRect().width / frame.offsetWidth);
   }
 
+  /** Largeur réservée à la barre de défilement du panneau : 0 quand le système superpose ses barres. */
+  async gutter(): Promise<number> {
+    return this.panel.locator(".peek-list").evaluate((list: HTMLElement) => list.offsetWidth - list.clientWidth);
+  }
+
   /** Taille d'un élément du widget dans son propre cadre, en pixels de mise en page. */
   async layoutSize(selector: string): Promise<Size> {
     return this.shown.frameLocator("iframe").locator(selector).evaluate(element => {

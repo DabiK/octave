@@ -90,9 +90,11 @@ Ne fournissez aucun secret. L’agent peut réutiliser la réponse dans une cell
 
 ## Réorienter le travail en cours
 
-Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Elle peut donc attendre la fin d’une commande au premier plan. Elle invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.
+Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Si le principal attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt et les workers continuent. En revanche, `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme : la correction attend alors la fin de la cellule. Une correction invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.
 
 Une saisie ordinaire pendant le travail reste un brouillon. En entrée redirigée, les lignes sont traitées successivement. Pour réorienter un tour depuis un programme, utilisez la [commande `steer` du moteur](protocole-moteur.md).
+
+Quand le principal a répondu et que ses workers travaillent encore, le tour reste ouvert et l’état affiche « Waiting for workers » : continuez la discussion avec `/steer`. Il vous répond sans les arrêter, puis reprend quand l’un d’eux a fini.
 
 ## Disposition
 
@@ -151,7 +153,7 @@ instantané disponible et indique qu’il faudra réessayer après la réponse.
 - `/model` ouvre le sélecteur. Tapez pour filtrer, utilisez ↑↓ et Entrée pour choisir, ou Échap pour fermer. La forme `/model provider/modèle` sélectionne directement un modèle. Le catalogue installé n'atteste pas les droits du compte. Aucun fournisseur n'est choisi automatiquement après connexion : choisir explicitement un modèle OpenAI si le modèle courant est Go.
 - `/effort` montre le niveau demandé, effectif et les niveaux pris en charge ; `/effort off|minimal|low|medium|high|xhigh|max` change le réglage. Pi adapte le niveau au modèle. Le bandeau montre le niveau effectif. Le défaut reste `max`.
 
-Ces commandes concernent le Principal, même lorsqu'un worker est sélectionné. Les changements attendent la fin du travail ; ils conservent le même agent, le même historique et le même processus Python. Les prochains workers héritent du modèle et de l'effort courants ; un `thinking='max'` explicite au spawn garde sa signification. `/new` garde les réglages sélectionnés pour ce lancement, tout en réinitialisant contexte et Python. Pour choisir le modèle au démarrage, réglez `PI_MODEL` dans `.env.local`.
+Ces commandes concernent le Principal, même lorsqu'un worker est sélectionné. Les changements attendent la fin du travail ; ils conservent le même agent, le même historique et le même processus Python. Les prochains workers héritent du modèle et de l'effort courants ; un `thinking=` explicite au spawn choisit un autre niveau. `/new` garde les réglages sélectionnés pour ce lancement, tout en réinitialisant contexte et Python. Pour choisir le modèle au démarrage, réglez `PI_MODEL` dans `.env.local`.
 
 Le chat peut démarrer sans clé pour donner accès à `/login`. Un message normal reste bloqué avant tout appel tant que le fournisseur sélectionné n'est pas connecté. `/login` exige un terminal interactif ; les connexions déjà enregistrées sont utilisables en one-shot et en entrée pipée. Les quotas du forfait ChatGPT continuent de s'appliquer.
 
@@ -204,8 +206,8 @@ Le code et les sorties que la TUI locale affiche ou copie passent par le filtre
 des secrets connus du journal. Il ne détecte pas toutes les données sensibles.
 
 La copie hôte retient 128 cellules. Le code est conservé jusqu’à 262144 unités UTF-16 ;
-les captures de chaque canal jusqu’à 32768, correspondant à la limite runtime partagée
-existante. Ces bornes n’augmentent aucun budget modèle. Les omissions sont signalées ;
+les captures de chaque canal jusqu’à 32768, comme dans le runtime, qui garde le début
+et la fin du canal. Ces bornes n’augmentent aucun budget modèle. Les omissions sont signalées ;
 un code hors limite n’est pas présenté comme complet. Une cellule expirée ne bascule
 jamais vers une autre cellule qui aurait repris sa place.
 

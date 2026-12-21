@@ -111,6 +111,12 @@ Then("le widget épinglé montre son bloc en entier, à {int} pixels de large su
   await expectShown(this, "#bloc", width, height);
 });
 
+// À l'étroit, le widget cède la gouttière que réserve une barre de défilement classique ; une barre superposée n'en réserve pas.
+Then("le widget épinglé montre son bloc en entier, à {int} pixels de large sur {int} de haut, moins la gouttière de défilement", async function (this: OctaveWorld, width: number, height: number) {
+  const room = width - await pinned(this).gutter();
+  await expectShown(this, "#bloc", room, room * height / width);
+});
+
 Then("le texte du widget épinglé, mis en page sur {int} pixels, s'affiche sur {int} pixels de large", async function (this: OctaveWorld, layout: number, width: number) {
   const panel = pinned(this);
   await expect.poll(async () => Math.round((await panel.layoutSize("#texte")).width)).toBe(layout);

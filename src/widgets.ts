@@ -102,7 +102,8 @@ export class WidgetBoard {
   private wake?: () => void;
   private deliveryHolds = 0;
   private readonly onShown?: (event: WidgetShown) => void;
-  constructor(onShown?: (event: WidgetShown) => void) { this.onShown = onShown; }
+  private readonly onWake?: () => void;
+  constructor(onShown?: (event: WidgetShown) => void, onWake?: () => void) { this.onShown = onShown; this.onWake = onWake; }
 
   /**
    * Une interface capable d'afficher des widgets se branche ici ; sans elle, `ui.show` refuse.
@@ -307,6 +308,7 @@ export class WidgetBoard {
       const names = this.woken.get(id) ?? new Set<string>();
       this.woken.set(id, names.add(event.name));
       this.wake?.();
+      this.onWake?.();
     }
   }
 

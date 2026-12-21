@@ -17,9 +17,14 @@ export class BtwInbox {
   private inFlight = 0;
   private wake = false;
   private emit?: (note: BtwNote, status: BtwStatus) => void;
+  private readonly onRequest?: () => void;
+  /** `onRequest` : une demande attend une réponse du principal, qui peut être en train d'attendre ses workers. */
+  constructor(onRequest?: () => void) { this.onRequest = onRequest; }
 
   connect(emit?: (note: BtwNote, status: BtwStatus) => void) { this.emit = emit; }
   get pending(): readonly BtwNote[] { return this.queue; }
+  /** Une demande attend une réponse et aucun appel du modèle ne l'a encore reçue. */
+  get wakePending(): boolean { return this.wake; }
 
   send(chat: string, text: string, options: { noteId?: string; reply?: boolean } = {}): string {
     if (!text.trim() || text.length > MAX_CELL_CHARS) throw new AgentRunError("Message is empty or too long.");
@@ -30,6 +35,7 @@ export class BtwInbox {
     this.queue.push(note);
     if (note.reply) this.wake = true;
     this.emit?.(note, "queued");
+    if (note.reply) this.onRequest?.();
     return note.noteId;
   }
 

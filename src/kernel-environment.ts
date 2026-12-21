@@ -1,15 +1,46 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { SESSION_ID_PATTERN } from "./session-log.ts";
+
+// Un Octave lancé depuis une cellule hérite des dossiers jetables de ce Python et peut lui survivre.
+// Il reprend ceux du système avant qu'une branche, une reprise ou une micro-VM ne s'en serve.
+const outer = process.env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL;
+if (outer) for (const name of ["TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"])
+  if (process.env[name]?.startsWith(dirname(outer) + sep)) delete process.env[name];
+
+/**
+ * Efface les dossiers `<prefix><pid>-…` dont l'hôte est mort sans pouvoir le faire (SIGKILL, coupure).
+ * Le PID est dans le nom, donc posé en même temps que le dossier. S'il a été réutilisé, le dossier attend la fin de cet
+ * autre processus : l'erreur garde un dossier de trop, elle n'efface jamais celui d'une session vivante de cette machine.
+ * Limite : un HOME partagé avec un conteneur ou une autre machine mélange des PID qui ne se voient pas entre eux.
+ */
+function removeOrphans(parent: string, prefix: string) {
+  let names: string[];
+  // Un ménage impossible ou incomplet n'empêche pas Python de démarrer : le reste attendra le lancement suivant.
+  try { names = readdirSync(parent); } catch { return; }
+  for (const name of names) {
+    const pid = name.startsWith(prefix) && /^(\d+)-/.exec(name.slice(prefix.length))?.[1];
+    if (!pid) continue;
+    try { process.kill(Number(pid), 0); continue; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue; }
+    const path = join(parent, name);
+    try { if (!process.getuid || lstatSync(path).uid === process.getuid()) rmSync(path, { recursive: true, force: true }); }
+    catch { /* Un autre Octave nettoie peut-être en même temps. */ }
+  }
+}
 
 /** An explicit environment, not a copy of the provider/CLI host's environment. */
 export function kernelEnvironment(pythonPath: string, binDir: string, source: NodeJS.ProcessEnv = process.env, sessionId?: string) {
   const home = source.HOME || (process.platform === "win32" ? source.USERPROFILE : undefined) || homedir();
   if (!isAbsolute(home)) throw new Error("Python: HOME must be an absolute path.");
   // Creating a private child also verifies that the effective HOME is writable.
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  const directory = mkdtempSync(join(home, ".harness-runtime-"));
+  // Pas dans le dossier temporaire du système : il purge les fichiers inactifs, même ceux d'une session ouverte.
+  const runtime = join(home, ".octave", "runtime");
+  mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  removeOrphans(runtime, "");
+  if (process.platform !== "win32") removeOrphans("/tmp", "octave-pw-");
+  const directory = mkdtempSync(join(runtime, `${process.pid}-`));
   const journal = join(directory, "processes.jsonl");
   let shortDirectory: string | undefined;
   function removeDirectories() {
@@ -25,7 +56,7 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
     if (shell && !isAbsolute(shell)) throw new Error("Python: the configured shell must be an absolute path.");
     // Le socket Unix de la CLI est limité à 103 octets, suffixe de Playwright inclus.
     if (process.platform !== "win32" && Buffer.byteLength(join(directory, "playwright")) > 60)
-      shortDirectory = mkdtempSync("/tmp/octave-pw-");
+      shortDirectory = mkdtempSync(`/tmp/octave-pw-${process.pid}-`);
     const env: NodeJS.ProcessEnv = {
       PATH: binDir + delimiter + (source.PATH ?? (process.platform === "win32" ? `${source.SYSTEMROOT ?? source.SystemRoot}\\System32` : "/usr/local/bin:/usr/bin:/bin")),
       OCTAVE_PLAYWRIGHT_HOME: join(shortDirectory ?? directory, "playwright"),
@@ -44,26 +75,29 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
       ...(sessionId && SESSION_ID_PATTERN.test(sessionId) ? { OCTAVE_SESSION_ID: sessionId } : {}),
     };
     return { env, dispose(kernelPid?: number) {
-      // The vendor journals each new process group before releasing its launch gate.
-      // Reap only this kernel's still-active groups, after the kernel has exited.
-      if (process.platform !== "win32" && kernelPid) {
-        let contents = "";
-        try { contents = readFileSync(journal, "utf8"); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-        const active = new Map<number, boolean>();
-        for (const line of contents.split("\n")) {
-          let row;
-          try { row = JSON.parse(line); } catch { continue; } // partial final write
-          if (row?.version === 1 && row.ownerPid === process.pid && row.kernelPid === kernelPid &&
-              Number.isSafeInteger(row.pid) && row.pid > 1 && typeof row.active === "boolean") active.set(row.pid, row.active);
+      try {
+        // The vendor journals each new process group before releasing its launch gate.
+        // Reap only this kernel's still-active groups, after the kernel has exited.
+        if (process.platform !== "win32" && kernelPid) {
+          let contents = "";
+          try { contents = readFileSync(journal, "utf8"); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+          const active = new Map<number, boolean>();
+          for (const line of contents.split("\n")) {
+            let row;
+            try { row = JSON.parse(line); } catch { continue; } // partial final write
+            if (row?.version === 1 && row.ownerPid === process.pid && row.kernelPid === kernelPid &&
+                Number.isSafeInteger(row.pid) && row.pid > 1 && typeof row.active === "boolean") active.set(row.pid, row.active);
+          }
+          for (const [pid, live] of active) if (live) {
+            try { process.kill(-pid, "SIGKILL"); }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+          }
         }
-        for (const [pid, live] of active) if (live) {
-          try { process.kill(-pid, "SIGKILL"); }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-        }
+      } finally {
+        // Windows containment is the vendor's kill-on-close Job Object.
+        removeDirectories();
       }
-      // Windows containment is the vendor's kill-on-close Job Object.
-      removeDirectories();
     } };
   } catch (error) {
     removeDirectories();

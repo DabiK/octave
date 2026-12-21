@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,6 +14,7 @@ import type { RuntimeEvent } from "../src/python-runtime.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { createModelAccess } from "../src/models.ts";
+import { kernelEnvironment } from "../src/kernel-environment.ts";
 
 const boot = `import sys\nsys.path.insert(0, ${JSON.stringify(resolve("python"))})\nfrom harness_shell import bash, environment`;
 const posix = { skip: process.platform === "win32", timeout: 15_000 };
@@ -85,11 +88,111 @@ test("HOME invalide échoue avant le lancement ; un cwd absent ne laisse pas de 
     await assert.rejects(PythonRuntime.start(), /EEXIST|ENOTDIR/);
     process.env.HOME = directory;
     await assert.rejects(PythonRuntime.start(undefined, undefined, join(directory, "missing-cwd")), /ENOENT/);
-    assert.deepEqual(await readdir(directory), ["file"]);
+    assert.deepEqual((await readdir(directory)).sort(), [".octave", "file"]);
+    assert.deepEqual(await readdir(join(directory, ".octave/runtime")), []);
   } finally {
     if (original === undefined) delete process.env.HOME; else process.env.HOME = original;
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+/** Les deux PID écrits par la commande. Le shell crée le fichier avant de le remplir : un fichier vide donnerait le PID 0. */
+async function readPids(path: string): Promise<number[]> {
+  let pids: number[] = [];
+  await until(async () => {
+    pids = (await readFile(path, "utf8").catch(() => "")).split(/\s+/).filter(Boolean).map(Number);
+    return pids.length === 2;
+  });
+  return pids;
+}
+
+/** Un Octave réel dans son propre processus : son Python est prêt et il attend. Rend ses dossiers jetables. */
+async function octaveHost(home: string) {
+  const code = `import { PythonRuntime } from ${JSON.stringify(resolve("src/python-runtime.ts"))};
+const runtime = await PythonRuntime.start();
+const cell = await runtime.execute("import os, json\\nprint(json.dumps([os.getpid(), os.environ['TMPDIR'], os.environ['OCTAVE_PLAYWRIGHT_HOME']]))");
+console.log(cell.stdout.trim());
+process.stdin.on("end", async () => { await runtime.close(); process.exit(); }).resume();`;
+  const host = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
+  const [line] = await once(host.stdout, "data");
+  const [python, tmp, playwright] = JSON.parse(String(line)) as [number, string, string];
+  return { host, python, directories: [dirname(tmp), dirname(playwright)] };
+}
+
+test("hôte tué par SIGKILL : le lancement suivant efface ses dossiers, jamais ceux d'un hôte vivant", posix, async t => {
+  // Un HOME long force aussi le dossier court du socket Playwright dans /tmp.
+  const home = await mkdtemp(join(tmpdir(), "harness-dossiers-orphelins-"));
+  const [killed, alive] = await Promise.all([octaveHost(home), octaveHost(home)]);
+  t.after(async () => { killed.host.kill("SIGKILL"); alive.host.kill("SIGKILL"); await rm(home, { recursive: true, force: true }); });
+  assert.equal(new Set([...killed.directories, ...alive.directories]).size, 4);
+  // Sans propriétaire lisible dans son nom, un dossier n'est jamais effacé : anciens dossiers, fichiers de l'utilisateur.
+  const unknown = [join(home, ".harness-runtime-abc123"), join(home, ".octave/runtime/abc123")];
+  for (const path of unknown) mkdirSync(path, { recursive: true });
+
+  killed.host.kill("SIGKILL");
+  await once(killed.host, "exit");
+  await until(() => gone(killed.python));
+  // Seulement sous ce HOME : un autre test qui démarre un Python a pu déjà nettoyer /tmp.
+  assert.ok(existsSync(killed.directories[0]!), "un hôte tué par SIGKILL ne nettoie rien");
+
+  const next = await octaveHost(home);
+  t.after(() => { next.host.kill("SIGKILL"); });
+  assert.deepEqual(killed.directories.filter(existsSync), []);
+  assert.ok([...alive.directories, ...next.directories, ...unknown].every(existsSync));
+
+  for (const { host } of [alive, next]) { host.stdin.end(); await once(host, "exit"); }
+  assert.deepEqual([...alive.directories, ...next.directories].filter(existsSync), []);
+});
+
+test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part avec ce processus", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-pid-reutilise-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  // Un processus quelconque a repris le numéro d'un Octave mort.
+  const stranger = spawn("sleep", ["30"]);
+  t.after(() => { stranger.kill("SIGKILL"); });
+  const stale = join(home, `.octave/runtime/${stranger.pid}-abcdef`);
+  mkdirSync(stale, { recursive: true });
+  const start = () => kernelEnvironment("/python", "/bin", { HOME: home }).dispose();
+  start();
+  assert.ok(existsSync(stale));
+  stranger.kill("SIGKILL");
+  await once(stranger, "exit");
+  start();
+  assert.equal(existsSync(stale), false);
+});
+
+test("fermeture : un journal de processus illisible n'empêche pas d'effacer les dossiers", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-journal-illisible-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { env, dispose } = kernelEnvironment("/python", "/bin", { HOME: home });
+  mkdirSync(env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL!);
+  assert.throws(() => dispose(process.pid), { code: "EISDIR" });
+  assert.deepEqual([dirname(env.TMPDIR!), dirname(env.OCTAVE_PLAYWRIGHT_HOME!)].filter(existsSync), []);
+});
+
+test("un Octave lancé depuis une cellule garde un dossier temporaire et un cache après la fermeture de ce Python", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-octave-imbrique-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { env, dispose } = kernelEnvironment("/python", "/bin", { ...process.env, HOME: home });
+  const code = `import ${JSON.stringify(resolve("src/infra/local-kernel.ts"))};
+import { mkdtempSync, rmdirSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
+process.stdin.on("end", () => {
+  rmdirSync(mkdtempSync(join(tmpdir(), "gondolin-image-pull-")));
+  console.log(JSON.stringify([process.env.XDG_CACHE_HOME ?? null, process.env.XDG_CONFIG_HOME]));
+}).resume();
+console.log("prêt");`;
+  // Un réglage choisi par la cellule elle-même est conservé.
+  const nested = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...env, XDG_CONFIG_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { nested.kill("SIGKILL"); });
+  let output = "", errors = "";
+  nested.stdout.on("data", chunk => { output += chunk; });
+  nested.stderr.on("data", chunk => { errors += chunk; });
+  await until(() => output.includes("prêt"));
+  dispose();
+  nested.stdin.end();
+  const [status] = await once(nested, "close");
+  assert.equal(status, 0, errors);
+  assert.deepEqual(JSON.parse(output.split("\n")[1]!), [null, home]);
 });
 
 test("bash réel : résultat non nul récupérable, canaux fusionnés, durée et métadonnées passives", posix, async () => {
@@ -206,8 +309,7 @@ test("bash : interruption tue le groupe et ses descendants puis la cellule suiva
   try {
     const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
     const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`, controller.signal);
-    await until(() => existsSync(pidfile));
-    const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+    const pids = await readPids(pidfile);
     controller.abort();
     const result = await execution;
     assert.equal(result.status, "error");
@@ -215,6 +317,50 @@ test("bash : interruption tue le groupe et ses descendants puis la cellule suiva
     await until(() => pids.every(gone));
     assert.equal((await runtime.execute("40+2")).result, "42");
   } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("bash : une interruption reçue pendant le lancement ne laisse pas la commande tourner", { ...posix, concurrency: true }, async t => {
+  // Sous charge, l'interruption arrive alors que la commande est partie mais que rien ne l'attend encore.
+  // Chaque cas allonge un point de cette fenêtre, et l'hôte interrompt exactement là.
+  const windows = { "avant le feu vert": "module, '_record_journal'", "démarrage des fils": "module.threading.Thread, 'start'",
+    "annonce de la commande": "module, '_capped'", "délai de la façade": "asyncio.timeouts, 'timeout'",
+    "début de l'attente": "module, '_creating_cell_waits_for'" };
+  await Promise.all(Object.entries(windows).map(([name, target]) => t.test(name, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "harness-launch-test-"));
+    const pidfile = join(directory, "pids"), inside = join(directory, "inside");
+    const runtime = await PythonRuntime.start();
+    const controller = new AbortController();
+    try {
+      const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
+      const execution = runtime.execute(`${boot}
+import asyncio, os, time
+module = sys.modules['rlm.bash']
+def slow(owner, name):
+    original = getattr(owner, name)
+    def wrapper(*args, **kwargs):
+        result = original(*args, **kwargs)
+        setattr(owner, name, original)
+        # Le shell existe mais attend le feu vert : la commande n'a pas encore pu écrire ses PID.
+        if name == '_record_journal': open(${JSON.stringify(pidfile)}, 'w').write(f'{args[0]} {args[0]}')
+        while not os.path.exists(${JSON.stringify(pidfile)}): time.sleep(0.01)
+        open(${JSON.stringify(inside)}, 'w').close()
+        time.sleep(1)
+        return result
+    setattr(owner, name, wrapper)
+slow(${target})
+await bash(${JSON.stringify(command)})`, controller.signal);
+      await until(() => existsSync(inside));
+      const pids = await readPids(pidfile);
+      controller.abort();
+      const result = await execution;
+      assert.equal(result.error?.ename, "KeyboardInterrupt", JSON.stringify(result.error));
+      // La commande suivante prouve aussi que les interruptions ne sont pas restées bloquées. Elle récolte un shell mort
+      // dont une trace d'erreur garderait l'objet Popen : pas récolté, il compterait comme vivant.
+      const next = await runtime.execute("import gc, signal\ngc.collect()\nr = await bash('echo suite')\n(r.output.strip(), signal.pthread_sigmask(signal.SIG_BLOCK, ()))");
+      assert.equal(next.result, "('suite', set())", JSON.stringify(next.error));
+      await until(() => pids.every(gone));
+    } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+  })));
 });
 
 test("bash : fermeture et crash brutal du kernel nettoient groupes, descendants et scratch", posix, async () => {
@@ -229,8 +375,7 @@ test("bash : fermeture et crash brutal du kernel nettoient groupes, descendants 
       const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`);
       // Attach rejection handler before intentionally killing the transport.
       const settled = execution.then(value => value.status, () => "transport-error");
-      await until(() => existsSync(pidfile));
-      const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+      const pids = await readPids(pidfile);
       if (mode === "crash") runtime.process.kill("SIGKILL");
       await runtime.close();
       assert.equal(await settled, mode === "crash" ? "transport-error" : "error");

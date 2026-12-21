@@ -2,7 +2,7 @@ import { childSandbox, sandboxAtStartup } from "./child-sandbox.ts";
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
-import { interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "./cli-options.ts";
+import { childLimits, interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "./cli-options.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
@@ -47,8 +47,8 @@ For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use
 opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
 In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
-By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set it to 'max'.
-Up to ${LIMITS.concurrent} concurrent leaf agents and ${LIMITS.children} total. Output uses the native model/provider limit. The harness sets no call cap or global timeout. Press Ctrl-C to stop.`;
+By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set another level.
+OCTAVE_MAX_CONCURRENT_CHILDREN=${LIMITS.concurrent} and OCTAVE_MAX_CHILDREN=${LIMITS.children} set the limits on concurrent child agents and on launches per request. Output uses the native model/provider limit. The harness sets no call cap or global timeout. Press Ctrl-C to stop.`;
 
 async function main(): Promise<void> {
   if (process.argv[2] === "--attach") {
@@ -143,6 +143,7 @@ async function main(): Promise<void> {
     return Number(raw);
   };
   const checkpointEvery = interval("OCTAVE_CHECKPOINT_EVERY", 1), timeoutMs = 1000 * interval("OCTAVE_SNAPSHOT_TIMEOUT", 30);
+  const limits = childLimits(process.env);
   const retrySettings = modelRetrySettings(parsed, process.env, preferences);
   Object.assign(providerRetry, retrySettings.provider);
   if (Number(process.env.OCTAVE_PROVIDER_RETRIES) > 0) {
@@ -207,7 +208,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
-      routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
+      routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       childKernel: await childSandbox(sandbox.session),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),

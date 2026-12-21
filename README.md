@@ -34,11 +34,11 @@
 
 ## A software factory in one cell
 
-> Take GitLab ticket 123 to a merged MR. Stop if it isn't ready. Route it by type. Give the dev two rounds with Sol, then Astra if review still refuses. Run the tests before merging.
+> Take GitLab ticket 123 to a merged MR. Stop if it isn't ready. Route it by type. Give the dev two rounds with Sol, then Astra if review still refuses. Run the tests in a VM before merging. If a step refuses, stop and tell me: don't run the code here or merge anyway.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/en/octave-factory-mobile.svg">
-  <img src="assets/en/octave-factory.svg" alt="The agent fetches the ticket with glab. decide() checks whether it is ready and what kind of change it asks for, then routes it as a bug, a feature or docs. In a VM, each worker has its own authorize() filter. Dev and review run up to three rounds: Sol, Sol, then Astra. The principal runs the tests and merges.">
+  <img src="assets/en/octave-factory.svg" alt="The agent fetches the ticket with glab. decide() checks whether it is ready and what kind of change it asks for, then routes it as a bug, a feature or docs. In a VM, each worker has its own authorize() filter. Dev and review run up to three rounds: Sol, Sol, then Astra. A read-only worker runs the tests in its own VM. The principal merges.">
 </picture>
 
 ```python
@@ -48,10 +48,19 @@ ROUTES = {                        # the shape of the run depends on the ticket
     "feature": ("Find where the feature belongs.", [SOL, SOL, ASTRA]),
     "docs":    ("List the pages to update.", [SOL]),
 }
-STAGE = "git add -A && git reset -q -- .harness-state"   # never commit Octave's state
+# Git on the host must not run the project's hooks
+NO_HOOKS = ("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath"
+            " GIT_CONFIG_VALUE_0=/dev/null")
+STAGE = f"{NO_HOOKS}; git add -A && git reset -q -- .harness-state"   # never commit Octave's state
 
 def step(name, kind="step"):      # each call becomes a row in the Workflows panel
     return observe(kind=kind, name=name)(task.run)
+
+def handoff(artifact):            # how a worker returns data the cell can read
+    return f"Submit with await task.finish(dict(status='done', artifact={artifact}, checks=[], remaining=[]))"
+
+def fields(result):               # a missing or malformed artifact is empty
+    return result.artifact if isinstance(result.artifact, dict) else {}
 
 @observe(kind="workflow", name="Software factory")
 async def factory(iid):
@@ -72,29 +81,43 @@ async def factory(iid):
     for model in models:          # Sol, Sol again, then Astra
         todo = f"Implement the ticket.\n{findings}\nStill blocking: {blocking}"
         await step(f"Dev · {model}")(todo, model=model, authorize=edit_code)
-        diff = (await bash(f"{STAGE} && git diff --cached")).output[-30000:]
+        staged = await bash(f"{STAGE} && git diff --cached")
+        if staged.exit_code:
+            return "git failed"
+        diff = staged.output[-30000:]
         review = await step("Review", "validation")(f"Review this diff.\n{diff}",
-                                                     deliverable="{'blocking': [...]}",
+                                                     deliverable=handoff("dict(blocking=[…])"),
                                                      authorize=read_only)
-        verdict = review.artifact if isinstance(review.artifact, dict) else {}
-        blocking = verdict.get("blocking", ["no verdict"])
+        blocking = fields(review).get("blocking", ["no verdict"])
         if not blocking:
             break
     else:
         return "review refused"
-    if (await bash("npm run test")).exit_code:
+    # The worker's code only ever runs in a VM, never on the host
+    tests = await step("Tests", "validation")("Run npm run test once. Fix nothing.",
+                                              deliverable=handoff("dict(exit_code=…)"),
+                                              authorize=read_only)
+    if fields(tests).get("exit_code") != 0:
         return "tests failed"
-    await bash(f"git switch -c ticket-{iid} && git commit -qm 'Fix #{iid}'")
     # --fill pushes the branch; while a pipeline runs, glab merges once it passes
-    return (await bash("glab mr create --fill --yes && glab mr merge --yes")).output
+    return (await bash(f"{NO_HOOKS}; git switch -c ticket-{iid} && git commit -qm 'Fix #{iid}'"
+                       " && glab mr create --fill --yes && glab mr merge --yes")).output
 
 await factory(123)
 ```
 
-**Every decision in this run is code the agent wrote.** The readiness threshold, the route for each kind of ticket, the model for each round and the permissions of each worker are plain Python. Ask for another policy and the agent rewrites the cell. There is no configuration file to edit. The reviewer only sees the diff, never the dev's summary, and a missing verdict counts as a refusal. The ticket and the diff are cut to fit a child prompt, which holds 32,768 characters. The filters `read_only` and `edit_code` are defined [below](#permissions-written-per-worker).
+**Every decision in this run is code the agent wrote.** The readiness threshold, the route for each kind of ticket, the model for each round and the permissions of each worker are plain Python. Ask for another policy and the agent rewrites the cell. There is no configuration file to edit. The reviewer only sees the diff, never the dev's summary, and a missing verdict or exit code counts as a refusal. The ticket and the diff are cut to fit a child prompt, which holds 32,768 characters. The filters `read_only` and `edit_code` are defined [below](#permissions-written-per-worker).
+
+**In this run, code written by a worker never runs on the host.** Anyone can write a ticket, so its code and tests run only in a VM, where the test worker cannot change the project or reach the web. This holds as long as the VM and its filters do, and as long as the principal stops when the cell refuses. The principal is not sandboxed: in a trial without the last sentence of the request, it ran the failing tests on the host and merged by hand. Three things stay on the host:
+
+- `glab`, because it holds your GitLab login. It only gets the ticket number and the commit.
+- `git`, because a VM that can write `.git` could plant a hook for your next commit. `NO_HOOKS` turns off hooks here, since a `pre-commit` or `pre-push` hook often runs the project's code. If yours matter, run their checks in the test worker, and add `git lfs push` before `glab mr create` if you use Git LFS. Your own Git configuration still applies: no command it names (filter, `textconv`, `core.fsmonitor`) may come from `src/` or `tests/`.
+- The `authorize=` filters, which the principal writes.
+
+A passing run is a signal, not a proof: the dev can edit the tests, and a model reports the exit code. In GitLab, require a successful pipeline before merging.
 
 > [!NOTE]
-> This cell is an example of what the agent can write, not a built-in command. To run it, sign in to `glab` and run children in the [Gondolin VM](#sandbox-children-in-a-micro-vm). Give Octave an API key for the decision model: `npm run chat` reads it from `.env.local`, while `npm run chatgpt` ignores API keys.
+> This cell is an example of what the agent can write, not a built-in command. To run it, sign in to `glab` and run children in the [Gondolin VM](#sandbox-children-in-a-micro-vm). Give Octave an API key for the decision model: `npm run chat` reads it from `.env.local`, while `npm run chatgpt` ignores API keys. The VM runs Linux with Node.js and npm, and reads your `node_modules`: packages with macOS binaries (esbuild, for example) fail there, and so do test runners that write inside the project. Neither falls back to the host.
 
 ### Gates the agent scripts
 
@@ -130,6 +153,8 @@ def edit_code(action):            # read like read_only, write src/ and tests/
         return action.method == "GET" and action.origin == "https://registry.npmjs.org"
     writable = ("/tmp/workspace/src", "/tmp/workspace/tests")
     editable = any(action.path.is_relative_to(folder) for folder in writable)
+    if "/.git" in str(action.path).lower():   # a nested repo's config runs commands on the host
+        editable = False
     return read_only(action) or (action.operation == "write" and editable)
 ```
 
@@ -138,7 +163,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
   <img src="assets/en/octave-authorize.svg" alt="A reviewer runs in a Gondolin VM. Its read_only filter runs on the host: reading src/parser.ts and listing tests/ are allowed. Writing src/parser.ts, reading .env and posting to GitLab are denied.">
 </picture>
 
-**Octave copies the filter at launch and evaluates it on the host** for every file access and HTTP request. Only `True` allows. An error, a timeout or any other answer denies. The GitLab login stays on the host: the principal keeps `glab`, the push and the merge.
+**Octave copies the filter at launch and evaluates it on the host** for every file access and HTTP request. Only `True` allows. An error, a timeout or any other answer denies. The GitLab login stays on the host: the principal keeps `glab`, the push and the merge. `edit_code` refuses every `.git*` name because `git add` on the host obeys the configuration of a repository nested in `src/`, which can name a command to run.
 
 ### Watch it, steer it
 
@@ -151,7 +176,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
 
 **The agent manages its workers from code.** `task.spawn` returns a handle `h` while the worker runs. `await task.collect(h)` reads it without waiting, `await task.steer(h, "…")` redirects it mid-task and `await task.cancel(h)` stops it. `await task.list()` lists every worker and its status, and a worker started with `keep=True` can take another round with `task.follow_up`. In the web page, the agent can also draw its own live dashboard: a widget subscribes to `workflows` and `agents`. Widgets and their handlers come back when the session is resumed.
 
-**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
+**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. If that cell is waiting on workers, the wait stops right away and the workers keep running. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
 
 ## Quickstart
 
@@ -415,7 +440,7 @@ A sandboxed child has full access to its folder, mounted at `/tmp/workspace`, an
 > [!IMPORTANT]
 > In local mode, Python and Bash run with your account’s permissions. A fork’s working copy does not restrict those permissions. The principal always runs locally. Use trusted projects and resume only your own saved sessions.
 
-By default, the entire agent tree can run up to four children at once, start eight per request, and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
+By default, the entire agent tree can run up to four children at once (`OCTAVE_MAX_CONCURRENT_CHILDREN`), start eight per request (`OCTAVE_MAX_CHILDREN`), and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
 
 ---
 

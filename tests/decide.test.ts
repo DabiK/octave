@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -305,7 +306,7 @@ test("Au plus huit décisions partent en même temps", { timeout: 30000 }, async
     inFlight--;
     return answer(model, context, options);
   };
-  const until = async (condition: () => boolean) => { while (!condition()) await new Promise(resolve => setTimeout(resolve, 5)); };
+  const until = async (condition: () => boolean) => { while (!condition()) await delay(5, undefined, { signal: t.signal }); };
   // Libère une décision à la fois, une fois la file pleine, après avoir laissé à un appel de trop le temps d'arriver.
   const pump = (async () => {
     while (released < total) {
@@ -348,7 +349,7 @@ rs = await asyncio.gather(*[decide({'n': i}, choices=['bug', 'question']) for i 
 assert all(r.choice == 'bug' for r in rs)
 print('ok')`], classify);
   const running = session.runTurn("annuler").catch(() => undefined);
-  while (started < LIMITS.decisions) await new Promise(resolve => setTimeout(resolve, 5));
+  while (started < LIMITS.decisions) await delay(5, undefined, { signal: t.signal });
   await new Promise(resolve => setTimeout(resolve, 50));
   // Interrompre le tour garde le kernel : la cellule est annulée, avec ses décisions en vol et en file.
   session.interrupt();

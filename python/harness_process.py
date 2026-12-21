@@ -5,6 +5,31 @@ from rlm import bash as _bash, host_request
 from harness_record import Record
 
 
+class _Finished:
+    """The result of a command that ended, in a kernel that did not run it."""
+    running = False
+
+    def __init__(self, result, text):
+        self.result = result
+        # Un descendant a pu écrire après la fin de la commande : tail() le montre, le résultat non.
+        self.text = result.output if text == result.output else text
+
+    def poll(self):
+        return self.result
+
+    def tail(self, lines):
+        return "\n".join(self.text.splitlines()[-lines:])
+
+    def kill(self, grace=None):
+        """Nothing is left to stop, and the pid may belong to another process by now."""
+
+    async def _wait(self):
+        return self.result
+
+    def __await__(self):
+        return self._wait().__await__()
+
+
 class Job:
     """Background command. Await j.status(), j.tail(30), j.wait(timeout=30), j.stop() or j.notify_on_exit()."""
 
@@ -13,8 +38,14 @@ class Job:
         self.pid = self._handle.pid  # détacher la durée de vie du processus de celle de l'attente
         self._notification = None
 
-    def __reduce__(self):
-        raise TypeError("This process belongs to the current kernel and cannot be transferred.")
+    def __getstate__(self):
+        # Lire les champs privés : poll() et tail() retireraient l'avis de fin de commande.
+        handle = self._handle
+        if not isinstance(handle, _Finished):
+            if not handle._done.is_set() or not handle._reaped:
+                raise TypeError("This process, or one it started, is still running in the current kernel and cannot be transferred.")
+            handle = _Finished(handle._result, handle._buffer.text())
+        return {"_handle": handle, "pid": self.pid, "_notification": None}
 
     def __repr__(self):
         return f"Job(pid={self.pid}, running={self._handle.running})"

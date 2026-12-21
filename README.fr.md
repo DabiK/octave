@@ -34,11 +34,11 @@
 
 ## Une usine logicielle dans une cellule
 
-> Emmène le ticket GitLab 123 jusqu’à une MR fusionnée. Arrête-toi s’il n’est pas prêt. Oriente-le selon sa nature. Donne deux tours au dev avec Sol, puis passe à Astra si la revue refuse encore. Lance les tests avant de fusionner.
+> Emmène le ticket GitLab 123 jusqu’à une MR fusionnée. Arrête-toi s’il n’est pas prêt. Oriente-le selon sa nature. Donne deux tours au dev avec Sol, puis passe à Astra si la revue refuse encore. Lance les tests dans une VM avant de fusionner. Si une étape refuse, arrête-toi et dis-le-moi : ne lance pas le code ici et ne fusionne pas quand même.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/octave-usine-mobile.svg">
-  <img src="assets/octave-usine.svg" alt="L’agent récupère le ticket avec glab. decide() vérifie s’il est prêt et de quelle nature est le changement, puis l’oriente : bug, feature ou docs. Dans une VM, chaque worker a son propre filtre authorize(). Dev et revue s’enchaînent en trois tours au plus : Sol, Sol, puis Astra. Le principal lance les tests et fusionne.">
+  <img src="assets/octave-usine.svg" alt="L’agent récupère le ticket avec glab. decide() vérifie s’il est prêt et de quelle nature est le changement, puis l’oriente : bug, feature ou docs. Dans une VM, chaque worker a son propre filtre authorize(). Dev et revue s’enchaînent en trois tours au plus : Sol, Sol, puis Astra. Un worker en lecture seule lance les tests dans sa propre VM. Le principal fusionne.">
 </picture>
 
 ```python
@@ -48,10 +48,19 @@ ROUTES = {                        # la forme du flux dépend du ticket
     "feature": ("Trouve où la fonctionnalité doit s’insérer.", [SOL, SOL, ASTRA]),
     "docs":    ("Liste les pages à mettre à jour.", [SOL]),
 }
-STAGE = "git add -A && git reset -q -- .harness-state"   # l’état d’Octave hors des commits
+# sur l’hôte, Git ne doit pas lancer les hooks du projet
+NO_HOOKS = ("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath"
+            " GIT_CONFIG_VALUE_0=/dev/null")
+STAGE = f"{NO_HOOKS}; git add -A && git reset -q -- .harness-state"   # l’état d’Octave hors des commits
 
 def step(name, kind="step"):      # chaque appel devient une ligne du panneau Workflows
     return observe(kind=kind, name=name)(task.run)
+
+def handoff(artifact):            # comment un worker rend des données lisibles par la cellule
+    return f"Remets avec await task.finish(dict(status='done', artifact={artifact}, checks=[], remaining=[]))"
+
+def fields(result):               # un artefact absent ou mal formé est vide
+    return result.artifact if isinstance(result.artifact, dict) else {}
 
 @observe(kind="workflow", name="Usine logicielle")
 async def factory(iid):
@@ -72,29 +81,43 @@ async def factory(iid):
     for model in models:          # Sol, encore Sol, puis Astra
         todo = f"Implémente le ticket.\n{findings}\nEncore bloquant : {blocking}"
         await step(f"Dev · {model}")(todo, model=model, authorize=edit_code)
-        diff = (await bash(f"{STAGE} && git diff --cached")).output[-30000:]
+        staged = await bash(f"{STAGE} && git diff --cached")
+        if staged.exit_code:
+            return "échec de git"
+        diff = staged.output[-30000:]
         review = await step("Revue", "validation")(f"Relis ce diff.\n{diff}",
-                                                    deliverable="{'blocking': [...]}",
+                                                    deliverable=handoff("dict(blocking=[…])"),
                                                     authorize=read_only)
-        verdict = review.artifact if isinstance(review.artifact, dict) else {}
-        blocking = verdict.get("blocking", ["aucun verdict"])
+        blocking = fields(review).get("blocking", ["aucun verdict"])
         if not blocking:
             break
     else:
         return "revue refusée"
-    if (await bash("npm run test")).exit_code:
+    # le code du worker ne tourne que dans une VM, jamais sur l’hôte
+    tests = await step("Tests", "validation")("Lance npm run test une fois. Ne corrige rien.",
+                                              deliverable=handoff("dict(exit_code=…)"),
+                                              authorize=read_only)
+    if fields(tests).get("exit_code") != 0:
         return "tests en échec"
-    await bash(f"git switch -c ticket-{iid} && git commit -qm 'Corrige #{iid}'")
     # --fill pousse la branche ; si un pipeline tourne, glab fusionne quand il passe
-    return (await bash("glab mr create --fill --yes && glab mr merge --yes")).output
+    return (await bash(f"{NO_HOOKS}; git switch -c ticket-{iid} && git commit -qm 'Corrige #{iid}'"
+                       " && glab mr create --fill --yes && glab mr merge --yes")).output
 
 await factory(123)
 ```
 
-**Chaque décision de ce flux est du code écrit par l’agent.** Le seuil de préparation, la route de chaque nature de ticket, le modèle de chaque tour et les permissions de chaque worker sont du Python ordinaire. Demandez une autre politique : l’agent réécrit la cellule, sans fichier de configuration à modifier. Le relecteur ne voit que le diff, jamais le résumé du dev, et un verdict absent compte comme un refus. Le ticket et le diff sont coupés pour tenir dans la consigne d’un enfant, limitée à 32 768 caractères. Les filtres `read_only` et `edit_code` sont définis [plus bas](#des-permissions-écrites-pour-chaque-worker).
+**Chaque décision de ce flux est du code écrit par l’agent.** Le seuil de préparation, la route de chaque nature de ticket, le modèle de chaque tour et les permissions de chaque worker sont du Python ordinaire. Demandez une autre politique : l’agent réécrit la cellule, sans fichier de configuration à modifier. Le relecteur ne voit que le diff, jamais le résumé du dev, et un verdict ou un code de sortie absent compte comme un refus. Le ticket et le diff sont coupés pour tenir dans la consigne d’un enfant, limitée à 32 768 caractères. Les filtres `read_only` et `edit_code` sont définis [plus bas](#des-permissions-écrites-pour-chaque-worker).
+
+**Dans ce flux, le code écrit par un worker ne tourne jamais sur l’hôte.** N’importe qui peut rédiger un ticket : son code et ses tests ne tournent donc que dans une VM, où le worker de test ne peut ni modifier le projet ni joindre le web. Cela vaut tant que la VM et ses filtres tiennent, et tant que le principal s’arrête quand la cellule refuse. Lui n’est pas isolé : lors d’un essai sans la dernière phrase de la demande, il a lancé les tests en échec sur l’hôte et fusionné à la main. Trois choses restent sur l’hôte :
+
+- `glab`, parce qu’il détient votre connexion GitLab. Il ne reçoit que le numéro du ticket et le commit.
+- `git`, parce qu’une VM capable d’écrire dans `.git` pourrait y poser un hook pour votre prochain commit. `NO_HOOKS` coupe ici les hooks, car un `pre-commit` ou un `pre-push` lance souvent le code du projet. Si les vôtres comptent, faites faire leurs contrôles par le worker de test, et ajoutez `git lfs push` avant `glab mr create` si vous utilisez Git LFS. Votre propre configuration Git s’applique toujours : aucune commande qu’elle désigne (filtre, `textconv`, `core.fsmonitor`) ne doit venir de `src/` ou de `tests/`.
+- Les filtres `authorize=`, que le principal écrit.
+
+Des tests qui passent sont un signal, pas une preuve : le dev peut les modifier, et c’est un modèle qui rapporte le code de sortie. Dans GitLab, exigez un pipeline réussi avant la fusion.
 
 > [!NOTE]
-> Cette cellule montre ce que l’agent peut écrire ; ce n’est pas une commande intégrée. Pour la lancer, connectez `glab` et faites tourner les enfants dans la [VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental). Donnez à Octave une clé API pour le modèle de décision : `npm run chat` la lit dans `.env.local`, alors que `npm run chatgpt` ignore les clés API.
+> Cette cellule montre ce que l’agent peut écrire ; ce n’est pas une commande intégrée. Pour la lancer, connectez `glab` et faites tourner les enfants dans la [VM Gondolin](#isoler-les-enfants-dans-une-micro-vm-expérimental). Donnez à Octave une clé API pour le modèle de décision : `npm run chat` la lit dans `.env.local`, alors que `npm run chatgpt` ignore les clés API. La VM tourne sous Linux avec Node.js et npm, et lit vos `node_modules` : les paquets avec des binaires macOS (esbuild, par exemple) y échouent, comme les lanceurs de tests qui écrivent dans le projet. Rien ne se rabat sur l’hôte.
 
 ### Des portes de décision scriptées
 
@@ -130,6 +153,8 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
         return action.method == "GET" and action.origin == "https://registry.npmjs.org"
     writable = ("/tmp/workspace/src", "/tmp/workspace/tests")
     editable = any(action.path.is_relative_to(folder) for folder in writable)
+    if "/.git" in str(action.path).lower():   # la config d’un dépôt imbriqué lance des commandes sur l’hôte
+        editable = False
     return read_only(action) or (action.operation == "write" and editable)
 ```
 
@@ -138,7 +163,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
   <img src="assets/octave-autorisations.svg" alt="Un relecteur tourne dans une VM Gondolin. Son filtre read_only s’exécute sur l’hôte : lire src/parser.ts et lister tests/ sont autorisés. Écrire src/parser.ts, lire .env et envoyer une requête à GitLab sont refusés.">
 </picture>
 
-**Octave copie le filtre au lancement et l’évalue sur l’hôte** pour chaque accès à un fichier et chaque requête HTTP. Seul `True` autorise. Une erreur, un délai dépassé ou toute autre réponse refuse. La connexion GitLab reste sur l’hôte : le principal garde `glab`, le push et la fusion.
+**Octave copie le filtre au lancement et l’évalue sur l’hôte** pour chaque accès à un fichier et chaque requête HTTP. Seul `True` autorise. Une erreur, un délai dépassé ou toute autre réponse refuse. La connexion GitLab reste sur l’hôte : le principal garde `glab`, le push et la fusion. `edit_code` refuse tout nom en `.git*`, car sur l’hôte `git add` obéit à la configuration d’un dépôt imbriqué dans `src/`, qui peut désigner une commande à lancer.
 
 ### Suivre et réorienter le flux
 
@@ -151,7 +176,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
 
 **L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`. Les widgets et leurs gestionnaires reviennent quand la session est reprise.
 
-**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
+**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Si cette cellule attend des workers, l’attente s’arrête tout de suite et les workers continuent. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
 
 ## Démarrage
 
@@ -480,7 +505,7 @@ Le [contrat `Authorize`](src/ports/authorize.ts) reçoit les métadonnées de l�
 > [!IMPORTANT]
 > En mode local, Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Le principal tourne toujours en local. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
 
-Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lancements par demande et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
+Par défaut, l’arbre d’agents accepte quatre enfants simultanés (`OCTAVE_MAX_CONCURRENT_CHILDREN`), huit lancements par demande (`OCTAVE_MAX_CHILDREN`) et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
 
 ---
 

@@ -53,9 +53,9 @@ export class AgentsView {
     return thread.locator(":scope > .thread-items > *, :scope > :not(.thread-items)");
   }
 
-  /** Ligne d'activité en bas du fil : « Réflexion… » pour la session, « ouvrier travaille… » pour un worker. */
+  /** Ligne d'activité en bas du fil ouvert : « Thinking… », « ouvrier is working… » ou un nouvel essai en attente. */
   activityLine(text: string): Locator {
-    return text === "Thinking…" ? this.app.thread.thinking : this.workerThread.getByText(text, { exact: true });
+    return this.app.thread.root.or(this.workerThread).getByText(text, { exact: true });
   }
 
   /** Ligne d'attente d'un nouvel essai, en bas du fil de l'agent concerné. */

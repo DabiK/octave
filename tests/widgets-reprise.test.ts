@@ -1840,16 +1840,16 @@ test("les avertissements de widgets et de repli se cumulent", limit, async t => 
   await old.session.runTurn("un");
   await old.session.runTurn("deux");
   await old.close();
-  assert.ok(existsSync(join(old.resumeDir, "previous.json")), "génération complète antérieure conservée");
-  const current = generationDir(old.resumeDir);
-  const widgetsPath = join(current, "widgets.json");
+  // La dernière génération est illisible : la reprise se replie sur la copie complète, dont les widgets ont changé.
+  writeFileSync(join(generationDir(old.resumeDir), "transcript.json"), "{");
+  const { version } = JSON.parse(readFileSync(join(old.resumeDir, "previous.json"), "utf8")) as { version: string };
+  const widgetsPath = join(old.resumeDir, version, "widgets.json");
   const row = JSON.parse(readFileSync(widgetsPath, "utf8")) as { widgets: WidgetState[] };
   row.widgets[0]!.data = { n: 42 };
   writeFileSync(widgetsPath, JSON.stringify(row) + "\n");
   const base = await load(old.id);
-  assert.deepEqual(base.skipped, ["gen"]);
   assert.match(base.warning ?? "", /Widgets were not restored/);
-  assert.match(base.warning ?? "", /Latest Python snapshot incomplete/);
+  assert.match(base.warning ?? "", /Resuming from the previous complete generation/);
 });
 
 test("une sauvegarde au repos occupée reste silencieuse et ne change pas saved", limit, async t => {

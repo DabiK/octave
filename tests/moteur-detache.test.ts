@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
@@ -374,18 +376,24 @@ test("le moteur démarre sur le modèle et l'effort donnés au lancement", { tim
     assert.throws(() => parseSubagentsArgs(args), /Usage/, args.join(" "));
 
   const root = mkdtempSync(join(tmpdir(), "harness-moteur-choix-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let engine: ChildProcess | undefined;
+  // Un arrêt demandé, pas SIGKILL : le moteur ferme son Python et efface lui-même ses dossiers.
+  t.after(async () => {
+    if (engine?.kill("SIGTERM")) await once(engine, "exit");
+    const left = readdirSync(join(root, ".octave/runtime"));
+    rmSync(root, { recursive: true, force: true });
+    assert.deepEqual(left, []);
+  });
   writePreferences(join(root, "auth"), { model: "openai/gpt-4.1", effort: "medium" });
   const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
   const env = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
-    HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+    HOME: root, HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
   const run = (args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: root, env, encoding: "utf8", timeout: 30_000 });
 
-  const engine = spawn(process.execPath, [cli, "--serve", "--model", "openai/gpt-4o-mini", "--effort", "low"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-  t.after(() => { engine.kill("SIGKILL"); });
+  engine = spawn(process.execPath, [cli, "--serve", "--model", "openai/gpt-4o-mini", "--effort", "low"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   const file = await new Promise<string>((done, fail) => {
-    createInterface({ input: engine.stdout! }).on("line", line => { const path = /^Connection file: (.+)$/.exec(line)?.[1]; if (path) done(path); });
-    engine.once("exit", code => fail(new Error(`moteur sorti (${code})`)));
+    createInterface({ input: engine!.stdout! }).on("line", line => { const path = /^Connection file: (.+)$/.exec(line)?.[1]; if (path) done(path); });
+    engine!.once("exit", code => fail(new Error(`moteur sorti (${code})`)));
   });
   const access = JSON.parse(readFileSync(file, "utf8")) as { url: string; token: string };
   const socket = new WebSocket(`${access.url}?token=${access.token}`);

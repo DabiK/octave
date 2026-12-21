@@ -335,7 +335,7 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
       const addWarning = (message: string) => { base.warning = base.warning ? `${base.warning} ${message}` : message; };
       if (pointer === "receipt") addWarning("Pointer unavailable. Recovered the verified generation from the receipt.");
       else if (pointer !== pointerName) addWarning("Resuming from the previous complete generation. Check the effects of more recent actions before retrying.");
-      else if (!completeCopy(base) && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Latest Python snapshot incomplete. To access an earlier generation, use --resume " + id + "@complete.");
+      else if (!base.snapshot && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Latest Python snapshot missing. To access an earlier generation, use --resume " + id + "@complete.");
       return base;
     } catch (cause) {
       if (cause instanceof UnsafeEntry) throw cause;

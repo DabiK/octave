@@ -337,7 +337,8 @@ test("un fork part de l'historique compacté", limits, async t => {
   });
   assert.equal(await h.session.runTurn("Crée trois branches."), "Branches terminées");
   assert.deepEqual([...branches.values()], [2, 2, 2]);
-  assert.equal(h.events().filter(event => event.type === "context_gauge" && event.agentId !== "main").length, 0);
+  const gauges = h.events().filter(event => event.type === "context_gauge").map(event => event.agentId);
+  assert.deepEqual([...new Set(gauges)], ["main", "child:1", "child:2", "child:3"], "chaque branche tient sa propre jauge");
 });
 
 test("la reprise retrouve l'archive des synthèses", limits, async t => {
@@ -573,58 +574,30 @@ test("le seuil interactif réduit un premier lot qui dépasse le filet avec le s
   assert.equal(h.events().find(e => e.type === "compaction_finished")?.data.trigger, "net");
 });
 
-test("Pi sépare l’historique du tour en cours et compte les deux synthèses", limits, async t => {
+test("un tour coupé et l’historique qui le précède tiennent dans une seule synthèse", limits, async t => {
   const f = fixture(t);
   let agents = 0, summaries = 0;
   const h = await f.start((model, context, options) => {
     const text = JSON.stringify(context.messages);
     if (isSummary(options)) {
-      assert.match(text, /Premier tour.*Deuxième tour/);
-      if (++summaries === 1) {
-        assert.match(text, /HISTORIQUE-PI/);
-        assert.doesNotMatch(text, /ENTRÉE-ANCIENNE/);
-        return reply(model, "Passé vérifié", 160);
-      }
-      assert.match(text, /# Conversation.*ENTRÉE-ANCIENNE/);
-      assert.doesNotMatch(text, /HISTORIQUE-PI/);
-      return reply(model, "Étape en cours", 240);
+      summaries++;
+      assert.match(text, /HISTORIQUE-PI.*ENTRÉE-ANCIENNE/);
+      assert.doesNotMatch(text, /RÉCENT-r/);
+      return reply(model, "Passé vérifié, étape en cours", 160);
     }
     if (++agents === 1) return reply(model, "HISTORIQUE-PI " + "x".repeat(2000));
     if (agents === 2) return cell(model, "ancienne", longCell);
     if (agents === 3) return cell(model, "récente", "await compaction.compact()\nprint('RÉCENT-' + 'r'*1000)");
-    assert.match(text, /Passé vérifié.*Étape en cours.*RÉCENT-/);
+    assert.match(text, /Passé vérifié, étape en cours.*RÉCENT-/);
     assert.doesNotMatch(text, /HISTORIQUE-PI|ENTRÉE-ANCIENNE/);
     return reply(model, "Suite");
   });
   await h.session.runTurn("Premier tour.");
   assert.equal(await h.session.runTurn("Deuxième tour."), "Suite");
-  assert.equal(summaries, 2);
-  assert.equal(h.session.compaction!.lastSummaryUsage?.observed, 100);
+  assert.equal(summaries, 1);
   const inspection = await inspectSession(f.root, h.log.identity.sessionId);
   assert.equal((inspection.workers.main!.usage as { responses: number }).responses, agents + summaries);
   assert.equal(h.events().filter(e => e.type === "compaction_finished").length, 1);
-});
-
-test("une seconde synthèse tronquée conserve les deux usages et la vue précédente", limits, async t => {
-  const f = fixture(t);
-  let agents = 0, summaries = 0;
-  const h = await f.start((model, context, options) => {
-    if (isSummary(options)) return ++summaries === 1 ? reply(model, "Passé vérifié", 160) : reply(model, "Tronqué", 240, "length");
-    if (++agents === 1) return reply(model, "HISTORIQUE-PI " + "x".repeat(2000));
-    if (agents === 2) return cell(model, "ancienne", longCell);
-    if (agents === 3) return cell(model, "récente", "await compaction.compact()\nprint('RÉCENT-' + 'r'*1000)");
-    assert.match(JSON.stringify(context.messages), /HISTORIQUE-PI.*ENTRÉE-ANCIENNE.*RÉCENT-/);
-    return reply(model, "Suite");
-  });
-  await h.session.runTurn("Premier tour.");
-  assert.equal(await h.session.runTurn("Deuxième tour."), "Suite");
-  assert.equal(summaries, 2);
-  assert.equal(h.session.compaction!.status().current, null);
-  assert.equal(h.session.compaction!.lastSummaryUsage?.observed, 100);
-  const inspection = await inspectSession(f.root, h.log.identity.sessionId);
-  assert.equal((inspection.workers.main!.usage as { responses: number }).responses, agents + summaries);
-  const event = h.events().find(e => e.type === "compaction_refused");
-  assert.equal((event?.data.usage as { output: number }).output, 100);
 });
 
 test("une synthèse de secours refusée ne renvoie pas le contexte trop long", limits, async t => {

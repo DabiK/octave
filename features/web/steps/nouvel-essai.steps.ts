@@ -67,7 +67,7 @@ When("le tour du principal échoue sur une erreur {texte} de statut {int}", func
 
 Then("le fil annonce {texte} à la place de {texte}", async function (this: OctaveWorld, notice: string, replaced: string) {
   const agents = new AgentsView(this.app);
-  await expect(agents.retryNotice).toHaveText(notice);
+  await expect(agents.activityLine(notice)).toBeVisible();
   await expect(agents.activityLine(replaced)).toHaveCount(0);
 });
 

@@ -12,7 +12,7 @@ Source : [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/pr
 
 | Fichier | État | Rôle |
 |---|---|---|
-| `bash.py` | Identique à l’upstream | Cycle de vie des sous-processus lancés par `bash()` et `process()` |
+| `bash.py` | Modifié | Cycle de vie des sous-processus lancés par `bash()` et `process()` |
 | `_winjob.py`, `inbox_lifecycle.py` | Identiques à l’upstream | Imports requis par `bash.py` |
 | `file_guard.py` | Identique à l’upstream | Suivi des lectures, sans garantie de protection d’écriture |
 | `repl.py`, `repl.md` | Élagués | Kernel : exécution CPython, namespace, protocole JSONL, capture, interruptions, instantanés `dill` et arrêt |
@@ -27,6 +27,8 @@ Retiré de `repl.py` et `__init__.py` le 16 décembre 2026 :
 Réécrit dans `repl.py` le 17 décembre 2026 : la copie du namespace se fait nom par nom, en `dill` `recurse=False`, et un objet déjà sauvegardé par un nom précédent est désigné par une référence persistante (format `OCTAVE-KERNEL-SNAPSHOT-V3`, voir `repl.md`). Retirés avec elle : les requêtes de protocole `snapshot`, `restore` et `list_names`, que l’hôte n’envoyait jamais ; la copie finale sur fin de stdin, qui ne visait que la cible de ces requêtes ; le rattachement des fonctions aux globales vivantes (`_revive_with_live_globals`) ; et la lecture des formats V2 et antérieurs. Une copie d’un ancien format est signalée comme non restaurée.
 
 Ajouté dans `repl.py` le 18 décembre 2026 : `detached_context()`, un contexte sans cellule pour un travail qui appartient au kernel (le gestionnaire d'un widget). Ses requêtes hôte portent `detached: true`, et l'hôte ne les lie plus à la cellule qui tourne à leur arrivée.
+
+Modifié dans `bash.py` le 21 décembre 2026 : une interruption reçue entre le départ d'une commande et la suspension de son `await` lève `KeyboardInterrupt` dans l'étape en cours, sans passer par `CancelledError`. Avant, le groupe continuait de tourner. Elle est retenue pendant le lancement, puis la commande est tuée si la tâche qui l'a lancée finit interrompue avant que rien ne l'ait attendue ni utilisée. Un handle gardé sans aucun usage (`h = bash(...)`) est donc tué aussi si `KeyboardInterrupt` termine la tâche qui l'a créé.
 
 Les classes `RLM*` gardent leurs noms et leurs champs, `factory_task_busy` compris : les instantanés `dill` des sessions sauvegardées les référencent par chemin de module. Une variable sauvegardée qui contenait un objet factory ou harness ne se relit plus. Elle est signalée parmi les noms perdus, sans bloquer le reste de la reprise. « mcp » reste dans les noms jamais sauvegardés.
 

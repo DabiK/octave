@@ -8,6 +8,7 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { loadAgentResources } from "../src/agent-resources.ts";
 import { createModelAccess } from "../src/models.ts";
+import { childLimits } from "../src/cli-options.ts";
 import { AgentSession, LIMITS } from "../src/session.ts";
 
 // Catalogue réel, transport contrôlé uniquement dans les tests. Aucun appel réseau.
@@ -303,7 +304,8 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
     if (mainCalls === 2) {
       const events = createAssistantMessageEventStream();
       void ready.then(async () => {
-        for await (const event of textReply(model, "sans attendre cet enfant")) events.push(event);
+        // Une réponse libre garderait le tour ouvert : seule une remise laisse l'enfant derrière elle.
+        for await (const event of cell(model, "await task.finish(dict(status='done', artifact='sans attendre cet enfant', checks=[], remaining=[]))")) events.push(event);
         events.end();
       });
       return events;
@@ -320,7 +322,7 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
     },
   });
   try {
-    assert.equal(await session.runTurn("commencer"), "sans attendre cet enfant");
+    assert.equal(JSON.parse(await session.runTurn("commencer")).artifact, "sans attendre cet enfant");
     gone(childPid);
     assert.equal(JSON.parse(await session.runTurn("continuer")).artifact, 42);
     session.runtime.process.kill("SIGKILL");
@@ -466,7 +468,7 @@ await fails(rlm.spawn('task', name='unknown', model='openai/not-in-catalog'), 'U
 await fails(rlm.spawn('task', name='provider', model='anthropic/claude'), 'Provider anthropic is not configured')
 await fails(rlm.collect('unknown-child'), 'Unknown child agent')
 await fails(rlm.spawn('task', name='cwd', cwd='/tmp'), 'Unsupported spawn option')
-await fails(rlm.spawn('task', name='thinking', thinking='high'), 'thinking')
+await fails(rlm.spawn('task', name='thinking', thinking='wat'), 'thinking')
 models = await rlm.find_models('gpt-4.1', limit=3)
 assert models and all(m.provider == 'openai' for m in models)
 failed = await rlm.spawn('failure', name='failed')
@@ -582,6 +584,37 @@ except RuntimeError as error:
     assert 'per request' in str(error)
 else:
     raise AssertionError('limite totale attendue')`);
+    assert.equal(result.status, "ok", result.error?.traceback.join(""));
+  } finally { await session.close(); }
+});
+
+test("les limites d'enfants se règlent par l'environnement et leurs erreurs nomment le réglage", { timeout: 30_000 }, async () => {
+  for (const env of [{}, { OCTAVE_MAX_CHILDREN: "", OCTAVE_MAX_CONCURRENT_CHILDREN: " " }]) assert.deepEqual(childLimits(env), { children: 8, concurrent: 4 });
+  const raised = childLimits({ OCTAVE_MAX_CHILDREN: "10", OCTAVE_MAX_CONCURRENT_CHILDREN: "5" });
+  assert.deepEqual(raised, { children: 10, concurrent: 5 });
+  for (const name of ["OCTAVE_MAX_CHILDREN", "OCTAVE_MAX_CONCURRENT_CHILDREN"]) for (const value of ["0", "-1", "2.5", "many"]) {
+    assert.throws(() => childLimits({ [name]: value }), new RegExp(`${name} must be a positive integer`));
+  }
+  const stream: StreamFn = model => textReply(model, "terminé");
+  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { childLimits: raised });
+  try {
+    const result = await session.runtime.execute(`async def refused(operation, setting):
+    try:
+        await operation
+    except RuntimeError as error:
+        assert setting in str(error), str(error)
+    else:
+        raise AssertionError('limite attendue')
+for batch in range(2):
+    handles = [await task.spawn('task', name=f'w{batch}-{i}', keep=True) for i in range(5)]
+    if batch == 0:
+        await refused(task.spawn('task', name='overflow'), 'limit of 5 concurrent child agents (OCTAVE_MAX_CONCURRENT_CHILDREN)')
+        await refused(task.fork('task', name='overflow'), 'limit of 5 concurrent child agents (OCTAVE_MAX_CONCURRENT_CHILDREN)')
+    await task.wait(handles)
+    for h in handles:
+        await task.cancel(h)
+await refused(task.spawn('task', name='overflow'), 'limit of 10 child agents per request (OCTAVE_MAX_CHILDREN)')
+await refused(task.fork('task', name='overflow'), 'limit of 10 child agents per request (OCTAVE_MAX_CHILDREN)')`);
     assert.equal(result.status, "ok", result.error?.traceback.join(""));
   } finally { await session.close(); }
 });

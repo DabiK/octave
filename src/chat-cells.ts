@@ -129,7 +129,7 @@ export class ChatCells {
   detail(row: ObservedCell): string {
     return [this.summary(row), `Runtime ${row.runtime} · phase ${row.phase}`,
       "Limited TUI snapshot. Upstream omissions are unknown. Viewing it runs no code.",
-      row.captureTruncated ? "Host capture truncated (32,768 shared UTF-16 units)." : "Host capture not flagged as truncated.",
+      row.captureTruncated ? "Host capture truncated (32,768 UTF-16 units per channel)." : "Host capture not flagged as truncated.",
       "\n[code]\n" + row.code, "\n" + (row.channels || (row.status === "running" ? "Output available when the cell finishes." : "No output captured."))].join("\n");
   }
 }

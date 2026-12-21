@@ -288,12 +288,12 @@ assert 'child-only' not in p['text']
 await task.finish(r)`]);
     }
     const previous = context.messages.filter(m => m.role === 'toolResult');
-    if (!previous.length) return response(model, ["print('x'*6000 + 'child-only')"]);
+    if (!previous.length) return response(model, ["print('x'*6000 + 'child-only' + 'x'*6000)"]);
     assert.equal(previous.length, 1);
     assert.doesNotMatch(JSON.stringify(previous), /child-only/);
     // Bootstrap is cell-1; the child's output is cell-2 in its own runtime.
-    return response(model, [`p = await repl.read('cell-2', channel='stdout', offset=6000, limit=100)
-assert p['text'] == 'child-only\\n'
+    return response(model, [`p = await repl.read('cell-2', channel='stdout', offset=6000, limit=10)
+assert p['text'] == 'child-only'
 await task.finish(dict(status='done', artifact={'source': ${JSON.stringify(source)}}, checks=['retained child page'], remaining=[]))`]);
   } }, selector, undefined, { onTrace: e => traces.push(e) });
   await session.run('parent-output-source');

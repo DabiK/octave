@@ -73,7 +73,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
 - Si le dossier de connexion est trop permissif, le lancement général peut utiliser les clés de l’environnement. Le mode `npm run chatgpt` les ignore toujours. `/login` et `/logout` restent indisponibles pendant ce lancement.
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
-- Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage et un spawn peut demander explicitement `thinking='max'`.
+- Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
 Au démarrage du chat interactif ou du moteur, Octave vérifie l’accès du principal sans inférence. Avec une clé API, il demande le catalogue distant du fournisseur sélectionné. Avec une connexion ChatGPT, Pi renouvelle le jeton s’il arrive à expiration. Une réponse favorable affiche « Prêt ». En cas de refus, l’état « Accès refusé » est accompagné de la clé à vérifier ou de la commande `/login` à relancer. Si le réseau est indisponible, si le fournisseur ne répond pas au contrôle ou si Pi n’a pas eu besoin de renouveler le jeton, l’état est « Prêt (accès non vérifié) ». Le contrôle porte sur l'accès fournisseur. Les droits et quotas du modèle s’appliquent à l’inférence.
 
@@ -121,7 +121,7 @@ Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez 
 
 **F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
 
-**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. Les entrées redirigées restent séquentielles.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. S’il attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt pour qu’il lise la correction, et les workers continuent. `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme. Les entrées redirigées restent séquentielles.
 
 À la fin de chaque tour, le [bilan des tokens](tui.md#lire-le-bilan-des-tokens) indique le total du tour et le cumul de session, sous-agents et synthèses compris. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
 
@@ -360,6 +360,8 @@ Sans `model=`, Octave peut [choisir le worker selon la mission et les classement
 
 `await task.wait(h)` attend la remise sans limite de durée, même pour un worker de plusieurs minutes : inutile de boucler. `await task.wait(h, timeout=2)` attend au plus deux secondes, puis renvoie la remise disponible ou le statut `running`. Le worker continue dans ce dernier cas. Le délai va jusqu'à 24 jours, la plus longue minuterie de Node. Avec plusieurs cibles, le délai est commun et chaque cible conserve son propre résultat.
 
+Le principal peut aussi répondre sans attendre. Son tour reste alors ouvert tant que ses workers travaillent. Un message, une demande `/btw` avec réponse, une réponse à `user.ask`, un clic de widget qui le réveille ou la fin d’un worker lui rend la main. `await task.finish(…)` et l’interruption terminent le tour et arrêtent les workers encore actifs. Une commande ponctuelle (`npm start -- "…"`) rend la dernière réponse, donnée une fois les workers finis.
+
 `await task.finish(…)` rend une `Soumission` : les quatre champs remis et `pending`. La remise part à la fin du lot de cellules si toutes réussissent. Une exception dans une cellule du lot l'annule, même levée après `task.finish`, car l'agent ne la voit plus avant la fin. Le parent reçoit alors `status='error'`, et `r.error` cite la cellule du `task.finish`, la cellule en échec et le type d'exception, sans son texte. `print(r)` affiche `r.error` quand il existe et le début de `r.answer_text` pour une réponse libre.
 
 `await task.list()` liste les enfants directs, leur nom, leur modèle et leur statut de mission, sans charger les livrables. Chaque entrée peut servir de cible à `task.wait` ou `task.collect`. Une réponse libre donne `unstructured` et son texte se lit dans `r.answer_text`. Une mission déclarée `blocked` garde ce statut même après la fin de l’exécution. `await task.models("deepseek", limit=8)` recherche les modèles configurés. Pour en sélectionner un, passez son attribut `selector` à `model=`.
@@ -376,7 +378,7 @@ await task.follow_up(h, "Préciser le cas limite détecté")
 suite = await task.wait(h)
 ```
 
-Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
+Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
 
 Pour les anciennes cellules, ajoutez `from rlm import rlm` avant le premier appel à `rlm`. Seul `task` est préchargé pour déléguer. L’ancienne collecte indique la fin de l’exécution même si la mission est bloquée.
 
@@ -454,10 +456,10 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | Sujet | Comportement actuel |
 | :--- | :--- |
 | Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
-| Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
+| Délégation | 4 enfants simultanés et 8 lancements par demande, enfants terminés compris, partagés par tout l'arbre. `OCTAVE_MAX_CONCURRENT_CHILDREN` et `OCTAVE_MAX_CHILDREN` changent ces deux valeurs. Profondeur maximale par défaut : 2. |
 | Durée et appels | La CLI laisse la durée et le nombre d’appels du tour libres. Chaque appel a ses propres délais. Les limites réseau, fournisseur et de contexte restent applicables. Une erreur passagère du fournisseur est relancée 3 fois par défaut. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
-| Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |
+| Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. L’aperçu garde le début et la fin de chaque canal (stdout, stderr, résultat, erreur) et compte ce qu’il ne montre pas de la capture. Les 64 dernières captures (32 768 unités par canal) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a perdu le milieu du canal : une marque compte les unités manquantes à cet endroit, et l’aperçu donne ce compte par canal (`lost=`). |
 | Persistance | Le chat et le moteur sauvegardent la conversation du principal, les cellules retenues et les variables Python sérialisables. `--resume` repart de la dernière sauvegarde publiée de la session choisie. |
 | Compaction | Une synthèse peut perdre des détails. La jauge estime les ajouts depuis le dernier usage mesuré. Les archives privées occupent de la place sur disque. |
 | Plateformes | Windows reste non vérifié. |
