@@ -376,7 +376,7 @@ await task.follow_up(h, "Préciser le cas limite détecté")
 suite = await task.wait(h)
 ```
 
-Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les quatre agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
+Sans `keep=True`, la fermeture après réponse reste automatique. Avec cette option, le worker garde sa conversation, ses variables et une place parmi les agents simultanés jusqu’à la fin de la demande du parent. Une relance utilise le même budget et remplace sa dernière remise. `await task.cancel(h)` arrête un enfant actif ou libère un worker conservé. Sa dernière remise reste consultable. `await task.delete(h)` arrête aussi le worker, renvoie sa remise et retire son entrée de la liste. Le nombre de lancements déjà effectués reste inchangé. Une correction utilisateur s’adresse au principal, qui peut la transmettre aux workers concernés avec `task.steer`.
 
 Pour les anciennes cellules, ajoutez `from rlm import rlm` avant le premier appel à `rlm`. Seul `task` est préchargé pour déléguer. L’ancienne collecte indique la fin de l’exécution même si la mission est bloquée.
 
@@ -454,7 +454,7 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 | Sujet | Comportement actuel |
 | :--- | :--- |
 | Accès local | Python et Bash ont les droits du compte qui lance Octave. Les processus séparés ne constituent pas une sandbox. |
-| Délégation | 4 enfants simultanés et 8 admissions par demande, partagés par tout l'arbre. Profondeur maximale par défaut : 2. |
+| Délégation | 4 enfants simultanés et 8 lancements par demande, enfants terminés compris, partagés par tout l'arbre. `OCTAVE_MAX_CONCURRENT_CHILDREN` et `OCTAVE_MAX_CHILDREN` changent ces deux valeurs. Profondeur maximale par défaut : 2. |
 | Durée et appels | La CLI laisse la durée et le nombre d’appels du tour libres. Chaque appel a ses propres délais. Les limites réseau, fournisseur et de contexte restent applicables. Une erreur passagère du fournisseur est relancée 3 fois par défaut. |
 | Commandes Bash | Délai de 600 s par défaut ; `timeout=30` le remplace, `timeout=None` le désactive. Les appels Python directs à `subprocess` ne passent pas par cette façade. |
 | Sorties REPL | Aperçu de 4 096 unités UTF-16 par défaut. L’argument facultatif `preview_limit` de `python_repl` permet de choisir de 1 024 à 32 768 unités pour un seul appel, en-tête compris. Les 64 dernières captures (32 768 unités par cellule) se relisent avec `await repl.read("cell-3", limit=16000)` (1 à 32 768 par page). Une capture tronquée a déjà perdu des données. |

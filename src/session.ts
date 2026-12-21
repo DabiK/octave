@@ -116,6 +116,7 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
 /**
  * waitMs : plus grand délai d’une minuterie Node, pas une politique. Sans délai, une attente dure jusqu’à la remise.
  * decisions : appels `decide` en vol pour toute la session ; les suivants attendent dans l'ordre d'arrivée.
+ * children, concurrent : valeurs par défaut de `childLimits`.
  */
 export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
@@ -279,6 +280,8 @@ export interface SessionOptions {
   subagents?: SubagentPolicy;
   /** Main is depth zero. Spawned workers at the limit cannot delegate. */
   maxDepth?: 1 | 2;
+  /** Enfants par demande et enfants simultanés, pour tout l'arbre ; `LIMITS` par défaut. */
+  childLimits?: { children: number; concurrent: number };
   cwd?: string;
   /** Project resources by default. Fixed benchmark profiles explicitly select "none". */
   resourceDiscovery?: ResourceDiscovery;
@@ -1454,6 +1457,14 @@ export class AgentSession {
     return { encoded, start: launcher.startAuthorized.bind(launcher) };
   }
 
+  private checkChildLimits(): void {
+    const { children, concurrent } = this.options.childLimits ?? LIMITS;
+    if (this.admissions >= children) throw new AgentRunError(`Reached the limit of ${children} child agents per request (OCTAVE_MAX_CHILDREN).`);
+    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= concurrent) {
+      throw new AgentRunError(`Reached the limit of ${concurrent} concurrent child agents (OCTAVE_MAX_CONCURRENT_CHILDREN). Collect results before starting more.`);
+    }
+  }
+
   private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Child) {
     if (!this.acceptingChildren) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     const kwargs = data.kwargs;
@@ -1469,8 +1480,7 @@ export class AgentSession {
       const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
       if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
       if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-      if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
-      if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
+      this.checkChildLimits();
       return name;
     };
     let name = checkAdmission();
@@ -1555,8 +1565,7 @@ export class AgentSession {
     const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
     if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
     if (this.directChildren("main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-    if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
-    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
+    this.checkChildLimits();
     const brief = teamBrief(data.team_brief);
     let base: ForkBase, owned = false;
     if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }

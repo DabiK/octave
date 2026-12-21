@@ -8,6 +8,7 @@ import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import type { ProviderRetry } from "./model-retry.ts";
 import { MAX_MODEL_RETRIES, MAX_MODEL_RETRY_WAIT } from "./preferences.ts";
 import { EFFORT_LEVELS } from "./models.ts";
+import { LIMITS } from "./session.ts";
 
 /** Options precede the positional request; its text is preserved verbatim. */
 export function parseSubagentsArgs(input: string[]): { args: string[]; subagents: SubagentPolicy; subagentsExplicit?: true; maxDepth?: 1 | 2; resume?: { id?: string }; compaction?: CompactMode; modelRetries?: number; modelRetryMaxWait?: number;
@@ -110,20 +111,27 @@ export function widgetsEnabled(serve: { widgets?: boolean } | undefined, env: No
   return serve.widgets === true;
 }
 
+function positiveInteger(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const raw = env[name]?.trim();
+  if (!raw) return;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) throw new AgentRunError(`${name} must be a positive integer.`);
+  return value;
+}
+
+/** Enfants lancés par demande et enfants simultanés, pour tout l'arbre d'agents. */
+export function childLimits(env: NodeJS.ProcessEnv): { children: number; concurrent: number } {
+  return { children: positiveInteger(env, "OCTAVE_MAX_CHILDREN") ?? LIMITS.children,
+    concurrent: positiveInteger(env, "OCTAVE_MAX_CONCURRENT_CHILDREN") ?? LIMITS.concurrent };
+}
+
 /** `compactAt` : seuil préféré du compactage automatique, en jetons ; la fenêtre du modèle le borne. */
 export function interactiveCompaction(interactive: boolean, directory: string, mode: CompactMode, env: NodeJS.ProcessEnv, compactAt?: number): CompactionOptions | undefined {
   if (!interactive || mode === "off") return;
-  const integer = (name: string) => {
-    const raw = env[name]?.trim();
-    if (raw === undefined) return;
-    const value = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1) throw new AgentRunError(`${name} must be a positive integer.`);
-    return value;
-  };
   try {
-    const percentages = compactionPercentages({ invite: integer("OCTAVE_COMPACTION_INVITE"), net: integer("OCTAVE_COMPACTION_NET") });
+    const percentages = compactionPercentages({ invite: positiveInteger(env, "OCTAVE_COMPACTION_INVITE"), net: positiveInteger(env, "OCTAVE_COMPACTION_NET") });
     return { directory: join(directory, "compaction"), objective: "Continue the conversation with the user and handle their outstanding requests.",
-      useProviderUsage: true, percentages: { ...percentages, windowCap: integer("OCTAVE_CONTEXT_WINDOW"), ...(compactAt !== undefined ? { compactAt } : {}) } };
+      useProviderUsage: true, percentages: { ...percentages, windowCap: positiveInteger(env, "OCTAVE_CONTEXT_WINDOW"), ...(compactAt !== undefined ? { compactAt } : {}) } };
   } catch (error) { throw new AgentRunError((error as Error).message); }
 }
 
