@@ -176,7 +176,7 @@ def edit_code(action):            # lit comme read_only, écrit src/ et tests/
 
 **L’agent pilote ses workers depuis son code.** `task.spawn` rend une poignée `h` pendant que le worker tourne. `await task.collect(h)` le lit sans attendre, `await task.steer(h, "…")` le réoriente en cours de tâche et `await task.cancel(h)` l’arrête. `await task.list()` liste chaque worker et son statut, et un worker lancé avec `keep=True` peut reprendre un tour avec `task.follow_up`. Dans la page web, l’agent peut aussi dessiner son propre tableau de bord en direct : un widget s’abonne à `workflows` et à `agents`. Les widgets et leurs gestionnaires reviennent quand la session est reprise.
 
-**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
+**Vous gardez la main.** Une correction envoyée pendant le tour (`/steer` dans le terminal, la zone de saisie dans la page web) parvient à l’agent après la cellule en cours. Si cette cellule attend des workers, l’attente s’arrête tout de suite et les workers continuent. Répartissez le flux sur plusieurs cellules et vous pourrez le réorienter entre deux étapes. Dans le terminal, `/agents` suit n’importe quel worker.
 
 ## Démarrage
 
