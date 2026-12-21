@@ -1095,6 +1095,27 @@ test("deux publications partielles préservent la dernière copie complète", li
   assert.deepEqual(safe.skipped, []);
 });
 
+test("le retour à une ancienne copie complète n'est proposé que si Python manque en entier", limit, async t => {
+  const { start, load } = setup(t);
+  const scripts = ["avant = 1", "flux = (i for i in range(3))", "apres = 2"];
+  const old = await start(model => scripts.length ? cell(model, scripts.shift()!) : reply(model, "fin"));
+  await old.session.runTurn("complet");
+  await old.close();
+  // Un générateur ne se copie jamais : revenir en arrière ne le rend pas, et perdrait `apres`.
+  const partial = await load(old.id);
+  assert.deepEqual(partial.skipped, ["flux"]);
+  assert.equal(partial.warning, undefined);
+  assert.deepEqual((await load(old.id + "@complete")).skipped, []);
+  const dead = [["avant = 1"], ["import os; os._exit(1)"]];
+  let codes: string[] = [];
+  const lost = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "fin"));
+  for (codes of dead) await lost.session.runTurn("suite").catch(() => {});
+  await lost.close();
+  const missing = await load(lost.id);
+  assert.equal(missing.snapshot, null);
+  assert.match(missing.warning ?? "", new RegExp(`--resume ${lost.id}@complete`));
+});
+
 test("une demande acceptée reste consultable si la publication du tour échoue", limit, async t => {
   const { start } = setup(t);
   const old = await start(model => reply(model, "résultat conservé"));
