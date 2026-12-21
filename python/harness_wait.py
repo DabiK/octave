@@ -27,7 +27,7 @@ async def _wait(source):
         from harness_task import task
         if not hasattr(task, 'wait'):
             raise RuntimeError("Waiting for workers is unavailable to this agent.")
-        return await task.wait(source)
+        return await task._remises('task.wait', source, peek=True)
     return await source.wait()
 
 
@@ -48,7 +48,12 @@ async def wait_any(*sources, timeout=None):
         done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         for source, future in zip(sources, waits):
             if future in done:
-                return Event(source, future.result())
+                result = future.result()
+                if hasattr(source, "rlm_child_id"):
+                    # The host marks only the returned handoff as read.
+                    from harness_task import task
+                    result = await task.collect(source)
+                return Event(source, result)
     finally:
         for future in waits:
             future.cancel()

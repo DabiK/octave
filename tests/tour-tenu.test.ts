@@ -106,7 +106,7 @@ test("Une question reçoit sa réponse pendant le travail, puis la remise rappel
 });
 
 test("Une remise arrivée avant la réponse, mais non lue, n'est pas perdue", slow, async t => {
-  const r: Awaited<ReturnType<typeof rig>> = await rig(t, [spawn, { code: 'while (await task.list())[0].status == "running": await asyncio.sleep(0.02)' }, "sans l'avoir lue", collect, "lue"],
+  const r: Awaited<ReturnType<typeof rig>> = await rig(t, [spawn, { code: 'import asyncio\nwhile (await task.list())[0].status == "running": await asyncio.sleep(0.02)' }, "sans l'avoir lue", collect, "lue"],
     { worker: finish() });
   assert.equal(await r.turn(), "lue");
   assert.match(r.seen[3]!, /\[Worker analyste finished/);
@@ -130,6 +130,19 @@ test("Une remise lue par une tâche d'arrière-plan rappelle quand même le prin
   r.open();
   assert.equal(await turn, "prêt");
   assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});
+
+test("wait_any ne marque comme lue que la remise qu'il rend", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio
+a, b = await task.spawn("observer", name="premier"), await task.spawn("observer", name="second")
+while any(row.status == "running" for row in await task.list()): await asyncio.sleep(0.02)
+e = await wait_any(a, b)
+assert e.result.artifact == 42
+print("rendu:", e.source.name)` }, "un seul lu", "l'autre annoncé"], { worker: finish() });
+  assert.equal(await r.turn(), "l'autre annoncé");
+  // Le noyau du second peut fermer avant celui du premier : l'ordre est libre.
+  const [, returned] = /rendu: (premier|second)/.exec(r.seen[2]!)!;
+  assert.deepEqual([...r.seen[2]!.matchAll(/\[Worker (\w+) finished/g)].map(m => m[1]), [returned === "premier" ? "second" : "premier"]);
 });
 
 test("Un worker lancé pendant l'attente rappelle à sa fin, sans accumuler d'attentes", slow, async t => {

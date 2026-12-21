@@ -1375,7 +1375,7 @@ export class AgentSession {
         const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
-        child.known = true;
+        if (data.detached !== true) child.known = true;
         if (data.type !== "task.cancel") {
           if (child.workspace) await this.workspaceOperation(async () => {
             await child.workspace?.dispose();
@@ -1408,7 +1408,7 @@ export class AgentSession {
         if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
-          if (child.status !== "running" && foreground()) child.known = true;
+          if (child.status !== "running" && data.peek !== true && foreground()) child.known = true;
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
           attempt.settle(child.status);
