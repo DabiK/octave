@@ -160,6 +160,31 @@ test("fermeture : un journal de processus illisible n'empêche pas d'effacer les
   assert.deepEqual([dirname(env.TMPDIR!), dirname(env.OCTAVE_PLAYWRIGHT_HOME!)].filter(existsSync), []);
 });
 
+test("un Octave lancé depuis une cellule garde un dossier temporaire et un cache après la fermeture de ce Python", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-octave-imbrique-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { env, dispose } = kernelEnvironment("/python", "/bin", { ...process.env, HOME: home });
+  const code = `import ${JSON.stringify(resolve("src/infra/local-kernel.ts"))};
+import { mkdtempSync, rmdirSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
+process.stdin.on("end", () => {
+  rmdirSync(mkdtempSync(join(tmpdir(), "gondolin-image-pull-")));
+  console.log(JSON.stringify([process.env.XDG_CACHE_HOME ?? null, process.env.XDG_CONFIG_HOME]));
+}).resume();
+console.log("prêt");`;
+  // Un réglage choisi par la cellule elle-même est conservé.
+  const nested = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...env, XDG_CONFIG_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => { nested.kill("SIGKILL"); });
+  let output = "", errors = "";
+  nested.stdout.on("data", chunk => { output += chunk; });
+  nested.stderr.on("data", chunk => { errors += chunk; });
+  await until(() => output.includes("prêt"));
+  dispose();
+  nested.stdin.end();
+  const [status] = await once(nested, "close");
+  assert.equal(status, 0, errors);
+  assert.deepEqual(JSON.parse(output.split("\n")[1]!), [null, home]);
+});
+
 test("bash réel : résultat non nul récupérable, canaux fusionnés, durée et métadonnées passives", posix, async () => {
   const events: RuntimeEvent[] = [];
   const runtime = await PythonRuntime.start(e => events.push(e));

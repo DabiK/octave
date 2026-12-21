@@ -1,7 +1,13 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { SESSION_ID_PATTERN } from "./session-log.ts";
+
+// Un Octave lancé depuis une cellule hérite des dossiers jetables de ce Python et peut lui survivre.
+// Il reprend ceux du système avant qu'une branche, une reprise ou une micro-VM ne s'en serve.
+const outer = process.env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL;
+if (outer) for (const name of ["TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"])
+  if (process.env[name]?.startsWith(dirname(outer) + sep)) delete process.env[name];
 
 /**
  * Efface les dossiers `<prefix><pid>-…` dont l'hôte est mort sans pouvoir le faire (SIGKILL, coupure).
