@@ -52,7 +52,7 @@ async def wait_any(*sources, timeout=None):
                 if hasattr(source, "rlm_child_id"):
                     # The host marks only the returned handoff as read.
                     from harness_task import task
-                    result = await task.collect(source)
+                    await task.collect(source)
                 return Event(source, result)
     finally:
         for future in waits:

@@ -145,6 +145,43 @@ print("rendu:", e.source.name)` }, "un seul lu", "l'autre annoncé"], { worker: 
   assert.deepEqual([...r.seen[2]!.matchAll(/\[Worker (\w+) finished/g)].map(m => m[1]), [returned === "premier" ? "second" : "premier"]);
 });
 
+test("wait_any rend la remise obtenue, même si le worker est relancé aussitôt", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio
+h = await task.spawn("observer", name="analyste", keep=True)
+async def again():
+    await task.wait(h)
+    await task.follow_up(h, "encore")
+bg = asyncio.create_task(again())
+e = await wait_any(h)
+await bg
+print("rendu:", e.result.status, e.result.artifact)` }, "relancé", "fini"], { worker: finish() });
+  assert.equal(await r.turn(), "fini");
+  assert.match(r.seen[1]!, /rendu: done 42/);
+});
+
+test("Un worker annulé par un widget reste annoncé au principal", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio
+h = await task.spawn("observer", name="analyste", keep=True)
+while (await task.list())[0].status == "running": await asyncio.sleep(0.02)
+cancelled = asyncio.Event()
+w = await ui.show("<b>ok</b>", title="Choix")
+@w.on("stop")
+async def stop(e):
+    await task.cancel(h)
+    cancelled.set()
+await asyncio.wait_for(cancelled.wait(), 8)` }, "je n'ai rien lu", "annoncé"], { worker: finish(), options: { widgets: true } });
+  r.session.widgets!.connect(() => {}, () => {});
+  const turn = r.turn();
+  // Le clic est répété : le premier peut précéder l'inscription du gestionnaire.
+  await r.until(() => {
+    const [shown] = r.session.widgets!.list();
+    if (shown && !r.settled.length) r.session.widgets!.deliver(shown.id, "stop", null, true);
+    return r.settled.length > 0;
+  });
+  assert.equal(await turn, "annoncé");
+  assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});
+
 test("Un worker lancé pendant l'attente rappelle à sa fin, sans accumuler d'attentes", slow, async t => {
   const r = await rig(t, [{ code: `${spawn.code}
 import asyncio
