@@ -94,7 +94,7 @@ Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par 
 
 Une saisie ordinaire pendant le travail reste un brouillon. En entrée redirigée, les lignes sont traitées successivement. Pour réorienter un tour depuis un programme, utilisez la [commande `steer` du moteur](protocole-moteur.md).
 
-Quand le principal a répondu et que ses workers travaillent encore, le tour reste ouvert : continuez la discussion avec `/steer`. Il vous répond sans les arrêter, puis reprend quand l’un d’eux a fini.
+Quand le principal a répondu et que ses workers travaillent encore, le tour reste ouvert et l’état affiche « Waiting for workers » : continuez la discussion avec `/steer`. Il vous répond sans les arrêter, puis reprend quand l’un d’eux a fini.
 
 ## Disposition
 

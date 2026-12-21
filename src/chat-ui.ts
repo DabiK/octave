@@ -558,6 +558,9 @@ export class ChatUI {
       if (event.type === "message_end") {
         if (!this.options.journalUsage) this.usage.add(event.message.usage, id, event.message.stopReason);
         if (text) { view.lastText = text; if (id === "main") this.mainFinalText = text; }
+        // Le principal a répondu, et son tour reste ouvert tant que ses workers travaillent.
+        if (id === "main" && event.message.stopReason === "stop" && [...this.agents.values()].some(other => other !== view && other.active && !other.archived))
+          this.status(view, "Waiting for workers", true);
       }
     }
     // Les traces de cellule alimentent le fil interactif. Conserver les avis en mode ligne.

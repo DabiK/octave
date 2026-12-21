@@ -22,6 +22,12 @@ Fonctionnalité: Suivre une mission longue en terminal
     Alors le fil du principal montre la sortie de la cellule et l’issue du worker sans répéter les statuts
     Et Ctrl+O ouvre la dernière cellule sur son erreur le cas échéant
 
+  Scénario: le principal qui a répondu annonce qu'il attend ses workers
+    Étant donné un principal qui a lancé un worker
+    Quand il répond pendant que le worker travaille
+    Alors l'état affiche « Waiting for workers » au lieu de « Responding »
+    Et l'état revient à « Thinking » quand le worker a fini et que le principal reprend
+
   Scénario: le fil affiche les sorties et la valeur de la cellule sans ouvrir le panneau
     Quand une cellule écrit sur stdout et stderr puis renvoie une valeur
     Alors je vois les trois sous le libellé de la cellule

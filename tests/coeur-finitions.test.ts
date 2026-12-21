@@ -191,6 +191,23 @@ test("le minuteur du tour ne repart pas à chaque changement d'état", async t =
   await until(ui, rows => /Preparing request · 0 s/.test(rows[1] ?? ""));
 });
 
+test("le principal qui a répondu annonce qu'il attend ses workers", async t => {
+  const ui = chatUI(t);
+  let emit!: (event: unknown) => void;
+  ui.start(selector);
+  ui.attach({ state: { model: { id: "m" } }, subscribe(next: (event: unknown) => void) { emit = next; return () => {}; } } as never, "main");
+  const answer = () => emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Je vous préviens." }], stopReason: "stop" } });
+  ui.beginTurn("Déléguer");
+  ui.trace({ type: "child_admitted", agentId: "child:1", name: "analyste", model: "m", objective: "Lire src/" });
+  answer();
+  await until(ui, rows => /Waiting for workers/.test(rows[1] ?? ""));
+  ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
+  ui.trace({ type: "model_input", agentId: "main" });
+  await until(ui, rows => /Thinking/.test(rows[1] ?? ""));
+  answer();
+  await until(ui, rows => /Responding/.test(rows[1] ?? ""));
+});
+
 test("le dernier signal de vie est affiché pendant un tour", async t => {
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1000 });
   const terminal = new TestTerminal();
