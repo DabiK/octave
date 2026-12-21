@@ -219,3 +219,20 @@ test("le quota local seul suffit même sans lecture du point Go", async () => {
   );
   assert.equal(quota.status("local/model"), "reserved");
 });
+
+test("une réponse partielle ne masque ni ne rajeunit le quota hebdomadaire déjà observé", async () => {
+  const { ProviderUsageMeter } = await import("../src/provider-usage.ts");
+  const { remainingPercent } = await import("../src/routing/quota.ts");
+  const meter = new ProviderUsageMeter();
+  const now = Date.now();
+  meter.response("openai", 200, { "x-codex-secondary-used-percent": "99" }, now);
+  meter.response("openai", 200, { "x-ratelimit-remaining-requests": "100" }, now + 1000);
+  assert.equal(remainingPercent(meter.snapshot(), astra, now + 1000), 1);
+  meter.response("openai", 200, { "x-codex-primary-used-percent": "20" }, now + 250000);
+  assert.equal(remainingPercent(meter.snapshot(), astra, now + 250000), 1);
+  assert.equal(remainingPercent(meter.snapshot(), astra, now + 301000), 80);
+  meter.response("openai", 200, { "x-codex-secondary-used-percent": "0" }, now + 302000);
+  assert.equal(remainingPercent(meter.snapshot(), astra, now + 302000), 80);
+  meter.resetLimits("openai");
+  assert.equal(remainingPercent(meter.snapshot(), astra, now + 302000), undefined);
+});

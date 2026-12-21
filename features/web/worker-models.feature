@@ -13,3 +13,13 @@ Fonctionnalité: Sélection globale des modèles pour les workers automatiques
     Alors le filtre des workers annonce l'héritage du parent
     Quand je rétablis tous les modèles des workers et j'enregistre globalement
     Alors les trois modèles connectés sont autorisés par défaut
+
+  Scénario: protéger une autorisation révoquée pendant la modification d’un filtre
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et l'interface ouverte sur la session
+    Quand j'ouvre la sélection des modèles des workers
+    Et j’autorise les autres fournisseurs puis prépare une exclusion de modèle
+    Et je révoque cette autorisation dans une autre fenêtre
+    Alors la première fenêtre refuse d’écraser les nouveaux réglages
+    Quand j’abandonne mes modifications du filtre
+    Alors les autres fournisseurs restent désactivés et les trois modèles sont cochés

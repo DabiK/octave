@@ -769,3 +769,33 @@ assert r.routing.mode == "explicit"`];
   assert.deepEqual(toolErrors(session.agent.state.messages), []);
   assert.equal(reads, 1);
 });
+
+test("routing: l’ancienne API conserve le parent mais vérifie sa réserve sans classifieur", {timeout:20000}, async t=>{
+  const {WorkerRouter}=await import("../src/routing/router.ts");
+  const routing=new WorkerRouter({sync:false,crossProvider:true});
+  const calls: {model:string;context:ClassifierContext}[]=[];
+  let reads=0;
+  const access={...catalog,classify:classifier(calls),providerUsage:()=>({providers:[{id:"openai",models:[],limits:{
+    status:200,at:new Date().toISOString(),other:[],windows:[{id:"codex:secondary",label:"weekly",unit:"percent" as const,usedPercent:++reads===1?99:10}]
+  }}]})};
+  const cells=[`from rlm import rlm
+try:
+    await rlm.spawn("low",name="low")
+except Exception as e:
+    assert "quota reserve" in str(e), str(e)
+else:
+    raise AssertionError("legacy quota bypass")
+assert not await task.list()
+explicit = await rlm.spawn("forced",name="forced",model="${selector}")
+assert explicit.model == "${selector}"
+h = await rlm.spawn("old",name="old")
+assert h.model == "${selector}"
+await task.wait([h, explicit])`];
+  const stream: StreamFn=(model,context)=>reply(model,lastUser(context.messages)==="parent"?cells.shift():undefined);
+  const session=await AgentSession.start({...access,stream},selector,undefined,{cwd:folder(t),routing});
+  t.after(()=>session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages),[]);
+  assert.equal(reads,2);
+  assert.equal(calls.length,0);
+});

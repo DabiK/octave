@@ -43,7 +43,9 @@ export function resetIn(resetsAt: string | undefined, now: number): string {
 function quotaRow(window: QuotaWindow, now: number): QuotaRow | undefined {
   const { limit, remaining } = window, reset = resetIn(window.resetsAt, now);
   const amount = (value: number) => window.unit === "tokens" ? formatTokens(value) : value.toLocaleString("en-US");
-  if (window.usedPercent !== undefined) return { id: window.id, label: window.label, percent: Math.min(100, window.usedPercent), detail: `${formatPercent(window.usedPercent)} used`, reset, ...(window.exhausted ? { exhausted: true as const } : {}) };
+  const observed = window.observedAt ? Date.parse(window.observedAt) : NaN;
+  const age = Number.isFinite(observed) ? ` · received ${span(now - observed)} ago` : "";
+  if (window.usedPercent !== undefined) return { id: window.id, label: window.label, percent: Math.min(100, window.usedPercent), detail: `${formatPercent(window.usedPercent)} used${age}`, reset, ...(window.exhausted ? { exhausted: true as const } : {}) };
   if (limit !== undefined && limit > 0 && remaining !== undefined)
     return { id: window.id, label: window.label, percent: Math.min(100, Math.max(0, Math.round((limit - remaining) / limit * 1000) / 10)), detail: `${amount(remaining)} / ${amount(limit)} remaining`, reset };
   if (remaining !== undefined) return { id: window.id, label: window.label, percent: undefined, detail: `${amount(remaining)} remaining`, reset };

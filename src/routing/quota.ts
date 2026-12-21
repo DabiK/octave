@@ -1,9 +1,8 @@
 import type { ModelAccess } from "../models.ts";
-import type { ProviderUsage, QuotaWindow } from "../provider-usage.ts";
+import { QUOTA_FRESHNESS_MS, type ProviderUsage, type QuotaWindow } from "../provider-usage.ts";
 import type { RoutingConfig } from "./config.ts";
 
 export const DEFAULT_QUOTA_RESERVE = 5;
-const FRESHNESS_MS = 5 * 60_000;
 
 function applies(window: QuotaWindow, provider: string, model: string) {
   if (window.model !== undefined) return window.model === model;
@@ -27,10 +26,10 @@ export function remainingPercent(usage: ProviderUsage, selector: string, now = D
     if (entry.id !== provider) continue;
     for (const source of [entry.quota, entry.limits]) {
       if (!source) continue;
-      const at = Date.parse(source.at);
-      if (!Number.isFinite(at) || at > now || now - at > FRESHNESS_MS) continue;
       for (const window of source.windows) {
         if (window.unit !== "percent") continue;
+        const at = Date.parse(window.observedAt ?? source.at);
+        if (!Number.isFinite(at) || at > now || now - at > QUOTA_FRESHNESS_MS) continue;
         if (
           source === entry.quota ? window.model !== undefined && window.model !== model : !applies(window, provider, model)
         )

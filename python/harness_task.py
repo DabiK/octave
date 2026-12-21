@@ -60,6 +60,8 @@ class Remise(Record):
     await r.feedback("accepted"), await r.feedback("rework") or await r.feedback("rejected") once.
     print(r) also shows r.error when present and previews r.answer_text for a free-form reply.
     """
+    # Restored handoffs created before routing have no instance fields for these values.
+    model = routing = _feedback_id = _worker_id = None
     _extra_fields = ('model', 'routing', 'name', 'error', 'answer_text', 'duration_ms')
     # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
     __setattr__ = object.__setattr__

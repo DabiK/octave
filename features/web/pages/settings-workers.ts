@@ -1,7 +1,18 @@
-import type { OctavePage } from "./octave-page.ts";
+import type { BrowserContext } from "playwright";
+import { OctavePage } from "./octave-page.ts";
 import { SettingsPage } from "./settings.ts";
 
 export class WorkerSettings extends SettingsPage {
+  static async secondWindow(context: BrowserContext, link: string) {
+    const page = await context.newPage();
+    const app = new OctavePage(page);
+    await app.goto(link);
+    const settings = new WorkerSettings(page);
+    await settings.open(app);
+    return settings;
+  }
+  get otherProviders() { return this.panel.getByRole("checkbox", { name: /Allow other providers/ }); }
+  get discard() { return this.panel.getByRole("button", {name:"Discard"}); }
   async open(app: OctavePage) {
     await app.sidebar.settings.click();
     await this.section("Worker models").click();

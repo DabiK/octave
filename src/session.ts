@@ -1494,6 +1494,12 @@ export class AgentSession {
     let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     let routing: Route | undefined;
     let attempt: WorkerAttempt | undefined;
+    if (this.options.routing && data.type === "rlm.run" && args.model === undefined) {
+      const router = typeof this.options.routing === "function" ? this.options.routing() : this.options.routing;
+      await router.checkInherited(this.access, inherited, signal);
+      signal.throwIfAborted();
+      name = checkAdmission();
+    }
     if (this.options.routing && data.type === "task.spawn") {
       if (typeof args.model === "string") routing = { mode: "explicit", reason: "requested" };
       else {

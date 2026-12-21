@@ -10,13 +10,14 @@ const key = (f: Filter) => JSON.stringify([f.allow && [...f.allow].sort(), f.cro
 export function WorkerModels({ settings, client, live }: Props) {
   const request = useRequest(client);
   const [query, setQuery] = useState("");
-  const [draft, setDraft] = useState<Filter>();
+  const [draft, setDraft] = useState<Filter & { expected: Filter }>();
   const [saved, setSaved] = useState<string>();
   const filter = settings.workerFilter;
   if (!filter) return <p class="sub pad-top">Worker model settings are unavailable on this engine.</p>;
   const current = draft ?? filter;
   const disabled = request.busy || !live;
   const changed = key(current) !== key(filter);
+  const conflict = changed && !!draft && key(draft.expected) !== key(filter);
   const models = new Map(settings.models.map((m) => [m.id, m]));
   const available = new Set(filter.available);
   const selected = new Set(current.allow ?? available);
@@ -33,7 +34,9 @@ export function WorkerModels({ settings, client, live }: Props) {
   }
   function change(patch: Partial<Filter>) {
     setSaved(undefined);
-    setDraft({ allow: current.allow, crossProvider: current.crossProvider, ...patch });
+    const expected = draft?.expected ?? { allow: current.allow, crossProvider: current.crossProvider };
+    const next = { allow: current.allow, crossProvider: current.crossProvider, ...patch };
+    setDraft(key(next) === key(expected) ? undefined : { ...next, expected });
   }
   function toggle(ids: string[], include: boolean) {
     const next = new Set(selected);
@@ -41,7 +44,15 @@ export function WorkerModels({ settings, client, live }: Props) {
     change({ allow: [...next] });
   }
   async function save() {
-    if (await request.run({ type: "set_worker_filter", allow: current.allow, crossProvider: current.crossProvider })) {
+    if (!draft || conflict) return;
+    if (
+      await request.run({
+        type: "set_worker_filter",
+        expected: draft.expected,
+        allow: current.allow,
+        crossProvider: current.crossProvider,
+      })
+    ) {
       setSaved(key(current));
       setDraft(undefined);
     }
@@ -54,8 +65,8 @@ export function WorkerModels({ settings, client, live }: Props) {
         <span class="pill plain">Global · All projects</span>
       </div>
       <p class="sub">
-        Choose which models Octave can pick automatically. Explicit model requests still take priority. If no model qualifies, the
-        worker inherits the parent.
+        Choose which models Octave can pick automatically. Explicit model requests still take priority. If no model
+        qualifies, the worker inherits the parent.
       </p>
       <label class="worker-consent">
         <input
@@ -67,7 +78,8 @@ export function WorkerModels({ settings, client, live }: Props) {
         <span>
           Allow other providers
           <span class="sub">
-            The classifier can receive the mission and a worker can receive its context through a different connected provider.
+            The classifier can receive the mission and a worker can receive its context through a different connected
+            provider.
           </span>
         </span>
       </label>
@@ -134,13 +146,15 @@ export function WorkerModels({ settings, client, live }: Props) {
               ? "Offline"
               : request.busy
                 ? "Saving…"
-                : changed
-                  ? "Unsaved changes"
-                  : saved === key(filter)
-                    ? "Saved globally"
-                    : current.allow === null
-                      ? "Includes new models automatically"
-                      : "Only selected models are allowed"}
+                : conflict
+                  ? "Worker settings changed elsewhere. Discard your edits and try again."
+                  : changed
+                    ? "Unsaved changes"
+                    : saved === key(filter)
+                      ? "Saved globally"
+                      : current.allow === null
+                        ? "Includes new models automatically"
+                        : "Only selected models are allowed"}
           </div>
         </div>
         {changed && (
@@ -155,7 +169,7 @@ export function WorkerModels({ settings, client, live }: Props) {
             Discard
           </button>
         )}
-        <button class="btn primary" disabled={disabled || !changed} onClick={save}>
+        <button class="btn primary" disabled={disabled || !changed || conflict} onClick={save}>
           Save globally
         </button>
       </div>

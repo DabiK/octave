@@ -218,7 +218,7 @@ test("l’écran global modifie seulement le filtre personnel et les workers sui
   const live = projectRouter(root, home);
   const ids = async () => (await live().catalog(access, parent, "max")).candidates.map((m) => m.selector).sort();
   assert.deepEqual(await ids(), [luna, DEFAULT_MODEL].sort());
-  const command = { type: "set_worker_filter", id: "1", allow: [luna], crossProvider: false };
+  const command = { type: "set_worker_filter", id: "1", allow: [luna], crossProvider: false, expected: { allow: null, crossProvider: false } };
   assert.deepEqual(parseCommand(JSON.stringify(command)), command);
   for (const allow of [[1], [""], ["bad"], {}, undefined])
     assert.notEqual(parseCommand(JSON.stringify({ ...command, allow })).type, "set_worker_filter");
@@ -259,4 +259,14 @@ test("un projet ne peut pas réactiver l'apprentissage ni augmenter le taux d'ex
   assert.equal(readRouting(cwd, home).exploration, 0);
   config(cwd, { exploration: 1.01 });
   assert.throws(() => readRouting(cwd, home), /Invalid/);
+});
+
+test("une fenêtre obsolète ne réactive pas l’autorisation inter-fournisseurs",async t=>{
+  const {saveWorkerFilter,personalRouting}=await import("../src/routing/config.ts");
+  const home=dir(t);
+  const original={allow:null,crossProvider:true};
+  saveWorkerFilter(original,home);
+  saveWorkerFilter({allow:null,crossProvider:false},home,original);
+  assert.throws(()=>saveWorkerFilter({allow:[luna],crossProvider:true},home,original),/changed elsewhere/);
+  assert.deepEqual(personalRouting(home),{});
 });

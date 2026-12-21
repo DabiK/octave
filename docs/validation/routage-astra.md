@@ -56,7 +56,9 @@ Les coûts USD estimés par Pi additionnent les réponses de sélection, du work
 
 ## Reproduction
 
-[Mesures par essai](routage-astra.jsonl) · [script de comparaison](../../tools/bench-routing.ts) · [contrôles et variantes](../../tools/routing-complex.ts)
+Ces mesures concernent la première règle de prix. Pour retrouver cette politique, exécuter la commande dans une copie isolée du [commit `d1001462c`](https://github.com/DabiK/octave/tree/d1001462c20c8449141c2217ef84adf8291a7167). La même commande sur la branche actuelle utilise le classement adaptatif et la réserve de quota. Les modèles servis, les mesures Arena et les tarifs peuvent changer même avec une version de code fixe.
+
+[Mesures par essai](routage-astra.jsonl) · [script de comparaison](https://github.com/DabiK/octave/blob/d1001462c20c8449141c2217ef84adf8291a7167/tools/bench-routing.ts) · [contrôles et variantes](../../tools/routing-complex.ts)
 
 ```sh
 node tools/bench-routing.ts --live --astra > routage-astra.jsonl

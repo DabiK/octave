@@ -45,3 +45,32 @@ When("je rétablis tous les modèles des workers et j'enregistre globalement", a
   await page.save.click();
   await expect(page.status).toHaveText("Saved globally");
 });
+
+When("j’autorise les autres fournisseurs puis prépare une exclusion de modèle", async function (this: OctaveWorld) {
+  const page = workers(this);
+  await page.otherProviders.check();
+  await page.save.click();
+  await expect(page.status).toHaveText("Saved globally");
+  await page.model(deepseek).uncheck();
+});
+When("je révoque cette autorisation dans une autre fenêtre", async function (this: OctaveWorld) {
+  const second = await WorkerSettings.secondWindow(this.context!, this.gui!.mintLink("principal"));
+  await expect(second.otherProviders).toBeChecked();
+  await second.otherProviders.uncheck();
+  await second.save.click();
+  await expect(second.status).toHaveText("Saved globally");
+});
+Then("la première fenêtre refuse d’écraser les nouveaux réglages", async function (this: OctaveWorld) {
+  const page = workers(this);
+  await expect(page.status).toContainText("changed elsewhere", {timeout:3000});
+  await expect(page.save).toBeDisabled();
+});
+When("j’abandonne mes modifications du filtre", async function (this: OctaveWorld) {
+  await workers(this).discard.click();
+});
+Then("les autres fournisseurs restent désactivés et les trois modèles sont cochés", async function (this: OctaveWorld) {
+  const page = workers(this);
+  await expect(page.otherProviders).not.toBeChecked();
+  await expect(page.panel).toContainText("3 of 3 selected");
+  await expect(page.model(deepseek)).toBeChecked();
+});

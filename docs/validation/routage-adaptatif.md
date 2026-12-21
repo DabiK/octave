@@ -38,7 +38,22 @@ JEV a classé chaque mission en `coding`, y compris la rédaction d’une suite 
 
 À expiration, le banc annule explicitement le travail. L'historique ignore ces interruptions, aucun verdict n'est attribué rétroactivement aux fichiers. Un modèle qui dépasse régulièrement un délai externe peut donc garder son rang. Le coût des trois appels d’évaluation d’Astra représente environ 23 % du total. Ce banc demande une évaluation même après l’expiration. Octave n'ajoute pas d’appel automatique de ce type aux sessions ordinaires.
 
+## Quelle version choisir ?
+
+Pour les délégations automatiques d’Octave, la version avec apprentissage et réserve permet de tenir compte des avis et des quotas disponibles. Sur ces trois missions difficiles, la [première campagne](routage-astra.md) avec Hy4 reste la meilleure observation en coût, délai et nombre de remises correctes parmi les deux politiques JEV. Elle a produit trois livrables conformes, dont une remise terminée, pour 0,23045 USD en 684,9 secondes. La politique adaptative a produit trois livrables conformes sans remise terminée pour 0,43284 USD en 1 100,8 secondes. Les conditions diffèrent et aucun des deux essais ne mesure l’effet de la réserve de quota.
+
+Pour isoler le **choix** à froid, on peut comparer les classements hors ligne à partir de la première ligne du [catalogue Astra original](routage-astra.jsonl). Les deux stratégies ont le même seuil de 60 en programmation, aucune observation locale, aucune contrainte de quota et le même effort. Le coût de décision est fixé à 0,00004 USD pour le calcul adaptatif.
+
+| Candidats avant seuil | Prix de référence minimal | Coût estimé par succès minimal |
+|---|---|---|
+| Liste d’origine (25) | Hy4 | Terra 6.1 |
+| Hy4 exclu (24) | MiniMax M4 | Terra 6.1 |
+
+La politique adaptative place Terra à 0,04472 USD par succès estimé, devant Hy4 à 0,04880 et M4 à 0,05773. Le rejeu indique quel modèle aurait été sélectionné. Il ne fournit aucune mesure de qualité, de coût réel ou de durée pour M4 sur ces trois missions. Pour les [six missions courtes de la campagne DeepSeek](routage-jev.md), l’héritage direct reste le meilleur résultat mesuré.
+
 ## Protocole
+
+Les essais correspondent au [commit `07478eb47`](https://github.com/DabiK/octave/tree/07478eb47cc7ef062e21f106a7ae7515662a2009), antérieur à la réserve de quota. Exécuter les commandes depuis cette version dans une copie isolée pour retrouver la même politique. Les coûts et les modèles dépendent aussi de l’offre disponible au moment de l’essai.
 
 - [Mesures des missions courtes](routage-adaptatif-court.jsonl). Exécution avec `node tools/bench-routing.ts --live --adaptive-short quicksort invoice`.
 - [Mesures détaillées des missions complexes](routage-adaptatif.jsonl). Exécution avec `node tools/bench-routing.ts --live --adaptive`. Chaque commande en mode live consomme du quota.

@@ -46,7 +46,7 @@ export interface EngineControl {
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
-  setWorkerFilter?(filter: WorkerFilter): Promise<void>;
+  setWorkerFilter?(filter: WorkerFilter, expected: WorkerFilter): Promise<void>;
   setDiscovery?(enabled: boolean): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string): Promise<void>;
@@ -120,12 +120,12 @@ export function createEngineControl(options: {
       current.configure(change);
       stale();
     },
-    async setWorkerFilter(filter) {
+    async setWorkerFilter(filter, expected) {
       if (!options.routingHome) throw new AgentRunError("Worker settings are unavailable.");
       const known = new Set(access.list().map(m => m.provider + "/" + m.id));
       const previous = personalRouting(options.routingHome);
       if (filter.allow?.some(id => !known.has(id) && !previous.allow?.includes(id))) throw new AgentRunError("Unknown worker model.");
-      saveWorkerFilter(filter, options.routingHome);
+      saveWorkerFilter(filter, options.routingHome, expected);
     },
     setDiscovery(enabled) { return updateDiscovery(enabled, signal); },
     async setDefault(change) {

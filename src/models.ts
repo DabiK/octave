@@ -179,12 +179,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "oauth", interaction, options.login);
+      meter.resetLimits(provider);
       configured.add(provider);
     },
     async logout(provider, signal) {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /logout [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -195,6 +197,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const value = key.trim();
       if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.add(provider);
     },
@@ -214,6 +217,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Unknown provider: ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);

@@ -460,3 +460,15 @@ test("la page montre les fenêtres d'OpenCode Go, leur source et une limite atte
   assert.equal(providerView(parse({ source: "usage-endpoint", at: "2026-12-16T10:00:00.000Z", windows: [], reason: 3 }), "opencode-go", now).quota!.reason, undefined);
   assert.equal(providerView(parse(undefined), "opencode-go", now).empty, NO_LIMITS);
 });
+
+test("la page affiche l’âge propre de la fenêtre conservée après une réponse partielle", () => {
+  const meter = new ProviderUsageMeter();
+  meter.response("openai", 200, { "x-codex-secondary-used-percent": "99" }, at);
+  meter.response("openai", 200, { "x-codex-primary-used-percent": "20" }, at + 240_000);
+  const frame = parseFrame(JSON.stringify({ type: "provider_usage", request: "r", usage: meter.snapshot() }));
+  assert.ok(frame?.type === "provider_usage");
+  const view = providerView(frame.usage, "openai", at + 250_000);
+  assert.equal(view.seen, "received 10 s ago");
+  assert.equal(view.windows.find(w => w.id === "codex:secondary")?.detail, "99% used · received 4 min ago");
+  assert.equal(view.windows.find(w => w.id === "codex:primary")?.detail, "20% used");
+});

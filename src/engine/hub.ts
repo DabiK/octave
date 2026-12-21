@@ -354,7 +354,7 @@ export class EngineHub {
       case "settings": settle(this.publishSettings(peer), "Could not read settings.", false); return;
       case "set_worker_filter": {
         if (!control.setWorkerFilter) { refuse("Worker settings are unavailable on this engine."); return; }
-        settle(control.setWorkerFilter({ allow: command.allow, crossProvider: command.crossProvider }), "Could not save worker settings.");
+        settle(control.setWorkerFilter({ allow: command.allow, crossProvider: command.crossProvider }, command.expected), "Could not save worker settings.");
         return;
       }
       case "set_discovery": {

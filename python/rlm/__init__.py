@@ -281,7 +281,8 @@ async def spawn(
     if kind is not None:
         kwargs["kind"] = kind
     # Wire type stays "rlm.run" so kernels and hosts of different versions stay compatible.
-    payload = await host_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
+    from harness_wait import wait_request
+    payload = await wait_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
     return _spawn_handle_from_payload(payload)
 
 

@@ -53,7 +53,9 @@ Les missions sont petites, principalement en Python, avec une seule observation 
 
 ## Reproduction
 
-[Mesures JSONL](routage-jev.jsonl) avec le catalogue en première ligne et les 18 essais dans l'ordre réel. Le [script](../../tools/bench-routing.ts) utilise les paramètres par défaut pour garder la comparaison indépendante des profils personnels. Le catalogue et les prix peuvent évoluer.
+Ces mesures concernent la première règle de prix. Pour retrouver cette politique, exécuter la commande dans une copie isolée du [commit `d1001462c`](https://github.com/DabiK/octave/tree/d1001462c20c8449141c2217ef84adf8291a7167). La même commande sur la branche actuelle utilise le classement adaptatif et la réserve de quota. Les modèles servis, les mesures Arena et les tarifs peuvent changer même avec une version de code fixe.
+
+[Mesures JSONL](routage-jev.jsonl) avec le catalogue en première ligne et les 18 essais dans l'ordre réel. Le [script](https://github.com/DabiK/octave/blob/d1001462c20c8449141c2217ef84adf8291a7167/tools/bench-routing.ts) utilise les paramètres par défaut pour garder la comparaison indépendante des profils personnels. Le catalogue et les prix peuvent évoluer.
 
 ```sh
 node tools/bench-routing.ts --live > routage.jsonl

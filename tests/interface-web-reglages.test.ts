@@ -548,12 +548,15 @@ test("le filtre global des workers traverse le moteur, persiste et refuse un sé
   assert.equal(initial.allow,null);
   assert.ok(initial.available.includes("opencode-go/hy4"));
   const allow = ["opencode-go/gpt-6-luna"];
-  const command = {type:"set_worker_filter",id:"save",allow,crossProvider:true};
+  const command = {type:"set_worker_filter",id:"save",allow,crossProvider:true,expected:{allow:null,crossProvider:false}};
   hub.handle(peer,JSON.stringify(command));
   await until(()=>!!peer.ack("save"));
   assert.equal(peer.ack("save")?.ok,true);
   assert.deepEqual(peer.of("settings").at(-1)?.settings.workerFilter?.allow,allow);
-  hub.handle(peer,JSON.stringify({...command,id:"refuse",allow:["other/nonexistent"]}));
+  hub.handle(peer,JSON.stringify({...command,id:"stale",allow:null,crossProvider:false}));
+  await until(()=>!!peer.ack("stale"));
+  assert.equal(peer.ack("stale")?.ok,false);
+  hub.handle(peer,JSON.stringify({...command,id:"refuse",allow:["other/nonexistent"],expected:{allow,crossProvider:true}}));
   await until(()=>!!peer.ack("refuse"));
   assert.equal(peer.ack("refuse")?.ok,false);
   const actual = (await control().settings()).workerFilter!;

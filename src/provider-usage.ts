@@ -6,7 +6,10 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
  * Les limites viennent des en-têtes de réponse ; la consommation, de l'usage que Pi rend à la fin de chaque appel.
  * Tout reste en mémoire, le temps du moteur : rien n'entre dans le journal, et aucun secret n'est retenu.
  */
+export const QUOTA_FRESHNESS_MS = 5 * 60_000;
 export interface QuotaWindow {
+  /** Original timestamp when a later response omitted this window. */
+  observedAt?: string;
   /** Optional model ID for a window scoped to a single model. */
   model?: string;
   id: string;
@@ -140,8 +143,24 @@ export class ProviderUsageMeter {
       const { windows, other } = readLimitHeaders(headers, at);
       if (!windows.length && !other.length) return;
       const entry = this.entry(provider), previous = entry.limits;
+      if (windows.length && previous) {
+        // A rate-limit response or a partial update must not silently lift a subscription reserve.
+        const updated = new Set(windows.map(window => window.id));
+        for (const window of previous.windows) {
+          if (window.unit !== "percent" || updated.has(window.id)) continue;
+          const observedAt = window.observedAt ?? previous.at;
+          if (at - Date.parse(observedAt) > QUOTA_FRESHNESS_MS || (window.resetsAt && Date.parse(window.resetsAt) <= at)) continue;
+          windows.push({ ...window, observedAt });
+        }
+      }
       entry.limits = windows.length || !previous?.windows.length ? { at: new Date(at).toISOString(), status, windows, other } : { ...previous, other };
     } catch { /* Des en-têtes illisibles ne doivent jamais faire échouer un appel. */ }
+  }
+
+  /** A new account must not inherit limits reported by the previous one. */
+  resetLimits(provider: string) {
+    const entry = this.providers.get(provider);
+    if (entry) delete entry.limits;
   }
 
   /** Compte un appel terminé. Comme Pi : `input` exclut le cache. Un compteur absent ou illisible n'ajoute rien. */

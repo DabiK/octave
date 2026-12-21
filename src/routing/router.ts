@@ -11,6 +11,15 @@ import { readRouting, defaults, type Skill, type RoutingConfig } from "./config.
 
 class QuotaReserveError extends AgentRunError {}
 
+function checkParent(quota: Awaited<ReturnType<typeof quotaGuard>>, selector: string) {
+  const status = quota.status(selector);
+  if (status === "reserved")
+    throw new QuotaReserveError(
+      "Automatic delegation paused: no eligible worker outside the quota reserve. Continue locally or wait for the quota to reset.",
+    );
+  return status;
+}
+
 export interface Route {
   mode: "automatic" | "inherited" | "explicit";
   reason: string;
@@ -102,6 +111,15 @@ export class WorkerRouter {
     return { candidates, view };
   }
 
+  /** Legacy rlm.run inherits the parent without routing its prompt to a classifier. */
+  async checkInherited(access: ModelAccess, parent: Model<Api>, signal: AbortSignal) {
+    if (this.config.enabled === false) return;
+    signal.throwIfAborted();
+    const quota = await quotaGuard(access, this.config, parent.provider === "opencode-go");
+    signal.throwIfAborted();
+    checkParent(quota, parent.provider + "/" + parent.id);
+  }
+
   async select(
     access: ModelAccess,
     decisions: DecisionService,
@@ -128,11 +146,7 @@ export class WorkerRouter {
     const quota = await quotaGuard(access, cfg, includeGo);
     signal.throwIfAborted();
     const inherit = (reason: string, extra: Partial<Route> = {}): { selector: string; routing: Route } => {
-      const quota_status = quota.status(parentSelector);
-      if (quota_status === "reserved")
-        throw new QuotaReserveError(
-          "Automatic delegation paused: no eligible worker outside the quota reserve. Continue locally or wait for the quota to reset.",
-        );
+      const quota_status = checkParent(quota, parentSelector);
       return { selector: parentSelector, routing: { mode: "inherited" as const, reason, quota_status, ...extra } };
     };
     if (cfg.allow?.length === 0) return inherit("empty_allowlist");

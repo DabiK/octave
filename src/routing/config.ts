@@ -1,3 +1,4 @@
+import lockfile from "proper-lockfile";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -171,10 +172,32 @@ export function personalRouting(home = homedir()): RoutingConfig {
   }
 }
 
-export function saveWorkerFilter(filter: WorkerFilter, home = homedir()) {
+export function saveWorkerFilter(filter: WorkerFilter, home = homedir(), expected?: WorkerFilter) {
+  const dir = join(home, ".octave");
+  // Serialize the comparison and rename across engines, including the first save.
+  let release: (() => void) | undefined;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    release = lockfile.lockSync(join(dir, "routing.json"), { realpath: false, retries: 0 });
+    const current = personalRouting(home);
+    if (
+      expected &&
+      ((current.crossProvider ?? false) !== expected.crossProvider ||
+        JSON.stringify(current.allow ?? null) !== JSON.stringify(expected.allow))
+    )
+      throw new AgentRunError("Worker settings changed elsewhere. Discard your edits and try again.");
+    writeFilter(filter, home, current);
+  } catch (error) {
+    if (error instanceof AgentRunError) throw error;
+    throw new AgentRunError("Could not save ~/.octave/routing.json.");
+  } finally {
+    release?.();
+  }
+}
+
+function writeFilter(filter: WorkerFilter, home: string, current: RoutingConfig) {
   const dir = join(home, ".octave");
   const file = join(dir, "routing.json");
-  const current = personalRouting(home);
   if (filter.allow === null) delete current.allow;
   else current.allow = [...new Set(filter.allow)].sort();
   if (filter.crossProvider) current.crossProvider = true;
@@ -182,11 +205,8 @@ export function saveWorkerFilter(filter: WorkerFilter, home = homedir()) {
   merge({}, current, true);
   const tmp = join(dir, "routing-" + randomUUID() + ".tmp");
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(tmp, JSON.stringify(current, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     renameSync(tmp, file);
-  } catch {
-    throw new AgentRunError("Could not save ~/.octave/routing.json.");
   } finally {
     rmSync(tmp, { force: true });
   }
