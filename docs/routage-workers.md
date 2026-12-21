@@ -1,6 +1,6 @@
 # Routage expérimental des workers
 
-Dans cette branche, les sessions lancées par Octave avec les sous-agents activés disposent du routage. Les clients embarqués peuvent injecter un `WorkerRouter` dans `AgentSession.start`. Sans routeur, ils conservent l'héritage. Voir les essais avec [DeepSeek sur six missions courtes](validation/routage-jev.md), [Astra sur trois missions multi-fichiers](validation/routage-astra.md) et [Astra avec apprentissage sur cinq missions](validation/routage-adaptatif.md).
+Dans cette branche, les sessions lancées par Octave avec les sous-agents activés disposent du routage. Les clients embarqués peuvent injecter un `WorkerRouter` dans `AgentSession.start`. Sans routeur, ils conservent l'héritage. Voir les essais avec [DeepSeek sur six missions courtes](validation/routage-jev.md), [Astra sur trois missions multi-fichiers](validation/routage-astra.md), [Astra avec apprentissage sur cinq missions](validation/routage-adaptatif.md) et [les trois stratégies sans délai de mission](validation/routage-sans-delai.md).
 
 ```python
 h = await task.spawn("Regrouper les erreurs du fichier build.log par type")

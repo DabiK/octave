@@ -156,3 +156,19 @@ export function gradeComplex(id: string, cwd: string): Grade {
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
+/** One independent series with the same dispatch and Astra assessment in each arm. */
+export function unlimitedTrial(arm: string | undefined) {
+  if (arm !== "jev" && arm !== "parent" && arm !== "inherit")
+    throw Error("Choose a strategy after --unlimited: jev, parent or inherit.");
+  return {
+    arm,
+    signal: new AbortController().signal,
+    maxModelCalls: undefined,
+    dispatch(selector?: string) {
+      return `h = await task.spawn(${selector ? "model=" + JSON.stringify(selector) : ""})
+r = await task.wait(h)
+print(r)`;
+    },
+  };
+}

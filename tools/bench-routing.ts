@@ -11,15 +11,16 @@ import { createModelAuth } from "../src/model-auth.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import { WorkerRouter } from "../src/routing/router.ts";
-import { complexTasks, prepareComplex, gradeComplex, type Grade } from "./routing-complex.ts";
+import { complexTasks, prepareComplex, gradeComplex, unlimitedTrial, type Grade } from "./routing-complex.ts";
 import { gradeNavigation } from "./bench-code/navigation.ts";
 
 if (process.argv[2] !== "--live") throw Error("This benchmark spends model quota. Use --live.");
+const unlimited = process.argv[3] === "--unlimited" ? unlimitedTrial(process.argv[4]) : undefined;
 const access = createModelAccess({}, await createModelAuth());
 await access.initialize();
 const shortFeedback = process.argv[3] === "--adaptive-short";
-const adaptive = shortFeedback || process.argv[3] === "--adaptive";
-const complex = process.argv[3] === "--adaptive" || process.argv[3] === "--astra";
+const adaptive = !!unlimited || shortFeedback || process.argv[3] === "--adaptive";
+const complex = !!unlimited || process.argv[3] === "--adaptive" || process.argv[3] === "--astra";
 const parentSelector = complex || adaptive ? "openai/gpt-6.3-astra" : DEFAULT_MODEL;
 const parent = access.resolve(parentSelector);
 class MeasuredRouter extends WorkerRouter {
@@ -151,7 +152,7 @@ async function pick(mission: string, signal: AbortSignal) {
 }
 
 function dispatch(model: Parameters<StreamFn>[0], selector?: string) {
-  const code = adaptive
+  const code = unlimited ? unlimited.dispatch(selector) : adaptive
     ? `h = await task.spawn()
 r = await task.wait(h, timeout=360)
 if r.status == "running":
@@ -206,7 +207,9 @@ async function run(id: string, arm: string) {
   let workerMs: number | undefined;
   let delivered: string | undefined;
   let mainCalls = 0;
-  const signal = AbortSignal.timeout(adaptive ? 450_000 : complex ? 240_000 : 100_000);
+  const started = new Date().toISOString();
+  let admittedMs: number | undefined, settledMs: number | undefined, workerDurationMs: number | undefined, gradingMs: number | undefined;
+  const signal = unlimited?.signal ?? AbortSignal.timeout(adaptive ? 450_000 : complex ? 240_000 : 100_000);
   const start = performance.now();
   try {
     setup(id, cwd);
@@ -221,10 +224,13 @@ async function run(id: string, arm: string) {
     }
     const stream: StreamFn = async (model, ctx, opts) => {
       if (adaptive && !first && mainId && opts?.sessionId === mainId) {
-        if (++mainCalls > 3) throw Error("Assessment budget exhausted");
+        if (++mainCalls > 3 && !unlimited) throw Error("Assessment budget exhausted");
         workerMs ??= Math.round(performance.now() - start);
-        if (complex) grade ??= gradeComplex(id, cwd);
-        else if (outcome === "not_run") outcome = await check(id, cwd);
+        if (complex && !grade) {
+          const grading = performance.now();
+          grade = gradeComplex(id, cwd);
+          gradingMs = Math.round(performance.now() - grading);
+        } else if (!complex && outcome === "not_run") outcome = await check(id, cwd);
         const content =
           "The worker trial is closed. Do not change files, delegate or retry. " +
           "Independent verifier for this delivery: " +
@@ -244,7 +250,7 @@ async function run(id: string, arm: string) {
     const session = await AgentSession.start({ ...access, stream }, parentSelector, signal, {
       cwd,
       maxDepth: 1,
-      maxModelCalls: complex ? 22 : 10,
+      maxModelCalls: unlimited ? unlimited.maxModelCalls : complex ? 22 : 10,
       resourceDiscovery: "none",
       discovery: false,
       routing: arm === "inherit" ? undefined : router,
@@ -265,8 +271,15 @@ async function run(id: string, arm: string) {
           decisions++;
           decisionCost += (e.usage as { cost: { total: number } } | undefined)?.cost.total ?? 0;
         }
-        if (e.type === "agent_settled" && e.agentId !== "main") delivered = String(e.resultStatus ?? e.status);
-        if (e.type === "child_admitted") selected = String(e.model);
+        if (e.type === "agent_settled" && e.agentId !== "main") {
+          delivered = String(e.resultStatus ?? e.status);
+          settledMs = Math.round(performance.now() - start);
+          workerDurationMs = Number(e.durationMs);
+        }
+        if (e.type === "child_admitted") {
+          selected = String(e.model);
+          admittedMs = Math.round(performance.now() - start);
+        }
       },
     });
     await session.run(mission, signal);
@@ -293,6 +306,7 @@ async function run(id: string, arm: string) {
       id,
       arm,
       selected,
+      ...(unlimited ? { started, finished: new Date().toISOString(), admittedMs, settledMs, workerDurationMs, gradingMs } : {}),
       route: route ?? (arm === "jev" ? router.lastRoute : null),
       valid,
       status,
@@ -320,9 +334,9 @@ async function run(id: string, arm: string) {
     }),
   );
 }
-const arms = adaptive ? ["jev"] : ["jev", "parent", "inherit"];
+const arms = unlimited ? [unlimited.arm] : adaptive ? ["jev"] : ["jev", "parent", "inherit"];
 for (const [index, id] of Object.keys(tasks).entries()) {
-  const subset = process.argv.slice(complex || adaptive ? 4 : 3);
+  const subset = process.argv.slice(unlimited ? 5 : complex || adaptive ? 4 : 3);
   if (subset.length && !subset.includes(id)) continue;
   for (let n = 0; n < arms.length; n++) await run(id, arms[(index + n) % arms.length]!);
 }

@@ -43,3 +43,19 @@ test("les huit régressions du banc de routage sont détectables séparément pa
     }
   }
 });
+
+test("les trois stratégies sans délai attendent la remise sans annulation ni plafond d’appels", async () => {
+  const { unlimitedTrial } = await import("../tools/routing-complex.ts");
+  for (const arm of ["jev", "parent", "inherit"]) {
+    const trial = unlimitedTrial(arm);
+    assert.equal(trial.signal.aborted, false);
+    assert.equal(trial.maxModelCalls, undefined);
+    assert.equal(trial.arm, arm);
+    const code = trial.dispatch(arm === "parent" ? "openai/gpt-6.1-terra" : undefined);
+    assert.match(code, /r = await task.wait\(h\)/);
+    assert.doesNotMatch(code, /timeout|cancel/);
+    assert.equal(code.includes('model="openai/gpt-6.1-terra"'), arm === "parent");
+  }
+  assert.throws(() => unlimitedTrial("unknown"), /strategy/);
+  assert.throws(() => unlimitedTrial(undefined), /strategy/);
+});
