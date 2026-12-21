@@ -8,6 +8,7 @@ const common = {
   import: ["features/web/support/**/*.ts", "features/web/steps/**/*.ts"],
   strict: true,
   format: ["progress"],
+  parallel: 4,
 };
 
 /** `npm run check:web` et `npm run check` : toutes les fonctionnalités de la page. */
