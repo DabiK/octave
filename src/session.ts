@@ -275,7 +275,7 @@ export interface SessionOptions {
   resourceDiscovery?: ResourceDiscovery;
   /** Override the installation opt-in for controlled sessions and benchmarks. */
   discovery?: boolean;
-  /** Standard automatic/manual compaction. Main agent only. */
+  /** Standard automatic compaction for every agent. Manual requests and the archive are main-only. */
   compaction?: CompactionOptions;
   resume?: ResumeBase;
   resumeSave?: ResumeSaveOptions;
@@ -1612,6 +1612,18 @@ export class AgentSession {
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
+  /** Seuils en pourcentage du principal, sur la fenêtre du modèle de l'enfant. Les réglages fixes en jetons ne le suivent pas. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
+  private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
+    if (!this.options.compaction) return;
+    return new CompactionService({ keeps, objective: "Complete the delegated mission.",
+      contextWindow: child.model.contextWindow, useProviderUsage: true,
+      percentages: { ...this.options.compaction.percentages, compactAt: this.compaction?.thresholds.chosen } },
+      [...environmentSecrets(process.env), ...(this.options.secrets ?? [])],
+      signal => inspectPythonNames(child.runtime!, signal, { internal: true }),
+      this.options.onTrace && (event => this.options.onTrace?.({ ...event, agentId: child.id })),
+      () => child.agent?.state.messages ?? []);
+  }
+
   private async runChild(child: Child, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.request;
     let authorizer: Awaited<ReturnType<typeof startAuthorizer>> | undefined;
@@ -1620,6 +1632,7 @@ export class AgentSession {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
+      let mission: UserMessage | undefined;
       let launcher = this.options.childKernel;
       child.launch = new AbortController();
       if (filter) {
@@ -1706,14 +1719,17 @@ export class AgentSession {
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
       const stream = child.costOwner?.meter(this.access.stream) ?? this.access.stream;
-      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      const notice = branch?.messages.at(-1);
+      const compaction = this.childCompaction(child, message => message === notice || message === mission || child.corrections.some(c => c === message));
+      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, compaction, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
       this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${child.model.provider}/${child.model.id}`, contextWindow: child.model.contextWindow, ...thinkingPolicy(child.model, child.effort) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {
-        const answer = await runPrompt(child.agent, prompt, completion);
+        mission = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
+        const answer = await runPrompt(child.agent, mission, completion);
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
         child.answer = answer;
         child.result = completion.result;
