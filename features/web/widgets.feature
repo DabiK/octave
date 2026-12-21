@@ -18,10 +18,10 @@ Fonctionnalité: Widgets épinglés
     Et les widgets épinglés sont à 100 %
     Quand la fenêtre passe à 1152 pixels de large
     Et j'ouvre la vue des cellules
-    Alors le widget épinglé montre son bloc en entier, à 400 pixels de large sur 160 de haut
+    Alors le widget épinglé montre son bloc en entier, à 400 pixels de large sur 160 de haut, moins la gouttière de défilement
     Quand je ferme le panneau de session
     Et la fenêtre passe à 900 pixels de large
-    Alors le widget épinglé montre son bloc en entier, à 548 pixels de large sur 219 de haut
+    Alors le widget épinglé montre son bloc en entier, à 548 pixels de large sur 219 de haut, moins la gouttière de défilement
     Quand la fenêtre passe à 1600 pixels de large
     Et je tire le bord des widgets épinglés de 210 pixels vers la droite
     Alors le widget épinglé montre son bloc en entier, à 490 pixels de large sur 196 de haut
