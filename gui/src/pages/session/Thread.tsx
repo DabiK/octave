@@ -147,8 +147,8 @@ function Remise({ item }: { item: Extract<ThreadItem, { kind: "assistant" }> }) 
 }
 
 // Le réducteur peut compléter un extrait et sa remise en place, sans changer la référence du message.
-function MessageTurn({ item, main, archived }: {
-  item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean; archived: boolean;
+function MessageTurn({ item, main }: {
+  item: Extract<ThreadItem, { kind: "user" | "assistant" }>; main: boolean;
 }) {
   return useMemo(() => item.kind === "user" ? (
       <div class="turn user">
@@ -162,11 +162,11 @@ function MessageTurn({ item, main, archived }: {
     ) : (
       <div class="column gap turn assistant">
         <Markdown text={item.text} label="Response" />
-        {item.truncated && <div class="muted small">{main && !archived ? "Log excerpt. The full response will appear when the turn ends." : "Log excerpt."}</div>}
+        {item.truncated && <div class="muted small">Log excerpt.</div>}
         {item.text.trim() && <div class="msg-actions"><CopyButton text={item.text} label={item.truncated ? "Copy excerpt" : "Copy response"} /></div>}
         <Remise item={item} />
       </div>
-    ), [item, main, archived, item.text, item.truncated, item.kind === "user" ? item.steer : item.task]);
+    ), [item, main, item.text, item.truncated, item.kind === "user" ? item.steer : item.task]);
 }
 
 /**
@@ -178,7 +178,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
 }) {
   switch (item.kind) {
     case "user":
-    case "assistant": return <MessageTurn key={item.key} item={item} main={main} archived={archived} />;
+    case "assistant": return <MessageTurn key={item.key} item={item} main={main} />;
     case "cell": {
       const cell = state.cells[item.cell];
       return cell ? <CellStep key={item.key} cell={cell} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;

@@ -556,8 +556,12 @@ function apply(state: AppState, frame: Frame): void {
     case "agent": {
       const { event, agentId } = frame;
       if (event.type === "message_start" || event.type === "message_update" || event.type === "message_end") thinkingFrame(state, agentId, event.type, event.message);
-      if (event.type === "message_end") delete state.streaming[agentId];
-      else if (event.type === "message_start" || event.type === "message_update") {
+      if (event.type === "message_end") {
+        delete state.streaming[agentId];
+        // Le journal vient de publier l'extrait de ce message. Le tour peut rester ouvert longtemps après une réponse.
+        const text = liveText(event.message), item = lineOf(state, agentId).findLast(entry => entry.kind === "assistant");
+        if (item?.kind === "assistant" && item.truncated && text?.startsWith(item.text)) { item.text = text; item.truncated = false; }
+      } else if (event.type === "message_start" || event.type === "message_update") {
         const text = liveText(event.message);
         if (text !== undefined) state.streaming[agentId] = text;
       }

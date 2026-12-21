@@ -105,3 +105,17 @@ test("une coupure pendant laquelle le message se termine clôt sa section, et l'
   assert.deepEqual(kinds(state.thread), ["user", "thinking:partial", "cell", "thinking:live"]);
   assert.deepEqual(thoughts(state.thread), ["Pensée du message 1", "Pensée du message 2"]);
 });
+
+test("une longue réponse donnée en cours de tour s'affiche en entier dès la fin du message", () => {
+  const state = start(), long = "a".repeat(5000);
+  const answers = (agentId?: string) => (agentId ? state.conversations[agentId] ?? [] : state.thread).flatMap(item => item.kind === "assistant" ? [[item.text.length, item.truncated]] : []);
+  // Le journal ne garde qu'un extrait, et le résultat du tour ne vient compléter que la dernière réponse.
+  const cut = { text: long.slice(0, 4096), truncated: true, redactedChars: long.length };
+  reduce(state, event(2, "assistant_message", "main", { excerpt: cut, stopReason: "stop" }));
+  assert.deepEqual(answers(), [[4096, true]]);
+  reduce(state, live("message_end", [text(long)]));
+  assert.deepEqual(answers(), [[5000, false]]);
+  reduce(state, event(3, "assistant_message", "child:1", { excerpt: cut, stopReason: "stop" }));
+  reduce(state, live("message_end", [text("un autre message")], "child:1"));
+  assert.deepEqual(answers("child:1"), [[4096, true]], "un autre texte ne remplace pas l'extrait");
+});

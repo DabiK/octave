@@ -32,7 +32,7 @@ Given("un agent qui écrit {texte} en direct puis répond longuement de {texte} 
   playTurns(this.engine, async (_prompt, engine) => {
     writeLive(engine, live);
     await engine.wait(LIVE_TEXT);
-    // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive qu'avec la fin du tour.
+    // Plus long que l'extrait du journal (4 096 unités) : la réponse complète n'arrive que par le direct ou avec la fin du tour.
     return `${start} : ${"le second parseur ne lit chaque ligne qu'une fois. ".repeat(100)}${end}`;
   });
 });
