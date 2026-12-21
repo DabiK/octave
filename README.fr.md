@@ -480,7 +480,7 @@ Le [contrat `Authorize`](src/ports/authorize.ts) reçoit les métadonnées de l�
 > [!IMPORTANT]
 > En mode local, Python et Bash disposent des droits de votre compte. Même dans un fork, la copie des fichiers ne limite pas ces droits. Le principal tourne toujours en local. Travaillez dans un projet de confiance et ne reprenez que vos propres sauvegardes.
 
-Par défaut, l’arbre d’agents accepte quatre enfants simultanés, huit lancements par demande et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
+Par défaut, l’arbre d’agents accepte quatre enfants simultanés (`OCTAVE_MAX_CONCURRENT_CHILDREN`), huit lancements par demande (`OCTAVE_MAX_CHILDREN`) et deux niveaux de délégation. La CLI ne fixe aucun plafond global d’appels au modèle. Les workers et les synthèses consomment aussi du quota.
 
 ---
 
