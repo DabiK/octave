@@ -57,15 +57,16 @@ export class OctavePage {
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /engine/i }); }
 
+  get btwInput() { return this.sessionPanel.getByRole("textbox", { name: "Side message" }); }
   get btwThread() { return this.sessionPanel.getByRole("log", { name: "Side chat" }); }
   get btwMessage() { return this.thread.root.getByRole("article", { name: "Message from BTW" }); }
   async forwardBtw(text: string, reply = false) {
-    await this.sessionPanel.getByRole("textbox", { name: "Side message" }).fill(text);
+    await this.btwInput.fill(text);
     await this.sessionPanel.getByRole("button", { name: reply ? "Ask main" : "Send to main" }).click({ timeout: 3500 });
   }
   get endBtw() { return this.sessionPanel.getByRole("button", { name: "End side chat" }); }
   async askBtw(text: string) {
-    const input = this.sessionPanel.getByRole("textbox", { name: "Side message" });
+    const input = this.btwInput;
     await input.fill(text);
     await input.press("Enter");
   }
@@ -76,12 +77,30 @@ export class OctavePage {
   get closePanel() { return this.sessionPanel.getByRole("button", { name: "Close panel" }); }
 
   async checkNoFloatingTools() {
-    await expect(this.page.getByRole("button", { name: /^(Cells ·|Workflows(?: ·|$))/ })).toHaveCount(0);
+    await expect(this.page.getByRole("button", { name: /^(Cells|Workflows)(?: ·|$)/ })).toHaveCount(0);
+  }
+
+  get newTab() { return this.sessionPanel.getByRole("button", { name: "New tab", exact: true }); }
+  get openTabs() { return this.sessionPanel.getByRole("navigation", { name: "Session views" }).locator("button[aria-current]"); }
+  card(name: string | RegExp) { return this.sessionPanel.getByRole("region", { name: "Open" }).getByRole("button", { name }); }
+  closeTab(name: string) { return this.sessionPanel.getByRole("button", { name: `Close ${name} tab`, exact: true }); }
+
+  async previousTab() {
+    await this.openTabs.and(this.page.locator('[aria-current="page"]')).press("ArrowLeft");
+  }
+
+  async checkCards() {
+    for (const name of ["Cells", "Agents", "Files", "Workflows", "Variables", "Lots", "Branches"]) {
+      await expect(this.card(name)).toBeVisible();
+    }
+    await expect(this.openTabs).toHaveCount(0);
   }
 
   async openView(name: string | RegExp) {
     if (!await this.sessionPanel.isVisible()) await this.openPanel.click();
-    await this.tab(name).click();
+    if (await this.tab(name).isVisible()) return this.tab(name).click();
+    if (!await this.card(name).isVisible()) await this.newTab.click();
+    await this.card(name).click();
   }
 
   async checkSplitWithoutSidebar() {
@@ -108,5 +127,5 @@ export class OctavePage {
     expect(await this.pageOverflow()).toEqual({ vertical: 0, horizontal: 0 });
   }
 
-  tab(name: string | RegExp) { return this.page.getByRole("navigation", { name: "Session views" }).getByRole("button", { name }); }
+  tab(name: string | RegExp) { return this.openTabs.and(this.page.getByRole("button", { name })); }
 }

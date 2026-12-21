@@ -31,8 +31,9 @@ export function useRoute(): Route {
   return useMemo(current, [location.pathname, location.search]);
 }
 
-export function navigate(route: Route, { replace = false } = {}): void {
-  cancelOpening();
+export function navigate(route: Route, { replace = false, automatic = false } = {}): void {
+  // Une mise à jour du panneau ne doit pas annuler le changement de session demandé par l’utilisateur.
+  if (!automatic) cancelOpening();
   const address = formatRoute(route);
   if (address === location.pathname + location.search) return;
   if (replace) history.replaceState(history.state, "", address);

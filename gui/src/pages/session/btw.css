@@ -3,3 +3,4 @@
 .btw-thread > * { flex: none; min-width: 0; }
 .btw-user { align-self: flex-end; max-width: 90%; background: var(--raised); padding: 9px 14px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; }
 .btw-queued { border-left: 2px solid var(--line-strong); padding-left: 12px; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+.btw-info { display: flex; align-items: center; gap: 12px; justify-content: space-between; }

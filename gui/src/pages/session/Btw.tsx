@@ -6,18 +6,18 @@ import { Markdown } from "../../components/content/Markdown.tsx";
 import { Send } from "../../components/content/icons.tsx";
 import "./btw.css";
 
-export function Btw({ chat, client, live, closeError }: {
-  chat: NonNullable<AppState["btw"]>; client: EngineClient; live: boolean; closeError?: string;
+export function Btw({ chat, client, live, visible, closeError, onEnd }: {
+  chat: NonNullable<AppState["btw"]>; client: EngineClient; live: boolean; visible: boolean; closeError?: string; onEnd(): void;
 }) {
   const request = useRequest(client);
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLDivElement>(null);
-  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => { if (visible) input.current?.focus(); }, [visible]);
   useLayoutEffect(() => {
     const log = thread.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [chat.items.length, chat.busy]);
+  }, [chat.items.length, chat.busy, visible]);
   const ready = live && !request.busy && !!draft.trim();
   const pending = useRef<{ text: string; noteId: string; reply: boolean } | undefined>(undefined);
   const forward = async (reply: boolean) => {
@@ -40,7 +40,10 @@ export function Btw({ chat, client, live, closeError }: {
   };
   return (
     <section class="btw" aria-label="Ephemeral chat">
-      <div class="btw-info sub">Ephemeral · Only messages you forward appear in the main thread.</div>
+      <div class="btw-info sub">
+        <span>Ephemeral · Only messages you forward appear in the main thread.</span>
+        <button class="chip" aria-label="End side chat" title="End side chat and erase messages" onClick={onEnd}>End chat</button>
+      </div>
       <div class="btw-thread" ref={thread} role="log" aria-label="Side chat">
         {!chat.items.length && <div class="sub">Ask a question about the main conversation.</div>}
         {chat.items.map(({ role, text, status }, index) => (

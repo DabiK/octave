@@ -42,3 +42,13 @@ Then("l'onglet Workflows ne montre pas l'exécution {texte}", async function (th
 Then("l'onglet Workflows dit {texte}", async function (this: OctaveWorld, text: string) {
   await expect(panel(this).text(text)).toBeVisible();
 });
+
+Given("une exécution en cours {texte} de la session de la page", function (this: OctaveWorld, name: string) {
+  const launcher = homeLauncher(this);
+  const started = Date.now() / 1000;
+  const step = { id: 1, kind: "workflow", name, status: "running", depth: 0, started };
+  launcher.workflows = async () => ({
+    runs: [{ id: "live", name, origin: "python", started, status: "running", steps: [step], truncated: false }],
+    ignored: 0, archived: 0,
+  });
+});
