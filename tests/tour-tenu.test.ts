@@ -39,7 +39,7 @@ const finish = (artifact = "42") => `await task.finish(dict(status="done", artif
 const spawn = { code: 'h = await task.spawn("observer", name="analyste")' };
 const collect = { code: 'r = await task.collect("analyste")\nassert r.artifact == 42, r' };
 
-/** `main` : les pas du principal, un par appel. Les workers jouent la cellule `worker` (« panne » : leur modèle échoue), par défaut une attente de la porte. */
+/** `main` : les pas du principal, un par appel. Les workers jouent la cellule `worker` (« panne » : leur modèle échoue, « panne-fragile » : seulement pour la mission « échouer »), par défaut une attente de la porte. */
 async function rig(t: TestContext, main: Step[], { worker, cwd = mkdtempSync(join(tmpdir(), "octave-tenu-")), options = {} }:
   { worker?: string; cwd?: string; options?: Partial<SessionOptions> } = {}) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -54,8 +54,8 @@ async function rig(t: TestContext, main: Step[], { worker, cwd = mkdtempSync(joi
     const history = JSON.stringify(context.messages);
     // Une branche garde l'identifiant de session du principal, pour son cache : seul son avis la distingue.
     if (request?.sessionId !== mainId || history.includes("Fork: This conversation continues")) {
-      if (worker === "panne") throw new Error("panne du worker");
-      return reply(model, { code: worker ?? `${wait}\n${finish()}` });
+      if (worker === "panne" || worker === "panne-fragile" && history.includes("échouer")) throw new Error("panne du worker");
+      return reply(model, { code: worker && worker !== "panne-fragile" ? worker : `${wait}\n${finish()}` });
     }
     seen.push(history);
     const step = steps.shift() ?? "appel imprévu";
@@ -113,7 +113,11 @@ test("Une remise arrivée pendant la rédaction de la réponse n'est pas perdue"
 });
 
 test("Une remise déjà lue ne rappelle pas le principal", slow, async t => {
-  const r = await rig(t, [{ code: `${spawn.code}\nassert (await task.wait(h)).artifact == 42` }, "fini"], { worker: finish() });
+  const r = await rig(t, [{ code: `${spawn.code}
+assert (await task.wait(h)).artifact == 42
+assert (await task.run("observer", name="direct")).artifact == 42
+winner, value = await wait_any(await task.spawn("observer", name="premier"))
+assert value.artifact == 42` }, "fini"], { worker: finish() });
   assert.equal(await r.turn(), "fini");
   assert.equal(r.seen.length, 2);
 });
@@ -123,6 +127,26 @@ test("Un worker relancé rappelle de nouveau le principal", slow, async t => {
     { worker: finish() });
   assert.equal(await r.turn(), "relu");
   assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});
+
+test("Un worker gardé au repos ne retient pas le tour", slow, async t => {
+  const r = await rig(t, [{ code: 'h = await task.spawn("observer", name="analyste", keep=True)' }, "je vous préviens", "déjà prévenu"], { worker: finish() });
+  assert.equal(await r.turn(), "déjà prévenu");
+  assert.equal(r.seen.length, 3);
+  assert.equal((r.seen[2]!.match(/\[Worker analyste finished/g) ?? []).length, 1);
+});
+
+test("Deux workers, dont un en échec, rappellent chacun le principal", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}\nh2 = await task.spawn("échouer", name="fragile")` }, "je vous préviens", "l'un a échoué", "l'autre a réussi"],
+    { worker: "panne-fragile" });
+  const turn = r.turn();
+  await r.held("l'un a échoué");
+  assert.match(r.seen[2]!, /\[Worker fragile finished/);
+  assert.doesNotMatch(r.seen[2]!, /\[Worker analyste finished/);
+  r.open();
+  assert.equal(await turn, "l'autre a réussi");
+  assert.match(r.seen[3]!, /\[Worker analyste finished/);
+  assert.deepEqual([r.settled, r.seen.length], [["error", "done"], 4]);
 });
 
 test("Un worker en échec rappelle le principal", slow, async t => {

@@ -247,6 +247,8 @@ interface Child {
   reminders?: Reminders;
   /** Branche intégrée ou abandonnée depuis une interface : l'agent l'apprend à sa prochaine demande. */
   settledBy?: "merge" | "discard";
+  /** Remise lue par le principal, ou annoncée une fois. */
+  known?: boolean;
   done: Promise<void>;
 }
 
@@ -339,7 +341,7 @@ function traceHooks(options: SessionOptions, agentId: string) {
 
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
-  readonly user = new UserChannel();
+  readonly user = new UserChannel(() => this.wakeWaits());
   private readonly profile: Profile;
 
   private discoveryShadowed = false;
@@ -368,7 +370,7 @@ export class AgentSession {
   private readonly decisions: DecisionService;
   private readonly reminders?: Reminders;
   private readonly mailbox: TeamMailbox;
-  readonly btwInbox = new BtwInbox();
+  readonly btwInbox = new BtwInbox(() => this.wakeWaits());
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private admissions = 0;
@@ -409,7 +411,7 @@ export class AgentSession {
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
-    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event })) : undefined;
+    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.wakeWaits()) : undefined;
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
@@ -446,7 +448,7 @@ export class AgentSession {
       },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       btwInbox: this.btwInbox,
-      reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
+      reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), holdTurn: signal => this.holdTurn(signal), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
@@ -1046,6 +1048,27 @@ export class AgentSession {
     });
   }
 
+  /**
+   * Le principal a répondu sans remise : tant que ses workers travaillent, son tour reste ouvert.
+   * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
+   */
+  private async holdTurn(signal: AbortSignal): Promise<boolean> {
+    const addressed = () => this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || !!this.widgets?.wakePending;
+    while (!signal.aborted) {
+      const children = this.directChildren("main"), running = children.filter(child => child.status === "running");
+      const finished = children.filter(child => !child.known && (child.status === "done" || child.status === "error"));
+      for (const child of finished) {
+        child.known = true;
+        this.runtime.processNotices.push(`[Worker ${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
+      }
+      if (finished.length || addressed()) return true;
+      if (!running.length) return false;
+      if (this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
+      await Promise.race(running.map(child => this.waitForChildren([child], signal, addressed))).catch(() => {});
+    }
+    return false;
+  }
+
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
   interrupt(): void {
     if (!this.active || this.stopped || this.turnInterrupted) return;
@@ -1320,7 +1343,7 @@ export class AgentSession {
         const message = correction(data.text);
         const resume = child.resume;
         child.resume = undefined;
-        child.attempt = undefined;
+        child.attempt = child.known = undefined;
         child.round = deferred<void>();
         child.corrections = [];
         child.answer = child.result = child.duration = undefined;
@@ -1374,6 +1397,7 @@ export class AgentSession {
         if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
+          if (child.status !== "running") child.known = true;
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
           attempt.settle(child.status);

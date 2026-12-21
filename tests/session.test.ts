@@ -304,7 +304,8 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
     if (mainCalls === 2) {
       const events = createAssistantMessageEventStream();
       void ready.then(async () => {
-        for await (const event of textReply(model, "sans attendre cet enfant")) events.push(event);
+        // Une réponse libre garderait le tour ouvert : seule une remise laisse l'enfant derrière elle.
+        for await (const event of cell(model, "await task.finish(dict(status='done', artifact='sans attendre cet enfant', checks=[], remaining=[]))")) events.push(event);
         events.end();
       });
       return events;
@@ -321,7 +322,7 @@ test("chat offline : enfant encore actif annulé avant le tour suivant ; kernel 
     },
   });
   try {
-    assert.equal(await session.runTurn("commencer"), "sans attendre cet enfant");
+    assert.equal(JSON.parse(await session.runTurn("commencer")).artifact, "sans attendre cet enfant");
     gone(childPid);
     assert.equal(JSON.parse(await session.runTurn("continuer")).artifact, 42);
     session.runtime.process.kill("SIGKILL");

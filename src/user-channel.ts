@@ -39,6 +39,8 @@ export class UserChannel {
   private emit?: (event: UserEvent) => void;
   private interactive = false;
   private readonly unread = new Set<string>();
+  private readonly onUnread?: () => void;
+  constructor(onUnread?: () => void) { this.onUnread = onUnread; }
 
   get mode(): "interactive" | "notify" | undefined { return !this.emit ? undefined : this.interactive ? "interactive" : "notify"; }
 
@@ -75,6 +77,7 @@ export class UserChannel {
     if (!entry.waiters.size) this.unread.add(id);
     for (const finish of entry.waiters) finish(entry.answer);
     this.emit?.({ type: "answered", id });
+    if (this.hasUnread) this.onUnread?.();
   }
 
   clear() {
