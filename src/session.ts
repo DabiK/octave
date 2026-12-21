@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { COMPACT_AT_INVALID, CompactionService, MIN_COMPACT_AT } from "./compaction/service.ts";
 import { contextParts } from "./context-breakdown.ts";
 import type { ContextBreakdown } from "./context-breakdown.ts";
-import { RESUME_NOTICE_PREFIX, withoutResumeNotice } from "./resume-notice.ts";
+import { parseWidgetRearm, RESUME_NOTICE_PREFIX, widgetReport, withoutResumeNotice, type WidgetRearm, type WidgetRow } from "./resume-notice.ts";
 import type { CompactionOptions } from "./compaction/service.ts";
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
@@ -137,31 +137,6 @@ function parseSnapshot(value: unknown): Snapshot {
   if (!data || typeof data.directory !== "string" || !existsSync(data.directory) || !Array.isArray(data.skipped)
     || !data.skipped.every(name => typeof name === "string")) throw new AgentRunError("Invalid Python state for the fork.");
   return { directory: data.directory, skipped: data.skipped as string[] };
-}
-
-interface WidgetRearm {
-  rearmed: string[]; dead: string[]; dropped: Record<string, string[]>;
-  deadHandlers?: Record<string, string[]>; droppedReasons?: Record<string, string>;
-}
-
-function parseWidgetRearm(stdout: string): WidgetRearm {
-  const line = stdout.trim().split("\n").at(-1) ?? "";
-  let value: unknown;
-  try { value = JSON.parse(line); } catch { throw new AgentRunError("Could not read widget rearming data."); }
-  const data = value as { rearmed?: unknown; dead?: unknown; dropped?: unknown; deadHandlers?: unknown; droppedReasons?: unknown } | null;
-  const names = (item: unknown): item is string[] => Array.isArray(item) && item.every(name => typeof name === "string");
-  const map = (item: unknown): item is Record<string, string[]> => !!item && typeof item === "object" && !Array.isArray(item)
-    && Object.values(item as Record<string, unknown>).every(names);
-  const reasons = (item: unknown): item is Record<string, string> => !!item && typeof item === "object" && !Array.isArray(item)
-    && Object.values(item as Record<string, unknown>).every(reason => typeof reason === "string");
-  if (!data || !names(data.rearmed) || !names(data.dead) || !map(data.dropped)
-    || (data.deadHandlers !== undefined && !map(data.deadHandlers))
-    || (data.droppedReasons !== undefined && !reasons(data.droppedReasons))) {
-    throw new AgentRunError("Could not read widget rearming data.");
-  }
-  return { rearmed: data.rearmed, dead: data.dead, dropped: data.dropped,
-    ...(data.deadHandlers !== undefined ? { deadHandlers: data.deadHandlers } : {}),
-    ...(data.droppedReasons !== undefined ? { droppedReasons: data.droppedReasons } : {}) };
 }
 
 /** Answer every tool call left open at capture time, so the branch transcript stays well-formed. */
@@ -530,63 +505,13 @@ export class AgentSession {
           operations: request.operations.slice(-24).map(({ agent, call, cell, state }) => ({ agent, call, cell, state })),
           result: request.result?.ok ? request.result.text : request.result?.reason ?? "unknown",
         }))) : "";
-        const restoredWidgets = session.widgets?.list() ?? [];
         const ignored = widgetRestore?.ignored ?? 0;
-        const widgetsLost = ignored;
-        const savedHandlers = new Map<string, string[]>();
-        for (const item of options.resume.widgets ?? []) {
-          if (!item || typeof item !== "object") continue;
-          const row = item as { id?: unknown; handlers?: unknown };
-          if (typeof row.id !== "string" || !Array.isArray(row.handlers)) continue;
-          const names = row.handlers.filter((name): name is string => typeof name === "string");
-          if (names.length) savedHandlers.set(row.id, names);
-        }
-        let widgetHandlers = 0;
-        let widgetHandlersLost = 0;
-        for (const dropped of Object.values(widgetRearm.dropped)) widgetHandlersLost += dropped.length;
-        for (const dead of Object.values(widgetRearm.deadHandlers ?? {})) widgetHandlersLost += dead.length;
-        let widgetNotice = "";
-        if (session.widgets && ((options.resume.widgets?.length ?? 0) > 0 || restoredWidgets.length > 0 || ignored > 0
-          || widgetRearm.dead.length > 0 || Object.keys(widgetRearm.dropped).length > 0)) {
-          const listed = session.widgets.handle({ type: "ui.list" }, new AbortController().signal) as { id: string; handlers: string[] }[];
-          const handlerRows = listed.filter(row => row.handlers.length > 0);
-          widgetHandlers = handlerRows.reduce((total, row) => total + row.handlers.length, 0);
-          const lostHandlers: { id: string; name: string }[] = [];
-          if (!widgetRearmFailed) {
-            for (const row of listed) {
-              const savedNames = savedHandlers.get(row.id);
-              if (!savedNames) continue;
-              const activeNames = new Set(row.handlers);
-              const droppedNames = new Set(widgetRearm.dropped[row.id] ?? []);
-              for (const name of savedNames) if (!activeNames.has(name) && !droppedNames.has(name)) lostHandlers.push({ id: row.id, name });
-            }
-            widgetHandlersLost += lostHandlers.length;
-          } else {
-            for (const row of listed) widgetHandlersLost += (savedHandlers.get(row.id) ?? []).length;
-          }
-          const restoredText = restoredWidgets.length ? restoredWidgets.map(widget => `${widget.id} « ${widget.title} »`).join(", ") : "none";
-          const rearmedText = handlerRows.length ? handlerRows.map(row => `${row.id} (${row.handlers.join(", ")})`).join(", ") : "none";
-          const lost: string[] = [];
-          if (ignored) lost.push(`${ignored} widget${ignored > 1 ? "s" : ""} ignored`);
-          for (const id of widgetRearm.dead) lost.push(id);
-          for (const [id, dropped] of Object.entries(widgetRearm.dropped)) for (const name of dropped) {
-            lost.push(`${id} (${name}) ${widgetRearm.droppedReasons?.[id] ?? "cannot be copied or too large"}`);
-          }
-          const lostParts: string[] = [];
-          if (lost.length) lostParts.push(`not restored: ${lost.join(", ")}`);
-          if (lostHandlers.length) {
-            lostParts.push(`handlers not restored: ${lostHandlers.map(({ id, name }) => `${id} ${name} (handle not restored: not a public variable or variable not saved)`).join(", ")}`);
-          }
-          if (!lostParts.length) lostParts.push("not restored: none");
-          const restoredLabel = restoredWidgets.length === 1 ? "1 widget reopened" : `${restoredWidgets.length} widgets reopened`;
-          const rearmedLabel = widgetRearmFailed ? "handlers not rearmed"
-            : widgetHandlers === 1 ? `handler rearmed: ${rearmedText}` : `handlers rearmed: ${rearmedText}`;
-          widgetNotice = ` ${restoredLabel} (${restoredText}); ${rearmedLabel}; ${lostParts.join("; ")}`;
-        }
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
+        const listed = session.widgets?.handle({ type: "ui.list" }, new AbortController().signal) as WidgetRow[] | undefined;
+        const report = widgetReport(listed, options.resume.widgets, ignored, widgetRearm, widgetRearmFailed);
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${report.notice}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
-          widgets: restoredWidgets.length, widgetHandlers, widgetsLost, widgetHandlersLost,
+          widgets: listed?.length ?? 0, widgetHandlers: report.handlers, widgetsLost: ignored, widgetHandlersLost: report.handlersLost,
           ms: Math.round(performance.now() - resumeStarted), lastUser: pending && pending.source !== "btw" ? pending.prompt : lastMessageText(transcript.messages, "user"),
           ...(options.resume.warning ? { warning: options.resume.warning } : {}),
           lastAssistant: lastMessageText(transcript.messages, "assistant"),
