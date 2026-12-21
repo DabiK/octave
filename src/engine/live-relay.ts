@@ -1,6 +1,6 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ChatAgentEvent } from "../chat-ui.ts";
-import { DEFAULT_DISPLAY_CHARS } from "../python-runtime.ts";
+import { clip, DEFAULT_DISPLAY_CHARS } from "../python-runtime.ts";
 import type { RuntimeEvent } from "../python-runtime.ts";
 import type { ReplObserver } from "../repl-tool.ts";
 import type { EngineLiveMessage } from "./protocol.ts";
@@ -115,14 +115,19 @@ function boundTrace(event: TraceEvent): void {
       else walk(value);
     }
   };
+  const addError = (error: Fields | undefined) => {
+    add(error, "ename", "evalue");
+    if (!error || !Array.isArray(error.traceback)) return;
+    // One text, not one per frame: a tight limit keeps the first frames and the final error, not a piece of each.
+    error.traceback = [error.traceback.join("")];
+    walk(error.traceback);
+  };
   if (event.type === "cell_end") {
     const result = event.result as Fields | undefined;
     add(result, "stdout", "stderr", "result", "errorType");
-    walk(result?.error);
+    addError(result?.error as Fields | undefined);
   } else if (event.type === "runtime_event") {
-    const runtime = event.event as Fields | undefined;
-    add(runtime, "ename", "evalue");
-    walk(runtime?.traceback);
+    addError(event.event as Fields | undefined);
   } else if (event.type === "repl_end") {
     walk((event.output as Fields | undefined)?.content);
   } else if (event.type === "tool_execution_end") {
@@ -135,12 +140,10 @@ function boundTrace(event: TraceEvent): void {
   }
   if (fields.reduce((length, field) => length + field.text.length, 0) <= DEFAULT_DISPLAY_CHARS) return;
   event.outputTruncated = true;
-  const notice = "\n[… output truncated]";
   let remaining = DEFAULT_DISPLAY_CHARS;
   // Les petits canaux passent d'abord pour qu'un stdout bavard ne masque pas l'erreur.
   fields.sort((a, b) => a.text.length - b.text.length).forEach(({ owner, key, text }, index) => {
-    const limit = Math.floor(remaining / (fields.length - index));
-    const bounded = text.length <= limit ? text : limit < notice.length ? "" : text.slice(0, limit - notice.length) + notice;
+    const bounded = clip(text, Math.floor(remaining / (fields.length - index)), "not sent").text;
     owner[key] = bounded;
     remaining -= bounded.length;
   });

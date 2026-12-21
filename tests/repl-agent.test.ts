@@ -108,6 +108,7 @@ test('aperçu court configurable, canaux et erreur visibles après saturation de
       assert.ok(text?.type === 'text' && text.text.length <= 1024);
       if (out.isError) {
         assert.match(text.text, /status=error.*ValueError/);
+        assert.match(text.text, /\[error\.evalue\]\nerror-after-stdout/);
         assert.equal(out.details.captureTruncated, true);
       } else {
         assert.match(text.text, /err-channel/);
@@ -123,11 +124,11 @@ test('contenu outil transmis au modèle borné, sans capture brute dans details'
   let calls = 0;
   try {
     const agent = createPythonAgent(runtime, model, (_model, context) => {
-      if (++calls === 1) return reply([{ type: 'toolCall', id: 'large', name: 'python_repl', arguments: { code: "print('a'*6000 + 'PRIVATE_TAIL')" } }], 'toolUse');
+      if (++calls === 1) return reply([{ type: 'toolCall', id: 'large', name: 'python_repl', arguments: { code: "print('a'*6000 + 'PRIVATE_MIDDLE' + 'a'*6000)" } }], 'toolUse');
       const out = context.messages.find(m => m.role === 'toolResult');
       assert.ok(out?.role === 'toolResult');
       assert.ok(JSON.stringify(out).length < 5000);
-      assert.doesNotMatch(JSON.stringify(out), /PRIVATE_TAIL/);
+      assert.doesNotMatch(JSON.stringify(out), /PRIVATE_MIDDLE/);
       return reply([{ type: 'text', text: 'observed' }], 'stop');
     });
     await agent.prompt('preview payload');
@@ -140,7 +141,7 @@ test("le modèle choisit la taille d’un aperçu et relit une grande page sans 
   try {
     let calls = 0;
     const modules = fileURLToPath(new URL("../python", import.meta.url));
-    const code = "print('a'*9000 + 'FIN_VISIBLE')";
+    const code = "print('a'*5000 + 'MILIEU_VISIBLE' + 'a'*5000)";
     const agent = createPythonAgent(runtime, model, () => {
       if (++calls === 1) return reply([
         { type: "toolCall", id: "initial", name: "python_repl", arguments: { code } },
@@ -155,12 +156,53 @@ print((await repl.read('cell-1', limit=32768))['text'])`, preview_limit: 16000 }
     });
     await agent.prompt("Lire la fin");
     const results = agent.state.messages.filter(m => m.role === "toolResult");
-    assert.deepEqual(results.map(r => JSON.stringify(r.content).includes("FIN_VISIBLE")), [false, true, false]);
+    assert.deepEqual(results.map(r => JSON.stringify(r.content).includes("MILIEU_VISIBLE")), [false, true, false]);
     assert.ok(results.every(r => !r.isError));
     assert.equal(runtime.displayChars, DEFAULT_DISPLAY_CHARS);
     for (const preview_limit of [0, 1023, 32769, 4096.5]) {
       await assert.rejects(pythonReplTool(runtime).execute("bad", { code: "executed = True", preview_limit }), /preview_limit/);
     }
     assert.equal((await runtime.execute("'executed' in globals()")).result, "False");
+  } finally { await runtime.close(); }
+});
+
+test("l'aperçu garde le début et la fin de chaque canal, dit ce qui manque et reste borné", { timeout: 20_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  const preview = async (code: string, preview_limit = DEFAULT_DISPLAY_CHARS) => {
+    const out = await pythonReplTool(runtime).execute("preview", { code, preview_limit });
+    const block = out.content[0];
+    assert.ok(block?.type === "text");
+    assert.ok(block.text.length <= preview_limit, `${block.text.length} > ${preview_limit}`);
+    assert.doesNotMatch(block.text, /\p{Surrogate}/u);
+    return { text: block.text, details: out.details };
+  };
+  try {
+    const tests = await preview("print('collected 6000 items')\nfor i in range(6000):\n    print(f'test_{i} ok')\nprint('FAILED test_solde')");
+    assert.match(tests.text, /\[stdout\]\ncollected 6000 items\n[\s\S]*\n\[\.\.\. \d+ UTF-16 code units not shown \.\.\.\]\n[\s\S]*FAILED test_solde\n/);
+    // Un canal court ne garde pas une part vide : stdout profite de la place restante.
+    const failed = await preview("for i in range(6000):\n    print(f'ligne {i}')\nraise ValueError('CAUSE')");
+    assert.match(failed.text, /\[error\.evalue\]\nCAUSE\n/);
+    assert.match(failed.text, /ValueError: CAUSE/);
+    assert.ok(failed.text.length > DEFAULT_DISPLAY_CHARS - 10);
+    // Juste sous puis juste au-dessus de la place disponible.
+    const overhead = (await preview("_ = __import__('sys').stdout.write('x' * 2000)")).text.length - 2000;
+    const fits = DEFAULT_DISPLAY_CHARS - overhead;
+    assert.equal((await preview(`_ = __import__('sys').stdout.write('x' * ${fits})`)).details.previewTruncated, false);
+    const over = await preview(`_ = __import__('sys').stdout.write('x' * ${fits + 1})`);
+    assert.equal(over.details.previewTruncated, true);
+    assert.match(over.text, /not shown/);
+    for (const before of ["", "a"]) {
+      assert.match((await preview(`print('${before}' + '😀' * 20_000)`)).text, /😀\n\[\.\.\. \d+ UTF-16 code units not shown \.\.\.\]\n😀/);
+    }
+    // La perte définitive se distingue de ce que l'aperçu cache, canal par canal.
+    const lost = await preview("print('x' * 1_000_000)", MAX_CELL_CHARS);
+    assert.match(lost.text, / lost=\{"stdout":967\d{3}\}\n/);
+    assert.match(lost.text, /not shown/);
+    // Le pire cas : tous les canaux pleins, au plus petit aperçu permis.
+    const full = await preview(`import sys
+print('o' * 1_000_000)
+print('e' * 1_000_000, file=sys.stderr)
+raise type('E' * 1_000_000, (Exception,), {})('v' * 1_000_000)`, 1024);
+    for (const channel of ["stdout", "stderr", "error.ename", "error.evalue", "error.traceback"]) assert.ok(full.text.includes(`[${channel}]\n`));
   } finally { await runtime.close(); }
 });

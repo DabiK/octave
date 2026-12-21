@@ -61,7 +61,7 @@ Fonctionnalité: Fil de la session
     Et un agent qui exécute ses cellules puis répond « Fini. »
     Et sa cellule longue « x = 6 * 7 » qui affiche « 42 »
     Et sa cellule « import elf » qui échoue sur « ModuleNotFoundError: No module named 'elf' »
-    Et sa cellule « descendre() » dont la pile d'erreur est trop volumineuse pour le direct
+    Et sa cellule « descendre() » dont la trace de fin est trop volumineuse pour le direct
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Calcule »
     Alors la cellule 2 du fil est en cours
@@ -77,6 +77,17 @@ Fonctionnalité: Fil de la session
     Et la cellule 3 du fil montre la sortie « ModuleNotFoundError: No module named 'elf' » sur « error »
     Et la cellule 4 du fil est en erreur
     Et la cellule 4 du fil dit que sa sortie était trop volumineuse pour le direct, sans en inventer
+
+  Scénario: une sortie trop longue pour le direct garde son début et sa fin
+    Étant donné un agent qui exécute ses cellules puis répond « Fini. »
+    Et sa cellule « tester() » qui affiche des milliers de lignes, de « debut des controles » à « FAILED controle_solde »
+    Et sa cellule « descendre() » dont la pile d'erreur compte des milliers d'étapes
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lance les contrôles »
+    Alors le fil montre la réponse « Fini. »
+    Quand je déplie les cellules du fil
+    Alors la cellule 1 du fil montre le début « debut des controles » et la fin « FAILED controle_solde » sur « stdout », avec une marque entre les deux
+    Et la cellule 2 du fil montre le début « RecursionError: maximum recursion depth exceeded » et la fin « RecursionError: fin de la pile » sur « error », avec une marque entre les deux
 
   Scénario: le code d'une cellule est coloré comme du Python
     Étant donné un agent qui exécute ses cellules puis répond « Fini. »
