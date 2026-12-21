@@ -75,6 +75,8 @@ interface TransformOptions {
   model?: Model<Api>;
   /** Appels encore permis, prochain appel agent compris. */
   remainingCalls?: number;
+  /** Jetons réels par jeton estimé, mesurés au premier passage : une fois l'historique remplacé, il n'y a plus de mesure. */
+  density?: number;
 }
 type SnapshotNames = (signal?: AbortSignal) => Promise<PythonNames>;
 const unavailableNames = (id: string) => `[python-state snapshot ${id}] Python names at compaction are unavailable. No reliable list was retrieved. The namespace may still contain objects.`;
@@ -411,7 +413,7 @@ export class CompactionService {
   }
 
   async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize,
-    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity }: TransformOptions = {}): Promise<AgentMessage[]> {
+    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity, density }: TransformOptions = {}): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -485,14 +487,21 @@ export class CompactionService {
       // L'estimation manque souvent un quart des jetons réels, d'où les 70 %. Une petite fenêtre garde aussi la place
       // de la sortie, raisonnement compris.
       const { contextWindow, summaryTokens } = this.options;
-      let left = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) - contextSize(previousSummary ?? "").estimatedTokens;
+      // Un dépassement prouve que la vue remplit au moins la fenêtre.
+      density ??= Math.max(1, (recovery ? Math.max(before.tokens, contextWindow) : before.tokens) / sizeBefore.estimatedTokens);
+      const budget = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) / density - contextSize(previousSummary ?? "").estimatedTokens;
+      let left = budget;
       const selected: typeof candidates = [], conversation: ReturnType<typeof summaryMessage>[][] = [], sourceMessages: AgentMessage[] = [];
       for (const group of candidates) {
         // Repasser l'archive dans le filtre courant avant de découper les aperçus.
         const captured = group.messages.map(message =>
           (this.archive.clean(this.archive.read(refs.get(message)!).payload).payload as { message: AgentMessage }).message);
-        const rows = captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!));
-        left -= contextSize(JSON.stringify(rows)).estimatedTokens;
+        const project = (max?: number) => captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!, max));
+        const cost = () => contextSize(JSON.stringify(rows)).estimatedTokens;
+        let rows = project();
+        // Un lot trop gros alors que l'entrée est encore à moitié vide : montrer moins de chaque sortie, sinon ce passage ne libère rien.
+        for (let max = MAX_SUMMARY_TOOL_CHARS / 2; left > budget / 2 && cost() > left && max >= 1024; max /= 2) rows = project(max);
+        left -= cost();
         if (left < 0 && selected.length) break;
         selected.push(group);
         conversation.push(rows);
@@ -609,7 +618,7 @@ export class CompactionService {
         // Garder un appel pour l'agent, après celui-ci et le suivant.
         if (sizeAfter.estimatedTokens <= this.ceiling || remainingCalls < 3) return view;
         this.pending ??= pending;
-        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1 });
+        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1, density });
       });
     } catch (error) {
       const allowed = /^(review_reserved|archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
