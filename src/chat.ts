@@ -237,7 +237,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
           note(`Compaction · ${label} · ${state.percent}% · ${state.tokens} / ${state.window} tokens (${source})${state.reason ? " · " + state.reason : ""}`);
           const last = session.compaction.lastSummaryUsage;
           if (last) {
-            const output = last.observed === null ? "unknown output" : `${last.observed} tokens observed${last.partial ? " (partial)" : ""}`;
+            const output = last.observed === null ? "unknown output" : `${last.observed} tokens observed`;
             const excess = last.observed !== null && last.observed > last.requested ? " · exceeded requested length" : "";
             note(`Last summary · ${last.durationMs} ms · ${last.requested} tokens requested · ${output}${excess}`);
           }
