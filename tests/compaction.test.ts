@@ -56,6 +56,8 @@ test("trois compactions automatiques : résumé remplacé, suffixe verbatim et l
   }
   assert.ok(Math.max(...sizes) - Math.min(...sizes) < 20);
   assert.ok(JSON.stringify(f.service.archive.read(firstRef!).payload).includes("DOCUMENT-1"));
+  const boundary = f.service.archive.list().find(row => row.kind === "boundary")!.payload as { options: { directory?: string } };
+  assert.equal(boundary.options.directory, f.directory, "la trace de départ dit où est l'archive");
   assert.equal(f.service.archive.list().filter(row => row.kind === "summary").length, 3);
   assert.equal(f.service.archive.list().filter(row => row.kind === "compaction_usage").length, 3);
   t.diagnostic(JSON.stringify({ unit: "UTF-16 JSON active view; not provider tokens", sizes }));
