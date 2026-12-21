@@ -528,7 +528,7 @@ export class AgentSession {
         const { transcript } = options.resume, { restored: count, failed } = restored;
         if (compaction) session.agent.state.messages = await compaction.restore(session.agent.state.messages, signal);
         const status = options.resume.snapshot
-          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (recompute if needed)` : ""}`
+          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (their values are lost; rerunning a cell repeats its side effects and may give different values)` : ""}`
           : PYTHON_RESUME_MISSING;
         const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
         const pending = options.resume.pending;
@@ -593,7 +593,7 @@ export class AgentSession {
             : widgetHandlers === 1 ? `handler rearmed: ${rearmedText}` : `handlers rearmed: ${rearmedText}`;
           widgetNotice = ` ${restoredLabel} (${restoredText}); ${rearmedLabel}; ${lostParts.join("; ")}`;
         }
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
           widgets: restoredWidgets.length, widgetHandlers, widgetsLost, widgetHandlersLost,

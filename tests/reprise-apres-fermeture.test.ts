@@ -141,7 +141,7 @@ test("une variable non sérialisable est signalée", limit, async t => {
   let user = "";
   const next = await start((model, context) => { user = JSON.stringify(context.messages.at(-1)); return reply(model, "Je pourrai le recalculer."); }, { resume: await load(old.id) });
   assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Je pourrai le recalculer.");
-  assert.match(user, /not restored: generateur.*recompute.*Où en sommes-nous/);
+  assert.match(user, /not restored: generateur \(their values are lost; rerunning a cell .*started with subprocess may still be running\..*Où en sommes-nous/);
   const resumed = next.events()[0];
   assert.equal(resumed?.type, "session_resumed");
   assert.deepEqual(resumed?.data.failed, ["generateur"]);
