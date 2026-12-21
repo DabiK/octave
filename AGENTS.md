@@ -6,6 +6,7 @@ Octave gives a Pi agent one tool, `python_repl`, and lets it delegate to workers
 
 - Run `npm run setup:python` once to create `.venv/` with CPython 3.14.2 and `dill` via `uv`. Run `npm run setup:browser` once to install Chromium for the web scenarios.
 - Run `npm run check` before each commit. It checks types, runs the tests, verifies TUI scenario coverage and runs web scenarios in Chromium. Tests use real Python kernels and a real browser, without external network or model calls. Run only one suite at a time on this machine. Parallel suites cause timeout failures. A failure that repeats in isolation is real.
+- GitHub Actions runs the same `npm run check` on every PR and on `main` (`.github/workflows/check.yml`, Linux).
 - Gherkin covers interfaces only and stays in French. Test the engine, session, launcher, local server and Python harness with `node:test` without feature files.
   - `features/web/*.feature` describes the page from the user's perspective. cucumber-js runs these scenarios in Chromium with `npm run check:web`. To run one file, use `npx cucumber-js -p cible features/web/fil.feature`. Steps in `features/web/steps` must interact and assert through page objects in `features/web/pages` against a simulated engine using the real log, hub and server in `features/web/support`. Missing or ambiguous steps fail the suite.
   - Every `Scénario:` in `features/tui/*.feature` needs an active `node:test` with the exact same literal title. No `skip` or `todo`. The checker is `node scripts/check-features.ts`.
