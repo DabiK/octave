@@ -84,7 +84,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
   } finally { await session.close(); }
 });
 
-test("plafond partagé tâche+synthèse", { timeout: 10000 }, async t => {
+for (const { maxModelCalls, expected } of [{ maxModelCalls: 3, expected: 0 }, { maxModelCalls: 4, expected: 1 }]) test(`plafond de ${maxModelCalls} appels partagé tâche+synthèse : le dernier revient à l'agent`, { timeout: 10000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "compaction-limit-")); t.after(() => rmSync(directory, { recursive: true, force: true }));
   let calls = 0, summaries = 0;
   const stream: StreamFn = (model, _context, options) => {
@@ -92,8 +92,8 @@ test("plafond partagé tâche+synthèse", { timeout: 10000 }, async t => {
     if (options?.sessionId?.endsWith(":compaction")) { summaries++; return response(model, [{ type: "text", text: "Continuer" }], "stop"); }
     return response(model, [{ type: "toolCall", id: `t${calls}`, name: "python_repl", arguments: { code: calls === 1 ? "print('x'*22000)" : "print('tail')" } }], "toolUse");
   };
-  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", replDisplayChars: 32768, compaction: { directory, objective: "x", thresholdTokens: 5000, keepRecentTokens: 100 }, maxModelCalls: 4 });
-  try { await assert.rejects(session.run("Run"), /model call limit/); assert.equal(calls, 4); assert.equal(summaries, 1, "la synthèse compte, mais le dernier appel revient à l'agent"); }
+  const session = await AgentSession.start({ ...catalog, stream }, selector, undefined, { resourceDiscovery: "none", replDisplayChars: 32768, compaction: { directory, objective: "x", thresholdTokens: 5000, keepRecentTokens: 100 }, maxModelCalls });
+  try { await assert.rejects(session.run("Run"), /model call limit/); assert.equal(calls, maxModelCalls); assert.equal(summaries, expected); }
   finally { await session.close(); }
 });
 
