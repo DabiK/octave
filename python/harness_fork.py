@@ -13,7 +13,8 @@ from rlm import repl as _repl
 # Facades rebound by the child's own bootstrap; never reported as lost variables.
 FACADES = ('task', 'repl', 'environment', 'shared', 'process', 'user', 'web', 'wait_any', 'decide')
 _INITIAL_IMPORT_PATH = tuple(sys.path)
-_INTERNAL_NAMES = {'_', '__name__', '__doc__', '__package__', '__loader__', '__spec__', '__builtins__'}
+_INTERNAL_NAMES = {'_', '__name__', '__doc__', '__package__', '__loader__', '__spec__', '__builtins__',
+                   '__warningregistry__'}
 
 
 def _namespace():
