@@ -332,6 +332,21 @@ test("un objet qui laisse lui-même sa ressource vivante de côté est restauré
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
 });
 
+test("un processus subprocess vivant est signalé au lieu de revenir terminé avec succès", limit, async t => {
+  // Repris, un Popen n'est plus l'enfant du kernel : poll() y répond 0 même si le processus tourne encore ou a échoué.
+  const { old, notice } = await resumeAndRun(t, [
+    "import subprocess", "avant = [1]", "vivant = subprocess.Popen(['sleep', '60'])", "pid = vivant.pid", "lot = {'p': vivant, 'mesure': 7}",
+    "class Service(subprocess.Popen): pass", "derive = Service(['true'])", "import os", "os.waitid(os.P_PID, derive.pid, os.WEXITED | os.WNOWAIT)",
+    "class Recette(subprocess.Popen):", "    def __reduce__(self): return (dict, ([('cmd', self.args)],))", "recette = Recette(['true'])",
+    "fini = subprocess.Popen(['sh', '-c', 'exit 3'])", "fini.wait()", "apres = [avant]",
+  ].join("\n"), [
+    "import os, signal", "os.kill(pid, signal.SIGKILL)", "assert not {'vivant', 'lot', 'derive'} & set(globals())",
+    "assert apres[0] is avant", "assert fini.poll() == 3, fini.poll()", "assert recette == {'cmd': ['true']}", "print('ETAT-OK')",
+  ].join("\n"), "ETAT-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["vivant", "lot", "derive"]);
+  assert.match(notice, /not restored: vivant, lot, derive /);
+});
+
 test("un objet qui refuse l'inspection ne bloque pas la sauvegarde", limit, async t => {
   // Un weakref.proxy mort lève ReferenceError dès qu'on lit son __class__ ; la métaclasse lève dès qu'on compare ses classes.
   const { old } = await resumeAndRun(t, [
