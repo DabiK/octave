@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,6 +14,7 @@ import type { RuntimeEvent } from "../src/python-runtime.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { createModelAccess } from "../src/models.ts";
+import { kernelEnvironment } from "../src/kernel-environment.ts";
 
 const boot = `import sys\nsys.path.insert(0, ${JSON.stringify(resolve("python"))})\nfrom harness_shell import bash, environment`;
 const posix = { skip: process.platform === "win32", timeout: 15_000 };
@@ -85,11 +88,76 @@ test("HOME invalide échoue avant le lancement ; un cwd absent ne laisse pas de 
     await assert.rejects(PythonRuntime.start(), /EEXIST|ENOTDIR/);
     process.env.HOME = directory;
     await assert.rejects(PythonRuntime.start(undefined, undefined, join(directory, "missing-cwd")), /ENOENT/);
-    assert.deepEqual(await readdir(directory), ["file"]);
+    assert.deepEqual((await readdir(directory)).sort(), [".octave", "file"]);
+    assert.deepEqual(await readdir(join(directory, ".octave/runtime")), []);
   } finally {
     if (original === undefined) delete process.env.HOME; else process.env.HOME = original;
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+/** Un Octave réel dans son propre processus : son Python est prêt et il attend. Rend ses dossiers jetables. */
+async function octaveHost(home: string) {
+  const code = `import { PythonRuntime } from ${JSON.stringify(resolve("src/python-runtime.ts"))};
+const runtime = await PythonRuntime.start();
+const cell = await runtime.execute("import os, json\\nprint(json.dumps([os.getpid(), os.environ['TMPDIR'], os.environ['OCTAVE_PLAYWRIGHT_HOME']]))");
+console.log(cell.stdout.trim());
+process.stdin.on("end", async () => { await runtime.close(); process.exit(); }).resume();`;
+  const host = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
+  const [line] = await once(host.stdout, "data");
+  const [python, tmp, playwright] = JSON.parse(String(line)) as [number, string, string];
+  return { host, python, directories: [dirname(tmp), dirname(playwright)] };
+}
+
+test("hôte tué par SIGKILL : le lancement suivant efface ses dossiers, jamais ceux d'un hôte vivant", posix, async t => {
+  // Un HOME long force aussi le dossier court du socket Playwright dans /tmp.
+  const home = await mkdtemp(join(tmpdir(), "harness-dossiers-orphelins-"));
+  const [killed, alive] = await Promise.all([octaveHost(home), octaveHost(home)]);
+  t.after(async () => { killed.host.kill("SIGKILL"); alive.host.kill("SIGKILL"); await rm(home, { recursive: true, force: true }); });
+  assert.equal(new Set([...killed.directories, ...alive.directories]).size, 4);
+  // Sans propriétaire lisible dans son nom, un dossier n'est jamais effacé : anciens dossiers, fichiers de l'utilisateur.
+  const unknown = [join(home, ".harness-runtime-abc123"), join(home, ".octave/runtime/abc123")];
+  for (const path of unknown) mkdirSync(path, { recursive: true });
+
+  killed.host.kill("SIGKILL");
+  await once(killed.host, "exit");
+  await until(() => gone(killed.python));
+  // Seulement sous ce HOME : un autre test qui démarre un Python a pu déjà nettoyer /tmp.
+  assert.ok(existsSync(killed.directories[0]!), "un hôte tué par SIGKILL ne nettoie rien");
+
+  const next = await octaveHost(home);
+  t.after(() => { next.host.kill("SIGKILL"); });
+  assert.deepEqual(killed.directories.filter(existsSync), []);
+  assert.ok([...alive.directories, ...next.directories, ...unknown].every(existsSync));
+
+  for (const { host } of [alive, next]) { host.stdin.end(); await once(host, "exit"); }
+  assert.deepEqual([...alive.directories, ...next.directories].filter(existsSync), []);
+});
+
+test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part avec ce processus", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-pid-reutilise-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  // Un processus quelconque a repris le numéro d'un Octave mort.
+  const stranger = spawn("sleep", ["30"]);
+  t.after(() => { stranger.kill("SIGKILL"); });
+  const stale = join(home, `.octave/runtime/${stranger.pid}-abcdef`);
+  mkdirSync(stale, { recursive: true });
+  const start = () => kernelEnvironment("/python", "/bin", { HOME: home }).dispose();
+  start();
+  assert.ok(existsSync(stale));
+  stranger.kill("SIGKILL");
+  await once(stranger, "exit");
+  start();
+  assert.equal(existsSync(stale), false);
+});
+
+test("fermeture : un journal de processus illisible n'empêche pas d'effacer les dossiers", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-journal-illisible-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { env, dispose } = kernelEnvironment("/python", "/bin", { HOME: home });
+  mkdirSync(env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL!);
+  assert.throws(() => dispose(process.pid), { code: "EISDIR" });
+  assert.deepEqual([dirname(env.TMPDIR!), dirname(env.OCTAVE_PLAYWRIGHT_HOME!)].filter(existsSync), []);
 });
 
 test("bash réel : résultat non nul récupérable, canaux fusionnés, durée et métadonnées passives", posix, async () => {
