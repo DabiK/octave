@@ -332,6 +332,50 @@ test("un objet qui laisse lui-même sa ressource vivante de côté est restauré
   assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, []);
 });
 
+test("un processus subprocess vivant est signalé au lieu de revenir terminé avec succès", limit, async t => {
+  // Repris, un Popen n'est plus l'enfant du kernel : poll() y répond 0 même si le processus tourne encore ou a échoué.
+  const { old, notice } = await resumeAndRun(t, [
+    "import subprocess", "avant = [1]", "vivant = subprocess.Popen(['sleep', '60'])", "pid = vivant.pid", "lot = {'p': vivant, 'mesure': 7}",
+    "class Service(subprocess.Popen): pass", "derive = Service(['true'])", "import os", "os.waitid(os.P_PID, derive.pid, os.WEXITED | os.WNOWAIT)",
+    "class Recette(subprocess.Popen):", "    def __reduce__(self): return (dict, ([('cmd', self.args)],))", "recette = Recette(['true'])",
+    "fini = subprocess.Popen(['sh', '-c', 'exit 3'])", "fini.wait()", "apres = [avant]",
+  ].join("\n"), [
+    "import os, signal", "os.kill(pid, signal.SIGKILL)", "assert not {'vivant', 'lot', 'derive'} & set(globals())",
+    "assert apres[0] is avant", "assert fini.poll() == 3, fini.poll()", "assert recette == {'cmd': ['true']}", "print('ETAT-OK')",
+  ].join("\n"), "ETAT-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["vivant", "lot", "derive"]);
+  assert.match(notice, /not restored: vivant, lot, derive /);
+});
+
+test("un process terminé revient avec son résultat, un process vivant est signalé", limit, async t => {
+  const { old, notice } = await resumeAndRun(t, [
+    "fini = await process.start('echo un; echo deux; exit 3')", "await fini.wait()", "lot = {'job': fini, 'mesure': 7}",
+    "tardif = await process.start('(sleep 0.3; echo tard) & echo tot')", "vivant = await process.start('sleep 60')",
+    "descendant = await process.start('sleep 60 & echo a')", "await descendant.wait()",
+    "import asyncio, dill", "while (await tardif.status()).running: await asyncio.sleep(0.05)",
+    // La copie ne consomme pas l'avis de fin d'une commande que l'agent n'a pas encore lue.
+    "discret = await process.start('true')", "while not discret._handle._reaped: await asyncio.sleep(0.02)",
+    "etat = discret._handle._notice_state", "dill.dumps(discret)", "intact = (etat.name, discret._handle._notice_state.name)",
+  ].join("\n"), [
+    "import dill", "assert intact == ('QUEUED', 'QUEUED'), intact", "assert await tardif.tail() == 'tot\\ntard' and (await tardif.wait()).output == 'tot\\n'",
+    "assert lot['job'] is fini and lot['mesure'] == 7", "etat = await fini.status()", "assert etat == {'pid': fini.pid, 'running': False, 'exit_code': 3}, etat",
+    "assert await fini.tail(1) == 'deux'", "attendu = await fini.wait(timeout=5)", "assert attendu.output == 'un\\ndeux\\n' and await fini.stop() == attendu",
+    "assert repr(fini) == f'Job(pid={fini.pid}, running=False)'", "assert await dill.loads(dill.dumps(fini)).wait() == attendu",
+    "assert not {'vivant', 'descendant'} & set(globals())", "print('ETAT-OK')",
+  ].join("\n"), "ETAT-OK");
+  assert.deepEqual(old.events().find(event => event.type === "resume_saved")?.data.skipped, ["vivant", "descendant"]);
+  assert.match(notice, /not restored: vivant, descendant /);
+});
+
+test("un avertissement Python ne rend pas la sauvegarde partielle", limit, async t => {
+  const { start } = setup(t);
+  const scripts = ["import warnings\nwarnings.warn('essai')\nassert '__warningregistry__' in globals()\ngarde = 1"];
+  const old = await start(model => scripts.length ? cell(model, scripts.shift()!) : reply(model, "fin"));
+  await old.session.runTurn("avertis");
+  const saved = old.events().find(event => event.type === "resume_saved")?.data;
+  assert.deepEqual([saved?.state, saved?.skipped], ["complete", []]);
+});
+
 test("un objet qui refuse l'inspection ne bloque pas la sauvegarde", limit, async t => {
   // Un weakref.proxy mort lève ReferenceError dès qu'on lit son __class__ ; la métaclasse lève dès qu'on compare ses classes.
   const { old } = await resumeAndRun(t, [
@@ -1078,6 +1122,27 @@ test("deux publications partielles préservent la dernière copie complète", li
   const safe = await load(old.id + "@complete");
   assert.equal(safe.transcript.turns, 1);
   assert.deepEqual(safe.skipped, []);
+});
+
+test("le retour à une ancienne copie complète n'est proposé que si Python manque en entier", limit, async t => {
+  const { start, load } = setup(t);
+  const scripts = ["avant = 1", "flux = (i for i in range(3))", "apres = 2"];
+  const old = await start(model => scripts.length ? cell(model, scripts.shift()!) : reply(model, "fin"));
+  await old.session.runTurn("complet");
+  await old.close();
+  // Un générateur ne se copie jamais : revenir en arrière ne le rend pas, et perdrait `apres`.
+  const partial = await load(old.id);
+  assert.deepEqual(partial.skipped, ["flux"]);
+  assert.equal(partial.warning, undefined);
+  assert.deepEqual((await load(old.id + "@complete")).skipped, []);
+  const dead = [["avant = 1"], ["import os; os._exit(1)"]];
+  let codes: string[] = [];
+  const lost = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "fin"));
+  for (codes of dead) await lost.session.runTurn("suite").catch(() => {});
+  await lost.close();
+  const missing = await load(lost.id);
+  assert.equal(missing.snapshot, null);
+  assert.match(missing.warning ?? "", new RegExp(`--resume ${lost.id}@complete`));
 });
 
 test("une demande acceptée reste consultable si la publication du tour échoue", limit, async t => {

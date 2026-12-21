@@ -23,6 +23,7 @@ import pickle
 import platform
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -1241,6 +1242,14 @@ class _RestoredFileStub(io.IOBase):
         return f"<closed file {self.name!r} mode={self.mode!r} (restored from snapshot)>"
 
 
+def _popen_getstate(process: Any) -> Any:
+    """Like BashHandle, a process whose exit was not seen refuses to be copied. Restored, it is no longer
+    our child: poll() would answer 0, as if it had succeeded, even while it runs or after it failed."""
+    if process.returncode is None:
+        raise TypeError("cannot pickle 'Popen' object: its exit was not seen")
+    return object.__getstate__(process)
+
+
 def _snapshot_unpickler(dill: Any) -> type:
     """Unpickler that never reopens a pickled file handle in this kernel.
 
@@ -1690,6 +1699,7 @@ def main() -> None:
     user_module = types.ModuleType("__main__")
     user_module.__dict__["__builtins__"] = __builtins__
     sys.modules["__main__"] = user_module
+    subprocess.Popen.__getstate__ = _popen_getstate  # type: ignore[method-assign]
 
     _loop = asyncio.new_event_loop()
     asyncio.set_event_loop(_loop)
