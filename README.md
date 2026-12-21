@@ -176,7 +176,7 @@ def edit_code(action):            # read like read_only, write src/ and tests/
 
 **The agent manages its workers from code.** `task.spawn` returns a handle `h` while the worker runs. `await task.collect(h)` reads it without waiting, `await task.steer(h, "…")` redirects it mid-task and `await task.cancel(h)` stops it. `await task.list()` lists every worker and its status, and a worker started with `keep=True` can take another round with `task.follow_up`. In the web page, the agent can also draw its own live dashboard: a widget subscribes to `workflows` and `agents`. Widgets and their handlers come back when the session is resumed.
 
-**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
+**You keep the last word.** A correction sent during the turn (`/steer` in the terminal, the input field in the web page) reaches the agent after the current cell. If that cell is waiting on workers, the wait stops right away and the workers keep running. Split the run across several cells and you can redirect it between steps. In the terminal, `/agents` follows any worker.
 
 ## Quickstart
 
