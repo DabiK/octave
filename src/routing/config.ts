@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { projectScopes } from "../agent-resources.ts";
 import { AgentRunError } from "../agent-run.ts";
+import { DEFAULT_QUOTA_RESERVE } from "./quota.ts";
 import { boards, type Board } from "./arena.ts";
 
 export interface Skill {
@@ -21,6 +22,7 @@ export interface RoutingConfig {
   enabled?: boolean;
   learning?: boolean;
   exploration?: number;
+  quotaReservePercent?: number;
   sync?: boolean;
   decisionModel?: string;
   minConfidence?: number;
@@ -50,7 +52,7 @@ export const defaults: Record<string, Skill> = {
 
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 export const selector = (x: unknown) => typeof x === "string" && /^[\w.-]+\/[\w.\/-]+$/.test(x);
-const score = (x: unknown) => typeof x === "number" && x >= 0 && x <= 100;
+const score = (x: unknown): x is number => typeof x === "number" && x >= 0 && x <= 100;
 const safeKey = (k: string) => /^[a-z][a-z0-9_-]{0,39}$/.test(k) && !Object.hasOwn(Object.prototype, k);
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error("Invalid routing settings");
@@ -66,6 +68,7 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
             "sync",
             "learning",
             "exploration",
+            "quotaReservePercent",
             "decisionModel",
             "minConfidence",
             "allow",
@@ -77,6 +80,7 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
   );
   for (const flag of [next.enabled, next.learning, next.sync, next.crossProvider])
     check(flag === undefined || typeof flag === "boolean");
+  if (next.quotaReservePercent !== undefined) check(score(next.quotaReservePercent));
   if (next.exploration !== undefined)
     check(typeof next.exploration === "number" && next.exploration >= 0 && next.exploration <= 1);
   if (next.minConfidence !== undefined)
@@ -88,6 +92,8 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
   const merged = { ...base, ...next, skills: { ...base.skills }, models: { ...base.models } };
   if (!personal) {
     // A project can narrow the user's automatic routing preferences.
+    if (next.quotaReservePercent !== undefined)
+      merged.quotaReservePercent = Math.max(base.quotaReservePercent ?? DEFAULT_QUOTA_RESERVE, next.quotaReservePercent);
     if (base.learning === false) merged.learning = false;
     if (base.exploration !== undefined && next.exploration !== undefined)
       merged.exploration = Math.min(base.exploration, next.exploration);

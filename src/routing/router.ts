@@ -1,11 +1,15 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { AgentRunError } from "../agent-run.ts";
+import { quotaGuard } from "./quota.ts";
 import { rankWorkers, RoutingHistory } from "./learning.ts";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { DEFAULT_DECISION_MODEL, thinkingPolicy, type ModelAccess } from "../models.ts";
 import type { DecisionService } from "../decisions.ts";
 import { ArenaCache, boards, type ArenaView, type Row } from "./arena.ts";
 import { readRouting, defaults, type Skill, type RoutingConfig } from "./config.ts";
+
+class QuotaReserveError extends AgentRunError {}
 
 export interface Route {
   mode: "automatic" | "inherited" | "explicit";
@@ -28,6 +32,8 @@ export interface Route {
   effort?: string;
   reference_usd?: number;
   decision_usd?: number;
+  quota_status?: "available" | "unknown";
+  quota_excluded?: number;
 }
 const normalize = (s: string) => s.toLowerCase().replace(/[ _-]/g, "");
 function match(rows: Row[], model: Model<Api>, effort: ModelThinkingLevel, alias?: string) {
@@ -109,21 +115,41 @@ export class WorkerRouter {
   ): Promise<{ selector: string; routing: Route }> {
     const cfg = this.config;
     const decision_model = cfg.decisionModel ?? DEFAULT_DECISION_MODEL;
-    const inherit = (reason: string, extra: Partial<Route> = {}) => ({
-      selector: parent.provider + "/" + parent.id,
-      routing: { mode: "inherited" as const, reason, ...extra },
-    });
-    if (cfg.enabled === false) return inherit("disabled");
+    const parentSelector = parent.provider + "/" + parent.id;
+    if (cfg.enabled === false) return { selector: parentSelector, routing: { mode: "inherited", reason: "disabled" } };
+    signal.throwIfAborted();
+    const includeGo =
+      parent.provider === "opencode-go" ||
+      !!(
+        cfg.crossProvider &&
+        cfg.allow?.length !== 0 &&
+        (decision_model.startsWith("opencode-go/") || !cfg.allow || cfg.allow.some((id) => id.startsWith("opencode-go/")))
+      );
+    const quota = await quotaGuard(access, cfg, includeGo);
+    signal.throwIfAborted();
+    const inherit = (reason: string, extra: Partial<Route> = {}): { selector: string; routing: Route } => {
+      const quota_status = quota.status(parentSelector);
+      if (quota_status === "reserved")
+        throw new QuotaReserveError(
+          "Automatic delegation paused: no eligible worker outside the quota reserve. Continue locally or wait for the quota to reset.",
+        );
+      return { selector: parentSelector, routing: { mode: "inherited" as const, reason, quota_status, ...extra } };
+    };
     if (cfg.allow?.length === 0) return inherit("empty_allowlist");
     if (!cfg.crossProvider && !decision_model.startsWith(parent.provider + "/")) return inherit("provider_boundary");
+    if (quota.status(decision_model) === "reserved") return inherit("decision_quota_reserve");
     const criteria = Object.fromEntries(Object.entries(this.skills).map(([name, skill]) => [name, skill.description]));
     if (Object.keys(criteria).length < 2) return inherit("insufficient_skills");
     try {
       access.resolveClassifier(decision_model);
       const { candidates, view } = await this.catalog(access, parent, effort, signal);
       signal.throwIfAborted();
+      quota.refreshHeaders();
+      if (quota.status(decision_model) === "reserved") return inherit("decision_quota_reserve");
       const snapshot = { sync: view.status, revision: view.data?.revision };
       if (!candidates.length) return inherit("no_scores", snapshot);
+      if (candidates.every((c) => quota.status(c.selector) === "reserved"))
+        return inherit("worker_quota_reserve", { ...snapshot, quota_excluded: candidates.length });
       const response = (await decisions.handle(
         actor,
         cell,
@@ -143,6 +169,7 @@ export class WorkerRouter {
         AbortSignal.any([signal, AbortSignal.timeout(6000)]),
       )) as { usage?: { cost: { total: number } }; answers: { skill: { choice: string; confidence: number } } };
       signal.throwIfAborted();
+      quota.refreshHeaders();
       const { choice: skill, confidence } = response.answers.skill;
       if (!Object.hasOwn(this.skills, skill) || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
         return inherit("invalid_decision", snapshot);
@@ -152,14 +179,11 @@ export class WorkerRouter {
       if (guest && rule.image) return inherit("guest_no_images", info);
       const decisionCost = response.usage?.cost.total ?? 0;
       const rows = cfg.learning === false ? [] : this.history.read(skill);
-      const best = rankWorkers(
-        candidates.filter((c) => (c.scores[skill] ?? -1) >= rule.minimum),
-        skill,
-        rows,
-        decisionCost,
-        cfg.exploration ?? 0.1,
-      )[0];
-      if (!best) return inherit("no_qualified_model", info);
+      const qualified = candidates.filter((c) => (c.scores[skill] ?? -1) >= rule.minimum);
+      const eligible = qualified.filter((c) => quota.status(c.selector) !== "reserved");
+      const quota_excluded = qualified.length - eligible.length;
+      const best = rankWorkers(eligible, skill, rows, decisionCost, cfg.exploration ?? 0.1)[0];
+      if (!best) return inherit(quota_excluded ? "worker_quota_reserve" : "no_qualified_model", { ...info, quota_excluded });
       access.resolve(best.selector);
       const custom = cfg.models?.[best.selector]?.scores?.[skill] !== undefined;
       const row = !custom && rule.board ? best.entries.get(rule.board)?.row : undefined;
@@ -168,6 +192,8 @@ export class WorkerRouter {
         routing: {
           ...info,
           mode: "automatic",
+          quota_status: quota.status(best.selector) === "available" ? "available" : "unknown",
+          quota_excluded,
           reason: best.exploring ? "bounded_exploration" : "estimated_cost_per_success",
           estimated_attempt_usd: best.attempt,
           estimated_success: best.success,
@@ -183,8 +209,10 @@ export class WorkerRouter {
           rank: row?.rank,
         },
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof QuotaReserveError) throw error;
       signal.throwIfAborted();
+      quota.refreshHeaders();
       return inherit("routing_unavailable", { decision_model });
     }
   }

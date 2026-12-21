@@ -31,6 +31,9 @@ export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel 
 }
 
 export interface ModelAccess {
+  /** Optional subscription windows for automatic delegation. */
+  providerUsage?(): ProviderUsage;
+  readProviderUsage?(): Promise<ProviderUsage>;
   /** Modèle de chat, seul capable de conduire un agent. Un modèle de décision est refusé avec un message explicite. */
   resolve(selector: string, options?: { requireAuth?: boolean }): Model<Api>;
   /** Modèles de chat seulement. */

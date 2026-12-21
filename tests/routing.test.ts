@@ -9,7 +9,7 @@ import { WorkerRouter } from "../src/routing/router.ts";
 import { DecisionService } from "../src/decisions.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
 
-const access = createModelAccess({ OPENCODE_GO_API_KEY: "fixture", OPENAI_API_KEY: "fixture" });
+const access = createModelAccess({ OPENCODE_GO_API_KEY: "fixture", OPENAI_API_KEY: "fixture" }, { usage: { fetch: async () => new Response(null, { status: 503 }) } });
 const parent = access.resolve(DEFAULT_MODEL);
 const luna = "opencode-go/gpt-6-luna";
 function dir(t: TestContext) {

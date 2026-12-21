@@ -7,6 +7,8 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
  * Tout reste en mémoire, le temps du moteur : rien n'entre dans le journal, et aucun secret n'est retenu.
  */
 export interface QuotaWindow {
+  /** Optional model ID for a window scoped to a single model. */
+  model?: string;
   id: string;
   label: string;
   unit: "requests" | "tokens" | "percent";

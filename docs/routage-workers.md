@@ -15,7 +15,7 @@ Le parent reçoit une ligne en fin de cellule, même si le handle est affecté s
 ## Choix automatique
 
 1. Octave recense les modèles de chat auxquels la connexion donne accès. Il écarte les offres « contributor », les profils désactivés et les prix nuls ou inconnus. Un fournisseur ajouté à Octave entre dans ce catalogue dès que Pi le rend disponible. Une entrée JSON seule ne crée aucune connexion.
-2. Le modèle de décision `opencode-go/jev-1.14` reçoit la mission construite par `spawn` et les descriptions de compétences. Il choisit une compétence. Sa confiance est un signal heuristique. Sous 0,55, si la réponse échoue ou si aucun candidat ne passe le seuil, Octave reprend le parent. Le délai de décision est de six secondes, en plus de la synchronisation éventuelle.
+2. Le modèle de décision `opencode-go/jev-1.14` reçoit la mission construite par `spawn` et les descriptions de compétences. Il choisit une compétence. Sa confiance est un signal heuristique. Sous 0,55, si la réponse échoue ou si aucun candidat ne passe le seuil, Octave reprend le parent si sa réserve de quota le permet. Le délai de décision est de six secondes, en plus de la synchronisation éventuelle.
 3. Octave estime le coût par mission acceptée pour chaque candidat admissible. Le meilleur rapport est retenu, sous réserve d’une exploration limitée. À coût égal, la probabilité estimée de réussite puis le sélecteur départagent les candidats.
 
 | Compétence | Indicateur Arena | Seuil sur 100 |
@@ -28,6 +28,17 @@ Le parent reçoit une ligne en fin de cellule, même si le handle est affecté s
 | vision | score local et entrée image | 50 |
 
 Les indicateurs sont des approximations. Par exemple, deux modèles au même rang en programmation reçoivent la même estimation en revue de code. Le POC ne calibre ni les seuils ni les probabilités de réussite. Pour la vision, il faut un score local et un modèle compatible. Un noyau invité sans images garde le parent.
+
+## Garder une réserve de quota
+
+Avec le routage activé, Octave écarte les modèles dont le quota restant connu est **inférieur ou égal à 5 %** avant de classer les workers ou d’en essayer un autre. La fenêtre applicable la plus entamée décide. Si un fournisseur partage un abonnement entre ses modèles, tous les modèles de cette réserve sont concernés. Une fenêtre propre à un modèle limite seulement ce modèle.
+
+Le réglage personnel `"quotaReservePercent": 10` dans `~/.octave/routing.json` conserve 10 % pour le travail principal. Les valeurs vont de 0 à 100. Zéro protège uniquement une fenêtre épuisée. Le projet peut augmenter la réserve. Le choix explicite `task.spawn(..., model="provider/model")` reste prioritaire et contourne cette règle. Les forks et les sessions où le routage est désactivé restent inchangés.
+
+- **OpenCode Go** fournit les fenêtres de cinq heures, de la semaine et du mois. Le routeur partage la lecture du panneau Fournisseur et son cache de 60 secondes. Seul le point d’usage est interrogé, sans transmettre la mission.
+- **OpenAI** dépend des pourcentages communiqués dans les en-têtes de réponse au moteur courant. Les limites de requêtes ou de jetons par minute ne représentent pas une réserve d’abonnement. Une fenêtre remise à zéro ou une lecture de plus de cinq minutes est ignorée. Quand le quota est inconnu, le candidat reste admissible. La protection ne garantit donc pas le solde après des appels simultanés, un changement de session ou une mission longue.
+- Si JEV atteint la réserve, Octave évite cet appel et tente de conserver le parent. Un repli sous la réserve échoue avant de créer le worker. Le principal peut continuer lui-même. Le refus ne pénalise aucun modèle dans l’historique.
+- `h.routing.quota_status` signale `available` ou `unknown` pour le modèle retenu. `quota_excluded` compte les candidats exclus quand le filtre s’applique. Les motifs `decision_quota_reserve` et `worker_quota_reserve` expliquent un repli. Les soldes précis restent hors de la mission et de l’historique d’apprentissage.
 
 ## Apprendre à partir des remises
 
@@ -76,7 +87,7 @@ Octave normalise la casse, les espaces, les tirets et les traits de soulignement
 Dans **Settings → Worker models**, rechercher un modèle ou un fournisseur, puis cocher les modèles autorisés. **Save globally** écrit la liste dans `~/.octave/routing.json`. La liste s’applique aux prochaines délégations automatiques de toutes les sessions, y compris celles qui sont déjà ouvertes. Les workers lancés conservent leur modèle. Les scores Arena, les contraintes de connexion et les restrictions du projet affinent ensuite cette sélection.
 
 - Décocher Hy4 l’exclut des candidats automatiques. La liste explicite reste fermée aux nouveaux modèles jusqu'à ce qu'ils soient cochés.
-- **Allow all** retire la liste et inclut les futurs modèles compatibles. **Clear all** enregistre une liste vide après sauvegarde. Le worker hérite alors du parent sans appel à JEV ni synchronisation des scores.
+- **Allow all** retire la liste et inclut les futurs modèles compatibles. **Clear all** enregistre une liste vide après sauvegarde. Le worker hérite alors du parent si sa réserve le permet, sans appel à JEV ni synchronisation des scores.
 - **Allow other providers** autorise le classifieur et le worker à utiliser d'autres fournisseurs connectés. Cette option est désactivée par défaut et n’est jamais cochée par le projet. Elle permet notamment à Astra de confier le classement à JEV.
 - La recherche filtre l’affichage. Les boutons de groupe s’appliquent aux résultats visibles du fournisseur. Les modèles sélectionnés qui ne sont plus disponibles restent visibles et peuvent être retirés.
 

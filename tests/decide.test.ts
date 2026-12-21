@@ -16,7 +16,7 @@ import { AgentSession, LIMITS } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 
-const catalog = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" });
+const catalog = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" }, { usage: { fetch: async () => new Response(null, { status: 503 }) } });
 const selector = "openai/gpt-6.3-astra";
 let seq = 0;
 
@@ -742,4 +742,30 @@ test("routing: learning désactivé ne lit ni n'écrit de note et ne demande auc
   assert.deepEqual(toolErrors(session.agent.state.messages), []);
   assert.equal(read.mock.callCount() + write.mock.callCount(), 0);
   assert.doesNotMatch(JSON.stringify(session.agent.state.messages), /\.feedback/);
+});
+
+test("routing: la réserve empêche un spawn implicite mais respecte un modèle explicite", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const routing = new WorkerRouter({ sync: false, crossProvider: true, models: { [selector]: { scores: { extraction: 95 } } } });
+  let reads = 0;
+  const access = { ...catalog, classify: classifier(), readProviderUsage: async () => {
+    reads++;
+    return { providers: [{ id: "openai", models: [], limits: { status: 200, at: new Date().toISOString(), other: [],
+      windows: [{ id: "codex:primary", label: "5h", unit: "percent" as const, usedPercent: 99 }] } }] };
+  } };
+  const cells = [`try:
+    await task.spawn("group errors")
+except Exception as e:
+    assert "quota reserve" in str(e), str(e)
+else:
+    raise AssertionError("worker admitted despite reserve")
+assert not await task.list()
+r = await task.run("explicit", model="${selector}")
+assert r.routing.mode == "explicit"`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...access, stream }, selector, undefined, { cwd: folder(t), routing });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(reads, 1);
 });
