@@ -143,6 +143,10 @@ export async function runEngineTui(info: EngineInfo, options: {
       else if (turn?.id !== turnId) { finishFromJournal(); turn = { id: turnId }; }
       journalUsage.begin();
       if (live) activity = "turn";
+      if (data.origin === "btw") {
+        if (live && !turn?.begun) begin();
+        ui.note("Reply requested via BTW.");
+      }
     } else if (type === "widget_wake") {
       // Tour ouvert par un widget que l'agent a choisi pour le réveiller : aucun message de la personne à montrer.
       if (live && !turn?.begun) begin();

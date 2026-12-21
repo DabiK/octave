@@ -174,3 +174,14 @@ Fonctionnalité: Commandes de la zone de saisie
     Et le fil ne montre que mon message « Continue »
     Quand je demande en aparté « Et après ? »
     Alors l'aparté affiche « Aparté 2 – Et après ? »
+
+  Scénario: demander une réponse immédiate au principal depuis l’aparté au repos
+    Étant donné un moteur qui répond en aparté
+    Et l'agent qui répondra « PONG » à son réveil
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « /btw »
+    Et je demande directement au principal « Réponds seulement PONG » depuis l'aparté
+    Alors le fil montre la réponse « PONG »
+    Et le principal affiche le message BTW « Réponds seulement PONG » avec le statut « Delivered »
+    Et le fil ne montre aucun message de ma part
+    Et la session est de nouveau au repos

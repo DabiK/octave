@@ -276,6 +276,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     case "turn_started":
+      if (main && data.origin === "btw") state.thread.push({ kind: "wake", key: key(state, "t"), turnId, widgets: [], origin: "btw" });
       if (main && session && !state.replaying && session.activity !== "closed") session.activity = "turn";
       break;
     case "turn_settled":

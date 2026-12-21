@@ -200,7 +200,7 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
       </article>
     );
     case "widget": return <WidgetCard key={item.key} state={state} id={item.id} />;
-    case "wake": return (
+    case "wake": return item.origin === "btw" ? <div key={item.key} class="aside" role="note">Reply requested via BTW</div> : (
       <div key={item.key} class="aside" role="note" aria-label="Turn started by a widget">
         {wakeLine(item.widgets.map(({ id, events }) => ({ title: state.widgets[id]?.title ?? id, events })))}
       </div>

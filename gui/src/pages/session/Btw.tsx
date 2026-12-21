@@ -19,12 +19,12 @@ export function Btw({ chat, client, live, closeError }: {
     if (log) log.scrollTop = log.scrollHeight;
   }, [chat.items.length, chat.busy]);
   const ready = live && !request.busy && !!draft.trim();
-  const pending = useRef<{ text: string; noteId: string } | undefined>(undefined);
-  const forward = async () => {
+  const pending = useRef<{ text: string; noteId: string; reply: boolean } | undefined>(undefined);
+  const forward = async (reply: boolean) => {
     if (!ready) return;
     const text = draft.trim();
     // En cas d'accusé perdu, un nouvel essai du même brouillon garde son identifiant.
-    if (pending.current?.text !== text) pending.current = { text, noteId: crypto.randomUUID() };
+    if (pending.current?.text !== text || pending.current.reply !== reply) pending.current = { text, reply, noteId: crypto.randomUUID() };
     if (await request.run({ type: "btw_forward", chat: chat.id, ...pending.current })) {
       pending.current = undefined;
       setDraft(current => current === draft ? "" : current);
@@ -60,8 +60,9 @@ export function Btw({ chat, client, live, closeError }: {
             if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send(); }
           }} />
         <div class="composer-bar">
-          <span class="sub grow-wide">{live ? "Enter asks BTW" : "Offline"}</span>
-          <button class="chip" title="Send this text directly to the main agent" disabled={!ready} onClick={forward}>Send to main</button>
+          <span class="sub grow">{live ? "Enter asks BTW" : "Offline"}</span>
+          <button class="chip" title="Forward a note without waking the main agent" disabled={!ready} onClick={() => forward(false)}>Send to main</button>
+          <button class="chip" title="Request a reply in the main chat, even when idle" disabled={!ready} onClick={() => forward(true)}>Ask main</button>
           <button class="round primary" aria-label="Send side message" disabled={!ready || chat.busy} onClick={send}><Send /></button>
         </div>
       </div>

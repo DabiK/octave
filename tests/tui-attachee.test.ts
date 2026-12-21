@@ -672,3 +672,15 @@ test("la TUI garde la clé du message non confirmé après déconnexion", timeou
   await until(() => again.commands.length > 0, "renvoi explicite");
   assert.equal(again.commands[0]!.id, first.commands[0]!.id);
 });
+
+test("la TUI attachée ouvre un tour BTW sans afficher de fausse saisie", timeout, async t => {
+  const { hub, session, tui } = await engine(t, model => response(model, [text("réponse depuis BTW")]));
+  const client = tui();
+  await client.ready();
+  session.btwInbox.send("chat", "demande de réponse", { reply: true });
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("réponse depuis BTW"), "réponse affichée");
+  assert.match(client.screen.output, /request in progress/);
+  assert.match(client.screen.output, /Reply requested via BTW/);
+  assert.doesNotMatch(client.screen.output, /Reply to the request forwarded/);
+});

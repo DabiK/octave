@@ -46,7 +46,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "compact"; id: string; instructions?: string }
   | { type: "btw_open"; id: string; text?: string }
   | { type: "btw_send"; id: string; chat: string; text: string }
-  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string }
+  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string; reply?: boolean }
   | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
@@ -127,8 +127,9 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
     return { type: "btw_open", id, text: value.text };
   if (value.type === "btw_send" && typeof value.chat === "string" && typeof value.text === "string")
     return { type: "btw_send", id, chat: value.chat, text: value.text };
-  if (value.type === "btw_forward" && typeof value.chat === "string" && typeof value.text === "string" && typeof value.noteId === "string")
-    return { type: "btw_forward", id, chat: value.chat, text: value.text, noteId: value.noteId };
+  if (value.type === "btw_forward" && typeof value.chat === "string" && typeof value.text === "string" && typeof value.noteId === "string"
+    && (value.reply === undefined || typeof value.reply === "boolean"))
+    return { type: "btw_forward", id, chat: value.chat, text: value.text, noteId: value.noteId, ...(value.reply ? { reply: true } : {}) };
   if (value.type === "btw_close" && typeof value.chat === "string") return { type: "btw_close", id, chat: value.chat };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };

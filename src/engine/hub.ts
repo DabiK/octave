@@ -38,7 +38,7 @@ export const BRANCH_DIFF_BYTES = 256 * 1024;
 
 export class EngineHub {
   /** Seuls les messages explicitement transmis survivent dans le fil principal, en mémoire. */
-  private readonly btwDeliveries = new Map<string, { seq: number; frame: Extract<EngineMessage, { type: "btw_delivery" }> }>();
+  private readonly btwDeliveries = new Map<string, { seq: number; reply: boolean; frame: Extract<EngineMessage, { type: "btw_delivery" }> }>();
   private btw?: { chat: string; fork: BtwFork; busy: boolean; items: BtwItem[] };
   private readonly peers = new Map<EnginePeer, number>();
   private peerGeneration = 0;
@@ -103,7 +103,7 @@ export class EngineHub {
     }
     this.session = session;
     this.unavailableReason = unavailableReason;
-    session.btwInbox?.connect(({ chat, noteId, text }, status) => {
+    session.btwInbox?.connect(({ chat, noteId, text, reply }, status) => {
       const current = this.btw;
       const masked = this.log.mask(text);
       if (current?.chat === chat) {
@@ -117,8 +117,9 @@ export class EngineHub {
         }
       }
       const receipt = { type: "btw_delivery" as const, noteId, text: masked, status };
-      this.btwDeliveries.set(noteId, { seq: this.btwDeliveries.get(noteId)?.seq ?? this.log.lastSeq, frame: receipt });
+      this.btwDeliveries.set(noteId, { seq: this.btwDeliveries.get(noteId)?.seq ?? this.log.lastSeq, reply, frame: receipt });
       this.broadcast(receipt);
+      if (reply && status === "queued") this.wakeBtw();
     });
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
     session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)), () => this.wake());
@@ -234,9 +235,9 @@ export class EngineHub {
       if (!inbox || !SESSION_ID_PATTERN.test(command.noteId)) throw new AgentRunError("Invalid or unavailable side message.");
       const masked = this.log.mask(command.text.trim());
       const previous = this.btwDeliveries.get(command.noteId);
-      if (previous && (previous.frame.text !== masked || !this.btw?.items.some(row => row.noteId === command.noteId)))
+      if (previous && (previous.frame.text !== masked || previous.reply !== !!command.reply || !this.btw?.items.some(row => row.noteId === command.noteId)))
         throw new AgentRunError("Message ID already used.");
-      if (!previous) inbox.send(command.chat, masked, command.noteId);
+      if (!previous) inbox.send(command.chat, masked, { noteId: command.noteId, reply: command.reply });
       return;
     }
     const chat = this.btw?.chat ?? randomUUID();
@@ -536,7 +537,7 @@ export class EngineHub {
     if (command.type === "interrupt") {
       const pending = this.pending;
       // La personne arrête le travail : un clic en attente de réveil n'en relance pas un autre, il s'annoncera au tour suivant.
-      if (pending) { this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
+      if (pending) { this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
       if (pending) queueMicrotask(() => { if (this.pending === pending) this.session?.interrupt(); });
       this.send(peer, { type: "ack", id, ok: true });
       return;
@@ -594,7 +595,15 @@ export class EngineHub {
     this.send(peer, { type: "ack", id, ok: true });
   }
 
-  private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake): void {
+  /** Un tour en cours lit la demande à sa prochaine décision. Si elle arrive pendant
+   * la sauvegarde, la fin du tour reprend le réveil. Le texte reste dans la boîte éphémère. */
+  private wakeBtw(): void {
+    const session = this.session;
+    if (this.activity !== "idle" || this.unavailableReason || !session?.btwInbox?.takeWake()) return;
+    this.startTurn(session, "Reply to the request forwarded via BTW in the main chat.", undefined, "btw");
+  }
+
+  private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake | "btw"): void {
     this.turnId = undefined;
     // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
     this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, text, receipt, wake));
@@ -639,18 +648,18 @@ export class EngineHub {
     }
   }
 
-  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake): Promise<void> {
+  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake | "btw"): Promise<void> {
     let result: EngineResult;
-    // Le journal marque le tour comme venu des widgets, à la place d'un message de la personne.
-    if (wake) this.log.markWake(wake.widgets);
+    // Le journal distingue les réveils des messages saisis par la personne.
+    if (wake) this.log.markWake(wake === "btw" ? wake : wake.widgets);
     try {
-      const answer = await session.runTurn(text, this.options.signal, receipt);
+      const answer = await session.runTurn(text, this.options.signal, receipt, wake === "btw" ? "btw" : undefined);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
       const reason = error instanceof AgentRunError ? error.message : "Request failed.";
       // Un tour réveillé qui n'a pas démarré rend ses widgets à l'avis du prochain appel du modèle.
-      if (wake && this.turnId === undefined) session.widgets?.announce(wake.widgets.map(widget => widget.id));
+      if (wake && wake !== "btw" && this.turnId === undefined) session.widgets?.announce(wake.widgets.map(widget => widget.id));
       const turnId = this.turnId ?? this.fallbackTurnId();
       this.log.turnFailed(reason, turnId);
       result = { type: "result", turnId, ok: false, reason: this.log.mask(reason) };
@@ -664,6 +673,7 @@ export class EngineHub {
     this.pending = undefined;
     this.command = undefined;
     this.broadcast(result);
+    this.wakeBtw();
     // Un clic arrivé après la dernière lecture du tour n'attend pas le message suivant de la personne.
     this.wake();
   }
