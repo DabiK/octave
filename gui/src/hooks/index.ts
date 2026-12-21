@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { parseSlash } from "../lib/commands.ts";
 import { restoredDraft } from "../lib/format.ts";
 import type { Launcher } from "../protocol/launcher.ts";
 import { historySegments, lineageTitle, loadLineage } from "../store/lineage.ts";
@@ -50,6 +51,8 @@ export function useNow(active: boolean, intervalMs = 1000): number {
 
 const read = (key: string): string => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
 const write = (key: string, value: string): void => {
+  // Une question latérale reste en mémoire, y compris pendant la saisie ou un refus.
+  if (parseSlash(value)?.name === "btw") value = "";
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* Stockage indisponible : le brouillon reste en mémoire. */ }
 };
 
@@ -58,18 +61,37 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
   const key = `octave:brouillon:${sessionId ?? ""}`;
   const [value, setValue] = useState(() => read(key));
   const typed = useRef(value);
+  const deferred = useRef("");
   typed.current = value;
+  // Un refus tardif du principal attend que la saisie de l'aparté soit libérée.
+  useEffect(() => {
+    if (!value && deferred.current) {
+      const message = deferred.current;
+      deferred.current = "";
+      setValue(message);
+      write(key, message);
+    }
+  }, [value, key]);
   // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
   useEffect(() => { if (typed.current) write(key, typed.current); else setValue(read(key)); }, [key]);
   return {
     value,
-    set(next) { setValue(next); write(key, next); },
+    set(next) { typed.current = next; setValue(next); write(key, next); },
     /** Vide la zone de saisie sans oublier le texte : il reste gardé tant que le moteur n'a pas accusé réception. */
-    show: setValue,
+    show(next) { typed.current = next; setValue(next); },
     /** Le message est arrivé : seul ce qui a été écrit depuis reste gardé. */
     forget() { write(key, typed.current); },
     /** Le message n'est pas parti : il revient devant ce qui a été écrit depuis. */
-    restore(message) { const next = restoredDraft(message, typed.current); setValue(next); write(key, next); },
+    restore(message) {
+      if (parseSlash(typed.current)?.name === "btw") {
+        deferred.current = restoredDraft(message, deferred.current);
+        return;
+      }
+      const next = restoredDraft(message, typed.current);
+      typed.current = next;
+      setValue(next);
+      write(key, next);
+    },
   };
 }
 

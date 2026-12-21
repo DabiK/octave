@@ -1,3 +1,6 @@
+import type { BtwFork } from "../btw.ts";
+import type { BtwItem } from "./protocol.ts";
+import { MAX_CELL_CHARS } from "../python-runtime.ts";
 import type { UserEvent } from "../user-channel.ts";
 import { WIDGET_WAKE_INTERVAL_MS, WIDGET_WAKE_SETTLE_MS } from "../widgets.ts";
 import type { WidgetFrame, WidgetWake } from "../widgets.ts";
@@ -23,7 +26,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw">>;
 interface HubOptions {
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
@@ -34,6 +37,7 @@ interface HubOptions {
 export const BRANCH_DIFF_BYTES = 256 * 1024;
 
 export class EngineHub {
+  private btw?: { chat: string; fork: BtwFork; busy: boolean; items: BtwItem[] };
   private readonly peers = new Map<EnginePeer, number>();
   private peerGeneration = 0;
   private readonly results = new Map<number, EngineResult[]>();
@@ -90,6 +94,7 @@ export class EngineHub {
   }
 
   bindSession(session: EngineSession, unavailableReason?: string): void {
+    if (session !== this.session) this.closeBtw();
     this.session = session;
     this.unavailableReason = unavailableReason;
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
@@ -185,7 +190,58 @@ export class EngineHub {
     else if (this.peers.has(peer)) this.send(peer, message);
   }
 
+  private closeBtw(): void {
+    const current = this.btw;
+    if (!current) return;
+    this.btw = undefined;
+    this.broadcast({ type: "btw", chat: null, busy: false });
+    void current.fork.close().catch(() => {});
+  }
+
+  /** Fil temporaire hors journal. Les réponses tardives d'un fil fermé restent sans effet. */
+  private btwCommand(command: Extract<EngineControlCommand, { type: "btw_open" | "btw_send" | "btw_close" }>): void {
+    if (command.type !== "btw_open" && this.btw?.chat !== command.chat) throw new AgentRunError("This side chat has ended.");
+    if (command.type === "btw_close") { this.closeBtw(); return; }
+    if (!this.session?.openBtw || this.activity === "closed") throw new AgentRunError("Side chat unavailable.");
+    if (this.unavailableReason) throw new AgentRunError(this.unavailableReason);
+    const text = command.text;
+    if (text !== undefined && (!text.trim() || text.length > MAX_CELL_CHARS)) throw new AgentRunError("Message is empty or too long.");
+    const chat = this.btw?.chat ?? randomUUID();
+    const publish = (item?: BtwItem) => {
+      const current = this.btw;
+      if (!current || current.chat !== chat) return;
+      if (item) current.items.push(item);
+      this.broadcast({ type: "btw", chat, busy: current.busy, item });
+    };
+    if (!this.btw) {
+      const fork = this.session.openBtw(this.log.identity.sessionId, chat, value => this.log.mask(value),
+        message => publish({ role: "queued", text: this.log.mask(message) }));
+      this.btw = { chat, fork, busy: false, items: [] };
+    }
+    if (text === undefined) { publish(); return; }
+    const current = this.btw;
+    if (current.busy) throw new AgentRunError("Wait for the side chat to finish replying.");
+    current.busy = true;
+    publish({ role: "user", text: this.log.mask(text) });
+    void current.fork.ask(text).then(answer => {
+      current.busy = false;
+      publish({ role: "assistant", text: this.log.mask(answer) });
+    }, error => {
+      current.busy = false;
+      publish({ role: "error", text: error instanceof AgentRunError ? this.log.mask(error.message) : "Side chat failed. Close it and try again." });
+    });
+  }
+
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
+    if (command.type === "btw_open" || command.type === "btw_send" || command.type === "btw_close") {
+      try {
+        this.btwCommand(command);
+        this.send(peer, { type: "ack", id: command.id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? this.log.mask(error.message) : "Side chat unavailable." });
+      }
+      return;
+    }
     if (command.type === "variables" || command.type === "variable") { this.inspect(peer, command); return; }
     if (command.type === "watch_variables") {
       // État JavaScript seulement : l'abonnement se prend ou se rend à tout moment, sans cellule.
@@ -400,6 +456,11 @@ export class EngineHub {
     }
     if (!this.send(peer, { type: "live", seq })) return;
     this.peers.set(peer, ++this.peerGeneration);
+    if (this.btw) {
+      const { chat, busy, items } = this.btw;
+      if (!this.send(peer, { type: "btw", chat, busy })) return;
+      for (const item of items) if (!this.send(peer, { type: "btw", chat, busy, item }, false)) return;
+    }
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
     // Rejoués comme le journal, hors plafond du client lent : jusqu'à 32 widgets ouverts dépassent vite 1 Mio.
     for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }), false)) return;
@@ -520,6 +581,7 @@ export class EngineHub {
 
   close(reason: string): void {
     this.closing = reason;
+    this.closeBtw();
     clearTimeout(this.wakeTimer);
     this.wakeTimer = undefined;
     this.unsubscribe();

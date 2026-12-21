@@ -32,6 +32,18 @@ Un renvoi avec le même UUID et le même texte dans la session ou une reprise de
 | `trace` | `event`. Trace de session pour la TUI, envoyée en direct après `live`. |
 | `closing` | `reason`, puis fermeture du WebSocket à l’arrêt normal du moteur. |
 
+### Aparté éphémère (extension additive)
+
+| Client → moteur | Effet |
+| --- | --- |
+| `{"type":"btw_open","id":"a","text":"Pourquoi ?"}` | Ouvre ou retrouve l’aparté de cette session. Le champ `text` est facultatif. Sans lui, aucun appel au modèle. |
+| `{"type":"btw_send","id":"b","chat":"…","text":"Et ensuite ?"}` | Lance une réponse dans l’aparté indiqué. Un envoi concurrent ou un identifiant périmé est refusé. |
+| `{"type":"btw_close","id":"c","chat":"…"}` | Arrête et efface l’aparté indiqué sans interrompre le principal. |
+
+Le moteur accuse réception par `ack`. Les trames `btw` portent `chat` (UUID de l’aparté, ou `null` à la fermeture), `busy` et éventuellement `item` avec `role` (`user`, `assistant`, `queued`, `error`) et `text` masqué. Tous les clients de la session voient ces trames. Après `hello`, vider le fil local. Après `live`, le moteur renvoie l’aparté ouvert et ses messages depuis sa mémoire. Aucune de ces trames ne figure dans le journal.
+
+Le Python de l’aparté reçoit `parent` lié par le moteur à la seule session mère. `await parent.status()` indique `session_id`, `activity` et `latest_seq`. `await parent.messages(after=0)` renvoie jusqu’à 20 messages publics avec `seq`, `role` et `text`. Ces numéros sont propres à l’aparté. `await parent.send("…")` met une note en attente pour le prochain appel normal du modèle principal. Le rôle `queued` indique la mise en file, sans garantie de lecture. Le principal au repos reste au repos.
+
 ### Réglages (extension additive)
 
 Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un moteur qui ne les offre pas répond « Réglages indisponibles sur ce moteur. » et un client plus ancien ignore les trames qu’il ne connaît pas.

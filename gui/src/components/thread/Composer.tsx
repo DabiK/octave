@@ -14,8 +14,8 @@ import { completeCommand, findCommand, parseSlash, suggestCommands } from "../..
 import type { SlashCommand } from "../../lib/commands.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, arrête le tour et exécute les commandes « / ». */
-export function Composer({ engine, state, connection, client, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
-  onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
+export function Composer({ engine, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
+  onBtw(): void; onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
   const draft = useDraft(session?.id);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued" | "command">();
@@ -45,13 +45,14 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
 
   // Une réorientation acceptée que le tour a fini sans lire revient ici : elle n'est jamais perdue en silence.
   const returned = state.returnedSteers.length;
+  const holdReturned = waiting === "command" || parseSlash(text)?.name === "btw";
   useEffect(() => {
-    if (!returned) return;
+    if (!returned || holdReturned) return;
     const texts = takeReturnedSteers?.() ?? [];
     if (!texts.length) return;
     draft.restore(texts.join("\n"));
     setNotice({ text: "The turn ended before the agent read your steering message. It’s back in the composer. Send it to start a new turn.", bad: true });
-  }, [returned]);
+  }, [returned, holdReturned]);
 
   // Un widget propose un message : il arrive dans la zone de saisie, la personne décide de l'envoyer.
   const proposed = state.drafts.length;
@@ -87,15 +88,17 @@ export function Composer({ engine, state, connection, client, onSteered, takeRet
       setPanel("context");
       return true;
     }
+    const btw = slash.name === "btw";
     // /compact : la synthèse a lieu au prochain appel du modèle ; le fil dira ce qu'elle a donné.
     const during = turn;
     setWaiting("command");
     // Vidée ici, la saisie compte comme vide au retour, même si la page n'a pas encore été redessinée.
     if (!home) { draft.show(""); latest.current = ""; }
-    void client.request({ type: "compact", ...(slash.args ? { instructions: slash.args } : {}) }).then(outcome => {
+    void client.request(btw ? { type: "btw_open", ...(slash.args ? { text: slash.args } : {}) } : { type: "compact", ...(slash.args ? { instructions: slash.args } : {}) }).then(outcome => {
       setWaiting(undefined);
       if (outcome.ok) {
         if (!home) draft.forget();
+        if (btw) { onBtw(); return; }
         setNotice({ text: during ? "Compaction requested. It will run on the next model call."
           : "Compaction requested. It will run before the reply to your next message.", bad: false });
         return;

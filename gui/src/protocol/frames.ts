@@ -4,6 +4,7 @@
 export const ENGINE_PROTOCOL = 1;
 export const SCHEMA_VERSION = 1;
 
+export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string }
 export type Activity = "idle" | "turn" | "closed";
 export type Fields = Record<string, unknown>;
 
@@ -114,6 +115,7 @@ export type Frame =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & AuthStep)
@@ -153,6 +155,9 @@ export type ControlCommand =
   | { type: "variable"; id: string; agentId: string; name: string; path: number[]; offset: number }
   | { type: "coordination" | "context" | "provider_usage"; id: string }
   | { type: "compact"; id: string; instructions?: string }
+  | { type: "btw_open"; id: string; text?: string }
+  | { type: "btw_send"; id: string; chat: string; text: string }
+  | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" };
@@ -392,6 +397,16 @@ export function parseFrame(raw: string): Frame | undefined {
     case "variables": {
       const parsed = snapshot(value.snapshot);
       return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed, ...(value.live === true ? { live: true as const } : {}) } : undefined;
+    }
+    case "btw": {
+      const { chat, busy, item } = value;
+      if (!(chat === null || text(chat)) || typeof busy !== "boolean") return;
+      if (item === undefined) return { type: "btw", chat, busy };
+      if (!isFields(item) || !text(item.text)) return;
+      const { role } = item;
+      if (role === "user" || role === "assistant" || role === "queued" || role === "error")
+        return { type: "btw", chat, busy, item: { role, text: item.text } };
+      return;
     }
     case "branches": return text(value.request) && Array.isArray(value.branches) ? { type: "branches", request: value.request,
       branches: list(value.branches, branch => isFields(branch) && text(branch.id) && text(branch.name) && typeof branch.running === "boolean" && text(branch.status)

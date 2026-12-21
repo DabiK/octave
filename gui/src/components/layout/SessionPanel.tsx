@@ -5,7 +5,8 @@ import type { View } from "../../app/route.ts";
 
 type PanelView = Exclude<View, "thread">;
 
-export function SessionPanel({ view, cells, agents, agentsOnly, files, branches, workflows, onView, onClose, children }: {
+export function SessionPanel({ view, cells, agents, agentsOnly, files, branches, workflows, btw, onEndBtw, onView, onClose, children }: {
+  btw?: boolean; onEndBtw?(): void;
   view: PanelView; cells: number; agents: number; agentsOnly?: boolean; files?: boolean; branches?: number; workflows?: { count?: number; running?: boolean }; onView(view: PanelView): void; onClose(): void; children: ComponentChildren;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -17,6 +18,7 @@ export function SessionPanel({ view, cells, agents, agentsOnly, files, branches,
       {id === "workflows" && workflows?.running && <span class="workflow-dot" aria-hidden="true" />}{label}
     </button>
   );
+  const end = view === "btw" && btw && onEndBtw;
   const resize = expanded ? "Restore panel" : "Expand panel";
   return (
     <aside class={`session-panel${expanded ? " expanded" : ""}`} aria-label="Session panel"
@@ -28,6 +30,7 @@ export function SessionPanel({ view, cells, agents, agentsOnly, files, branches,
       }}>
       <header class="panel-bar">
         <nav class="tabs" aria-label="Session views">
+          {btw && tab("btw", "BTW")}
           {!agentsOnly && tab("cells", `Cells · ${cells}`)}
           {tab("agents", agents ? `Agents · ${agents}` : "Agents")}
           {!agentsOnly && <>
@@ -41,7 +44,7 @@ export function SessionPanel({ view, cells, agents, agentsOnly, files, branches,
         <button class="icon-btn panel-size" aria-label={resize} title={resize} onClick={() => setExpanded(!expanded)}>
           {expanded ? <Restore /> : <Expand />}
         </button>
-        <button class="icon-btn" aria-label="Close panel" title="Close panel (Esc)" onClick={onClose}><Close /></button>
+        <button class="icon-btn" aria-label={end ? "End side chat" : "Close panel"} title={end ? "End side chat and erase messages (Esc to hide)" : "Close panel (Esc)"} onClick={end || onClose}><Close /></button>
       </header>
       {children}
     </aside>
