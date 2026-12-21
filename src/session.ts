@@ -287,7 +287,7 @@ export interface SessionOptions {
   resourceDiscovery?: ResourceDiscovery;
   /** Override the installation opt-in for controlled sessions and benchmarks. */
   discovery?: boolean;
-  /** Standard automatic/manual compaction. Main agent only. */
+  /** Standard automatic compaction for every agent. Manual requests and the archive are main-only. */
   compaction?: CompactionOptions;
   resume?: ResumeBase;
   resumeSave?: ResumeSaveOptions;
@@ -1588,7 +1588,7 @@ export class AgentSession {
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
-  /** Politique du principal, appliquée à la fenêtre du modèle de l'enfant. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
+  /** Seuils en pourcentage du principal, sur la fenêtre du modèle de l'enfant. Les réglages fixes en jetons ne le suivent pas. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
   private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
     if (!this.options.compaction) return;
     return new CompactionService({ keeps, objective: "Complete the delegated mission.",

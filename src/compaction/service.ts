@@ -120,7 +120,7 @@ export class CompactionService {
     const options = this.options;
     if (!options.objective?.trim() || options.objective.length > 16_384) throw new Error("Invalid compaction objective.");
     this.archive = new Archive(configuration.directory, secrets);
-    this.archive.append("boundary", { mode: "standard-compaction", options: this.options,
+    this.archive.append("boundary", { mode: "standard-compaction", options: { directory: configuration.directory, ...this.options },
       messages: "Pi message_end and transformContext backfill; full Pi history retained in host memory",
       runtime: configuration.percentages ? "interactive: messages and summary metrics only, no raw runtime events or provider payloads"
         : "main runtime events and cells at existing captured boundaries; kernel never restarted",
