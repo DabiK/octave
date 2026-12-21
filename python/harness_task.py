@@ -52,13 +52,13 @@ def _excerpt(text, limit, field):
 class Remise(Record):
     """Child handoff. Transferable fields: status, artifact, checks, remaining.
 
-    r.name, r.error, r.answer_text and r.duration_ms describe the child. They are metadata.
+    r.model, r.routing, r.name, r.error, r.answer_text and r.duration_ms describe the child. They are metadata.
     await task.finish(r) forwards only the four transferable fields. Access metadata with
     r['error'] or r.get('error') as well. The status can be done, partial or blocked (as reported
     by the child), running, error, cancelled, or unstructured for a free-form reply in r.answer_text.
     print(r) also shows r.error when present and previews r.answer_text for a free-form reply.
     """
-    _extra_fields = ('name', 'error', 'answer_text', 'duration_ms')
+    _extra_fields = ('model', 'routing', 'name', 'error', 'answer_text', 'duration_ms')
     # Une affectation r.note = … reste un attribut : elle n'ajoute jamais de champ à la remise.
     __setattr__ = object.__setattr__
     __delattr__ = object.__delattr__
@@ -72,6 +72,8 @@ class Remise(Record):
         else:
             super().__init__((field, result[field]) for field in ('status', 'artifact', 'checks', 'remaining'))
         # Métadonnées en attributs réels : elles ne voyagent pas avec task.finish(r).
+        self.model = row.get("model")
+        self.routing = record(row.get("routing"))
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
             setattr(self, name, row[key])
 
@@ -82,14 +84,14 @@ class Remise(Record):
         raise KeyError(key)
 
     def get(self, key, default=None):
-        """Read a field or metadata (name, error, answer_text, duration_ms), falling back to default."""
+        """Read a field or metadata (model, routing, name, error, answer_text, duration_ms), falling back to default."""
         try:
             return self[key]
         except KeyError:
             return default
 
     def __repr__(self):
-        extra = ''
+        extra = f', model={self.model!r}' if self.model else ''
         if self.error:
             extra += f', error={_excerpt(self.error, 400, "error")}'
         if self.status == 'unstructured' and self.answer_text:
@@ -166,9 +168,9 @@ For method details, use help(task.spawn)."""
 
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
                     constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
-        """Start an agent with a fresh Python environment and return its handle immediately.
+        """Start an agent with a fresh Python environment and return its handle after admission.
 
-        Omit the objective to forward the exact request. Model and effort are inherited by default.
+        Omit the objective to forward the exact request. Omit model for automatic routing if available, otherwise inherit. Inspect h.model and h.routing. Effort defaults to inherited.
         keep=True keeps the worker available for task.follow_up during this request and occupies a slot.
         cwd selects an existing directory, absolute or relative to the parent's initial directory.
         Set team_brief at launch to make the mission visible to the team.
@@ -198,7 +200,7 @@ For method details, use help(task.spawn)."""
         if not isinstance(objective, str) or not objective.strip():
             raise ValueError('objective must be nonempty text.')
         if model is not None and (not isinstance(model, str) or not model.strip()):
-            raise ValueError('Omit model to inherit it or supply a selector listed by task.models().')
+            raise ValueError('Omit model for default routing or supply a selector listed by task.models().')
         fields = [('Scope', scope), ('Deliverable / format', deliverable), ('Success criteria', success),
                   ('Acceptable partial or blocked result', partial), ('Constraints', constraints)]
         if any(v is not None and (not isinstance(v, str) or not v.strip()) for _, v in fields):
@@ -215,8 +217,8 @@ For method details, use help(task.spawn)."""
             data['cwd'] = str(cwd)
         if name is None:
             data['defaultName'] = _worker_name(objective)
-        payload = await host_request('task.spawn', data)
-        return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'])
+        payload = await wait_request('task.spawn', data)
+        return RLMSpawnHandle(payload['rlm_child_id'], payload['name'], Path(payload['session_dir']), payload['model'], record(payload.get('routing')))
 
     async def models(self, query='', limit=8):
         """Search configured models. Use model=m.selector at launch."""

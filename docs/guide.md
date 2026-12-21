@@ -356,6 +356,8 @@ if remise.status in ("done", "partial", "blocked"):
 
 `task.run()` sans objectif transmet la demande courante exacte. Un worker vierge reçoit sa mission et la demande utilisateur source du tour si elle est différente, sans copier l'historique ni les variables du parent. `task.spawn` puis `task.wait` permettent d'avancer sur un travail indépendant pendant son exécution ; `task.collect` lit son état sans attendre. Une remise comporte `status`, `artifact`, `checks` et `remaining` ; son statut est déclaré par l'agent, sans validation métier automatique.
 
+Sans `model=`, Octave peut [choisir le worker selon la mission et les classements Arena](routage-workers.md). Le handle et la remise exposent `model` et `routing`. Un modèle explicite garde la priorité.
+
 `await task.wait(h)` attend la remise sans limite de durée, même pour un worker de plusieurs minutes : inutile de boucler. `await task.wait(h, timeout=2)` attend au plus deux secondes, puis renvoie la remise disponible ou le statut `running`. Le worker continue dans ce dernier cas. Le délai va jusqu'à 24 jours, la plus longue minuterie de Node. Avec plusieurs cibles, le délai est commun et chaque cible conserve son propre résultat.
 
 `await task.finish(…)` rend une `Soumission` : les quatre champs remis et `pending`. La remise part à la fin du lot de cellules si toutes réussissent. Une exception dans une cellule du lot l'annule, même levée après `task.finish`, car l'agent ne la voit plus avant la fin. Le parent reçoit alors `status='error'`, et `r.error` cite la cellule du `task.finish`, la cellule en échec et le type d'exception, sans son texte. `print(r)` affiche `r.error` quand il existe et le début de `r.answer_text` pour une réponse libre.

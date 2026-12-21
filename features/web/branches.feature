@@ -12,7 +12,8 @@ Fonctionnalité: Branches isolées des workers
       | veille  | en cours | notes.txt           |
     Et l'interface ouverte sur la session
     Quand j'envoie le message « Lance les branches »
-    Et j'ouvre la vue des branches
+    Alors l'onglet actif du panneau est « Agents »
+    Quand j'ouvre la vue des branches
     Alors le panneau des branches liste les branches « index », « tests » et « veille »
     Et le panneau des branches montre la branche « index » avec ces fichiers :
       | fichier   | changement |

@@ -1,6 +1,7 @@
 import { navigate } from "../../app/history.ts";
 import type { Section } from "../../app/route.ts";
 import { Discover, type DiscoveryRequest } from "./Discover.tsx";
+import { WorkerModels } from "./WorkerModels.tsx";
 import { Sandbox } from "./Sandbox.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
@@ -12,7 +13,7 @@ import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider } from "../../compo
 import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
-const sections = [["providers", "Providers"], ["model", "Model, effort and context"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["appearance", "Appearance"]] as const;
+const sections = [["providers", "Providers"], ["model", "Model, effort and context"], ["workers", "Worker models"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["appearance", "Appearance"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
 export function Settings({ state, client, live, theme, discoveryRequest, section = "providers" }: { discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
@@ -20,7 +21,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   useEffect(() => theme?.subscribe(setChosen), [theme]);
   // Another engine or the CLI can change this installation's opt-in.
   useEffect(() => {
-    if (!live || section !== "discovery") return;
+    if (!live || (section !== "discovery" && section !== "workers")) return;
     const refresh = () => { void client.request({ type: "settings" }); };
     refresh();
     window.addEventListener("focus", refresh);
@@ -56,6 +57,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
             <Discover discovery={settings.discovery} request={discoveryRequest} live={live} />
           </>
         )}
+        {settings && section === "workers" && <WorkerModels settings={settings} client={client} live={live} />}
         {settings && section === "sandbox" && <Sandbox state={state} client={client} live={live} />}
         {settings && section === "providers" && (
           <>

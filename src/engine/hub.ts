@@ -352,6 +352,11 @@ export class EngineHub {
     };
     switch (command.type) {
       case "settings": settle(this.publishSettings(peer), "Could not read settings.", false); return;
+      case "set_worker_filter": {
+        if (!control.setWorkerFilter) { refuse("Worker settings are unavailable on this engine."); return; }
+        settle(control.setWorkerFilter({ allow: command.allow, crossProvider: command.crossProvider }), "Could not save worker settings.");
+        return;
+      }
       case "set_discovery": {
         if (!control.setDiscovery) { refuse("Discover settings are unavailable on this engine."); return; }
         if (this.discoveryPending) { refuse("A Discover configuration change is already in progress."); return; }

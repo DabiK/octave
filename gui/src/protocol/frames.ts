@@ -47,6 +47,7 @@ export type SandboxResult = { ok: true; launchMs: number; readyMs: number } | { 
 /** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
 export interface Settings {
   sandbox?: SandboxSettings;
+  workerFilter?: { allow: string[] | null; crossProvider: boolean; available: string[] };
   discovery?: { enabled: boolean };
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   available: boolean; reason?: string;
@@ -146,6 +147,7 @@ export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
@@ -230,6 +232,9 @@ function settings(value: unknown): Settings | undefined {
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
+    ...(isFields(value.workerFilter) && (value.workerFilter.allow === null || texts(value.workerFilter.allow))
+      && texts(value.workerFilter.available) && typeof value.workerFilter.crossProvider === "boolean"
+      ? { workerFilter: { allow: value.workerFilter.allow, available: value.workerFilter.available, crossProvider: value.workerFilter.crossProvider } } : {}),
     ...(isFields(value.discovery) && typeof value.discovery.enabled === "boolean"
       ? { discovery: { enabled: value.discovery.enabled } } : {}),
   };

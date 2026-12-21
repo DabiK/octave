@@ -583,3 +583,29 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .widgets-resizer:focus-visible::after { background: var(--text); }
 .widgets-panel.dragging { cursor: ew-resize; user-select: none; }
 .widgets-panel.dragging .widget-frame { pointer-events: none; }
+
+/* Automatic worker selection */
+.worker-settings { margin: 22px 0 0; font-size: 14px; }
+.worker-settings h2 { margin: 0; font-size: 16px; font-weight: 550; }
+.worker-settings p { margin: 6px 0 0; line-height: 1.55; }
+.worker-settings input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 1px 0 0; accent-color: var(--green); cursor: pointer; }
+.worker-consent { display: flex; align-items: flex-start; gap: 11px; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line); cursor: pointer; }
+.worker-consent .sub { display: block; margin-top: 4px; line-height: 1.5; }
+.worker-toolbar, .worker-save { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 18px 0 10px; }
+.worker-search { min-width: 140px; flex: 1; height: 34px; padding: 0 11px; font: inherit; font-size: 13px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; }
+.worker-list { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: clamp(180px, 40vh, 480px); scrollbar-gutter: stable; }
+.worker-list p { padding: 18px; margin: 0; text-align: center; }
+.worker-group, .worker-model { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 9px 13px; }
+.worker-group { position: sticky; top: 0; background: var(--panel); min-height: 38px; z-index: 1; }
+.worker-link { margin-left: auto; color: var(--text); padding: 2px 0; font-size: 12px; background: none; border: none; }
+.worker-link:hover { text-decoration: underline; }
+.worker-model { cursor: pointer; min-height: 40px; overflow-wrap: anywhere; border-top: 1px solid var(--line); }
+.worker-model:hover, .worker-model:focus-within { background: var(--hover-soft); }
+.worker-model code { font: 11px var(--mono); color: var(--muted); margin-left: auto; text-align: right; }
+.worker-save { margin-top: 13px; }
+.worker-save .sub { margin-top: 3px; }
+@media (max-width: 680px) {
+  .worker-search { flex-basis: 100%; }
+  .worker-model { flex-wrap: wrap; column-gap: 8px; row-gap: 3px; }
+  .worker-model code { flex-basis: 100%; text-align: left; margin-left: 24px; }
+}

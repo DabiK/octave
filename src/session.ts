@@ -41,6 +41,7 @@ import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
 import { SharedSpaces } from "./shared-space.ts";
 import type { SharedAccess } from "./shared-space.ts";
+import type { WorkerRouter, Route } from "./routing/router.ts";
 import { DecisionService } from "./decisions.ts";
 import type { TaskResult } from "./task-result.ts";
 import { TeamMailbox, teamBrief } from "./team-mailbox.ts";
@@ -210,6 +211,7 @@ function causeOf(error: Error, phase: ChildPhase | undefined): Record<string, un
 }
 
 interface Child {
+  routing?: Route;
   workspace?: ForkWorkspace;
   cwd: string;
   corrections: UserMessage[];
@@ -261,6 +263,8 @@ async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs
 }
 
 export interface SessionOptions {
+  /** CLI sessions install a router. Embedded clients can provide their own config or stay offline. */
+  routing?: WorkerRouter | (() => WorkerRouter);
   /** Enfants seulement. Un lanceur explicite n’autorise ni repli local ni délégation depuis l’invité. */
   childKernel?: KernelLauncher;
   /** Désactivation explicite pour les comparaisons hors rappels. */
@@ -1125,6 +1129,7 @@ export class AgentSession {
   private snapshot(child: Child) {
     return {
       rlm_child_id: child.id, session_name: child.name, session_dir: child.cwd,
+      model: `${child.model.provider}/${child.model.id}`, routing: child.routing,
       status: child.status, settled: child.status !== "running",
       answer_text: child.answer ?? null, answer_preview: child.answer?.slice(0, 256) ?? null,
       result: child.result ?? null,
@@ -1369,7 +1374,7 @@ export class AgentSession {
         });
       }
       case "task.spawn":
-      case "rlm.run": return this.spawn(data, this.childFilter(data.authorize, owner), owner);
+      case "rlm.run": return this.spawn(data, this.childFilter(data.authorize, owner), signal, owner);
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,
@@ -1423,7 +1428,7 @@ export class AgentSession {
     return { encoded, start: launcher.startAuthorized.bind(launcher) };
   }
 
-  private spawn(data: Record<string, unknown>, filter?: ChildFilter, owner?: Child) {
+  private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Child) {
     if (!this.acceptingChildren) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Invalid spawn options.");
@@ -1433,12 +1438,17 @@ export class AgentSession {
     }
     if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Shared policy: set thinking='max' or omit thinking. All other levels are rejected.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Child prompt is empty or too long.");
-    const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
-    if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
-    if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-    if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
-    if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
-    if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Empty or invalid model selector. Omit model to inherit it.");
+    const checkAdmission = () => {
+      if (!this.acceptingChildren || this.stopped || this.turnInterrupted || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
+      const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
+      if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
+      if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
+      if (this.admissions >= LIMITS.children) throw new AgentRunError(`Reached the limit of ${LIMITS.children} child agents per request.`);
+      if (Array.from(this.children.values()).filter(child => child.status === "running" || child.resume).length >= LIMITS.concurrent) throw new AgentRunError(`Reached the limit of ${LIMITS.concurrent} concurrent child agents. Collect results before starting more.`);
+      return name;
+    };
+    let name = checkAdmission();
+    if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Empty or invalid model selector. Omit model for default routing.");
     if (data.keep !== undefined && typeof data.keep !== "boolean") throw new AgentRunError("keep must be a boolean.");
     const base = owner?.cwd ?? this.runtime.cwd;
     if (data.cwd !== undefined && (typeof data.cwd !== "string" || !data.cwd.trim())) throw new AgentRunError("Invalid child working directory.");
@@ -1452,11 +1462,26 @@ export class AgentSession {
       }
     }
     const inherited = owner?.model ?? this.model;
-    const selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
-    const model = this.access.resolve(selector);
-    // Le caractère : est interdit dans les noms ; aucun sélecteur ne peut être ambigu.
     const brief = teamBrief(args.team_brief);
-    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort: args.thinking === "max" ? "max" : owner?.effort ?? this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const effort = args.thinking === "max" ? "max" : owner?.effort ?? this.effort;
+    const actor = owner?.runtime ?? this.runtime;
+    let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
+    let routing: Route | undefined;
+    if (this.options.routing && data.type === "task.spawn") {
+      if (typeof args.model === "string") routing = { mode: "explicit", reason: "requested" };
+      else {
+        const router = typeof this.options.routing === "function" ? this.options.routing() : this.options.routing;
+        const choice = await router.select(this.access, this.decisions, inherited, effort, data.prompt,
+          owner?.id ?? "main", actor.activeCellId, signal, !!this.options.childKernel);
+        signal.throwIfAborted();
+        // A parallel request may have used the same name or the last slot while the classifier ran.
+        name = checkAdmission();
+        selector = choice.selector;
+        routing = choice.routing;
+      }
+    }
+    const model = this.access.resolve(selector);
+    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort, routing, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     if (data.keep) child.round = deferred<void>();
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     this.workerNames.add(child.name);
@@ -1465,8 +1490,9 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
+    if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""})`);
     child.done = this.runChild(child, data.prompt, filter);
-    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}` };
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}`, routing };
   }
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */

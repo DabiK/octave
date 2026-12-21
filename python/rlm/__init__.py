@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ class RLMSpawnHandle:
     name: str
     session_dir: Path
     model: str
+    routing: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass(frozen=True)

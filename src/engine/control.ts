@@ -1,6 +1,8 @@
 import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
 import { createGondolinSetup, type GondolinSetup, type SandboxCheck } from "../infra/gondolin-setup.ts";
 import { homedir } from "node:os";
+import { canPriceWorker } from "../routing/router.ts";
+import { personalRouting, saveWorkerFilter, type WorkerFilter } from "../routing/config.ts";
 import { discoveryEnabled } from "../discovery-config.ts";
 import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
@@ -23,6 +25,7 @@ export interface EngineSettings {
   providers: ProviderAccess[];
   models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
   defaults: Preferences;
+  workerFilter?: WorkerFilter & { available: string[] };
   discovery?: { enabled: boolean };
   sandbox?: { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] };
   /** Compactage automatique du principal : `compactAt` est le seuil en vigueur, `automatic` celui d'origine, `chosen` le choix de la session. Sans compaction, `enabled` est faux. */
@@ -43,6 +46,7 @@ export interface EngineControl {
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
+  setWorkerFilter?(filter: WorkerFilter): Promise<void>;
   setDiscovery?(enabled: boolean): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string): Promise<void>;
@@ -55,6 +59,7 @@ export function createEngineControl(options: {
   setup?: GondolinSetup;
   session(): AgentSession | undefined;
   authDirectory: string;
+  routingHome?: string;
   authStorageNotice?: string;
   signal: AbortSignal;
   /** Vérification déjà faite au démarrage : elle évite un second appel réseau à la première lecture. */
@@ -86,6 +91,13 @@ export function createEngineControl(options: {
       }
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
       const defaults = readPreferences(options.authDirectory);
+      const personal = options.routingHome ? personalRouting(options.routingHome) : undefined;
+      const workerFilter = personal && {
+        allow: personal.allow ?? null, crossProvider: personal.crossProvider === true,
+        available: (access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true }))
+          .filter(canPriceWorker)
+          .map(m => m.provider + "/" + m.id),
+      };
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const available = verified.state !== "missing" && verified.state !== "denied";
@@ -94,6 +106,7 @@ export function createEngineControl(options: {
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
+        ...(workerFilter ? { workerFilter } : {}),
         discovery: { enabled: discoveryEnabled() },
         defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
         compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
@@ -106,6 +119,13 @@ export function createEngineControl(options: {
       await current.waitForResumeSave();
       current.configure(change);
       stale();
+    },
+    async setWorkerFilter(filter) {
+      if (!options.routingHome) throw new AgentRunError("Worker settings are unavailable.");
+      const known = new Set(access.list().map(m => m.provider + "/" + m.id));
+      const previous = personalRouting(options.routingHome);
+      if (filter.allow?.some(id => !known.has(id) && !previous.allow?.includes(id))) throw new AgentRunError("Unknown worker model.");
+      saveWorkerFilter(filter, options.routingHome);
     },
     setDiscovery(enabled) { return updateDiscovery(enabled, signal); },
     async setDefault(change) {

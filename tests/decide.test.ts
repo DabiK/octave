@@ -538,3 +538,103 @@ test("Une décision annulée au moment où elle reçoit sa place n'appelle pas l
   await ask("c", new AbortController().signal);
   assert.deepEqual(started, ["a", "c"], "« b » n'appelle pas le modèle et rend sa place à « c »");
 });
+
+test("routing: JEV sélectionne un worker, model explicite reste prioritaire et la cellule informe le parent", {timeout: 20000}, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash", worker = "opencode-go/gpt-6-luna";
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const access = { ...catalog, classify: classifier(calls) };
+  const routing = new WorkerRouter({ sync: false, models: { [worker]: { scores: { extraction: 98 } } } });
+  const cells = [`h = await task.spawn("group the errors")`, `assert {h: 1}[h] == 1 and h.model == '${worker}' and h.routing.skill == "extraction"
+r = await task.wait(h)
+assert r.model == h.model and r.routing == h.routing and "routing" not in dict(r)
+r = await task.run("edit", model='${parent}')
+assert r.model == '${parent}' and r.routing.mode == 'explicit'`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...access, stream }, parent, undefined, {cwd:folder(t), routing});
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(calls.length, 1);
+  const results = session.agent.state.messages.filter(m => m.role === "toolResult");
+  assert.match(JSON.stringify(results[0]?.content), /opencode-go\/gpt-6-luna/);
+  assert.match(JSON.stringify(results[1]?.content), /explicit/);
+});
+
+test("routing: le seuil filtre avant le prix, une confiance faible ou des droits insuffisants conservent le parent", async () => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = catalog.resolve("opencode-go/deepseek-v4.1-flash");
+  const fast = "opencode-go/mimo-v2.6-flash", expensive = "opencode-go/minimax-m4";
+  const access = { ...catalog, classify: classifier() };
+  const service = new DecisionService(access, 1);
+  async function choose(minimum: number, minConfidence = 0.5, available = [fast, expensive]) {
+    const router = new WorkerRouter({ sync: false, minConfidence, skills: { extraction: { minimum } },
+      models: { [fast]: { scores: { extraction: 55 } }, [expensive]: { scores: { extraction: 94 } } } });
+    return router.select({ ...access, availableWorkers: async () => available.map(m => access.resolve(m)) },
+      service, parent, "max", "group failures", "main", undefined, new AbortController().signal, false);
+  }
+  assert.equal((await choose(55)).selector, fast);
+  assert.equal((await choose(56)).selector, expensive);
+  assert.equal((await choose(55, 0.85)).routing.reason, "uncertain");
+  assert.equal((await choose(56, 0.5, [fast])).routing.reason, "no_qualified_model");
+  assert.equal((await choose(56, 0.5, [])).routing.reason, "no_scores");
+});
+
+test("routing: annuler un spawn pendant la décision ne lance aucun worker", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash";
+  const routing = new WorkerRouter({ sync: false, models: { [parent]: { scores: { extraction: 80 } } } });
+  let cancelled = false, admitted = false;
+  const classify: Classify = async (_model, _context, options) => {
+    await new Promise<void>(resolve => options!.signal!.addEventListener("abort", () => resolve(), { once: true }));
+    cancelled = true;
+    throw Error("interrupted");
+  };
+  const cells = [`import asyncio
+try:
+    await asyncio.wait_for(task.spawn("group the errors"), 0.4)
+except TimeoutError:
+    pass
+assert not await task.list()`];
+  const session = await AgentSession.start({ ...catalog, classify, stream: model => reply(model, cells.shift()) }, parent, undefined,
+    { cwd: folder(t), routing, onTrace: e => { if (e.type === "child_admitted") admitted = true; } });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.ok(cancelled);
+  assert.equal(admitted, false);
+});
+
+test("routing: deux admissions en parallèle ne peuvent pas prendre le même nom", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash";
+  const routing = new WorkerRouter({ sync: false, models: { [parent]: { scores: { extraction: 80 } } } });
+  const cells = [`import asyncio
+a, b = await asyncio.gather(task.spawn("a", name="same"), task.spawn("b", name="same"), return_exceptions=True)
+assert sum(isinstance(v, Exception) for v in (a,b)) == 1
+assert len(await task.list()) == 1
+await task.wait("same")`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...catalog, stream, classify: classifier() }, parent, undefined, { cwd: folder(t), routing });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+});
+
+test("routing: un classifieur Go autorisé peut garder le parent Astra dans la sélection", async () => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const astra = "openai/gpt-6.3-astra", worker = "opencode-go/hy4";
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const access = { ...catalog, classify: classifier(calls) };
+  const service = new DecisionService(access, 1);
+  async function choose(minimum: number) {
+    const router = new WorkerRouter({ crossProvider: true, sync: false, skills: { extraction: { minimum } },
+      models: { [astra]: { scores: { extraction: 98 } }, [worker]: { scores: { extraction: 62 } } } });
+    return router.select(access, service, access.resolve(astra), "max", "group failures", "main", undefined, new AbortController().signal, false);
+  }
+  const kept = await choose(95);
+  assert.equal(kept.selector, astra);
+  assert.equal(kept.routing.mode, "automatic");
+  assert.equal((await choose(60)).selector, worker);
+  assert.deepEqual(calls.map(c => c.model), [DEFAULT_DECISION_MODEL, DEFAULT_DECISION_MODEL]);
+});

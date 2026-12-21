@@ -35,6 +35,8 @@ export interface ModelAccess {
   resolve(selector: string, options?: { requireAuth?: boolean }): Model<Api>;
   /** Modèles de chat seulement. */
   list(options?: { configuredOnly?: boolean }): readonly Model<Api>[];
+  /** Chat models eligible with the current credentials, including provider-specific restrictions. */
+  availableWorkers?(provider?: string, signal?: AbortSignal): Promise<readonly Model<Api>[]>;
   /** Modèle de décision (`provider/id` obligatoire) pour `decide`. Un modèle de chat est refusé avec un message explicite. */
   resolveClassifier(selector: string, options?: { requireAuth?: boolean }): ClassifierModel<ClassifierApi>;
   /** Modèles de décision ; avec `configuredOnly`, ceux que l'accès réel ouvre (une connexion ChatGPT masque ceux d'OpenAI). */
@@ -235,6 +237,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (options?.requireAuth !== false) requireAuth(provider);
       return model;
     },
+    availableWorkers: (provider, signal) => models.getAvailable(provider, { signal }),
     list: (options) => models.getModels().filter(model => !options?.configuredOnly || configured.has(model.provider)),
     resolveClassifier(selector, options) {
       const slash = selector.indexOf("/");
