@@ -168,7 +168,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
             }
           } else if (!arg) {
             const p = session.thinking;
-            view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can explicitly request thinking='max' at spawn.`);
+            view("Reasoning effort", `Requested: ${p.requestedThinkingLevel} · effective: ${p.effectiveThinkingLevel}\nModel levels: ${p.supportedThinkingLevels.join(", ")}\nSelect with /effort ${EFFORT_LEVELS.join("|")}\nNew workers inherit this setting. Pi adapts it to their model. You can set another level with thinking= at spawn.`);
           } else {
             session.configure({ effort: arg }); options.onConfigurationChange?.(session); options.ui?.setSession(session);
             const p = session.thinking;

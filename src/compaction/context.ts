@@ -3,7 +3,8 @@ import type { SourceRef } from "./archive.ts";
 
 export interface MessageGroup { id: string; closed: boolean; sources: SourceRef[]; messages: AgentMessage[]; protected: boolean }
 /** Assistant calls and ALL matching results are indivisible. No transcript repair. */
-export function messageGroups(messages: AgentMessage[], reference: (message: AgentMessage) => SourceRef): MessageGroup[] {
+export function messageGroups(messages: AgentMessage[], reference: (message: AgentMessage) => SourceRef,
+  keeps: (message: AgentMessage) => boolean = () => false): MessageGroup[] {
   const groups: MessageGroup[] = [];
   let firstUser = true;
   for (let i = 0; i < messages.length; i++) {
@@ -25,7 +26,7 @@ export function messageGroups(messages: AgentMessage[], reference: (message: Age
         closed = closed && count === calls.length && expected.size === 0;
       }
     }
-    const protectedGroup = message.role === "system" || (message.role === "user" && firstUser);
+    const protectedGroup = message.role === "system" || (message.role === "user" && firstUser) || members.some(keeps);
     if (message.role === "user") firstUser = false;
     const sources = members.map(reference);
     groups.push({ id: `g:${sources[0]!.id}`, closed, sources, messages: members, protected: protectedGroup });

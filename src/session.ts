@@ -250,20 +250,8 @@ interface Child {
   done: Promise<void>;
 }
 
-/** Foreground wait on existing completion promises; no polling and no extra model turn. */
 function roundDone(child: Child) {
   return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
-}
-
-async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs?: number): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
-    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
-    const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
-    signal.addEventListener("abort", abort, { once: true });
-    void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
-  });
 }
 
 export interface SessionOptions {
@@ -287,7 +275,7 @@ export interface SessionOptions {
   resourceDiscovery?: ResourceDiscovery;
   /** Override the installation opt-in for controlled sessions and benchmarks. */
   discovery?: boolean;
-  /** Standard automatic/manual compaction. Main agent only. */
+  /** Standard automatic compaction for every agent. Manual requests and the archive are main-only. */
   compaction?: CompactionOptions;
   resume?: ResumeBase;
   resumeSave?: ResumeSaveOptions;
@@ -413,6 +401,8 @@ export class AgentSession {
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
+  /** Attentes de workers en cours, chacune relue par `wakeWaits`. */
+  private readonly waits = new Set<() => void>();
   get result(): TaskResult | undefined { return this.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
 
@@ -528,7 +518,7 @@ export class AgentSession {
         const { transcript } = options.resume, { restored: count, failed } = restored;
         if (compaction) session.agent.state.messages = await compaction.restore(session.agent.state.messages, signal);
         const status = options.resume.snapshot
-          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (recompute if needed)` : ""}`
+          ? `${count} variables restored${failed.length ? `; not restored: ${failed.join(", ")} (their values are lost; rerunning a cell repeats its side effects and may give different values)` : ""}`
           : PYTHON_RESUME_MISSING;
         const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
         const pending = options.resume.pending;
@@ -593,7 +583,7 @@ export class AgentSession {
             : widgetHandlers === 1 ? `handler rearmed: ${rearmedText}` : `handlers rearmed: ${rearmedText}`;
           widgetNotice = ` ${restoredLabel} (${restoredText}); ${rearmedLabel}; ${lostParts.join("; ")}`;
         }
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${widgetNotice}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
           widgets: restoredWidgets.length, widgetHandlers, widgetsLost, widgetHandlersLost,
@@ -1024,6 +1014,36 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.request += "\n\nUser correction: " + text;
+    this.wakeWaits();
+  }
+
+  /** Un message vient d'entrer en file : les attentes de son destinataire rendent la main, les autres continuent. */
+  private wakeWaits(): void {
+    for (const wake of this.waits) wake();
+  }
+
+  /**
+   * Foreground wait on existing completion promises; no polling and no extra model turn.
+   * Le modèle ne lit une correction qu'une fois la cellule finie : tant qu'il en reste une en file, l'attente échoue
+   * au lieu de bloquer. Les workers continuent.
+   */
+  private async waitForChildren(selected: Child[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
+      const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); this.waits.delete(wake); };
+      const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
+      const wake = () => {
+        const running = selected.filter(child => child.status === "running").map(child => child.name);
+        if (!running.length || !corrected()) return;
+        cleanup();
+        reject(new AgentRunError(`Wait interrupted by a correction to your request. You will read it after the current batch of cells. Workers still running: ${running.join(", ")}. Apply the correction, then resume with task.wait(name).`));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      this.waits.add(wake);
+      void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+      wake();
+    });
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1314,6 +1334,7 @@ export class AgentSession {
         const message = correction(data.text);
         child.corrections.push(message);
         child.agent?.steer(message);
+        this.wakeWaits();
         return true;
       }
       case "rlm.delete_subagent":
@@ -1347,7 +1368,10 @@ export class AgentSession {
           throw new AgentRunError(`timeout_ms must be between 0 and ${LIMITS.waitMs}.`);
         }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
-        if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
+        // Une attente laissée en arrière-plan par une cellule finie, ou par un gestionnaire de widget, ne retient pas l'agent.
+        const { agent, runtime } = owner ?? this;
+        const corrected = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId && !!agent?.hasQueuedMessages();
+        if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
           const attempt = child.attempt;
@@ -1588,6 +1612,18 @@ export class AgentSession {
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
+  /** Réglages `percentages` du principal, dont `compactAt` et `windowCap`, sur la fenêtre du modèle de l'enfant. Les autres, comme `thresholdTokens`, ne sont pas transmis. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
+  private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
+    if (!this.options.compaction) return;
+    return new CompactionService({ keeps, objective: "Complete the delegated mission.",
+      contextWindow: child.model.contextWindow, useProviderUsage: true,
+      percentages: { ...this.options.compaction.percentages, compactAt: this.compaction?.thresholds.chosen } },
+      [...environmentSecrets(process.env), ...(this.options.secrets ?? [])],
+      signal => inspectPythonNames(child.runtime!, signal, { internal: true }),
+      this.options.onTrace && (event => this.options.onTrace?.({ ...event, agentId: child.id })),
+      () => child.agent?.state.messages ?? []);
+  }
+
   private async runChild(child: Child, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.request;
     let authorizer: Awaited<ReturnType<typeof startAuthorizer>> | undefined;
@@ -1596,6 +1632,7 @@ export class AgentSession {
       const hooks = traceHooks(this.options, child.id);
       const completion = new TaskCompletion();
       const modelCallBudget = { used: 0 };
+      let mission: UserMessage | undefined;
       let launcher = this.options.childKernel;
       child.launch = new AbortController();
       if (filter) {
@@ -1682,14 +1719,17 @@ export class AgentSession {
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
       const stream = child.costOwner?.meter(this.access.stream) ?? this.access.stream;
-      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      const notice = branch?.messages.at(-1);
+      const compaction = this.childCompaction(child, message => message === notice || message === mission || child.corrections.some(c => c === message));
+      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, compaction, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
       this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${child.model.provider}/${child.model.id}`, contextWindow: child.model.contextWindow, ...thinkingPolicy(child.model, child.effort) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {
-        const answer = await runPrompt(child.agent, prompt, completion);
+        mission = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
+        const answer = await runPrompt(child.agent, mission, completion);
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
         child.answer = answer;
         child.result = completion.result;

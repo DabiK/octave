@@ -141,7 +141,7 @@ test("une variable non sérialisable est signalée", limit, async t => {
   let user = "";
   const next = await start((model, context) => { user = JSON.stringify(context.messages.at(-1)); return reply(model, "Je pourrai le recalculer."); }, { resume: await load(old.id) });
   assert.equal(await next.session.runTurn("Où en sommes-nous ?"), "Je pourrai le recalculer.");
-  assert.match(user, /not restored: generateur.*recompute.*Où en sommes-nous/);
+  assert.match(user, /not restored: generateur \(their values are lost; rerunning a cell .*started with subprocess may still be running\..*Où en sommes-nous/);
   const resumed = next.events()[0];
   assert.equal(resumed?.type, "session_resumed");
   assert.deepEqual(resumed?.data.failed, ["generateur"]);
@@ -553,7 +553,7 @@ test("le moteur détaché reprend une session", limit, async t => {
   next.session.runtime.execute = async (code, ...args) => { if (code.includes("_harness_fork.snapshot_for_resume")) await gate; return execute(code, ...args); };
   try {
     second.send("Continue");
-    while (calls === 0) await setImmediate();
+    while (calls === 0) await setImmediate(undefined, { signal: t.signal });
     assert.equal(second.frames.some(frame => frame.type === "result"), false);
     assert.equal(calls, 1);
   } finally { release(); }

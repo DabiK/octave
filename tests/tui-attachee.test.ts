@@ -184,6 +184,31 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   assert.match(resumed.screen.output, /Session · 72 tokens · including 18 for subagents/);
 });
 
+test("la TUI attachée compte les synthèses des enfants, en direct comme à la relecture", timeout, async t => {
+  let calls = 0;
+  const { hub, log, session, connect, tui } = await engine(t, model => {
+    if (++calls === 1) return response(model, [cell("r = await task.run('lire', name='lecture')")], "toolUse");
+    if (calls === 2) {
+      const event = { type: "compaction_finished", agentId: "child:1", trigger: "net", durationMs: 5, usage: { input: 70, output: 20, cacheRead: 10, cacheWrite: 0, totalTokens: 100, cost: { total: 0.01 } } };
+      log.onTrace(event); hub.onTrace(event);
+    }
+    return response(model, [text("terminé")]);
+  });
+  const client = tui();
+  await client.ready();
+  send(hub, connect(), "délègue");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("Session · "), "bilan en direct");
+  assert.match(client.screen.output, /Session · 154 tokens · including 118 for subagents/);
+  assert.doesNotMatch(client.screen.output, /Compaction ·/);
+  const restarted = new EngineHub(session, log);
+  t.after(() => restarted.close("Fin de l’essai."));
+  const resumed = tui(restarted);
+  await resumed.ready();
+  await until(() => resumed.screen.output.includes("Session · "), "bilan relu");
+  assert.match(resumed.screen.output, /Session · 154 tokens · including 118 for subagents/);
+});
+
 test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
   const { hub, connect, tui } = await engine(t, model => response(model, [cell("import asyncio\nawait asyncio.sleep(30)")], "toolUse"));
   const sender = connect();
