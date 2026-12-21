@@ -96,6 +96,16 @@ test("HOME invalide échoue avant le lancement ; un cwd absent ne laisse pas de 
   }
 });
 
+/** Les deux PID écrits par la commande. Le shell crée le fichier avant de le remplir : un fichier vide donnerait le PID 0. */
+async function readPids(path: string): Promise<number[]> {
+  let pids: number[] = [];
+  await until(async () => {
+    pids = (await readFile(path, "utf8").catch(() => "")).split(/\s+/).filter(Boolean).map(Number);
+    return pids.length === 2;
+  });
+  return pids;
+}
+
 /** Un Octave réel dans son propre processus : son Python est prêt et il attend. Rend ses dossiers jetables. */
 async function octaveHost(home: string) {
   const code = `import { PythonRuntime } from ${JSON.stringify(resolve("src/python-runtime.ts"))};
@@ -299,8 +309,7 @@ test("bash : interruption tue le groupe et ses descendants puis la cellule suiva
   try {
     const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
     const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`, controller.signal);
-    await until(() => existsSync(pidfile));
-    const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+    const pids = await readPids(pidfile);
     controller.abort();
     const result = await execution;
     assert.equal(result.status, "error");
@@ -308,6 +317,50 @@ test("bash : interruption tue le groupe et ses descendants puis la cellule suiva
     await until(() => pids.every(gone));
     assert.equal((await runtime.execute("40+2")).result, "42");
   } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test("bash : une interruption reçue pendant le lancement ne laisse pas la commande tourner", { ...posix, concurrency: true }, async t => {
+  // Sous charge, l'interruption arrive alors que la commande est partie mais que rien ne l'attend encore.
+  // Chaque cas allonge un point de cette fenêtre, et l'hôte interrompt exactement là.
+  const windows = { "avant le feu vert": "module, '_record_journal'", "démarrage des fils": "module.threading.Thread, 'start'",
+    "annonce de la commande": "module, '_capped'", "délai de la façade": "asyncio.timeouts, 'timeout'",
+    "début de l'attente": "module, '_creating_cell_waits_for'" };
+  await Promise.all(Object.entries(windows).map(([name, target]) => t.test(name, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "harness-launch-test-"));
+    const pidfile = join(directory, "pids"), inside = join(directory, "inside");
+    const runtime = await PythonRuntime.start();
+    const controller = new AbortController();
+    try {
+      const command = `trap '' TERM; sleep 60 & echo "$$ $!" > '${pidfile}'; wait`;
+      const execution = runtime.execute(`${boot}
+import asyncio, os, time
+module = sys.modules['rlm.bash']
+def slow(owner, name):
+    original = getattr(owner, name)
+    def wrapper(*args, **kwargs):
+        result = original(*args, **kwargs)
+        setattr(owner, name, original)
+        # Le shell existe mais attend le feu vert : la commande n'a pas encore pu écrire ses PID.
+        if name == '_record_journal': open(${JSON.stringify(pidfile)}, 'w').write(f'{args[0]} {args[0]}')
+        while not os.path.exists(${JSON.stringify(pidfile)}): time.sleep(0.01)
+        open(${JSON.stringify(inside)}, 'w').close()
+        time.sleep(1)
+        return result
+    setattr(owner, name, wrapper)
+slow(${target})
+await bash(${JSON.stringify(command)})`, controller.signal);
+      await until(() => existsSync(inside));
+      const pids = await readPids(pidfile);
+      controller.abort();
+      const result = await execution;
+      assert.equal(result.error?.ename, "KeyboardInterrupt", JSON.stringify(result.error));
+      // La commande suivante prouve aussi que les interruptions ne sont pas restées bloquées. Elle récolte un shell mort
+      // dont une trace d'erreur garderait l'objet Popen : pas récolté, il compterait comme vivant.
+      const next = await runtime.execute("import gc, signal\ngc.collect()\nr = await bash('echo suite')\n(r.output.strip(), signal.pthread_sigmask(signal.SIG_BLOCK, ()))");
+      assert.equal(next.result, "('suite', set())", JSON.stringify(next.error));
+      await until(() => pids.every(gone));
+    } finally { await runtime.close(); await rm(directory, { recursive: true, force: true }); }
+  })));
 });
 
 test("bash : fermeture et crash brutal du kernel nettoient groupes, descendants et scratch", posix, async () => {
@@ -322,8 +375,7 @@ test("bash : fermeture et crash brutal du kernel nettoient groupes, descendants 
       const execution = runtime.execute(`${boot}\nr = await bash(${JSON.stringify(command)})`);
       // Attach rejection handler before intentionally killing the transport.
       const settled = execution.then(value => value.status, () => "transport-error");
-      await until(() => existsSync(pidfile));
-      const pids = (await readFile(pidfile, "utf8")).trim().split(/\s+/).map(Number);
+      const pids = await readPids(pidfile);
       if (mode === "crash") runtime.process.kill("SIGKILL");
       await runtime.close();
       assert.equal(await settled, mode === "crash" ? "transport-error" : "error");
