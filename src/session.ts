@@ -1588,7 +1588,7 @@ export class AgentSession {
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
-  /** Seuils en pourcentage du principal, sur la fenêtre du modèle de l'enfant. Les réglages fixes en jetons ne le suivent pas. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
+  /** Réglages `percentages` du principal, dont `compactAt` et `windowCap`, sur la fenêtre du modèle de l'enfant. Les autres, comme `thresholdTokens`, ne sont pas transmis. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
   private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
     if (!this.options.compaction) return;
     return new CompactionService({ keeps, objective: "Complete the delegated mission.",
