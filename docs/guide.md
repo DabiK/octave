@@ -121,7 +121,7 @@ Si l’accès au modèle manque ou est refusé, lancez `npm run chat`, utilisez 
 
 **F1** ouvre l’aide sans effacer le brouillon. **PgUp/PgDn** font défiler le fil ou le panneau ouvert. **Ctrl+L** revient au direct, **Échap** ferme le panneau. **↑/↓** parcourent les saisies précédentes.
 
-**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. Les entrées redirigées restent séquentielles.
+**Entrée** envoie au principal, **Alt+Entrée** ajoute une ligne, **Ctrl+O** ouvre les cellules pendant le travail. Pendant une réponse, gardez votre prochaine demande en brouillon ou envoyez une correction avec `/steer conserve aussi les cas historiques`. Le principal la reçoit après le lot de cellules en cours. S’il attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt pour qu’il lise la correction, et les workers continuent. `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme. Les entrées redirigées restent séquentielles.
 
 À la fin de chaque tour, le [bilan des tokens](tui.md#lire-le-bilan-des-tokens) indique le total du tour et le cumul de session, sous-agents et synthèses compris. L’entrée inclut le cache. Le symbole ≈ signale un coût estimé.
 

@@ -138,7 +138,7 @@ assert (await task.wait(h)).artifact == 42`);
 test("task.steer interrompt aussi l'attente d'un manager", { timeout: 30_000 }, async t => {
   const cwd = mkdtempSync(join(tmpdir(), "octave-steer-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const go = join(cwd, "go"), busy = join(cwd, "busy");
+  const go = join(cwd, "go"), busy = join(cwd, "busy"), seen = join(cwd, "seen");
   const wait = (file: string) => `import asyncio, pathlib\nwhile not pathlib.Path(${JSON.stringify(file)}).exists(): await asyncio.sleep(0.02)`;
   const finish = 'await task.finish(dict(status="done", artifact=42, checks=[], remaining=[]))';
   const ids = new Map<string | undefined, string>();
@@ -149,12 +149,15 @@ test("task.steer interrompt aussi l'attente d'un manager", { timeout: 30_000 }, 
 ${wait(busy)}
 await asyncio.sleep(0.2)
 await task.steer(h, "Réduire le périmètre")
-await asyncio.sleep(2)
+for _ in range(${READ_MS / 20}):
+    if pathlib.Path(${JSON.stringify(seen)}).exists(): break
+    await asyncio.sleep(0.02)
 pathlib.Path(${JSON.stringify(go)}).touch()
 assert (await task.wait(h)).artifact == 42`);
     if (id === "child:1") {
       if (++manager === 1) return reply(model, 'await task.run("feuille")');
       read = !existsSync(go) && JSON.stringify(context.messages).includes("Réduire le périmètre");
+      writeFileSync(seen, "");
       return reply(model, `await task.wait()\n${finish}`);
     }
     writeFileSync(busy, "");
@@ -165,4 +168,35 @@ assert (await task.wait(h)).artifact == 42`);
   const result = session.agent.state.messages.find(m => m.role === "toolResult");
   assert.ok(result?.role === "toolResult" && !result.isError, JSON.stringify(result?.content));
   assert.ok(read, "la correction doit être lue pendant que la feuille travaille encore");
+});
+
+test("Une correction laisse vivre les attentes d'une cellule déjà finie", { timeout: 30_000 }, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-steer-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const go = JSON.stringify(join(cwd, "go"));
+  let mainId: string | undefined, calls = 0, during = 0;
+  const cells = [
+    `import asyncio, pathlib
+${spawn}
+suite = asyncio.create_task(task.wait(h))
+await asyncio.sleep(0.2)`,
+    "await asyncio.sleep(0.2)\nassert not suite.done()",
+    `pathlib.Path(${go}).touch()\nassert (await suite).artifact == 42`,
+  ];
+  const session: AgentSession = await AgentSession.start({ ...catalog, stream(model, _context, options) {
+    if (options?.sessionId !== mainId) return reply(model, `import asyncio, pathlib
+while not pathlib.Path(${go}).exists(): await asyncio.sleep(0.02)
+await task.finish(dict(status="done", artifact=42, checks=[], remaining=[]))`);
+    // Une première correction entre deux cellules, une seconde pendant la cellule 2.
+    if (++calls === 2) session.steer("Réduire le périmètre");
+    const code = cells.shift();
+    return code ? reply(model, code) : reply(model);
+  } }, selector, undefined, { cwd, onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; },
+    onTrace(event) { if (event.type === "cell_start" && event.agentId === "main" && calls === 2) { during++; session.steer("Ajouter un exemple"); } } });
+  t.after(() => session.close());
+  await session.runTurn("coordonner");
+  assert.equal(during, 1);
+  const results = session.agent.state.messages.filter(m => m.role === "toolResult");
+  assert.equal(results.length, 3);
+  for (const m of results) assert.equal(m.isError, false, JSON.stringify(m.content));
 });

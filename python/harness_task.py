@@ -277,6 +277,7 @@ For method details, use help(task.spawn)."""
         One target returns one handoff. Multiple targets or no targets return a list.
         Read r.status and r.artifact. For a free-form reply (unstructured), read r.answer_text.
         On failure, read r.error.
+        A correction to your request interrupts a wait started by the current cell with RuntimeError. Workers keep running. End the cell, read it, then wait again.
         """
         if timeout is None:
             return await self._remises('task.wait', targets)
@@ -289,8 +290,10 @@ For method details, use help(task.spawn)."""
         single = targets is not None and not isinstance(targets, (list, tuple))
         selected = [targets] if single else targets
         selectors = [_selector(target) for target in selected] if selected is not None else []
-        request = wait_request if operation == 'task.wait' else host_request
-        payload = await request(operation, {'targets': selectors, **options})
+        if operation == 'task.wait':
+            payload = await wait_request(operation, {'targets': selectors, 'cell': current_cell_id(), **options})
+        else:
+            payload = await host_request(operation, {'targets': selectors, **options})
         results = [Remise(row) for row in payload['results']]
         return results[0] if single else results
 
