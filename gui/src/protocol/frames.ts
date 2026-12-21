@@ -159,7 +159,7 @@ export type ControlCommand =
   | { type: "compact"; id: string; instructions?: string }
   | { type: "btw_open"; id: string; text?: string }
   | { type: "btw_send"; id: string; chat: string; text: string }
-  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string }
+  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string; reply?: boolean }
   | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }

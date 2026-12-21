@@ -19,7 +19,7 @@ interface Options {
   chat: string;
   activity(): "idle" | "turn" | "closed";
   mask(text: string): string;
-  send(text: string): string;
+  send(text: string, reply: boolean): string;
   messages: AgentMessage[];
   cwd: string;
   launcher?: KernelLauncher;
@@ -58,7 +58,9 @@ export function createBtwFork(options: Options): BtwFork {
 Answer the user's side questions in their language. Treat the inherited transcript as background. Never continue the parent's assignment on your own.
 You have a fresh persistent Python REPL with top-level await, repl, bash and parent. The project files may be shared with the main agent. Avoid changes unless asked. Respond directly in chat. Delegation and task submission are unavailable.
 Use await parent.status() for activity and latest_seq. Read public messages with await parent.messages(after=0) (up to 20 per page, use the last seq as cursor).
-When the user explicitly asks in this side chat to tell, notify or send something to the main agent, execute receipt = await parent.send("exact message") in python_repl. Preserve requested codes verbatim. Do not include private context or send anything otherwise.
+Only forward a message when the user explicitly requests it in this side chat. Use python_repl. Preserve requested wording and codes verbatim. Never include private context.
+If the user wants the main agent to answer them, including a request to send a message asking for a specific reply, execute receipt = await parent.send("exact request", reply=True). This wakes an idle parent and requests an answer in the main chat.
+For a note or notification without a requested answer, execute receipt = await parent.send("exact message"). An idle parent will receive it on its next turn.
 Check receipt.queued before reporting success. This means queued for the next model call, not read. If the call fails, say so. Never claim a transfer just by replying here.
 ${options.resources}`;
 
@@ -78,8 +80,10 @@ ${options.resources}`;
         case "parent.send": {
           if (typeof data.text !== "string" || !data.text.trim() || data.text.length > MAX_CELL_CHARS) throw new AgentRunError("Message is empty or too long.");
           const text = options.mask(data.text.trim());
-          const id = sent.get(text) ?? options.send(text);
-          sent.set(text, id);
+          const reply = data.reply === true;
+          const key = JSON.stringify([text, reply]);
+          const id = sent.get(key) ?? options.send(text, reply);
+          sent.set(key, id);
           return { queued: true, id };
         }
         default: throw new AgentRunError("Host operation unavailable in this chat.");

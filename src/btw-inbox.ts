@@ -3,38 +3,64 @@ import { AgentRunError } from "./agent-run.ts";
 import { MAX_CELL_CHARS } from "./python-runtime.ts";
 
 export type BtwStatus = "queued" | "delivered" | "overflow";
-export interface BtwNote { chat: string; noteId: string; text: string }
+export interface BtwNote { chat: string; noteId: string; text: string; reply: boolean }
 
-/** Un seul appel normal du principal à la fois. Un réessai garde la même tranche,
- * une compaction ne la consomme jamais. La fermeture de l'aparté ne la retire pas. */
+function messages(notes: BtwNote[]): string {
+  return JSON.stringify(notes.map(({ text, reply }) => reply ? { replyRequested: text } : text));
+}
+
+/** Les messages restent hors du transcript. Un appel d'outil confirme la remise,
+ * mais l'appel suivant a toujours besoin du contexte jusqu'à la fin du tour. */
 export class BtwInbox {
   private queue: BtwNote[] = [];
+  private delivered: BtwNote[] = [];
   private inFlight = 0;
+  private wake = false;
   private emit?: (note: BtwNote, status: BtwStatus) => void;
 
   connect(emit?: (note: BtwNote, status: BtwStatus) => void) { this.emit = emit; }
   get pending(): readonly BtwNote[] { return this.queue; }
 
-  send(chat: string, text: string, noteId: string = randomUUID()): string {
+  send(chat: string, text: string, options: { noteId?: string; reply?: boolean } = {}): string {
     if (!text.trim() || text.length > MAX_CELL_CHARS) throw new AgentRunError("Message is empty or too long.");
-    const note = { chat, noteId, text: text.trim() };
-    // Les notes sont ajoutées après compaction. Borner aussi le tableau JSON, échappements compris.
-    if (JSON.stringify([...this.queue.map(row => row.text), note.text]).length > MAX_CELL_CHARS)
-      throw new AgentRunError("BTW queue full. Shorten the message or wait for the main agent to read pending messages.");
+    const note = { chat, noteId: options.noteId ?? randomUUID(), text: text.trim(), reply: options.reply === true };
+    // Les notes sont ajoutées après compaction. Borner aussi les rappels du tour, échappements compris.
+    if (messages([...this.delivered, ...this.queue, note]).length > MAX_CELL_CHARS)
+      throw new AgentRunError("BTW queue full. Shorten the message or wait for the main agent to finish its turn.");
     this.queue.push(note);
+    if (note.reply) this.wake = true;
     this.emit?.(note, "queued");
-    return noteId;
+    return note.noteId;
+  }
+
+  /** Un seul réveil pour une rafale. Un échec ne doit pas relancer automatiquement le même appel. */
+  takeWake(): boolean {
+    const wake = this.wake;
+    this.wake = false;
+    return wake;
   }
 
   notice(): string | undefined {
+    this.wake = false;
     this.inFlight = this.queue.length;
-    if (this.inFlight) return "Messages from the BTW side chat (agent messages): " + JSON.stringify(this.queue.map(note => note.text));
+    if (!this.inFlight && !this.delivered.length) return;
+    const lines = ["Messages forwarded by the BTW side agent for this turn."];
+    if (this.delivered.some(note => note.reply) || this.queue.some(note => note.reply))
+      lines.push("The user asked for a reply in the main chat to each replyRequested message. Answer unanswered requests directly, preserving any requested wording. Do not repeat a reply already given.");
+    if (this.delivered.length) lines.push("Already received this turn (same messages, do not repeat actions): " + messages(this.delivered));
+    if (this.inFlight) lines.push("New messages: " + messages(this.queue));
+    return lines.join("\n");
   }
 
-  /** Une réponse valide confirme que le modèle a reçu le contexte, sans présumer de ses décisions. */
   settle(status: Exclude<BtwStatus, "queued">): void {
     const batch = this.queue.splice(0, this.inFlight);
     this.inFlight = 0;
+    if (status === "delivered") this.delivered.push(...batch);
     for (const note of batch) this.emit?.(note, status);
+  }
+
+  endTurn(): void {
+    this.inFlight = 0;
+    this.delivered = [];
   }
 }

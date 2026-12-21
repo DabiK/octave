@@ -518,7 +518,7 @@ export class AgentSession {
         const archiveNote = previous?.unavailable ? ` (${COMPACTION_ARCHIVE_MISSING}).` : "";
         const pending = options.resume.pending;
         if (pending && transcript.requestKey !== pending.key) {
-          session.agent.state.messages.push({ role: "user", timestamp: Date.parse(pending.acceptedAt), content: pending.prompt });
+          session.agent.state.messages.push({ role: "user", timestamp: pending.source === "btw" ? 0 : Date.parse(pending.acceptedAt), content: pending.prompt });
         }
         const recovery = pending ? " " + JSON.stringify([...(options.resume.interrupted ?? []), pending].map(request => ({
           turn: request.turn,
@@ -582,7 +582,7 @@ export class AgentSession {
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
           widgets: restoredWidgets.length, widgetHandlers, widgetsLost, widgetHandlersLost,
-          ms: Math.round(performance.now() - resumeStarted), lastUser: pending?.prompt ?? lastMessageText(transcript.messages, "user"),
+          ms: Math.round(performance.now() - resumeStarted), lastUser: pending && pending.source !== "btw" ? pending.prompt : lastMessageText(transcript.messages, "user"),
           ...(options.resume.warning ? { warning: options.resume.warning } : {}),
           lastAssistant: lastMessageText(transcript.messages, "assistant"),
           ...(previous?.unavailable ? { compactionArchive: COMPACTION_ARCHIVE_MISSING } : {}) });
@@ -616,10 +616,10 @@ export class AgentSession {
       maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
   }
 
-  admit(id: string, prompt: string, lookupOnly = false) {
+  admit(id: string, prompt: string, lookupOnly = false, source?: "btw") {
     if (!this.options.resumeSave || !this.store) return;
     try {
-      return this.store.admit(id, prompt, this.settings(this.options.resumeSave), this.turns + 1, this.options.resume, lookupOnly);
+      return this.store.admit(id, prompt, this.settings(this.options.resumeSave), this.turns + 1, this.options.resume, lookupOnly, source);
     } catch (error) {
       if (error instanceof AgentRunError) throw error;
       throw new AgentRunError("Could not save the request. Check disk space and permissions.");
@@ -899,7 +899,7 @@ export class AgentSession {
   }
 
   /** L'historique Pi et le namespace Python survivent tant que la session est utilisable. */
-  async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt): Promise<string> {
+  async runTurn(prompt: string, signal?: AbortSignal, admitted?: Receipt, source?: "btw"): Promise<string> {
     if (this.active) throw new AgentRunError("A request is already running.");
     try {
       if (this.resumeSaving) {
@@ -917,7 +917,7 @@ export class AgentSession {
       }
       signal?.throwIfAborted();
       this.access.resolve(`${this.model.provider}/${this.model.id}`);
-      this.receipt = admitted ?? this.admit(randomUUID(), prompt)?.row;
+      this.receipt = admitted ?? this.admit(randomUUID(), prompt, false, source)?.row;
     } catch (error) {
       if (this.widgetsDirty) this.scheduleWidgetSave();
       throw error;
@@ -942,8 +942,11 @@ export class AgentSession {
       // Pi libère le streaming à la fin du prompt. Ses transports filtrent
       // les réponses assistant en erreur ou interrompues à la conversion fournisseur.
       let answer: string;
-      const user: UserMessage | undefined = this.resumeNotice ? { role: "user", timestamp: Date.now(),
-        content: [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] } : undefined;
+      // Les messages synthétiques de l'hôte portent la date 0, y compris au premier tour après reprise.
+      const user: UserMessage | undefined = this.resumeNotice || source === "btw" ? {
+        role: "user", timestamp: source === "btw" ? 0 : Date.now(),
+        content: this.resumeNotice ? [{ type: "text", text: this.resumeNotice + "\n\n" }, { type: "text", text: prompt }] : prompt,
+      } : undefined;
       try { answer = await runPrompt(this.agent, user ?? prompt, this.completion); }
       finally {
         this.user.clear();
@@ -975,6 +978,7 @@ export class AgentSession {
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
+      this.btwInbox.endTurn();
       try {
         if (this.turnInterrupted) this.options.onTrace?.({ type: "turn_interrupted", agentId: "main", reason: "Interruption requested." });
         this.options.onTrace?.({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null,
@@ -1038,7 +1042,7 @@ export class AgentSession {
     const source = this.agent.state.messages;
     const fork = createBtwFork({
       parent: this.agent, parentId, chat, mask, activity: () => this.closed ? "closed" : this.active ? "turn" : "idle",
-      send: text => this.btwInbox.send(chat, text),
+      send: (text, reply) => this.btwInbox.send(chat, text, { reply }),
       messages: closeOpenCalls(this.compaction?.resumeMessages(source) ?? source, "The parent continues separately. This is an ephemeral side chat with fresh Python."),
       cwd: this.runtime.cwd, launcher: this.options.childKernel, model: this.model, effort: this.effort,
       stream: this.access.stream, resources: this.resources.prompt, displayChars: this.options.replDisplayChars,

@@ -101,8 +101,8 @@ export class SessionLog {
   private readonly pythonActivity = new Map<string, PythonActivity>();
   /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
   private readonly calls = new Map<string, string>();
-  /** Widgets qui ouvrent le prochain tour du principal : son premier message vient de l'hôte, pas de la personne. */
-  private wake?: { widgetId: string; events: number }[];
+  /** Origine du réveil du principal : son premier message vient de l'hôte, pas de la personne. */
+  private wake?: "btw" | { widgetId: string; events: number }[];
   private sequence = 0;
   private turn = 0;
   private turnId: string | null = null;
@@ -257,12 +257,14 @@ export class SessionLog {
             this.turnId = `${this.identity.sessionId}:${++this.turn}`;
             this.rememberOrigin("agent:main", this.turnId);
             this.activity = "running";
-            this.record("turn_started", wake ? { origin: "widget" } : {}, agentId);
+            this.record("turn_started", wake ? { origin: wake === "btw" ? "btw" : "widget" } : {}, agentId);
             this.pulse();
           }
           // Le message d'un tour réveillé vient de l'hôte : des ids et des compteurs, jamais un message de la personne.
-          if (wake) { this.wake = undefined; this.record("widget_wake", { widgets: wake }, agentId); }
-          else this.record("user_message", { excerpt: this.excerpt(publicText(withoutResumeNotice(event.message.content))) }, agentId);
+          if (wake) {
+            this.wake = undefined;
+            if (wake !== "btw") this.record("widget_wake", { widgets: wake }, agentId);
+          } else this.record("user_message", { excerpt: this.excerpt(publicText(withoutResumeNotice(event.message.content))) }, agentId);
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
           const text = publicText(event.message.content);
@@ -429,9 +431,9 @@ export class SessionLog {
     } catch { this.fail(); }
   };
 
-  /** Marque le prochain tour du principal comme réveillé par ces widgets ; `undefined` retire la marque. */
-  markWake(widgets: { id: string; events: number }[] | undefined): void {
-    this.wake = widgets?.map(({ id, events }) => ({ widgetId: this.clean(String(id)).slice(0, 64), events: Number.isSafeInteger(events) && events >= 0 ? events : 0 }));
+  /** Marque le prochain tour du principal comme réveillé par BTW ou ces widgets ; `undefined` retire la marque. */
+  markWake(widgets: "btw" | { id: string; events: number }[] | undefined): void {
+    this.wake = widgets === "btw" ? "btw" : widgets?.map(({ id, events }) => ({ widgetId: this.clean(String(id)).slice(0, 64), events: Number.isSafeInteger(events) && events >= 0 ? events : 0 }));
   }
 
   accept(id: string): void {

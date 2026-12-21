@@ -17,6 +17,7 @@ interface Operation {
 export interface Receipt {
   key: string; prompt: string; acceptedAt: string; settings: Settings; turn: number;
   turnId?: string;
+  source?: "btw";
   operations: Operation[];
   result?: { ok: true; text: string; task?: TaskResult } | { ok: false; reason: string };
   generation?: string;
@@ -149,19 +150,19 @@ export class ExecutionStore {
     if (privateEntry(this.owner, false, true) && read(this.owner).token === this.token) rmSync(this.owner);
   }
 
-  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false) {
+  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false, source?: "btw") {
     // Les anciens clients utilisaient un compteur local. Seuls les UUID sont stables entre deux sessions.
     const key = digest(SESSION_ID_PATTERN.test(id) ? id : settings.sessionId + "/" + id);
     const path = join(this.path, key + ".json");
     if (privateEntry(path, false, true)) {
       const row = receipt(this.path, key);
-      if (row.prompt !== prompt) throw new AgentRunError("This ID is already associated with another request.");
+      if (row.prompt !== prompt || row.source !== source) throw new AgentRunError("This ID is already associated with another request.");
       if (!row.prepared) return { duplicate: true, row };
     }
     if (lookupOnly) return;
     const priorLocal = latestReceipt(this.directory)?.key;
     const previous = priorLocal ?? base?.pending?.key ?? base?.transcript.requestKey;
-    const row: Receipt = { key, prompt, acceptedAt: new Date().toISOString(), settings, turn, operations: [], previous };
+    const row: Receipt = { key, prompt, ...(source ? { source } : {}), acceptedAt: new Date().toISOString(), settings, turn, operations: [], previous };
     if (base) {
       const version = basename(base.versionDirectory);
       if (version !== "0") row.origin = { sessionId: basename(dirname(dirname(base.versionDirectory))), version, ...(!base.snapshot ? { textOnly: true } : {}) };

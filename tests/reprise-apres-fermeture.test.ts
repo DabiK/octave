@@ -1295,3 +1295,19 @@ assert 'await user.ask' in repr(user) and 'await user.ask' in repr(dialogue)`);
   assert.match(systems[2]!, /reminder.after.*ui.show/);
   assert.doesNotMatch(systems[2]!, /user.notify|user.ask/);
 });
+
+test("un réveil BTW préserve le dernier vrai message utilisateur à la reprise", limit, async t => {
+  const { start, load } = setup(t);
+  const first = await start(model => reply(model, "réponse"));
+  const hub = new EngineHub(first.session, first.log);
+  await first.session.runTurn("dernier message humain");
+  first.session.btwInbox.send("chat", "demande-éphémère", { reply: true });
+  await hub.waitForTurn();
+  hub.close("fin");
+  await first.close();
+  const resume = await load(first.id);
+  assert.doesNotMatch(JSON.stringify(resume.transcript.messages), /demande-éphémère/);
+  const second = await start(model => reply(model, "suite"), { resume });
+  const resumed = second.events().find(event => event.type === "session_resumed");
+  assert.equal((resumed?.data.lastUser as { text: string })?.text, "dernier message humain");
+});

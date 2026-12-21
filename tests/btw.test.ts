@@ -257,3 +257,79 @@ test("BTW borne la file et signale un dépassement définitif sans bloquer les t
   assert.doesNotMatch(calls[1]!, /trop-long-/);
   assert.match(calls[1]!, /arrivée tardive/);
 });
+
+test("BTW réveille le principal pour une réponse explicite et conserve la demande après Python sans contaminer le tour suivant", { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-ask-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  const calls: string[] = [];
+  let side = 0;
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    const input = JSON.stringify(context.messages);
+    if (input.includes("question-privée")) {
+      if (side++ === 0) return reply(model, 'r = await parent.send("Réponds uniquement CODE-42", reply=True)\nassert r.queued', true);
+      return reply(model, "transmis");
+    }
+    calls.push(input);
+    if (calls.length === 1) return reply(model, "x = 1", true);
+    return reply(model, input.includes("CODE-42") ? "PONG" : "autre");
+  } }, selector, undefined, { cwd: root, onTrace: log.onTrace, onAgent: log.onAgent });
+  const hub = new EngineHub(session, log), peer = new Peer();
+  t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1", text: "question-privée" }));
+  while (peer.btw.at(-1)?.busy) await pause(10);
+  await hub.waitForTurn();
+  assert.equal(calls.length, 2);
+  for (const input of calls) {
+    assert.equal(input.split("CODE-42").length, 2);
+    assert.doesNotMatch(input, /question-privée/);
+  }
+  assert.deepEqual(peer.frames.filter(f => f.type === "result").map(f => f.ok && f.text), ["PONG"]);
+  assert.deepEqual(peer.frames.filter(f => f.type === "btw_delivery").map(f => f.status), ["queued", "delivered"]);
+  const journal = readFileSync(log.path, "utf8");
+  assert.match(journal, /"origin":"btw"/);
+  assert.doesNotMatch(journal, /user_message|CODE-42|question-privée/);
+  assert.equal(await session.runTurn("suite"), "autre");
+});
+
+test("BTW garde la note du tour « ? » après l’appel d’outil, même si elle était déjà livrée", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-question-"));
+  const calls: string[] = [];
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    calls.push(JSON.stringify(context.messages));
+    if (calls.length === 1) return reply(model, "x = 1", true);
+    return reply(model, "ok");
+  } }, selector, undefined, { cwd: root });
+  t.after(async () => { await session.close(); rmSync(root, { recursive: true, force: true }); });
+  session.btwInbox.send("chat", "Réponds uniquement PONG");
+  await session.runTurn("?");
+  await session.runTurn("autre sujet");
+  assert.deepEqual(calls.map(input => input.includes("PONG")), [true, true, false]);
+});
+
+test("BTW reprend une demande arrivée pendant la sauvegarde sans réveiller deux fois le principal", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-save-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {}, cwd: root });
+  const calls: string[] = [];
+  let sent = false;
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    calls.push(JSON.stringify(context.messages));
+    return reply(model, "ok");
+  } }, selector, undefined, { cwd: root, onAgent: log.onAgent, resumeSave: { directory: log.directory, sessionId: log.identity.sessionId },
+    onTrace(event) {
+      log.onTrace(event);
+      if (!sent && event.type === "resume_saved") {
+        sent = true;
+        session.btwInbox.send("chat", "arrivée après décision", { reply: true });
+      }
+    } });
+  const hub = new EngineHub(session, log), peer = new Peer();
+  t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "send", id: "1", text: "départ" }));
+  await hub.waitForTurn();
+  await hub.waitForTurn();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1]!, /arrivée après décision/);
+  assert.equal(peer.frames.filter(f => f.type === "result").length, 2);
+});

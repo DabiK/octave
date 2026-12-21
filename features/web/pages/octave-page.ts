@@ -59,9 +59,9 @@ export class OctavePage {
 
   get btwThread() { return this.sessionPanel.getByRole("log", { name: "Side chat" }); }
   get btwMessage() { return this.thread.root.getByRole("article", { name: "Message from BTW" }); }
-  async forwardBtw(text: string) {
+  async forwardBtw(text: string, reply = false) {
     await this.sessionPanel.getByRole("textbox", { name: "Side message" }).fill(text);
-    await this.sessionPanel.getByRole("button", { name: "Send to main" }).click({ timeout: 3500 });
+    await this.sessionPanel.getByRole("button", { name: reply ? "Ask main" : "Send to main" }).click({ timeout: 3500 });
   }
   get endBtw() { return this.sessionPanel.getByRole("button", { name: "End side chat" }); }
   async askBtw(text: string) {

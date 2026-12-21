@@ -75,7 +75,7 @@ export type ThreadItem =
   | AgentUpdate
   | { kind: "widget"; key: string; id: string }
   /** Tour lancé par des widgets que l'agent a choisis pour le réveiller : ni texte ni message de la personne. */
-  | { kind: "wake"; key: string; turnId: string | null; widgets: { id: string; events: number }[] }
+  | { kind: "wake"; origin?: "btw"; key: string; turnId: string | null; widgets: { id: string; events: number }[] }
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
   | { kind: "btw"; key: string; noteId: string; text: string; status: BtwStatus }

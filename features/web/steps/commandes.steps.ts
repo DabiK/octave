@@ -123,3 +123,7 @@ Then("le principal affiche le message BTW {texte} avec le statut {texte}", async
   await expect(this.app.btwMessage).toContainText(text);
   await expect(this.app.btwMessage).toContainText(status);
 });
+
+When("je demande directement au principal {texte} depuis l'aparté", async function (this: OctaveWorld, text: string) {
+  await this.app.forwardBtw(text, true);
+});
