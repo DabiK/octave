@@ -41,6 +41,7 @@ import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { TaskCompletion } from "./task-result.ts";
 import { SharedSpaces } from "./shared-space.ts";
 import type { SharedAccess } from "./shared-space.ts";
+import { WorkerAttempt } from "./routing/learning.ts";
 import type { WorkerRouter, Route } from "./routing/router.ts";
 import { DecisionService } from "./decisions.ts";
 import type { TaskResult } from "./task-result.ts";
@@ -211,6 +212,8 @@ function causeOf(error: Error, phase: ChildPhase | undefined): Record<string, un
 }
 
 interface Child {
+  attempt?: WorkerAttempt;
+  costOwner?: WorkerAttempt;
   routing?: Route;
   workspace?: ForkWorkspace;
   cwd: string;
@@ -419,7 +422,12 @@ export class AgentSession {
     this.widgets?.watch(() => this.widgetChanged());
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
-    this.decisions = new DecisionService(access, LIMITS.decisions, options.onTrace && (event => options.onTrace?.(event)));
+    this.decisions = new DecisionService(access, LIMITS.decisions, event => {
+      if (event.type === "decision_finished") {
+        this.children.get(String(event.agentId))?.costOwner?.add((event.usage as { cost: { total: number } } | undefined)?.cost.total);
+      }
+      options.onTrace?.(event);
+    });
     this.reminders = this.remindersFor("main");
     this.resources = resources;
     this.subagents = subagentPolicy(options.subagents);
@@ -1289,6 +1297,7 @@ export class AgentSession {
         const message = correction(data.text);
         const resume = child.resume;
         child.resume = undefined;
+        child.attempt = undefined;
         child.round = deferred<void>();
         child.corrections = [];
         child.answer = child.result = child.duration = undefined;
@@ -1319,6 +1328,12 @@ export class AgentSession {
         }
         return data.type === "rlm.delete_subagent" ? { subagent: this.roster(child) } : this.snapshot(child);
       }
+      case "task.feedback": {
+        const child = this.target(data.target, parentId);
+        if (child.status !== "done" || !child.attempt?.rate(data.feedback_id, data.rating))
+          throw new AgentRunError("Feedback unavailable or already recorded.");
+        return { rating: data.rating };
+      }
       case "rlm.collect":
       case "task.collect":
       case "task.wait": {
@@ -1330,7 +1345,18 @@ export class AgentSession {
         }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
         if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
-        return { results: selected.map(child => this.snapshot(child)) };
+        return { results: selected.map(child => {
+          const result = this.snapshot(child);
+          const attempt = child.attempt;
+          if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
+          attempt.settle(child.status);
+          if (!attempt.token) return result;
+          if (!attempt.notified) {
+            attempt.notified = true;
+            this.runtime.workerNotices.push(`[Worker ${child.name}] After verifying this handoff, optionally call await r.feedback("accepted") if usable as is, "rework" if it needs fixes, or "rejected" if unusable. Use your handoff variable for r. Skip if unsure.`);
+          }
+          return { ...result, feedback_id: attempt.token };
+        }) };
       }
       case "task.models":
       case "rlm.find_models": {
@@ -1467,6 +1493,7 @@ export class AgentSession {
     const actor = owner?.runtime ?? this.runtime;
     let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     let routing: Route | undefined;
+    let attempt: WorkerAttempt | undefined;
     if (this.options.routing && data.type === "task.spawn") {
       if (typeof args.model === "string") routing = { mode: "explicit", reason: "requested" };
       else {
@@ -1478,10 +1505,13 @@ export class AgentSession {
         name = checkAdmission();
         selector = choice.selector;
         routing = choice.routing;
+        if (!owner && router.config.learning !== false && routing.mode === "automatic" && routing.skill && routing.effort && routing.reference_usd) {
+          attempt = new WorkerAttempt(router.history, selector, routing.skill, routing.effort, routing.reference_usd);
+        }
       }
     }
     const model = this.access.resolve(selector);
-    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort, routing, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort, routing, attempt, costOwner: owner?.costOwner ?? attempt, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
     if (data.keep) child.round = deferred<void>();
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     this.workerNames.add(child.name);
@@ -1636,7 +1666,8 @@ export class AgentSession {
         displayChars: child.runtime!.displayChars, completion: true, resources: resources.prompt,
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
-      child.agent = createPythonAgent(child.runtime, child.model, this.access.stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      const stream = child.costOwner?.meter(this.access.stream) ?? this.access.stream;
+      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
@@ -1652,6 +1683,7 @@ export class AgentSession {
         child.duration = Date.now() - child.started;
         const next = deferred<string | undefined>();
         child.resume = next.resolve;
+        child.attempt?.settle(child.status);
         child.round.resolve();
         const instruction = await next.promise;
         if (instruction === undefined) break;
@@ -1696,6 +1728,7 @@ export class AgentSession {
       }
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
       child.duration = Date.now() - child.started;
+      child.attempt?.settle(child.status);
       this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
         ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}),
         ...(child.status === "error" ? { phase: child.phase, ...(child.cause ? { cause: causeOf(child.cause, child.phase) } : {}) } : {}) });

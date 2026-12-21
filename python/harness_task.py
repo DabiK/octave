@@ -56,6 +56,8 @@ class Remise(Record):
     await task.finish(r) forwards only the four transferable fields. Access metadata with
     r['error'] or r.get('error') as well. The status can be done, partial or blocked (as reported
     by the child), running, error, cancelled, or unstructured for a free-form reply in r.answer_text.
+    After verifying an automatically routed result, the main agent can optionally call
+    await r.feedback("accepted"), await r.feedback("rework") or await r.feedback("rejected") once.
     print(r) also shows r.error when present and previews r.answer_text for a free-form reply.
     """
     _extra_fields = ('model', 'routing', 'name', 'error', 'answer_text', 'duration_ms')
@@ -74,8 +76,21 @@ class Remise(Record):
         # Métadonnées en attributs réels : elles ne voyagent pas avec task.finish(r).
         self.model = row.get("model")
         self.routing = record(row.get("routing"))
+        self._feedback_id = row.get("feedback_id")
+        self._worker_id = row.get("rlm_child_id")
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
             setattr(self, name, row[key])
+
+    async def feedback(self, rating):
+        """Rate a verified initial automatic handoff once. Skip when unsure."""
+        if rating not in ("accepted", "rework", "rejected"):
+            raise ValueError("Expected accepted, rework or rejected.")
+        if not self._feedback_id:
+            raise ValueError("Feedback unavailable for this handoff.")
+        reply = await host_request("task.feedback", {"target": self._worker_id,
+                                   "feedback_id": self._feedback_id, "rating": rating})
+        self._feedback_id = None
+        return record(reply)
 
     def __missing__(self, key):
         # r['error'] et r.get('error') lisent la métadonnée sans l'ajouter aux champs transmis.

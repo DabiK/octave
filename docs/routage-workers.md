@@ -1,6 +1,6 @@
 # Routage expérimental des workers
 
-Dans cette branche, les sessions lancées par Octave avec les sous-agents activés disposent du routage. Les clients embarqués peuvent injecter un `WorkerRouter` dans `AgentSession.start`. Sans routeur, ils conservent l'héritage. Voir les essais avec [DeepSeek sur six missions courtes](validation/routage-jev.md) et [Astra sur trois missions multi-fichiers](validation/routage-astra.md).
+Dans cette branche, les sessions lancées par Octave avec les sous-agents activés disposent du routage. Les clients embarqués peuvent injecter un `WorkerRouter` dans `AgentSession.start`. Sans routeur, ils conservent l'héritage. Voir les essais avec [DeepSeek sur six missions courtes](validation/routage-jev.md), [Astra sur trois missions multi-fichiers](validation/routage-astra.md) et [Astra avec apprentissage sur cinq missions](validation/routage-adaptatif.md).
 
 ```python
 h = await task.spawn("Regrouper les erreurs du fichier build.log par type")
@@ -16,7 +16,7 @@ Le parent reçoit une ligne en fin de cellule, même si le handle est affecté s
 
 1. Octave recense les modèles de chat auxquels la connexion donne accès. Il écarte les offres « contributor », les profils désactivés et les prix nuls ou inconnus. Un fournisseur ajouté à Octave entre dans ce catalogue dès que Pi le rend disponible. Une entrée JSON seule ne crée aucune connexion.
 2. Le modèle de décision `opencode-go/jev-1.14` reçoit la mission construite par `spawn` et les descriptions de compétences. Il choisit une compétence. Sa confiance est un signal heuristique. Sous 0,55, si la réponse échoue ou si aucun candidat ne passe le seuil, Octave reprend le parent. Le délai de décision est de six secondes, en plus de la synchronisation éventuelle.
-3. Le code local choisit le candidat admissible au coût estimé le plus faible pour 4 000 jetons entrants et 1 000 sortants. À coût égal, le meilleur score puis le sélecteur départagent les candidats. La durée réelle, le nombre d'appels et la réutilisation du cache restent inconnus au moment du choix.
+3. Octave estime le coût par mission acceptée pour chaque candidat admissible. Le meilleur rapport est retenu, sous réserve d’une exploration limitée. À coût égal, la probabilité estimée de réussite puis le sélecteur départagent les candidats.
 
 | Compétence | Indicateur Arena | Seuil sur 100 |
 |---|---|---:|
@@ -28,6 +28,40 @@ Le parent reçoit une ligne en fin de cellule, même si le handle est affecté s
 | vision | score local et entrée image | 50 |
 
 Les indicateurs sont des approximations. Par exemple, deux modèles au même rang en programmation reçoivent la même estimation en revue de code. Le POC ne calibre ni les seuils ni les probabilités de réussite. Pour la vision, il faut un score local et un modèle compatible. Un noyau invité sans images garde le parent.
+
+## Apprendre à partir des remises
+
+Une fois la première remise d’une délégation automatique reçue par `task.run`, `task.wait` ou `task.collect`, Octave ajoute une consigne facultative au résultat de la cellule. Le parent peut alors vérifier les tests ou examiner la pièce rendue et donner **un seul avis**. Quand il manque des preuves, il peut s’abstenir.
+
+```python
+r = await task.run("Corriger le parseur et vérifier la compatibilité")
+print(r)
+# Dans une cellule suivante, après vérification du livrable
+await r.feedback("accepted")
+```
+
+| Avis | Signification | Effet sur le taux de réussite |
+|---|---|---|
+| `accepted` | Utilisable tel quel | Un succès |
+| `rework` | Des corrections sont nécessaires | Une tentative sans succès immédiat |
+| `rejected` | Inutilisable | Une tentative sans succès immédiat |
+| Aucun avis | Qualité inconnue, même si le worker a déclaré `done` | Aucun |
+| Erreur technique du worker | Échec constaté par Octave | Une tentative sans succès immédiat |
+
+Une annulation, par exemple si l’utilisateur interrompt le tour, ne reçoit aucune note et ne contribue pas au coût appris. Les forks, les sélections explicites et les replis par héritage restent en dehors de l’apprentissage. Seul le principal peut noter directement ses workers. Avec `keep=True`, une relance invalide la remise précédente pour la notation. Les dépenses des relances et celles du parent pour relire ou corriger le travail restent hors du score. Le coût total d'une campagne inclut séparément les appels réels du parent.
+
+### Comment lire le classement
+
+Pour chaque modèle admissible, le score à minimiser est `(coût moyen du worker + coût de la décision JEV) / probabilité de réussite au premier essai`. Par exemple, 0,06 USD avec 80 % de succès donne 0,075 USD par succès. À 0,04 USD avec seulement 40 % de succès, il faut compter 0,10 USD. Cette estimation suppose des tentatives comparables. Elle ne déclenche aucune nouvelle tentative.
+
+- **Démarrage.** Le coût de référence pour 4 000 jetons en entrée et 1 000 en sortie est multiplié par six en l’absence de données, puis par la médiane des rapports coût observé / coût de référence de la compétence dès qu’ils sont disponibles. Un facteur de 0,5 à 1,5 tient compte du percentile d’efficacité d’outillage. Cette estimation initiale pèse deux observations. Pour la réussite, le percentile de compétence divisé par 100 donne un indice `q`. La valeur initiale `0,2 + 0,6 × q` pèse trois avis. Ces paramètres sont heuristiques. Un classement Arena ne mesure pas une probabilité de réussir la mission.
+- **Historique.** Octave additionne les coûts déclarés des appels du worker et de ses descendants, y compris leurs décisions. Un prix absent ne vaut pas zéro. Les résultats par compétence, sélecteur et effort effectif alimentent les moyennes avec une demi-vie de 30 jours. Après 180 jours ils sortent du calcul. Le coût de la décision JEV initiale ne figure pas dans la dépense du worker enregistrée sur disque. Le classement ajoute le coût du routage courant une seule fois.
+- **Exploration.** Lorsqu’un modèle a déjà reçu des avis, le routeur peut essayer un candidat moins évalué dont le coût par succès estimé est au plus 25 % supérieur. La probabilité par défaut est de 10 %. Seuls les modèles autorisés qui franchissent le seuil de compétence participent. Cette limite porte sur une estimation, le coût réel peut être supérieur.
+- **Inspection.** `r.routing` expose notamment `estimated_attempt_usd`, `estimated_success`, `estimated_usd_per_success`, `ratings`, `decision_usd` et `effort`. La raison `bounded_exploration` signale un essai exploratoire.
+
+Les observations sont locales à l’utilisateur, communes à ses projets, dans `~/.octave/routing-history-v1/<compétence>/`. Chaque fichier contient un identifiant horodaté, le modèle, la compétence, l’effort, le tarif de référence, le coût éventuel et le verdict éventuel. Octave conserve au plus 256 observations par compétence, sans mission, texte de réponse ni avis libre. Retirer ce répertoire réinitialise l’historique. Dans `routing.json`, `"learning": false` coupe lecture, écriture et invitation à noter. `"exploration": 0` conserve le classement appris et évite les tirages. Le projet ne peut réactiver l’apprentissage désactivé par l’utilisateur ni dépasser son taux d’exploration explicite.
+
+Cette approche s’inspire du [routage à partir des retours du seul modèle choisi](https://arxiv.org/abs/2510.07429). Le POC utilise des moyennes lissées par compétence. Il ne reproduit pas l’entraînement de BaRP. Les [biais des modèles juges](https://arxiv.org/abs/2306.05685) motivent la priorité aux tests indépendants et la possibilité de s’abstenir.
 
 ## Synchronisation
 

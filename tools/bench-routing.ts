@@ -17,8 +17,10 @@ import { gradeNavigation } from "./bench-code/navigation.ts";
 if (process.argv[2] !== "--live") throw Error("This benchmark spends model quota. Use --live.");
 const access = createModelAccess({}, await createModelAuth());
 await access.initialize();
-const complex = process.argv[3] === "--astra";
-const parentSelector = complex ? "openai/gpt-6.3-astra" : DEFAULT_MODEL;
+const shortFeedback = process.argv[3] === "--adaptive-short";
+const adaptive = shortFeedback || process.argv[3] === "--adaptive";
+const complex = process.argv[3] === "--adaptive" || process.argv[3] === "--astra";
+const parentSelector = complex || adaptive ? "openai/gpt-6.3-astra" : DEFAULT_MODEL;
 const parent = access.resolve(parentSelector);
 class MeasuredRouter extends WorkerRouter {
   selectionMs = 0;
@@ -34,7 +36,13 @@ class MeasuredRouter extends WorkerRouter {
     }
   }
 }
-const router = new MeasuredRouter(complex ? { crossProvider: true } : {});
+const router = new MeasuredRouter(
+  adaptive
+    ? { crossProvider: true, exploration: 0, models: { "opencode-go/hy4": { disabled: true } } }
+    : complex
+      ? { crossProvider: true }
+      : {},
+);
 const cold = performance.now();
 const { candidates, view } = await router.catalog(access, parent, "max");
 if (!view.data || view.status !== "fresh" || !candidates.length) throw Error("Fresh Arena snapshot required");
@@ -44,7 +52,8 @@ const catalog = candidates.map(({ selector, cost, level, scores }) => ({
   cost: Number(cost.toFixed(6)),
   scores: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, Number(v.toFixed(2))])),
 }));
-if (complex && !candidates.some((c) => c.selector === parentSelector)) throw Error("Astra is missing from the catalog");
+if ((complex || adaptive) && !candidates.some((c) => c.selector === parentSelector))
+  throw Error("Astra is missing from the catalog");
 console.log(
   JSON.stringify({ parentSelector, revision: view.data.revision, catalog, syncMs: Math.round(performance.now() - cold) }),
 );
@@ -81,7 +90,8 @@ function setup(id: string, cwd: string) {
 async function check(id: string, cwd: string) {
   const read = (name: string) => readFileSync(join(cwd, name), "utf8");
   try {
-    if (id === "repoqa") return (await gradeNavigation(read("answer.md"), readFileSync(repoqa + "/gold.json", "utf8"))).status;
+    if (id === "repoqa")
+      return (await gradeNavigation(read("answer.md"), readFileSync(repoqa + "/gold.json", "utf8"))).status;
     if (id === "inventory") {
       const expected = JSON.parse(readFileSync(capabilities, "utf8"))
         .filter((x: { async: boolean; name: string }) => x.async && x.name.startsWith("task."))
@@ -141,7 +151,13 @@ async function pick(mission: string, signal: AbortSignal) {
 }
 
 function dispatch(model: Parameters<StreamFn>[0], selector?: string) {
-  const code = `r = await task.run(${selector ? "model=" + JSON.stringify(selector) : ""})
+  const code = adaptive
+    ? `h = await task.spawn()
+r = await task.wait(h, timeout=360)
+if r.status == "running":
+    r = await task.cancel(h)
+print(r)`
+    : `r = await task.run(${selector ? "model=" + JSON.stringify(selector) : ""})
 await task.finish(dict(status='done',artifact=dict(model=r.model,routing=r.routing,status=r.status),checks=[],remaining=[]))`;
   const message: AssistantMessage = {
     role: "assistant",
@@ -186,7 +202,11 @@ async function run(id: string, arm: string) {
     tasks[id]! +
     " Work only in the current directory, offline. Verify your result locally. Submit a short task.finish handoff. Do not delegate.";
   let executionMs = 0;
-  const signal = AbortSignal.timeout(complex ? 240_000 : 100_000);
+  let mainId: string | undefined;
+  let workerMs: number | undefined;
+  let delivered: string | undefined;
+  let mainCalls = 0;
+  const signal = AbortSignal.timeout(adaptive ? 450_000 : complex ? 240_000 : 100_000);
   const start = performance.now();
   try {
     setup(id, cwd);
@@ -199,7 +219,24 @@ async function run(id: string, arm: string) {
       valid = selection.valid;
       decisionCost = selection.cost;
     }
-    const stream: StreamFn = (model, ctx, opts) => {
+    const stream: StreamFn = async (model, ctx, opts) => {
+      if (adaptive && !first && mainId && opts?.sessionId === mainId) {
+        if (++mainCalls > 3) throw Error("Assessment budget exhausted");
+        workerMs ??= Math.round(performance.now() - start);
+        if (complex) grade ??= gradeComplex(id, cwd);
+        else if (outcome === "not_run") outcome = await check(id, cwd);
+        const content =
+          "The worker trial is closed. Do not change files, delegate or retry. " +
+          "Independent verifier for this delivery: " +
+          JSON.stringify(grade ?? outcome) +
+          ". Review the handoff r and these results. If eligible, rate the result using the feedback guidance. " +
+          "Finish in the same python_repl call with await task.finish(dict(status='done',artifact=dict(model=r.model,routing=r.routing,status=r.status),checks=[],remaining=[]))";
+        return access.stream(
+          model,
+          normalizeContext({ ...ctx, messages: [...ctx.messages, { role: "user", content, timestamp: Date.now() }] }),
+          { ...opts, reasoning: "medium" },
+        );
+      }
       if (!first) return access.stream(model, ctx, opts);
       first = false;
       return dispatch(model, selection?.model);
@@ -212,6 +249,7 @@ async function run(id: string, arm: string) {
       discovery: false,
       routing: arm === "inherit" ? undefined : router,
       onAgent(agent, key) {
+        if (key === "main") mainId = agent.sessionId;
         agent.subscribe((e) => {
           if (e.type !== "message_end" || e.message.role !== "assistant") return;
           // The synthetic launch costs zero. Include any unexpected continuation.
@@ -227,6 +265,7 @@ async function run(id: string, arm: string) {
           decisions++;
           decisionCost += (e.usage as { cost: { total: number } } | undefined)?.cost.total ?? 0;
         }
+        if (e.type === "agent_settled" && e.agentId !== "main") delivered = String(e.resultStatus ?? e.status);
         if (e.type === "child_admitted") selected = String(e.model);
       },
     });
@@ -234,14 +273,14 @@ async function run(id: string, arm: string) {
     const result = session.result?.artifact as { routing?: unknown; status: string };
     status = result.status;
     route = result.routing;
-    if (!complex) outcome = await check(id, cwd);
+    if (!complex && outcome === "not_run") outcome = await check(id, cwd);
   } catch {
     status = signal.aborted ? "timeout" : "failure";
   } finally {
     executionMs = Math.round(performance.now() - start);
     if (complex) {
       try {
-        grade = gradeComplex(id, cwd);
+        grade ??= gradeComplex(id, cwd);
         outcome = grade.regression && grade.total === grade.passed ? "correct" : "incorrect";
       } catch {
         outcome = "grader_error";
@@ -259,6 +298,16 @@ async function run(id: string, arm: string) {
       status,
       outcome,
       grade,
+      ...(adaptive
+        ? {
+            workerMs,
+            delivered,
+            mainCalls,
+            observations: router.lastRoute?.skill
+              ? router.history.read(router.lastRoute.skill).map(({ selector, usd, verdict }) => ({ selector, usd, verdict }))
+              : [],
+          }
+        : {}),
       decisions,
       workerCalls,
       executionMs,
@@ -271,9 +320,9 @@ async function run(id: string, arm: string) {
     }),
   );
 }
-const arms = ["jev", "parent", "inherit"];
+const arms = adaptive ? ["jev"] : ["jev", "parent", "inherit"];
 for (const [index, id] of Object.keys(tasks).entries()) {
-  const subset = process.argv.slice(complex ? 4 : 3);
+  const subset = process.argv.slice(complex || adaptive ? 4 : 3);
   if (subset.length && !subset.includes(id)) continue;
-  for (let n = 0; n < 3; n++) await run(id, arms[(index + n) % 3]!);
+  for (let n = 0; n < arms.length; n++) await run(id, arms[(index + n) % arms.length]!);
 }

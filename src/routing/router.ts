@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { rankWorkers, RoutingHistory } from "./learning.ts";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { DEFAULT_DECISION_MODEL, thinkingPolicy, type ModelAccess } from "../models.ts";
 import type { DecisionService } from "../decisions.ts";
@@ -18,6 +21,13 @@ export interface Route {
   date?: string;
   arena?: string;
   rank?: number;
+  estimated_attempt_usd?: number;
+  estimated_success?: number;
+  estimated_usd_per_success?: number;
+  ratings?: number;
+  effort?: string;
+  reference_usd?: number;
+  decision_usd?: number;
 }
 const normalize = (s: string) => s.toLowerCase().replace(/[ _-]/g, "");
 function match(rows: Row[], model: Model<Api>, effort: ModelThinkingLevel, alias?: string) {
@@ -39,7 +49,9 @@ export class WorkerRouter {
   readonly config: RoutingConfig;
   readonly skills: Record<string, Skill>;
   private cache: ArenaCache;
-  constructor(config: RoutingConfig = {}, cache = new ArenaCache()) {
+  readonly history: RoutingHistory;
+  constructor(config: RoutingConfig = {}, cache = new ArenaCache(), history = new RoutingHistory()) {
+    this.history = history;
     this.config = config;
     this.cache = cache;
     this.skills = { ...defaults };
@@ -129,7 +141,7 @@ export class WorkerRouter {
           },
         },
         AbortSignal.any([signal, AbortSignal.timeout(6000)]),
-      )) as { answers: { skill: { choice: string; confidence: number } } };
+      )) as { usage?: { cost: { total: number } }; answers: { skill: { choice: string; confidence: number } } };
       signal.throwIfAborted();
       const { choice: skill, confidence } = response.answers.skill;
       if (!Object.hasOwn(this.skills, skill) || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
@@ -138,9 +150,15 @@ export class WorkerRouter {
       const info = { ...snapshot, decision_model, skill, confidence, minimum: rule.minimum };
       if (confidence < (cfg.minConfidence ?? 0.55)) return inherit("uncertain", info);
       if (guest && rule.image) return inherit("guest_no_images", info);
-      const best = candidates
-        .filter((c) => (c.scores[skill] ?? -1) >= rule.minimum)
-        .sort((a, b) => a.cost - b.cost || b.scores[skill]! - a.scores[skill]! || a.selector.localeCompare(b.selector))[0];
+      const decisionCost = response.usage?.cost.total ?? 0;
+      const rows = cfg.learning === false ? [] : this.history.read(skill);
+      const best = rankWorkers(
+        candidates.filter((c) => (c.scores[skill] ?? -1) >= rule.minimum),
+        skill,
+        rows,
+        decisionCost,
+        cfg.exploration ?? 0.1,
+      )[0];
       if (!best) return inherit("no_qualified_model", info);
       access.resolve(best.selector);
       const custom = cfg.models?.[best.selector]?.scores?.[skill] !== undefined;
@@ -150,7 +168,14 @@ export class WorkerRouter {
         routing: {
           ...info,
           mode: "automatic",
-          reason: "lowest_estimated_cost_above_minimum",
+          reason: best.exploring ? "bounded_exploration" : "estimated_cost_per_success",
+          estimated_attempt_usd: best.attempt,
+          estimated_success: best.success,
+          estimated_usd_per_success: best.perSuccess,
+          ratings: best.ratings,
+          effort: best.level,
+          reference_usd: best.cost,
+          decision_usd: decisionCost,
           score: Number(best.scores[skill]!.toFixed(2)),
           source: custom ? "override" : rule.board,
           arena: row?.name,
@@ -168,6 +193,7 @@ export class WorkerRouter {
 /** Re-read personal and project choices before each implicit spawn, sharing the Arena cache across requests. */
 export function projectRouter(cwd: string, home?: string) {
   const cache = new ArenaCache();
+  const history = new RoutingHistory(join(home ?? homedir(), ".octave", "routing-history-v1"));
   readRouting(cwd, home);
-  return () => new WorkerRouter(readRouting(cwd, home), cache);
+  return () => new WorkerRouter(readRouting(cwd, home), cache, history);
 }

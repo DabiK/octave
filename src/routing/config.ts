@@ -19,6 +19,8 @@ export interface Profile {
 }
 export interface RoutingConfig {
   enabled?: boolean;
+  learning?: boolean;
+  exploration?: number;
   sync?: boolean;
   decisionModel?: string;
   minConfidence?: number;
@@ -29,7 +31,11 @@ export interface RoutingConfig {
   crossProvider?: boolean;
 }
 export const defaults: Record<string, Skill> = {
-  extraction: { description: "Extract, count, inventory or group text records without diagnosis.", board: "work", minimum: 35 },
+  extraction: {
+    description: "Extract, count, inventory or group text records without diagnosis.",
+    board: "work",
+    minimum: 35,
+  },
   coding: { description: "Implement a specified change or fix, write tests or refactor code.", board: "code", minimum: 60 },
   reasoning: {
     description: "Investigate ambiguous causes, design architecture or reconcile conflicting evidence.",
@@ -55,11 +61,24 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
     object(next) &&
       Object.keys(next).every(
         (k) =>
-          ["enabled", "sync", "decisionModel", "minConfidence", "allow", "models", "skills"].includes(k) ||
+          [
+            "enabled",
+            "sync",
+            "learning",
+            "exploration",
+            "decisionModel",
+            "minConfidence",
+            "allow",
+            "models",
+            "skills",
+          ].includes(k) ||
           (personal && k === "crossProvider"),
       ),
   );
-  for (const flag of [next.enabled, next.sync, next.crossProvider]) check(flag === undefined || typeof flag === "boolean");
+  for (const flag of [next.enabled, next.learning, next.sync, next.crossProvider])
+    check(flag === undefined || typeof flag === "boolean");
+  if (next.exploration !== undefined)
+    check(typeof next.exploration === "number" && next.exploration >= 0 && next.exploration <= 1);
   if (next.minConfidence !== undefined)
     check(typeof next.minConfidence === "number" && next.minConfidence >= 0 && next.minConfidence <= 1);
   if (next.decisionModel !== undefined) check(selector(next.decisionModel));
@@ -69,6 +88,9 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
   const merged = { ...base, ...next, skills: { ...base.skills }, models: { ...base.models } };
   if (!personal) {
     // A project can narrow the user's automatic routing preferences.
+    if (base.learning === false) merged.learning = false;
+    if (base.exploration !== undefined && next.exploration !== undefined)
+      merged.exploration = Math.min(base.exploration, next.exploration);
     if (base.enabled === false) merged.enabled = false;
     if (base.sync === false) merged.sync = false;
     if (base.allow && next.allow) merged.allow = next.allow.filter((id) => base.allow!.includes(id));
@@ -92,7 +114,9 @@ function merge(base: RoutingConfig, next: RoutingConfig, personal: boolean): Rou
     merged.skills[key] = value;
   }
   for (const [key, profile] of Object.entries(next.models ?? {})) {
-    check(selector(key) && object(profile) && Object.keys(profile).every((k) => ["disabled", "arena", "scores"].includes(k)));
+    check(
+      selector(key) && object(profile) && Object.keys(profile).every((k) => ["disabled", "arena", "scores"].includes(k)),
+    );
     if (profile.disabled !== undefined) check(typeof profile.disabled === "boolean");
     if (profile.arena !== undefined) check(typeof profile.arena === "string" && profile.arena.trim());
     if (profile.scores !== undefined)

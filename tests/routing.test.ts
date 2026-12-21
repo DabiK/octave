@@ -246,3 +246,17 @@ test("l’écran global modifie seulement le filtre personnel et les workers sui
   assert.throws(() => saveWorkerFilter({ allow: [], crossProvider: false }, home));
   assert.equal(readFileSync(file, "utf8"), "{broken");
 });
+
+test("un projet ne peut pas réactiver l'apprentissage ni augmenter le taux d'exploration personnel", (t) => {
+  const home = dir(t), cwd = dir(t);
+  const config = (path: string, value: object) => {
+    mkdirSync(join(path, ".octave"), { recursive: true });
+    writeFileSync(join(path, ".octave/routing.json"), JSON.stringify(value));
+  };
+  config(home, { learning: false, exploration: 0 });
+  config(cwd, { learning: true, exploration: 0.5 });
+  assert.equal(readRouting(cwd, home).learning, false);
+  assert.equal(readRouting(cwd, home).exploration, 0);
+  config(cwd, { exploration: 1.01 });
+  assert.throws(() => readRouting(cwd, home), /Invalid/);
+});
