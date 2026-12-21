@@ -65,7 +65,7 @@ print('recovered')`);
     const invalid = await runtime.execute(`await host_request('repl.read', dict(cell='${output.id}', channel='stdout', offset=0, limit=32769))`);
     assert.equal(invalid.status, 'error');
     const full = await runtime.execute("print('x'*60000)");
-    const clipped = await runtime.execute(`p = await host_request('repl.read', dict(cell='${full.id}', channel='stdout', offset=32000, limit=1000))\nassert p['captureTruncated'] and p['totalChars'] == 32768 and p['next'] is None`);
+    const clipped = await runtime.execute(`p = await host_request('repl.read', dict(cell='${full.id}', channel='stdout', offset=32000, limit=1000))\nassert p['captureTruncated'] and p['totalChars'] == 32768 and p['next'] is None and p['text'].endswith('x\\n')`);
     assert.equal(clipped.status, 'ok', clipped.error?.evalue);
   } finally { await runtime.close(); }
 });
@@ -196,8 +196,128 @@ test("une sortie volumineuse est bornée, drainée jusqu'à done, puis la sessio
     const output = await runtime.execute("import sys\nprint('x' * 200_000)\nprint('y' * 200_000, file=sys.stderr)\n'finished'");
     assert.equal(output.status, "ok");
     assert.equal(output.truncated, true);
-    assert.equal(output.stdout.length + output.stderr.length + output.result.length, MAX_CELL_CHARS);
+    assert.equal(output.stdout.length, MAX_CELL_CHARS);
+    assert.equal(output.stderr.length, MAX_CELL_CHARS);
+    assert.equal(output.result, "'finished'");
     assert.equal((await runtime.execute("'next cell'")).result, "'next cell'");
   } finally { await runtime.close(); }
   assertGone(runtime);
+});
+
+test("une cellule bavarde qui échoue garde le nom, le message et la trace de l'erreur", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const cell = await runtime.execute("import sys\nfor i in range(6000):\n    print(f'ligne {i:05d}')\n    print(f'alerte {i:05d}', file=sys.stderr)\nraise ValueError('LA CAUSE EST ICI')");
+    assert.equal(cell.errorType, "ValueError");
+    assert.equal(cell.error?.ename, "ValueError");
+    assert.equal(cell.error?.evalue, "LA CAUSE EST ICI");
+    // Une entrée par étape : le relais des interfaces garde ainsi la dernière ligne quand il abrège.
+    assert.ok(cell.error!.traceback.length > 1);
+    assert.match(cell.error!.traceback.at(-1)!, /ValueError: LA CAUSE EST ICI/);
+    assert.deepEqual(Object.keys(cell.lost!), ["stdout", "stderr"]);
+    // Chaque flux garde son début et sa fin, quel que soit l'autre.
+    for (const [text, word] of [[cell.stdout, "ligne"], [cell.stderr, "alerte"]] as const) {
+      assert.ok(text.startsWith(`${word} 00000\n`));
+      assert.ok(text.endsWith(`${word} 05999\n`));
+      assert.ok(text.length <= MAX_CELL_CHARS);
+    }
+  } finally { await runtime.close(); }
+});
+
+test("capture : intacte à la limite, début et fin gardés avec le compte exact au-delà", { timeout: 10_000 }, async () => {
+  const ends: any[] = [];
+  const runtime = await PythonRuntime.start(undefined, undefined, undefined, event => { if (event.type === "cell_end") ends.push(event); });
+  try {
+    const print = (size: number) => runtime.execute(`import sys\n_ = sys.stdout.write('DEBUT' + 'x' * ${size - 8} + 'FIN')`);
+    const exact = await print(MAX_CELL_CHARS);
+    assert.equal(exact.truncated, false);
+    assert.equal(exact.stdout, "DEBUT" + "x".repeat(MAX_CELL_CHARS - 8) + "FIN");
+    assert.deepEqual(ends.at(-1).lengths.stdout, { received: MAX_CELL_CHARS, retained: MAX_CELL_CHARS, omitted: 0, truncated: false });
+    // Au-delà de 4 fois la limite, le tampon a aussi été réduit en cours de route.
+    for (const size of [MAX_CELL_CHARS + 1, 4 * MAX_CELL_CHARS + 1, 1_000_000]) {
+      const over = await print(size);
+      assert.equal(over.truncated, true);
+      // La marque réserve la place du plus grand compte possible.
+      assert.ok(over.stdout.length <= MAX_CELL_CHARS && over.stdout.length >= MAX_CELL_CHARS - 5);
+      const parts = over.stdout.match(/^(DEBUTx+)\n\[\.\.\. (\d+) UTF-16 code units lost: capture limit \.\.\.\]\n(x+FIN)$/);
+      assert.ok(parts, over.stdout.slice(16_300, 16_500));
+      assert.equal(parts[1]!.length + Number(parts[2]) + parts[3]!.length, size);
+      assert.deepEqual(ends.at(-1).lengths.stdout, { received: size, retained: size - Number(parts[2]), omitted: Number(parts[2]), truncated: true });
+    }
+  } finally { await runtime.close(); }
+});
+
+test("capture : beaucoup de petites écritures restent bornées et gardent les deux bouts", { timeout: 20_000 }, async () => {
+  // La mémoire se mesure pendant la cellule : la capture rendue est bornée de toute façon.
+  let largest = 0;
+  const runtime: PythonRuntime = await PythonRuntime.start(event => {
+    if (event.event === "stdout") largest = Math.max(largest, (runtime as any).pending.captured.stdout.text.length);
+  });
+  try {
+    const cell = await runtime.execute("import sys\nfor i in range(100_000):\n    sys.stdout.write(f'{i:06d};')\n    sys.stdout.flush()");
+    assert.ok(largest > MAX_CELL_CHARS && largest <= 4 * MAX_CELL_CHARS, String(largest));
+    assert.equal(cell.status, "ok");
+    assert.ok(cell.stdout.length <= MAX_CELL_CHARS);
+    assert.ok(cell.stdout.startsWith("000000;000001;"));
+    assert.ok(cell.stdout.endsWith("099998;099999;"));
+  } finally { await runtime.close(); }
+});
+
+test("capture : une trace énorme garde l'erreur finale, un emoji coupé disparaît en entier", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const chain = await runtime.execute(`error = None
+for i in range(400):
+    try:
+        raise ValueError(f'maillon {i} ' + 'z' * 200) from error
+    except ValueError as caught:
+        error = caught
+raise RuntimeError('CAUSE FINALE') from error`);
+    const traceback = chain.error!.traceback.join("");
+    assert.equal(chain.truncated, true);
+    assert.ok(traceback.length <= MAX_CELL_CHARS);
+    assert.match(traceback, /maillon 0 /);
+    assert.match(traceback, /RuntimeError: CAUSE FINALE\s*$/);
+    assert.equal(chain.error!.evalue, "CAUSE FINALE");
+    // Les deux parités placent la coupe au milieu d'une paire, au début comme à la fin.
+    for (const [before, after] of [["", ""], ["a", ""], ["", "a"], ["a", "a"]]) {
+      const cell = await runtime.execute(`import sys\n_ = sys.stdout.write('${before}' + '😀' * 40_000 + '${after}')`);
+      assert.doesNotMatch(cell.stdout, /\p{Surrogate}/u);
+      assert.ok(cell.stdout.length <= MAX_CELL_CHARS && cell.stdout.length >= MAX_CELL_CHARS - 2);
+      assert.ok(cell.stdout.startsWith(before + "😀") && cell.stdout.endsWith("😀" + after));
+    }
+  } finally { await runtime.close(); }
+});
+
+test("repl.read pagine une capture tronquée sans trou : début, marque, fin", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    const cell = await runtime.execute("print('DEBUT' + 'x' * 100_000 + 'FIN')\nraise ValueError('CAUSE')");
+    const read = await runtime.execute(`from rlm import host_request
+async def lire(channel, limit, coupe):
+    pieces, offset = [], 0
+    while offset is not None:
+        page = await host_request('repl.read', dict(cell='${cell.id}', channel=channel, offset=offset, limit=limit))
+        assert page['captureTruncated'] == coupe and page['offset'] == offset and page['totalChars'] <= 32768
+        pieces.append(page['text'])
+        offset = page['next']
+    text = ''.join(pieces)
+    assert len(text) == page['totalChars']
+    return text
+text = await lire('stdout', 1000, True)
+assert text == await lire('stdout', 32768, True)
+assert text.startswith('DEBUTx') and text.endswith('xFIN\\n') and text.count('lost: capture limit') == 1
+assert await lire('error.evalue', 1000, False) == 'CAUSE'
+assert 'CAUSE' in await lire('error.traceback', 1000, False)`);
+    assert.equal(read.status, "ok", read.error?.traceback.join(""));
+  } finally { await runtime.close(); }
+});
+
+test("un historique enregistré sans le détail des pertes reste relisible et annonce sa troncature", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    runtime.adoptHistory({ sequence: 1, outputs: [["cell-1", { id: "cell-1", status: "ok", stdout: "ancien", stderr: "", result: "", truncated: true }]] });
+    const read = await runtime.execute("from rlm import host_request\np = await host_request('repl.read', dict(cell='cell-1', channel='stdout', offset=0, limit=100))\nassert p['text'] == 'ancien' and p['captureTruncated']");
+    assert.equal(read.status, "ok", read.error?.evalue);
+  } finally { await runtime.close(); }
 });

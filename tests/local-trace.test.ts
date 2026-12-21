@@ -107,12 +107,12 @@ test("offline native transport: persistent cells, raw/captured/tool/payload boun
     const first = cells[1].data, second = cells[2].data;
     assert.equal(first.cellId, "cell-2");
     assert.equal(first.result.status, "error");
-    assert.equal(first.result.error.ename, ""); // Existing shared budget also trims the exception.
-    assert.equal(first.lengths.stdout.retained, 32768);
+    assert.equal(first.result.error.ename, "ValueError"); // Each channel has its own budget.
+    assert.ok(first.lengths.stdout.retained > 32_700 && first.lengths.stdout.retained < 32_768);
     assert.equal(first.lengths.stdout.received, secret.length + 1 + 200001);
     assert.ok(first.lengths.stdout.omitted > 0);
     assert.equal(first.lengths.stdout.truncated, true);
-    assert.equal(first.lengths["error.ename"].retained, 0);
+    assert.equal(first.lengths["error.ename"].retained, "ValueError".length);
     assert.equal(first.lengths["error.ename"].received, "ValueError".length);
     assert.equal(first.upstreamOmitted, "unknown");
     assert.equal(second.result.result, "42");
@@ -129,7 +129,7 @@ test("offline native transport: persistent cells, raw/captured/tool/payload boun
     const repl = rows.find(row => row.type === "repl_end" && row.data.toolCallId === "tc-1").data;
     assert.equal(repl.cellId, first.cellId);
     assert.equal(repl.output.isError, true);
-    assert.equal(repl.output.details.lengths.stdout, first.lengths.stdout.retained);
+    assert.equal(repl.output.details.lengths.stdout, 32768); // Stored text, truncation mark included.
     assert.equal(repl.output.details.captureTruncated, true);
     assert.equal(repl.output.details.previewTruncated, true);
     assert.ok(!('stdout' in repl.output.details));

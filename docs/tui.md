@@ -204,8 +204,8 @@ Le code et les sorties que la TUI locale affiche ou copie passent par le filtre
 des secrets connus du journal. Il ne détecte pas toutes les données sensibles.
 
 La copie hôte retient 128 cellules. Le code est conservé jusqu’à 262144 unités UTF-16 ;
-les captures de chaque canal jusqu’à 32768, correspondant à la limite runtime partagée
-existante. Ces bornes n’augmentent aucun budget modèle. Les omissions sont signalées ;
+les captures de chaque canal jusqu’à 32768, comme dans le runtime, qui garde le début
+et la fin du canal. Ces bornes n’augmentent aucun budget modèle. Les omissions sont signalées ;
 un code hors limite n’est pas présenté comme complet. Une cellule expirée ne bascule
 jamais vers une autre cellule qui aurait repris sa place.
 

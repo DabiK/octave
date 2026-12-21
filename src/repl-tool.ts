@@ -13,7 +13,7 @@ import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
 import { DEFAULT_MODEL_RETRY, providerFailure, withModelRetry } from "./model-retry.ts";
 import type { ModelRetryPolicy, RetryCoordinator } from "./model-retry.ts";
 import { thinkingPolicy } from "./models.ts";
-import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
+import { cellChannels, clip, DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
@@ -60,25 +60,25 @@ function payloadFields(payload: unknown): object {
 }
 
 function cellPreview(result: CellResult, displayChars: number) {
-  const channels = { stdout: result.stdout, stderr: result.stderr, result: result.result,
-    "error.ename": result.error?.ename ?? "", "error.evalue": result.error?.evalue ?? "",
-    "error.traceback": result.error?.traceback.join("") ?? "" };
+  const channels = cellChannels(result);
   const lengths = Object.fromEntries(Object.entries(channels).map(([key, text]) => [key, text.length]));
   const sections = Object.entries(channels).filter(([, text]) => text.length);
   const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
     `capture_truncated=${result.truncated} preview_truncated=${previewTruncated} upstream_omitted=unknown unit=UTF-16\n` +
     `retained=${JSON.stringify(lengths)}\n`;
-  const footer = `\n${result.truncated ? TRUNCATION_NOTICE + "\n" : ""}Reread with await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
+  const footer = `\n${result.truncated ? `${TRUNCATION_NOTICE}${result.lost ? ` lost=${JSON.stringify(result.lost)}` : ""}\n` : ""}Reread with await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
   let body = sections.map(([channel, text]) => `[${channel}]\n${text}`).join("\n");
   const previewTruncated = header(false).length + body.length + footer.length > displayChars;
   if (previewTruncated) {
-    // Share space across channels, so stdout cannot hide stderr or a retained error.
-    const share = Math.max(0, Math.floor((displayChars - header(true).length - footer.length - sections.length) / sections.length));
-    body = sections.map(([channel, text]) => {
-      const label = `[${channel}]\n`;
-      const room = Math.max(0, share - label.length);
-      return label + (text.length > room ? text.slice(0, Math.max(0, room - 1)).replace(/[\uD800-\uDBFF]$/, '') + '…' : text);
-    }).join("\n");
+    // Shortest first: what a short channel leaves goes to the longer ones, so stdout cannot hide the error or waste its share.
+    let room = displayChars - header(true).length - footer.length - sections.reduce((size, [channel]) => size + channel.length + 4, 0);
+    const shown = new Map<string, string>();
+    for (const [i, [channel, text]] of sections.toSorted(([, a], [, b]) => a.length - b.length).entries()) {
+      const part = clip(text, Math.floor(room / (sections.length - i)), "not shown").text;
+      shown.set(channel, part);
+      room -= part.length;
+    }
+    body = sections.map(([channel]) => `[${channel}]\n${shown.get(channel)}`).join("\n");
   }
   return { text: header(previewTruncated) + body + footer,
     metadata: { id: result.id, status: result.status, captureTruncated: result.truncated, previewTruncated,
