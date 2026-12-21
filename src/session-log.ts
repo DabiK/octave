@@ -351,12 +351,9 @@ export class SessionLog {
         case "context_gauge": this.record("context_gauge", { tokens: event.tokens, window: event.window, percent: event.percent, source: event.source }, agentId, origin); break;
         case "context_notice": this.record("context_notice", { percent: event.percent }, agentId); break;
         case "compaction_finished": this.record("compaction_finished", { durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage),
-          ...(event.usageResponses === 2 ? { usageResponses: 2 } : {}),
           trigger: event.trigger, before: event.before, after: event.after, instructions: event.instructions === true }, agentId); break;
         case "compaction_refused": this.record("compaction_refused", { reason: this.excerpt(String(event.reason ?? "")), trigger: event.trigger,
-          durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage),
-          ...(event.usageResponses === 2 ? { usageResponses: 2 } : {}),
-          ...(event.usagePartial === true ? { usagePartial: true } : {}) }, agentId); break;
+          durationMs: event.durationMs, requestedOutputTokens: event.requestedOutputTokens, usage: usageOf(event.usage) }, agentId); break;
         case "model_input":
           // Compaction calls never end in an agent message: only agent calls await one.
           if (event.purpose === "agent" && typeof event.callId === "string") this.calls.set(agentId, event.callId);

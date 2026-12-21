@@ -37,7 +37,7 @@ les lots d’outils et les images en attente. Un lot clos trop volumineux peut
 passer dans l’archive dès le premier dépassement du seuil interactif.
 
 Le résumeur reçoit les messages filtrés avec leurs références. Pour une longue
-sortie d’outil, il voit le début et la fin (2 000 caractères au total). Les
+sortie d’outil, il voit le début et la fin (8 192 caractères au total, soit deux affichages ordinaires). Les
 demandes protégées restent entières pour l’agent. Au-delà de 2 048 jetons
 estimés ou de 10 % de la fenêtre, seule leur référence est dupliquée pour le
 résumeur. Une synthèse peut omettre des détails. Les sources restent lisibles

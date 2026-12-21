@@ -10,6 +10,7 @@ import { CompactionService } from "../src/compaction/service.ts";
 import type { CompactionOptions, Summarize } from "../src/compaction/service.ts";
 import { contextSize, messageGroups } from "../src/compaction/context.ts";
 import { createModelAccess } from "../src/models.ts";
+import { DEFAULT_DISPLAY_CHARS } from "../src/python-runtime.ts";
 
 const model = createModelAccess({ OPENCODE_GO_API_KEY: "test" }).resolve("opencode-go/deepseek-v4.1-flash");
 export function assistant(content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage {
@@ -150,7 +151,20 @@ test("défauts 4096 tokens / 180 s ; reasoning seul tronqué ne remplace pas la 
   assert.equal(usage.usage.output, 4096); assert.equal(usage.usage.reasoning, 4096);
 });
 
-test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupliqué, archive et messages exacts", async t => {
+test("un affichage ordinaire arrive entier au résumeur : ce que l'agent a lu au milieu n'est pas perdu", async t => {
+  const f = fixture({ thresholdTokens: 1000 }); t.after(f.close);
+  const output = "cell=cell-2 status=ok\n" + "x".repeat(DEFAULT_DISPLAY_CHARS / 2) + "CODE-DU-MILIEU" + "y".repeat(DEFAULT_DISPLAY_CHARS / 2);
+  const messages = [...base(), ...batch("lecture", output), ...batch("recent", "Continue")];
+  let seen = "";
+  await f.service.transform(messages, undefined, async request => {
+    seen = JSON.stringify(summaryInput(request.context).conversation);
+    return assistant([{ type: "text", text: "Continuer." }]);
+  });
+  assert.match(seen, /CODE-DU-MILIEU/);
+  assert.doesNotMatch(seen, /omission/);
+});
+
+test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, archive et messages exacts", async t => {
   const f = fixture(); t.after(f.close);
   const output = 'HEAD-MARKER-' + '🧭'.repeat(6000) + '-MIDDLE-EXACT-8492-' + 'y'.repeat(10000) + '-TAIL-MARKER';
   const messages = [...base(), ...batch('dump', output), ...batch('recent', 'Continue')];
@@ -162,14 +176,15 @@ test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupl
   const view = await f.service.transform(messages, undefined, async request => {
     const body = summaryInput(request.context);
     const text = JSON.stringify(body);
-    assert.ok(text.length < 8000, `summary input unexpectedly large: ${text.length}`);
+    assert.ok(text.length < 16_000, `summary input unexpectedly large: ${text.length}`);
     assert.ok(!text.includes('"details"'));
     assert.ok(!text.includes('"usage"'));
     assert.ok(!text.includes('MIDDLE-EXACT-8492'));
     assert.match(text, /HEAD-MARKER/); assert.match(text, /TAIL-MARKER/);
     const projected = body.conversation.flat().find((row: { role: string }) => row.role === 'toolResult');
     assert.ok(projected.omittedChars > 0);
-    assert.ok(projected.head.length + projected.tail.length <= 2000);
+    assert.ok(projected.head.length + projected.tail.length <= 2 * DEFAULT_DISPLAY_CHARS);
+    assert.match(projected.omission, /agent saw it/);
     assert.ok(!/[\uD800-\uDBFF]$/.test(projected.head));
     assert.ok(!/^[\uDC00-\uDFFF]/.test(projected.tail));
     assert.equal(projected.originalChars, output.length);
@@ -188,7 +203,7 @@ test("vue résumeur : sortie outil à 2000 UTF-16 tête/queue, sans details dupl
 test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calculées à la même frontière", async t => {
   const secret = 'private-credential-across-preview-cut';
   const f = fixture({}, [secret]); t.after(f.close);
-  const output = 'a'.repeat(990) + secret + 'z'.repeat(22000);
+  const output = 'a'.repeat(DEFAULT_DISPLAY_CHARS - 10) + secret + 'z'.repeat(22000);
   const messages = [...base(), ...batch('secret', output), ...batch('recent', 'Continue')];
   let observed = false;
   await f.service.transform(messages, undefined, async request => {
@@ -202,7 +217,7 @@ test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calcu
     const full = source.message.content[0]!.text;
     assert.equal(result.originalChars, full.length);
     assert.equal(result.omittedChars, full.length - result.head.length - result.tail.length);
-    assert.equal(result.head, full.slice(0, 1000));
+    assert.equal(result.head, full.slice(0, DEFAULT_DISPLAY_CHARS));
     assert.ok(!JSON.stringify(body).includes(secret));
     assert.ok(!JSON.stringify(body).includes('private-cr')); // no partial credential at the cut
     observed = true;

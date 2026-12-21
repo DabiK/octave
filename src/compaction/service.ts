@@ -87,8 +87,7 @@ export class CompactionService {
   private baseline?: { message: AssistantMessage; tokens: number };
   private agentCalls = 0;
   private invited = false;
-  /** `partial` n'est plus renseigné : une synthèse tient en un appel. `chat.ts` le lit encore. */
-  private lastUsage?: Readonly<{ requested: number; observed: number | null; partial?: true; durationMs: number }>;
+  private lastUsage?: Readonly<{ requested: number; observed: number | null; durationMs: number }>;
 
   private netRefusal?: { tokens: number; calls: number };
   private readonly references = new WeakMap<object, SourceRef>();
