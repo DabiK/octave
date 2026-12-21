@@ -505,6 +505,15 @@ function trace(state: AppState, event: Fields & { type: string }): void {
 
 function apply(state: AppState, frame: Frame): void {
   switch (frame.type) {
+    case "btw_delivery": {
+      const { noteId, text, status } = frame;
+      const row = state.thread.find(item => item.kind === "btw" && item.noteId === noteId);
+      if (row?.kind === "btw") row.status = status;
+      else state.thread.push({ kind: "btw", key: key(state, "t"), noteId, text, status });
+      const side = state.btw?.items.find(item => item.noteId === noteId);
+      if (side) side.status = status;
+      break;
+    }
     case "btw": {
       if (frame.chat === null) { state.btw = undefined; break; }
       if (state.btw?.id !== frame.chat) state.btw = { id: frame.chat, busy: frame.busy, items: [] };

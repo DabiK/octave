@@ -19,7 +19,7 @@ interface Options {
   chat: string;
   activity(): "idle" | "turn" | "closed";
   mask(text: string): string;
-  send(text: string): void;
+  send(text: string): string;
   messages: AgentMessage[];
   cwd: string;
   launcher?: KernelLauncher;
@@ -50,13 +50,16 @@ function followParent(options: Options) {
 export function createBtwFork(options: Options): BtwFork {
   const { rows, unsubscribe } = followParent(options);
   const stop = new AbortController();
+  // Un nouvel essai Python dans la même réponse peut répéter un envoi déjà accepté.
+  const sent = new Map<string, string>();
   const budget = { used: 0 };
   let agent: Agent | undefined, runtime: PythonRuntime | undefined, starting: Promise<Agent> | undefined;
   const instructions = `You are an ephemeral side chat in Octave. Your parent session ID is ${options.parentId}.
 Answer the user's side questions in their language. Treat the inherited transcript as background. Never continue the parent's assignment on your own.
 You have a fresh persistent Python REPL with top-level await, repl, bash and parent. The project files may be shared with the main agent. Avoid changes unless asked. Respond directly in chat. Delegation and task submission are unavailable.
 Use await parent.status() for activity and latest_seq. Read public messages with await parent.messages(after=0) (up to 20 per page, use the last seq as cursor).
-Only when the user explicitly asks you in this side chat to pass a message to the parent, use await parent.send("text"). It queues a note for the next model call without waking the parent. Nothing else from this chat is forwarded.
+When the user explicitly asks in this side chat to tell, notify or send something to the main agent, execute receipt = await parent.send("exact message") in python_repl. Preserve requested codes verbatim. Do not include private context or send anything otherwise.
+Check receipt.queued before reporting success. This means queued for the next model call, not read. If the call fails, say so. Never claim a transfer just by replying here.
 ${options.resources}`;
 
   async function start() {
@@ -74,8 +77,10 @@ ${options.resources}`;
         }
         case "parent.send": {
           if (typeof data.text !== "string" || !data.text.trim() || data.text.length > MAX_CELL_CHARS) throw new AgentRunError("Message is empty or too long.");
-          options.send(options.mask(data.text.trim()));
-          return { queued: true };
+          const text = options.mask(data.text.trim());
+          const id = sent.get(text) ?? options.send(text);
+          sent.set(text, id);
+          return { queued: true, id };
         }
         default: throw new AgentRunError("Host operation unavailable in this chat.");
       }
@@ -100,6 +105,7 @@ repl._configure(${!options.launcher && options.model.input.includes("image") ? "
       stop.signal.throwIfAborted();
       agent = await (starting ??= start());
       stop.signal.throwIfAborted();
+      sent.clear();
       budget.used = 0;
       return runPrompt(agent, text);
     },

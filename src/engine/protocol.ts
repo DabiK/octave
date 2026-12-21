@@ -12,7 +12,8 @@ import type { AgentSession } from "../session.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { ProviderUsage } from "../provider-usage.ts";
 import type { WidgetFrame } from "../widgets.ts";
-export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string }
+import type { BtwStatus } from "../btw-inbox.ts";
+export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string; noteId?: string; status?: BtwStatus }
 export type Coordination = ReturnType<AgentSession["coordination"]>;
 export type Branch = ReturnType<AgentSession["branches"]>[number];
 /** Ce que le moteur offre des branches isolées de la session. */
@@ -45,6 +46,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "compact"; id: string; instructions?: string }
   | { type: "btw_open"; id: string; text?: string }
   | { type: "btw_send"; id: string; chat: string; text: string }
+  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string }
   | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
@@ -77,6 +79,7 @@ export type EngineMessage =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  | { type: "btw_delivery"; noteId: string; text: string; status: BtwStatus }
   | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
@@ -124,6 +127,8 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
     return { type: "btw_open", id, text: value.text };
   if (value.type === "btw_send" && typeof value.chat === "string" && typeof value.text === "string")
     return { type: "btw_send", id, chat: value.chat, text: value.text };
+  if (value.type === "btw_forward" && typeof value.chat === "string" && typeof value.text === "string" && typeof value.noteId === "string")
+    return { type: "btw_forward", id, chat: value.chat, text: value.text, noteId: value.noteId };
   if (value.type === "btw_close" && typeof value.chat === "string") return { type: "btw_close", id, chat: value.chat };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };

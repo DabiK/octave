@@ -157,3 +157,20 @@ Fonctionnalité: Commandes de la zone de saisie
     Quand je valide par Entrée la commande proposée
     Alors l'aparté affiche « Aparté 1 – Question privée »
     Et la zone de saisie contient de nouveau « sois bref » avec l'avis que le tour s'est terminé avant de la lire
+
+  Scénario: transmettre au principal sans demander une réponse à l’aparté et distinguer attente et remise
+    Étant donné un moteur qui répond en aparté
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « /btw question confidentielle »
+    Alors l'aparté affiche « Aparté 1 – question confidentielle »
+    Et le fil ne montre aucun message
+    Quand je transmets directement au principal « Vérifie SQLite » depuis l'aparté
+    Alors le principal affiche le message BTW « Vérifie SQLite » avec le statut « Queued »
+    Et l'aparté affiche « Queued for main »
+    Et la session est de nouveau au repos
+    Quand j'envoie le message « Continue »
+    Alors le principal affiche le message BTW « Vérifie SQLite » avec le statut « Delivered »
+    Et l'aparté affiche « Delivered to main »
+    Et le fil ne montre que mon message « Continue »
+    Quand je demande en aparté « Et après ? »
+    Alors l'aparté affiche « Aparté 2 – Et après ? »

@@ -13,7 +13,9 @@ class Parent:
         return record(await host_request("parent.messages", {"after": after}))
 
     async def send(self, text):
-        """Queue a message for the parent's next model call without waking it."""
+        """Queue a message without waking the parent. Returns queued and id.
+        Repeating the same message in one side turn returns the original receipt.
+        """
         return record(await host_request("parent.send", {"text": text}))
 
 

@@ -4,7 +4,8 @@
 export const ENGINE_PROTOCOL = 1;
 export const SCHEMA_VERSION = 1;
 
-export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string }
+export type BtwStatus = "queued" | "delivered" | "overflow";
+export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string; noteId?: string; status?: BtwStatus }
 export type Activity = "idle" | "turn" | "closed";
 export type Fields = Record<string, unknown>;
 
@@ -115,6 +116,7 @@ export type Frame =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  | { type: "btw_delivery"; noteId: string; text: string; status: BtwStatus }
   | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
@@ -157,6 +159,7 @@ export type ControlCommand =
   | { type: "compact"; id: string; instructions?: string }
   | { type: "btw_open"; id: string; text?: string }
   | { type: "btw_send"; id: string; chat: string; text: string }
+  | { type: "btw_forward"; id: string; chat: string; noteId: string; text: string }
   | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
@@ -398,6 +401,10 @@ export function parseFrame(raw: string): Frame | undefined {
       const parsed = snapshot(value.snapshot);
       return parsed && text(value.request) && text(value.agentId) ? { type: "variables", request: value.request, agentId: value.agentId, snapshot: parsed, ...(value.live === true ? { live: true as const } : {}) } : undefined;
     }
+    case "btw_delivery":
+      if (text(value.noteId) && text(value.text) && (value.status === "queued" || value.status === "delivered" || value.status === "overflow"))
+        return { type: "btw_delivery", noteId: value.noteId, text: value.text, status: value.status };
+      return;
     case "btw": {
       const { chat, busy, item } = value;
       if (!(chat === null || text(chat)) || typeof busy !== "boolean") return;
@@ -405,7 +412,7 @@ export function parseFrame(raw: string): Frame | undefined {
       if (!isFields(item) || !text(item.text)) return;
       const { role } = item;
       if (role === "user" || role === "assistant" || role === "queued" || role === "error")
-        return { type: "btw", chat, busy, item: { role, text: item.text } };
+        return { type: "btw", chat, busy, item: { role, text: item.text, ...(role === "queued" && text(item.noteId) ? { noteId: item.noteId, status: item.status === "delivered" || item.status === "overflow" ? item.status : "queued" } : {}) } };
       return;
     }
     case "branches": return text(value.request) && Array.isArray(value.branches) ? { type: "branches", request: value.request,
