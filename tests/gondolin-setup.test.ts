@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -166,7 +167,8 @@ test("une préparation annulée tue la commande qui ignore SIGTERM", { timeout: 
   const running = runCommand(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], ''); setInterval(() => {}, 1000)", ready],
     { cwd: localKernelRoot, signal: controller.signal });
   // L'annulation ne part qu'une fois SIGTERM ignoré : sur une machine chargée, un délai fixe ne le garantit pas.
-  while (!existsSync(ready)) await new Promise(resolve => setTimeout(resolve, 20));
+  // Si la commande meurt avant, ou si le test expire, l'attente s'arrête : sinon ce fichier ne se terminerait jamais.
+  while (!existsSync(ready)) await Promise.race([running, delay(20, undefined, { signal: t.signal })]);
   const started = Date.now();
   controller.abort();
   await assert.rejects(running, /signal SIGKILL/);

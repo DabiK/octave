@@ -553,7 +553,7 @@ test("le moteur détaché reprend une session", limit, async t => {
   next.session.runtime.execute = async (code, ...args) => { if (code.includes("_harness_fork.snapshot_for_resume")) await gate; return execute(code, ...args); };
   try {
     second.send("Continue");
-    while (calls === 0) await setImmediate();
+    while (calls === 0) await setImmediate(undefined, { signal: t.signal });
     assert.equal(second.frames.some(frame => frame.type === "result"), false);
     assert.equal(calls, 1);
   } finally { release(); }

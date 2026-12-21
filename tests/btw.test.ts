@@ -64,7 +64,7 @@ print("second-ok")`, true);
     const ack = peer.frames.at(-1);
     assert.ok(ack?.type === "ack" && ack.ok, JSON.stringify(ack));
   };
-  const done = async () => { while (peer.btw.at(-1)?.busy) await pause(10); };
+  const done = async () => { while (peer.btw.at(-1)?.busy) await pause(10, undefined, { signal: t.signal }); };
   await session.runtime.execute("main_only = 1");
   await session.runTurn("historique-parent");
   // Une projection compactée masque la première réponse, encore présente dans le fil public.
@@ -123,9 +123,9 @@ while not pathlib.Path("release").exists():
   hub.attach(peer);
   const turn = session.runTurn("travail en cours");
   try {
-    while (!session.runtime.activeCellId || !calls.length) await pause(10);
+    while (!session.runtime.activeCellId || !calls.length) await pause(10, undefined, { signal: t.signal });
     hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1", text: "side-question" }));
-    while (peer.btw.at(-1)?.busy) await pause(10);
+    while (peer.btw.at(-1)?.busy) await pause(10, undefined, { signal: t.signal });
     assert.match(side[0]!, /travail en cours/);
     assert.match(side[0]!, /You are an ephemeral side chat/);
     assert.match(side[0]!, /The parent continues separately/);
@@ -188,7 +188,7 @@ test("BTW garde une note en échec fournisseur, accuse sa remise une seule fois 
   t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
   hub.attach(peer);
   hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1", text: "question-latérale" }));
-  while (peer.btw.at(-1)?.busy) await pause(10);
+  while (peer.btw.at(-1)?.busy) await pause(10, undefined, { signal: t.signal });
   await assert.rejects(session.runTurn("premier"));
   const receipts = () => peer.frames.filter(frame => frame.type === "btw_delivery" && frame.status === "delivered");
   assert.equal(receipts().length, 0);
@@ -277,7 +277,7 @@ test("BTW réveille le principal pour une réponse explicite et conserve la dema
   t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
   hub.attach(peer);
   hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1", text: "question-privée" }));
-  while (peer.btw.at(-1)?.busy) await pause(10);
+  while (peer.btw.at(-1)?.busy) await pause(10, undefined, { signal: t.signal });
   await hub.waitForTurn();
   assert.equal(calls.length, 2);
   for (const input of calls) {
