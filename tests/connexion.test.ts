@@ -260,7 +260,7 @@ await task.finish(dict(status='done', artifact=row.artifact, checks=[], remainin
   assert.equal(session.result?.artifact, "héritage vérifié");
   assert.equal(calls.size, 4);
   for (const request of Object.keys(steps)) assert.deepEqual([...calls.get(request) ?? []], ["low"], request);
-  assert.match(output, /explicitly request thinking='max' at spawn\./);
+  assert.match(output, /set another level with thinking= at spawn\./);
 });
 
 test("choisir Astra 6.3 dans le chat avec l’abonnement ChatGPT", t => {
