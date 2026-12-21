@@ -107,7 +107,8 @@ When("je demande en aparté {texte}", async function (this: OctaveWorld, text: s
 
 When("je ferme l'aparté", async function (this: OctaveWorld) {
   await this.app.endBtw.click();
-  await expect(this.app.sessionPanel).toBeHidden();
+  await expect(this.app.btwThread).toBeHidden();
+  await expect(this.app.card("BTW")).toHaveCount(0);
 });
 
 Then("l'aparté est vide", async function (this: OctaveWorld) {

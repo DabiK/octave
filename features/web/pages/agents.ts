@@ -11,6 +11,12 @@ export class AgentsView {
     this.page = app.page;
   }
 
+  async openList() {
+    await this.app.openView(/^Agents/);
+    const back = this.app.sessionPanel.getByRole("button", { name: "All agents", exact: true });
+    if (await back.isVisible()) await back.click();
+  }
+
   get capsule() { return this.page.getByRole("button", { name: /^Show agents/ }); }
   get result() { return this.app.sessionPanel.getByRole("article", { name: "Agent result" }); }
   get emphasis() { return this.result.locator(".md strong"); }

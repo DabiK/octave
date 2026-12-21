@@ -113,7 +113,8 @@ When("l'agent {texte} échoue", function (this: OctaveWorld, name: string) {
 });
 
 When("j'ouvre l'agent {texte} dans le panneau Agents", async function (this: OctaveWorld, name: string) {
-  await this.app.openView(/^Agents/);
+  await view(this).delegation(name).waitFor();
+  await view(this).openList();
   await view(this).row(name).click();
 });
 
@@ -195,7 +196,7 @@ When("je clique sur la capsule des agents", async function (this: OctaveWorld) {
 });
 
 When("je choisis la vue Agents", async function (this: OctaveWorld) {
-  await this.app.openView(/^Agents/);
+  await view(this).openList();
 });
 
 When("je consulte le premier agent du panneau", async function (this: OctaveWorld) {
@@ -254,4 +255,8 @@ When("le premier agent reçoit une nouvelle consigne {texte}", async function (t
 
 Then("le chat conserve les deux remises {texte} et {texte} dans cet ordre", async function (this: OctaveWorld, first: string, second: string) {
   await expect(view(this).emphasis).toHaveText([first, second]);
+});
+
+When("un sous-agent démarre dans la session en arrière-plan", function (this: OctaveWorld) {
+  admitWorker(this.engine, { id: "child:1", name: "tests" });
 });

@@ -16,6 +16,8 @@ import { Onboarding } from "../pages/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
 import { needsConnection } from "../store/reducer.ts";
+import { working } from "../store/state.ts";
+import { usePanelTabs, type PanelTab } from "./panel-tabs.ts";
 import { agentRows, continuesConversation } from "../store/sessions.ts";
 import { Folder, PanelLeft, PanelRight } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
@@ -175,6 +177,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   }, []);
   const panelButton = useRef<HTMLButtonElement>(null);
   const panelOpen = view !== "thread";
+  const panel = usePanelTabs(lastSession.current);
+  const agents = agentRows(state);
   const wasOpen = useRef(panelOpen);
   useLayoutEffect(() => {
     // La capsule peut déjà avoir placé le focus sur une communication dans le fil.
@@ -274,7 +278,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                 <div class="panel-actions" hidden={panelOpen}>
                   {launcher && <button class="icon-btn panel-open" aria-label="Open files" title="Open files" onClick={() => openView("files")}><Folder /></button>}
                   <button ref={panelButton} class="icon-btn panel-open" aria-label="Open session panel"
-                    title="Open session panel" onClick={() => openView("cells")}><PanelRight /></button>
+                    title="Open session panel" onClick={panel.reopen}><PanelRight /></button>
                 </div>
               </div>
             </header>
@@ -313,27 +317,34 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
               )}
             </div>
           </div>
-          {view !== "thread" && (
-            <LivePanel btw={!!state.btw} onEndBtw={async () => {
-              if (state.btw && !closeBtw.busy && await closeBtw.run({ type: "btw_close", chat: state.btw.id })) openThread(conversation);
-            }} state={state} launcher={page === "session" ? launcher : undefined} turn={state.session?.activity === "turn"} view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
-              onView={openView} onClose={() => openThread(conversation)}>
-              {view === "btw" && (
-                <Boundary name="Side chat">
-                  {state.btw ? <Btw key={state.btw.id} chat={state.btw} live={live} client={client} closeError={closeBtw.error} />
-                    : <div class="empty">{live ? "This chat has ended. Use /btw to start another." : "Connecting…"}</div>}
-                </Boundary>
+          <LivePanel state={state} launcher={page === "session" ? launcher : undefined} turn={state.session?.activity === "turn"}
+              visible={page === "session" && !onboarding && live && !state.replaying}
+              view={view} files={!!launcher} agents={agents.length} agentsRunning={agents.some(working)} cells={state.cellCount}
+              branches={state.session?.activity === "turn" ? state.branches?.length : undefined} btw={!!state.btw}
+              tabs={panel.tabs} returnTab={panel.returnTab} onStarted={panel.started} onView={panel.select} onCloseTab={panel.close} onClose={() => openThread(conversation)}>
+              {panel.tabs.includes("btw") && (
+                <div class="view" hidden={view !== "btw"}>
+                  <Boundary name="Side chat">
+                    {state.btw ? <Btw key={state.btw.id} chat={state.btw} live={live} client={client} closeError={closeBtw.error}
+                      visible={view === "btw" && page === "session"} onEnd={async () => {
+                        if (state.btw && !closeBtw.busy && await closeBtw.run({ type: "btw_close", chat: state.btw.id })) panel.close("btw");
+                      }} />
+                      : <div class="empty">{live ? "This chat has ended. Use /btw to start another." : "Connecting…"}</div>}
+                  </Boundary>
+                </div>
               )}
               {view === "agents" && (
                 <Boundary name="Agents">
                   <Agents store={store} state={state} live={live} agentId={agentId} onSelect={openAgents} onOpenCells={openCells} />
                 </Boundary>
               )}
-              {view === "files" && page === "session" && (
-                <Boundary name="Files">
-                  {launcher ? <Files drafts={fileDrafts} project={launcher.project} turn={state.session?.activity === "turn"} folder={home?.current ?? state.session?.cwd} />
-                    : <div class="empty">Files are available when Octave runs with the launcher.</div>}
-                </Boundary>
+              {panel.tabs.includes("files") && page === "session" && (
+                <div class="view" hidden={view !== "files"}>
+                  <Boundary name="Files">
+                    {launcher ? <Files drafts={fileDrafts} project={launcher.project} turn={state.session?.activity === "turn"} folder={home?.current ?? state.session?.cwd} />
+                      : <div class="empty">Files are available when Octave runs with the launcher.</div>}
+                  </Boundary>
+                </div>
               )}
               {view === "branches" && (
                 <div class="view">
@@ -363,8 +374,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   </Boundary>
                 </div>
               )}
-            </LivePanel>
-          )}
+          </LivePanel>
         </div>
       </main>
       </WidgetHostContext.Provider>
@@ -374,16 +384,31 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
 
 
 // Le polling du panneau ne doit pas réveiller le fil, les widgets et la barre latérale.
-function LivePanel({ launcher, turn, children, state, ...panel }: Omit<Parameters<typeof SessionPanel>[0], "workflows"> & {
-  launcher?: Launcher; turn: boolean; state: Store["state"];
+function LivePanel({ launcher, turn, children, state, visible, view, onStarted, ...panel }: Omit<Parameters<typeof SessionPanel>[0], "workflows" | "view"> & {
+  launcher?: Launcher; turn: boolean; state: Store["state"]; visible: boolean; view: View;
+  onStarted(tabs: PanelTab[]): void;
 }) {
-  const workflows = useWorkflows(launcher, panel.view === "workflows", turn);
+  const workflows = useWorkflows(view !== "thread" || turn ? launcher : undefined, view === "workflows", turn);
   const runs = workflows.data?.runs;
-  return <SessionPanel {...panel} workflows={launcher ? { count: runs?.length, running: runs?.some(run => run.status === "running") } : undefined}>
-    {panel.view === "workflows" ? (
+  const running = runs?.some(run => run.status === "running");
+  // Une activité continue n'ouvre l'onglet qu'une fois, même si on le ferme entre deux mises à jour.
+  const active = useRef({ agents: false, workflows: false });
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const agents = !!panel.agentsRunning;
+    const started: PanelTab[] = [];
+    if (agents && !active.current.agents) started.push("agents");
+    if (running && !active.current.workflows) started.push("workflows");
+    if (started.length) onStarted(started);
+    active.current = { agents, workflows: !!running };
+  }, [visible, panel.agentsRunning, running]);
+  if (view === "thread" && !panel.tabs?.length) return null;
+  return <SessionPanel {...panel} hidden={view === "thread"} view={view === "thread" ? "panel" : view} workflows={launcher ? { count: runs?.length, running } : undefined}>
+    {children}
+    {panel.tabs?.includes("workflows") && <div class="view" hidden={view !== "workflows"}>
       <Boundary name="Workflows">
         {panel.files ? <WorkflowPanel state={state} {...workflows} /> : <div class="empty">Workflows are available when Octave runs with the launcher.</div>}
       </Boundary>
-    ) : children}
+    </div>}
   </SessionPanel>;
 }

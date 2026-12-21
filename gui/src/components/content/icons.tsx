@@ -29,3 +29,8 @@ export const Restore = () => <Icon size={16}><path d="M20 10h-6V4M14 10l6-6M4 14
 export const File = () => <Icon><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6M9 17h4" /></Icon>;
 export const Refresh = () => <Icon><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6" /></Icon>;
 export const Back = () => <Icon size={16}><path d="M20 12H4m7-7-7 7 7 7" /></Icon>;
+export const People = () => <Icon><circle cx="9" cy="8" r="3.5" /><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1" /></Icon>;
+export const Workflow = () => <Icon><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /><path d="M6.5 10v4a3.5 3.5 0 0 0 3.5 3.5h4" /></Icon>;
+export const Braces = () => <Icon><path d="M9 3H8a2 2 0 0 0-2 2v4a3 3 0 0 1-3 3 3 3 0 0 1 3 3v4a2 2 0 0 0 2 2h1M15 3h1a2 2 0 0 1 2 2v4a3 3 0 0 0 3 3 3 3 0 0 0-3 3v4a2 2 0 0 1-2 2h-1" /></Icon>;
+export const Layers = () => <Icon><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" /></Icon>;
+export const Chat = () => <Icon><path d="M21 14a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" /></Icon>;

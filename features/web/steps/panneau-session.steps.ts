@@ -49,3 +49,43 @@ Then("la zone de saisie reste accessible en défilant", async function (this: Oc
 Then("les raccourcis Cells et Workflows ne flottent plus dans le fil", async function (this: OctaveWorld) {
   await this.app.checkNoFloatingTools();
 });
+
+When("j'ouvre le panneau de session", async function (this: OctaveWorld) {
+  await this.app.openPanel.click();
+});
+
+When("je demande un nouvel onglet du panneau", async function (this: OctaveWorld) {
+  await this.app.newTab.click();
+});
+
+When("je choisis la carte {texte}", async function (this: OctaveWorld, name: string) {
+  await this.app.card(name).click();
+});
+
+When("je ferme l'onglet {texte} du panneau", async function (this: OctaveWorld, name: string) {
+  await this.app.closeTab(name).click();
+});
+
+Then("le panneau propose ses cartes sans onglet ouvert", async function (this: OctaveWorld) {
+  await this.app.checkCards();
+});
+
+Then("le panneau contient {int} onglet(s)", async function (this: OctaveWorld, count: number) {
+  await expect(this.app.openTabs).toHaveCount(count);
+});
+
+Then("l'onglet actif du panneau est {texte}", async function (this: OctaveWorld, name: string) {
+  await expect(this.app.tab(name)).toHaveAttribute("aria-current", "page");
+});
+
+When("je reviens à l'onglet précédent du panneau avec la flèche gauche", async function (this: OctaveWorld) {
+  await this.app.previousTab();
+});
+
+When("je prépare la question {texte} dans l'aparté", async function (this: OctaveWorld, text: string) {
+  await this.app.btwInput.fill(text);
+});
+
+Then("le brouillon de l'aparté contient {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(this.app.btwInput).toHaveValue(text);
+});
