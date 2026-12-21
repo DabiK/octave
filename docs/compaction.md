@@ -1,7 +1,7 @@
 # Compaction du contexte
 
 Le chat (`npm run chatgpt` ou `npm run chat`) et le moteur détaché (`--serve`) activent la compaction du
-principal. Pour la désactiver, ajoutez `--compaction off` au lancement. Le mode
+principal, des workers et des forks. Pour la désactiver, ajoutez `--compaction off` au lancement. Le mode
 one-shot utilise sa configuration habituelle.
 
 La vue projetée conserve le système, la première demande, la synthèse courante,
@@ -9,6 +9,21 @@ les noms Python utiles et les échanges récents. La dernière demande reste vis
 et chaque lot d’appels d’outil et de résultats forme un ensemble indivisible. La
 publication exige une vue plus petite selon l’estimation de taille. Le principal
 continue avec le même Python et ses variables.
+
+## Workers et forks
+
+Un enfant dont le contexte se remplit compacte et continue avec son Python, comme
+le principal. Il reprend les mêmes seuils, appliqués à la fenêtre de son modèle,
+et le même secours après un refus du fournisseur pour contexte trop long. Trois
+différences :
+
+- il n’a ni la façade `compaction`, ni l’invitation à compacter, ni `/compact` ;
+- son archive reste en mémoire et disparaît avec lui ; sa synthèse n’y renvoie pas ;
+- sa mission reste mot pour mot : l’objectif ou la dernière suite (`task.follow_up`),
+  leurs corrections, et pour un fork l’avis qui lui dit qu’il est une branche.
+
+Les événements portent l’`agentId` de l’enfant. Les interfaces ne les affichent
+pas dans le fil, mais la TUI compte leur coût dans le bilan.
 
 ## Répartition entre Pi et Octave
 
@@ -122,7 +137,7 @@ Seul le snapshot Python permet de restaurer les valeurs sérialisées.
 ## Mesurer un essai
 
 Le journal `events.jsonl` contient l’occupation après chaque appel du principal
-(`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
+et de ses enfants (`context_gauge`) et un compteur de cartes (`context_notice`). Une publication
 (`compaction_finished`) indique le déclencheur (`agent`, `user`, `net` ou `overflow`),
 l’occupation avant et après avec la source de chaque mesure, la durée et l’usage
 du résumeur, et la présence éventuelle d’une consigne. `compaction_refused`

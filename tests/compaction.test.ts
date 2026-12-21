@@ -481,6 +481,32 @@ test("une synthèse qui dépasserait le filet est raccourcie davantage", async t
   assert.match(JSON.stringify(view), /étape 0 .*omitted/);
 });
 
+test("sans dossier, l'archive reste en mémoire et la synthèse n'y renvoie pas", async () => {
+  const service = new CompactionService({ objective: "Mission", contextWindow: 16000, percentages: {}, useProviderUsage: true, maxSummaryChars: 1000 });
+  const correction: AgentMessage = { role: "user", content: "CORRECTION EXACTE", timestamp: 1 };
+  const kept = new CompactionService({ objective: "Mission", contextWindow: 16000, percentages: {}, maxSummaryChars: 1000, keeps: message => message === correction });
+  const messages = [...base(), correction, ...batch("old", "A".repeat(60000)), { role: "user", content: "Suite", timestamp: 2 } as AgentMessage, ...batch("recent", "ok")];
+  const long = Array.from({ length: 60 }, (_, i) => `- étape ${i} ${"m".repeat(50)}`).join("\n");
+  let prompt = "";
+  for (const current of [service, kept]) {
+    const view = JSON.stringify(await current.transform(messages, undefined, async request => {
+      prompt = JSON.stringify(request.context);
+      return assistant([{ type: "text", text: long }]);
+    }));
+    assert.equal(current.status().status, "published");
+    assert.match(view, /\[Current handoff summary compact-1\]\\n- étape 0 .*\[Middle of this summary omitted\.\]/);
+    assert.doesNotMatch(view, /archive/);
+    assert.match(prompt, /Omit archive references because the agent cannot read them/);
+    assert.equal(view.includes("CORRECTION EXACTE"), current === kept);
+    // La synthèse suivante repart du texte complet, relu en mémoire.
+    const first = current.archive.list().find(row => row.kind === "summary")!;
+    assert.equal((current.archive.read(first).payload as { summary: string }).summary, long);
+    assert.throws(() => current.archive.read({ ...first, digest: "0".repeat(64) }), /Source not found/);
+  }
+  service.agentCallEnded({ ...assistant([{ type: "text", text: "plein" }]), usage: { ...assistant([]).usage, input: 15900 } });
+  assert.equal(service.notice(), undefined, "l'invitation cite une façade que l'enfant n'a pas");
+});
+
 test("une longue dernière ligne ne fait pas perdre le début de la synthèse", async t => {
   const f = fixture(); t.after(f.close);
   const messages = [...base(), ...batch("old", "A".repeat(22000)), ...batch("recent", "ok")];

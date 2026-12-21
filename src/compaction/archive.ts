@@ -65,14 +65,15 @@ export class ArchiveReader {
   }
 }
 
-/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. */
+/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. Sans dossier, tout reste en mémoire. */
 export class Archive extends ArchiveReader {
   private sequence = 0;
   private readonly records: ArchiveRecord[] = [];
   private secrets: string[] = [];
-  constructor(directory: string, secrets: readonly string[] = []) {
+  constructor(directory = "", secrets: readonly string[] = []) {
     super(directory, randomUUID());
     this.addSecrets(secrets);
+    if (!directory) return;
     // Never silently attach a second writer to an existing session directory.
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const lock = openSync(join(directory, "owner.json"), "wx", 0o600);
@@ -87,7 +88,14 @@ export class Archive extends ArchiveReader {
     const payload = expurgateValue(value, this.secrets, losses);
     return { payload: JSON.parse(JSON.stringify(payload)), losses: [...new Set(losses)] };
   }
+  override read(ref: SourceRef): ArchiveRecord {
+    if (this.directory) return super.read(ref);
+    const record = this.records.find(row => row.id === ref.id && row.digest === ref.digest);
+    if (!record) throw new Error("Source not found.");
+    return record;
+  }
   immutable(path: string, value: unknown): void {
+    if (!this.directory) return;
     const destination = join(this.directory, path);
     const temporary = `${destination}.${randomUUID()}.tmp`;
     const fd = openSync(temporary, "wx", 0o600);
@@ -100,6 +108,7 @@ export class Archive extends ArchiveReader {
   }
 
   publish(value: unknown): void {
+    if (!this.directory) return;
     const temp = `active-${randomUUID()}.tmp`;
     this.immutable(temp, value);
     renameSync(join(this.directory, temp), join(this.directory, "active.json"));

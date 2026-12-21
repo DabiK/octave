@@ -337,7 +337,8 @@ test("un fork part de l'historique compacté", limits, async t => {
   });
   assert.equal(await h.session.runTurn("Crée trois branches."), "Branches terminées");
   assert.deepEqual([...branches.values()], [2, 2, 2]);
-  assert.equal(h.events().filter(event => event.type === "context_gauge" && event.agentId !== "main").length, 0);
+  const gauges = h.events().filter(event => event.type === "context_gauge").map(event => event.agentId);
+  assert.deepEqual([...new Set(gauges)], ["main", "child:1", "child:2", "child:3"], "chaque branche tient sa propre jauge");
 });
 
 test("la reprise retrouve l'archive des synthèses", limits, async t => {
