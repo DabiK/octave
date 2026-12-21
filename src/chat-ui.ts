@@ -587,12 +587,12 @@ export class ChatUI {
     this.cells.observe(event);
     const id = String(event.agentId ?? "main"), view = this.view(id);
     if (id === "main" && event.type === "context_gauge" && typeof event.percent === "number") view.contextPercent = event.percent;
-    if (id === "main" && (event.type === "compaction_finished" || event.type === "compaction_refused")) {
-      if (typeof event.durationMs === "number") this.usage.add(event.usage, id, event.usagePartial ? "error" : event.reason);
-      if (event.type === "compaction_refused") {
-        const why = event.reason === "summary_timeout" ? "timed out" : event.reason === "no_compactable_groups" ? "history too short" : "summary not published";
-        this.note(`Compaction · ${why} · previous context retained`);
-      }
+    if ((event.type === "compaction_finished" || event.type === "compaction_refused") && typeof event.durationMs === "number") {
+      this.usage.add(event.usage, id, event.usagePartial ? "error" : event.reason);
+    }
+    if (id === "main" && event.type === "compaction_refused") {
+      const why = event.reason === "summary_timeout" ? "timed out" : event.reason === "no_compactable_groups" ? "history too short" : "summary not published";
+      this.note(`Compaction · ${why} · previous context retained`);
     }
     if (id === "main" && event.type === "compaction_finished") {
       const { before, after } = event as { before?: { percent: number }; after?: { percent: number } };

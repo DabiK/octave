@@ -632,6 +632,21 @@ test("le bilan distingue les entrées totales du cache et cumule les tours de la
   ui.close();
 });
 
+test("le bilan compte les synthèses des enfants sans les annoncer dans le fil", () => {
+  let text = "";
+  const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });
+  const usage = { input: 7, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 10, cost: { total: 0.01, totalFromProvider: true } };
+  const gauge = { tokens: 1, window: 2, percent: 50, source: "usage" };
+  ui.beginTurn("délègue");
+  ui.trace({ type: "compaction_finished", agentId: "child:1", trigger: "net", before: gauge, after: gauge, durationMs: 5, usage });
+  ui.trace({ type: "compaction_refused", agentId: "child:1", trigger: "net", reason: "summary_size_refused", durationMs: 5, usage });
+  ui.trace({ type: "compaction_refused", agentId: "child:1", trigger: "net", reason: "no_compactable_groups" });
+  ui.finishTurn("fin");
+  assert.match(text, /Turn · 20 tokens · including 20 for subagents · 0\.02 USD/);
+  assert.doesNotMatch(text, /Compaction ·/);
+  ui.close();
+});
+
 test("un usage absent ou incohérent reste visible dans le cumul", () => {
   let text = "";
   const ui = new ChatUI({ terminal: false, output: new Writable({ write(chunk, _, done) { text += chunk; done(); } }), onInterrupt() {} });

@@ -133,7 +133,13 @@ export async function runEngineTui(info: EngineInfo, options: {
     if (type === "request_accepted" && unconfirmed && data.requestId === unconfirmed.id) unconfirmed = undefined;
     if (type === "session_resumed") { ui.showResume(data); return; }
     if (type === "assistant_message") journalUsage.add(data.usage, id ?? "main", data.stopReason);
-    if (id !== "main") return;
+    if (id !== "main") {
+      // Le bilan compte aussi les synthèses des enfants ; celles du principal passent par `ui.trace`.
+      if ((type === "compaction_finished" || type === "compaction_refused") && typeof data.durationMs === "number") {
+        journalUsage.add(data.usage, id ?? "main", data.usagePartial ? "error" : journalText(data.reason));
+      }
+      return;
+    }
     if (type === "context_gauge" || type === "compaction_finished" || type === "compaction_refused") {
       ui.trace({ ...data, type, agentId: id, reason: journalText(data.reason) ?? data.reason });
       return;
