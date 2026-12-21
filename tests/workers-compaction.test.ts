@@ -28,7 +28,7 @@ const WINDOW = 16_000;
 const SUMMARY = "SYNTHÈSE-ENFANT : les étapes déjà faites sont dans la liste Python acquis.";
 const MISSION = "Mission d'origine, à garder mot pour mot :\n  1. empiler chaque étape dans `acquis` ;\n  2. ne jamais toucher à « prod » (réf. ZX-81/ß).";
 const FOLLOW_UP = "Suite demandée, à garder mot pour mot : continue la même liste, réf. QL-128.";
-const CORRECTION = "Correction, à garder mot pour mot : finis à l'étape prévue, réf. C5.";
+const CORRECTIONS = ["Première correction, à garder mot pour mot : réf. B2.", "Seconde correction, à garder mot pour mot : finis à l'étape prévue, réf. C5."];
 
 type Model = Parameters<StreamFn>[0];
 interface Call { agentId: string; purpose: string; context: TranscriptContext; refused: boolean }
@@ -145,7 +145,7 @@ test("un fork qui remplit sa fenêtre compacte, garde sa mission et sait toujour
   for (const { context } of h.compacted("child:1")) assert.ok(JSON.stringify(context.messages).includes(JSON.stringify(FORK_NOTICE).slice(1, -1)), "sans cet avis, la branche se prend pour le principal");
 });
 
-test("un worker gardé compacte pendant une suite sans perdre l'état, la suite ni sa correction", limits, async t => {
+test("un worker gardé compacte pendant une suite sans perdre l'état, la suite ni ses corrections", limits, async t => {
   const h = await start(t, async ({ agentId, model, rank }) => {
     if (agentId === "main") return rank > 1 ? reply(model) : reply(model, [
       "import asyncio",
@@ -153,19 +153,21 @@ test("un worker gardé compacte pendant une suite sans perdre l'état, la suite 
       "r = await task.wait(h)", outcome("premier"),
       `await task.follow_up(h, ${JSON.stringify(FOLLOW_UP)})`,
       "for _ in range(500):",
-      `    try: await task.steer(h, ${JSON.stringify(CORRECTION)}); break`,
+      `    try: await task.steer(h, ${JSON.stringify(CORRECTIONS[0])}); break`,
       "    except Exception: await asyncio.sleep(0.01)",
+      `await task.steer(h, ${JSON.stringify(CORRECTIONS[1])})`, "print('CORRIGÉ', flush=True)",
       "r = await task.wait(h)", outcome("second"),
     ].join("\n"));
     if (rank <= 2) return reply(model, rank === 1 ? step(1) : finish);
-    // La correction n'est acceptée que pendant l'appel : l'attendre rend l'ordre certain.
-    if (rank === 3) for (let i = 0; i < 500 && !h.agents.get(agentId)!.hasQueuedMessages(); i++) await delay(10);
+    // Une correction n'est acceptée que pendant l'appel : attendre les deux rend l'ordre certain.
+    const sent = () => h.events.some(({ type, event }) => type === "runtime_event" && (event as { event: string }).event === "stdout" && String((event as { text?: string }).text).includes("CORRIGÉ"));
+    if (rank === 3) for (let i = 0; i < 500 && !sent(); i++) await delay(10);
     return reply(model, rank <= 7 ? step(rank - 1) : finish);
   });
   await h.session.runTurn("Délègue puis poursuis.");
   assert.deepEqual(await h.read("premier"), { status: "done", artifact: [1], error: null });
   assert.deepEqual(await h.read("second"), { status: "done", artifact: [1, 2, 3, 4, 5, 6], error: null });
-  checkChild(h, "child:1", [MISSION, FOLLOW_UP, CORRECTION]);
+  checkChild(h, "child:1", [MISSION, FOLLOW_UP, ...CORRECTIONS]);
 });
 
 test("un refus HTTP du fournisseur pour contexte trop long se récupère chez un worker", limits, async t => {
