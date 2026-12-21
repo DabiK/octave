@@ -142,6 +142,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
   reminders?: Reminders;
+  /** Après une réponse libre, attend tant que des workers travaillent. Vrai : le modèle a du nouveau à lire, le tour continue. */
+  holdTurn?: (signal: AbortSignal) => Promise<boolean>;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
   resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
@@ -262,8 +264,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       }
       const decision = options.completion!.finishTurn(turn, signal);
       if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
+      // L'attente passe avant la relecture demandée en fin de tour : celle-ci ne sert qu'une fois.
       if (!decision && turn.message.stopReason === "stop" && !turn.toolResults.length && !signal?.aborted
-        && options.deferFinish?.()) return { action: "continue" };
+        && (late && signal && await options.holdTurn?.(signal) || !signal?.aborted && options.deferFinish?.())) return { action: "continue" };
       return decision;
     } } : {}),
     streamFn: async (currentModel, context, streamOptions) => {
