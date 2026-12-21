@@ -433,7 +433,8 @@ export class CompactionService {
       const view = previous();
       before = this.measure(messages, () => contextSize(view).estimatedTokens);
       const refusal = this.netRefusal;
-      if (!recovery && !pending && (before.tokens < this.ceiling || (refusal
+      // Le dernier appel permis revient à l'agent.
+      if (!recovery && !pending && (before.tokens < this.ceiling || remainingCalls < 2 || (refusal
         && before.tokens - refusal.tokens < this.options.contextWindow * 0.05 && this.agentCalls - refusal.calls < 3))) return view;
       if (reserveLastCall) throw new Error("review_reserved");
       if (this.archiveFailed) throw new Error("archive_failed");

@@ -48,7 +48,7 @@ function reply(model: Model, code?: string, text = "fin", error?: string) {
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
 }
 /** Une étape de travail : elle avance l'état Python et rend environ 4 000 jetons. */
-const step = (n: number) => `acquis = [*globals().get('acquis', []), ${n}]\nprint('SORTIE-${n}-' + 'x' * 16000)`;
+const step = (n: number, chars = 16_000) => `acquis = [*globals().get('acquis', []), ${n}]\nprint('SORTIE-${n}-' + 'x' * ${chars})`;
 const finish = "await task.finish(dict(status='done', artifact=acquis, checks=[], remaining=[]))";
 const outcome = (name: string) => `${name} = dict(status=r.status, artifact=r.get('artifact'), error=r.get('error'))`;
 const users = (context: TranscriptContext) => context.messages.flatMap(message => message.role === "user" ? [contentText(message.content, "")] : []);
@@ -168,6 +168,17 @@ test("un worker gardé compacte pendant une suite sans perdre l'état, la suite 
   assert.deepEqual(await h.read("premier"), { status: "done", artifact: [1], error: null });
   assert.deepEqual(await h.read("second"), { status: "done", artifact: [1, 2, 3, 4, 5, 6], error: null });
   checkChild(h, "child:1", [MISSION, FOLLOW_UP, ...CORRECTIONS]);
+});
+
+test("la synthèse ne prend pas le dernier appel permis à un worker", limits, async t => {
+  const h = await start(t, ({ agentId, model, rank }) => {
+    if (agentId === "main") return rank === 1 ? reply(model, `r = await task.run(${JSON.stringify(MISSION)})\n${outcome("bilan")}`) : reply(model);
+    return reply(model, rank <= 3 ? step(rank, 14_500) : finish);
+  }, { maxModelCalls: 4 });
+  await h.session.runTurn("Délègue.");
+  const last = h.calls.findLast(call => call.agentId === "child:1")!;
+  assert.ok(contextSize(last.context.messages).estimatedTokens > WINDOW * 0.85, "le dernier appel dépasse bien le seuil");
+  assert.deepEqual(await h.read("bilan"), { status: "done", artifact: [1, 2, 3], error: null });
 });
 
 test("un refus HTTP du fournisseur pour contexte trop long se récupère chez un worker", limits, async t => {
