@@ -252,6 +252,9 @@ interface Child {
   done: Promise<void>;
 }
 
+/** Début de l'annonce d'une remise non lue. Elle ne vaut que pour le tour en cours. */
+const FINISHED = "[Worker ";
+
 function roundDone(child: Child) {
   return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
 }
@@ -403,7 +406,7 @@ export class AgentSession {
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
-  /** Attentes de workers en cours, chacune relue par `wakeWaits`. */
+  /** Attentes en cours : celles de `task.wait` et celle du tour tenu. Chacune est relue par `wakeWaits`. */
   private readonly waits = new Set<() => void>();
   get result(): TaskResult | undefined { return this.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
@@ -968,6 +971,8 @@ export class AgentSession {
         this.children.clear();
         this.mailbox.clear();
         this.reminders?.clear();
+        const { processNotices } = this.runtime;
+        processNotices.splice(0, Infinity, ...processNotices.filter(notice => !notice.startsWith(FINISHED)));
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
         if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Failed to clean up isolated branches.");
@@ -1019,7 +1024,7 @@ export class AgentSession {
     this.wakeWaits();
   }
 
-  /** Un message vient d'entrer en file : les attentes de son destinataire rendent la main, les autres continuent. */
+  /** Un message, une réponse, un clic ou une remise vient d'arriver : chaque attente relit son état, puis rend la main ou continue. */
   private wakeWaits(): void {
     for (const wake of this.waits) wake();
   }
@@ -1053,18 +1058,22 @@ export class AgentSession {
    * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
    */
   private async holdTurn(signal: AbortSignal): Promise<boolean> {
-    const addressed = () => this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || !!this.widgets?.wakePending;
+    const working = () => this.directChildren("main").some(child => child.status === "running");
+    if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
     while (!signal.aborted) {
-      const children = this.directChildren("main"), running = children.filter(child => child.status === "running");
-      const finished = children.filter(child => !child.known && (child.status === "done" || child.status === "error"));
+      const finished = this.directChildren("main").filter(child => !child.known && (child.status === "done" || child.status === "error"));
       for (const child of finished) {
         child.known = true;
-        this.runtime.processNotices.push(`[Worker ${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
+        this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
       }
-      if (finished.length || addressed()) return true;
-      if (!running.length) return false;
-      if (this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
-      await Promise.race(running.map(child => this.waitForChildren([child], signal, addressed))).catch(() => {});
+      if (finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
+      if (!working()) return false;
+      // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
+      await new Promise<void>(resolve => {
+        const wake = () => { this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        signal.addEventListener("abort", wake, { once: true });
+        this.waits.add(wake);
+      });
     }
     return false;
   }
@@ -1366,6 +1375,7 @@ export class AgentSession {
         const child = this.target(data.target, parentId);
         this.cancel(child);
         await child.done;
+        child.known = true;
         if (data.type !== "task.cancel") {
           if (child.workspace) await this.workspaceOperation(async () => {
             await child.workspace?.dispose();
@@ -1393,11 +1403,12 @@ export class AgentSession {
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
         // Une attente laissée en arrière-plan par une cellule finie, ou par un gestionnaire de widget, ne retient pas l'agent.
         const { agent, runtime } = owner ?? this;
-        const corrected = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId && !!agent?.hasQueuedMessages();
+        const foreground = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId;
+        const corrected = () => foreground() && !!agent?.hasQueuedMessages();
         if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
-          if (child.status !== "running") child.known = true;
+          if (child.status !== "running" && foreground()) child.known = true;
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
           attempt.settle(child.status);
@@ -1585,7 +1596,7 @@ export class AgentSession {
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
-    child.done = this.runChild(child, data.prompt, filter);
+    child.done = this.runChild(child, data.prompt, filter).finally(() => this.wakeWaits());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}`, routing };
   }
 
@@ -1631,7 +1642,7 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
-    child.done = this.runChild(child, data.objective, filter, { base, owned });
+    child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.wakeWaits());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
@@ -1765,6 +1776,7 @@ export class AgentSession {
         child.resume = next.resolve;
         child.attempt?.settle(child.status);
         child.round.resolve();
+        this.wakeWaits();
         const instruction = await next.promise;
         if (instruction === undefined) break;
         prompt = instruction;

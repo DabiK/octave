@@ -105,7 +105,7 @@ test("Une question reçoit sa réponse pendant le travail, puis la remise rappel
   assert.deepEqual([r.texts(), r.settled, r.seen.length], [["je vous préviens", "391", "prêt"], ["done"], 5]);
 });
 
-test("Une remise arrivée pendant la rédaction de la réponse n'est pas perdue", slow, async t => {
+test("Une remise arrivée avant la réponse, mais non lue, n'est pas perdue", slow, async t => {
   const r: Awaited<ReturnType<typeof rig>> = await rig(t, [spawn, { code: 'while (await task.list())[0].status == "running": await asyncio.sleep(0.02)' }, "sans l'avoir lue", collect, "lue"],
     { worker: finish() });
   assert.equal(await r.turn(), "lue");
@@ -120,6 +120,52 @@ winner, value = await wait_any(await task.spawn("observer", name="premier"))
 assert value.artifact == 42` }, "fini"], { worker: finish() });
   assert.equal(await r.turn(), "fini");
   assert.equal(r.seen.length, 2);
+});
+
+test("Une remise lue par une tâche d'arrière-plan rappelle quand même le principal", slow, async t => {
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nwhile not await task.list(): await asyncio.sleep(0.02)' },
+    "je vous préviens", { code: "assert (await bg).artifact == 42" }, "prêt"]);
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  r.open();
+  assert.equal(await turn, "prêt");
+  assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});
+
+test("Un worker lancé pendant l'attente rappelle à sa fin, sans accumuler d'attentes", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}
+import asyncio
+async def later():
+    await asyncio.sleep(0.6)
+    await task.spawn("échouer", name="fragile")
+bg = asyncio.create_task(later())` }, "je vous préviens", "le second a fini", "le premier aussi"], { worker: "panne-fragile" });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  await r.held("le second a fini");
+  assert.match(r.seen[2]!, /\[Worker fragile finished/);
+  assert.equal((r.session as unknown as { waits: Set<unknown> }).waits.size, 1);
+  r.open();
+  assert.equal(await turn, "le premier aussi");
+  assert.equal((r.session as unknown as { waits: Set<unknown> }).waits.size, 0);
+});
+
+test("Un worker gardé puis annulé ne rappelle pas le principal", slow, async t => {
+  const r = await rig(t, [{ code: 'h = await task.spawn("observer", name="analyste", keep=True)\nimport asyncio\nwhile (await task.list())[0].status == "running": await asyncio.sleep(0.02)\nawait task.cancel(h)' }, "fini"],
+    { worker: finish() });
+  assert.equal(await r.turn(), "fini");
+  assert.equal(r.seen.length, 2);
+});
+
+test("Une annonce interrompue avant sa lecture ne passe pas au tour suivant", slow, async t => {
+  const r = await rig(t, [spawn, "je vous préviens", "suite"]);
+  const turn = r.turn();
+  turn.catch(() => {});
+  await r.held("je vous préviens");
+  const stop = r.session.agent.subscribe(event => { if (event.type === "turn_start") { stop(); r.session.interrupt(); } });
+  r.open();
+  await assert.rejects(turn, /Turn interrupted/);
+  assert.equal(await r.turn("et après ?"), "suite");
+  assert.doesNotMatch(r.seen.at(-1)!, /\[Worker analyste finished/);
 });
 
 test("Un worker relancé rappelle de nouveau le principal", slow, async t => {

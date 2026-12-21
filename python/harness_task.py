@@ -291,10 +291,8 @@ For method details, use help(task.spawn)."""
         single = targets is not None and not isinstance(targets, (list, tuple))
         selected = [targets] if single else targets
         selectors = [_selector(target) for target in selected] if selected is not None else []
-        if operation == 'task.wait':
-            payload = await wait_request(operation, {'targets': selectors, 'cell': current_cell_id(), **options})
-        else:
-            payload = await host_request(operation, {'targets': selectors, **options})
+        request = wait_request if operation == 'task.wait' else host_request
+        payload = await request(operation, {'targets': selectors, 'cell': current_cell_id(), **options})
         results = [Remise(row) for row in payload['results']]
         return results[0] if single else results
 
