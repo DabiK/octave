@@ -90,7 +90,7 @@ Ne fournissez aucun secret. L’agent peut réutiliser la réponse dans une cell
 
 ## Réorienter le travail en cours
 
-Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Elle peut donc attendre la fin d’une commande au premier plan. Elle invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.
+Dans la TUI locale ou attachée, saisissez `/steer` suivi de la correction, par exemple `/steer garde la compatibilité V2`. Le destinataire est le principal, même si vous inspectez un worker. La correction est mise en attente pour la prochaine décision, après le lot d’outils en cours. Si le principal attend ses workers (`task.wait`, `task.run` ou `wait_any` avec un worker), l’attente s’interrompt et les workers continuent. En revanche, `bash()`, l’attente d’un processus seul et une attente lancée par une cellule précédente vont à leur terme : la correction attend alors la fin de la cellule. Une correction invalide une remise préparée pendant le même lot. Si le tour est déjà terminé, envoyez un nouveau message. Ctrl+C conserve sa fonction d’interruption.
 
 Une saisie ordinaire pendant le travail reste un brouillon. En entrée redirigée, les lignes sont traitées successivement. Pour réorienter un tour depuis un programme, utilisez la [commande `steer` du moteur](protocole-moteur.md).
 

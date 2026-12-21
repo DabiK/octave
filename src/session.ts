@@ -250,20 +250,8 @@ interface Child {
   done: Promise<void>;
 }
 
-/** Foreground wait on existing completion promises; no polling and no extra model turn. */
 function roundDone(child: Child) {
   return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
-}
-
-async function waitForChildren(selected: Child[], signal: AbortSignal, timeoutMs?: number): Promise<void> {
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
-    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
-    const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
-    signal.addEventListener("abort", abort, { once: true });
-    void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
-  });
 }
 
 export interface SessionOptions {
@@ -413,6 +401,8 @@ export class AgentSession {
   private readonly options: SessionOptions;
   private readonly completion = new TaskCompletion();
   private request?: string;
+  /** Attentes de workers en cours, chacune relue par `wakeWaits`. */
+  private readonly waits = new Set<() => void>();
   get result(): TaskResult | undefined { return this.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
 
@@ -1024,6 +1014,36 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.request += "\n\nUser correction: " + text;
+    this.wakeWaits();
+  }
+
+  /** Un message vient d'entrer en file : les attentes de son destinataire rendent la main, les autres continuent. */
+  private wakeWaits(): void {
+    for (const wake of this.waits) wake();
+  }
+
+  /**
+   * Foreground wait on existing completion promises; no polling and no extra model turn.
+   * Le modèle ne lit une correction qu'une fois la cellule finie : tant qu'il en reste une en file, l'attente échoue
+   * au lieu de bloquer. Les workers continuent.
+   */
+  private async waitForChildren(selected: Child[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
+      const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); this.waits.delete(wake); };
+      const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
+      const wake = () => {
+        const running = selected.filter(child => child.status === "running").map(child => child.name);
+        if (!running.length || !corrected()) return;
+        cleanup();
+        reject(new AgentRunError(`Wait interrupted by a correction to your request. You will read it after the current batch of cells. Workers still running: ${running.join(", ")}. Apply the correction, then resume with task.wait(name).`));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      this.waits.add(wake);
+      void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+      wake();
+    });
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1314,6 +1334,7 @@ export class AgentSession {
         const message = correction(data.text);
         child.corrections.push(message);
         child.agent?.steer(message);
+        this.wakeWaits();
         return true;
       }
       case "rlm.delete_subagent":
@@ -1347,7 +1368,10 @@ export class AgentSession {
           throw new AgentRunError(`timeout_ms must be between 0 and ${LIMITS.waitMs}.`);
         }
         const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
-        if (timeout !== 0) await waitForChildren(selected, signal, timeout as number | undefined);
+        // Une attente laissée en arrière-plan par une cellule finie, ou par un gestionnaire de widget, ne retient pas l'agent.
+        const { agent, runtime } = owner ?? this;
+        const corrected = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId && !!agent?.hasQueuedMessages();
+        if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
           const result = this.snapshot(child);
           const attempt = child.attempt;
