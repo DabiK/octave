@@ -10,6 +10,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "compact", argument: "[instructions]", description: "Summarize the main agent’s context with instructions on what to keep" },
   { name: "context", description: "Show what the main agent sends to the model" },
   { name: "help", description: "List commands" },
+  { name: "btw", argument: "[question]", description: "Open an ephemeral side chat with the current context" },
 ];
 
 /**

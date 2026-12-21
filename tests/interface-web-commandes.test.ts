@@ -14,7 +14,7 @@ test("la zone de saisie ne prend pour commande qu'une barre oblique suivie d'un 
 
 test("la liste des commandes suit le nom en cours de saisie", () => {
   const names = (text: string) => suggestCommands(text).map(command => command.name);
-  assert.deepEqual(names("/"), ["compact", "context", "help"]);
+  assert.deepEqual(names("/"), ["compact", "context", "help", "btw"]);
   assert.deepEqual(names("/co"), ["compact", "context"]);
   assert.deepEqual(names("/cont"), ["context"]);
   assert.deepEqual(names("/context"), [], "un nom complet ferme la liste");

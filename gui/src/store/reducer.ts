@@ -505,7 +505,15 @@ function trace(state: AppState, event: Fields & { type: string }): void {
 
 function apply(state: AppState, frame: Frame): void {
   switch (frame.type) {
+    case "btw": {
+      if (frame.chat === null) { state.btw = undefined; break; }
+      if (state.btw?.id !== frame.chat) state.btw = { id: frame.chat, busy: frame.busy, items: [] };
+      state.btw.busy = frame.busy;
+      if (frame.item) state.btw.items.push(frame.item);
+      break;
+    }
     case "hello": {
+      state.btw = undefined;
       const previous = state.session;
       // Les variables lues appartiennent au Python d'une session : une autre session repart de rien.
       if (previous && previous.id !== frame.sessionId) { state.pendingSteers = []; state.returnedSteers = []; state.variables = {}; state.liveVariables = {}; state.variable = undefined; state.coordination = undefined; state.context = undefined; state.providerUsage = undefined; state.branches = undefined; state.diff = undefined; state.thinking = {}; }
@@ -547,7 +555,7 @@ function apply(state: AppState, frame: Frame): void {
     }
     case "trace": trace(state, frame.event); break;
     case "error": state.thread.push({ kind: "note", key: key(state, "t"), text: frame.reason }); break;
-    case "closing": if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;
+    case "closing": state.btw = undefined; if (state.session) state.session.activity = "closed"; for (const id of Object.keys(state.thinking)) endThinking(state, id); break;
     case "settings": {
       state.settings = frame.settings;
       if (state.session) { state.session.model = frame.settings.model; state.session.effort = frame.settings.effectiveEffort; }

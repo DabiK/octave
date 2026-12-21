@@ -46,8 +46,8 @@ Then("l'avis n'offre plus d'envoyer ma saisie comme message", async function (th
   await expect(this.app.composer.sendAsMessage).toHaveCount(0);
 });
 
-Then("la zone de saisie propose les commandes {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string) {
-  await expect(this.app.composer.commandNames).toHaveText([first, second, third]);
+Then("la zone de saisie propose les commandes {texte}, {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string, fourth: string) {
+  await expect(this.app.composer.commandNames).toHaveText([first, second, third, fourth]);
 });
 
 Then("la zone de saisie propose les commandes {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string) {
@@ -85,4 +85,28 @@ Then("le fil ne montre que mon message {texte}", async function (this: OctaveWor
 
 Then("le fil ne dit pas {texte}", async function (this: OctaveWorld, text: string) {
   await expect(this.app.thread.note(text)).toHaveCount(0);
+});
+
+Given("un moteur qui répond en aparté", function (this: OctaveWorld) {
+  this.engine.bind({ openBtw() {
+    let turns = 0;
+    return { async ask(text: string) { return `Aparté ${++turns} – ${text}`; }, async close() {} };
+  } });
+});
+
+Then("l'aparté affiche {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(this.app.btwThread).toContainText(text);
+});
+
+When("je demande en aparté {texte}", async function (this: OctaveWorld, text: string) {
+  await this.app.askBtw(text);
+});
+
+When("je ferme l'aparté", async function (this: OctaveWorld) {
+  await this.app.endBtw.click();
+  await expect(this.app.sessionPanel).toBeHidden();
+});
+
+Then("l'aparté est vide", async function (this: OctaveWorld) {
+  await expect(this.app.btwThread).toHaveText("Ask a question about the main conversation.");
 });

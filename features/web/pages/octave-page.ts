@@ -57,6 +57,13 @@ export class OctavePage {
   /** Bandeau d'état de la connexion (absent quand tout va bien). */
   get banner() { return this.page.getByRole("status").filter({ hasText: /engine/i }); }
 
+  get btwThread() { return this.sessionPanel.getByRole("log", { name: "Side chat" }); }
+  get endBtw() { return this.sessionPanel.getByRole("button", { name: "End side chat" }); }
+  async askBtw(text: string) {
+    const input = this.sessionPanel.getByRole("textbox", { name: "Side message" });
+    await input.fill(text);
+    await input.press("Enter");
+  }
   get sessionPanel() { return this.page.getByRole("complementary", { name: "Session panel" }); }
   get openPanel() { return this.page.getByRole("button", { name: "Open session panel" }); }
   get expandPanel() { return this.sessionPanel.getByRole("button", { name: "Expand panel" }); }

@@ -12,6 +12,7 @@ import type { AgentSession } from "../session.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { ProviderUsage } from "../provider-usage.ts";
 import type { WidgetFrame } from "../widgets.ts";
+export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string }
 export type Coordination = ReturnType<AgentSession["coordination"]>;
 export type Branch = ReturnType<AgentSession["branches"]>[number];
 /** Ce que le moteur offre des branches isolées de la session. */
@@ -42,6 +43,9 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
   | { type: "coordination" | "context" | "provider_usage"; id: string }
   | { type: "compact"; id: string; instructions?: string }
+  | { type: "btw_open"; id: string; text?: string }
+  | { type: "btw_send"; id: string; chat: string; text: string }
+  | { type: "btw_close"; id: string; chat: string }
   | { type: "branches"; id: string }
   | { type: "branch_diff"; id: string; agentId: string }
   | { type: "branch_settle"; id: string; agentId: string; action: "merge" | "discard" }
@@ -73,6 +77,7 @@ export type EngineMessage =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
   | { type: "branch_diff"; request: string; agentId: string; patch: string; truncated: boolean }
   | ({ type: "auth"; provider: string } & (AuthNotice | { state: "done" } | { state: "failed"; reason: string }))
@@ -115,6 +120,11 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   // Consigne facultative pour le résumeur : sa longueur est vérifiée par la compaction, qui en donne la raison.
   if (value.type === "compact" && (fields.instructions === undefined || typeof fields.instructions === "string"))
     return { type: "compact", id, ...(fields.instructions !== undefined ? { instructions: fields.instructions as string } : {}) };
+  if (value.type === "btw_open" && (value.text === undefined || typeof value.text === "string"))
+    return { type: "btw_open", id, text: value.text };
+  if (value.type === "btw_send" && typeof value.chat === "string" && typeof value.text === "string")
+    return { type: "btw_send", id, chat: value.chat, text: value.text };
+  if (value.type === "btw_close" && typeof value.chat === "string") return { type: "btw_close", id, chat: value.chat };
   if (value.type === "branches") return { type: "branches", id };
   if (value.type === "branch_diff" && agentId) return { type: "branch_diff", id, agentId };
   if (value.type === "branch_settle" && agentId && (fields.action === "merge" || fields.action === "discard")) return { type: "branch_settle", id, agentId, action: fields.action };

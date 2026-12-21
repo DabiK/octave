@@ -1,3 +1,4 @@
+import { createBtwFork, type BtwFork } from "./btw.ts";
 import type { KernelLauncher } from "./ports/kernel.ts";
 import { startAuthorizer } from "./infra/python-authorizer.ts";
 import { ForkWorkspace } from "./fork-workspace.ts";
@@ -368,6 +369,8 @@ export class AgentSession {
   private readonly decisions: DecisionService;
   private readonly reminders?: Reminders;
   private readonly mailbox: TeamMailbox;
+  private readonly btwNotes: string[] = [];
+  private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private admissions = 0;
   private active = false;
@@ -436,6 +439,7 @@ export class AgentSession {
         if (save && ++this.batches % (save.checkpointEvery ?? 1) === 0) await this.saveResume(save, undefined, true);
       },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
+      btwNotice: () => this.btwNotes.length ? "Notes from the BTW side chat (agent messages): " + JSON.stringify(this.btwNotes.splice(0)) : undefined,
       reminders: this.reminders, user: this.user, widgets: this.widgets, teamNotice: () => this.mailbox.notice("main"), deferFinish: () => this.deferFinish("main", this.modelCallBudget.used, this.reminders) });
     if (transcript) this.agent.subscribe(event => {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
@@ -1026,6 +1030,25 @@ export class AgentSession {
     return this.closing;
   }
 
+  /** Indépendant des enfants du tour. Le hub fournit l'identité de sa propre session. */
+  openBtw(parentId: string, chat: string, mask: (text: string) => string, sent: (text: string) => void): BtwFork {
+    if (this.closed) throw new AgentRunError("Session closed.");
+    if (this.subagents === "disabled") throw new AgentRunError("Subagents are disabled for this session.");
+    const source = this.agent.state.messages;
+    const fork = createBtwFork({
+      parent: this.agent, parentId, chat, mask, activity: () => this.closed ? "closed" : this.active ? "turn" : "idle",
+      send: text => { this.btwNotes.push(text); sent(text); },
+      messages: closeOpenCalls(this.compaction?.resumeMessages(source) ?? source, "The parent continues separately. This is an ephemeral side chat with fresh Python."),
+      cwd: this.runtime.cwd, launcher: this.options.childKernel, model: this.model, effort: this.effort,
+      stream: this.access.stream, resources: this.resources.prompt, displayChars: this.options.replDisplayChars,
+      maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry,
+    });
+    this.btwForks.add(fork);
+    return { ask: fork.ask, close: async () => {
+      try { await fork.close(); } finally { this.btwForks.delete(fork); }
+    } };
+  }
+
   private async shutdown(): Promise<void> {
     this.abort();
     let closeCopies = this.flushWidgetSave() ? 1 : 0;
@@ -1041,7 +1064,7 @@ export class AgentSession {
       await this.resumeSaving;
       closeCopies++;
     }
-    const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.children.values(), child => child.done)]);
+    const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.btwForks, fork => fork.close()), ...Array.from(this.children.values(), child => child.done)]);
     cleanup.push(...await this.disposeWorkspaces());
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();

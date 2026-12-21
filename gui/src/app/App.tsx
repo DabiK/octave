@@ -1,3 +1,4 @@
+import { Btw } from "../pages/session/Btw.tsx";
 import { AgentCapsule, Agents } from "../pages/session/Agents.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { replayJournal } from "../store/journal.ts";
@@ -147,6 +148,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const sessionId = state.session?.id ?? initialSession;
   const openSettings = () => navigate({ page: "settings" });
   // Keep the install status and any failure visible when switching pages during a download.
+  const closeBtw = useRequest(client);
   const discoveryRequest = useRequest(client);
   const offered = useRef(false);
   const past = useOtherSession(route, sessionId, launcher, home, homeError);
@@ -305,15 +307,23 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
               ) : (
                 <Boundary name="Composer">
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
-                  <Composer engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                  <Composer onBtw={() => openView("btw")} engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
                 </Boundary>
               )}
             </div>
           </div>
           {view !== "thread" && (
-            <LivePanel state={state} launcher={page === "session" ? launcher : undefined} turn={state.session?.activity === "turn"} view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
+            <LivePanel btw={!!state.btw} onEndBtw={async () => {
+              if (state.btw && !closeBtw.busy && await closeBtw.run({ type: "btw_close", chat: state.btw.id })) openThread(conversation);
+            }} state={state} launcher={page === "session" ? launcher : undefined} turn={state.session?.activity === "turn"} view={view} files={!!launcher} agents={agentRows(state).length} cells={state.cellCount} branches={state.session?.activity === "turn" ? state.branches?.length : undefined}
               onView={openView} onClose={() => openThread(conversation)}>
+              {view === "btw" && (
+                <Boundary name="Side chat">
+                  {state.btw ? <Btw key={state.btw.id} chat={state.btw} live={live} client={client} closeError={closeBtw.error} />
+                    : <div class="empty">{live ? "This chat has ended. Use /btw to start another." : "Connecting…"}</div>}
+                </Boundary>
+              )}
               {view === "agents" && (
                 <Boundary name="Agents">
                   <Agents store={store} state={state} live={live} agentId={agentId} onSelect={openAgents} onOpenCells={openCells} />

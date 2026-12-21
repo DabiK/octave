@@ -1,6 +1,7 @@
 // Accueil et lancement de sessions : demandes au lanceur local (gui/server), authentifiées par le secret de cette page.
 // Chaque moteur reçoit un nouveau droit d'accès, même quand la barre des sessions reste montée.
 
+import { parseSlash } from "../lib/commands.ts";
 import { SESSION_ID } from "../../session-id.ts";
 import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
@@ -35,10 +36,16 @@ export function parseHome(value: unknown): Home | undefined {
 
 /** Message saisi sur l'accueil, à envoyer une fois la nouvelle page connectée à son moteur. */
 export const PENDING = "octave:premier-message";
+let sideQuestion: { engine: string; session: string; text: string } | undefined;
 
 /** Le nom du moteur peut resservir après un redémarrage du lanceur. Vérifier aussi le journal quand le lien le nommait.
  * Le message attend le direct, puis quitte le stockage avant l'envoi pour qu'un rechargement ne le double pas. */
 export function takePending(engine: string, session: string): string | undefined {
+  if (sideQuestion?.engine === engine && sideQuestion.session === session) {
+    const question = sideQuestion.text;
+    sideQuestion = undefined;
+    return question;
+  }
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
     if (!fields(saved) || !text(saved.text) || saved.engine !== engine || (saved.session && saved.session !== session)) return;
@@ -124,8 +131,14 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
       if (!engine) throw new Error("Invalid launcher response.");
       const remember = () => {
+        sideQuestion = undefined;
         if (!options.message?.trim()) return;
         const session = target.pathname.split("/")[2];
+        if (parseSlash(options.message)?.name === "btw") {
+          if (!session) throw new Error("Open this session first, then use /btw.");
+          sideQuestion = { engine, session, text: options.message };
+          return;
+        }
         try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }
       };
       // Précédent ou Suivant : conserver la vue et remplacer l'entrée sans effacer le reste de l'historique.

@@ -135,6 +135,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   user?: UserChannel;
   /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
   widgets?: WidgetBoard;
+  btwNotice?: () => string | undefined;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
@@ -174,6 +175,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (notice) notices.push(teamNoticeText(notice));
     if (personal) notices.push(personal.text);
     if (initial) {
+      const btw = options.btwNotice?.();
+      if (btw) notices.push(btw);
       const userNotice = options.user?.notice();
       if (userNotice) notices.push(userNotice);
       const widgetNotice = options.widgets?.notice();

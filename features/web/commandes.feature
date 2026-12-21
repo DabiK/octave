@@ -11,7 +11,7 @@ Fonctionnalité: Commandes de la zone de saisie
     Étant donné un principal dont le fournisseur a mesuré le contexte à 117 900 jetons sur 400 000
     Et l'interface ouverte sur la session
     Quand je tape « / » dans la zone de saisie
-    Alors la zone de saisie propose les commandes « /compact », « /context » et « /help »
+    Alors la zone de saisie propose les commandes « /compact », « /context », « /help » et « /btw »
     Quand je ferme la liste des commandes par Échap
     Alors la zone de saisie ne propose plus de commande
     Quand je tape « /co » dans la zone de saisie
@@ -97,7 +97,7 @@ Fonctionnalité: Commandes de la zone de saisie
   Scénario: /help propose la liste des commandes
     Étant donné l'interface ouverte sur la session
     Quand j'envoie le message « /help »
-    Alors la zone de saisie propose les commandes « /compact », « /context » et « /help »
+    Alors la zone de saisie propose les commandes « /compact », « /context », « /help » et « /btw »
 
   Scénario: une commande inconnue reste dans la saisie, et l'avis offre de l'envoyer comme message
     Étant donné l'interface ouverte sur la session
@@ -124,3 +124,36 @@ Fonctionnalité: Commandes de la zone de saisie
     Alors la zone de saisie signale « Unknown command: /compcat. Type / to see commands. »
     Et la zone de saisie contient « /compcat »
     Et le fil ne montre aucun message
+
+  Scénario: discuter dans un aparté pendant le tour et après sa fin, puis effacer le fil
+    Étant donné un agent dont le tour attend sa prochaine décision
+    Et un moteur qui répond en aparté
+    Et l'interface ouverte sur la session
+    Et j'envoie le message « Relis la MR »
+    Et la page montre le tour en cours
+    Quand j'envoie le message « /btw Pourquoi SQLite ? »
+    Alors l'aparté affiche « Aparté 1 – Pourquoi SQLite ? »
+    Et le fil ne montre plus de réorientation en attente
+    Quand l'agent termine son tour sans lire d'autre réorientation
+    Et la session est de nouveau au repos
+    Et je demande en aparté « Et la concurrence ? »
+    Alors l'aparté affiche « Aparté 2 – Et la concurrence ? »
+    Et le fil ne montre que mon message « Relis la MR »
+    Quand je ferme l'aparté
+    Et j'envoie le message « /btw »
+    Alors l'aparté est vide
+
+  Scénario: une réorientation rendue ne se mélange pas à une question en aparté
+    Étant donné un agent dont le tour attend sa prochaine décision
+    Et un moteur qui répond en aparté
+    Et l'interface ouverte sur la session
+    Et j'envoie le message « Relis la MR »
+    Et je réoriente le tour avec « sois bref »
+    Et le fil montre la réorientation « sois bref » toujours en attente
+    Quand je tape « /btw Question privée » dans la zone de saisie
+    Et l'agent termine son tour sans lire d'autre réorientation
+    Alors la session est de nouveau au repos
+    Et la zone de saisie contient « /btw Question privée »
+    Quand je valide par Entrée la commande proposée
+    Alors l'aparté affiche « Aparté 1 – Question privée »
+    Et la zone de saisie contient de nouveau « sois bref » avec l'avis que le tour s'est terminé avant de la lire

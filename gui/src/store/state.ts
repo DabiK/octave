@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { BtwItem, Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -151,6 +151,7 @@ export interface AppState {
   /** Dernière analytique des fournisseurs lue dans le moteur : limites vues et consommation par modèle. */
   providerUsage: ProviderUsage | undefined;
   /** Branches isolées ouvertes, et le dernier diff lu. */
+  btw?: { id: string; busy: boolean; items: BtwItem[] };
   branches: Branch[] | undefined;
   diff: { agentId: string; patch: string; truncated: boolean } | undefined;
   /** Réorientations acceptées par le moteur que le journal n'a pas encore publiées : l'agent les lira à sa prochaine décision. */
