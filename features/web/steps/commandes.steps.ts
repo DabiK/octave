@@ -1,3 +1,4 @@
+import { BtwInbox } from "../../../src/btw-inbox.ts";
 // Étapes de commandes.feature : la liste des commandes de la zone de saisie, /compact et ce que le fil en dit.
 // Le faux moteur retient les demandes de compaction (support/compaction.ts) ; tout se vérifie dans la page.
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -88,7 +89,9 @@ Then("le fil ne dit pas {texte}", async function (this: OctaveWorld, text: strin
 });
 
 Given("un moteur qui répond en aparté", function (this: OctaveWorld) {
-  this.engine.bind({ openBtw() {
+  const btwInbox = new BtwInbox();
+  this.engine.beforeAnswer = () => { btwInbox.notice(); btwInbox.settle("delivered"); };
+  this.engine.bind({ btwInbox, openBtw() {
     let turns = 0;
     return { async ask(text: string) { return `Aparté ${++turns} – ${text}`; }, async close() {} };
   } });
@@ -109,4 +112,14 @@ When("je ferme l'aparté", async function (this: OctaveWorld) {
 
 Then("l'aparté est vide", async function (this: OctaveWorld) {
   await expect(this.app.btwThread).toHaveText("Ask a question about the main conversation.");
+});
+
+When("je transmets directement au principal {texte} depuis l'aparté", async function (this: OctaveWorld, text: string) {
+  await this.app.forwardBtw(text);
+});
+
+Then("le principal affiche le message BTW {texte} avec le statut {texte}", async function (this: OctaveWorld, text: string, status: string) {
+  await expect(this.app.btwMessage).toHaveCount(1);
+  await expect(this.app.btwMessage).toContainText(text);
+  await expect(this.app.btwMessage).toContainText(status);
 });

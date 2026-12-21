@@ -93,6 +93,10 @@ print("second-ok")`, true);
   assert.equal(fresh.btw.length, 0);
   await session.runTurn("continue");
   await session.runTurn("encore");
+  const reloaded = new Peer();
+  hub.attach(reloaded);
+  const receipt = reloaded.frames.findIndex(frame => frame.type === "btw_delivery");
+  assert.ok(receipt >= 0 && receipt < reloaded.frames.findIndex(frame => frame.type === "event" && JSON.stringify(frame).includes("continue")));
   assert.match(main[2]!, /conseil-transmis/);
   assert.doesNotMatch(main[3]!, /conseil-transmis/);
   assert.doesNotMatch(main.join("") + readFileSync(log.path, "utf8"), /question-privée|réponse-privée|premier-ok|second-ok/);
@@ -163,4 +167,93 @@ test("BTW refuse les envois concurrents et les identifiants périmés, puis igno
   await pause(0);
   assert.doesNotMatch(JSON.stringify(peer.btw), /duplicate|stale|late/);
   assert.notEqual(peer.btw.at(-1)!.chat, chat);
+});
+
+test("BTW garde une note en échec fournisseur, accuse sa remise une seule fois et ne double pas un envoi Python répété", { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-retry-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  const main: string[] = [];
+  let calls = 0;
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    const input = JSON.stringify(context.messages);
+    if (input.includes("question-latérale")) {
+      if (calls++ === 0) return reply(model, 'r = await parent.send("reprise-unique")\nassert r == await parent.send("reprise-unique")', true);
+      return reply(model, "ok");
+    }
+    main.push(input);
+    if (main.length === 1) throw new Error("offline");
+    return reply(model, "ok");
+  } }, selector, undefined, { cwd: root, maxModelCalls: 3, modelRetry: { enabled: false, maxRetries: 0, baseDelayMs: 0, maxAgentDelayMs: 0 } });
+  const hub = new EngineHub(session, log), peer = new Peer();
+  t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1", text: "question-latérale" }));
+  while (peer.btw.at(-1)?.busy) await pause(10);
+  await assert.rejects(session.runTurn("premier"));
+  const receipts = () => peer.frames.filter(frame => frame.type === "btw_delivery" && frame.status === "delivered");
+  assert.equal(receipts().length, 0);
+  await session.runTurn("réessai");
+  await session.runTurn("encore");
+  assert.match(main[1]!, /reprise-unique/);
+  assert.equal(main[0]!.split("reprise-unique").length, 2);
+  assert.doesNotMatch(main[2]!, /reprise-unique/);
+  assert.equal(receipts().length, 1);
+  assert.equal(peer.btw.filter(frame => frame.item?.role === "queued").length, 1);
+});
+
+test("BTW transmet directement pendant la réponse finale, avec reçu et sans appeler le modèle de l’aparté", { timeout: 15000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-live-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {}, secrets: ["secret-test-btw-12345"] });
+  const calls: string[] = [];
+  const peer = new Peer();
+  let hub: EngineHub;
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    calls.push(JSON.stringify(context.messages));
+    if (calls.length === 1) {
+      hub.handle(peer, JSON.stringify({ type: "btw_open", id: "1" }));
+      const chat = peer.btw.at(-1)?.chat;
+      for (const id of ["2", "3"]) hub.handle(peer, JSON.stringify({ type: "btw_forward", id, chat,
+        noteId: "40f52d7f-aeeb-4b11-a9eb-c3be46477650", text: "à transmettre secret-test-btw-12345" }));
+      hub.handle(peer, JSON.stringify({ type: "btw_close", id: "4", chat }));
+      return reply(model, "trop tôt");
+    }
+    return reply(model, "reçu");
+  } }, selector, undefined, { cwd: root });
+  hub = new EngineHub(session, log);
+  t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  hub.attach(peer);
+  assert.equal(await session.runTurn("initial"), "reçu");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.split("à transmettre").length, 2);
+  assert.doesNotMatch(calls[1]! + JSON.stringify(peer.frames), /secret-test-btw-12345/);
+  assert.deepEqual(peer.frames.filter(frame => frame.type === "btw_delivery").map(frame => frame.status), ["queued", "delivered"]);
+  assert.doesNotMatch(readFileSync(log.path, "utf8"), /à transmettre/);
+});
+
+test("BTW borne la file et signale un dépassement définitif sans bloquer les transmissions suivantes", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-btw-limit-"));
+  const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
+  const calls: string[] = [];
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    calls.push(JSON.stringify(context.messages));
+    if (calls.length > 1) return reply(model, "ok");
+    session.btwInbox.send("chat", "arrivée tardive");
+    const events = createAssistantMessageEventStream();
+    const error: AssistantMessage = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+      stopReason: "error", timestamp: Date.now(), errorMessage: "400 This model's maximum context length is 12000 tokens. However, your messages resulted in 15000 tokens",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    events.push({ type: "error", reason: "error", error });
+    events.end();
+    return events;
+  } }, selector, undefined, { cwd: root });
+  const hub = new EngineHub(session, log), peer = new Peer();
+  t.after(async () => { hub.close("done"); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  hub.attach(peer);
+  const noteId = session.btwInbox.send("chat", "trop-long-" + "a".repeat(18000));
+  assert.throws(() => session.btwInbox.send("chat", "b".repeat(18000)), /queue/i);
+  await assert.rejects(session.runTurn("premier"));
+  assert.ok(peer.frames.some(frame => frame.type === "btw_delivery" && frame.noteId === noteId && frame.status === "overflow"));
+  await session.runTurn("suite");
+  assert.doesNotMatch(calls[1]!, /trop-long-/);
+  assert.match(calls[1]!, /arrivée tardive/);
 });

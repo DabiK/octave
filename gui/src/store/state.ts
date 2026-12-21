@@ -1,5 +1,5 @@
 // État de l'interface, réduit des trames du moteur. Les vues ne lisent que lui.
-import type { BtwItem, Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
+import type { BtwStatus, BtwItem, Frame, Activity, AuthStep, Branch, ContextBreakdown, ContextGauge, Coordination, ProviderUsage, PythonValue, Settings, TaskResult, VariablesSnapshot } from "../protocol/frames.ts";
 
 export type AgentStatus = "running" | "done" | "error" | "cancelled";
 export interface AgentInfo {
@@ -78,6 +78,7 @@ export type ThreadItem =
   | { kind: "wake"; key: string; turnId: string | null; widgets: { id: string; events: number }[] }
   | { kind: "failure"; key: string; turnId: string; reason: string }
   | { kind: "interrupted"; key: string; turnId: string | null; lost?: boolean }
+  | { kind: "btw"; key: string; noteId: string; text: string; status: BtwStatus }
   | { kind: "note"; key: string; text: string }
   /**
    * Réflexion lisible d'un message de l'agent, reçue en direct seulement : le journal ne la garde pas.

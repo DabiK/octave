@@ -1,3 +1,4 @@
+import type { BtwInbox } from "./btw-inbox.ts";
 import type { UserChannel } from "./user-channel.ts";
 import type { WidgetBoard } from "./widgets.ts";
 import type { Reminders } from "./reminders.ts";
@@ -9,7 +10,7 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MODEL_CALL_LIMIT_MESSAGE } from "./agent-run.ts";
-import { DEFAULT_MODEL_RETRY, withModelRetry } from "./model-retry.ts";
+import { DEFAULT_MODEL_RETRY, providerFailure, withModelRetry } from "./model-retry.ts";
 import type { ModelRetryPolicy, RetryCoordinator } from "./model-retry.ts";
 import { thinkingPolicy } from "./models.ts";
 import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
@@ -135,7 +136,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   user?: UserChannel;
   /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
   widgets?: WidgetBoard;
-  btwNotice?: () => string | undefined;
+  btwInbox?: BtwInbox;
   teamNotice?: () => TeamNotice | undefined;
   /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
   deferFinish?: () => { unread: number; reminder: boolean } | undefined;
@@ -175,7 +176,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (notice) notices.push(teamNoticeText(notice));
     if (personal) notices.push(personal.text);
     if (initial) {
-      const btw = options.btwNotice?.();
+      const btw = options.btwInbox?.notice();
       if (btw) notices.push(btw);
       const userNotice = options.user?.notice();
       if (userNotice) notices.push(userNotice);
@@ -249,10 +250,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const late = (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
         && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);
       const lateAnswer = options.user?.hasUnread && late;
+      // Un envoi en cours de génération n'était pas dans le contexte de cette réponse.
+      const lateBtw = options.btwInbox?.pending.length && late;
       // Un clic de widget qui demande le réveil de l'agent (`wake`) est repris dans le tour, mais ne corrige pas la demande :
       // une remise prête part telle quelle, et le moteur ouvre le tour réveillé après celui-ci.
       const lateWake = options.widgets?.wakePending && late && !options.completion!.submitted;
-      if ((agent.hasQueuedMessages() || lateAnswer || lateWake) && !signal?.aborted) {
+      if ((agent.hasQueuedMessages() || lateAnswer || lateBtw || lateWake) && !signal?.aborted) {
         options.completion!.reset();
         return { action: "continue" };
       }
@@ -286,7 +289,15 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, instructions(currentModel)), streamOptions], undefined, cwd);
     },
   });
-  agent.subscribe(event => { if (event.type === "agent_end") runtime.images.clear(); });
+  agent.subscribe(event => {
+    if (event.type === "agent_end") runtime.images.clear();
+    if (event.type === "message_end" && event.message.role === "assistant" && options.btwInbox) {
+      const message = event.message;
+      if (message.stopReason === "stop" || message.stopReason === "toolUse") options.btwInbox.settle("delivered");
+      // Le transport a déjà tenté sa récupération. Ne pas bloquer tous les tours avec la même tranche.
+      else if (providerFailure(message)?.category === "context_overflow") options.btwInbox.settle("overflow");
+    }
+  });
   if (options.resume) agent.sessionId = options.resume.sessionId;
   if (observe) {
     observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,

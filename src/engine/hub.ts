@@ -26,7 +26,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw" | "btwInbox">>;
 interface HubOptions {
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
@@ -37,6 +37,8 @@ interface HubOptions {
 export const BRANCH_DIFF_BYTES = 256 * 1024;
 
 export class EngineHub {
+  /** Seuls les messages explicitement transmis survivent dans le fil principal, en mémoire. */
+  private readonly btwDeliveries = new Map<string, { seq: number; frame: Extract<EngineMessage, { type: "btw_delivery" }> }>();
   private btw?: { chat: string; fork: BtwFork; busy: boolean; items: BtwItem[] };
   private readonly peers = new Map<EnginePeer, number>();
   private peerGeneration = 0;
@@ -94,9 +96,30 @@ export class EngineHub {
   }
 
   bindSession(session: EngineSession, unavailableReason?: string): void {
-    if (session !== this.session) this.closeBtw();
+    if (session !== this.session) {
+      this.session?.btwInbox?.connect(undefined);
+      this.btwDeliveries.clear();
+      this.closeBtw();
+    }
     this.session = session;
     this.unavailableReason = unavailableReason;
+    session.btwInbox?.connect(({ chat, noteId, text }, status) => {
+      const current = this.btw;
+      const masked = this.log.mask(text);
+      if (current?.chat === chat) {
+        if (status === "queued") {
+          const item: BtwItem = { role: "queued", noteId, text: masked, status };
+          current.items.push(item);
+          this.broadcast({ type: "btw", chat, busy: current.busy, item });
+        } else {
+          const item = current.items.find(row => row.noteId === noteId);
+          if (item) item.status = status;
+        }
+      }
+      const receipt = { type: "btw_delivery" as const, noteId, text: masked, status };
+      this.btwDeliveries.set(noteId, { seq: this.btwDeliveries.get(noteId)?.seq ?? this.log.lastSeq, frame: receipt });
+      this.broadcast(receipt);
+    });
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
     session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)), () => this.wake());
   }
@@ -199,13 +222,23 @@ export class EngineHub {
   }
 
   /** Fil temporaire hors journal. Les réponses tardives d'un fil fermé restent sans effet. */
-  private btwCommand(command: Extract<EngineControlCommand, { type: "btw_open" | "btw_send" | "btw_close" }>): void {
+  private btwCommand(command: Extract<EngineControlCommand, { type: "btw_open" | "btw_send" | "btw_forward" | "btw_close" }>): void {
     if (command.type !== "btw_open" && this.btw?.chat !== command.chat) throw new AgentRunError("This side chat has ended.");
     if (command.type === "btw_close") { this.closeBtw(); return; }
     if (!this.session?.openBtw || this.activity === "closed") throw new AgentRunError("Side chat unavailable.");
     if (this.unavailableReason) throw new AgentRunError(this.unavailableReason);
     const text = command.text;
     if (text !== undefined && (!text.trim() || text.length > MAX_CELL_CHARS)) throw new AgentRunError("Message is empty or too long.");
+    if (command.type === "btw_forward") {
+      const inbox = this.session.btwInbox;
+      if (!inbox || !SESSION_ID_PATTERN.test(command.noteId)) throw new AgentRunError("Invalid or unavailable side message.");
+      const masked = this.log.mask(command.text.trim());
+      const previous = this.btwDeliveries.get(command.noteId);
+      if (previous && (previous.frame.text !== masked || !this.btw?.items.some(row => row.noteId === command.noteId)))
+        throw new AgentRunError("Message ID already used.");
+      if (!previous) inbox.send(command.chat, masked, command.noteId);
+      return;
+    }
     const chat = this.btw?.chat ?? randomUUID();
     const publish = (item?: BtwItem) => {
       const current = this.btw;
@@ -214,8 +247,7 @@ export class EngineHub {
       this.broadcast({ type: "btw", chat, busy: current.busy, item });
     };
     if (!this.btw) {
-      const fork = this.session.openBtw(this.log.identity.sessionId, chat, value => this.log.mask(value),
-        message => publish({ role: "queued", text: this.log.mask(message) }));
+      const fork = this.session.openBtw(this.log.identity.sessionId, chat, value => this.log.mask(value));
       this.btw = { chat, fork, busy: false, items: [] };
     }
     if (text === undefined) { publish(); return; }
@@ -233,7 +265,7 @@ export class EngineHub {
   }
 
   private controlCommand(peer: EnginePeer, command: EngineControlCommand): void {
-    if (command.type === "btw_open" || command.type === "btw_send" || command.type === "btw_close") {
+    if (command.type === "btw_open" || command.type === "btw_send" || command.type === "btw_forward" || command.type === "btw_close") {
       try {
         this.btwCommand(command);
         this.send(peer, { type: "ack", id: command.id, ok: true });
@@ -445,6 +477,17 @@ export class EngineHub {
     // Lecture et abonnement dans le même tour de la boucle, même si le transport met les trames en file.
     // Sans événement relu, live reprend le curseur du client (borné au journal) : un client qui suit live.seq ne recule pas.
     let seq = Math.min(since, this.log.lastSeq);
+    // Replacer les messages au point du premier envoi, même si la confirmation est arrivée plus tard.
+    const receipts = this.btwDeliveries.values();
+    let next = receipts.next();
+    const replayBtw = () => {
+      while (!next.done && next.value.seq <= seq) {
+        if (!this.send(peer, next.value.frame, false)) return false;
+        next = receipts.next();
+      }
+      return true;
+    };
+    if (!replayBtw()) return;
     // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
     if (since) for (const result of this.results.get(since) ?? []) if (!this.send(peer, result)) return;
     for (const line of readFileSync(this.log.path, "utf8").split("\n").slice(0, -1)) {
@@ -453,6 +496,7 @@ export class EngineHub {
       if (!this.send(peer, { type: "event", event })) return;
       seq = event.seq;
       for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
+      if (!replayBtw()) return;
     }
     if (!this.send(peer, { type: "live", seq })) return;
     this.peers.set(peer, ++this.peerGeneration);
@@ -581,6 +625,7 @@ export class EngineHub {
 
   close(reason: string): void {
     this.closing = reason;
+    this.session?.btwInbox?.connect(undefined);
     this.closeBtw();
     clearTimeout(this.wakeTimer);
     this.wakeTimer = undefined;

@@ -216,6 +216,12 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
       </div>
     );
     case "interrupted": return <div key={item.key} class="aside">{item.lost || archived ? "Turn interrupted." : "Turn interrupted. History and Python state are preserved."}</div>;
+    case "btw": return (
+      <article key={item.key} class={item.status === "queued" ? "bubble pending" : "bubble"} aria-label="Message from BTW">
+        <div class="muted small" role="status">BTW · {item.status === "overflow" ? "Not delivered · Context full. Resend a shorter message." : item.status === "delivered" ? "Delivered" : "Queued"}</div>
+        <span class="pre-wrap">{item.text}</span>
+      </article>
+    );
     case "note": return <div key={item.key} class="aside">{item.text}</div>;
     case "thinking": return <ThinkingStep key={item.key} item={item} store={store} agentId={agentId} onGrow={onGrow} />;
     case "compaction": return <div key={item.key} class="aside">{compactionNote(item)}</div>;
