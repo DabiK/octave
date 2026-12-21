@@ -13,9 +13,11 @@ continue avec le même Python et ses variables.
 ## Répartition entre Pi et Octave
 
 Octave utilise les fonctions publiques `findCutPoint` et `compact` de
-`@earendil-works/pi-coding-agent`. Pi choisit la coupure, actualise la synthèse
-précédente et, si la coupure traverse un tour, peut résumer séparément le début
-de ce tour. Octave ajuste la coupure pour préserver les demandes protégées,
+`@earendil-works/pi-coding-agent`. Pi choisit la coupure et actualise la synthèse
+précédente. Un seul appel couvre tout le passé retiré, même si la coupure
+traverse un tour. Un passé trop grand pour cet appel (de la moitié à 70 % de la fenêtre selon sa taille)
+est résumé en commençant par le plus ancien ; Octave recommence sur la suite tant
+que la vue dépasse le filet. Octave ajuste la coupure pour préserver les demandes protégées,
 les lots d’outils et les images en attente. Un lot clos trop volumineux peut
 passer dans l’archive dès le premier dépassement du seuil interactif.
 
@@ -76,7 +78,11 @@ pendant ce délai. Le moteur évite aussi de répéter une tentative automatique
 
 La marge de sécurité vaut 10 % de la fenêtre, au maximum 8 192 jetons, ajustée si le seuil d’invitation est très haut. Le déclenchement automatique utilise la plus petite valeur entre le seuil configuré et la fenêtre moins cette réserve. La jauge se fonde sur le dernier usage connu, y compris si le modèle change. Les ajouts sont estimés par la longueur du JSON divisée par quatre. Une sortie très volumineuse peut dépasser la marge. Un contexte trop grand pour la synthèse est refusé.
 
-Chaque synthèse utilise un ou deux appels du modèle courant, décomptés du quota de la session. Les deux appels partagent un délai de 60 secondes et une seule publication. Si le quota ne permet pas deux synthèses suivies d’un appel agent, Octave demande une synthèse unique. Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
+Chaque synthèse publiée utilise un seul appel du modèle courant, décompté du quota de la session, avec l’effort de raisonnement de la session. Elle dispose de 180 secondes. En session interactive, elle demande au plus 32 768 jetons de sortie, dans la limite du modèle et de la moitié de la place estimée libre dans la fenêtre : chez la plupart des fournisseurs, le raisonnement compte dans cette sortie.
+
+La consigne demande 8 192 caractères au plus. Les modèles dépassent souvent cette longueur : Octave publie telle quelle une synthèse de 16 384 caractères au plus. Au-delà, ou si la vue dépassait le filet, il garde les lignes entières du début et de la fin, et une ligne signale la coupe. Le texte complet reste lisible par la référence d’archive citée en tête de la synthèse, et c’est lui qui sert de base à la synthèse suivante, y compris après une reprise si l’archive est disponible. Une synthèse vide, ou trop longue et sans saut de ligne où couper, est refusée (`summary_size_refused`), comme une synthèse interrompue par le fournisseur (`summary_incomplete`).
+
+Après une expiration, le tour peut continuer avec la dernière vue valide. Une réponse tardive ne la remplace pas. Une interruption globale reste prioritaire. Les réponses partielles interrompues avant exécution d’un outil sont exclues de la projection. Pour une vraie exécution, la synthèse attend un lot complet avec ses résultats.
 
 Si le fournisseur refuse le contexte avant le premier fragment de réponse,
 Octave peut forcer une compaction malgré le délai entre deux tentatives.
