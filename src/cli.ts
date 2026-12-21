@@ -47,7 +47,7 @@ For openai, use /login openai (ChatGPT) or OPENAI_API_KEY. For openai-codex, use
 opencode-go uses OPENCODE_GO_API_KEY first, then OPENCODE_API_KEY. Logins are stored in HARNESS_AUTH_DIR (default ~/.harness).
 Chat starts without a key so you can use /login. Authentication is required before any call. Octave loads .env.local if present.
 In python_repl, use await task.models(), h = await task.spawn('task', name='analysis', model='provider/model'), await task.wait(h, timeout=1).
-By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set it to 'max'.
+By default, the main agent and all children request max reasoning. Use /effort in chat to adjust it. Effective effort depends on the model. At spawn, omit thinking to inherit it or set another level.
 OCTAVE_MAX_CONCURRENT_CHILDREN=${LIMITS.concurrent} and OCTAVE_MAX_CHILDREN=${LIMITS.children} set the limits on concurrent child agents and on launches per request. Output uses the native model/provider limit. The harness sets no call cap or global timeout. Press Ctrl-C to stop.`;
 
 async function main(): Promise<void> {

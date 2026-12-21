@@ -1473,7 +1473,7 @@ export class AgentSession {
     for (const key of Object.keys(args)) {
       if (!["name", "model", "thinking", "access", "team_brief"].includes(key)) throw new AgentRunError(`Unsupported spawn option: ${key}.`);
     }
-    if (args.thinking !== undefined && args.thinking !== "max") throw new AgentRunError("Shared policy: set thinking='max' or omit thinking. All other levels are rejected.");
+    if (args.thinking !== undefined && !EFFORT_LEVELS.includes(args.thinking as ModelThinkingLevel)) throw new AgentRunError(`Invalid thinking level. Choose one of ${EFFORT_LEVELS.join(", ")}.`);
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Child prompt is empty or too long.");
     const checkAdmission = () => {
       if (!this.acceptingChildren || this.stopped || this.turnInterrupted || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
@@ -1499,7 +1499,7 @@ export class AgentSession {
     }
     const inherited = owner?.model ?? this.model;
     const brief = teamBrief(args.team_brief);
-    const effort = args.thinking === "max" ? "max" : owner?.effort ?? this.effort;
+    const effort = args.thinking as ModelThinkingLevel | undefined ?? owner?.effort ?? this.effort;
     const actor = owner?.runtime ?? this.runtime;
     let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     let routing: Route | undefined;
@@ -1685,6 +1685,7 @@ export class AgentSession {
       child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
+      this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${child.model.provider}/${child.model.id}`, contextWindow: child.model.contextWindow, ...thinkingPolicy(child.model, child.effort) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {

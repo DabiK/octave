@@ -187,7 +187,8 @@ For method details, use help(task.spawn)."""
                     constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
         """Start an agent with a fresh Python environment and return its handle after admission.
 
-        Omit the objective to forward the exact request. Omit model for automatic routing if available, otherwise inherit. Inspect h.model and h.routing. Effort defaults to inherited.
+        Omit objective to forward the exact request. Omit model to route or inherit. Inspect h.model, h.routing.
+        thinking: off, minimal, low, medium, high, xhigh, max. Omit to inherit.
         keep=True keeps the worker available for task.follow_up during this request and occupies a slot.
         cwd selects an existing directory, absolute or relative to the parent's initial directory.
         Set team_brief at launch to make the mission visible to the team.

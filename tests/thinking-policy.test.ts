@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { AgentSession } from "../src/session.ts";
+import { inspectSession, SessionLog } from "../src/session-log.ts";
 import { createModelAccess, DEFAULT_MODEL, thinkingPolicy } from "../src/models.ts";
 
 const catalog = createModelAccess({ OPENCODE_GO_API_KEY: "test-go", OPENAI_API_KEY: "test-openai" });
@@ -67,47 +68,61 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
   } finally { await session.close(); }
 });
 
-test("principal et enfants : défaut/explicite max, autre niveau refusé, limite modèle visible partout", { timeout: 15000 }, async () => {
+test("principal et enfants : effort hérité ou choisi au lancement, adapté au modèle et visible partout", { timeout: 15000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "harness-effort-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "one-shot", model: DEFAULT_MODEL });
   const observed: Record<string, unknown>[] = [];
   const levels = new Map<string, unknown>();
   const calls: string[] = [];
   const session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
-    const policy = thinkingPolicy(model);
-    assert.equal(options?.reasoning, policy.effectiveThinkingLevel === "off" ? undefined : policy.effectiveThinkingLevel);
-    calls.push(model.id);
-    if (model.id === "o3") assert.equal(options?.reasoning, "high");
+    calls.push(`${model.id} ${options?.reasoning ?? "off"}`);
     if (context.messages.some(m => m.role === "toolResult")) {
       assert.ok(context.messages.filter(m => m.role === "toolResult").every(m => !m.isError), JSON.stringify(context));
     }
     return reply(model, [{ type: "text", text: "ok" }]);
-  } }, DEFAULT_MODEL, undefined, { onTrace: event => observed.push(event), onAgent: (agent, id) => levels.set(id, agent.state.thinkingLevel) });
+  } }, DEFAULT_MODEL, undefined, { onTrace: event => { observed.push(event); log.onTrace(event); }, onAgent: (agent, id) => levels.set(id, agent.state.thinkingLevel) });
   try {
     assert.equal(session.agent.state.thinkingLevel, "max");
     const result = await session.runtime.execute(`
-for level in ['off','minimal','low','medium','high','xhigh',42]:
+for level in ['wat','',42]:
     try:
         await task.spawn('task',name='rejected',thinking=level)
     except RuntimeError as error:
-        assert "thinking='max'" in str(error)
+        assert 'Invalid thinking level. Choose one of off, minimal, low, medium, high, xhigh, max.' in str(error)
     else:
-        raise AssertionError('other level accepted')
+        raise AssertionError('invalid level accepted')
 a = await task.spawn('default',name='default')
 b = await task.spawn('explicit',name='explicit',thinking='max')
 c = await task.spawn('limited',name='limited',model='openai/o3')
 d = await task.spawn('no-reasoning',name='plain',model='openai/gpt-4.1-mini',thinking='max')
 rows = await task.wait([a,b,c,d],timeout=10)
 assert all(row.status == 'unstructured' for row in rows), rows
+e = await task.spawn('low',name='low',thinking='low')
+f = await task.spawn('unsupported',name='unsupported',thinking='medium')
+g = await task.spawn('medium',name='medium',model='openai/o3',thinking='medium')
+rows = await task.wait([e,f,g],timeout=10)
+assert all(row.status == 'unstructured' for row in rows), rows
 `);
     assert.equal(result.status, "ok", JSON.stringify(result));
     assert.equal(await session.run("parent"), "ok");
-    assert.deepEqual([...levels.values()].sort(), ["high", "max", "max", "max", "off"]);
-    assert.equal(calls.length, 5);
+    // Niveaux demandé puis effectif : medium n'existe pas pour DeepSeek, Pi prend high, comme pour le principal.
+    const expected = { main: ["max", "max"], default: ["max", "max"], explicit: ["max", "max"], limited: ["max", "high"], plain: ["max", "off"],
+      low: ["low", "low"], unsupported: ["medium", "high"], medium: ["medium", "medium"] };
+    const names = new Map<unknown, unknown>([["main", "main"], ...observed.filter(e => e.type === "child_admitted").map(e => [e.agentId, e.name] as const)]);
+    assert.deepEqual(Object.fromEntries([...levels].map(([id, level]) => [names.get(id), level])),
+      Object.fromEntries(Object.entries(expected).map(([name, [, effective]]) => [name, effective])));
+    assert.deepEqual(calls.sort(), ["deepseek-v4.1-flash high", "deepseek-v4.1-flash low", "deepseek-v4.1-flash max", "deepseek-v4.1-flash max",
+      "deepseek-v4.1-flash max", "gpt-4.1-mini off", "o3 high", "o3 medium"]);
     for (const type of ["agent_created", "model_input"]) {
       const events = observed.filter(e => e.type === type);
-      assert.equal(events.length, 5);
-      assert.ok(events.every(e => e.requestedThinkingLevel === "max"));
-      assert.deepEqual(events.map(e => e.effectiveThinkingLevel).sort(), ["high", "max", "max", "max", "off"]);
+      assert.equal(events.length, 8);
+      assert.deepEqual(Object.fromEntries(events.map(e => [names.get(e.agentId), [e.requestedThinkingLevel, e.effectiveThinkingLevel]])), expected);
     }
+    log.finish("finished");
+    const { main: _main, ...workers } = (await inspectSession(root, log.identity.sessionId)).workers;
+    const { main: _policy, ...children } = expected;
+    assert.deepEqual(Object.fromEntries(Object.values(workers).map(w => [w.name, [w.requestedThinkingLevel, w.effectiveThinkingLevel]])), children, "journal");
   } finally { await session.close(); }
 });
 

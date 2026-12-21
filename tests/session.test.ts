@@ -467,7 +467,7 @@ await fails(rlm.spawn('task', name='unknown', model='openai/not-in-catalog'), 'U
 await fails(rlm.spawn('task', name='provider', model='anthropic/claude'), 'Provider anthropic is not configured')
 await fails(rlm.collect('unknown-child'), 'Unknown child agent')
 await fails(rlm.spawn('task', name='cwd', cwd='/tmp'), 'Unsupported spawn option')
-await fails(rlm.spawn('task', name='thinking', thinking='high'), 'thinking')
+await fails(rlm.spawn('task', name='thinking', thinking='wat'), 'thinking')
 models = await rlm.find_models('gpt-4.1', limit=3)
 assert models and all(m.provider == 'openai' for m in models)
 failed = await rlm.spawn('failure', name='failed')
