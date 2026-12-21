@@ -14,5 +14,5 @@ const common = {
 /** `npm run check:web` et `npm run check` : toutes les fonctionnalités de la page. */
 export default { ...common, paths: ["features/web/**/*.feature"] };
 
-/** `npx cucumber-js -p cible features/web/fil.feature:12` : seulement les chemins donnés. */
-export const cible = common;
+/** `npx cucumber-js -p cible features/web/fil.feature:12` : seulement les chemins donnés, un scénario à la fois. */
+export const cible = { ...common, parallel: 0 };

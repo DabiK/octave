@@ -164,10 +164,11 @@ test("une préparation annulée tue la commande qui ignore SIGTERM", { timeout: 
   const directory = mkdtempSync(join(tmpdir(), "octave-sigterm-")), ready = join(directory, "prêt");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const controller = new AbortController();
+  t.after(() => controller.abort());
   const running = runCommand(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], ''); setInterval(() => {}, 1000)", ready],
     { cwd: localKernelRoot, signal: controller.signal });
   // L'annulation ne part qu'une fois SIGTERM ignoré : sur une machine chargée, un délai fixe ne le garantit pas.
-  // Si la commande meurt avant, ou si le test expire, l'attente s'arrête : sinon ce fichier ne se terminerait jamais.
+  // Si la commande meurt avant, ou si le test expire, l'attente et la commande s'arrêtent : sinon ce fichier ne se terminerait jamais.
   while (!existsSync(ready)) await Promise.race([running, delay(20, undefined, { signal: t.signal })]);
   const started = Date.now();
   controller.abort();
