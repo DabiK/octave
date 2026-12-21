@@ -106,6 +106,8 @@ export interface AppState {
   /** Fin reçue en direct, pour le dernier état de la capsule. */
   lastSettledAgent?: string;
   thread: ThreadItem[];
+  /** Le principal a répondu et son modèle n'a pas été rappelé : si le tour reste ouvert, il attend ses workers. */
+  replied?: boolean;
   /** Dernière prise de parole en direct, déjà présente dans le fil. */
   latestUpdate?: AgentUpdate;
   /** Conversation de chaque sous-agent : consignes reçues, réponses, cellules et délégations, comme le fil du principal. */

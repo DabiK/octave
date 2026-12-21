@@ -56,6 +56,13 @@ export function writeLive(engine: FakeEngine, text: string, agentId = "main"): v
   relay(engine, agentId)({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text }] } });
 }
 
+/** Réponse libre complète : comme dans la vraie session, le journal la note, puis le direct la relaie. */
+export function replyLive(engine: FakeEngine, text: string, agentId = "main"): void {
+  const event = { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } };
+  engine.agentEvent(event, agentId);
+  relay(engine, agentId)(event);
+}
+
 /** Point d'attente de la réflexion : le message ne se termine qu'à l'étape « l'agent finit sa réflexion ». */
 export const LIVE_THINKING = "réflexion en cours";
 

@@ -252,6 +252,7 @@ function journal(state: AppState, event: JournalEvent): void {
       endThinking(state, agentId);
       const info = state.agents[agentId];
       if (info) delete info.retry;
+      if (main) state.replied = false;
       // Un rappel peut prolonger une réponse libre sans nouvelle consigne du parent.
       if (!main && info?.status === "running" && info.endedAt && !info.resultStatus) {
         delete info.endedAt;
@@ -346,6 +347,7 @@ function journal(state: AppState, event: JournalEvent): void {
     case "assistant_message": {
       delete state.streaming[agentId];
       if (state.agents[agentId]) delete state.agents[agentId]!.retry;
+      if (main) state.replied = data.stopReason === "stop";
       const message = excerpt(data.excerpt);
       if (!message?.text.trim()) break;
       if (!main) {

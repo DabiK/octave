@@ -228,6 +228,13 @@ function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onO
   }
 }
 
+/** Ce que fait le principal pendant son tour : il réfléchit, ou il a répondu et attend ces workers. */
+function activity(awaited: string[]): string {
+  if (!awaited.length) return "Thinking…";
+  const who = awaited.length > 3 ? `${awaited.length} agents` : new Intl.ListFormat("en").format(awaited);
+  return `${who} ${awaited.length > 1 ? "are" : "is"} working…`;
+}
+
 function atEnd(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 80;
 }
@@ -252,7 +259,8 @@ export function Thread({ store, state, live, waiting, updateTarget, onUpdateShow
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const running = state.cellOrder.some(key => state.cells[key]?.status === "running");
+  const running = state.cellOrder.some(key => state.cells[key]?.agentId === "main" && state.cells[key].status === "running");
+  const awaited = state.replied ? Object.values(state.agents).filter(agent => agent.parentId === "main" && working(agent)).map(agent => agent.name) : [];
   const streaming = state.streaming[agentId];
   // Une réflexion en cours dit déjà que l'agent réfléchit.
   const thinking = items.some(item => item.kind === "thinking" && item.live);
@@ -334,7 +342,7 @@ export function Thread({ store, state, live, waiting, updateTarget, onUpdateShow
         ))}
         {streaming && store && <StreamingResponse key={agentId} store={store} agentId={agentId} onGrow={followEnd} />}
         {who?.retry && live ? <div class="aside" role="status">{retryNotice(who.retry)}</div> : <>
-          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">Thinking…</div>}
+          {main && state.session?.activity === "turn" && !streaming && !running && !thinking && live && <div class="aside">{activity(awaited)}</div>}
           {!main && who && working(who) && !streaming && live && <div class="aside">{who.name} is working…</div>}
         </>}
       </section>

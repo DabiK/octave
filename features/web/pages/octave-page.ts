@@ -35,6 +35,12 @@ export class OctavePage {
     await expect(this.sidebar.ready).toBeVisible();
   }
 
+  /** Recharge pendant un tour : la session n'est pas au repos, la saisie sert à réorienter. */
+  async reloadDuringTurn(): Promise<void> {
+    await this.page.reload();
+    await expect(this.composer.message).toHaveAttribute("placeholder", /^Steer this turn/);
+  }
+
   /** Titre de la session, en haut de la page : le premier message de la conversation. */
   get title() { return this.page.getByRole("heading", { level: 1 }); }
 
