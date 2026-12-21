@@ -46,7 +46,8 @@ export function cellChannels(cell: CellResult): Record<Channel, string> {
 export function clip(text: string, limit: number, reason: string, total = text.length): { text: string; omitted: number } {
   if (total <= limit) return { text, omitted: 0 };
   const mark = (omitted: number) => `\n[... ${omitted} UTF-16 code units ${reason} ...]\n`;
-  const room = Math.max(0, limit - mark(total).length);
+  const room = limit - mark(total).length;
+  if (room < 0) return { text: "", omitted: total };
   const half = Math.floor(room / 2);
   // A surrogate pair cut in two is dropped whole.
   const head = text.slice(0, room - half).replace(/[\uD800-\uDBFF]$/, "");
@@ -60,7 +61,6 @@ interface PendingCell {
   internal: boolean;
   onDisplay?: (data: Record<string, unknown>) => void;
   captured: Record<Channel, { text: string; received: number }>;
-  traceback: string[];
   resolve: (value: CellResult) => void;
   reject: (error: Error) => void;
   interruptDeadline?: ReturnType<typeof setTimeout>;
@@ -270,7 +270,6 @@ export class PythonRuntime {
         this.capture(pending, "error.ename", event.ename);
         this.capture(pending, "error.evalue", event.evalue);
         this.capture(pending, "error.traceback", event.traceback.join(""));
-        pending.traceback = event.traceback;
       } else if (event.event === "done") {
         clearTimeout(pending.interruptDeadline);
         pending.value.status = event.status;
@@ -371,16 +370,14 @@ export class PythonRuntime {
   }
 
   /** Write the bounded channels into the cell. Returns lengths of original output, marks excluded. */
-  private settle({ value, captured, traceback }: PendingCell) {
+  private settle({ value, captured }: PendingCell) {
     const kept = Object.fromEntries(CHANNELS.map(channel =>
       [channel, clip(captured[channel].text, MAX_CELL_CHARS, "lost: capture limit", captured[channel].received)])) as Record<Channel, ReturnType<typeof clip>>;
     value.stdout = kept.stdout.text;
     value.stderr = kept.stderr.text;
     value.result = kept.result.text;
     if (value.errorType !== undefined) {
-      // Intact entries stay separate: the live relay keeps the shortest ones first.
-      value.error = { ename: kept["error.ename"].text, evalue: kept["error.evalue"].text,
-        traceback: kept["error.traceback"].omitted ? [kept["error.traceback"].text] : traceback };
+      value.error = { ename: kept["error.ename"].text, evalue: kept["error.evalue"].text, traceback: [kept["error.traceback"].text] };
     }
     const lost = CHANNELS.filter(channel => kept[channel].omitted > 0);
     value.truncated = lost.length > 0;
@@ -421,7 +418,7 @@ export class PythonRuntime {
       const result = new Promise<CellResult>((resolve, reject) => {
         this.pending = {
           value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
-          internal, onDisplay, resolve, reject, traceback: [],
+          internal, onDisplay, resolve, reject,
           captured: Object.fromEntries(CHANNELS.map(channel => [channel, { text: "", received: 0 }])) as PendingCell["captured"],
         };
       });

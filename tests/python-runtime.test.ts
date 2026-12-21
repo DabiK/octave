@@ -211,9 +211,7 @@ test("une cellule bavarde qui échoue garde le nom, le message et la trace de l'
     assert.equal(cell.errorType, "ValueError");
     assert.equal(cell.error?.ename, "ValueError");
     assert.equal(cell.error?.evalue, "LA CAUSE EST ICI");
-    // Une entrée par étape : le relais des interfaces garde ainsi la dernière ligne quand il abrège.
-    assert.ok(cell.error!.traceback.length > 1);
-    assert.match(cell.error!.traceback.at(-1)!, /ValueError: LA CAUSE EST ICI/);
+    assert.match(cell.error!.traceback.join(""), /raise ValueError[\s\S]*ValueError: LA CAUSE EST ICI\n$/);
     assert.deepEqual(Object.keys(cell.lost!), ["stdout", "stderr"]);
     // Chaque flux garde son début et sa fin, quel que soit l'autre.
     for (const [text, word] of [[cell.stdout, "ligne"], [cell.stderr, "alerte"]] as const) {

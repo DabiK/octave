@@ -11,6 +11,8 @@ export interface CellSpec {
   stdout?: string;
   error?: { ename: string; evalue: string };
   traceback?: string[];
+  /** Trace de fin dépassant 64 Kio hors de ses textes bornés : le direct n'en transmet que la taille. */
+  oversized?: boolean;
   /** Nom du point d'attente : la cellule reste en cours jusqu'à `engine.open(gate)`. */
   gate?: string;
 }
@@ -83,7 +85,7 @@ export async function runCell(engine: FakeEngine, spec: CellSpec): Promise<void>
   const result = spec.error
     ? { status: "error", stdout: spec.stdout ?? "", stderr: "", result: "", error: { ...spec.error, traceback: spec.traceback ?? [] } }
     : { status: "ok", stdout: spec.stdout ?? "", stderr: "", result: "" };
-  engine.trace({ type: "cell_end", agentId, toolCallId, cellId, result } as never);
+  engine.trace({ type: "cell_end", agentId, toolCallId, cellId, result, ...(spec.oversized ? { filler: "x".repeat(70_000) } : {}) } as never);
   engine.agentEvent({ type: "tool_execution_end", toolCallId, toolName: "python_repl", isError: Boolean(spec.error) }, agentId);
 }
 
@@ -102,9 +104,9 @@ export async function pastTurn(engine: FakeEngine, prompt: string, cells: CellSp
   settleTurn(engine);
 }
 
-/** Pile d'erreur si longue que la trace de fin dépasse ce que le direct transmet, même une fois chaque ligne bornée. */
+/** Pile d'erreur bien plus longue que ce que le direct transmet : 30 000 étapes puis l'erreur. */
 export function hugeTraceback(name: string): string[] {
-  return Array.from({ length: 30_000 }, (_, line) => `  File "<cellule>", line ${line + 1}, in ${name}\n`);
+  return [...Array.from({ length: 30_000 }, (_, line) => `  File "<cellule>", line ${line + 1}, in ${name}\n`), "RecursionError: fin de la pile\n"];
 }
 
 /** Cellules préparées par les étapes « sa cellule … » pour le tour de l'agent du scénario. */
