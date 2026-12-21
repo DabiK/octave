@@ -4,7 +4,7 @@ import type { ModelConsumption, ProviderLimits, ProviderQuota, ProviderUsage, Qu
 import type { OctaveWorld } from "./world.ts";
 
 /** Ligne d'un tableau de fenêtres du scénario ; une cellule vide est un champ absent. */
-export interface WindowRow { fenêtre: string; unité?: string; utilisé?: string; limite?: string; restant?: string; "remise à zéro dans"?: string; état?: string }
+export interface WindowRow { fenêtre: string; unité?: string; utilisé?: string; limite?: string; restant?: string; "remise à zéro dans"?: string; état?: string; âge?: string }
 export interface ConsumptionRow { modèle: string; appels: string; entrée: string; sortie: string; "cache lu": string }
 type Entry = ProviderUsage["providers"][number];
 
@@ -28,6 +28,7 @@ function quotaWindow(row: WindowRow, index: number, unit: QuotaWindow["unit"]): 
     ...(number(row.utilisé) !== undefined ? { usedPercent: number(row.utilisé) } : {}),
     ...(number(row.limite) !== undefined ? { limit: number(row.limite) } : {}),
     ...(number(row.restant) !== undefined ? { remaining: number(row.restant) } : {}),
+    ...(row.âge ? { observedAt: new Date(Date.now() - delay(row.âge)).toISOString() } : {}),
     ...(reset ? { resetsAt: new Date(Date.now() + delay(reset)).toISOString() } : {}),
     ...(row.état === "limite atteinte" ? { exhausted: true as const } : {}) };
 }

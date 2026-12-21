@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ class RLMSpawnHandle:
     name: str
     session_dir: Path
     model: str
+    routing: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass(frozen=True)
@@ -280,7 +281,8 @@ async def spawn(
     if kind is not None:
         kwargs["kind"] = kind
     # Wire type stays "rlm.run" so kernels and hosts of different versions stay compatible.
-    payload = await host_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
+    from harness_wait import wait_request
+    payload = await wait_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
     return _spawn_handle_from_payload(payload)
 
 

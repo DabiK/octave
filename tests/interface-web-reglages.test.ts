@@ -530,3 +530,38 @@ test("le moteur accuse immédiatement les opérations longues de sandbox et perm
   hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t3", profile: "local" }));
   assert.equal(other.ack("t3")?.ok, true, "le test fini libère le suivant");
 });
+
+test("le filtre global des workers traverse le moteur, persiste et refuse un sélecteur inconnu", timeout, async t => {
+  const {root,log} = journal(t);
+  const real = createModelAccess({ OPENCODE_GO_API_KEY: "fixture" });
+  const access = { ...real, async verifyAccess() { return { state: "verified" as const }; } };
+  const model = real.resolve("opencode-go/deepseek-v4.1-flash");
+  const session = { closed:false, agent:{state:{model}}, thinking:thinkingPolicy(model,"max") };
+  const control = () => createEngineControl({ access, session: () => session as unknown as AgentSession,
+    authDirectory:join(root,"settings"), routingHome:root, signal:new AbortController().signal });
+  const hub = new EngineHub({closed:false, interrupt(){}, async runTurn(){ return ""; }}, log);
+  hub.bindControl(control());
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(()=>peer.of("settings").length>0);
+  const initial = peer.of("settings")[0]!.settings.workerFilter!;
+  assert.equal(initial.allow,null);
+  assert.ok(initial.available.includes("opencode-go/hy4"));
+  const allow = ["opencode-go/gpt-6-luna"];
+  const command = {type:"set_worker_filter",id:"save",allow,crossProvider:true,expected:{allow:null,crossProvider:false}};
+  hub.handle(peer,JSON.stringify(command));
+  await until(()=>!!peer.ack("save"));
+  assert.equal(peer.ack("save")?.ok,true);
+  assert.deepEqual(peer.of("settings").at(-1)?.settings.workerFilter?.allow,allow);
+  hub.handle(peer,JSON.stringify({...command,id:"stale",allow:null,crossProvider:false}));
+  await until(()=>!!peer.ack("stale"));
+  assert.equal(peer.ack("stale")?.ok,false);
+  hub.handle(peer,JSON.stringify({...command,id:"refuse",allow:["other/nonexistent"],expected:{allow,crossProvider:true}}));
+  await until(()=>!!peer.ack("refuse"));
+  assert.equal(peer.ack("refuse")?.ok,false);
+  const actual = (await control().settings()).workerFilter!;
+  assert.deepEqual(actual.allow,allow);
+  assert.equal(actual.crossProvider,true);
+  assert.equal(statSync(join(root,".octave","routing.json")).mode & 0o777,0o600);
+  hub.detach(peer);
+});

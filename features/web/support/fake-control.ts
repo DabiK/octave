@@ -29,6 +29,8 @@ export class FakeControl implements EngineControl {
   defaults: Preferences = {};
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
+  workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
+  async setWorkerFilter(value: typeof this.workerFilter) { this.workerFilter = value; }
   discoveryEnabled = false;
   failDiscoveryOnce = false;
   async setDiscovery(enabled: boolean): Promise<void> {
@@ -83,6 +85,7 @@ export class FakeControl implements EngineControl {
       available, ...(available ? {} : { reason: "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
       models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
+      workerFilter: { ...this.workerFilter, available: MODELS.filter(m => (this.connections[m.provider] ?? "none") !== "none").map(m => m.id) },
       discovery: { enabled: this.discoveryEnabled },
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },

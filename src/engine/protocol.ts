@@ -1,3 +1,4 @@
+import { selector } from "../routing/config.ts";
 import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
 import type { SandboxResult } from "../infra/gondolin-setup.ts";
 import type { UserEvent } from "../user-channel.ts";
@@ -33,6 +34,7 @@ export type EngineCommand = { type: "send" | "steer"; id: string; text: string }
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
+  | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
@@ -100,6 +102,13 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "widget_event" && typeof fields.widget === "string" && typeof fields.name === "string")
     return { type: "widget_event", id, widget: fields.widget, name: fields.name, value: fields.value ?? null, ...(fields.gesture === true ? { gesture: true as const } : {}) };
   if (value.type === "settings" || value.type === "login_cancel") return { type: value.type, id };
+  if (value.type === "set_worker_filter" && Object.keys(fields).length === 5 && typeof fields.crossProvider === "boolean"
+    && (fields.allow === null || (Array.isArray(fields.allow) && fields.allow.every(selector)))) {
+    const expected = value.expected;
+    if (expected && typeof expected === "object" && Object.keys(expected).length === 2 && typeof expected.crossProvider === "boolean"
+      && (expected.allow === null || (Array.isArray(expected.allow) && expected.allow.every(selector))))
+      return { type: value.type, id, allow: fields.allow, crossProvider: fields.crossProvider, expected };
+  }
   if (value.type === "set_discovery" && typeof fields.enabled === "boolean" && Object.keys(fields).length === 3)
     return { type: value.type, id, enabled: fields.enabled };
   if (value.type === "sandbox_prepare" || value.type === "sandbox_cancel") return { type: value.type, id };

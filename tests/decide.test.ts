@@ -16,16 +16,16 @@ import { AgentSession, LIMITS } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 
-const catalog = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" });
+const catalog = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" }, { usage: { fetch: async () => new Response(null, { status: 503 }) } });
 const selector = "openai/gpt-6.3-astra";
 let seq = 0;
 
-function reply(model: Parameters<StreamFn>[0], code?: string) {
+function reply(model: Parameters<StreamFn>[0], code?: string, usd = 0) {
   const stream = createAssistantMessageEventStream();
   const message: AssistantMessage = { role: "assistant", api: model.api, model: model.id, provider: model.provider,
     content: code ? [{ type: "toolCall", id: "d" + ++seq, name: "python_repl", arguments: { code } }] : [{ type: "text", text: "fini" }],
     stopReason: code ? "toolUse" : "stop", timestamp: Date.now(),
-    usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    usage: { input: 1, output: 1, totalTokens: 2, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: usd } } };
   queueMicrotask(() => { stream.push({ type: "done", message, reason: code ? "toolUse" : "stop" }); stream.end(); });
   return stream;
 }
@@ -537,4 +537,265 @@ test("Une décision annulée au moment où elle reçoit sa place n'appelle pas l
   await assert.rejects(b, /decide: wait interrupted before the model call\./);
   await ask("c", new AbortController().signal);
   assert.deepEqual(started, ["a", "c"], "« b » n'appelle pas le modèle et rend sa place à « c »");
+});
+
+test("routing: JEV sélectionne un worker, model explicite reste prioritaire et la cellule informe le parent", {timeout: 20000}, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash", worker = "opencode-go/gpt-6-luna";
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const access = { ...catalog, classify: classifier(calls) };
+  const routing = new WorkerRouter({ sync: false, models: { [worker]: { scores: { extraction: 98 } } } });
+  const cells = [`h = await task.spawn("group the errors")`, `assert {h: 1}[h] == 1 and h.model == '${worker}' and h.routing.skill == "extraction"
+r = await task.wait(h)
+assert r.model == h.model and r.routing == h.routing and "routing" not in dict(r)
+r = await task.run("edit", model='${parent}')
+assert r.model == '${parent}' and r.routing.mode == 'explicit'`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...access, stream }, parent, undefined, {cwd:folder(t), routing});
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(calls.length, 1);
+  const results = session.agent.state.messages.filter(m => m.role === "toolResult");
+  assert.match(JSON.stringify(results[0]?.content), /opencode-go\/gpt-6-luna/);
+  assert.match(JSON.stringify(results[1]?.content), /explicit/);
+});
+
+test("routing: le seuil filtre avant le prix, une confiance faible ou des droits insuffisants conservent le parent", async () => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = catalog.resolve("opencode-go/deepseek-v4.1-flash");
+  const fast = "opencode-go/mimo-v2.6-flash", expensive = "opencode-go/minimax-m4";
+  const access = { ...catalog, classify: classifier() };
+  const service = new DecisionService(access, 1);
+  async function choose(minimum: number, minConfidence = 0.5, available = [fast, expensive]) {
+    const router = new WorkerRouter({ sync: false, minConfidence, skills: { extraction: { minimum } },
+      models: { [fast]: { scores: { extraction: 55 } }, [expensive]: { scores: { extraction: 94 } } } });
+    return router.select({ ...access, availableWorkers: async () => available.map(m => access.resolve(m)) },
+      service, parent, "max", "group failures", "main", undefined, new AbortController().signal, false);
+  }
+  assert.equal((await choose(55)).selector, fast);
+  assert.equal((await choose(56)).selector, expensive);
+  assert.equal((await choose(55, 0.85)).routing.reason, "uncertain");
+  assert.equal((await choose(56, 0.5, [fast])).routing.reason, "no_qualified_model");
+  assert.equal((await choose(56, 0.5, [])).routing.reason, "no_scores");
+});
+
+test("routing: annuler un spawn pendant la décision ne lance aucun worker", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash";
+  const routing = new WorkerRouter({ sync: false, models: { [parent]: { scores: { extraction: 80 } } } });
+  let cancelled = false, admitted = false;
+  const classify: Classify = async (_model, _context, options) => {
+    await new Promise<void>(resolve => options!.signal!.addEventListener("abort", () => resolve(), { once: true }));
+    cancelled = true;
+    throw Error("interrupted");
+  };
+  const cells = [`import asyncio
+try:
+    await asyncio.wait_for(task.spawn("group the errors"), 0.4)
+except TimeoutError:
+    pass
+assert not await task.list()`];
+  const session = await AgentSession.start({ ...catalog, classify, stream: model => reply(model, cells.shift()) }, parent, undefined,
+    { cwd: folder(t), routing, onTrace: e => { if (e.type === "child_admitted") admitted = true; } });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.ok(cancelled);
+  assert.equal(admitted, false);
+});
+
+test("routing: deux admissions en parallèle ne peuvent pas prendre le même nom", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash";
+  const routing = new WorkerRouter({ sync: false, models: { [parent]: { scores: { extraction: 80 } } } });
+  const cells = [`import asyncio
+a, b = await asyncio.gather(task.spawn("a", name="same"), task.spawn("b", name="same"), return_exceptions=True)
+assert sum(isinstance(v, Exception) for v in (a,b)) == 1
+assert len(await task.list()) == 1
+await task.wait("same")`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...catalog, stream, classify: classifier() }, parent, undefined, { cwd: folder(t), routing });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+});
+
+test("routing: un classifieur Go autorisé peut garder le parent Astra dans la sélection", async () => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const astra = "openai/gpt-6.3-astra", worker = "opencode-go/hy4";
+  const calls: { model: string; context: ClassifierContext }[] = [];
+  const access = { ...catalog, classify: classifier(calls) };
+  const service = new DecisionService(access, 1);
+  async function choose(minimum: number) {
+    const router = new WorkerRouter({ crossProvider: true, sync: false, skills: { extraction: { minimum } },
+      models: { [astra]: { scores: { extraction: 98 } }, [worker]: { scores: { extraction: 62 } } } });
+    return router.select(access, service, access.resolve(astra), "max", "group failures", "main", undefined, new AbortController().signal, false);
+  }
+  const kept = await choose(95);
+  assert.equal(kept.selector, astra);
+  assert.equal(kept.routing.mode, "automatic");
+  assert.equal((await choose(60)).selector, worker);
+  assert.deepEqual(calls.map(c => c.model), [DEFAULT_DECISION_MODEL, DEFAULT_DECISION_MODEL]);
+});
+
+test("routing: seul le parent peut noter une fois la remise automatique après lecture", { timeout: 20000 }, async (t) => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash",
+    worker = "opencode-go/gpt-6-luna";
+  const routing = new WorkerRouter({ sync: false, models: { [worker]: { scores: { extraction: 90 } } } });
+  const cells = [
+    'h = await task.spawn("group errors")',
+    "r = await task.wait(h)\nprint(r)",
+    `assert set(r)=={"status","artifact","checks","remaining"}
+assert (await r.feedback("rework")).rating == "rework"
+again = await task.collect(h)
+for obj in (r, again, await task.run("explicit", model="${worker}")):
+    try:
+        await obj.feedback("accepted")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("unexpected rating")`,
+  ];
+  const stream: StreamFn = (model, context) =>
+    reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...catalog, classify: classifier(), stream }, parent, undefined, {
+    cwd: folder(t),
+    routing,
+  });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  const results = session.agent.state.messages.filter((m) => m.role === "toolResult");
+  assert.match(JSON.stringify(results[1]?.content), /\.feedback/);
+  assert.doesNotMatch(JSON.stringify([results[0], results[2]].map((r) => r?.content)), /\.feedback/);
+  assert.deepEqual(
+    routing.history.read("extraction").map((x) => [x.selector, x.verdict]),
+    [[worker, "rework"]],
+  );
+});
+
+test(
+  "routing: le coût inclut les appels du worker et sa décision, une relance ne réutilise pas sa note",
+  { timeout: 20000 },
+  async (t) => {
+    const { WorkerRouter } = await import("../src/routing/router.ts");
+    const parent = "opencode-go/deepseek-v4.1-flash",
+      worker = "opencode-go/gpt-6-luna";
+    const routing = new WorkerRouter({ sync: false, models: { [worker]: { scores: { extraction: 90 } } } });
+    const cells = [
+      `h = await task.spawn("group errors", keep=True)
+r = await task.wait(h)
+assert r.status == 'done'
+assert r.routing.decision_usd == .0005`,
+      `await task.follow_up(h,"retry")
+next_result = await task.wait(h)
+assert next_result.status == "done"
+for obj in (r,next_result):
+    try:
+        await obj.feedback("accepted")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("unexpected rating")`,
+    ];
+    const stream: StreamFn = (model) =>
+      model.id === "gpt-6-luna"
+        ? reply(
+            model,
+            `await decide("group",choices=["a","b"])
+await task.finish(dict(status='done',artifact='ok',checks=[],remaining=[]))`,
+            0.007,
+          )
+        : reply(model, cells.shift());
+    const session = await AgentSession.start({ ...catalog, classify: classifier(), stream }, parent, undefined, {
+      cwd: folder(t),
+      routing,
+    });
+    t.after(() => session.close());
+    await session.run("parent");
+    assert.deepEqual(toolErrors(session.agent.state.messages), []);
+    assert.deepEqual(
+      routing.history.read("extraction").map((x) => [x.usd, x.verdict]),
+      [[0.0075, undefined]],
+    );
+  },
+);
+
+test("routing: learning désactivé ne lit ni n'écrit de note et ne demande aucun avis", { timeout: 20000 }, async (t) => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const parent = "opencode-go/deepseek-v4.1-flash",
+    worker = "opencode-go/gpt-6-luna";
+  const routing = new WorkerRouter({ sync: false, learning: false, models: { [worker]: { scores: { extraction: 90 } } } });
+  const cells = ['r = await task.run("group errors")\nassert r.routing.mode == "automatic" and r.routing.ratings == 0'];
+  const stream: StreamFn = (model, context) =>
+    reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const read = t.mock.method(routing.history, "read");
+  const write = t.mock.method(routing.history, "write");
+  const session = await AgentSession.start({ ...catalog, classify: classifier(), stream }, parent, undefined, {
+    cwd: folder(t),
+    routing,
+  });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(read.mock.callCount() + write.mock.callCount(), 0);
+  assert.doesNotMatch(JSON.stringify(session.agent.state.messages), /\.feedback/);
+});
+
+test("routing: la réserve empêche un spawn implicite mais respecte un modèle explicite", { timeout: 20000 }, async t => {
+  const { WorkerRouter } = await import("../src/routing/router.ts");
+  const routing = new WorkerRouter({ sync: false, crossProvider: true, models: { [selector]: { scores: { extraction: 95 } } } });
+  let reads = 0;
+  const access = { ...catalog, classify: classifier(), readProviderUsage: async () => {
+    reads++;
+    return { providers: [{ id: "openai", models: [], limits: { status: 200, at: new Date().toISOString(), other: [],
+      windows: [{ id: "codex:primary", label: "5h", unit: "percent" as const, usedPercent: 99 }] } }] };
+  } };
+  const cells = [`try:
+    await task.spawn("group errors")
+except Exception as e:
+    assert "quota reserve" in str(e), str(e)
+else:
+    raise AssertionError("worker admitted despite reserve")
+assert not await task.list()
+r = await task.run("explicit", model="${selector}")
+assert r.routing.mode == "explicit"`];
+  const stream: StreamFn = (model, context) => reply(model, lastUser(context.messages) === "parent" ? cells.shift() : undefined);
+  const session = await AgentSession.start({ ...access, stream }, selector, undefined, { cwd: folder(t), routing });
+  t.after(() => session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages), []);
+  assert.equal(reads, 1);
+});
+
+test("routing: l’ancienne API conserve le parent mais vérifie sa réserve sans classifieur", {timeout:20000}, async t=>{
+  const {WorkerRouter}=await import("../src/routing/router.ts");
+  const routing=new WorkerRouter({sync:false,crossProvider:true});
+  const calls: {model:string;context:ClassifierContext}[]=[];
+  let reads=0;
+  const access={...catalog,classify:classifier(calls),providerUsage:()=>({providers:[{id:"openai",models:[],limits:{
+    status:200,at:new Date().toISOString(),other:[],windows:[{id:"codex:secondary",label:"weekly",unit:"percent" as const,usedPercent:++reads===1?99:10}]
+  }}]})};
+  const cells=[`from rlm import rlm
+try:
+    await rlm.spawn("low",name="low")
+except Exception as e:
+    assert "quota reserve" in str(e), str(e)
+else:
+    raise AssertionError("legacy quota bypass")
+assert not await task.list()
+explicit = await rlm.spawn("forced",name="forced",model="${selector}")
+assert explicit.model == "${selector}"
+h = await rlm.spawn("old",name="old")
+assert h.model == "${selector}"
+await task.wait([h, explicit])`];
+  const stream: StreamFn=(model,context)=>reply(model,lastUser(context.messages)==="parent"?cells.shift():undefined);
+  const session=await AgentSession.start({...access,stream},selector,undefined,{cwd:folder(t),routing});
+  t.after(()=>session.close());
+  await session.run("parent");
+  assert.deepEqual(toolErrors(session.agent.state.messages),[]);
+  assert.equal(reads,2);
+  assert.equal(calls.length,0);
 });

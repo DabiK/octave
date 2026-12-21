@@ -31,10 +31,15 @@ export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel 
 }
 
 export interface ModelAccess {
+  /** Optional subscription windows for automatic delegation. */
+  providerUsage?(): ProviderUsage;
+  readProviderUsage?(): Promise<ProviderUsage>;
   /** Modèle de chat, seul capable de conduire un agent. Un modèle de décision est refusé avec un message explicite. */
   resolve(selector: string, options?: { requireAuth?: boolean }): Model<Api>;
   /** Modèles de chat seulement. */
   list(options?: { configuredOnly?: boolean }): readonly Model<Api>[];
+  /** Chat models eligible with the current credentials, including provider-specific restrictions. */
+  availableWorkers?(provider?: string, signal?: AbortSignal): Promise<readonly Model<Api>[]>;
   /** Modèle de décision (`provider/id` obligatoire) pour `decide`. Un modèle de chat est refusé avec un message explicite. */
   resolveClassifier(selector: string, options?: { requireAuth?: boolean }): ClassifierModel<ClassifierApi>;
   /** Modèles de décision ; avec `configuredOnly`, ceux que l'accès réel ouvre (une connexion ChatGPT masque ceux d'OpenAI). */
@@ -174,12 +179,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "oauth", interaction, options.login);
+      meter.resetLimits(provider);
       configured.add(provider);
     },
     async logout(provider, signal) {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /logout [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -190,6 +197,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const value = key.trim();
       if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.add(provider);
     },
@@ -209,6 +217,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Unknown provider: ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
+      meter.resetLimits(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -235,6 +244,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (options?.requireAuth !== false) requireAuth(provider);
       return model;
     },
+    availableWorkers: (provider, signal) => models.getAvailable(provider, { signal }),
     list: (options) => models.getModels().filter(model => !options?.configuredOnly || configured.has(model.provider)),
     resolveClassifier(selector, options) {
       const slash = selector.indexOf("/");

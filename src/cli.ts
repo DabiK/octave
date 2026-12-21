@@ -11,6 +11,8 @@ import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "./models.ts";
 import { readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { projectRouter } from "./routing/router.ts";
+import { homedir } from "node:os";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
 import { loadResume, resumeCompaction, resumeDelegation } from "./session-resume.ts";
@@ -204,7 +206,8 @@ async function main(): Promise<void> {
       hub.bindPythons(pythons);
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
-    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
+    session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
+      routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       childKernel: await childSandbox(sandbox.session),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
@@ -264,7 +267,7 @@ async function main(): Promise<void> {
       hub!.bindContext(() => coordinated.context());
       hub!.bindProviderUsage(() => access.readProviderUsage());
       hub!.bindBranches(coordinated);
-      hub!.bindControl(createEngineControl({ access, sandbox, session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
+      hub!.bindControl(createEngineControl({ access, sandbox, routingHome: homedir(), session: () => session, authDirectory, authStorageNotice, signal: controller.signal,
         check }));
       const server = await startEngineServer(hub!, engineLog, serve).catch(error => {
         const code = (error as NodeJS.ErrnoException).code;

@@ -47,6 +47,7 @@ export type SandboxResult = { ok: true; launchMs: number; readyMs: number } | { 
 /** Réglages publiés par le moteur. Aucun secret : des noms, des états et des chemins. */
 export interface Settings {
   sandbox?: SandboxSettings;
+  workerFilter?: { allow: string[] | null; crossProvider: boolean; available: string[] };
   discovery?: { enabled: boolean };
   model: string; effort: string; effectiveEffort: string; efforts: string[];
   available: boolean; reason?: string;
@@ -69,7 +70,7 @@ export interface ContextBreakdown extends ContextGauge {
 /** Fenêtre de quota lue dans les en-têtes d'une réponse du fournisseur ou à son point d'usage. Rien n'y est déduit : un champ absent n'a pas été annoncé. */
 export interface QuotaWindow {
   id: string; label: string; unit: "requests" | "tokens" | "percent";
-  limit?: number; remaining?: number; usedPercent?: number; windowMinutes?: number; resetsAt?: string;
+  limit?: number; remaining?: number; usedPercent?: number; windowMinutes?: number; resetsAt?: string; observedAt?: string;
   /** Le fournisseur dit la limite atteinte. */
   exhausted?: true;
 }
@@ -146,6 +147,7 @@ export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
   | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
@@ -230,6 +232,9 @@ function settings(value: unknown): Settings | undefined {
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
     ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
+    ...(isFields(value.workerFilter) && (value.workerFilter.allow === null || texts(value.workerFilter.allow))
+      && texts(value.workerFilter.available) && typeof value.workerFilter.crossProvider === "boolean"
+      ? { workerFilter: { allow: value.workerFilter.allow, available: value.workerFilter.available, crossProvider: value.workerFilter.crossProvider } } : {}),
     ...(isFields(value.discovery) && typeof value.discovery.enabled === "boolean"
       ? { discovery: { enabled: value.discovery.enabled } } : {}),
   };
@@ -259,6 +264,7 @@ function quotaWindow(value: unknown): QuotaWindow | undefined {
   const [limit, remaining, usedPercent, windowMinutes] = numbers as (number | undefined)[];
   return { id: value.id, label: value.label, unit: value.unit as QuotaWindow["unit"], ...(limit !== undefined ? { limit } : {}), ...(remaining !== undefined ? { remaining } : {}),
     ...(usedPercent !== undefined ? { usedPercent } : {}), ...(windowMinutes !== undefined ? { windowMinutes } : {}),
+    ...(text(value.observedAt) && Number.isFinite(Date.parse(value.observedAt)) ? { observedAt: value.observedAt } : {}),
     ...(text(value.resetsAt) && Number.isFinite(Date.parse(value.resetsAt)) ? { resetsAt: value.resetsAt } : {}), ...(value.exhausted === true ? { exhausted: true as const } : {}) };
 }
 /** Une lecture d'une source inconnue ou sans heure lisible est écartée ; une raison illisible est omise. */

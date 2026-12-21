@@ -105,11 +105,12 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
       observe?.({ type: "repl_start", toolCallId, code });
       try {
         const done = begin?.(toolCallId, code);
+        runtime.workerNotices.length = 0;
         const result = await runtime.execute(code, signal);
         done?.(result.id, result.status !== "ok");
         runtime.images.bind(result.id, toolCallId);
         const preview = cellPreview(result, preview_limit);
-        const output = { content: [{ type: "text" as const, text: preview.text }], details: preview.metadata, isError: result.status === "error" };
+        const output = { content: [{ type: "text" as const, text: [preview.text, ...runtime.workerNotices.splice(0)].join("\n") }], details: preview.metadata, isError: result.status === "error" };
         observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
         // Observation de l'hôte (variables en direct) : elle ne change jamais le résultat rendu à l'agent.
         try { await runtime.afterCell?.(signal); } catch { /* Le tour continue sans elle. */ }

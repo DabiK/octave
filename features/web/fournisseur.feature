@@ -74,3 +74,16 @@ Fonctionnalité: Quotas et consommation du fournisseur dans la page
     Alors le panneau du fournisseur titre « Provider usage endpoint · read … s ago »
     Et le panneau du fournisseur dit « Quotas unavailable: outside subscription »
     Et l'indicateur du fournisseur affiche « OpenCode Go »
+
+  Scénario: une limite conservée affiche son âge depuis sa réception initiale
+    Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés
+    Et des limites annoncées par ChatGPT il y a 10 secondes :
+      | fenêtre | unité    | utilisé | âge   |
+      | 5 hours | pourcent | 20      |       |
+      | Week    | pourcent | 99      | 250 s |
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le panneau du fournisseur
+    Alors le panneau du fournisseur montre ces fenêtres :
+      | fenêtre | détail                        |
+      | 5 hours | 20% used                      |
+      | Week    | 99% used · received 4 min ago |

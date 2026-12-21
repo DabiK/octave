@@ -351,3 +351,23 @@ assert (await rlm.delete_subagent(old)).status == 'completed'`);
     assert.equal(result.status, 'ok', result.error?.traceback.join(''));
   } finally { await session.close(); }
 });
+
+test('une remise restaurée avant le routage reste lisible sans proposer de note', async () => {
+  const session = await AgentSession.start(catalog,selector);
+  try {
+    const result = await session.runtime.execute(`from harness_task import Remise
+import dill
+old = Remise.__new__(Remise)
+dict.__init__(old, status="done", artifact=42, checks=[], remaining=[])
+old.name, old.error, old.answer_text, old.duration_ms = "old", None, None, 12
+r = dill.loads(dill.dumps(old))
+assert "artifact=42" in repr(r) and r.model is None and r.routing is None
+try:
+    await r.feedback("accepted")
+except ValueError as e:
+    assert "unavailable" in str(e)
+else:
+    raise AssertionError("unexpected feedback")`);
+    assert.equal(result.status,'ok',result.error?.traceback.join(''));
+  } finally { await session.close(); }
+});
