@@ -30,6 +30,8 @@ Ajouté dans `repl.py` le 18 décembre 2026 : `detached_context()`, un contexte 
 
 Modifié dans `bash.py` le 21 décembre 2026 : une interruption reçue entre le départ d'une commande et la suspension de son `await` lève `KeyboardInterrupt` dans l'étape en cours, sans passer par `CancelledError`. Avant, le groupe continuait de tourner. Elle est retenue pendant le lancement, puis la commande est tuée si la tâche qui l'a lancée finit interrompue avant que rien ne l'ait attendue ni utilisée. Un handle gardé sans aucun usage (`h = bash(...)`) est donc tué aussi si `KeyboardInterrupt` termine la tâche qui l'a créé.
 
+Le 22 décembre 2026, `rlm.collect` passe par `harness_wait` pour annuler une attente et acquitter seulement les remises reçues dans la cellule active.
+
 Les classes `RLM*` gardent leurs noms et leurs champs, `factory_task_busy` compris : les instantanés `dill` des sessions sauvegardées les référencent par chemin de module. Une variable sauvegardée qui contenait un objet factory ou harness ne se relit plus. Elle est signalée parmi les noms perdus, sans bloquer le reste de la reprise. « mcp » reste dans les noms jamais sauvegardés.
 
 Les enveloppes upstream que l’hôte ne sert pas (`create_session`, `rename`, `progress_note`, `end_turn`, `rlm.inbox`, `rlm.session`) restent en place : elles reçoivent une erreur explicite de l’hôte.

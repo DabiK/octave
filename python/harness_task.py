@@ -80,6 +80,7 @@ class Remise(Record):
         self.routing = record(row.get("routing"))
         self._feedback_id = row.get("feedback_id")
         self._worker_id = row.get("rlm_child_id")
+        self._handoff_id = row.get("handoffId")
         for name, key in (('name', 'session_name'), ('error', 'error'), ('answer_text', 'answer_text'), ('duration_ms', 'duration_ms')):
             setattr(self, name, row[key])
 

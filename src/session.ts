@@ -224,6 +224,7 @@ interface Child {
   settledBy?: "merge" | "discard";
   /** Remise lue par le principal, ou annoncée une fois. */
   known?: boolean;
+  handoffId?: string;
   done: Promise<void>;
 }
 
@@ -353,7 +354,7 @@ export class AgentSession {
   private sequence = 0;
   private admissions = 0;
   /** Lancements du principal en cours d'admission. Propre au tour : ceux d'un tour fini ne retiennent pas le suivant. */
-  private launches = { count: 0 };
+  private launches = { count: 0, controller: new AbortController() };
   private active = false;
   private acceptingChildren = true;
   private readonly retries = new RetryCoordinator();
@@ -869,7 +870,7 @@ export class AgentSession {
     this.completion.reset();
     this.modelCallBudget.used = 0;
     this.admissions = 0;
-    this.launches = { count: 0 };
+    this.launches = { count: 0, controller: new AbortController() };
     this.request = prompt;
     const save = this.options.resumeSave;
     let settle: (() => void) | undefined;
@@ -894,6 +895,7 @@ export class AgentSession {
         if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
         this.request = undefined;
         this.acceptingChildren = false;
+        this.launches.controller.abort();
         for (const child of this.children.values()) this.cancel(child);
         const children = await Promise.allSettled([...this.children.values()].map(child => child.done));
         const cleanup = await this.disposeWorkspaces();
@@ -1019,11 +1021,11 @@ export class AgentSession {
   }
 
   /** Un lancement en cours d'admission retient le tour comme un worker au travail. */
-  private async launch<T>(owner: Child | undefined, start: () => Promise<T>): Promise<T> {
-    if (owner) return start();
+  private async launch<T>(owner: Child | undefined, signal: AbortSignal, start: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (owner) return start(signal);
     const { launches } = this;
     launches.count++;
-    try { return await start(); }
+    try { return await start(AbortSignal.any([signal, launches.controller.signal])); }
     finally { launches.count--; this.wakeWaits(); }
   }
 
@@ -1041,6 +1043,7 @@ export class AgentSession {
 
   private stopTurn(): void {
     this.acceptingChildren = false;
+    this.launches.controller.abort();
     this.user.clear();
     this.agent.abort();
     for (const child of this.children.values()) this.cancel(child);
@@ -1283,7 +1286,7 @@ export class AgentSession {
       return sent;
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
-    if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up",
+    if (owner && !["task.wait", "task.collect", "task.ack", "task.steer", "task.cancel", "task.follow_up",
       "task.spawn", "task.models", "task.list", "task.delete",
       "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("This service is unavailable to workers.");
     signal.throwIfAborted();
@@ -1304,7 +1307,7 @@ export class AgentSession {
         const message = correction(data.text);
         const resume = child.resume;
         child.resume = undefined;
-        child.attempt = child.known = undefined;
+        child.attempt = child.known = child.handoffId = undefined;
         child.round = deferred<void>();
         child.corrections = [];
         child.answer = child.result = child.duration = undefined;
@@ -1343,6 +1346,15 @@ export class AgentSession {
           throw new AgentRunError("Feedback unavailable or already recorded.");
         return { rating: data.rating };
       }
+      case "task.ack": {
+        if (data.detached === true || data.cell === undefined || data.cell !== (owner ?? this).runtime?.activeCellId) return false;
+        if (!data.handoffs || typeof data.handoffs !== "object") throw new AgentRunError("Expected handoff identifiers.");
+        for (const [id, handoff] of Object.entries(data.handoffs)) {
+          const child = this.children.get(id);
+          if (child?.parentId === parentId && child.handoffId && child.handoffId === handoff) child.known = true;
+        }
+        return true;
+      }
       case "rlm.collect":
       case "task.collect":
       case "task.wait": {
@@ -1359,7 +1371,8 @@ export class AgentSession {
         const corrected = () => foreground() && !!agent?.hasQueuedMessages();
         if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
-          const result = this.snapshot(child);
+          const result = { ...this.snapshot(child), ...(data.peek === true && child.status !== "running"
+            ? { handoffId: child.handoffId ??= randomUUID() } : {}) };
           if (child.status !== "running" && data.peek !== true && foreground()) child.known = true;
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
@@ -1386,7 +1399,7 @@ export class AgentSession {
         const filter = this.childFilter(data.authorize, owner);
         if (data.workspace === undefined || data.workspace === "shared") return this.fork(data, filter);
         if (data.workspace !== "isolated") throw new AgentRunError("workspace must be shared or isolated.");
-        return this.launch(owner, () => this.workspaceOperation(async () => {
+        return this.launch(owner, signal, signal => this.workspaceOperation(async () => {
           signal.throwIfAborted();
           const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
           try {
@@ -1415,7 +1428,7 @@ export class AgentSession {
         });
       }
       case "task.spawn":
-      case "rlm.run": return this.launch(owner, () => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner));
+      case "rlm.run": return this.launch(owner, signal, signal => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner));
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,

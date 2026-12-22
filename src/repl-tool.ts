@@ -304,19 +304,20 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     }
   });
   if (options.resume) agent.sessionId = options.resume.sessionId;
-  if (observe) {
-    observe({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,
+  if (observe || options.compaction) {
+    observe?.({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,
       ...(options.compaction ? { compaction: "on" } : {}), ...policy });
     agent.subscribe(event => {
       if (event.type === "message_end") {
-        observe({ type: "message", message: event.message });
+        observe?.({ type: "message", message: event.message });
         if (event.message.role === "assistant" && gaugeCallId && options.compaction) {
           const callId = gaugeCallId;
           gaugeCallId = undefined;
-          observe({ type: "context_gauge", callId, ...options.compaction.agentCallEnded(event.message) });
+          const gauge = options.compaction.agentCallEnded(event.message);
+          observe?.({ type: "context_gauge", callId, ...gauge });
         }
       }
-      if (event.type === "tool_execution_end") observe({ type: "tool_execution_end", toolCallId: event.toolCallId,
+      if (event.type === "tool_execution_end") observe?.({ type: "tool_execution_end", toolCallId: event.toolCallId,
         result: event.result, isError: event.isError });
     });
   }

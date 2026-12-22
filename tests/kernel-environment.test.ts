@@ -152,6 +152,9 @@ test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part a
   t.after(() => { stranger.kill("SIGKILL"); });
   const stale = join(home, `.octave/runtime/${stranger.pid}-abcdef`);
   mkdirSync(stale, { recursive: true });
+  await writeFile(join(stale, ".octave-runtime"), "");
+  const unrelated = join(home, `.octave/runtime/${stranger.pid}-ghijkl`);
+  mkdirSync(unrelated);
   const start = () => kernelEnvironment("/python", "/bin", { HOME: home }).dispose();
   start();
   assert.ok(existsSync(stale));
@@ -159,6 +162,7 @@ test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part a
   await once(stranger, "exit");
   start();
   assert.equal(existsSync(stale), false);
+  assert.ok(existsSync(unrelated));
 });
 
 test("fermeture : un journal de processus illisible n'empêche pas d'effacer les dossiers", posix, async t => {
