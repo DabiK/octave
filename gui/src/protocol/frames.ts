@@ -137,6 +137,7 @@ export type Frame =
 
 export type Command =
   | { type: "send" | "steer"; id: string; text: string }
+  | { type: "background"; id: string; agentId: string; cellId: string }
   | { type: "interrupt"; id: string }
   | { type: "answer"; id: string; question: string; text: string }
   /** `gesture` : l'événement suit un clic ou une touche dans le cadre ; seul un tel événement peut réveiller l'agent. */

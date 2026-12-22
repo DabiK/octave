@@ -570,7 +570,8 @@ export class ChatUI {
       if (!this.tui && this.toolStatus) this.noteFor(view, `${label} · Python: cell running`);
     }
     if (event.type === "tool_execution_end" && this.toolStatus && (!this.tui || (event.isError && this.cells.get(view.toolCell ?? -1)?.status !== "error"))) {
-      this.noteFor(view, `${label} · Python: ${event.isError ? "cell error (sent to agent)" : "cell finished"}`);
+      const background = this.cells.get(view.toolCell ?? -1)?.phase === "background";
+      this.noteFor(view, `${label} · Python: ${background ? "cell in background" : event.isError ? "cell error (sent to agent)" : "cell finished"}`);
     }
     this.render();
   }
@@ -614,8 +615,8 @@ export class ChatUI {
     }
     if (event.type === "cell_start") {
       const c = this.cells.list().findLast(c => c.runtime === view.key && c.cellId === event.cellId);
+      if (c) view.toolCell = c.number;
       if (c && this.tui && c.phase !== "bootstrap" && !c.phase.startsWith("inspection")) {
-        view.toolCell = c.number;
         view.entries.push({ cell: c.number });
       }
       this.status(view, "Running Python", true);

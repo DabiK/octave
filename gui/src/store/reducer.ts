@@ -284,7 +284,7 @@ function journal(state: AppState, event: JournalEvent): void {
       if (!main) break;
       endThinking(state, "main");
       if (state.agents.main) delete state.agents.main.retry;
-      for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main") endCell(state.cells[id], "interrupted", event.at);
+      for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main" && (!state.cells[id]!.background || data.reusable === false)) endCell(state.cells[id], "interrupted", event.at);
       if (session && !state.replaying && data.reusable === false) session.activity = "closed";
       // Un arrêt qui a coûté la session (Python tué) n'est plus une simple interruption : la raison retenue s'affiche.
       if (data.reusable === false && turnId !== null && state.interrupted[turnId] !== undefined) {
@@ -305,6 +305,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "session_finished":
       if (session) session.activity = "closed";
+      for (const id of state.cellOrder) endCell(state.cells[id], "interrupted", event.at);
       break;
     // Tour réveillé par des widgets : l'hôte l'a ouvert, la personne n'a rien écrit. Il ne titre pas la session.
     case "widget_wake": {
@@ -392,7 +393,13 @@ function journal(state: AppState, event: JournalEvent): void {
       if (cellId === undefined) break;
       const cell = byTool(state, agentId, data) ?? newCell(state, event, agentId, true);
       cell.cellId = cellId;
+      cell.executionAt = event.at;
       state.byCell[pair(agentId, cellId)] = cell.key;
+      break;
+    }
+    case "cell_backgrounded": {
+      const cell = byCell(state, agentId, data.cellId);
+      if (cell?.status === "running") cell.background = true;
       break;
     }
     case "cell_finished": endCell(byCell(state, agentId, data.cellId), data.status === "error" ? "error" : "ok", event.at); break;
@@ -402,6 +409,7 @@ function journal(state: AppState, event: JournalEvent): void {
       const cell = byTool(state, agentId, data);
       if (!cell) break;
       setCode(cell, data.code);
+      if (cell.background) break;
       endCell(cell, data.isError === true ? "error" : "ok", event.at);
       if (data.isError === true && cell.status === "ok") cell.status = "error";
       break;

@@ -414,7 +414,7 @@ export class AgentSession {
       options.onTrace?.(event);
     } } : options, "main");
     const resumeStarted = options.resume ? performance.now() : 0;
-    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal) => session!.handle(data, requestSignal), options.cwd, hooks.observe, {
+    const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal, cell) => session!.handle(data, requestSignal, undefined, cell), options.cwd, hooks.observe, {
       displayChars: options.replDisplayChars,
       ...(options.resumeSave ? { sessionId: options.resumeSave.sessionId } : {}),
     });
@@ -464,7 +464,7 @@ export class AgentSession {
         const ignored = widgetRestore?.ignored ?? 0;
         const listed = session.widgets?.handle({ type: "ui.list" }, new AbortController().signal) as WidgetRow[] | undefined;
         const report = widgetReport(listed, options.resume.widgets, ignored, widgetRearm, widgetRearmFailed);
-        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${report.notice}]`;
+        session.resumeNotice = `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Background cells did not resume. Their effects may be incomplete. Check before retrying and use repl.read for saved captures. Commands started with bash or process were stopped. One started with subprocess may still be running.${archiveNote} ${options.resume.warning ?? ""}${recovery}${report.notice}]`;
         options.onTrace?.({ type: "session_resumed", from: transcript.sessionId, lineageId: session.store?.lineageId, messages: transcript.messages.length, turns: transcript.turns,
           restored: count, failed, python: transcript.python,
           widgets: listed?.length ?? 0, widgetHandlers: report.handlers, widgetsLost: ignored, widgetHandlersLost: report.handlersLost,
@@ -547,7 +547,7 @@ export class AgentSession {
         turns: reuse?.transcript.turns ?? this.turns + Number(checkpoint), messages },
       reuse ? { reuse } : { history: this.runtime.captureHistory(), ...(idle ? { requireSnapshot: true } : {}), snapshot: async directory => {
         if (!this.runtime.usable) throw new Error("Python is unavailable.");
-        if (background && this.widgets?.handlerBusy) {
+        if (this.runtime.hasBackground || (background && this.widgets?.handlerBusy)) {
           // Un gestionnaire travaille : même issue qu'une exécution en cours, sans événement.
           throw new Error("A Python cell is already running. Run cells sequentially.");
         }
@@ -833,6 +833,7 @@ export class AgentSession {
         this.agent.clearSteeringQueue();
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
         if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
+        this.runtime.endTurn();
         turn.settle();
         for (const child of turn.workers.values()) this.cancel(child);
         const children = await Promise.allSettled([...turn.workers.values()].map(child => child.done));
@@ -879,12 +880,19 @@ export class AgentSession {
     }
   }
 
+  background(agentId: string, cellId: string): boolean {
+    if (!this.turn.accepting || this.turn.interrupted) return false;
+    const runtime = agentId === "main" ? this.runtime : this.turn.workers.get(agentId)?.runtime;
+    return runtime?.background(cellId) ?? false;
+  }
+
   steer(text: string): void {
     if (this.turn.request === undefined || !this.turn.accepting || !this.agent.state.isStreaming || this.turn.completion.result || this.turn.interrupted) {
       throw new AgentRunError("No active turn to steer. Send a new message.");
     }
     this.agent.steer(correction(text));
     this.turn.correct(text);
+    this.runtime.correctWait();
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1053,7 +1061,7 @@ export class AgentSession {
     })));
   }
 
-  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker): Promise<unknown> {
+  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker, sourceCell?: string): Promise<unknown> {
     const parentId = owner?.id ?? "main";
     if (typeof data.type === "string" && data.type.startsWith("user.")) {
       if (owner || !this.turn.accepting || this.turn.request === undefined) throw new AgentRunError("Only the main agent can use dialogue during an active turn.");
@@ -1065,7 +1073,7 @@ export class AgentSession {
       return this.widgets.handle(data, signal);
     }
     if (!owner && typeof data.type === "string" && data.type.startsWith("reminder.")) {
-      return this.reminderRequest(data, signal, this.turn.reminders, this.runtime.activeCellId);
+      return this.reminderRequest(data, signal, this.turn.reminders, sourceCell);
     }
     if (typeof data.type === "string" && data.type.startsWith("compaction.")) {
       signal.throwIfAborted();
@@ -1083,8 +1091,7 @@ export class AgentSession {
       signal.throwIfAborted();
       if (this.stopped || (owner && owner.status !== "running")) throw new AgentRunError("decide: agent inactive or session closed.");
       // Une requête détachée (gestionnaire de widget) n'appartient pas à la cellule qui tourne : pas de rattachement.
-      const cell = data.detached === true ? undefined : owner ? owner.runtime?.activeCellId : this.runtime.activeCellId;
-      return this.decisions.handle(parentId, cell, data, signal);
+      return this.decisions.handle(parentId, sourceCell, data, signal);
     }
     if (typeof data.type === "string" && data.type.startsWith("team.")) {
       signal.throwIfAborted();
@@ -1121,6 +1128,7 @@ export class AgentSession {
         const message = correction(data.text);
         child.corrections.push(message);
         child.agent?.steer(message);
+        child.runtime?.correctWait();
         this.turn.events.wake();
         return true;
       }
@@ -1175,7 +1183,7 @@ export class AgentSession {
           if (!attempt.token) return result;
           if (!attempt.notified) {
             attempt.notified = true;
-            this.runtime.workerNotices.push(`[Worker ${child.name}] After verifying this handoff, optionally call await r.feedback("accepted") if usable as is, "rework" if it needs fixes, or "rejected" if unusable. Use your handoff variable for r. Skip if unsure.`);
+            runtime?.workerNotice(sourceCell, `[Worker ${child.name}] After verifying this handoff, optionally call await r.feedback("accepted") if usable as is, "rework" if it needs fixes, or "rejected" if unusable. Use your handoff variable for r. Skip if unsure.`);
           }
           return { ...result, feedback_id: attempt.token };
         }) };
@@ -1224,7 +1232,7 @@ export class AgentSession {
       }
       case "task.spawn":
       case "rlm.run": {
-        const spawn = (signal: AbortSignal) => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner);
+        const spawn = (signal: AbortSignal) => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner, sourceCell);
         return owner ? spawn(signal) : this.turn.launch(signal, spawn);
       }
       case "task.list": return { children: this.turn.workers.direct(parentId).map(child => ({
@@ -1280,7 +1288,7 @@ export class AgentSession {
     return { encoded, start: launcher.startAuthorized.bind(launcher) };
   }
 
-  private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Worker) {
+  private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Worker, sourceCell?: string) {
     if (!this.turn.accepting) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Invalid spawn options.");
@@ -1332,7 +1340,7 @@ export class AgentSession {
       else {
         const router = typeof this.options.routing === "function" ? this.options.routing() : this.options.routing;
         const choice = await router.select(this.access, this.decisions, inherited, effort, data.prompt,
-          owner?.id ?? "main", actor.activeCellId, signal, !!this.options.childKernel);
+          owner?.id ?? "main", sourceCell, signal, !!this.options.childKernel);
         signal.throwIfAborted();
         // A parallel request may have used the same name or the last slot while the classifier ran.
         name = checkAdmission();
@@ -1354,7 +1362,7 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.assignment.depth, name: child.name,
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
-    if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
+    if (routing) actor.workerNotice(sourceCell, `[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
     child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.events.wake());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.sessionDir, model: `${model.provider}/${model.id}`, routing };
   }
@@ -1443,10 +1451,10 @@ export class AgentSession {
       // Un filtre ne peut jamais être perdu par une nouvelle délégation.
       const leaf = !!fork || !!filter || !canDelegate(launcher) || depth >= (this.options.maxDepth ?? 2);
       child.phase = "kernel";
-      child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
+      child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal, cell) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
           if (child.status !== "running") throw new AgentRunError("Agent inactive.");
-          return this.reminderRequest(data, signal, reminders, child.runtime?.activeCellId);
+          return this.reminderRequest(data, signal, reminders, cell);
         }
         if (data.type === "task.request") return [prompt, ...child.corrections.map(c => c.content)].join("\n\n");
         if (data.type === "task.finish") return completion.submit(data, child.runtime?.activeCellId, () => this.deferFinish(child.id, modelCallBudget.used, reminders));
@@ -1455,9 +1463,9 @@ export class AgentSession {
           throw new AgentRunError("decide: unavailable to a child started with authorize= because its data would bypass the filter via the host.");
         }
         if (typeof data.type === "string" && ["shared.", "team.", "compaction.", "decide."].some(prefix => (data.type as string).startsWith(prefix))) {
-          return this.handle(data, signal, child);
+          return this.handle(data, signal, child, cell);
         }
-        if (!leaf) return this.handle(data, signal, child);
+        if (!leaf) return this.handle(data, signal, child, cell);
         throw new AgentRunError("Leaf agent: recursive delegation and host services are unavailable.");
       }, cwd, hooks.observe, {
         displayChars: this.options.replDisplayChars,
@@ -1533,6 +1541,7 @@ export class AgentSession {
       while (child.status === "running") {
         mission = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
         const answer = await runPrompt(child.agent, mission, completion);
+        child.runtime.endTurn();
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
         const next = child.answer(answer, completion.result);
         if (!next) break;

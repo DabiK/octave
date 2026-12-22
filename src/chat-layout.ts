@@ -16,7 +16,7 @@ const cellHeading = (heading: string, cell: ObservedCell, width: number): string
   return label ? `${heading} · ${label}` : heading;
 };
 
-const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "error", running: "running", interrupted: "interrupted" })[cell.status];
+const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "error", running: cell.phase === "background" ? "background" : "running", interrupted: "interrupted" })[cell.status];
 
 const defaultChannel = (cell?: ObservedCell) => {
   if (!cell) return 0;

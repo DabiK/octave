@@ -1,8 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { AppState, Cell } from "../../store/state.ts";
-import { CellCode, CellOutput, CellDuration, cellState } from "../../components/thread/CellParts.tsx";
+import type { EngineClient } from "../../protocol/client.ts";
+import { BackgroundButton, CellCode, CellOutput, CellDuration, cellState } from "../../components/thread/CellParts.tsx";
 
 interface Props {
+  client?: EngineClient;
   state: AppState;
   agentId: string;
   selected: number | undefined;
@@ -10,7 +12,7 @@ interface Props {
   onSelect(cell?: number): void;
 }
 
-export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
+export function Cells({ client, state, agentId, selected, onAgent, onSelect }: Props) {
   const [errorsOnly, setErrorsOnly] = useState(false);
   // Les cellules d'amorçage ne portent aucun numéro visible. Leur sélection reste locale à la liste.
   const [host, setHost] = useState<string>();
@@ -74,6 +76,7 @@ export function Cells({ state, agentId, selected, onAgent, onSelect }: Props) {
               <span class="chip static">{name(current.agentId)}</span>
               <span class={`chip static ${current.status === "error" ? "bad-text" : current.status === "running" ? "strong" : ""}`}><CellDuration cell={current} /></span>
               <div class="grow" />
+              <BackgroundButton key={current.key} cell={current} client={client} />
               <button class="btn" disabled={current.code === undefined} onClick={() => copy(current.code ?? "")}>{copied ? "Code copied" : "Copy code"}</button>
             </div>
             <div>

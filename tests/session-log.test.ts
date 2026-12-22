@@ -518,3 +518,22 @@ test("inspection : l'usage d'une décision s'ajoute au total de son agent", asyn
   assert.deepEqual(inspection.workers.main!.usage, { responses: 2, input: 24, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 24, cost: { total: 0.001, totalFromProvider: false } });
   assert.deepEqual(inspection.workers["child:1"]!.usage, { responses: 1, input: 12, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { total: 0.0005, totalFromProvider: false } });
 });
+
+test("le retour anticipé ne publie pas une consigne de compaction différée", async t => {
+  const root = directory();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = new SessionLog({ root, mode: "chat", model: modelName });
+  let emit!: (e: unknown) => void;
+  log.onAgent({ subscribe(listener: typeof emit) { emit = listener; return () => {}; } } as never, "main");
+  log.onTrace({ type: "agent_created", agentId: "main", compaction: "on" });
+  const links = { agentId: "main", cellId: "cell-42", toolCallId: "call" };
+  emit({ type: "tool_execution_start", ...links, toolName: "python_repl", args: { code: "await alias('private-instruction')" } });
+  log.onTrace({ type: "cell_start", ...links });
+  log.onTrace({ type: "cell_background", ...links });
+  emit({ type: "tool_execution_end", ...links, toolName: "python_repl", isError: false });
+  log.onTrace({ type: "cell_end", ...links, result: { status: "ok", stdout: "private-output" } });
+  log.finish("finished");
+  const { events } = await inspectSession(root, log.identity.sessionId);
+  assert.equal(events.filter(e => e.type === "cell_backgrounded").length, 1);
+  assert.doesNotMatch(JSON.stringify(events), /private-instruction|private-output/);
+});

@@ -90,6 +90,7 @@ export class ChatCells {
     }
     const row = this.rows.get(key);
     if (!row) return; // No fabricated cells when observation started late.
+    if (event.type === "cell_background") row.phase = "background";
     if (event.type === "cell_end" && event.result && typeof event.result === "object") {
       const result = event.result as Record<string, unknown>;
       row.status = result.status === "error" ? "error" : "ok";

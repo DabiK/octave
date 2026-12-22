@@ -12,12 +12,16 @@ interface PiImages {
 export class ReplImages {
   private pending: { cell: string; image: ImageContent; tool?: string }[] = [];
   enabled = false;
-  get waiting() { return this.pending.length > 0; }
+  get waiting() { return this.pending.some(entry => entry.tool !== undefined); }
+
+  private count(cell: string) {
+    return this.pending.filter(entry => entry.cell === cell || entry.tool !== undefined).length;
+  }
 
   async add(path: unknown, cell: string, signal: AbortSignal) {
     if (!this.enabled) throw new Error("This model does not support images.");
     if (typeof path !== "string" || !path) throw new Error("Image path required.");
-    if (this.pending.length >= 4) throw new Error("Up to four images per model call.");
+    if (this.count(cell) >= 4) throw new Error("Up to four images per model call.");
     const { resizeImage }: PiImages = await import(import.meta.resolve("@earendil-works/pi-coding-agent"));
     const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
@@ -37,7 +41,7 @@ export class ReplImages {
       const image = await resizeImage(bytes, mime, { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 });
       signal.throwIfAborted();
       if (!image) throw new Error("Image unreadable or too large.");
-      if (this.pending.length >= 4) throw new Error("Up to four images per model call.");
+      if (this.count(cell) >= 4) throw new Error("Up to four images per model call.");
       this.pending.push({ cell, image: { type: "image", data: image.data, mimeType: image.mimeType } });
       return { width: image.width, height: image.height, originalWidth: image.originalWidth, originalHeight: image.originalHeight };
     } finally { await file.close(); }
@@ -47,12 +51,20 @@ export class ReplImages {
     for (const entry of this.pending) if (entry.cell === cell) entry.tool = tool;
   }
 
-  clear() { this.pending.length = 0; }
+  transfer(from: string, to: string) {
+    let remaining = 4 - this.count(to);
+    for (const entry of this.pending) if (entry.cell === from && !entry.tool && remaining-- > 0) entry.cell = to;
+  }
+
+  discard(cell: string) { this.pending = this.pending.filter(entry => entry.cell !== cell || entry.tool); }
+
+  clear(boundOnly = false) { this.pending = boundOnly ? this.pending.filter(entry => !entry.tool) : []; }
 
   /** Même lot éphémère pour la requête et son éventuelle reprise après réduction. */
   take(): ((context: TranscriptContext) => TranscriptContext) | undefined {
-    if (!this.pending.length) return;
-    const pending = this.pending.splice(0);
+    if (!this.waiting) return;
+    const pending = this.pending.filter(entry => entry.tool);
+    this.clear(true);
     return context => this.attach(context, pending);
   }
 

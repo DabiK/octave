@@ -6,7 +6,8 @@ Use dir() to find objects and help(obj) to read their documentation. print(task)
 
 const discovery = `If the object name is unknown, discover("short intent") can suggest up to three operations with signatures and usage. discover() lists families. Suggestions may be unrelated. Keep secrets out of queries.`;
 
-const repl = (displayChars: number) => `Python previews show up to ${displayChars} UTF-16 code units by default. The optional python_repl argument preview_limit (1024 to 32768) overrides the limit for this call only, including when rereading output. If preview_truncated is true, await repl.read('cell-N', channel='stdout', offset=0, limit=2000) retrieves the capture without rerunning the code. next gives the next offset or None. capture_truncated indicates data was lost during capture. See help(repl.read) for channels and limits.`;
+const repl = (displayChars: number) => `yield_time_ms (default 30000, 0 immediately) returns control while Python continues. Never rerun a running cell. Work at await points in the same namespace or use r = await repl.wait("cell-N") directly. Only this wait pauses yielding. timeout is in seconds, 0 checks now. See help(repl.wait). Submit task.finish separately.
+Python previews show up to ${displayChars} UTF-16 code units. preview_limit (1024 to 32768) overrides this per call. If preview_truncated, use await repl.read('cell-N', channel='stdout', offset=0, limit=2000). next is the next offset or None. capture_truncated means data was lost.`;
 
 const imageInstruction = `await repl.image("capture.png") attaches a local image to your next decision only if the model supports images.`;
 const diskInstruction = "Each agent has its own Python session and the same access to the local filesystem.";

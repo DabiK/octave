@@ -362,3 +362,28 @@ test("Une réponse reçue pendant la dernière décision précède la remise", a
     assert.equal(calls, 3);
   }
 });
+
+test("Background cible le worker et une cellule ne peut pas emprunter la mission suivante", { timeout: 10000 }, async t => {
+  let step = 0, target = "", accepted = false;
+  const script = [
+    `h = await task.spawn("première étape", keep=True)
+assert (await task.wait(h)).artifact == 1
+await task.follow_up(h, "nouvelle mission")
+assert (await task.wait(h)).artifact == 2`,
+    "import asyncio\ngate=asyncio.Event()\nawait gate.wait()\nawait task.request()",
+    "await task.finish(dict(status='done', artifact=1, checks=[], remaining=[]))",
+    "gate.set()\nr=await repl.wait('TARGET')\nassert r.status=='error' and 'originating turn' in r.error.evalue\nawait task.finish(dict(status='done', artifact=2, checks=[], remaining=[]))",
+  ];
+  const session = await AgentSession.start({ ...catalog, stream: model => reply(model, script[step++]?.replace("TARGET", target)) },
+    selector, undefined, { cwd: folder(t), maxModelCalls: 4, onTrace(event) {
+      if (event.type !== "cell_start" || !String(event.code).includes("gate=asyncio")) return;
+      target = String(event.cellId);
+      const agent = String(event.agentId);
+      setTimeout(() => { accepted = session.background(agent, target) && !session.background(agent, target); }, 80);
+    } });
+  t.after(() => session.close());
+  await session.runTurn("parent");
+  assert.ok(accepted);
+  assert.equal(step, 5);
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+});

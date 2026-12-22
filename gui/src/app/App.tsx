@@ -287,7 +287,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                 <WidgetsPeek visible={page === "session" && chatVisible} state={state} />
               </Boundary>
               <Boundary name="Thread">
-                <Thread store={store} updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
+                <Thread client={client} store={store} updateTarget={view === "thread" ? updateTarget : undefined} onUpdateShown={() => setUpdateTarget(undefined)}
                   state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} onOpenAgent={openAgents} history={lineage.history} historyNote={lineage.note} />
               </Boundary>
               {state.settings && !state.settings.available && (
@@ -370,7 +370,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
               {view === "cells" && (
                 <div class="view">
                   <Boundary name="Cells">
-                    <Cells state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
+                    <Cells client={live ? client : undefined} state={state} agentId={agentId} selected={cell} onAgent={openCells} onSelect={number => openView("cells", agentId, number)} />
                   </Boundary>
                 </div>
               )}

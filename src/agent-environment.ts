@@ -11,7 +11,7 @@ export async function currentDirectory(runtime: PythonRuntime, initial: boolean,
   if (initial) {
     try { return realpathSync(runtime.cwd); } catch { return null; }
   }
-  if (!runtime.usable || runtime.activeCellId) return null;
+  if (!runtime.usable || runtime.activeCellId || runtime.hasBackground) return null;
   let cwd: string | null = null;
   const mime = "application/vnd.octave.cwd+json";
   const cell = await runtime.execute(

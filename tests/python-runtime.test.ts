@@ -249,7 +249,7 @@ test("capture : beaucoup de petites écritures restent bornées et gardent les d
   // La mémoire se mesure pendant la cellule : la capture rendue est bornée de toute façon.
   let largest = 0;
   const runtime: PythonRuntime = await PythonRuntime.start(event => {
-    if (event.event === "stdout") largest = Math.max(largest, (runtime as any).pending.captured.stdout.text.length);
+    if (event.event === "stdout") largest = Math.max(largest, (runtime as any).cells.get(event.id).captured.stdout.text.length);
   });
   try {
     const cell = await runtime.execute("import sys\nfor i in range(100_000):\n    sys.stdout.write(f'{i:06d};')\n    sys.stdout.flush()");
