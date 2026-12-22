@@ -270,8 +270,11 @@ test("de longues demandes gardées laissent au résumeur la place de répondre",
   const f = fixture({ ...small, keeps: message => message.role === "user" }); t.after(f.close);
   const messages = base();
   for (let n = 0; n < 3; n++) messages.push({ role: "user", content: "w".repeat(8000), timestamp: n + 1 });
-  for (let n = 0; n < 5; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(4000)));
-  counted(f.service, messages);
+  // Texte ordinaire : quatre caractères par jeton, dans une fenêtre presque pleine.
+  while (contextSize(messages).estimatedTokens < 22_000) messages.push(...batch(`lecture-${messages.length}`, "w".repeat(3600)));
+  const last = messages.at(-2) as AssistantMessage;
+  last.usage = { ...last.usage, input: contextSize(messages.slice(0, -2)).estimatedTokens, output: 20 };
+  f.service.agentCallEnded(last);
   await f.service.transform(messages, undefined, async request => request.maxTokens! < 4096
     ? assistant([], "length") : assistant([{ type: "text", text: "Continuer." }]));
   assert.equal(f.service.status().status, "published", f.service.status().reason);
@@ -285,6 +288,32 @@ test("un secours vise assez bas pour un lot plus dense que la mesure", async t =
   assert.ok(tokens(messages) > 32_000);
   const view = await f.service.transform(messages, undefined, summary, { recovery: true });
   assert.ok(tokens(view) <= 32_000, `vue de ${tokens(view)} jetons`);
+});
+
+test("un raisonnement non rejoué ne réduit pas la place de la conversation", async t => {
+  const f = fixture(small); t.after(f.close);
+  const messages = base();
+  for (let n = 0; n < 20; n++) messages.push(...batch(`lecture-${n}`, "w".repeat(3600)));
+  const last = messages.at(-2) as AssistantMessage;
+  last.usage = { ...last.usage, input: contextSize(messages.slice(0, -2)).estimatedTokens, output: 12_000 };
+  f.service.agentCallEnded(last);
+  let calls = 0;
+  await f.service.transform(messages, undefined, async () => { calls++; return assistant([{ type: "text", text: "Continuer." }]); });
+  assert.equal(f.service.status().status, "published");
+  assert.equal(calls, 1);
+});
+
+test("la taille annoncée après une synthèse suit la mesure, comme celle d'avant", async () => {
+  const sizes: { before: number; after: number }[] = [];
+  const service = new CompactionService({ objective: "Mission", ...small }, [], undefined, event => {
+    if (event.type === "compaction_finished") sizes.push({ before: (event.before as { tokens: number }).tokens, after: (event.after as { tokens: number }).tokens });
+  });
+  const messages = base();
+  for (let n = 0; dense(messages) < 21_000; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
+  counted(service, messages);
+  const view = await service.transform(messages, undefined, summary);
+  assert.equal(sizes.length, 1);
+  assert.ok(sizes[0]!.after >= dense(view) && sizes[0]!.after < sizes[0]!.before, `${JSON.stringify(sizes)} pour ${dense(view)}`);
 });
 
 test("un /compact reçu entre deux passages est une nouvelle demande : son refus se voit", async () => {
