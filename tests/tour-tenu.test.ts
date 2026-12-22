@@ -552,3 +552,29 @@ test("Un message annoncé puis laissé de côté ne rappelle pas quand un autre 
   send("b");
   assert.equal(mailbox.recall("main"), true);
 });
+
+test("Une branche fusionnée par un widget reste annoncée au principal", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio
+h = await task.fork("modifier", name="branche", workspace="isolated")
+while (await task.list())[0].status == "running": await asyncio.sleep(0.02)
+merged = asyncio.Event()
+w = await ui.show("<b>ok</b>", title="Choix")
+@w.on("fusionner")
+async def fusionner(e):
+    if merged.is_set(): return
+    await task.merge(h)
+    merged.set()
+await asyncio.wait_for(merged.wait(), 8)
+print("fusion faite")` }, "je n'ai rien lu", "annoncée"], { cwd: repository(), worker: finish(), options: { widgets: true } });
+  r.session.widgets!.connect(() => {}, () => {});
+  const turn = r.turn();
+  // Le clic est répété : le premier peut précéder l'inscription du gestionnaire.
+  await r.until(() => {
+    const [shown] = r.session.widgets!.list();
+    if (shown && r.seen.length < 2) r.session.widgets!.deliver(shown.id, "fusionner", null, true);
+    return r.seen.length > 1;
+  });
+  assert.equal(await turn, "annoncée");
+  assert.match(r.seen[1]!, /fusion faite/);
+  assert.match(r.seen[2]!, /\[Worker branche finished/);
+});
