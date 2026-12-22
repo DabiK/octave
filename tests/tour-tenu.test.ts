@@ -15,6 +15,8 @@ import { createModelAccess } from "../src/models.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
+import { TeamMailbox } from "../src/team-mailbox.ts";
+import { WIDGET_WAKE_INTERVAL_MS } from "../src/widgets.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test" });
 const selector = "openai/gpt-6.3-astra";
@@ -308,10 +310,7 @@ test("La réponse donnée avant l'attente est déjà sauvegardée pour la repris
 });
 
 test("Une branche isolée se fusionne après une réponse", slow, async t => {
-  const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
-  writeFileSync(join(cwd, "a.txt"), "un\n");
-  git("init", "-q"); git("add", "."); git("commit", "-qm", "départ");
+  const cwd = repository();
   const r = await rig(t, [{ code: 'h = await task.fork("modifier", workspace="isolated")' }, "je fusionnerai", { code: "await task.wait(h)\nawait task.merge(h)" }, "fusionné"],
     { cwd, worker: `open("a.txt", "w").write("deux\\n")\n${finish()}` });
   assert.equal(await r.turn(), "fusionné");
@@ -343,4 +342,239 @@ test("Une commande ponctuelle rend la réponse donnée après la remise", slow, 
   const r = await rig(t, [spawn, "je vous préviens", collect, "prêt"], { worker: finish() });
   assert.equal(await r.session.run("coordonner"), "prêt");
   assert.deepEqual(r.settled, ["done"]);
+});
+
+const asks = `import asyncio
+await team.send("main", "A ou B ?")
+while not await team.messages(unread=True): await asyncio.sleep(0.02)
+${finish()}`;
+const teamed = { code: 'h = await task.spawn("observer", name="analyste", team_brief="choisir")' };
+
+test("Un worker qui attend une réponse du principal le rappelle", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", { code: 'assert (await team.messages(unread=True))[0].text == "A ou B ?"\nawait team.send(h, "A")' }, "répondu", "prêt"], { worker: asks });
+  assert.equal(await r.turn(), "prêt");
+  assert.match(r.seen[2]!, /\[Team inbox\] 1 unread message/);
+  assert.deepEqual([r.settled, r.seen.length], [["done"], 5]);
+});
+
+test("Un message déjà annoncé ne rappelle pas ; le suivant, si", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", "vu, pas lu", "vu deux fois", "fini", "relu"], { worker: `import asyncio
+await team.send("main", "un")
+while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
+await team.send("main", "deux")
+while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
+${finish()}` });
+  const turn = r.turn();
+  const reply = () => {
+    const { mailbox, children } = r.session as unknown as { mailbox: TeamMailbox; children: Map<string, { id: string }> };
+    const [child] = children.values();
+    mailbox.handle("main", [{ id: child!.id, name: "analyste", status: "running", brief: null }], false, { type: "team.send", to: child!.id, text: "ok" });
+  };
+  await r.held("vu, pas lu");
+  reply();
+  await r.held("vu deux fois");
+  assert.match(r.seen[3]!, /\[Team inbox\] 2 unread message/);
+  reply();
+  // Messages jamais lus : la relecture de fin de tour demande un dernier appel.
+  assert.equal(await turn, "relu");
+  assert.equal(r.seen.length, 6);
+});
+
+test("Sans avis d'équipe, un message ne rappelle pas le principal", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", "prêt"], { worker: `await team.send("main", "un")\nimport asyncio\nawait asyncio.sleep(0.8)\n${finish()}`, options: { teamReminderEvery: 0 } });
+  assert.equal(await r.turn(), "prêt");
+  assert.equal(r.seen.length, 3);
+});
+
+test("Un lancement encore en admission retient le tour", slow, async t => {
+  let admit!: () => void;
+  const admitted = new Promise<void>(resolve => { admit = resolve; });
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {},
+    select: async () => { await admitted; return { selector, routing: { mode: "automatic", reason: "test" } }; } } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "prêt"],
+    { worker: finish(), options: { routing } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  admit();
+  assert.equal(await turn, "prêt");
+  assert.deepEqual(r.settled, ["done"]);
+});
+
+test("Un lancement refusé pendant l'attente laisse finir le tour", slow, async t => {
+  let refuse!: () => void;
+  const refused = new Promise<never>((_, reject) => { refuse = () => reject(new Error("refusé")); });
+  refused.catch(() => {});
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {}, select: () => refused } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens"], { options: { routing } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  refuse();
+  assert.equal(await turn, "je vous préviens");
+});
+
+test("Un lancement interrompu en admission ne retient pas le tour suivant", slow, async t => {
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {}, select: () => new Promise(() => {}) } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "suite"], { options: { routing } });
+  const turn = r.turn();
+  turn.catch(() => {});
+  await r.held("je vous préviens");
+  r.session.interrupt();
+  await assert.rejects(turn, /Turn interrupted/);
+  assert.equal(await Promise.race([r.turn("et après ?"), delay(5000).then(() => "toujours ouvert")]), "suite");
+});
+
+/** Dépôt Git jetable, avec un fichier `a.txt`. */
+function repository(): string {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
+  writeFileSync(join(cwd, "a.txt"), "un\n");
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "départ");
+  return cwd;
+}
+
+test("Une branche isolée encore en copie retient le tour", slow, async t => {
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.fork("modifier", name="branche", workspace="isolated"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "prêt"],
+    { cwd: repository(), worker: finish() });
+  const host = r.session as unknown as { workspaceOperation(run: () => Promise<unknown>): Promise<unknown> };
+  const operation = host.workspaceOperation.bind(host);
+  let copy!: () => void;
+  const copied = new Promise<void>(resolve => { copy = resolve; });
+  host.workspaceOperation = async run => { await copied; return operation(run); };
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  copy();
+  assert.equal(await turn, "prêt");
+  assert.deepEqual(r.settled, ["done"]);
+});
+
+test("Python du principal mort pendant l'attente ferme le tour sans appel du modèle", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}\nawait reminder.before("finish", message="RELIRE")` }, "je vous préviens"]);
+  const turn = r.turn();
+  turn.catch(() => {});
+  await r.held("je vous préviens");
+  (r.session as unknown as { runtime: { process: { kill(signal: string): void } } }).runtime.process.kill("SIGKILL");
+  const closed = await Promise.race([turn.then(() => "rendu", (error: Error) => error.message), delay(8000).then(() => "toujours ouvert")]);
+  assert.match(closed, /Python is unavailable/);
+  assert.deepEqual([r.settled, r.seen.length], [["cancelled"], 2]);
+});
+
+test("Les clics de widget rappellent le principal avec le même espacement qu'au repos", slow, async t => {
+  const click = () => r.session.widgets!.deliver(r.session.widgets!.list()[0]!.id, "choix", null, true);
+  const r: Awaited<ReturnType<typeof rig>> = await rig(t, [{ code: `${spawn.code}\nw = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])` },
+    "j'attends", () => { click(); return "rafale lue"; }, "clic suivant lu", "prêt"], { options: { widgets: true } });
+  r.session.widgets!.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  for (let i = 0; i < 4; i++) { click(); await delay(20); }
+  // Un cinquième clic arrive pendant la génération, d'autres après : ils attendent l'intervalle.
+  await r.held("rafale lue");
+  for (let i = 0; i < 3; i++) { click(); await delay(150); }
+  await r.held("rafale lue");
+  assert.equal(r.seen.length, 3);
+  r.open();
+  assert.equal(await turn, "clic suivant lu");
+  assert.match(r.seen[3]!, /Widget event pending/, "l'appel suivant annonce les clics gardés");
+});
+
+test("Un clic gardé rappelle le principal quand l'intervalle est écoulé", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}\nw = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])` }, "j'attends", "clic lu", "prêt"], { options: { widgets: true } });
+  const widgets = r.session.widgets!;
+  widgets.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  (widgets as unknown as { lastWake: number }).lastWake = Date.now() - WIDGET_WAKE_INTERVAL_MS + 1200;
+  widgets.deliver(widgets.list()[0]!.id, "choix", null, true);
+  await delay(400);
+  assert.equal(r.seen.length, 2, "l'intervalle n'est pas écoulé");
+  await r.held("clic lu");
+  r.open();
+  assert.equal(await turn, "prêt");
+});
+
+test("Un clic déjà lu par une tâche de fond ne prive pas la rafale suivante de son regroupement", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}
+import asyncio
+w = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])
+async def lire():
+    while not w.events(): await asyncio.sleep(0.02)
+bg = asyncio.create_task(lire())` }, "j'attends", "rafale lue", "prêt"], { options: { widgets: true } });
+  const widgets = r.session.widgets!, click = () => widgets.deliver(widgets.list()[0]!.id, "choix", null, true);
+  widgets.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  click();
+  assert.ok(await r.until(() => !widgets.wakePending) && r.seen.length === 2, "lu par la tâche de fond, sans rappel");
+  await delay(500);
+  for (let i = 0; i < 3; i++) { click(); await delay(20); }
+  await r.held("rafale lue");
+  assert.equal(/Widget event pending · \S+ \((\d+)/.exec(r.seen[2]!)?.[1], "3");
+  r.open();
+  assert.equal(await turn, "prêt");
+});
+
+test("Un message de l'utilisateur rend au principal son plafond de workers", slow, async t => {
+  const r = await rig(t, [spawn, "je vous préviens", { code: 'h2 = await task.spawn("observer", name="second")\nprint("lancé:", h2.name)' }, "deux en cours", "prêt", "prêt"],
+    { options: { childLimits: { children: 1, concurrent: 4 } } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  r.session.steer("lances-en un second");
+  await r.held("deux en cours");
+  assert.match(r.seen.at(-1)!, /lancé: second/);
+  r.open();
+  assert.equal(await turn, "prêt");
+});
+
+for (const action of ["merge", "discard"] as const) test(`Une branche réglée par task.${action} ou par l'interface ne rappelle pas le principal`, slow, async t => {
+  const fork = 'import asyncio\nh = await task.fork("modifier", name="branche", workspace="isolated")\nwhile (await task.list())[0].status == "running": await asyncio.sleep(0.02)';
+  const own = await rig(t, [{ code: `${fork}\nawait task.${action}(h)` }, "réglée"], { cwd: repository(), worker: finish() });
+  assert.equal(await own.turn(), "réglée");
+  const page: Awaited<ReturnType<typeof rig>> = await rig(t, [() => ({ code: `${fork}\n${page.wait}` }), "réglée"], { cwd: repository(), worker: finish() });
+  const turn = page.turn();
+  await page.until(() => page.settled.length === 1);
+  const [id] = (page.session as unknown as { children: Map<string, unknown> }).children.keys();
+  await page.session.settleBranch(id!, action, new AbortController().signal);
+  page.open();
+  assert.equal(await turn, "réglée");
+  assert.deepEqual([own.seen.length, page.seen.length], [2, 2]);
+});
+
+test("Un message annoncé puis laissé de côté ne rappelle pas quand un autre est lu", () => {
+  const mailbox = new TeamMailbox();
+  const member = (id: string) => ({ id, name: id, status: "running", brief: "x" });
+  const send = (from: string) => mailbox.handle(from, [member("main")], true, { type: "team.send", to: "main", text: "bonjour" });
+  send("b");
+  assert.equal(mailbox.recall("main"), true);
+  assert.equal(mailbox.notice("main")?.kind, "arrival");
+  assert.equal(mailbox.recall("main"), false);
+  send("a");
+  mailbox.handle("main", [member("a"), member("b")], false, { type: "team.messages", peer: "a", unread: true });
+  assert.equal(mailbox.recall("main"), false, "il ne reste que le message déjà annoncé");
+  send("b");
+  assert.equal(mailbox.recall("main"), true);
+});
+
+test("Une branche fusionnée par un widget reste annoncée au principal", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio
+h = await task.fork("modifier", name="branche", workspace="isolated")
+while (await task.list())[0].status == "running": await asyncio.sleep(0.02)
+merged = asyncio.Event()
+w = await ui.show("<b>ok</b>", title="Choix")
+@w.on("fusionner")
+async def fusionner(e):
+    if merged.is_set(): return
+    await task.merge(h)
+    merged.set()
+await asyncio.wait_for(merged.wait(), 8)
+print("fusion faite")` }, "je n'ai rien lu", "annoncée"], { cwd: repository(), worker: finish(), options: { widgets: true } });
+  r.session.widgets!.connect(() => {}, () => {});
+  const turn = r.turn();
+  // Le clic est répété : le premier peut précéder l'inscription du gestionnaire.
+  await r.until(() => {
+    const [shown] = r.session.widgets!.list();
+    if (shown && r.seen.length < 2) r.session.widgets!.deliver(shown.id, "fusionner", null, true);
+    return r.seen.length > 1;
+  });
+  assert.equal(await turn, "annoncée");
+  assert.match(r.seen[1]!, /fusion faite/);
+  assert.match(r.seen[2]!, /\[Worker branche finished/);
 });

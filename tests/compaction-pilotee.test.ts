@@ -265,7 +265,7 @@ test("le chat et le moteur activent la compaction par défaut", limits, async t 
     }
     switch (++calls) {
       case 1: return reply(model, "Première réponse");
-      case 2: return reply(model, "Réponse entière du deuxième tour " + "x".repeat(14_000), 8000);
+      case 2: return reply(model, "Réponse entière du deuxième tour " + "x".repeat(14_000), 5000);
       case 3:
         assert.equal(`${model.provider}/${model.id}`, smaller);
         const text = JSON.stringify(context.messages);
@@ -504,6 +504,17 @@ test("un dépassement après une cellule compacte avec Pi et reprend sans rejoue
   assert.deepEqual([agents, summaries], [3, 1]);
   assert.equal((await h.session.runtime.execute("print(compteur)")).stdout.trim(), "1");
   assert.equal(h.events().find(e => e.type === "compaction_finished")?.data.trigger, "overflow");
+});
+
+test("un /compact demandé pendant un secours ne fait pas échouer le tour", limits, async t => {
+  const f = fixture(t);
+  let agents = 0;
+  const h = await f.start((model, _context, options) => {
+    if (isSummary(options)) return reply(model, "Synthèse de secours.");
+    if (++agents === 1) return cell(model, "source", longCell);
+    return agents === 2 ? overflow(model) : reply(model, "Tour terminé.");
+  }, { trace(event) { if (event.type === "compaction_finished" && event.trigger === "overflow") h.session.compaction!.request("user"); } });
+  assert.match(await h.session.runTurn("Calcule."), /Tour terminé/);
 });
 
 test("un dépassement persistant ne relance le modèle qu’une fois après réduction", limits, async t => {

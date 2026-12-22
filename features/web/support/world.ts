@@ -19,7 +19,7 @@ const repo = fileURLToPath(new URL("../../../", import.meta.url));
 let browser: Browser | undefined;
 let dist = "";
 
-// La page est construite une fois par processus de test, depuis les sources : un scénario ne dépend pas d'un gui/dist périmé.
+// La page est construite une fois par exécutant parallèle, depuis les sources : un scénario ne dépend pas d'un gui/dist périmé.
 // Chacun écrit dans son propre dossier : le verrou de Vite, qui refuse deux constructions à la fois, ne protège rien ici.
 BeforeAll({ timeout: 180_000 }, async () => {
   dist = mkdtempSync(join(tmpdir(), "octave-bdd-page-"));

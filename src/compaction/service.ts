@@ -75,6 +75,10 @@ interface TransformOptions {
   model?: Model<Api>;
   /** Appels encore permis, prochain appel agent compris. */
   remainingCalls?: number;
+  /** Jetons réels par jeton estimé, mesurés au premier passage : une fois l'historique remplacé, il n'y a plus de mesure. */
+  density?: number;
+  /** Suite d'un passage publié, pour la même demande. */
+  later?: boolean;
 }
 type SnapshotNames = (signal?: AbortSignal) => Promise<PythonNames>;
 const unavailableNames = (id: string) => `[python-state snapshot ${id}] Python names at compaction are unavailable. No reliable list was retrieved. The namespace may still contain objects.`;
@@ -411,7 +415,7 @@ export class CompactionService {
   }
 
   async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize,
-    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity }: TransformOptions = {}): Promise<AgentMessage[]> {
+    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity, density, later = false }: TransformOptions = {}): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -425,12 +429,13 @@ export class CompactionService {
     const previous = () => this.view(messages, refs);
     const pending = this.pending;
     const trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
+    const real = (value: unknown) => Math.ceil(contextSize(value).estimatedTokens * (density ?? 1));
     let before: ContextGauge | undefined;
     let metrics: { durationMs: number; usage: Usage | null; requestedOutputTokens: number } | undefined;
     try {
       for (const message of original) refs.set(message, this.reference(message));
       const view = previous();
-      before = this.measure(messages, () => contextSize(view).estimatedTokens);
+      before = this.measure(messages, () => real(view));
       const refusal = this.netRefusal;
       // Le dernier appel permis revient à l'agent.
       if (!recovery && !pending && (before.tokens < this.ceiling || remainingCalls < 2 || (refusal
@@ -441,6 +446,12 @@ export class CompactionService {
       const attempt = digest(view);
       if (!recovery && !pending && attempt === this.lastAttempt) return view;
       const sizeBefore = contextSize(view);
+      const { contextWindow, summaryTokens } = this.options;
+      // Mesurer sur la dernière entrée comptée : un lot juste reçu n'est qu'estimé, et la réponse compte un raisonnement qui n'est pas rejoué.
+      // Un dépassement prouve que la vue remplit au moins la fenêtre.
+      const counted = this.baseline ? messages.lastIndexOf(this.baseline.message) : -1;
+      density ??= Math.max(1, counted > 0 ? (this.baseline!.tokens - this.baseline!.message.usage.output) / contextSize(this.view(messages.slice(0, counted), refs)).estimatedTokens : 1,
+        recovery ? contextWindow / sizeBefore.estimatedTokens : 1);
       this.lastAttempt = attempt;
       this.pending = undefined;
       const groups = messageGroups(messages, message => refs.get(message)!, this.configuration.keeps);
@@ -464,7 +475,7 @@ export class CompactionService {
         suffix = Math.max(0, visible.length - 1);
       }
       if (!protectLatestTools && messages.at(-1)?.role === "toolResult" &&
-        (recovery || contextSize([...pinned, visible.at(-1)!].flatMap(g => g.messages)).estimatedTokens >=
+        (recovery || real([...pinned, visible.at(-1)!].flatMap(g => g.messages)) >=
           (this.configuration.percentages ? this.ceiling : this.options.contextWindow))) {
         suffix = visible.length;
       }
@@ -484,15 +495,20 @@ export class CompactionService {
       // Un passé trop grand pour un seul appel : résumer d'abord le plus ancien, la suite reste visible.
       // L'estimation manque souvent un quart des jetons réels, d'où les 70 %. Une petite fenêtre garde aussi la place
       // de la sortie, raisonnement compris.
-      const { contextWindow, summaryTokens } = this.options;
-      let left = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) - contextSize(previousSummary ?? "").estimatedTokens;
+      const budget = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) / density - contextSize(previousSummary ?? "").estimatedTokens;
+      let left = budget;
       const selected: typeof candidates = [], conversation: ReturnType<typeof summaryMessage>[][] = [], sourceMessages: AgentMessage[] = [];
       for (const group of candidates) {
         // Repasser l'archive dans le filtre courant avant de découper les aperçus.
         const captured = group.messages.map(message =>
           (this.archive.clean(this.archive.read(refs.get(message)!).payload).payload as { message: AgentMessage }).message);
-        const rows = captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!));
-        left -= contextSize(JSON.stringify(rows)).estimatedTokens;
+        const project = (max?: number) => captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!, max));
+        const cost = () => contextSize(JSON.stringify(rows)).estimatedTokens;
+        let rows = project();
+        // Un lot trop gros en premier, ou alors que l'entrée est encore à moitié vide : montrer moins de chaque sortie,
+        // sinon ce passage ne libère rien.
+        for (let max = MAX_SUMMARY_TOOL_CHARS / 2; (!selected.length || left > budget / 2) && cost() > left && max >= 1024; max /= 2) rows = project(max);
+        left -= cost();
         if (left < 0 && selected.length) break;
         selected.push(group);
         conversation.push(rows);
@@ -508,7 +524,7 @@ export class CompactionService {
       // de doubler une entrée volumineuse dans chaque requête de synthèse.
       const requests = pinned.flatMap(group => group.messages.filter(m => m.role === "user").map(m => {
         const ref = refs.get(m)!;
-        return contextSize(m).estimatedTokens > Math.min(2048, this.options.contextWindow / 10)
+        return contextSize(m).estimatedTokens > Math.min(2048, contextWindow / 20)
           ? { ref, omitted: true } : { ref, content: m.content };
       }));
       const metadata = this.archive.clean({ objective: this.options.objective, requests,
@@ -536,7 +552,8 @@ export class CompactionService {
       const send = async (context: TranscriptContext) => {
         controller.signal.throwIfAborted();
         const inputSize = contextSize(context.messages);
-        const room = this.options.contextWindow - inputSize.estimatedTokens;
+        // La densité a déjà borné la conversation. Une mesure gonflée ne doit pas suffire à refuser l'appel.
+        const room = contextWindow - inputSize.estimatedTokens;
         if (room < Math.min(4096, this.options.reserveTokens, this.options.summaryTokens)) throw new Error("summary_input_over_budget");
         // L'estimation peut manquer un quart des jetons réels : ne demander que la moitié de la place restante.
         const maxTokens = Math.min(this.options.summaryTokens, Math.ceil(room / 2), model?.maxTokens ?? Infinity);
@@ -603,13 +620,15 @@ export class CompactionService {
       // cancellation after publication propagates; it is never a refusal.
       return this.afterPublication(candidate, messages, refs, sizeBefore.utf16, signal).finally(() => {
         this.report({ type: "compaction_finished", ...metrics, trigger, before,
-          after: this.measure(messages, () => contextSize(this.view(messages, refs)).estimatedTokens), instructions: Boolean(pending?.instructions) });
+          after: this.measure(messages, () => real(this.view(messages, refs))), instructions: Boolean(pending?.instructions) });
       }).then(view => {
         // Chaque passage retire au moins un groupe : la reprise sur le reste se termine toujours.
         // Garder un appel pour l'agent, après celui-ci et le suivant.
-        if (sizeAfter.estimatedTokens <= this.ceiling || remainingCalls < 3) return view;
+        // Un secours n'a droit qu'à un essai : il vise plus bas, car un lot jamais mesuré peut être plus dense.
+        if (real(view) <= (recovery ? Math.min(this.ceiling, contextWindow * 0.7) : this.ceiling) || remainingCalls < 3) return view;
+        const asked = this.pending !== undefined;
         this.pending ??= pending;
-        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1 });
+        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1, density, later: !asked });
       });
     } catch (error) {
       const allowed = /^(review_reserved|archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
@@ -618,8 +637,9 @@ export class CompactionService {
       if (metrics || this.configuration.useProviderUsage) {
         this.netRefusal = { tokens: (before ?? this.measure(messages, () => contextSize(previous()).estimatedTokens)).tokens, calls: this.agentCalls };
       }
-      this.report({ type: "compaction_refused", reason, trigger, ...metrics });
-      if (!this.pending) this.publication = { status: "refused", reason };
+      // Un passage suivant ne retire pas la synthèse déjà publiée. Sans appel payé, il n'a rien à signaler.
+      if (!later || metrics) this.report({ type: "compaction_refused", reason, trigger, ...metrics });
+      if (!this.pending && !later) this.publication = { status: "refused", reason };
       signal?.throwIfAborted();
       return previous();
     }

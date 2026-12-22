@@ -36,10 +36,14 @@ que la vue dépasse le filet. Octave ajuste la coupure pour préserver les deman
 les lots d’outils et les images en attente. Un lot clos trop volumineux peut
 passer dans l’archive dès le premier dépassement du seuil interactif.
 
-Le résumeur reçoit les messages filtrés avec leurs références. Pour une longue
-sortie d’outil, il voit le début et la fin (8 192 caractères au total, soit deux affichages ordinaires). Les
+Le résumeur reçoit les messages filtrés avec leurs références. Il voit en entier
+chaque sortie d’outil que l’agent a pu lire, tant que la place le permet. Si un
+lot n’entre pas dans la place restante d’une synthèse encore à moitié vide, il ne
+voit que le début et la fin de ses sorties. Octave compte cette place avec les
+jetons mesurés par le fournisseur au dernier appel, car un tableau de nombres en
+demande environ deux fois plus que l’estimation. Les
 demandes protégées restent entières pour l’agent. Au-delà de 2 048 jetons
-estimés ou de 10 % de la fenêtre, seule leur référence est dupliquée pour le
+estimés ou de 5 % de la fenêtre, seule leur référence est dupliquée pour le
 résumeur. Une synthèse peut omettre des détails. Les sources restent lisibles
 avec `compaction.read_json`.
 

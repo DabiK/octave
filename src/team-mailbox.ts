@@ -4,7 +4,7 @@ import type { ReplObserver } from "./repl-tool.ts";
 export type TeamMember = { id: string; name: string; status: string; brief: string | null };
 export type TeamMessage = { seq: number; from: string; to: string; text: string; receivedAt: string };
 export type TeamNotice = { kind: "arrival" | "reminder" | "finish"; pending: number; oldestAt: string; latestAt: string };
-type Unread = { ids: Set<number>; callsUntilReminder: number | null; finishing: boolean };
+type Unread = { ids: Set<number>; callsUntilReminder: number | null; finishing: boolean; announced: number };
 export const DEFAULT_TEAM_REMINDER_EVERY = 5;
 const MAX_MESSAGES_PER_SENDER = 16;
 const MAX_MESSAGES_PER_READ = 16;
@@ -62,8 +62,17 @@ export class TeamMailbox {
     batch.callsUntilReminder = this.remindEvery;
     batch.finishing = false;
     const ids = [...batch.ids];
+    batch.announced = ids.at(-1)!;
     return { kind, pending: ids.length, oldestAt: this.messages[ids[0]! - 1]!.receivedAt,
       latestAt: this.messages[ids[ids.length - 1]! - 1]!.receivedAt };
+  }
+
+  /** Un message non lu est arrivé depuis le dernier avis : l'agent qui attend est rappelé, et son prochain appel l'annonce. */
+  recall(actor: string): boolean {
+    const batch = this.unread.get(actor);
+    if (!batch || this.remindEvery === 0 || [...batch.ids].at(-1)! <= batch.announced) return false;
+    batch.callsUntilReminder = null;
+    return true;
   }
 
   deferFinish(actor: string): number {
@@ -97,7 +106,7 @@ export class TeamMailbox {
         const message = { seq: this.messages.length + 1, from: actor, to: peer.id, text, receivedAt: new Date().toISOString() };
         this.messages.push(message);
         this.sent.set(actor, count + 1);
-        const batch = this.unread.get(peer.id) ?? { ids: new Set<number>(), callsUntilReminder: null, finishing: false };
+        const batch = this.unread.get(peer.id) ?? { ids: new Set<number>(), callsUntilReminder: null, finishing: false, announced: 0 };
         batch.ids.add(message.seq);
         this.unread.set(peer.id, batch);
         this.trace({ type: "team_message_sent", agentId: actor, seq: message.seq, from: actor, to: peer.id, message: text });

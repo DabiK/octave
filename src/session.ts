@@ -352,6 +352,8 @@ export class AgentSession {
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private admissions = 0;
+  /** Lancements du principal en cours d'admission. Propre au tour : ceux d'un tour fini ne retiennent pas le suivant. */
+  private launches = { count: 0 };
   private active = false;
   private acceptingChildren = true;
   private readonly retries = new RetryCoordinator();
@@ -393,6 +395,7 @@ export class AgentSession {
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
+    void runtime.exited.then(() => this.wakeWaits());
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.decisions = new DecisionService(access, LIMITS.decisions, event => {
@@ -866,6 +869,7 @@ export class AgentSession {
     this.completion.reset();
     this.modelCallBudget.used = 0;
     this.admissions = 0;
+    this.launches = { count: 0 };
     this.request = prompt;
     const save = this.options.resumeSave;
     let settle: (() => void) | undefined;
@@ -946,6 +950,8 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.request += "\n\nUser correction: " + text;
+    // Un message de l'utilisateur vaut une nouvelle demande : le plafond de workers repart.
+    this.admissions = 0;
     this.wakeWaits();
   }
 
@@ -983,24 +989,42 @@ export class AgentSession {
    * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
    */
   private async holdTurn(signal: AbortSignal): Promise<boolean> {
-    const working = () => this.directChildren("main").some(child => child.status === "running");
+    const working = () => this.launches.count > 0 || this.directChildren("main").some(child => child.status === "running");
     if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
+    /** Heure du rappel dû aux clics en attente. */
+    let clickAt: number | undefined;
     while (!signal.aborted) {
+      // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
+      if (!this.runtime.usable) { this.agent.abort(); return false; }
       const finished = this.directChildren("main").filter(child => !child.known && (child.status === "done" || child.status === "error"));
       for (const child of finished) {
         child.known = true;
         this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
       }
-      if (finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
+      if (this.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending) return true;
       if (!working()) return false;
+      if (this.widgets?.wakePending) {
+        clickAt ??= Date.now() + this.widgets.wakeDelay();
+        if (Date.now() >= clickAt) { this.widgets.markWake(); return true; }
+      } else clickAt = undefined;
       // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
       await new Promise<void>(resolve => {
-        const wake = () => { this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        const wake = () => { clearTimeout(timer); this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        const timer = clickAt === undefined ? undefined : setTimeout(wake, clickAt - Date.now());
         signal.addEventListener("abort", wake, { once: true });
         this.waits.add(wake);
       });
     }
     return false;
+  }
+
+  /** Un lancement en cours d'admission retient le tour comme un worker au travail. */
+  private async launch<T>(owner: Child | undefined, start: () => Promise<T>): Promise<T> {
+    if (owner) return start();
+    const { launches } = this;
+    launches.count++;
+    try { return await start(); }
+    finally { launches.count--; this.wakeWaits(); }
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1167,6 +1191,7 @@ export class AgentSession {
       await child.workspace.dispose();
       child.workspace = undefined;
       child.settledBy = action;
+      child.known = true;
       this.options.onTrace?.({ type: "branch_settled", agentId: child.id, action, source: "interface" });
     });
   }
@@ -1253,7 +1278,9 @@ export class AgentSession {
       signal.throwIfAborted();
       assertSubagentOperation(this.subagents, data.type);
       if (this.stopped || this.request === undefined || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
-      return this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
+      const sent = this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
+      if (data.type === "team.send") this.wakeWaits();
+      return sent;
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
     if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up",
@@ -1359,14 +1386,14 @@ export class AgentSession {
         const filter = this.childFilter(data.authorize, owner);
         if (data.workspace === undefined || data.workspace === "shared") return this.fork(data, filter);
         if (data.workspace !== "isolated") throw new AgentRunError("workspace must be shared or isolated.");
-        return this.workspaceOperation(async () => {
+        return this.launch(owner, () => this.workspaceOperation(async () => {
           signal.throwIfAborted();
           const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
           try {
             signal.throwIfAborted();
             return this.fork(data, filter, workspace);
           } catch (error) { await workspace.dispose(); throw error; }
-        });
+        }));
       }
       case "task.diff":
       case "task.merge":
@@ -1383,11 +1410,12 @@ export class AgentSession {
           if (data.type === "task.merge") await child.workspace.changes(true, signal);
           await child.workspace.dispose();
           child.workspace = undefined;
+          if (data.detached !== true) child.known = true;
           return true;
         });
       }
       case "task.spawn":
-      case "rlm.run": return this.spawn(data, this.childFilter(data.authorize, owner), signal, owner);
+      case "rlm.run": return this.launch(owner, () => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner));
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,

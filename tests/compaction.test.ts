@@ -10,7 +10,7 @@ import { CompactionService } from "../src/compaction/service.ts";
 import type { CompactionOptions, Summarize } from "../src/compaction/service.ts";
 import { contextSize, messageGroups } from "../src/compaction/context.ts";
 import { createModelAccess } from "../src/models.ts";
-import { DEFAULT_DISPLAY_CHARS } from "../src/python-runtime.ts";
+import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS } from "../src/python-runtime.ts";
 
 const model = createModelAccess({ OPENCODE_GO_API_KEY: "test" }).resolve("opencode-go/deepseek-v4.1-flash");
 export function assistant(content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage {
@@ -151,22 +151,191 @@ test("défauts 4096 tokens / 180 s ; reasoning seul tronqué ne remplace pas la 
   assert.equal(usage.usage.output, 4096); assert.equal(usage.usage.reasoning, 4096);
 });
 
-test("un affichage ordinaire arrive entier au résumeur : ce que l'agent a lu au milieu n'est pas perdu", async t => {
+test("tout ce que l'agent a pu lire arrive entier au résumeur quand la place le permet", async t => {
+  for (const length of [DEFAULT_DISPLAY_CHARS, 20_000]) {
+    const f = fixture({ thresholdTokens: 1000 }); t.after(f.close);
+    const output = "cell=cell-2 status=ok\n" + "x".repeat(length / 2) + "CODE-DU-MILIEU" + "y".repeat(length / 2);
+    const messages = [...base(), ...batch("lecture", output), ...batch("recent", "Continue")];
+    let seen = "";
+    await f.service.transform(messages, undefined, async request => {
+      seen = JSON.stringify(summaryInput(request.context).conversation);
+      return assistant([{ type: "text", text: "Continuer." }]);
+    });
+    assert.match(seen, /CODE-DU-MILIEU/, `${length}`);
+    assert.doesNotMatch(seen, /omission/);
+  }
+});
+
+test("un lot qui ne tient pas seul est coupé, sans affirmer que l'agent l'a lu ou non", async t => {
   const f = fixture({ thresholdTokens: 1000 }); t.after(f.close);
-  const output = "cell=cell-2 status=ok\n" + "x".repeat(DEFAULT_DISPLAY_CHARS / 2) + "CODE-DU-MILIEU" + "y".repeat(DEFAULT_DISPLAY_CHARS / 2);
-  const messages = [...base(), ...batch("lecture", output), ...batch("recent", "Continue")];
-  let seen = "";
+  // Six sorties de 30 000 caractères : 45 000 jetons estimés pour une fenêtre de 16 000.
+  // Un petit message précède : le résumer seul ne libérerait rien.
+  const messages = [...base(), { role: "user", content: "Précision", timestamp: 1 } as AgentMessage, ...batch("lecture", "DEBUT" + "x".repeat(30_000) + "FIN", 6), ...batch("recent", "Continue")];
   await f.service.transform(messages, undefined, async request => {
-    seen = JSON.stringify(summaryInput(request.context).conversation);
+    const rows = summaryInput(request.context).conversation.flat().filter((row: { role: string }) => row.role === "toolResult");
+    assert.equal(rows.length, 6);
+    for (const row of rows) { assert.match(row.head, /^DEBUT/); assert.match(row.tail, /FIN$/); assert.match(row.omission, /may have read it/); }
     return assistant([{ type: "text", text: "Continuer." }]);
   });
-  assert.match(seen, /CODE-DU-MILIEU/);
-  assert.doesNotMatch(seen, /omission/);
+  assert.equal(f.service.status().status, "published");
+});
+
+test("l'entrée de la synthèse suit les jetons réels, pas l'estimation", async t => {
+  const real = (value: unknown) => Math.ceil(JSON.stringify(value).length / 2.5);
+  for (const recovery of [false, true]) {
+    const f = fixture({ useProviderUsage: true, summaryTokens: 4096 }); t.after(f.close);
+    const messages = [...base(), ...Array.from({ length: 9 }, (_, n) => batch(`lecture-${n}`, "x".repeat(4000))).flat(), ...batch("recent", "Continue")];
+    if (!recovery) {
+      const last = messages.at(-2) as AssistantMessage;
+      last.usage = { ...last.usage, input: real(messages), output: 0 };
+      f.service.agentCallEnded(last);
+    }
+    const needs: number[] = [];
+    await f.service.transform(messages, undefined, async request => {
+      needs.push(real(request.context.messages) + request.maxTokens!);
+      return assistant([{ type: "text", text: "Continuer." }]);
+    }, { recovery });
+    assert.equal(f.service.status().status, "published");
+    assert.ok(needs.every(need => need <= 16_000), `${recovery} ${needs}`);
+  }
+});
+
+/** Texte dense : deux caractères par jeton, comme un tableau de nombres. */
+const dense = (messages: readonly unknown[]) => Math.ceil(messages.map(message => {
+  const { content } = message as AgentMessage;
+  return typeof content === "string" ? content : content.map(block => block.type === "text" ? block.text : block.type === "toolCall" ? JSON.stringify(block.arguments) : "").join("");
+}).join("").length / 2);
+const small = { contextWindow: 24_000, thresholdTokens: undefined, reserveTokens: undefined, keepRecentTokens: undefined, summaryTokens: undefined,
+  maxSummaryChars: undefined, useProviderUsage: true, percentages: {} };
+/** Le fournisseur compte l'historique jusqu'à la dernière réponse de l'agent. */
+function counted(service: CompactionService, messages: AgentMessage[]) {
+  const at = messages.findLastIndex(message => message.role === "assistant"), last = messages[at] as AssistantMessage;
+  last.usage = { ...last.usage, input: dense(service.resumeMessages(messages.slice(0, at))), output: dense([last]) };
+  service.agentCallEnded(last);
+}
+
+test("texte dense : la vue rendue tient dans la fenêtre en jetons réels", async t => {
+  // Un dernier lot moyen après un long passé, puis un gros lot.
+  for (const [past, size, count] of [[18_000, 12_000, 3], [12_000, 32_000, 2]] as const) {
+    const f = fixture(small); t.after(f.close);
+    const messages = base();
+    for (let n = 0; dense(messages) < past; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
+    const last = batch("dernier", "x".repeat(size), count);
+    messages.push(last[0]!); counted(f.service, messages); messages.push(...last.slice(1));
+    const inputs: number[] = [];
+    const view = await f.service.transform(messages, undefined, async request => {
+      inputs.push(dense(request.context.messages));
+      return assistant([{ type: "text", text: "- fait\n".repeat(800) }]);
+    });
+    assert.ok(inputs.length > 0 && inputs.every(input => input <= 24_000), `${size} × ${count} : ${inputs}`);
+    assert.ok(dense(view) <= 24_000, `${size} × ${count} : vue de ${dense(view)} jetons`);
+  }
+});
+
+test("une longue synthèse précédente qui prend toute la place n'empêche pas la suivante", async t => {
+  const f = fixture(small); t.after(f.close);
+  const messages = [...base(), ...batch("ancien", "x".repeat(60_000))];
+  await f.service.transform(messages, undefined, async () => assistant([{ type: "text", text: "- fait\n".repeat(4000) }]), { recovery: true });
+  const first = f.service.status().current;
+  messages.push(...batch("gros", "x".repeat(30_000), 2), ...batch("recent", "Continue"));
+  counted(f.service, messages);
+  const inputs: number[] = [];
+  await f.service.transform(messages, undefined, async request => {
+    inputs.push(dense(request.context.messages));
+    return assistant([{ type: "text", text: "Continuer." }]);
+  });
+  assert.equal(f.service.status().status, "published");
+  assert.notDeepEqual(f.service.status().current, first);
+  assert.ok(inputs.every(input => input <= 24_000), `${inputs}`);
+});
+
+test("un passage suivant sans rien à retirer, ou en échec, garde la synthèse déjà publiée", async t => {
+  for (const failing of [false, true]) {
+    const f = fixture({ ...small, contextWindow: 32_000 }); t.after(f.close);
+    const messages = base();
+    // Une demande protégée qui remplit la fenêtre à elle seule, ou un passé à résumer en deux fois.
+    if (failing) for (let n = 0; n < 90; n++) messages.push(assistant([{ type: "text", text: "x".repeat(3800) }]));
+    else messages.push(...batch("ancien", "x".repeat(4000)), { role: "user", content: "x".repeat(56_000), timestamp: 1 });
+    messages.push(...batch("recent", "Continue"));
+    counted(f.service, messages);
+    let calls = 0;
+    const view = await f.service.transform(messages, undefined, async () => ++calls === 1
+      ? assistant([{ type: "text", text: "Continuer." }]) : assistant([], "error"));
+    assert.ok(dense(view) < dense(messages) && dense(view) > f.service.ceiling, "un second passage est nécessaire");
+    assert.equal(calls, failing ? 2 : 1);
+    assert.equal(f.service.status().status, "published");
+    // Un appel payé reste compté. Sinon, rien à signaler après une réussite.
+    assert.equal(f.service.archive.list().filter(row => row.kind === "compaction_refused").length, failing ? 1 : 0);
+  }
+});
+
+test("de longues demandes gardées laissent au résumeur la place de répondre", async t => {
+  const f = fixture({ ...small, keeps: message => message.role === "user" }); t.after(f.close);
+  const messages = base();
+  for (let n = 0; n < 3; n++) messages.push({ role: "user", content: "w".repeat(8000), timestamp: n + 1 });
+  // Texte ordinaire : quatre caractères par jeton, dans une fenêtre presque pleine.
+  while (contextSize(messages).estimatedTokens < 22_000) messages.push(...batch(`lecture-${messages.length}`, "w".repeat(3600)));
+  const last = messages.at(-2) as AssistantMessage;
+  last.usage = { ...last.usage, input: contextSize(messages.slice(0, -2)).estimatedTokens, output: 20 };
+  f.service.agentCallEnded(last);
+  await f.service.transform(messages, undefined, async request => request.maxTokens! < 4096
+    ? assistant([], "length") : assistant([{ type: "text", text: "Continuer." }]));
+  assert.equal(f.service.status().status, "published", f.service.status().reason);
+});
+
+test("un secours vise assez bas pour un lot plus dense que la mesure", async t => {
+  const f = fixture({ ...small, contextWindow: 32_000 }); t.after(f.close);
+  // Prose à quatre caractères par jeton, puis un lot jamais mesuré à deux.
+  const tokens = (messages: readonly unknown[]) => { const text = JSON.stringify(messages); return Math.ceil((text.length + (text.match(/x/g)?.length ?? 0)) / 4); };
+  const messages = [...base(), ...batch("prose", "w".repeat(23_000)), ...batch("dense", "x".repeat(17_000), 4)];
+  assert.ok(tokens(messages) > 32_000);
+  const view = await f.service.transform(messages, undefined, summary, { recovery: true });
+  assert.ok(tokens(view) <= 32_000, `vue de ${tokens(view)} jetons`);
+});
+
+test("un raisonnement non rejoué ne réduit pas la place de la conversation", async t => {
+  const f = fixture(small); t.after(f.close);
+  const messages = base();
+  for (let n = 0; n < 20; n++) messages.push(...batch(`lecture-${n}`, "w".repeat(3600)));
+  const last = messages.at(-2) as AssistantMessage;
+  last.usage = { ...last.usage, input: contextSize(messages.slice(0, -2)).estimatedTokens, output: 12_000 };
+  f.service.agentCallEnded(last);
+  let calls = 0;
+  await f.service.transform(messages, undefined, async () => { calls++; return assistant([{ type: "text", text: "Continuer." }]); });
+  assert.equal(f.service.status().status, "published");
+  assert.equal(calls, 1);
+});
+
+test("la taille annoncée après une synthèse suit la mesure, comme celle d'avant", async () => {
+  const sizes: { before: number; after: number }[] = [];
+  const service = new CompactionService({ objective: "Mission", ...small }, [], undefined, event => {
+    if (event.type === "compaction_finished") sizes.push({ before: (event.before as { tokens: number }).tokens, after: (event.after as { tokens: number }).tokens });
+  });
+  const messages = base();
+  for (let n = 0; dense(messages) < 21_000; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
+  counted(service, messages);
+  const view = await service.transform(messages, undefined, summary);
+  assert.equal(sizes.length, 1);
+  assert.ok(sizes[0]!.after >= dense(view) && sizes[0]!.after < sizes[0]!.before, `${JSON.stringify(sizes)} pour ${dense(view)}`);
+});
+
+test("un /compact reçu entre deux passages est une nouvelle demande : son refus se voit", async () => {
+  const events: string[] = [];
+  let asked = false;
+  const service: CompactionService = new CompactionService({ objective: "Mission", ...small, contextWindow: 32_000 }, [], async () => {
+    if (!asked) { asked = true; service.request("user", "garde les ports"); }
+    return { names: [], omitted: 0 };
+  }, event => { events.push(event.type); });
+  const messages = [...base(), ...batch("ancien", "x".repeat(4000)), { role: "user", content: "x".repeat(56_000), timestamp: 1 } as AgentMessage, ...batch("recent", "Continue")];
+  counted(service, messages);
+  await service.transform(messages, undefined, summary);
+  assert.equal(service.status().status, "refused");
+  assert.equal(events.filter(type => type === "compaction_refused").length, 1);
 });
 
 test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, archive et messages exacts", async t => {
   const f = fixture(); t.after(f.close);
-  const output = 'HEAD-MARKER-' + '🧭'.repeat(6000) + '-MIDDLE-EXACT-8492-' + 'y'.repeat(10000) + '-TAIL-MARKER';
+  const output = 'HEAD-MARKER-' + '🧭'.repeat(20000) + '-MIDDLE-EXACT-8492-' + 'y'.repeat(30000) + '-TAIL-MARKER';
   const messages = [...base(), ...batch('dump', output), ...batch('recent', 'Continue')];
   const result = messages[3]!;
   assert.equal(result.role, 'toolResult');
@@ -176,15 +345,14 @@ test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, 
   const view = await f.service.transform(messages, undefined, async request => {
     const body = summaryInput(request.context);
     const text = JSON.stringify(body);
-    assert.ok(text.length < 16_000, `summary input unexpectedly large: ${text.length}`);
+    assert.ok(text.length < 36_000, `summary input unexpectedly large: ${text.length}`);
     assert.ok(!text.includes('"details"'));
     assert.ok(!text.includes('"usage"'));
     assert.ok(!text.includes('MIDDLE-EXACT-8492'));
     assert.match(text, /HEAD-MARKER/); assert.match(text, /TAIL-MARKER/);
     const projected = body.conversation.flat().find((row: { role: string }) => row.role === 'toolResult');
     assert.ok(projected.omittedChars > 0);
-    assert.ok(projected.head.length + projected.tail.length <= 2 * DEFAULT_DISPLAY_CHARS);
-    assert.match(projected.omission, /agent saw it/);
+    assert.ok(projected.head.length + projected.tail.length <= MAX_CELL_CHARS);
     assert.ok(!/[\uD800-\uDBFF]$/.test(projected.head));
     assert.ok(!/^[\uDC00-\uDFFF]/.test(projected.tail));
     assert.equal(projected.originalChars, output.length);
@@ -203,7 +371,7 @@ test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, 
 test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calculées à la même frontière", async t => {
   const secret = 'private-credential-across-preview-cut';
   const f = fixture({}, [secret]); t.after(f.close);
-  const output = 'a'.repeat(DEFAULT_DISPLAY_CHARS - 10) + secret + 'z'.repeat(22000);
+  const output = 'a'.repeat(MAX_CELL_CHARS / 2 - 10) + secret + 'z'.repeat(80000);
   const messages = [...base(), ...batch('secret', output), ...batch('recent', 'Continue')];
   let observed = false;
   await f.service.transform(messages, undefined, async request => {
@@ -217,7 +385,7 @@ test("aperçus issus de l'archive expurgée : aucun secret coupé, tailles calcu
     const full = source.message.content[0]!.text;
     assert.equal(result.originalChars, full.length);
     assert.equal(result.omittedChars, full.length - result.head.length - result.tail.length);
-    assert.equal(result.head, full.slice(0, DEFAULT_DISPLAY_CHARS));
+    assert.equal(result.head, full.slice(0, MAX_CELL_CHARS / 2));
     assert.ok(!JSON.stringify(body).includes(secret));
     assert.ok(!JSON.stringify(body).includes('private-cr')); // no partial credential at the cut
     observed = true;
