@@ -27,7 +27,7 @@ export interface ObservedCell {
   label: string;
   started: number;
   durationMs?: number;
-  status: "running" | "ok" | "error" | "interrupted";
+  status: "running" | "ok" | "error" | "wait_interrupted" | "interrupted";
   closed: boolean;
   code: string;
   codeTruncated: boolean;
@@ -93,7 +93,7 @@ export class ChatCells {
     if (event.type === "cell_background") row.phase = "background";
     if (event.type === "cell_end" && event.result && typeof event.result === "object") {
       const result = event.result as Record<string, unknown>;
-      row.status = result.status === "error" ? "error" : "ok";
+      row.status = result.status === "error" || result.status === "wait_interrupted" ? result.status : "ok";
       row.durationMs = Date.now() - row.started;
       row.captureTruncated = result.truncated === true || event.outputTruncated === true;
       const error = result.error && typeof result.error === "object" ? result.error as Record<string, unknown> : {};

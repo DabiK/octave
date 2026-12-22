@@ -280,3 +280,20 @@ Then("la cellule {int} du fil continue en arrière-plan", async function (this: 
 When("je clique sur Background dans le fil", async function (this: OctaveWorld) {
   await details(this).backgroundInThread();
 });
+
+Given("son attente interrompue par un nouveau message", function (this: OctaveWorld) {
+  cellPlan(this).push({ code: 'r = await repl.wait("cell-3")', waitInterrupted: true });
+});
+
+Then("la cellule {int} indique une attente interrompue sans erreur", async function (this: OctaveWorld, number: number) {
+  const view = details(this);
+  await expect(view.state(number)).toContainText("wait interrupted");
+  await expect(view.title(number)).not.toContainText("failed");
+  await view.unfold(number);
+  await expect(view.notice(number, /A new message interrupted this wait/)).toBeVisible();
+  await expect(view.channels(number)).toHaveCount(0);
+});
+
+Then("le détail explique que mon message a interrompu l'attente sans erreur", async function (this: OctaveWorld) {
+  await details(this).expectInterruptedWait();
+});

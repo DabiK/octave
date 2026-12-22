@@ -5,12 +5,14 @@ import { SESSION_ID_PATTERN } from "./session-log.ts";
 import type { KernelLaunch, KernelLauncher, KernelProcess } from "./ports/kernel.ts";
 import { ReplImages } from "./repl-images.ts";
 
+type CompletedStatus = "ok" | "error" | "wait_interrupted";
+
 export type RuntimeEvent =
   | { event: "ready"; protocol: number; python: string }
   | { event: "stdout" | "stderr"; id: string | null; text: string }
   | { event: "result"; id: string; text: string }
   | { event: "error"; id: string | null; ename: string; evalue: string; traceback: string[] }
-  | { event: "done"; id: string; status: "ok" | "error" }
+  | { event: "done"; id: string; status: CompletedStatus }
   | { event: "host_request"; id: string; owner?: string | null; data: Record<string, unknown> }
   | { event: "display"; id: string | null; data: Record<string, unknown> };
 
@@ -18,7 +20,7 @@ export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSi
 
 export interface CellResult {
   id: string;
-  status: "ok" | "error" | "running";
+  status: CompletedStatus | "running";
   elapsedMs?: number;
   stdout: string;
   stderr: string;
@@ -70,7 +72,7 @@ interface PendingCell {
   finish: () => void;
   cleanup: () => void;
   receipt?: (id: string, failed: boolean) => void;
-  wait?: { target: string; release: (error?: Error) => void };
+  wait?: { target: string; release: (reason?: Error | "correction") => void };
   delta?: PendingCell["captured"];
   internal: boolean;
   onDisplay?: (data: Record<string, unknown>) => void;
@@ -509,7 +511,7 @@ export class PythonRuntime {
   }
 
   correctWait() {
-    this.foreground?.wait?.release(new Error("Wait interrupted by a correction. Read the correction before continuing."));
+    this.foreground?.wait?.release("correction");
   }
 
   private async waitForCell(owner: PendingCell | undefined, data: Record<string, unknown>, signal: AbortSignal) {
@@ -525,19 +527,21 @@ export class PythonRuntime {
       clearTimeout(owner.timer);
       if (owner.budget !== undefined) owner.budget = Math.max(0, owner.budget - (performance.now() - owner.resumed));
       try {
-        await new Promise<void>((resolve, reject) => {
+        const reason = await new Promise<"correction" | undefined>((resolve, reject) => {
           const abort = () => release(new Error("Wait interrupted."));
           const timer = timeout === null ? undefined : setTimeout(() => release(), Math.ceil(timeout * 1000));
-          const release = (error?: Error) => {
+          const release = (reason?: Error | "correction") => {
             clearTimeout(timer);
             signal.removeEventListener("abort", abort);
             owner.wait = undefined;
-            if (error) reject(error); else resolve();
+            if (reason instanceof Error) reject(reason); else resolve(reason);
           };
           owner.wait = { target: id, release };
           signal.addEventListener("abort", abort, { once: true });
           if (this.hasCorrection?.()) this.correctWait();
         });
+        // Leave the target's unread output and images for the next explicit wait.
+        if (reason === "correction") return { interrupted: true };
       } finally { this.resumeBudget(owner); }
     }
     const active = this.cells.get(id);

@@ -328,3 +328,24 @@ test("un historique adopté reste relisible sans créer une attente entre noyaux
   const result = await runtime.execute("from harness_repl import repl\nassert (await repl.read('cell-1')).text=='parent'\nawait repl.wait('cell-1')");
   assert.equal(result.status, "error");
 });
+
+test("repl.wait interrompu par un message ne produit pas d'exception Python et conserve la capture", { timeout: 6000 }, async t => {
+  const runtime = await PythonRuntime.start();
+  t.after(() => runtime.close());
+  const run = pythonReplTool(runtime).execute;
+  await run("a", { code: "from harness_repl import repl\nimport asyncio\ngate = asyncio.Event()\nawait gate.wait()", yield_time_ms: 0 });
+  runtime.hasCorrection = () => true;
+  const wait = await run("b", { code: "print('before')\nr = await repl.wait('cell-1'); print(r.stdout)" });
+  assert.equal(wait.isError, false);
+  assert.equal(wait.details.status, "wait_interrupted");
+  assert.doesNotMatch(JSON.stringify(wait.content), /Traceback|RuntimeError/);
+  runtime.hasCorrection = () => false;
+  const read = await run("c", { code: `gate.set()
+assert (await repl.wait('cell-1')).status == 'ok'
+assert (await repl.read('cell-2')).text == 'before\\n'
+assert not (await repl.read('cell-2', channel='error.traceback')).text` });
+  assert.equal(read.details.status, "ok");
+  const error = await run("d", { code: "raise RuntimeError('Wait interrupted by a correction. Read the correction before continuing.')" });
+  assert.equal(error.details.status, "error");
+  assert.match(JSON.stringify(error.content), /Traceback/);
+});

@@ -33,7 +33,7 @@ export function working(agent: AgentInfo): boolean {
 
 export interface ModelRetry { attempt: number; maxRetries: number; delayMs: number; category: string; status?: number }
 
-export type CellStatus = "running" | "ok" | "error" | "interrupted";
+export type CellStatus = "running" | "ok" | "error" | "wait_interrupted" | "interrupted";
 export interface Cell {
   key: string;
   /** Rang parmi les cellules écrites par les agents ; 0 pour une cellule de l'hôte. */

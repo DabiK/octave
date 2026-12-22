@@ -37,6 +37,14 @@ export class ThreadDetails {
     expect(Date.now() - started).toBeGreaterThan(8500);
   }
 
+  async expectInterruptedWait() {
+    const detail = this.app.page.getByRole("region", { name: "Cell details" });
+    await expect(detail).toContainText("wait interrupted");
+    await expect(detail).toContainText("A new message interrupted this wait");
+    await expect(detail).not.toContainText(/Traceback|RuntimeError/);
+    await expect(this.app.page.getByRole("button", { name: "Errors · 0" })).toBeVisible();
+  }
+
   async backgroundInThread() {
     await this.thread.root.getByRole("button", { name: "Background", exact: true }).click({ timeout: 14000 });
   }

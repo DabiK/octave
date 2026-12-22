@@ -29,6 +29,7 @@ export function cellState(cell: Cell, now?: number): string {
   const duration = elapsed(cell.startedAt, cell.endedAt);
   const text = duration === undefined ? "" : formatDuration(duration);
   if (cell.status === "error") return text ? `error · ${text}` : "error";
+  if (cell.status === "wait_interrupted") return text ? `wait interrupted · ${text}` : "wait interrupted";
   if (cell.status === "interrupted") return text ? `interrupted · ${text}` : "interrupted";
   return text || "finished";
 }
@@ -71,6 +72,15 @@ export function CellCode({ cell }: { cell: Cell }) {
 }
 
 export function CellOutput({ cell }: { cell: Cell }) {
+  if (cell.status !== "wait_interrupted") return <OutputChannels cell={cell} />;
+  return <>
+    <p class="muted small">A new message interrupted this wait. The original cell was not stopped.</p>
+    {(cell.output === "omitted" || Object.keys(cell.outputs).length > 0 || Object.keys(cell.received).length > 0)
+      && <OutputChannels cell={cell} />}
+  </>;
+}
+
+function OutputChannels({ cell }: { cell: Cell }) {
   const channels = Object.keys(cell.outputs).sort((a, b) => channelOrder.indexOf(a) - channelOrder.indexOf(b));
   const [chosen, setChosen] = useState<string>();
   // Les canaux suivent le motif des onglets : chaque onglet commande le panneau de sortie, nommé par l'onglet choisi.

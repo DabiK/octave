@@ -402,7 +402,10 @@ function journal(state: AppState, event: JournalEvent): void {
       if (cell?.status === "running") cell.background = true;
       break;
     }
-    case "cell_finished": endCell(byCell(state, agentId, data.cellId), data.status === "error" ? "error" : "ok", event.at); break;
+    case "cell_finished":
+      endCell(byCell(state, agentId, data.cellId),
+        data.status === "error" || data.status === "wait_interrupted" ? data.status : "ok", event.at);
+      break;
     case "cell_error": case "python_error": endCell(byCell(state, agentId, data.cellId), "error", event.at); break;
     case "tool_error": endCell(byTool(state, agentId, data), "error", event.at); break;
     case "tool_finished": {
