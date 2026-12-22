@@ -39,6 +39,7 @@ import { createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { Turn } from "./turn.ts";
+import { clearWorkerNotices, holdTurn } from "./turn-end.ts";
 import { TaskCompletion } from "./task-result.ts";
 import { SharedSpaces } from "./shared-space.ts";
 import type { SharedAccess } from "./shared-space.ts";
@@ -179,9 +180,6 @@ function causeOf(error: Error, phase: WorkerPhase | undefined): Record<string, u
   };
 }
 
-/** Début de l'annonce d'une remise non lue. Elle ne vaut que pour le tour en cours. */
-const FINISHED = "[Worker ";
-
 export interface SessionOptions {
   /** CLI sessions install a router. Embedded clients can provide their own config or stay offline. */
   routing?: WorkerRouter | (() => WorkerRouter);
@@ -267,7 +265,7 @@ function traceHooks(options: SessionOptions, agentId: string) {
 
 /** Persistent Python agent; children and limits belong to each request. */
 export class AgentSession {
-  readonly user = new UserChannel(() => this.turn.wake());
+  readonly user = new UserChannel(() => this.turn.events.wake());
   private readonly profile: Profile;
 
   private discoveryShadowed = false;
@@ -296,7 +294,7 @@ export class AgentSession {
   private readonly checkpoints = new Map<string, ForkBase>();
   private readonly shared: SharedSpaces;
   private readonly decisions: DecisionService;
-  readonly btwInbox = new BtwInbox(() => this.turn.wake());
+  readonly btwInbox = new BtwInbox(() => this.turn.events.wake());
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private readonly retries = new RetryCoordinator();
@@ -326,11 +324,11 @@ export class AgentSession {
   private constructor(runtime: PythonRuntime, access: ModelAccess, model: Model<Api>, options: SessionOptions, resources: AgentResources,
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
-    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.turn.wake()) : undefined;
+    this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.turn.events.wake()) : undefined;
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
-    void runtime.exited.then(() => this.turn.wake());
+    void runtime.exited.then(() => this.turn.events.wake());
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.decisions = new DecisionService(access, LIMITS.decisions, event => {
       if (event.type === "decision_finished") {
@@ -370,7 +368,10 @@ export class AgentSession {
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       btwInbox: this.btwInbox,
       user: this.user, widgets: this.widgets, teamNotice: () => this.turn.mailbox.notice("main"),
-      holdTurn: signal => this.holdTurn(signal),
+      holdTurn: signal => {
+        const save = this.options.resumeSave;
+        return holdTurn(this.turn, this, signal, save && (() => this.saveResume(save, undefined, true)));
+      },
       deferFinish: () => this.deferFinish("main", this.turn.budget.used, this.turn.reminders),
     });
     if (transcript) this.agent.subscribe(event => {
@@ -833,8 +834,7 @@ export class AgentSession {
         const children = await Promise.allSettled([...turn.workers.values()].map(child => child.done));
         const cleanup = await this.disposeWorkspaces();
         turn.releaseTeam();
-        const { processNotices } = this.runtime;
-        processNotices.splice(0, Infinity, ...processNotices.filter(notice => !notice.startsWith(FINISHED)));
+        clearWorkerNotices(this.runtime.processNotices);
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
         if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Failed to clean up isolated branches.");
@@ -881,66 +881,6 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.turn.correct(text);
-  }
-
-  /**
-   * Foreground wait on existing completion promises; no polling and no extra model turn.
-   * Le modèle ne lit une correction qu'une fois la cellule finie : tant qu'il en reste une en file, l'attente échoue
-   * au lieu de bloquer. Les workers continuent.
-   */
-  private async waitForChildren(selected: Worker[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
-    signal.throwIfAborted();
-    const { waits } = this.turn;
-    await new Promise<void>((resolve, reject) => {
-      const timer = timeoutMs === undefined ? undefined : setTimeout(() => { cleanup(); resolve(); }, timeoutMs);
-      const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); waits.delete(wake); };
-      const abort = () => { cleanup(); reject(new AgentRunError("Interrupted while waiting for child agents.")); };
-      const wake = () => {
-        const running = selected.filter(child => child.status === "running").map(child => child.name);
-        if (!running.length || !corrected()) return;
-        cleanup();
-        reject(new AgentRunError(`Wait interrupted by a correction to your request. You will read it after the current batch of cells. Workers still running: ${running.join(", ")}. Apply the correction, then resume with task.wait(name).`));
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      waits.add(wake);
-      void Promise.all(selected.map(child => child.wait())).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
-      wake();
-    });
-  }
-
-  /**
-   * Le principal a répondu sans remise : tant que ses workers travaillent, son tour reste ouvert.
-   * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
-   */
-  private async holdTurn(signal: AbortSignal): Promise<boolean> {
-    const { waits } = this.turn;
-    const working = () => this.turn.launching || this.turn.workers.direct("main").some(child => child.status === "running");
-    if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
-    /** Heure du rappel dû aux clics en attente. */
-    let clickAt: number | undefined;
-    while (!signal.aborted) {
-      // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
-      if (!this.runtime.usable) { this.agent.abort(); return false; }
-      const finished = this.turn.workers.direct("main").filter(child => child.unread);
-      for (const child of finished) {
-        child.markRead();
-        this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
-      }
-      if (this.turn.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending) return true;
-      if (!working()) return false;
-      if (this.widgets?.wakePending) {
-        clickAt ??= Date.now() + this.widgets.wakeDelay();
-        if (Date.now() >= clickAt) { this.widgets.markWake(); return true; }
-      } else clickAt = undefined;
-      // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
-      await new Promise<void>(resolve => {
-        const wake = () => { clearTimeout(timer); waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
-        const timer = clickAt === undefined ? undefined : setTimeout(wake, clickAt - Date.now());
-        signal.addEventListener("abort", wake, { once: true });
-        waits.add(wake);
-      });
-    }
-    return false;
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1147,7 +1087,7 @@ export class AgentSession {
       assertSubagentOperation(this.subagents, data.type);
       if (this.stopped || this.turn.request === undefined || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
       const sent = this.turn.mailbox.handle(parentId, this.turn.workers.teamPeers(owner), owner?.assignment.teamBrief !== undefined, data);
-      if (data.type === "team.send") this.turn.wake();
+      if (data.type === "team.send") this.turn.events.wake();
       return sent;
     }
     if (owner && (owner.status !== "running" || owner.assignment.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
@@ -1177,7 +1117,7 @@ export class AgentSession {
         const message = correction(data.text);
         child.corrections.push(message);
         child.agent?.steer(message);
-        this.turn.wake();
+        this.turn.events.wake();
         return true;
       }
       case "rlm.delete_subagent":
@@ -1222,7 +1162,7 @@ export class AgentSession {
         const { agent, runtime } = owner ?? this;
         const foreground = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId;
         const corrected = () => foreground() && !!agent?.hasQueuedMessages();
-        if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
+        if (timeout !== 0) await this.turn.events.wait(signal, timeout as number | undefined, { selected, corrected });
         return { results: selected.map(child => {
           const result = child.collect(data.peek === true, foreground());
           const attempt = child.attempt;
@@ -1406,7 +1346,7 @@ export class AgentSession {
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
-    child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.wake());
+    child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.events.wake());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${model.provider}/${model.id}`, routing };
   }
 
@@ -1452,7 +1392,7 @@ export class AgentSession {
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.assignment.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
-    child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.turn.wake());
+    child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.turn.events.wake());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
@@ -1579,7 +1519,7 @@ export class AgentSession {
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
         const next = child.answer(answer, completion.result);
         if (!next) break;
-        this.turn.wake();
+        this.turn.events.wake();
         const instruction = await next;
         if (instruction === undefined) break;
         prompt = instruction;

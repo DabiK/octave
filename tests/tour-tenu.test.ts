@@ -196,10 +196,10 @@ bg = asyncio.create_task(later())` }, "je vous préviens", "le second a fini", "
   await r.held("je vous préviens");
   await r.held("le second a fini");
   assert.match(r.seen[2]!, /\[Worker fragile finished/);
-  assert.equal((r.session as unknown as { turn: Turn }).turn.waits.size, 1);
+  assert.equal((r.session as unknown as { turn: Turn }).turn.events.size, 1);
   r.open();
   assert.equal(await turn, "le premier aussi");
-  assert.equal((r.session as unknown as { turn: Turn }).turn.waits.size, 0);
+  assert.equal((r.session as unknown as { turn: Turn }).turn.events.size, 0);
 });
 
 test("Un worker gardé puis annulé ne rappelle pas le principal", slow, async t => {
