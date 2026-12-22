@@ -215,18 +215,21 @@ function counted(service: CompactionService, messages: AgentMessage[]) {
 }
 
 test("texte dense : la vue rendue tient dans la fenêtre en jetons réels", async t => {
-  const f = fixture(small); t.after(f.close);
-  const messages = base();
-  for (let n = 0; dense(messages) < 18_000; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
-  const last = batch("gros", "x".repeat(12_000), 3);
-  messages.push(last[0]!); counted(f.service, messages); messages.push(...last.slice(1));
-  const inputs: number[] = [];
-  const view = await f.service.transform(messages, undefined, async request => {
-    inputs.push(dense(request.context.messages));
-    return assistant([{ type: "text", text: "- fait\n".repeat(800) }]);
-  });
-  assert.ok(dense(view) <= 24_000, `vue de ${dense(view)} jetons`);
-  assert.ok(inputs.every(input => input <= 24_000), `${inputs}`);
+  // Un dernier lot moyen après un long passé, puis un gros lot.
+  for (const [past, size, count] of [[18_000, 12_000, 3], [12_000, 32_000, 2]] as const) {
+    const f = fixture(small); t.after(f.close);
+    const messages = base();
+    for (let n = 0; dense(messages) < past; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
+    const last = batch("dernier", "x".repeat(size), count);
+    messages.push(last[0]!); counted(f.service, messages); messages.push(...last.slice(1));
+    const inputs: number[] = [];
+    const view = await f.service.transform(messages, undefined, async request => {
+      inputs.push(dense(request.context.messages));
+      return assistant([{ type: "text", text: "- fait\n".repeat(800) }]);
+    });
+    assert.ok(inputs.length > 0 && inputs.every(input => input <= 24_000), `${size} × ${count} : ${inputs}`);
+    assert.ok(dense(view) <= 24_000, `${size} × ${count} : vue de ${dense(view)} jetons`);
+  }
 });
 
 test("une longue synthèse précédente qui prend toute la place n'empêche pas la suivante", async t => {

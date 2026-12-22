@@ -471,7 +471,7 @@ export class CompactionService {
       // Un lot clos trop volumineux reste relisible intégralement par référence.
       const pinned = visible.filter(g => g.protected || g.messages.includes(latestUser!));
       const retained = visible.filter((g, i) => i >= suffix || pinned.includes(g));
-      if (real(retained.flatMap(g => g.messages)) >= this.ceiling) {
+      if (contextSize(retained.flatMap(g => g.messages)).estimatedTokens >= this.ceiling) {
         suffix = Math.max(0, visible.length - 1);
       }
       if (!protectLatestTools && messages.at(-1)?.role === "toolResult" &&
