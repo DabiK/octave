@@ -37,15 +37,15 @@ test("le moteur livre la coordination de l'équipe sans valeur d'espace", { time
   ].join("\n"));
   assert.equal(setup.status, "ok", JSON.stringify(setup.error));
   // Un worker n'existe qu'avec un modèle : ses droits, son message et sa progression passent par les primitives de la session.
-  const internals = session as unknown as { shared: { grant(actor: string, access: object): void }; mailbox: { handle(actor: string, peers: object[], report: boolean, data: object): unknown } };
+  const internals = session as unknown as { shared: { grant(actor: string, access: object): void }; turn: { mailbox: { handle(actor: string, peers: object[], report: boolean, data: object): unknown }; reminders: Reminders } };
   internals.shared.grant("child:1", { jobs: "write", infos: "append" });
   internals.shared.grant("child:2", {});
   const peers = [{ id: "child:1", name: "revue", status: "running", brief: "Revue" }, { id: "main", name: "main", status: "running", brief: null }];
-  internals.mailbox.handle("main", peers, false, { type: "team.send", to: "child:1", text: `Garder parse_sections(path). ${secret}` });
-  const reminders = (session as unknown as { reminders: Reminders }).reminders;
+  internals.turn.mailbox.handle("main", peers, false, { type: "team.send", to: "child:1", text: `Garder parse_sections(path). ${secret}` });
+  const reminders = internals.turn.reminders;
   reminders.handle({ type: "reminder.before", cell: "cell-9", event: "finish", message: "Vérifier la compatibilité" }, "cell-9");
   assert.deepEqual(reminders.handle({ type: "reminder.list", cell: "cell-9" }, "cell-9"), reminders.overview(), "même vue que reminder.list");
-  internals.mailbox.handle("child:1", peers, true, { type: "team.report", text: "Index vérifiés." });
+  internals.turn.mailbox.handle("child:1", peers, true, { type: "team.report", text: "Index vérifiés." });
 
   const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
   const asker = new Peer(), other = new Peer();
@@ -75,7 +75,7 @@ test("le moteur livre la coordination de l'équipe sans valeur d'espace", { time
   assert.ok(!wire.includes(secret.slice(0, 12)), "le masque passe avant la coupe du titre");
   assert.equal(other.frames.length, replayed, "l'autre client ne reçoit rien");
   // La lecture ne marque aucun message comme lu.
-  assert.equal((internals.mailbox.handle("child:1", peers, true, { type: "team.messages", unread: true }) as unknown[]).length, 1);
+  assert.equal((internals.turn.mailbox.handle("child:1", peers, true, { type: "team.messages", unread: true }) as unknown[]).length, 1);
   assert.ok(!readFileSync(log.path, "utf8").includes("valeur-espace-privee"));
 });
 

@@ -158,7 +158,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   let previousWidgets: WidgetBoard["mode"] = "off";
   let previousImages = model.input.includes("image");
   let calls = 0;
-  const budget = options.modelCallBudget ?? { used: 0 };
+  const fallback = { used: 0 };
+  const budget = () => options.modelCallBudget ?? fallback;
   const observe = options.observe;
   const policy = thinkingPolicy(model, options.getThinkingLevel?.());
   const instanceId = randomUUID();
@@ -168,8 +169,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const callStream = (purpose: "agent" | "compaction", args: Parameters<StreamFn>, extras?: Extras, cwd?: string | null): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
     streamOptions?.signal?.throwIfAborted();
-    if (options.maxModelCalls !== undefined && budget.used >= options.maxModelCalls) throw new Error(MODEL_CALL_LIMIT_MESSAGE);
-    ++budget.used;
+    if (options.maxModelCalls !== undefined && budget().used >= options.maxModelCalls) throw new Error(MODEL_CALL_LIMIT_MESSAGE);
+    ++budget().used;
     ++calls; // Trace identities span the conversation, independently of request limits.
     const initial = purpose === "agent" && !extras;
     const notice = initial ? options.teamNotice?.() : undefined;
@@ -198,7 +199,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     const callId = `${agent.sessionId}:${callScope ? callScope + ":" : ""}${calls}`;
     if (purpose === "agent" && options.compaction) gaugeCallId = callId;
     const recover = initial && options.compaction ? async () => {
-      if (options.maxModelCalls !== undefined && budget.used + 2 > options.maxModelCalls) return;
+      if (options.maxModelCalls !== undefined && budget().used + 2 > options.maxModelCalls) return;
       const previous = options.compaction!.status().current;
       const messages = await transform(agent.state.messages, streamOptions?.signal, true, !!images);
       if (options.compaction!.status().current === previous) return;
@@ -230,9 +231,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       async request => (await callStream("compaction", [agent.state.model, request.context, {
         signal: request.signal, maxTokens: request.maxTokens, sessionId: `${agent.sessionId}:compaction`, cacheRetention: "none",
       }])).result(),
-      { reserveLastCall: options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget.used + 1 >= options.maxModelCalls,
+      { reserveLastCall: options.reminders?.reviewPending && options.maxModelCalls !== undefined && budget().used + 1 >= options.maxModelCalls,
         protectLatestTools: images, recovery, model: agent.state.model,
-        remainingCalls: options.maxModelCalls === undefined ? undefined : options.maxModelCalls - budget.used });
+        remainingCalls: options.maxModelCalls === undefined ? undefined : options.maxModelCalls - budget().used });
   }
   const agent = new Agent({
     sessionId: options.fork?.sessionId ?? instanceId,
@@ -249,7 +250,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ...(options.completion ? { finishTurn: async (turn, signal) => {
       if (turn.toolResults.length && !signal?.aborted) await options.afterBatch?.();
       // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
-      const late = (options.maxModelCalls === undefined || budget.used < options.maxModelCalls)
+      const late = (options.maxModelCalls === undefined || budget().used < options.maxModelCalls)
         && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);
       const lateAnswer = options.user?.hasUnread && late;
       // Un envoi en cours de génération n'était pas dans le contexte de cette réponse.

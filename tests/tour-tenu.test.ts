@@ -15,6 +15,7 @@ import { createModelAccess } from "../src/models.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
+import type { Turn } from "../src/turn.ts";
 import { TeamMailbox } from "../src/team-mailbox.ts";
 import { WIDGET_WAKE_INTERVAL_MS } from "../src/widgets.ts";
 
@@ -195,10 +196,10 @@ bg = asyncio.create_task(later())` }, "je vous préviens", "le second a fini", "
   await r.held("je vous préviens");
   await r.held("le second a fini");
   assert.match(r.seen[2]!, /\[Worker fragile finished/);
-  assert.equal((r.session as unknown as { waits: Set<unknown> }).waits.size, 1);
+  assert.equal((r.session as unknown as { turn: Turn }).turn.waits.size, 1);
   r.open();
   assert.equal(await turn, "le premier aussi");
-  assert.equal((r.session as unknown as { waits: Set<unknown> }).waits.size, 0);
+  assert.equal((r.session as unknown as { turn: Turn }).turn.waits.size, 0);
 });
 
 test("Un worker gardé puis annulé ne rappelle pas le principal", slow, async t => {
@@ -366,7 +367,7 @@ while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
 ${finish()}` });
   const turn = r.turn();
   const reply = () => {
-    const { mailbox, children } = r.session as unknown as { mailbox: TeamMailbox; children: Map<string, { id: string }> };
+    const { mailbox, children } = (r.session as unknown as { turn: Turn }).turn;
     const [child] = children.values();
     mailbox.handle("main", [{ id: child!.id, name: "analyste", status: "running", brief: null }], false, { type: "team.send", to: child!.id, text: "ok" });
   };
@@ -531,7 +532,7 @@ for (const action of ["merge", "discard"] as const) test(`Une branche réglée p
   const page: Awaited<ReturnType<typeof rig>> = await rig(t, [() => ({ code: `${fork}\n${page.wait}` }), "réglée"], { cwd: repository(), worker: finish() });
   const turn = page.turn();
   await page.until(() => page.settled.length === 1);
-  const [id] = (page.session as unknown as { children: Map<string, unknown> }).children.keys();
+  const id = page.session.branches()[0]?.id;
   await page.session.settleBranch(id!, action, new AbortController().signal);
   page.open();
   assert.equal(await turn, "réglée");
@@ -598,4 +599,17 @@ ${finish()}` });
   assert.match(r.seen[1]!, /\[stdout\]\\ncancelled/);
   assert.equal(answer, "annoncé");
   assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});
+
+test("Une admission du REPL embarqué ne retient pas le premier message", slow, async t => {
+  let entered!: () => void;
+  const routingStarted = new Promise<void>(resolve => { entered = resolve; });
+  const routing = { select: () => { entered(); return new Promise(() => {}); } } as unknown as SessionOptions["routing"];
+  const r = await rig(t, ["réponse"], { options: { routing } });
+  const setup = await r.session.runtime.execute('import asyncio\nbg = asyncio.create_task(task.run("observer"))\nawait asyncio.sleep(0)');
+  assert.equal(setup.status, "ok");
+  await routingStarted;
+  const turn = r.turn();
+  try { assert.equal(await Promise.race([turn, delay(3000).then(() => "toujours ouvert")]), "réponse"); }
+  finally { r.session.interrupt(); await turn.catch(() => {}); }
 });
