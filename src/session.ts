@@ -996,7 +996,7 @@ export class AgentSession {
         child.known = true;
         this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
       }
-      if (finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
+      if (this.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
       if (!working()) return false;
       // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
       await new Promise<void>(resolve => {
@@ -1259,7 +1259,9 @@ export class AgentSession {
       signal.throwIfAborted();
       assertSubagentOperation(this.subagents, data.type);
       if (this.stopped || this.request === undefined || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
-      return this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
+      const sent = this.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
+      if (data.type === "team.send") this.wakeWaits();
+      return sent;
     }
     if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
     if (owner && !["task.wait", "task.collect", "task.steer", "task.cancel", "task.follow_up",

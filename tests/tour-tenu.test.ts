@@ -15,6 +15,7 @@ import { createModelAccess } from "../src/models.ts";
 import { SessionLog } from "../src/session-log.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
+import { TeamMailbox } from "../src/team-mailbox.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test" });
 const selector = "openai/gpt-6.3-astra";
@@ -342,6 +343,48 @@ test("Une commande ponctuelle rend la réponse donnée après la remise", slow, 
   assert.deepEqual(r.settled, ["done"]);
 });
 
+const asks = `import asyncio
+await team.send("main", "A ou B ?")
+while not await team.messages(unread=True): await asyncio.sleep(0.02)
+${finish()}`;
+const teamed = { code: 'h = await task.spawn("observer", name="analyste", team_brief="choisir")' };
+
+test("Un worker qui attend une réponse du principal le rappelle", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", { code: 'assert (await team.messages(unread=True))[0].text == "A ou B ?"\nawait team.send(h, "A")' }, "répondu", "prêt"], { worker: asks });
+  assert.equal(await r.turn(), "prêt");
+  assert.match(r.seen[2]!, /\[Team inbox\] 1 unread message/);
+  assert.deepEqual([r.settled, r.seen.length], [["done"], 5]);
+});
+
+test("Un message déjà annoncé ne rappelle pas ; le suivant, si", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", "vu, pas lu", "vu deux fois", "fini", "relu"], { worker: `import asyncio
+await team.send("main", "un")
+while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
+await team.send("main", "deux")
+while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
+${finish()}` });
+  const turn = r.turn();
+  const reply = () => {
+    const { mailbox, children } = r.session as unknown as { mailbox: TeamMailbox; children: Map<string, { id: string }> };
+    const [child] = children.values();
+    mailbox.handle("main", [{ id: child!.id, name: "analyste", status: "running", brief: null }], false, { type: "team.send", to: child!.id, text: "ok" });
+  };
+  await r.held("vu, pas lu");
+  reply();
+  await r.held("vu deux fois");
+  assert.match(r.seen[3]!, /\[Team inbox\] 2 unread message/);
+  reply();
+  // Messages jamais lus : la relecture de fin de tour demande un dernier appel.
+  assert.equal(await turn, "relu");
+  assert.equal(r.seen.length, 6);
+});
+
+test("Sans avis d'équipe, un message ne rappelle pas le principal", slow, async t => {
+  const r = await rig(t, [teamed, "je vous préviens", "prêt"], { worker: `await team.send("main", "un")\nimport asyncio\nawait asyncio.sleep(0.8)\n${finish()}`, options: { teamReminderEvery: 0 } });
+  assert.equal(await r.turn(), "prêt");
+  assert.equal(r.seen.length, 3);
+});
+
 /** Dépôt Git jetable, avec un fichier `a.txt`. */
 function repository(): string {
   const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
@@ -386,4 +429,19 @@ for (const action of ["merge", "discard"] as const) test(`Une branche réglée p
   page.open();
   assert.equal(await turn, "réglée");
   assert.deepEqual([own.seen.length, page.seen.length], [2, 2]);
+});
+
+test("Un message annoncé puis laissé de côté ne rappelle pas quand un autre est lu", () => {
+  const mailbox = new TeamMailbox();
+  const member = (id: string) => ({ id, name: id, status: "running", brief: "x" });
+  const send = (from: string) => mailbox.handle(from, [member("main")], true, { type: "team.send", to: "main", text: "bonjour" });
+  send("b");
+  assert.equal(mailbox.recall("main"), true);
+  assert.equal(mailbox.notice("main")?.kind, "arrival");
+  assert.equal(mailbox.recall("main"), false);
+  send("a");
+  mailbox.handle("main", [member("a"), member("b")], false, { type: "team.messages", peer: "a", unread: true });
+  assert.equal(mailbox.recall("main"), false, "il ne reste que le message déjà annoncé");
+  send("b");
+  assert.equal(mailbox.recall("main"), true);
 });
