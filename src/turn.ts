@@ -1,6 +1,7 @@
 import { AgentRunError } from "./agent-run.ts";
 import type { Receipt } from "./execution-store.ts";
 import type { Reminders } from "./reminders.ts";
+import { TurnEvents } from "./turn-events.ts";
 import { WorkerRegistry } from "./worker-registry.ts";
 import { TaskCompletion } from "./task-result.ts";
 import type { TeamMailbox } from "./team-mailbox.ts";
@@ -10,7 +11,7 @@ export class Turn {
   readonly completion = new TaskCompletion();
   readonly budget = { used: 0 };
   readonly workers = new WorkerRegistry();
-  readonly waits = new Set<() => void>();
+  readonly events = new TurnEvents();
   readonly mailbox: TeamMailbox;
   readonly reminders?: Reminders;
   private readonly controller = new AbortController();
@@ -45,17 +46,15 @@ export class Turn {
     if (this.request === undefined) throw new AgentRunError("No active turn to steer.");
     this.request += "\n\nUser correction: " + text;
     this.workers.resetAdmissions();
-    this.wake();
+    this.events.wake();
   }
-
-  wake() { for (const wake of this.waits) wake(); }
 
   async launch<T>(signal: AbortSignal, start: (signal: AbortSignal) => Promise<T>): Promise<T> {
     // Une admission du REPL embarqué antérieure au premier message ne retient pas sa réponse.
     const counted = this.phase === "running";
     if (counted) this.pending++;
     try { return await start(AbortSignal.any([signal, this.controller.signal])); }
-    finally { if (counted) this.pending--; this.wake(); }
+    finally { if (counted) this.pending--; this.events.wake(); }
   }
 
   stop() { this.controller.abort(); }

@@ -1,4 +1,4 @@
-import type { BtwInbox } from "./btw-inbox.ts";
+import { finishBatch, type TurnEndOptions } from "./turn-end.ts";
 import type { UserChannel } from "./user-channel.ts";
 import type { WidgetBoard } from "./widgets.ts";
 import type { Reminders } from "./reminders.ts";
@@ -15,7 +15,6 @@ import type { ModelRetryPolicy, RetryCoordinator } from "./model-retry.ts";
 import { thinkingPolicy } from "./models.ts";
 import { cellChannels, clip, DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_NOTICE } from "./python-runtime.ts";
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
-import type { TaskCompletion } from "./task-result.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
 import { currentDirectory, withEnvironment } from "./agent-environment.ts";
 
@@ -124,26 +123,19 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
   };
 }
 
-export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: { subagents?: SubagentPolicy; maxModelCalls?: number; modelCallBudget?: { used: number }; observe?: ReplObserver; compaction?: CompactionService; completion?: TaskCompletion;
+export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: TurnEndOptions & {
+  subagents?: SubagentPolicy;
+  modelCallBudget?: { used: number };
+  compaction?: CompactionService;
   instructions?: (model: Model<Api>) => string;
   discovery?: boolean;
   begin?: BeginOperation;
-  afterBatch?: () => Promise<void>;
   /** Nouveaux essais d'un appel revenu en erreur passagère ; par défaut `DEFAULT_MODEL_RETRY`. Un essai ne compte pas dans `maxModelCalls`. */
   modelRetry?: ModelRetryPolicy;
   retries?: RetryCoordinator;
   getThinkingLevel?: () => ModelThinkingLevel;
-  /** One ephemeral notice at the normal model-call boundary; excluded from compaction calls. */
-  user?: UserChannel;
-  /** Widgets du principal : leurs événements non lus s'annoncent au prochain appel, comme les réponses. */
-  widgets?: WidgetBoard;
-  btwInbox?: BtwInbox;
   teamNotice?: () => TeamNotice | undefined;
-  /** Point de contrôle commun à la boîte et aux rappels avant réponse libre. */
-  deferFinish?: () => { unread: number; reminder: boolean } | undefined;
   reminders?: Reminders;
-  /** Après une réponse libre, attend tant que des workers travaillent. Vrai : le modèle a du nouveau à lire, le tour continue. */
-  holdTurn?: (signal: AbortSignal) => Promise<boolean>;
   /** Fork: continue this exact transcript (system prompt and tool declarations included) instead of building a prompt. */
   fork?: { messages: AgentMessage[]; sessionId?: string; callScope: string };
   resume?: { messages: AgentMessage[]; sessionId: string } } = {}): Agent {
@@ -247,30 +239,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     ...(options.compaction ? { transformContext: transform } : {}),
     toolExecution: "sequential",
     steeringMode: "all",
-    ...(options.completion ? { finishTurn: async (turn, signal) => {
-      if (turn.toolResults.length && !signal?.aborted) await options.afterBatch?.();
-      // Une correction reçue pendant le lot invalide une remise préparée avant sa lecture.
-      const late = (options.maxModelCalls === undefined || budget().used < options.maxModelCalls)
-        && (turn.message.stopReason === "stop" || turn.message.stopReason === "toolUse") && !turn.toolResults.some(r => r.isError);
-      const lateAnswer = options.user?.hasUnread && late;
-      // Un envoi en cours de génération n'était pas dans le contexte de cette réponse.
-      const lateBtw = options.btwInbox?.pending.length && late;
-      // Un clic de widget qui demande le réveil de l'agent (`wake`) est repris dans le tour, mais ne corrige pas la demande :
-      // une remise prête part telle quelle, et le moteur ouvre le tour réveillé après celui-ci. Trop proche du rappel
-      // précédent, il attend de même : dans le tour tenu, ou au repos.
-      const lateWake = options.widgets?.wakePending && options.widgets.wakeDelay(0) === 0 && late && !options.completion!.submitted;
-      if (lateWake) options.widgets!.markWake();
-      if ((agent.hasQueuedMessages() || lateAnswer || lateBtw || lateWake) && !signal?.aborted) {
-        options.completion!.reset();
-        return { action: "continue" };
-      }
-      const decision = options.completion!.finishTurn(turn, signal);
-      if (decision) observe?.({ type: "task_finished", result: options.completion!.result ?? null });
-      // L'attente passe avant la relecture demandée en fin de tour : celle-ci ne sert qu'une fois.
-      if (!decision && turn.message.stopReason === "stop" && !turn.toolResults.length && !signal?.aborted
-        && (late && signal && await options.holdTurn?.(signal) || !signal?.aborted && options.deferFinish?.())) return { action: "continue" };
-      return decision;
-    } } : {}),
+    ...(options.completion ? { finishTurn: (batch, signal) => finishBatch(batch, signal, agent, options, budget) } : {}),
     streamFn: async (currentModel, context, streamOptions) => {
       // Le principal garde son kernel quand l’interface se connecte ou le modèle change.
       // Ne jamais réaffecter les noms qu’il a pu redéfinir dans son espace de travail.
