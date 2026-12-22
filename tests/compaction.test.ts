@@ -200,6 +200,72 @@ test("l'entrée de la synthèse suit les jetons réels, pas l'estimation", async
   }
 });
 
+/** Texte dense : deux caractères par jeton, comme un tableau de nombres. */
+const dense = (messages: readonly unknown[]) => Math.ceil(messages.map(message => {
+  const { content } = message as AgentMessage;
+  return typeof content === "string" ? content : content.map(block => block.type === "text" ? block.text : block.type === "toolCall" ? JSON.stringify(block.arguments) : "").join("");
+}).join("").length / 2);
+const small = { contextWindow: 24_000, thresholdTokens: undefined, reserveTokens: undefined, keepRecentTokens: undefined, summaryTokens: undefined,
+  maxSummaryChars: undefined, useProviderUsage: true, percentages: {} };
+/** Le fournisseur compte l'historique jusqu'à la dernière réponse de l'agent. */
+function counted(service: CompactionService, messages: AgentMessage[]) {
+  const at = messages.findLastIndex(message => message.role === "assistant"), last = messages[at] as AssistantMessage;
+  last.usage = { ...last.usage, input: dense(service.resumeMessages(messages.slice(0, at + 1))), output: 0 };
+  service.agentCallEnded(last);
+}
+
+test("texte dense : la vue rendue tient dans la fenêtre en jetons réels", async t => {
+  const f = fixture(small); t.after(f.close);
+  const messages = base();
+  for (let n = 0; dense(messages) < 18_000; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(3000)));
+  const last = batch("gros", "x".repeat(12_000), 3);
+  messages.push(last[0]!); counted(f.service, messages); messages.push(...last.slice(1));
+  const inputs: number[] = [];
+  const view = await f.service.transform(messages, undefined, async request => {
+    inputs.push(dense(request.context.messages));
+    return assistant([{ type: "text", text: "- fait\n".repeat(800) }]);
+  });
+  assert.ok(dense(view) <= 24_000, `vue de ${dense(view)} jetons`);
+  assert.ok(inputs.every(input => input <= 24_000), `${inputs}`);
+});
+
+test("une longue synthèse précédente qui prend toute la place n'empêche pas la suivante", async t => {
+  const f = fixture(small); t.after(f.close);
+  const messages = [...base(), ...batch("ancien", "x".repeat(60_000))];
+  await f.service.transform(messages, undefined, async () => assistant([{ type: "text", text: "- fait\n".repeat(4000) }]), { recovery: true });
+  const first = f.service.status().current;
+  messages.push(...batch("gros", "x".repeat(30_000), 2), ...batch("recent", "Continue"));
+  counted(f.service, messages);
+  const inputs: number[] = [];
+  await f.service.transform(messages, undefined, async request => {
+    inputs.push(dense(request.context.messages));
+    return assistant([{ type: "text", text: "Continuer." }]);
+  });
+  assert.equal(f.service.status().status, "published");
+  assert.notDeepEqual(f.service.status().current, first);
+  assert.ok(inputs.every(input => input <= 24_000), `${inputs}`);
+});
+
+test("un passage suivant sans rien à retirer, ou en échec, garde la synthèse déjà publiée", async t => {
+  for (const failing of [false, true]) {
+    const f = fixture({ ...small, contextWindow: 32_000 }); t.after(f.close);
+    const messages = base();
+    // Une demande protégée qui remplit la fenêtre à elle seule, ou un passé à résumer en deux fois.
+    if (failing) for (let n = 0; n < 90; n++) messages.push(assistant([{ type: "text", text: "x".repeat(3800) }]));
+    else messages.push(...batch("ancien", "x".repeat(4000)), { role: "user", content: "x".repeat(56_000), timestamp: 1 });
+    messages.push(...batch("recent", "Continue"));
+    counted(f.service, messages);
+    let calls = 0;
+    const view = await f.service.transform(messages, undefined, async () => ++calls === 1
+      ? assistant([{ type: "text", text: "Continuer." }]) : assistant([], "error"));
+    assert.ok(dense(view) < dense(messages) && dense(view) > f.service.ceiling, "un second passage est nécessaire");
+    assert.equal(calls, failing ? 2 : 1);
+    assert.equal(f.service.status().status, "published");
+    // Un appel payé reste compté. Sinon, rien à signaler après une réussite.
+    assert.equal(f.service.archive.list().filter(row => row.kind === "compaction_refused").length, failing ? 1 : 0);
+  }
+});
+
 test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, archive et messages exacts", async t => {
   const f = fixture(); t.after(f.close);
   const output = 'HEAD-MARKER-' + '🧭'.repeat(20000) + '-MIDDLE-EXACT-8492-' + 'y'.repeat(30000) + '-TAIL-MARKER';

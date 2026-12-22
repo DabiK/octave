@@ -427,12 +427,14 @@ export class CompactionService {
     const previous = () => this.view(messages, refs);
     const pending = this.pending;
     const trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
+    const later = density !== undefined;
+    const real = (value: unknown) => Math.ceil(contextSize(value).estimatedTokens * (density ?? 1));
     let before: ContextGauge | undefined;
     let metrics: { durationMs: number; usage: Usage | null; requestedOutputTokens: number } | undefined;
     try {
       for (const message of original) refs.set(message, this.reference(message));
       const view = previous();
-      before = this.measure(messages, () => contextSize(view).estimatedTokens);
+      before = this.measure(messages, () => real(view));
       const refusal = this.netRefusal;
       // Le dernier appel permis revient à l'agent.
       if (!recovery && !pending && (before.tokens < this.ceiling || remainingCalls < 2 || (refusal
@@ -443,6 +445,12 @@ export class CompactionService {
       const attempt = digest(view);
       if (!recovery && !pending && attempt === this.lastAttempt) return view;
       const sizeBefore = contextSize(view);
+      const { contextWindow, summaryTokens } = this.options;
+      // Mesurer sur ce que le fournisseur a compté : un lot juste reçu, seulement estimé, fausserait le rapport.
+      // Un dépassement prouve que la vue remplit au moins la fenêtre.
+      const counted = this.baseline ? messages.lastIndexOf(this.baseline.message) + 1 : 0;
+      density ??= Math.max(1, counted ? this.baseline!.tokens / contextSize(this.view(messages.slice(0, counted), refs)).estimatedTokens : 1,
+        recovery ? contextWindow / sizeBefore.estimatedTokens : 1);
       this.lastAttempt = attempt;
       this.pending = undefined;
       const groups = messageGroups(messages, message => refs.get(message)!, this.configuration.keeps);
@@ -462,11 +470,11 @@ export class CompactionService {
       // Un lot clos trop volumineux reste relisible intégralement par référence.
       const pinned = visible.filter(g => g.protected || g.messages.includes(latestUser!));
       const retained = visible.filter((g, i) => i >= suffix || pinned.includes(g));
-      if (contextSize(retained.flatMap(g => g.messages)).estimatedTokens >= this.ceiling) {
+      if (real(retained.flatMap(g => g.messages)) >= this.ceiling) {
         suffix = Math.max(0, visible.length - 1);
       }
       if (!protectLatestTools && messages.at(-1)?.role === "toolResult" &&
-        (recovery || contextSize([...pinned, visible.at(-1)!].flatMap(g => g.messages)).estimatedTokens >=
+        (recovery || real([...pinned, visible.at(-1)!].flatMap(g => g.messages)) >=
           (this.configuration.percentages ? this.ceiling : this.options.contextWindow))) {
         suffix = visible.length;
       }
@@ -486,9 +494,6 @@ export class CompactionService {
       // Un passé trop grand pour un seul appel : résumer d'abord le plus ancien, la suite reste visible.
       // L'estimation manque souvent un quart des jetons réels, d'où les 70 %. Une petite fenêtre garde aussi la place
       // de la sortie, raisonnement compris.
-      const { contextWindow, summaryTokens } = this.options;
-      // Un dépassement prouve que la vue remplit au moins la fenêtre.
-      density ??= Math.max(1, (recovery ? Math.max(before.tokens, contextWindow) : before.tokens) / sizeBefore.estimatedTokens);
       const budget = Math.max(contextWindow / 2, Math.min(contextWindow * 0.7, contextWindow - 2 * summaryTokens)) / density - contextSize(previousSummary ?? "").estimatedTokens;
       let left = budget;
       const selected: typeof candidates = [], conversation: ReturnType<typeof summaryMessage>[][] = [], sourceMessages: AgentMessage[] = [];
@@ -499,8 +504,9 @@ export class CompactionService {
         const project = (max?: number) => captured.map((message, i) => summaryMessage(message, refs.get(group.messages[i]!)!, max));
         const cost = () => contextSize(JSON.stringify(rows)).estimatedTokens;
         let rows = project();
-        // Un lot trop gros alors que l'entrée est encore à moitié vide : montrer moins de chaque sortie, sinon ce passage ne libère rien.
-        for (let max = MAX_SUMMARY_TOOL_CHARS / 2; left > budget / 2 && cost() > left && max >= 1024; max /= 2) rows = project(max);
+        // Un lot trop gros en premier, ou alors que l'entrée est encore à moitié vide : montrer moins de chaque sortie,
+        // sinon ce passage ne libère rien.
+        for (let max = MAX_SUMMARY_TOOL_CHARS / 2; (!selected.length || left > budget / 2) && cost() > left && max >= 1024; max /= 2) rows = project(max);
         left -= cost();
         if (left < 0 && selected.length) break;
         selected.push(group);
@@ -545,7 +551,7 @@ export class CompactionService {
       const send = async (context: TranscriptContext) => {
         controller.signal.throwIfAborted();
         const inputSize = contextSize(context.messages);
-        const room = this.options.contextWindow - inputSize.estimatedTokens;
+        const room = this.options.contextWindow - real(context.messages);
         if (room < Math.min(4096, this.options.reserveTokens, this.options.summaryTokens)) throw new Error("summary_input_over_budget");
         // L'estimation peut manquer un quart des jetons réels : ne demander que la moitié de la place restante.
         const maxTokens = Math.min(this.options.summaryTokens, Math.ceil(room / 2), model?.maxTokens ?? Infinity);
@@ -616,7 +622,7 @@ export class CompactionService {
       }).then(view => {
         // Chaque passage retire au moins un groupe : la reprise sur le reste se termine toujours.
         // Garder un appel pour l'agent, après celui-ci et le suivant.
-        if (sizeAfter.estimatedTokens <= this.ceiling || remainingCalls < 3) return view;
+        if (real(view) <= this.ceiling || remainingCalls < 3) return view;
         this.pending ??= pending;
         return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1, density });
       });
@@ -627,8 +633,9 @@ export class CompactionService {
       if (metrics || this.configuration.useProviderUsage) {
         this.netRefusal = { tokens: (before ?? this.measure(messages, () => contextSize(previous()).estimatedTokens)).tokens, calls: this.agentCalls };
       }
-      this.report({ type: "compaction_refused", reason, trigger, ...metrics });
-      if (!this.pending) this.publication = { status: "refused", reason };
+      // Un passage suivant ne retire pas la synthèse déjà publiée. Sans appel payé, il n'a rien à signaler.
+      if (!later || metrics) this.report({ type: "compaction_refused", reason, trigger, ...metrics });
+      if (!this.pending && !later) this.publication = { status: "refused", reason };
       signal?.throwIfAborted();
       return previous();
     }
