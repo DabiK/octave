@@ -16,7 +16,7 @@ const cellHeading = (heading: string, cell: ObservedCell, width: number): string
   return label ? `${heading} · ${label}` : heading;
 };
 
-const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "error", running: cell.phase === "background" ? "background" : "running", interrupted: "interrupted" })[cell.status];
+const cellStatus = (cell: ObservedCell) => ({ ok: "ok", error: "error", wait_interrupted: "wait interrupted", running: cell.phase === "background" ? "background" : "running", interrupted: "interrupted" })[cell.status];
 
 const defaultChannel = (cell?: ObservedCell) => {
   if (!cell) return 0;
@@ -297,7 +297,7 @@ export class ChatLayout implements Component {
           rows.push({ text: c.status === "error" ? bold(label) : muted(label), action: () => this.toggle(c.number) });
           if (open) for (const text of lines(c.code, width)) rows.push({ text });
           const readingOutput = panel?.kind === "cells" && this.current.selectedCell === c.number && this.current.channel !== 0;
-          if (!readingOutput && (c.status === "ok" || c.status === "error")) {
+          if (!readingOutput && (c.status === "ok" || c.status === "error" || c.status === "wait_interrupted")) {
             rows.push(...cellPreview(c, width, channel => this.showCells(c.number, channel)));
           }
         }

@@ -813,6 +813,10 @@ async def _run_codes(codes: list[types.CodeType], ns: dict[str, Any]) -> Any:
     return value
 
 
+class WaitInterrupted(BaseException):
+    """End the waiting cell on steering, even across ordinary except Exception handlers."""
+
+
 async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dict[str, Any] | None]:
     """Await a request task; returns (status, value, error event or None)."""
     with _interrupt_lock:
@@ -825,6 +829,8 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
     try:
         value = await task
         return "ok", value, None
+    except WaitInterrupted:
+        return "wait_interrupted", None, None
     except asyncio.CancelledError as exc:
         if rid in _interrupted:
             return "error", None, _interrupt_event(rid, exc)

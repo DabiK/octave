@@ -183,3 +183,15 @@ Fonctionnalité: Fil de la session
     Quand la cellule longue se termine
     Alors le fil montre la réponse « Fini. »
     Et le fil ne montre qu'une cellule
+
+  Scénario: un nouveau message interrompt une attente sans signaler une erreur Python
+    Étant donné un agent qui exécute ses cellules puis répond « Tokyo »
+    Et son attente interrompue par un nouveau message
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Attends le résultat »
+    Alors le fil montre la réponse « Tokyo »
+    Et la cellule 1 indique une attente interrompue sans erreur
+    Quand j'ouvre la vue des cellules
+    Alors le détail explique que mon message a interrompu l'attente sans erreur
+    Quand je recharge la page du fil
+    Alors la cellule 1 indique une attente interrompue sans erreur

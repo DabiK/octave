@@ -3,7 +3,7 @@ import asyncio
 import math
 from pathlib import Path
 from rlm import host_request
-from rlm.repl import current_cell_id, current_cell_completion_context
+from rlm.repl import WaitInterrupted, current_cell_id, current_cell_completion_context
 from harness_record import record
 
 
@@ -29,7 +29,7 @@ class Repl:
         Use directly in the foreground cell. Only this wait pauses its yield timer.
         r.id, r.status (running/ok/error), r.stdout and r.stderr (new since yield or
         last wait), r.result (repr), r.error and r.truncated describe the capture.
-        Use repl.read to reread retained output. A correction can interrupt this wait.
+        Use repl.read to reread retained output. A new message ends the waiting cell without stopping its target.
         """
         context = current_cell_completion_context()
         if context is None or asyncio.current_task() is not context[1]:
@@ -40,7 +40,10 @@ class Repl:
                                     or not 0 <= timeout <= 2147483):
             raise ValueError("timeout must be finite seconds from 0 to 2147483.")
         try:
-            return record(await host_request("repl.wait", dict(cell=cell, timeout=timeout)))
+            result = await host_request("repl.wait", dict(cell=cell, timeout=timeout))
+            if result.get("interrupted"):
+                raise WaitInterrupted()
+            return record(result)
         except asyncio.CancelledError:
             await host_request("repl.cancel_wait")
             raise

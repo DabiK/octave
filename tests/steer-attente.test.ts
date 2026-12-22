@@ -205,7 +205,12 @@ test("Une correction libère repl.wait et laisse la cible active", { timeout: 10
   let step = 0, id = "", corrected = false;
   const session = await AgentSession.start({ ...catalog, stream(model, context) {
     if (++step === 1) return reply(model, "import asyncio\ngate=asyncio.Event()\nawait gate.wait()\nprint('saved')");
-    if (step === 2) return reply(model, `await repl.wait("${id}")`);
+    if (step === 2) return reply(model, `print('before wait')
+try:
+    await repl.wait("${id}")
+except Exception:
+    print('caught failure')
+print('after wait')`);
     if (step === 3) {
       corrected = JSON.stringify(context.messages).includes("nouvelle priorité");
       return reply(model, `gate.set()\nassert (await repl.wait("${id}")).stdout.strip()=='saved'`);
@@ -222,6 +227,12 @@ test("Une correction libère repl.wait et laisse la cible active", { timeout: 10
   t.after(() => session.close());
   await session.runTurn("attendre");
   assert.ok(corrected);
+  const wait = session.agent.state.messages.filter(m => m.role === "toolResult")[1]!;
+  assert.equal(wait.isError, false);
+  const text = JSON.stringify(wait.content);
+  assert.match(text, /status=wait_interrupted/);
+  assert.match(text, /before wait/);
+  assert.doesNotMatch(text, /caught failure|after wait|Traceback|RuntimeError/);
   const result = session.agent.state.messages.findLast(m => m.role === "toolResult");
   assert.ok(result?.role === "toolResult" && !result.isError, JSON.stringify(result));
   assert.equal(session.runtime.hasActiveHostRequest, false);

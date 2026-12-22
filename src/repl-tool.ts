@@ -64,7 +64,9 @@ function cellPreview(result: CellResult, displayChars: number) {
   const lengths = Object.fromEntries(Object.entries(channels).map(([key, text]) => [key, text.length]));
   const sections = Object.entries(channels).filter(([, text]) => text.length);
   const running = result.status === "running" ? ` elapsed_ms=${result.elapsedMs}\nThis cell is still running in the background. Continue independent work or wait for the result with r = await repl.wait("${result.id}"). To check without waiting, use r = await repl.wait("${result.id}", timeout=0). Do not rerun the original code.` : "";
-  const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${running}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
+  const interruption = result.status === "wait_interrupted"
+    ? "\nA new message interrupted this wait. Read it before continuing. The target cell was not stopped." : "";
+  const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${running}${interruption}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
     `capture_truncated=${result.truncated} preview_truncated=${previewTruncated} upstream_omitted=unknown unit=UTF-16\n` +
     `retained=${JSON.stringify(lengths)}\n`;
   const footer = `\n${result.truncated ? `${TRUNCATION_NOTICE}${result.lost ? ` lost=${JSON.stringify(result.lost)}` : ""}\n` : ""}Reread with await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;

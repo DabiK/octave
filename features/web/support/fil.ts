@@ -9,6 +9,7 @@ export interface CellSpec {
   code: string;
   agentId?: string;
   stdout?: string;
+  waitInterrupted?: boolean;
   error?: { ename: string; evalue: string };
   traceback?: string[];
   /** Trace de fin dépassant 64 Kio hors de ses textes bornés : le direct n'en transmet que la taille. */
@@ -91,7 +92,7 @@ export async function runCell(engine: FakeEngine, spec: CellSpec): Promise<void>
   if (spec.stdout) engine.trace({ type: "runtime_event", agentId, toolCallId, cellId, event: { event: "stdout", text: spec.stdout } } as never);
   const result = spec.error
     ? { status: "error", stdout: spec.stdout ?? "", stderr: "", result: "", error: { ...spec.error, traceback: spec.traceback ?? [] } }
-    : { status: "ok", stdout: spec.stdout ?? "", stderr: "", result: "" };
+    : { status: spec.waitInterrupted ? "wait_interrupted" : "ok", stdout: spec.stdout ?? "", stderr: "", result: "" };
   engine.trace({ type: "cell_end", agentId, toolCallId, cellId, result, ...(spec.oversized ? { filler: "x".repeat(70_000) } : {}) } as never);
   engine.agentEvent({ type: "tool_execution_end", toolCallId, toolName: "python_repl", isError: Boolean(spec.error) }, agentId);
 }
