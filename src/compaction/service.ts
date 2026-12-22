@@ -552,8 +552,8 @@ export class CompactionService {
       const send = async (context: TranscriptContext) => {
         controller.signal.throwIfAborted();
         const inputSize = contextSize(context.messages);
-        // Seule la conversation suit la densité mesurée : les demandes et le prompt de Pi sont du texte ordinaire.
-        const room = contextWindow - inputSize.estimatedTokens - Math.ceil((density! - 1) * serialization.projectedSize.estimatedTokens);
+        // La densité a déjà borné la conversation. Une mesure gonflée ne doit pas suffire à refuser l'appel.
+        const room = contextWindow - inputSize.estimatedTokens;
         if (room < Math.min(4096, this.options.reserveTokens, this.options.summaryTokens)) throw new Error("summary_input_over_budget");
         // L'estimation peut manquer un quart des jetons réels : ne demander que la moitié de la place restante.
         const maxTokens = Math.min(this.options.summaryTokens, Math.ceil(room / 2), model?.maxTokens ?? Infinity);
