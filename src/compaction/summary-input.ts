@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { MAX_CELL_CHARS } from "../python-runtime.ts";
 import type { SourceRef } from "./archive.ts";
+import { contextSize, type MessageGroup } from "./context.ts";
 
 /** Only the summarizer projection is lossy. Active messages and archived records are untouched. */
 /** Tout ce qu'une cellule peut montrer à l'agent : ce qu'il a lu arrive entier, sinon il le relit et le reperd. */
@@ -30,4 +31,32 @@ export function summaryMessage(message: AgentMessage, ref: SourceRef, max = MAX_
   }
   // User requests/constraints are never shortened by this serializer.
   return { role: message.role, ref, content: message.content };
+}
+
+/** Les groupes arrivent déjà masqués, du plus ancien au plus récent. Arrêter la lecture dès que le passage est rempli. */
+export function projectSummary(groups: Iterable<MessageGroup>, budget: number) {
+  let left = budget;
+  const conversation: ReturnType<typeof summaryMessage>[][] = [];
+  const sourceMessages: AgentMessage[] = [];
+  const selectedRefs: SourceRef[] = [];
+  for (const group of groups) {
+    const project = (max?: number) => group.messages.map((message, i) => summaryMessage(message, group.sources[i]!, max));
+    let rows = project();
+    // Le contenu est encodé une seconde fois dans le message envoyé à Pi.
+    let cost = contextSize(JSON.stringify(rows)).estimatedTokens;
+    // Raccourcir les aperçus d'un gros lot si le passage est encore à moitié vide.
+    for (let max = MAX_SUMMARY_TOOL_CHARS / 2; (!conversation.length || left > budget / 2) && cost > left && max >= 1024; max /= 2) {
+      rows = project(max);
+      cost = contextSize(JSON.stringify(rows)).estimatedTokens;
+    }
+    left -= cost;
+    if (left < 0 && conversation.length) break;
+    conversation.push(rows);
+    selectedRefs.push(...group.sources);
+    sourceMessages.push(...group.messages);
+  }
+  const serialization = { strategy: "tool-previews-v1", maxToolOutputChars: MAX_SUMMARY_TOOL_CHARS,
+    sourceSize: contextSize(sourceMessages), projectedSize: contextSize(conversation),
+    omittedToolOutputChars: conversation.flat().reduce((sum, row) => sum + ("omittedChars" in row ? row.omittedChars : 0), 0) };
+  return { selectedRefs, conversation, serialization };
 }
