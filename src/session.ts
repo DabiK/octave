@@ -1169,6 +1169,7 @@ export class AgentSession {
       await child.workspace.dispose();
       child.workspace = undefined;
       child.settledBy = action;
+      child.known = true;
       this.options.onTrace?.({ type: "branch_settled", agentId: child.id, action, source: "interface" });
     });
   }
@@ -1385,6 +1386,7 @@ export class AgentSession {
           if (data.type === "task.merge") await child.workspace.changes(true, signal);
           await child.workspace.dispose();
           child.workspace = undefined;
+          if (data.detached !== true) child.known = true;
           return true;
         });
       }

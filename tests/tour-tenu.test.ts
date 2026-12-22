@@ -308,10 +308,7 @@ test("La réponse donnée avant l'attente est déjà sauvegardée pour la repris
 });
 
 test("Une branche isolée se fusionne après une réponse", slow, async t => {
-  const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
-  writeFileSync(join(cwd, "a.txt"), "un\n");
-  git("init", "-q"); git("add", "."); git("commit", "-qm", "départ");
+  const cwd = repository();
   const r = await rig(t, [{ code: 'h = await task.fork("modifier", workspace="isolated")' }, "je fusionnerai", { code: "await task.wait(h)\nawait task.merge(h)" }, "fusionné"],
     { cwd, worker: `open("a.txt", "w").write("deux\\n")\n${finish()}` });
   assert.equal(await r.turn(), "fusionné");
@@ -345,6 +342,15 @@ test("Une commande ponctuelle rend la réponse donnée après la remise", slow, 
   assert.deepEqual(r.settled, ["done"]);
 });
 
+/** Dépôt Git jetable, avec un fichier `a.txt`. */
+function repository(): string {
+  const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
+  writeFileSync(join(cwd, "a.txt"), "un\n");
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "départ");
+  return cwd;
+}
+
 test("Un message de l'utilisateur rend au principal son plafond de workers", slow, async t => {
   const r = await rig(t, [spawn, "je vous préviens", { code: 'h2 = await task.spawn("observer", name="second")\nprint("lancé:", h2.name)' }, "deux en cours", "prêt", "prêt"],
     { options: { childLimits: { children: 1, concurrent: 4 } } });
@@ -355,4 +361,18 @@ test("Un message de l'utilisateur rend au principal son plafond de workers", slo
   assert.match(r.seen.at(-1)!, /lancé: second/);
   r.open();
   assert.equal(await turn, "prêt");
+});
+
+for (const action of ["merge", "discard"] as const) test(`Une branche réglée par task.${action} ou par l'interface ne rappelle pas le principal`, slow, async t => {
+  const fork = 'import asyncio\nh = await task.fork("modifier", name="branche", workspace="isolated")\nwhile (await task.list())[0].status == "running": await asyncio.sleep(0.02)';
+  const own = await rig(t, [{ code: `${fork}\nawait task.${action}(h)` }, "réglée"], { cwd: repository(), worker: finish() });
+  assert.equal(await own.turn(), "réglée");
+  const page: Awaited<ReturnType<typeof rig>> = await rig(t, [() => ({ code: `${fork}\n${page.wait}` }), "réglée"], { cwd: repository(), worker: finish() });
+  const turn = page.turn();
+  await page.until(() => page.settled.length === 1);
+  const [id] = (page.session as unknown as { children: Map<string, unknown> }).children.keys();
+  await page.session.settleBranch(id!, action, new AbortController().signal);
+  page.open();
+  assert.equal(await turn, "réglée");
+  assert.deepEqual([own.seen.length, page.seen.length], [2, 2]);
 });
