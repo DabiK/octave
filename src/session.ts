@@ -27,9 +27,9 @@ import { agentInstructions, type AgentRole } from "./agent-instructions.ts";
 import { discoveryEnabled } from "./discovery-config.ts";
 import { loadAgentResources } from "./agent-resources.ts";
 import type { AgentResources, ResourceDiscovery } from "./agent-resources.ts";
-import { AgentRunError, ProviderFailureError, runPrompt } from "./agent-run.ts";
+import { AgentRunError, runPrompt } from "./agent-run.ts";
 import { RetryCoordinator } from "./model-retry.ts";
-import type { ModelRetryPolicy, ProviderFailure } from "./model-retry.ts";
+import type { ModelRetryPolicy } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
 import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
 import { PythonRuntime, PythonStartError, MAX_CELL_CHARS } from "./python-runtime.ts";
@@ -47,7 +47,8 @@ import type { WorkerRouter, Route } from "./routing/router.ts";
 import { DecisionService } from "./decisions.ts";
 import type { TaskResult } from "./task-result.ts";
 import { TeamMailbox, teamBrief } from "./team-mailbox.ts";
-import type { TeamMember } from "./team-mailbox.ts";
+import { Worker, correctionText } from "./worker.ts";
+import type { WorkerPhase } from "./worker.ts";
 
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -157,26 +158,16 @@ function closeOpenCalls(messages: AgentMessage[], text: string): AgentMessage[] 
   }
   return base.length === messages.length ? [...base, notice] : base;
 }
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-}
-
 function correction(text: unknown): UserMessage {
-  if (typeof text !== "string" || !text.trim() || text.length > MAX_CELL_CHARS) throw new AgentRunError("Correction is empty or too long.");
-  return { role: "user", content: text, timestamp: Date.now() };
+  return { role: "user", content: correctionText(text), timestamp: Date.now() };
 }
-
-/** Étape d’un worker, pour reconstituer un échec dans le journal. */
-type ChildPhase = "authorize" | "kernel" | "bootstrap" | "restore" | "resources" | "agent" | "shutdown";
 
 /**
  * Cause d’échec pour la trace : nom, code, attente et taille de stderr, cadres de pile (sans la ligne du message).
  * Le message n’est gardé qu’au démarrage (authorize, kernel), où il vient de l’hôte : ensuite, il peut recopier
  * une sortie Python, une donnée de l’agent ou une réponse du fournisseur.
  */
-function causeOf(error: Error, phase: ChildPhase | undefined): Record<string, unknown> {
+function causeOf(error: Error, phase: WorkerPhase | undefined): Record<string, unknown> {
   const code = (error as NodeJS.ErrnoException).code;
   const frames = (error.stack ?? "").split("\n").filter(line => /^\s+at /.test(line)).slice(0, 12).join("\n");
   return {
@@ -188,53 +179,8 @@ function causeOf(error: Error, phase: ChildPhase | undefined): Record<string, un
   };
 }
 
-export interface Child {
-  attempt?: WorkerAttempt;
-  costOwner?: WorkerAttempt;
-  routing?: Route;
-  workspace?: ForkWorkspace;
-  cwd: string;
-  corrections: UserMessage[];
-  /** Pour keep=True uniquement. done reste la fermeture définitive du kernel. */
-  round?: ReturnType<typeof deferred<void>>;
-  resume?: (text?: string) => void;
-  parentId: string;
-  depth: number;
-  id: string;
-  name: string;
-  teamBrief?: string;
-  model: Model<Api>;
-  effort: ModelThinkingLevel;
-  status: "running" | "done" | "error" | "cancelled";
-  started: number;
-  duration?: number;
-  answer?: string;
-  result?: TaskResult;
-  error?: string;
-  /** Catégorie d'un échec du fournisseur, pour le journal. */
-  failure?: ProviderFailure;
-  /** Étape en cours, puis cause d’un échec hors fournisseur, pour le journal. */
-  phase?: ChildPhase;
-  cause?: Error;
-  launch?: AbortController;
-  runtime?: PythonRuntime;
-  agent?: Agent;
-  variablesObserved?: true;
-  reminders?: Reminders;
-  /** Branche intégrée ou abandonnée depuis une interface : l'agent l'apprend à sa prochaine demande. */
-  settledBy?: "merge" | "discard";
-  /** Remise lue par le principal, ou annoncée une fois. */
-  known?: boolean;
-  handoffId?: string;
-  done: Promise<void>;
-}
-
 /** Début de l'annonce d'une remise non lue. Elle ne vaut que pour le tour en cours. */
 const FINISHED = "[Worker ";
-
-function roundDone(child: Child) {
-  return child.round ? Promise.race([child.done, child.round.promise]) : child.done;
-}
 
 export interface SessionOptions {
   /** CLI sessions install a router. Embedded clients can provide their own config or stay offline. */
@@ -388,7 +334,7 @@ export class AgentSession {
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.decisions = new DecisionService(access, LIMITS.decisions, event => {
       if (event.type === "decision_finished") {
-        this.turn.children.get(String(event.agentId))?.costOwner?.add((event.usage as { cost: { total: number } } | undefined)?.cost.total);
+        this.turn.workers.get(String(event.agentId))?.assignment.costOwner?.add((event.usage as { cost: { total: number } } | undefined)?.cost.total);
       }
       options.onTrace?.(event);
     });
@@ -782,7 +728,7 @@ export class AgentSession {
 
   /** Idle changes preserve the transcript, Python namespace and provider session identity. */
   configure(settings: { model?: string; effort?: string; compactAt?: number }): void {
-    if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.turn.children.values()].some(child => child.status === "running")) {
+    if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.turn.workers.values()].some(child => child.status === "running")) {
       throw new AgentRunError("Wait for the current work to finish before changing the model, effort level or compaction threshold.");
     }
     if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session closed.");
@@ -883,8 +829,8 @@ export class AgentSession {
         // Tant qu'aucune réponse n'a abouti, l'avis sera rattaché à la prochaine tentative.
         if (user && this.resumeNotice) user.content = [{ type: "text", text: prompt }];
         turn.settle();
-        for (const child of turn.children.values()) this.cancel(child);
-        const children = await Promise.allSettled([...turn.children.values()].map(child => child.done));
+        for (const child of turn.workers.values()) this.cancel(child);
+        const children = await Promise.allSettled([...turn.workers.values()].map(child => child.done));
         const cleanup = await this.disposeWorkspaces();
         turn.releaseTeam();
         const { processNotices } = this.runtime;
@@ -942,7 +888,7 @@ export class AgentSession {
    * Le modèle ne lit une correction qu'une fois la cellule finie : tant qu'il en reste une en file, l'attente échoue
    * au lieu de bloquer. Les workers continuent.
    */
-  private async waitForChildren(selected: Child[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
+  private async waitForChildren(selected: Worker[], signal: AbortSignal, corrected: () => boolean, timeoutMs?: number): Promise<void> {
     signal.throwIfAborted();
     const { waits } = this.turn;
     await new Promise<void>((resolve, reject) => {
@@ -957,7 +903,7 @@ export class AgentSession {
       };
       signal.addEventListener("abort", abort, { once: true });
       waits.add(wake);
-      void Promise.all(selected.map(roundDone)).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
+      void Promise.all(selected.map(child => child.wait())).then(() => { cleanup(); resolve(); }, error => { cleanup(); reject(error); });
       wake();
     });
   }
@@ -968,16 +914,16 @@ export class AgentSession {
    */
   private async holdTurn(signal: AbortSignal): Promise<boolean> {
     const { waits } = this.turn;
-    const working = () => this.turn.launching || this.directChildren("main").some(child => child.status === "running");
+    const working = () => this.turn.launching || this.turn.workers.direct("main").some(child => child.status === "running");
     if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
     /** Heure du rappel dû aux clics en attente. */
     let clickAt: number | undefined;
     while (!signal.aborted) {
       // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
       if (!this.runtime.usable) { this.agent.abort(); return false; }
-      const finished = this.directChildren("main").filter(child => !child.known && (child.status === "done" || child.status === "error"));
+      const finished = this.turn.workers.direct("main").filter(child => child.unread);
       for (const child of finished) {
-        child.known = true;
+        child.markRead();
         this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
       }
       if (this.turn.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending) return true;
@@ -1014,7 +960,7 @@ export class AgentSession {
     this.turn.stop();
     this.user.clear();
     this.agent.abort();
-    for (const child of this.turn.children.values()) this.cancel(child);
+    for (const child of this.turn.workers.values()) this.cancel(child);
   }
 
   close(): Promise<void> {
@@ -1056,7 +1002,7 @@ export class AgentSession {
       await this.resumeSaving;
       closeCopies++;
     }
-    const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.btwForks, fork => fork.close()), ...Array.from(this.turn.children.values(), child => child.done)]);
+    const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.btwForks, fork => fork.close()), ...Array.from(this.turn.workers.values(), child => child.done)]);
     cleanup.push(...await this.disposeWorkspaces());
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();
@@ -1067,15 +1013,8 @@ export class AgentSession {
     if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Session cleanup failed.");
   }
 
-  private cancel(child: Child): void {
-    if (child.resume) {
-      const release = child.resume;
-      child.resume = undefined;
-      release();
-      return;
-    }
-    if (child.status !== "running") return;
-    child.status = "cancelled";
+  private cancel(child: Worker): void {
+    if (!child.cancel()) return;
     child.launch?.abort();
     this.shared.revoke(child.id);
     child.agent?.abort();
@@ -1086,7 +1025,7 @@ export class AgentSession {
     }
   }
 
-  private traceWorkerVariables(child: Child, snapshot?: PythonNames): void {
+  private traceWorkerVariables(child: Worker, snapshot?: PythonNames): void {
     if (!this.options.onTrace || child.variablesObserved) return;
     child.variablesObserved = true;
     try { this.options.onTrace({ type: "worker_variables", agentId: child.id, ...(snapshot
@@ -1095,7 +1034,7 @@ export class AgentSession {
     catch { /* L'observation ne doit pas retarder la fermeture du kernel. */ }
   }
 
-  private async inspectWorkerVariables(child: Child): Promise<void> {
+  private async inspectWorkerVariables(child: Worker): Promise<void> {
     let snapshot: PythonNames | undefined;
     if (child.runtime && child.status !== "cancelled") {
       const signal = AbortSignal.timeout(2000);
@@ -1109,34 +1048,15 @@ export class AgentSession {
     this.traceWorkerVariables(child, snapshot);
   }
 
-  private snapshot(child: Child) {
-    return {
-      rlm_child_id: child.id, session_name: child.name, session_dir: child.cwd,
-      model: `${child.model.provider}/${child.model.id}`, routing: child.routing,
-      status: child.status, settled: child.status !== "running",
-      answer_text: child.answer ?? null, answer_preview: child.answer?.slice(0, 256) ?? null,
-      result: child.result ?? null,
-      error: child.error ?? null, duration_ms: child.duration ?? Date.now() - child.started,
-    };
-  }
-
-  private roster(child: Child) {
-    return { ...this.snapshot(child), status: child.status === "done" ? "completed" : child.status };
-  }
-
-  private directChildren(parentId: string) {
-    return Array.from(this.turn.children.values()).filter(child => child.parentId === parentId);
-  }
-
   /** Branches isolées encore ouvertes : workers dont la copie Git n'a été ni intégrée ni abandonnée. */
   branches() {
-    return [...this.turn.children.values()].filter(child => child.workspace).map(child => ({ id: child.id, name: child.name, running: child.status === "running",
+    return [...this.turn.workers.values()].filter(child => child.workspace).map(child => ({ id: child.id, name: child.name, running: child.status === "running",
       status: child.status === "done" ? child.result?.status ?? "done" : child.status }));
   }
 
   /** Différences d'une branche isolée avec son point de départ, entières : l'interface les masque puis les coupe. */
   async branchDiff(id: string, signal: AbortSignal): Promise<string> {
-    const child = this.turn.children.get(id);
+    const child = this.turn.workers.get(id);
     if (!child?.workspace) throw new AgentRunError("Isolated branch unavailable.");
     return this.workspaceOperation(async () => {
       if (!child.workspace) throw new AgentRunError("Isolated branch unavailable.");
@@ -1146,12 +1066,12 @@ export class AgentSession {
 
   /** Intègre ou abandonne une branche terminée, avec les mêmes contrôles que `task.merge` et `task.discard`. */
   async settleBranch(id: string, action: "merge" | "discard", signal: AbortSignal): Promise<void> {
-    const child = this.turn.children.get(id);
+    const child = this.turn.workers.get(id);
     if (!child?.workspace) throw new AgentRunError("Isolated branch unavailable.");
     const working = () => child.status === "running";
     if (working()) throw new AgentRunError("The branch is still running. Wait for it to finish.");
     // Un worker gardé pour une relance ne se ferme pas : son agent règle lui-même la branche.
-    if (child.resume) throw new AgentRunError("This worker was kept for another run. Its agent handles the branch.");
+    if (child.parked) throw new AgentRunError("This worker was kept for another run. Its agent handles the branch.");
     // Comme `task.merge` : la copie n'est touchée qu'après la fermeture du Python de la branche.
     await child.done;
     await this.workspaceOperation(async () => {
@@ -1162,7 +1082,7 @@ export class AgentSession {
       await child.workspace.dispose();
       child.workspace = undefined;
       child.settledBy = action;
-      child.known = true;
+      child.markRead();
       this.options.onTrace?.({ type: "branch_settled", agentId: child.id, action, source: "interface" });
     });
   }
@@ -1171,31 +1091,8 @@ export class AgentSession {
   coordination() {
     const reminders: Record<string, ReturnType<Reminders["overview"]>> = {};
     if (this.turn.reminders?.overview().length) reminders.main = this.turn.reminders.overview();
-    for (const child of this.turn.children.values()) if (child.status === "running" && child.reminders?.overview().length) reminders[child.id] = child.reminders.overview();
+    for (const child of this.turn.workers.values()) if (child.status === "running" && child.reminders?.overview().length) reminders[child.id] = child.reminders.overview();
     return { ...this.shared.overview(), ...this.turn.mailbox.overview(), reminders };
-  }
-
-  private teamPeers(owner?: Child): TeamMember[] {
-    const peers: TeamMember[] = this.directChildren(owner?.id ?? "main")
-      .filter(child => child.teamBrief !== undefined)
-      .map(child => ({ id: child.id, name: child.name, status: child.status, brief: child.teamBrief! }));
-    if (owner?.teamBrief === undefined) return peers;
-    for (const sibling of this.directChildren(owner.parentId)) {
-      if (sibling.id !== owner.id && sibling.teamBrief !== undefined) {
-        peers.push({ id: sibling.id, name: sibling.name, status: sibling.status, brief: sibling.teamBrief });
-      }
-    }
-    const parent = this.turn.children.get(owner.parentId);
-    if (parent) peers.push({ id: parent.id, name: parent.name, status: parent.status, brief: null });
-    else if (owner.parentId === "main") peers.push({ id: "main", name: "main", status: "running", brief: null });
-    return peers;
-  }
-
-  private target(selector: unknown, parentId: string): Child {
-    if (typeof selector !== "string") throw new AgentRunError("Invalid child agent ID.");
-    const child = this.turn.children.get(selector) ?? this.directChildren(parentId).find(row => row.name === selector);
-    if (!child || child.parentId !== parentId) throw new AgentRunError(`Unknown child agent: ${selector}.`);
-    return child;
   }
 
   // Les appels hôte issus d’une même cellule peuvent arriver en parallèle.
@@ -1206,13 +1103,13 @@ export class AgentSession {
   }
 
   private disposeWorkspaces() {
-    return this.workspaceOperation(() => Promise.allSettled([...this.turn.children.values()].map(async child => {
+    return this.workspaceOperation(() => Promise.allSettled([...this.turn.workers.values()].map(async child => {
       await child.workspace?.dispose();
       child.workspace = undefined;
     })));
   }
 
-  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Child): Promise<unknown> {
+  private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker): Promise<unknown> {
     const parentId = owner?.id ?? "main";
     if (typeof data.type === "string" && data.type.startsWith("user.")) {
       if (owner || !this.turn.accepting || this.turn.request === undefined) throw new AgentRunError("Only the main agent can use dialogue during an active turn.");
@@ -1249,11 +1146,11 @@ export class AgentSession {
       signal.throwIfAborted();
       assertSubagentOperation(this.subagents, data.type);
       if (this.stopped || this.turn.request === undefined || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
-      const sent = this.turn.mailbox.handle(parentId, this.teamPeers(owner), owner?.teamBrief !== undefined, data);
+      const sent = this.turn.mailbox.handle(parentId, this.turn.workers.teamPeers(owner), owner?.assignment.teamBrief !== undefined, data);
       if (data.type === "team.send") this.turn.wake();
       return sent;
     }
-    if (owner && (owner.status !== "running" || owner.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
+    if (owner && (owner.status !== "running" || owner.assignment.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
     if (owner && !["task.wait", "task.collect", "task.ack", "task.steer", "task.cancel", "task.follow_up",
       "task.spawn", "task.models", "task.list", "task.delete",
       "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("This service is unavailable to workers.");
@@ -1270,21 +1167,12 @@ export class AgentSession {
         return this.turn.completion.submit(data, this.runtime.activeCellId, () => this.deferFinish("main", this.turn.budget.used, this.turn.reminders));
       }
       case "task.follow_up": {
-        const child = this.target(data.target, parentId);
-        if (!child.resume || child.status !== "done") throw new AgentRunError("Only a finished worker started with keep=True can be resumed.");
-        const message = correction(data.text);
-        const resume = child.resume;
-        child.resume = undefined;
-        child.attempt = child.known = child.handoffId = undefined;
-        child.round = deferred<void>();
-        child.corrections = [];
-        child.answer = child.result = child.duration = undefined;
-        child.status = "running";
-        resume(String(message.content));
+        const child = this.turn.workers.target(data.target, parentId);
+        child.followUp(data.text);
         return true;
       }
       case "task.steer": {
-        const child = this.target(data.target, parentId);
+        const child = this.turn.workers.target(data.target, parentId);
         if (child.status !== "running" || (child.agent && !child.agent.state.isStreaming)) throw new AgentRunError("Worker inactive.");
         const message = correction(data.text);
         child.corrections.push(message);
@@ -1295,21 +1183,21 @@ export class AgentSession {
       case "rlm.delete_subagent":
       case "task.delete":
       case "task.cancel": {
-        const child = this.target(data.target, parentId);
+        const child = this.turn.workers.target(data.target, parentId);
         this.cancel(child);
         await child.done;
-        if (data.detached !== true) child.known = true;
+        if (data.detached !== true) child.markRead();
         if (data.type !== "task.cancel") {
           if (child.workspace) await this.workspaceOperation(async () => {
             await child.workspace?.dispose();
             child.workspace = undefined;
           });
-          this.turn.children.delete(child.id);
+          this.turn.workers.delete(child.id);
         }
-        return data.type === "rlm.delete_subagent" ? { subagent: this.roster(child) } : this.snapshot(child);
+        return data.type === "rlm.delete_subagent" ? { subagent: child.roster() } : child.snapshot();
       }
       case "task.feedback": {
-        const child = this.target(data.target, parentId);
+        const child = this.turn.workers.target(data.target, parentId);
         if (child.status !== "done" || !child.attempt?.rate(data.feedback_id, data.rating))
           throw new AgentRunError("Feedback unavailable or already recorded.");
         return { rating: data.rating };
@@ -1317,10 +1205,7 @@ export class AgentSession {
       case "task.ack": {
         if (data.detached === true || data.cell === undefined || data.cell !== (owner ?? this).runtime?.activeCellId) return false;
         if (!data.handoffs || typeof data.handoffs !== "object") throw new AgentRunError("Expected handoff identifiers.");
-        for (const [id, handoff] of Object.entries(data.handoffs)) {
-          const child = this.turn.children.get(id);
-          if (child?.parentId === parentId && child.handoffId && child.handoffId === handoff) child.known = true;
-        }
+        this.turn.workers.acknowledge(parentId, data.handoffs);
         return true;
       }
       case "rlm.collect":
@@ -1332,16 +1217,14 @@ export class AgentSession {
             (!Number.isInteger(timeout) || Number(timeout) < 0 || Number(timeout) > LIMITS.waitMs)) {
           throw new AgentRunError(`timeout_ms must be between 0 and ${LIMITS.waitMs}.`);
         }
-        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.target(value, parentId)))] : this.directChildren(parentId);
+        const selected = data.targets.length ? [...new Set(data.targets.map(value => this.turn.workers.target(value, parentId)))] : this.turn.workers.direct(parentId);
         // Une attente laissée en arrière-plan par une cellule finie, ou par un gestionnaire de widget, ne retient pas l'agent.
         const { agent, runtime } = owner ?? this;
         const foreground = () => data.detached !== true && data.cell !== undefined && data.cell === runtime?.activeCellId;
         const corrected = () => foreground() && !!agent?.hasQueuedMessages();
         if (timeout !== 0) await this.waitForChildren(selected, signal, corrected, timeout as number | undefined);
         return { results: selected.map(child => {
-          const result = { ...this.snapshot(child), ...(data.peek === true && child.status !== "running"
-            ? { handoffId: child.handoffId ??= randomUUID() } : {}) };
-          if (child.status !== "running" && data.peek !== true && foreground()) child.known = true;
+          const result = child.collect(data.peek === true, foreground());
           const attempt = child.attempt;
           if (!attempt || child.status !== "done" || data.type === "rlm.collect") return result;
           attempt.settle(child.status);
@@ -1379,7 +1262,7 @@ export class AgentSession {
       case "task.diff":
       case "task.merge":
       case "task.discard": {
-        const child = this.target(data.target, parentId);
+        const child = this.turn.workers.target(data.target, parentId);
         if (child.status === "running") throw new AgentRunError("Wait for the branch to finish with task.wait.");
         await child.done;
         return this.workspaceOperation(async () => {
@@ -1391,7 +1274,7 @@ export class AgentSession {
           if (data.type === "task.merge") await child.workspace.changes(true, signal);
           await child.workspace.dispose();
           child.workspace = undefined;
-          if (data.detached !== true) child.known = true;
+          if (data.detached !== true) child.markRead();
           return true;
         });
       }
@@ -1400,11 +1283,11 @@ export class AgentSession {
         const spawn = (signal: AbortSignal) => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner);
         return owner ? spawn(signal) : this.turn.launch(signal, spawn);
       }
-      case "task.list": return { children: this.directChildren(parentId).map(child => ({
-        rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
+      case "task.list": return { children: this.turn.workers.direct(parentId).map(child => ({
+        rlm_child_id: child.id, name: child.name, model: `${child.assignment.model.provider}/${child.assignment.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,
       })) };
-      case "rlm.list_subagents": return { subagents: this.directChildren(parentId).map(child => this.roster(child)) };
+      case "rlm.list_subagents": return { subagents: this.turn.workers.direct(parentId).map(child => child.roster()) };
       default: throw new AgentRunError(`Unsupported host_request: ${String(data.type)}.`);
     }
   }
@@ -1441,7 +1324,7 @@ export class AgentSession {
     return name;
   }
 
-  private childFilter(encoded: unknown, owner?: Child): ChildFilter | undefined {
+  private childFilter(encoded: unknown, owner?: Worker): ChildFilter | undefined {
     if (encoded === undefined) return;
     // Le désérialiseur exécute du Python côté hôte. Ne jamais accepter de code d’un enfant.
     if (owner) throw new AgentRunError("Only the main agent can use authorize.");
@@ -1453,15 +1336,7 @@ export class AgentSession {
     return { encoded, start: launcher.startAuthorized.bind(launcher) };
   }
 
-  private checkChildLimits(): void {
-    const { children, concurrent } = this.options.childLimits ?? LIMITS;
-    if (this.turn.admissions >= children) throw new AgentRunError(`Reached the limit of ${children} child agents per request (OCTAVE_MAX_CHILDREN).`);
-    if (Array.from(this.turn.children.values()).filter(child => child.status === "running" || child.resume).length >= concurrent) {
-      throw new AgentRunError(`Reached the limit of ${concurrent} concurrent child agents (OCTAVE_MAX_CONCURRENT_CHILDREN). Collect results before starting more.`);
-    }
-  }
-
-  private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Child) {
+  private async spawn(data: Record<string, unknown>, filter: ChildFilter | undefined, signal: AbortSignal, owner?: Worker) {
     if (!this.turn.accepting) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     const kwargs = data.kwargs;
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Invalid spawn options.");
@@ -1474,15 +1349,12 @@ export class AgentSession {
     const checkAdmission = () => {
       if (!this.turn.accepting || this.stopped || this.turn.interrupted || (owner && owner.status !== "running")) throw new AgentRunError("Agent inactive or turn ended.");
       const name = args.name === undefined ? this.defaultWorkerName(data.defaultName) : args.name;
-      if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
-      if (this.directChildren(owner?.id ?? "main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-      this.checkChildLimits();
-      return name;
+      return this.turn.workers.check(name, owner?.id ?? "main", this.options.childLimits ?? LIMITS);
     };
     let name = checkAdmission();
     if (args.model !== undefined && (typeof args.model !== "string" || !args.model.trim())) throw new AgentRunError("Empty or invalid model selector. Omit model for default routing.");
     if (data.keep !== undefined && typeof data.keep !== "boolean") throw new AgentRunError("keep must be a boolean.");
-    const base = owner?.cwd ?? this.runtime.cwd;
+    const base = owner?.assignment.cwd ?? this.runtime.cwd;
     if (data.cwd !== undefined && (typeof data.cwd !== "string" || !data.cwd.trim())) throw new AgentRunError("Invalid child working directory.");
     let cwd = typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new AgentRunError("Child working directory not found.");
@@ -1493,9 +1365,9 @@ export class AgentSession {
         throw new AgentRunError("The child's working directory must stay within the project.");
       }
     }
-    const inherited = owner?.model ?? this.model;
+    const inherited = owner?.assignment.model ?? this.model;
     const brief = teamBrief(args.team_brief);
-    const effort = args.thinking as ModelThinkingLevel | undefined ?? owner?.effort ?? this.effort;
+    const effort = args.thinking as ModelThinkingLevel | undefined ?? owner?.assignment.effort ?? this.effort;
     const actor = owner?.runtime ?? this.runtime;
     let selector = typeof args.model === "string" ? args.model : `${inherited.provider}/${inherited.id}`;
     let routing: Route | undefined;
@@ -1523,18 +1395,19 @@ export class AgentSession {
       }
     }
     const model = this.access.resolve(selector);
-    const child: Child = { id: `child:${++this.sequence}`, name, cwd, corrections: [], parentId: owner?.id ?? "main", depth: (owner?.depth ?? 0) + 1, model, effort, routing, attempt, costOwner: owner?.costOwner ?? attempt, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
-    if (data.keep) child.round = deferred<void>();
+    const child = new Worker({
+      id: `child:${++this.sequence}`, name, cwd, parentId: owner?.id ?? "main", depth: (owner?.assignment.depth ?? 0) + 1,
+      model, effort, routing, costOwner: owner?.assignment.costOwner ?? attempt, teamBrief: brief,
+    }, { keep: data.keep === true, attempt });
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     this.workerNames.add(child.name);
-    ++this.turn.admissions;
-    this.turn.children.set(child.id, child);
-    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name,
+    this.turn.workers.add(child);
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.assignment.depth, name: child.name,
       model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
     child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.wake());
-    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${model.provider}/${model.id}`, routing };
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${model.provider}/${model.id}`, routing };
   }
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
@@ -1558,10 +1431,8 @@ export class AgentSession {
   private fork(data: Record<string, unknown>, filter?: ChildFilter, workspace?: ForkWorkspace) {
     if (!this.turn.accepting) throw new AgentRunError("No active request. Previous child agents are unavailable.");
     if (typeof data.objective !== "string" || !data.objective.trim() || data.objective.length > MAX_CELL_CHARS) throw new AgentRunError("Fork objective is empty or too long.");
-    const name = data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name;
-    if (typeof name !== "string" || !/^[\w-]{1,64}$/.test(name)) throw new AgentRunError("Child agent names must be 1 to 64 characters long and contain only ASCII letters, digits, _ or -.");
-    if (this.directChildren("main").some(child => child.name === name)) throw new AgentRunError("Child agent name already in use, possibly assigned automatically to a worker started without a name. Choose another name.");
-    this.checkChildLimits();
+    const name = this.turn.workers.check(data.name === undefined ? this.defaultWorkerName(data.defaultName) : data.name,
+      "main", this.options.childLimits ?? LIMITS);
     const brief = teamBrief(data.team_brief);
     let base: ForkBase, owned = false;
     if (data.at === null || data.at === undefined) { base = this.capture(data.snapshot); owned = true; }
@@ -1570,25 +1441,27 @@ export class AgentSession {
       if (!found) throw new AgentRunError(`Unknown checkpoint: ${String(data.at)}.`);
       base = found;
     }
-    const child: Child = { id: `child:${++this.sequence}`, name, workspace, cwd: workspace?.cwd ?? this.runtime.cwd, corrections: [], parentId: "main", depth: 1, model: this.model, effort: this.effort, teamBrief: brief, status: "running", started: Date.now(), done: Promise.resolve() };
+    const child = new Worker({
+      id: `child:${++this.sequence}`, name, cwd: workspace?.cwd ?? this.runtime.cwd, parentId: "main", depth: 1,
+      model: this.model, effort: this.effort, teamBrief: brief,
+    }, { workspace });
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
     this.workerNames.add(child.name);
-    ++this.turn.admissions;
-    this.turn.children.set(child.id, child);
-    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.depth, name: child.name, kind: "fork",
+    this.turn.workers.add(child);
+    this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.assignment.depth, name: child.name, kind: "fork",
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.turn.wake());
-    return { rlm_child_id: child.id, name: child.name, session_dir: child.cwd, model: `${this.model.provider}/${this.model.id}`,
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
   /** Réglages `percentages` du principal, dont `compactAt` et `windowCap`, sur la fenêtre du modèle de l'enfant. Les autres, comme `thresholdTokens`, ne sont pas transmis. `keeps` désigne ce que rend `task.request()` et l'avis de branche. */
-  private childCompaction(child: Child, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
+  private childCompaction(child: Worker, keeps: (message: AgentMessage) => boolean): CompactionService | undefined {
     if (!this.options.compaction) return;
     return new CompactionService({ keeps, objective: "Complete the delegated mission.",
-      contextWindow: child.model.contextWindow, useProviderUsage: true,
+      contextWindow: child.assignment.model.contextWindow, useProviderUsage: true,
       percentages: { ...this.options.compaction.percentages, compactAt: this.compaction?.thresholds.chosen } },
       [...environmentSecrets(process.env), ...(this.options.secrets ?? [])],
       signal => inspectPythonNames(child.runtime!, signal, { internal: true }),
@@ -1596,8 +1469,9 @@ export class AgentSession {
       () => child.agent?.state.messages ?? []);
   }
 
-  private async runChild(child: Child, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
+  private async runChild(child: Worker, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
     const sourceRequest = this.turn.request;
+    const { model, cwd, effort, depth, teamBrief, costOwner } = child.assignment;
     let authorizer: Awaited<ReturnType<typeof startAuthorizer>> | undefined;
     const reminders = child.reminders = this.remindersFor(child.id);
     try {
@@ -1617,7 +1491,7 @@ export class AgentSession {
         const { authorize } = authorizer;
         launcher = { start: launch => filter.start(launch, authorize) };
       }
-      const leaf = !!fork || !!launcher || child.depth >= (this.options.maxDepth ?? 2);
+      const leaf = !!fork || !!launcher || depth >= (this.options.maxDepth ?? 2);
       child.phase = "kernel";
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
@@ -1635,7 +1509,7 @@ export class AgentSession {
         }
         if (!fork && !launcher) return this.handle(data, signal, child);
         throw new AgentRunError("Leaf agent: recursive delegation and host services are unavailable.");
-      }, child.cwd, hooks.observe, {
+      }, cwd, hooks.observe, {
         displayChars: this.options.replDisplayChars,
         ...(this.options.resumeSave ? { sessionId: this.options.resumeSave.sessionId } : {}),
         kernel: launcher && { launcher, launch: {
@@ -1654,9 +1528,9 @@ export class AgentSession {
       const profile: Profile = {
         discovery: this.profile.discovery,
         role: leaf ? "leaf" : "manager", identity: child.id, access: this.shared.permissions(child.id),
-        reminders: !!reminders, sandbox: launcher ? "child" : undefined, filtered: !!filter, report: child.teamBrief !== undefined,
+        reminders: !!reminders, sandbox: launcher ? "child" : undefined, filtered: !!filter, report: teamBrief !== undefined,
       };
-      const childBootstrap = bootstrap(profile, child.model);
+      const childBootstrap = bootstrap(profile, model);
       child.phase = "bootstrap";
       const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Child bootstrap failed.");
@@ -1679,8 +1553,8 @@ export class AgentSession {
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
       child.phase = "resources";
-      const resources = fork || child.cwd === this.runtime.cwd ? this.resources :
-        await loadAgentResources(child.cwd, this.options.resourceDiscovery ?? "project", true);
+      const resources = fork || cwd === this.runtime.cwd ? this.resources :
+        await loadAgentResources(cwd, this.options.resourceDiscovery ?? "project", true);
       if (child.status !== "running") return;
       child.phase = "agent";
       const instructions = branch && !launcher
@@ -1690,31 +1564,23 @@ export class AgentSession {
         displayChars: child.runtime!.displayChars, completion: true, resources: resources.prompt,
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
-      const stream = child.costOwner?.meter(this.access.stream) ?? this.access.stream;
+      const stream = costOwner?.meter(this.access.stream) ?? this.access.stream;
       const notice = branch?.messages.at(-1);
       const compaction = this.childCompaction(child, message => message === notice || message === mission || child.corrections.some(c => c === message));
-      child.agent = createPythonAgent(child.runtime, child.model, stream, { instructions, compaction, begin: this.beginOperation(child.id), getThinkingLevel: () => child.effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
+      child.agent = createPythonAgent(child.runtime, model, stream, { instructions, compaction, begin: this.beginOperation(child.id), getThinkingLevel: () => effort, maxModelCalls: this.options.maxModelCalls, modelRetry: this.options.modelRetry, retries: this.retries, modelCallBudget, observe: hooks.observe, completion,
         reminders, teamNotice: () => this.turn.mailbox.notice(child.id), deferFinish: () => this.deferFinish(child.id, modelCallBudget.used, reminders),
         fork: branch });
-      this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${child.model.provider}/${child.model.id}`, contextWindow: child.model.contextWindow, ...thinkingPolicy(child.model, child.effort) });
+      this.options.onTrace?.({ type: "agent_configured", agentId: child.id, model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, ...thinkingPolicy(model, effort) });
       this.options.onAgent?.(child.agent, child.id, child.runtime);
       for (const message of child.corrections) child.agent.steer(message);
       while (child.status === "running") {
         mission = { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() };
         const answer = await runPrompt(child.agent, mission, completion);
         if (answer.length > MAX_CELL_CHARS) throw new AgentRunError("Child response too large.");
-        child.answer = answer;
-        child.result = completion.result;
-        if (!child.round || child.status !== "running") break;
-        reminders?.clear();
-        child.status = "done";
-        child.duration = Date.now() - child.started;
-        const next = deferred<string | undefined>();
-        child.resume = next.resolve;
-        child.attempt?.settle(child.status);
-        child.round.resolve();
+        const next = child.answer(answer, completion.result);
+        if (!next) break;
         this.turn.wake();
-        const instruction = await next.promise;
+        const instruction = await next;
         if (instruction === undefined) break;
         prompt = instruction;
         completion.reset();
@@ -1723,23 +1589,13 @@ export class AgentSession {
         try { await this.options.onWorkerClosing(child.agent, child.id, child.runtime); }
         catch { this.options.onTrace?.({ type: "worker_inspection_error", agentId: child.id }); }
       }
-      if (child.status === "running") child.status = "done";
+      child.finish();
     } catch (error) {
-      if (child.status !== "cancelled") {
-        child.status = "error";
-        child.error = error instanceof AgentRunError ? error.message : "Child agent or Python runtime failed.";
-        // Le message d’un fournisseur ne va jamais au journal : sa catégorie suffit (child.failure).
-        if (!(error instanceof ProviderFailureError) && error instanceof Error) child.cause ??= error;
-        if (error instanceof ProviderFailureError) {
-          child.failure = error.failure;
-          // Le parent décide de la suite : il lui faut savoir que `task.follow_up` n'a plus de Python à reprendre.
-          child.error += " The worker's Python runtime has closed. Delegate again to continue.";
-        }
-      }
+      child.fail(error);
     } finally {
       reminders?.clear();
       this.shared.revoke(child.id);
-      const descendants = this.directChildren(child.id);
+      const descendants = this.turn.workers.direct(child.id);
       for (const descendant of descendants) this.cancel(descendant);
       await Promise.all(descendants.map(descendant => descendant.done));
       if (this.options.onTrace && !child.variablesObserved) await this.inspectWorkerVariables(child);
@@ -1747,18 +1603,11 @@ export class AgentSession {
         try { await child.runtime?.close(); }
         finally { await authorizer?.close(); }
       } catch (error) {
-        // Un échec déjà constaté garde son étape et son message : la fermeture relance souvent la même panne.
-        if (child.status !== "cancelled" && child.status !== "error") {
-          child.status = "error";
-          child.error = "Failed to close the child's Python runtime.";
-          child.phase = "shutdown";
-          if (error instanceof Error) child.cause = error;
-        }
+        child.failShutdown(error);
       }
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
-      child.duration = Date.now() - child.started;
-      child.attempt?.settle(child.status);
-      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs: child.duration, status: child.status, resultStatus: child.result?.status ?? null,
+      const durationMs = child.settle();
+      this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs, status: child.status, resultStatus: child.result?.status ?? null,
         ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}),
         ...(child.status === "error" ? { phase: child.phase, ...(child.cause ? { cause: causeOf(child.cause, child.phase) } : {}) } : {}) });
     }

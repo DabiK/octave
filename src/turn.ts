@@ -1,7 +1,7 @@
 import { AgentRunError } from "./agent-run.ts";
 import type { Receipt } from "./execution-store.ts";
 import type { Reminders } from "./reminders.ts";
-import type { Child } from "./session.ts";
+import { WorkerRegistry } from "./worker-registry.ts";
 import { TaskCompletion } from "./task-result.ts";
 import type { TeamMailbox } from "./team-mailbox.ts";
 
@@ -9,7 +9,7 @@ import type { TeamMailbox } from "./team-mailbox.ts";
 export class Turn {
   readonly completion = new TaskCompletion();
   readonly budget = { used: 0 };
-  readonly children = new Map<string, Child>();
+  readonly workers = new WorkerRegistry();
   readonly waits = new Set<() => void>();
   readonly mailbox: TeamMailbox;
   readonly reminders?: Reminders;
@@ -17,7 +17,6 @@ export class Turn {
   private phase: "ready" | "running" | "settling" | "closed" = "ready";
   private batches = 0;
   private pending = 0;
-  admissions = 0;
   interrupted = false;
   request?: string;
   receipt?: Receipt;
@@ -37,7 +36,7 @@ export class Turn {
     this.phase = "running";
     this.request = prompt;
     this.receipt = receipt;
-    this.admissions = 0;
+    this.workers.resetAdmissions();
   }
 
   checkpointDue(interval: number) { return ++this.batches % interval === 0; }
@@ -45,7 +44,7 @@ export class Turn {
   correct(text: string) {
     if (this.request === undefined) throw new AgentRunError("No active turn to steer.");
     this.request += "\n\nUser correction: " + text;
-    this.admissions = 0;
+    this.workers.resetAdmissions();
     this.wake();
   }
 
@@ -71,7 +70,7 @@ export class Turn {
   releaseTeam() {
     this.mailbox.clear();
     this.reminders?.clear();
-    this.children.clear();
+    this.workers.clear();
   }
 
   close() {

@@ -367,8 +367,8 @@ while len((await team.messages(unread=True))) == 0: await asyncio.sleep(0.02)
 ${finish()}` });
   const turn = r.turn();
   const reply = () => {
-    const { mailbox, children } = (r.session as unknown as { turn: Turn }).turn;
-    const [child] = children.values();
+    const { mailbox, workers } = (r.session as unknown as { turn: Turn }).turn;
+    const [child] = workers.values();
     mailbox.handle("main", [{ id: child!.id, name: "analyste", status: "running", brief: null }], false, { type: "team.send", to: child!.id, text: "ok" });
   };
   await r.held("vu, pas lu");
