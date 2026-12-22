@@ -440,7 +440,7 @@ A sandboxed child has full access to its folder, mounted at `/tmp/workspace`, an
 > [!IMPORTANT]
 > In local mode, Python and Bash run with your account’s permissions. A fork’s working copy does not restrict those permissions. The principal always runs locally. Use trusted projects and resume only your own saved sessions.
 
-By default, the entire agent tree can run up to four children at once (`OCTAVE_MAX_CONCURRENT_CHILDREN`), start eight per request (`OCTAVE_MAX_CHILDREN`), and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
+By default, the entire agent tree can run up to ten children at once (`OCTAVE_MAX_CONCURRENT_CHILDREN`), start eight per request (`OCTAVE_MAX_CHILDREN`), and delegate two levels deep. The CLI sets no overall cap on model calls. Workers and context summaries also count toward your quota.
 
 ---
 

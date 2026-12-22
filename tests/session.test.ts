@@ -547,9 +547,10 @@ test("fermeture immédiatement après admission, bornes enfants et appels modèl
     return cell(model, "0");
   };
   const maxModelCalls = 32;
-  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { maxModelCalls });
+  const limits = childLimits({ OCTAVE_MAX_CHILDREN: "11" });
+  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { maxModelCalls, childLimits: limits });
   try {
-    const result = await session.runtime.execute(`handles = [await task.spawn('task', name=f'w{i}') for i in range(${LIMITS.concurrent})]
+    const result = await session.runtime.execute(`handles = [await task.spawn('task', name=f'w{i}') for i in range(10)]
 try:
     await task.spawn('task', name='overflow')
 except RuntimeError as error:
@@ -589,14 +590,14 @@ else:
 });
 
 test("les limites d'enfants se règlent par l'environnement et leurs erreurs nomment le réglage", { timeout: 30_000 }, async () => {
-  for (const env of [{}, { OCTAVE_MAX_CHILDREN: "", OCTAVE_MAX_CONCURRENT_CHILDREN: " " }]) assert.deepEqual(childLimits(env), { children: 8, concurrent: 4 });
-  const raised = childLimits({ OCTAVE_MAX_CHILDREN: "10", OCTAVE_MAX_CONCURRENT_CHILDREN: "5" });
-  assert.deepEqual(raised, { children: 10, concurrent: 5 });
+  for (const env of [{}, { OCTAVE_MAX_CHILDREN: "", OCTAVE_MAX_CONCURRENT_CHILDREN: " " }]) assert.deepEqual(childLimits(env), { children: 8, concurrent: 10 });
+  const configured = childLimits({ OCTAVE_MAX_CHILDREN: "10", OCTAVE_MAX_CONCURRENT_CHILDREN: "5" });
+  assert.deepEqual(configured, { children: 10, concurrent: 5 });
   for (const name of ["OCTAVE_MAX_CHILDREN", "OCTAVE_MAX_CONCURRENT_CHILDREN"]) for (const value of ["0", "-1", "2.5", "many"]) {
     assert.throws(() => childLimits({ [name]: value }), new RegExp(`${name} must be a positive integer`));
   }
   const stream: StreamFn = model => textReply(model, "terminé");
-  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { childLimits: raised });
+  const session = await AgentSession.start({ ...catalog, stream }, parentModel, undefined, { childLimits: configured });
   try {
     const result = await session.runtime.execute(`async def refused(operation, setting):
     try:

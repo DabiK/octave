@@ -120,7 +120,7 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
  * decisions : appels `decide` en vol pour toute la session ; les suivants attendent dans l'ordre d'arrivée.
  * children, concurrent : valeurs par défaut de `childLimits`.
  */
-export const LIMITS = { children: 8, concurrent: 4, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
+export const LIMITS = { children: 8, concurrent: 10, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
 export const FORK_NOTICE = "Fork: This conversation continues in an isolated copy with the same context and a copy of the Python variables. The current cell will not continue running here. Your task follows in the next message. You are a leaf. Ignore the main-only block and earlier notices for the main agent. Delegation, user, ui and compaction are unavailable. task.request() retrieves your mission and task.finish submits your result. Check shared.permissions for shared spaces and change reminders. team.report is unavailable unless your mission is visible.";
