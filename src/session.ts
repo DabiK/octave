@@ -946,6 +946,8 @@ export class AgentSession {
     }
     this.agent.steer(correction(text));
     this.request += "\n\nUser correction: " + text;
+    // Un message de l'utilisateur vaut une nouvelle demande : le plafond de workers repart.
+    this.admissions = 0;
     this.wakeWaits();
   }
 

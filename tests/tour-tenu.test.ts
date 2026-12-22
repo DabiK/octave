@@ -344,3 +344,15 @@ test("Une commande ponctuelle rend la réponse donnée après la remise", slow, 
   assert.equal(await r.session.run("coordonner"), "prêt");
   assert.deepEqual(r.settled, ["done"]);
 });
+
+test("Un message de l'utilisateur rend au principal son plafond de workers", slow, async t => {
+  const r = await rig(t, [spawn, "je vous préviens", { code: 'h2 = await task.spawn("observer", name="second")\nprint("lancé:", h2.name)' }, "deux en cours", "prêt", "prêt"],
+    { options: { childLimits: { children: 1, concurrent: 4 } } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  r.session.steer("lances-en un second");
+  await r.held("deux en cours");
+  assert.match(r.seen.at(-1)!, /lancé: second/);
+  r.open();
+  assert.equal(await turn, "prêt");
+});
