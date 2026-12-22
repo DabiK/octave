@@ -101,6 +101,8 @@ export class WidgetBoard {
   private emit?: (frame: WidgetFrame) => void;
   private wake?: () => void;
   private deliveryHolds = 0;
+  /** Dernier rappel du modèle dû à un clic, au repos ou pendant un tour. */
+  private lastWake = -Infinity;
   private readonly onShown?: (event: WidgetShown) => void;
   private readonly onWake?: () => void;
   constructor(onShown?: (event: WidgetShown) => void, onWake?: () => void) { this.onShown = onShown; this.onWake = onWake; }
@@ -166,6 +168,12 @@ export class WidgetBoard {
 
   /** Un clic choisi par l'agent attend son réveil : ni gestionnaire, ni cellule, ni avis au modèle ne l'a encore pris. */
   get wakePending() { return this.woken.size > 0; }
+
+  /** Attente avant de rappeler le modèle pour un clic : un délai regroupe la rafale, un intervalle sépare deux rappels. */
+  wakeDelay(settle = WIDGET_WAKE_SETTLE_MS, interval = WIDGET_WAKE_INTERVAL_MS): number { return Math.max(settle, this.lastWake + interval - Date.now()); }
+
+  /** Le modèle est rappelé pour les clics en attente : le rappel suivant respectera l'intervalle. */
+  markWake() { this.lastWake = Date.now(); }
 
   /**
    * Prend le réveil en attente pour ouvrir un tour : ses widgets ne s'annoncent plus au modèle, puisque le texte du tour

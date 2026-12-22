@@ -2,7 +2,6 @@ import type { BtwFork } from "../btw.ts";
 import type { BtwItem } from "./protocol.ts";
 import { MAX_CELL_CHARS } from "../python-runtime.ts";
 import type { UserEvent } from "../user-channel.ts";
-import { WIDGET_WAKE_INTERVAL_MS, WIDGET_WAKE_SETTLE_MS } from "../widgets.ts";
 import type { WidgetFrame, WidgetWake } from "../widgets.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -70,8 +69,7 @@ export class EngineHub {
   private branchSource?: EngineBranches;
   /** `shown` : ce qu'un client arrivé en cours de connexion doit revoir pour la suivre ou l'annuler. */
   private login?: { provider: string; abort: AbortController; input?: (text: string) => void; shown: Map<string, EngineMessage> };
-  /** Début du dernier tour réveillé par un widget, et l'attente du suivant. */
-  private lastWake = -Infinity;
+  /** Attente du prochain tour réveillé par un widget. */
   private wakeTimer?: ReturnType<typeof setTimeout>;
 
   constructor(session: EngineSession | undefined, log: SessionLog, options: HubOptions = {}) {
@@ -621,17 +619,15 @@ export class EngineHub {
   private wake(): void {
     const session = this.session, widgets = session?.widgets;
     if (!session || !widgets?.wakePending || this.wakeTimer || this.activity !== "idle" || this.unavailableReason) return;
-    const settle = this.options.wakeSettleMs ?? WIDGET_WAKE_SETTLE_MS, interval = this.options.wakeIntervalMs ?? WIDGET_WAKE_INTERVAL_MS;
-    const delay = Math.max(settle, this.lastWake + interval - Date.now());
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = undefined;
       if (this.activity !== "idle" || this.unavailableReason || this.session !== session) return;
       // Pris maintenant : un tour annoncé aux pages (activité « turn ») a toujours un résultat.
       const wake = widgets.takeWake();
       if (!wake) return;
-      this.lastWake = Date.now();
+      widgets.markWake();
       this.startTurn(session, wake.text, undefined, wake);
-    }, delay);
+    }, widgets.wakeDelay(this.options.wakeSettleMs, this.options.wakeIntervalMs));
     this.wakeTimer.unref?.();
   }
 
