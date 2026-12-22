@@ -393,6 +393,7 @@ export class AgentSession {
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
+    void runtime.exited.then(() => this.wakeWaits());
     this.mailbox = mailbox;
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.decisions = new DecisionService(access, LIMITS.decisions, event => {
@@ -988,6 +989,8 @@ export class AgentSession {
     const working = () => this.directChildren("main").some(child => child.status === "running");
     if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
     while (!signal.aborted) {
+      // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
+      if (!this.runtime.usable) { this.agent.abort(); return false; }
       const finished = this.directChildren("main").filter(child => !child.known && (child.status === "done" || child.status === "error"));
       for (const child of finished) {
         child.known = true;

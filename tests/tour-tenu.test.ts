@@ -351,6 +351,17 @@ function repository(): string {
   return cwd;
 }
 
+test("Python du principal mort pendant l'attente ferme le tour sans appel du modèle", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}\nawait reminder.before("finish", message="RELIRE")` }, "je vous préviens"]);
+  const turn = r.turn();
+  turn.catch(() => {});
+  await r.held("je vous préviens");
+  (r.session as unknown as { runtime: { process: { kill(signal: string): void } } }).runtime.process.kill("SIGKILL");
+  const closed = await Promise.race([turn.then(() => "rendu", (error: Error) => error.message), delay(8000).then(() => "toujours ouvert")]);
+  assert.match(closed, /Python is unavailable/);
+  assert.deepEqual([r.settled, r.seen.length], [["cancelled"], 2]);
+});
+
 test("Un message de l'utilisateur rend au principal son plafond de workers", slow, async t => {
   const r = await rig(t, [spawn, "je vous préviens", { code: 'h2 = await task.spawn("observer", name="second")\nprint("lancé:", h2.name)' }, "deux en cours", "prêt", "prêt"],
     { options: { childLimits: { children: 1, concurrent: 4 } } });
