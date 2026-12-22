@@ -1376,3 +1376,25 @@ test("un réveil BTW préserve le dernier vrai message utilisateur à la reprise
   const resumed = second.events().find(event => event.type === "session_resumed");
   assert.equal((resumed?.data.lastUser as { text: string })?.text, "dernier message humain");
 });
+
+test("la fin du tour ne réveille pas Pi et une reprise ne rejoue pas les effets d’une cellule en cours", limit, async t => {
+  const { start, load, root } = setup(t);
+  const path = join(root, "effect");
+  let calls = 0;
+  const first = await start(model => {
+    if (++calls !== 1) return reply(model, "terminé");
+    const code = "import asyncio\nwith open(" + JSON.stringify(path) + ", 'a') as f: f.write('once')\nawait asyncio.sleep(60)";
+    return response(model, [{ type: "toolCall", id: "slow", name: "python_repl", arguments: { code, yield_time_ms: 120 } }], "toolUse");
+  });
+  await first.session.runTurn("démarrer");
+  assert.equal(calls, 2);
+  assert.equal(first.session.runtime.hasBackground, true);
+  assert.equal(readFileSync(path, "utf8"), "once");
+  await first.close();
+  const resume = await load(first.id);
+  const next = await start(model => reply(model, "repris"), { resume });
+  await next.session.runTurn("continuer");
+  assert.equal(readFileSync(path, "utf8"), "once");
+  assert.equal(next.session.runtime.hasBackground, false);
+  assert.equal(calls, 2);
+});

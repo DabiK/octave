@@ -7,7 +7,8 @@ import type { Store } from "../../store/store.ts";
 import type { HistorySegment } from "../../store/lineage.ts";
 import { working } from "../../store/state.ts";
 import type { AgentInfo, AppState, Cell, QuestionItem, ThreadItem } from "../../store/state.ts";
-import { CellCode, CellOutput, CellDuration, foldAttributes } from "../../components/thread/CellParts.tsx";
+import type { EngineClient } from "../../protocol/client.ts";
+import { BackgroundButton, CellCode, CellOutput, CellDuration, foldAttributes } from "../../components/thread/CellParts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { ChevronDown, ChevronRight, Warning } from "../../components/content/icons.tsx";
@@ -15,6 +16,7 @@ import { WidgetCard } from "../../components/thread/Widget.tsx";
 import { wakeLine } from "../../store/widget-labels.ts";
 
 interface Props {
+  client?: EngineClient;
   store?: Store;
   state: AppState;
   live: boolean;
@@ -32,7 +34,7 @@ interface Props {
   historyNote?: string;
 }
 
-function CellStep({ cell, onOpen }: { cell: Cell; onOpen?: () => void }) {
+function CellStep({ cell, onOpen, client }: { cell: Cell; client?: EngineClient; onOpen?: () => void }) {
   const [chosen, setChosen] = useState<boolean>();
   const open = chosen ?? cell.status === "running";
   const bad = cell.status === "error";
@@ -40,11 +42,14 @@ function CellStep({ cell, onOpen }: { cell: Cell; onOpen?: () => void }) {
   const fold = foldAttributes(useId(), open);
   return (
     <div class={`step ${open ? "open" : ""} ${bad ? "bad" : ""}`}>
-      <button class="step-head" {...fold.head} onClick={() => setChosen(!open)}>
-        <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span class="ellipsis">{title}</span>
-        <span class="step-meta"><CellDuration cell={cell} /></span>
-      </button>
+      <div class="cell-heading">
+        <button class="step-head" {...fold.head} onClick={() => setChosen(!open)}>
+          <span class="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
+          <span class="ellipsis">{title}</span>
+          <span class="step-meta"><CellDuration cell={cell} /></span>
+        </button>
+        <BackgroundButton cell={cell} client={client} />
+      </div>
       {open && (
         <div class="step-body" {...fold.body}>
           <CellCode cell={cell} />
@@ -173,15 +178,15 @@ function MessageTurn({ item, main }: {
  * Un élément du fil. `state` : la session à laquelle il appartient. `archived` : fil d'une session reprise depuis,
  * relu dans son journal ; ses cellules et ses remises ne s'ouvrent pas dans les vues de la session.
  */
-function threadItem(item: ThreadItem, { state, main, agentId, store, onGrow, onOpenCells, onOpenAgent, archived }: {
-  state: AppState; main: boolean; agentId: string; store?: Store; onGrow?: () => void; onOpenCells?: (agentId: string, cell?: string) => void; onOpenAgent?: Props["onOpenAgent"]; archived: boolean;
+function threadItem(item: ThreadItem, { state, main, agentId, client, store, onGrow, onOpenCells, onOpenAgent, archived }: {
+  state: AppState; client?: EngineClient; main: boolean; agentId: string; store?: Store; onGrow?: () => void; onOpenCells?: (agentId: string, cell?: string) => void; onOpenAgent?: Props["onOpenAgent"]; archived: boolean;
 }) {
   switch (item.kind) {
     case "user":
     case "assistant": return <MessageTurn key={item.key} item={item} main={main} />;
     case "cell": {
       const cell = state.cells[item.cell];
-      return cell ? <CellStep key={item.key} cell={cell} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
+      return cell ? <CellStep client={client} key={item.key} cell={cell} onOpen={onOpenCells && (() => onOpenCells(main ? "" : agentId, cell.key))} /> : null;
     }
     case "delegation": {
       const agent = state.agents[item.agentId];
@@ -254,7 +259,7 @@ function StreamingResponse({ store, agentId, onGrow, thought }: {
   return text ? <div aria-live="off"><Markdown text={text} class="streaming" label="Responding" /></div> : null;
 }
 
-export function Thread({ store, state, live, waiting, updateTarget, onUpdateShown, onOpenCells, onOpenAgent, agentId = "main", history = [], historyNote }: Props) {
+export function Thread({ client, store, state, live, waiting, updateTarget, onUpdateShown, onOpenCells, onOpenAgent, agentId = "main", history = [], historyNote }: Props) {
   const main = agentId === "main", who = state.agents[agentId];
   const items = main ? state.thread : state.conversations[agentId] ?? [];
   const scroller = useRef<HTMLDivElement>(null);
@@ -331,7 +336,7 @@ export function Thread({ store, state, live, waiting, updateTarget, onUpdateShow
         {main && earlier}
         {/* Pendant une réponse, le navigateur peut réutiliser la mise en page du bloc précédent. */}
         <div class="thread-items">
-          {visibleItems.map(item => threadItem(item, { state, main, agentId, store, onGrow: followEnd, onOpenCells, onOpenAgent, archived: false }))}
+          {visibleItems.map(item => threadItem(item, { state, main, agentId, client: live ? client : undefined, store, onGrow: followEnd, onOpenCells, onOpenAgent, archived: false }))}
         </div>
         {!main && who && <AgentResult agent={who} />}
         {main && state.pendingSteers.map(item => (

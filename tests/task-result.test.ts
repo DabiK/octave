@@ -371,3 +371,14 @@ else:
     assert.equal(result.status,'ok',result.error?.traceback.join(''));
   } finally { await session.close(); }
 });
+
+test("une remise en arrière-plan ne clôt pas un lot encore en cours", async () => {
+  let calls = 0;
+  const session = await AgentSession.start({ ...catalog, stream: model =>
+    response(model, [++calls === 1 ? finish() + '\nimport asyncio\nawait asyncio.sleep(.3)\nraise ValueError()' : finish('partial')])
+  }, selector, undefined, { maxModelCalls: 2, onTrace(event) {
+    if (calls === 1 && event.type === 'cell_start') setTimeout(() => session.background('main', String(event.cellId)), 80);
+  } });
+  await session.run('submit');
+  assert.equal(session.result?.status, 'partial');
+});

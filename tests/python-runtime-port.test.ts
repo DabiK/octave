@@ -187,3 +187,24 @@ test("port Python : une fermeture sans réponse envoie SIGKILL et attend closed"
   kernel.finish();
   await closing;
 });
+
+test("le délai par défaut libère Pi à 30 s sans interrompre le calcul", async t => {
+  const { pythonReplTool } = await import("../src/repl-tool.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const kernel = fakeKernel();
+  kernel.ready();
+  const runtime = await kernel.start();
+  let returned = false;
+  const call = pythonReplTool(runtime).execute("slow", { code: "long()" }).then(r => { returned = true; return r; });
+  t.mock.timers.tick(29999);
+  await setImmediate();
+  assert.equal(returned, false);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(returned, true);
+  assert.equal((await call).details.status, "running");
+  assert.equal(kernel.requests.length, 1);
+  kernel.send({ event: "done", id: "cell-1", status: "ok" });
+  kernel.finish();
+  await runtime.close();
+});

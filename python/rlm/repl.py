@@ -131,11 +131,11 @@ _cell_files: dict[str, str] = {}
 _SYNC_CELL_ADMISSION_WAIT_S = 5.0
 _KERNEL_BUSY_SYNC_CELL = (
     "cell '{holder}' is running blocking code and holds the kernel, so this cell did not run. "
-    'Retry with `stop_cell: "{holder}"` to stop it and run this cell.'
+    "Wait for it to finish or reach an await point before retrying this cell."
 )
 _KERNEL_BUSY_UNKNOWN_CELL = (
     "a backgrounded cell is running blocking code and holds the kernel, so this cell did not run. "
-    "Retry with `stop_cell` set to the cell id from its auto-background notice to stop it and run this cell."
+    "Wait for it to finish or reach an await point before retrying this cell."
 )
 
 
@@ -324,7 +324,7 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
     _pending_host[rid] = future
     try:
-        _send({"event": "host_request", "id": rid, "data": data})
+        _send({"event": "host_request", "id": rid, "owner": current_cell_id(), "data": data})
         return await future
     finally:
         _pending_host.pop(rid, None)
@@ -348,7 +348,7 @@ def host_request_sync(data: dict[str, Any]) -> dict[str, Any]:
     try:
         if _host_sync_closed:
             raise RuntimeError("host connection closed; host_request cannot be answered")
-        _send({"event": "host_request", "id": rid, "data": data})
+        _send({"event": "host_request", "id": rid, "owner": current_cell_id(), "data": data})
         slot[0].wait()
         return slot[1]
     finally:

@@ -123,3 +123,33 @@ export function cellPlan(world: OctaveWorld): CellSpec[] {
   if (!plan) { plan = []; plans.set(world, plan); }
   return plan;
 }
+
+/** Le modèle est simulé. Le clic commande le vrai runtime, via le protocole du hub. */
+export function backgroundTurn(engine: FakeEngine, gate: string) {
+  let runtime: import("../../../src/python-runtime.ts").PythonRuntime | undefined;
+  engine.bind({ background: (agentId: string, cellId: string) =>
+    agentId === "main" && !!runtime?.background(cellId) });
+  playTurns(engine, async () => {
+    const { PythonRuntime } = await import("../../../src/python-runtime.ts");
+    const { pythonReplTool } = await import("../../../src/repl-tool.ts");
+    const toolCallId = "compute", agentId = "main", toolName = "python_repl";
+    const code = "import asyncio\ngate = asyncio.Event()\nawait gate.wait()\nprint(6 * 7)";
+    const opened = engine.wait(gate);
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    runtime = await PythonRuntime.start(undefined, undefined, undefined, event => {
+      engine.trace({ ...event, agentId, toolCallId });
+      if (event.type === "cell_end") finish();
+    });
+    try {
+      engine.agentEvent({ type: "tool_execution_start", toolCallId, toolName, args: { code } });
+      const result = await pythonReplTool(runtime).execute(toolCallId, { code });
+      engine.agentEvent({ type: "tool_execution_end", toolCallId, toolName, result, isError: false });
+      await opened;
+      const end = await runtime.execute("gate.set()", undefined, { internal: true });
+      if (end.status !== "ok") throw turnFailure("Wait failed.");
+      await finished;
+      return "Fini.";
+    } finally { await runtime.close(); }
+  });
+}

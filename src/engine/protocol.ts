@@ -27,6 +27,7 @@ export interface EngineBranches {
 export const ENGINE_PROTOCOL = 1;
 export type EngineActivity = "idle" | "turn" | "closed";
 export type EngineCommand = { type: "send" | "steer"; id: string; text: string } | { type: "interrupt"; id: string }
+  | { type: "background"; id: string; agentId: string; cellId: string }
   | { type: "answer"; id: string; question: string; text: string }
   /** POC des widgets : événement `octave.emit` d'un widget, remis au Python du principal. */
   /** `gesture` : la page a vu l'événement suivre un clic ou une touche dans le cadre ; seul un tel événement réveille l'agent. */
@@ -96,6 +97,8 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   const { id } = value;
   if (value.type === "answer" && typeof value.question === "string" && typeof value.text === "string")
     return { type: "answer", id, question: value.question, text: value.text };
+  if (value.type === "background" && typeof value.agentId === "string" && typeof value.cellId === "string")
+    return { type: "background", id, agentId: value.agentId, cellId: value.cellId };
   if (value.type === "interrupt") return { type: "interrupt", id };
   if ((value.type === "send" || value.type === "steer") && typeof value.text === "string") return { type: value.type, id, text: value.text };
   const fields = value as Record<string, unknown>, field = (name: string) => typeof fields[name] === "string" ? fields[name] as string : undefined;

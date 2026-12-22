@@ -155,3 +155,31 @@ Fonctionnalité: Fil de la session
       | conclure         |
       | relire le module |
       | lire les tests   |
+
+  Scénario: envoyer la cellule au second plan après dix secondes et suivre sa fin après reconnexion
+    Étant donné une cellule Python qui attend mon passage en arrière-plan
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lance le calcul »
+    Alors la cellule 1 du fil est en cours
+    Et le bouton Background apparaît après dix secondes dans le fil
+    Quand j'ouvre la vue des cellules
+    Et je clique sur Background dans le détail de la cellule
+    Alors la cellule 1 du fil continue en arrière-plan
+    Quand je recharge la page pendant le tour
+    Alors la cellule 1 du fil continue en arrière-plan
+    Quand la cellule longue se termine
+    Alors le fil montre la réponse « Fini. »
+    Quand je déplie les cellules du fil
+    Alors le fil ne montre qu'une cellule
+    Et la cellule 1 du fil montre la sortie « 42 » sur « stdout »
+    Et la cellule 1 du fil indique sa durée
+
+  Scénario: libérer le modèle depuis le fil sans arrêter le calcul
+    Étant donné une cellule Python qui attend mon passage en arrière-plan
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Lance le calcul »
+    Et je clique sur Background dans le fil
+    Alors la cellule 1 du fil continue en arrière-plan
+    Quand la cellule longue se termine
+    Alors le fil montre la réponse « Fini. »
+    Et le fil ne montre qu'une cellule

@@ -53,6 +53,7 @@ test("discover is local, bounded, and respects the current agent profile", async
 assert callable(discover)
 assert not discover("web.search")
 assert discover("repl.read")[0]["name"] == "repl.read"
+assert discover("repl.wait")[0]["name"] == "repl.wait"
 assert bool(discover("task.checkpoint")) == ${subagents === "enabled" ? "True" : "False"}
 assert not discover("ui.show")
 assert bool(discover("ui.list")) == ${subagents === "enabled" ? "True" : "False"}

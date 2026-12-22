@@ -28,6 +28,25 @@ export class ThreadDetails {
   /** Mention d'une réponse encore réduite à l'extrait du journal. */
   get excerptNotices(): Locator { return this.thread.root.getByText(/^Log excerpt/); }
 
+  get backgroundButtons() { return this.app.page.getByRole("button", { name: "Background", exact: true }); }
+
+  async expectDelayedBackground() {
+    const started = Date.now();
+    await expect(this.backgroundButtons).toHaveCount(0);
+    await expect(this.thread.root.getByRole("button", { name: "Background", exact: true })).toBeVisible({ timeout: 14000 });
+    expect(Date.now() - started).toBeGreaterThan(8500);
+  }
+
+  async backgroundInThread() {
+    await this.thread.root.getByRole("button", { name: "Background", exact: true }).click({ timeout: 14000 });
+  }
+
+  async backgroundInDetail() {
+    await this.app.page.locator(".detail-head").getByRole("button", { name: "Background" }).waitFor();
+    await this.app.page.locator(".detail-head").getByRole("button", { name: "Background" }).click();
+    await expect(this.backgroundButtons).toHaveCount(0);
+  }
+
   /** En-têtes de toutes les cellules du fil. */
   get cellHeads(): Locator { return this.thread.root.getByRole("button", { name: /^Cell \d+/ }); }
 

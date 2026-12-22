@@ -1,7 +1,9 @@
 """Read retained output of this runtime through the existing host bridge."""
+import asyncio
+import math
 from pathlib import Path
 from rlm import host_request
-from rlm.repl import current_cell_id
+from rlm.repl import current_cell_id, current_cell_completion_context
 from harness_record import record
 
 
@@ -16,9 +18,32 @@ class Repl:
                               if images else "repl.image unavailable with this kernel or model.")
 
     def __repr__(self):
-        return ("repl: p = await repl.read('cell-3', channel='stdout', offset=0, limit=2000) reads retained output "
+        return ("repl: r = await repl.wait('cell-3') waits for a background cell, timeout=0 checks it. "
+                "p = await repl.read('cell-3', channel='stdout', offset=0, limit=2000) reads retained output "
                 "(p.text, p.next). " + ("Use await repl.image('capture.png') to attach an image to your next model call."
                                        if self._images else "repl.image unavailable."))
+
+    async def wait(self, cell, timeout=None):
+        """Wait for a local cell without rerunning it. timeout is in seconds, 0 checks now.
+
+        Use directly in the foreground cell. Only this wait pauses its yield timer.
+        r.id, r.status (running/ok/error), r.stdout and r.stderr (new since yield or
+        last wait), r.result (repr), r.error and r.truncated describe the capture.
+        Use repl.read to reread retained output. A correction can interrupt this wait.
+        """
+        context = current_cell_completion_context()
+        if context is None or asyncio.current_task() is not context[1]:
+            raise RuntimeError("Call await repl.wait directly from a foreground cell.")
+        if not isinstance(cell, str) or not cell:
+            raise ValueError("Expected a local cell id.")
+        if timeout is not None and (type(timeout) not in (int, float) or not math.isfinite(timeout)
+                                    or not 0 <= timeout <= 2147483):
+            raise ValueError("timeout must be finite seconds from 0 to 2147483.")
+        try:
+            return record(await host_request("repl.wait", dict(cell=cell, timeout=timeout)))
+        except asyncio.CancelledError:
+            await host_request("repl.cancel_wait")
+            raise
 
     async def image(self, path):
         """Attach a local image to the next model call. Attach it again if needed."""

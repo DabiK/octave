@@ -728,3 +728,19 @@ test("deux reprises web et un autre envoi préservent la clé incertaine", async
   assert.equal(c.last().sent[0]!.id, id);
   c.client.close();
 });
+
+test("le journal distingue la fin du tour de l'échec tardif d'une cellule en arrière-plan", () => {
+  const state = feed(initialState(), [hello(), event(1, "turn_started"),
+    event(2, "tool_started", { toolCallId: "a", toolName: "python_repl" }),
+    event(3, "cell_started", { toolCallId: "a", cellId: "cell-1" }),
+    event(4, "cell_backgrounded", { toolCallId: "a", cellId: "cell-1" }),
+    event(5, "tool_finished", { toolCallId: "a", isError: false }),
+    event(6, "turn_settled", { reusable: true }), { type: "live", seq: 6 }]);
+  const cell = state.cells[state.cellOrder[0]!]!;
+  assert.equal(cell.status, "running");
+  assert.equal(cell.background, true);
+  feed(state, [event(7, "cell_finished", { cellId: "cell-1", status: "error" }),
+    event(8, "cell_backgrounded", { cellId: "cell-1" })]);
+  assert.equal(cell.status, "error");
+  assert.equal(state.cellOrder.length, 1);
+});

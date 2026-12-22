@@ -59,6 +59,7 @@ export interface EngineClient {
   answer(question: string, text: string): Promise<Outcome>;
   /** POC des widgets : événement `octave.emit`, remis au Python du principal. `gesture` : il suit un geste dans le cadre. */
   widgetEvent(widget: string, name: string, value: unknown, gesture?: boolean): Promise<Outcome>;
+  background(agentId: string, cellId: string): Promise<Outcome>;
   interrupt(): Promise<Outcome>;
   /** Commande de réglage : envoyée seulement en direct, jamais mise en attente ni renvoyée. */
   request(command: ControlRequest): Promise<Outcome>;
@@ -321,6 +322,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     steer: text => immediate(id => ({ type: "steer", id, text })),
     answer: (question, text) => immediate(id => ({ type: "answer", id, question, text })),
     widgetEvent: (widget, name, value, gesture) => immediate(id => ({ type: "widget_event", id, widget, name, value, ...(gesture ? { gesture: true as const } : {}) })),
+    background: (agentId, cellId) => immediate(id => ({ type: "background", id, agentId, cellId })),
     interrupt: () => immediate(id => ({ type: "interrupt", id })),
     request: command => immediate(id => ({ ...command, id }) as Command),
     unqueue() {

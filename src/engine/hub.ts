@@ -25,7 +25,7 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw" | "btwInbox">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "background" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw" | "btwInbox">>;
 interface HubOptions {
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
@@ -525,6 +525,12 @@ export class EngineHub {
     if (!this.peers.has(peer)) return;
     const command = parseCommand(text);
     if (command.type === "error" || command.type === "ack") { this.send(peer, command); return; }
+    if (command.type === "background") {
+      const ok = this.pending && this.session?.background?.(command.agentId, command.cellId);
+      this.send(peer, ok ? { type: "ack", id: command.id, ok: true }
+        : { type: "ack", id: command.id, ok: false, reason: "Cell is no longer in the foreground." });
+      return;
+    }
     if (command.type === "widget_event") {
       try {
         if (!this.session?.widgets) throw new AgentRunError("Widgets are unavailable on this engine.");

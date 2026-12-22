@@ -65,6 +65,8 @@ export class TaskCompletion {
     this.pending = undefined;
     this.pendingCell = undefined;
     // The entire tool batch must settle successfully: the agent never sees a later error, so the remise cannot account for it.
+    // A yielded tool result is not a successful batch. Let Pi collect the result and resubmit.
+    if (turn.toolResults.some(result => (result.details as { status?: string } | undefined)?.status === "running")) return;
     const failed = failedCells(turn);
     if (failed.length) {
       this.failure = `task.finish accepted in ${cell}, but an error occurred in the batch: ${failed.join(", ")}. `

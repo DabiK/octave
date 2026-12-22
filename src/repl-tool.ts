@@ -23,6 +23,7 @@ import type { SubagentPolicy } from "./subagents.ts";
 
 const parameters = obj({
   code: str({ description: "Python cell to execute in the persistent session" }),
+  yield_time_ms: opt(int({ minimum: 0, maximum: 2147483647, description: "Return control after this many milliseconds (default 30000, 0 immediately). Execution continues. Use await repl.wait(id) to retrieve it." })),
   preview_limit: opt(int({ minimum: 1024, maximum: MAX_CELL_CHARS, description: "Preview size for this cell only, in UTF-16 code units." })),
 });
 
@@ -62,7 +63,8 @@ function cellPreview(result: CellResult, displayChars: number) {
   const channels = cellChannels(result);
   const lengths = Object.fromEntries(Object.entries(channels).map(([key, text]) => [key, text.length]));
   const sections = Object.entries(channels).filter(([, text]) => text.length);
-  const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
+  const running = result.status === "running" ? ` elapsed_ms=${result.elapsedMs}\nThis cell is still running in the background. Continue independent work or wait for the result with r = await repl.wait("${result.id}"). To check without waiting, use r = await repl.wait("${result.id}", timeout=0). Do not rerun the original code.` : "";
+  const header = (previewTruncated: boolean) => `cell=${result.id} status=${result.status}${running}${result.errorType ? ` error=${JSON.stringify(result.errorType).slice(0, 120)}` : ""}\n` +
     `capture_truncated=${result.truncated} preview_truncated=${previewTruncated} upstream_omitted=unknown unit=UTF-16\n` +
     `retained=${JSON.stringify(lengths)}\n`;
   const footer = `\n${result.truncated ? `${TRUNCATION_NOTICE}${result.lost ? ` lost=${JSON.stringify(result.lost)}` : ""}\n` : ""}Reread with await repl.read('${result.id}', channel='stdout', offset=0, limit=2000)`;
@@ -80,7 +82,7 @@ function cellPreview(result: CellResult, displayChars: number) {
     body = sections.map(([channel]) => `[${channel}]\n${shown.get(channel)}`).join("\n");
   }
   return { text: header(previewTruncated) + body + footer,
-    metadata: { id: result.id, status: result.status, captureTruncated: result.truncated, previewTruncated,
+    metadata: { id: result.id, status: result.status, ...(running ? { elapsedMs: result.elapsedMs } : {}), captureTruncated: result.truncated, previewTruncated,
       upstreamOmitted: "unknown" as const, lengthUnit: "UTF-16 code units", lengths, errorType: result.errorType } };
 }
 
@@ -97,22 +99,23 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
     description: "Run local Python with persistent state and top-level await. See a bounded preview of stdout, stderr, repr and errors. Reread the separate capture via repl.read if available.",
     parameters,
     executionMode: "sequential",
-    async execute(toolCallId, { code, preview_limit = runtime.displayChars }, signal) {
+    async execute(toolCallId, { code, yield_time_ms = 30_000, preview_limit = runtime.displayChars }, signal) {
+      if (!Number.isSafeInteger(yield_time_ms) || yield_time_ms < 0 || yield_time_ms > 2147483647) {
+        throw new Error("yield_time_ms must be an integer from 0 to 2147483647.");
+      }
       if (!Number.isSafeInteger(preview_limit) || preview_limit < 1024 || preview_limit > MAX_CELL_CHARS) {
         throw new Error(`preview_limit must be an integer from 1024 to ${MAX_CELL_CHARS}.`);
       }
       observe?.({ type: "repl_start", toolCallId, code });
       try {
         const done = begin?.(toolCallId, code);
-        runtime.workerNotices.length = 0;
-        const result = await runtime.execute(code, signal);
-        done?.(result.id, result.status !== "ok");
+        const result = await runtime.execute(code, signal, { yieldMs: yield_time_ms, receipt: done });
         runtime.images.bind(result.id, toolCallId);
         const preview = cellPreview(result, preview_limit);
-        const output = { content: [{ type: "text" as const, text: [preview.text, ...runtime.workerNotices.splice(0)].join("\n") }], details: preview.metadata, isError: result.status === "error" };
+        const output = { content: [{ type: "text" as const, text: [preview.text, ...runtime.takeNotices(result.id)].join("\n") }], details: preview.metadata, isError: result.status === "error" };
         observe?.({ type: "repl_end", toolCallId, cellId: result.id, output });
         // Observation de l'hôte (variables en direct) : elle ne change jamais le résultat rendu à l'agent.
-        try { await runtime.afterCell?.(signal); } catch { /* Le tour continue sans elle. */ }
+        try { if (!runtime.hasBackground) await runtime.afterCell?.(signal); } catch { /* Le tour continue sans elle. */ }
         return output;
       } catch (error) {
         observe?.({ type: "repl_failure", toolCallId,
@@ -264,8 +267,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, instructions(currentModel)), streamOptions], undefined, cwd);
     },
   });
+  runtime.hasCorrection = () => agent.hasQueuedMessages();
   agent.subscribe(event => {
-    if (event.type === "agent_end") runtime.images.clear();
+    if (event.type === "agent_end") runtime.images.clear(true);
     if (event.type === "message_end" && event.message.role === "assistant" && options.btwInbox) {
       const message = event.message;
       if (message.stopReason === "stop" || message.stopReason === "toolUse") options.btwInbox.settle("delivered");

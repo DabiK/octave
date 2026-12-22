@@ -200,3 +200,29 @@ await task.finish(dict(status="done", artifact=42, checks=[], remaining=[]))`);
   assert.equal(results.length, 3);
   for (const m of results) assert.equal(m.isError, false, JSON.stringify(m.content));
 });
+
+test("Une correction libère repl.wait et laisse la cible active", { timeout: 10000 }, async t => {
+  let step = 0, id = "", corrected = false;
+  const session = await AgentSession.start({ ...catalog, stream(model, context) {
+    if (++step === 1) return reply(model, "import asyncio\ngate=asyncio.Event()\nawait gate.wait()\nprint('saved')");
+    if (step === 2) return reply(model, `await repl.wait("${id}")`);
+    if (step === 3) {
+      corrected = JSON.stringify(context.messages).includes("nouvelle priorité");
+      return reply(model, `gate.set()\nassert (await repl.wait("${id}")).stdout.strip()=='saved'`);
+    }
+    return reply(model);
+  } }, selector, undefined, { onTrace(e) {
+    if (e.type === "cell_start" && String(e.code).includes("gate=asyncio")) {
+      id = String(e.cellId);
+      setTimeout(() => session.runtime.background(id), 80);
+    }
+    if (e.type === "runtime_event" && (e.event as any).data?.type === "repl.wait" && step === 2)
+      setTimeout(() => session.steer("nouvelle priorité"), 30);
+  } });
+  t.after(() => session.close());
+  await session.runTurn("attendre");
+  assert.ok(corrected);
+  const result = session.agent.state.messages.findLast(m => m.role === "toolResult");
+  assert.ok(result?.role === "toolResult" && !result.isError, JSON.stringify(result));
+  assert.equal(session.runtime.hasActiveHostRequest, false);
+});

@@ -1,3 +1,4 @@
+import type { EngineClient } from "../../protocol/client.ts";
 import { useId, useState } from "preact/hooks";
 import { useNow } from "../../hooks/index.ts";
 import { elapsed, formatDuration } from "../../lib/format.ts";
@@ -22,7 +23,8 @@ export function foldAttributes(id: string, open: boolean) {
 export function cellState(cell: Cell, now?: number): string {
   if (cell.status === "running") {
     const running = now === undefined ? undefined : elapsed(cell.startedAt, now);
-    return running === undefined ? "running" : `running · ${formatDuration(running)}`;
+    const label = cell.background ? "background" : cell.host ? "running" : "running · foreground";
+    return running === undefined ? label : `${label} · ${formatDuration(running)}`;
   }
   const duration = elapsed(cell.startedAt, cell.endedAt);
   const text = duration === undefined ? "" : formatDuration(duration);
@@ -35,6 +37,25 @@ export function cellState(cell: Cell, now?: number): string {
 export function CellDuration({ cell }: { cell: Cell }) {
   const now = useNow(cell.status === "running");
   return <>{cellState(cell, now)}</>;
+}
+
+export function BackgroundButton({ cell, client }: { cell: Cell; client?: EngineClient }) {
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const ready = !!client && !cell.host && !cell.background && cell.status === "running";
+  const now = useNow(ready);
+  const id = cell.cellId;
+  if (!client || !ready || !id || (elapsed(cell.executionAt ?? cell.startedAt, now) ?? 0) < 10_000) return null;
+  return <>
+    <button class="btn background-cell" disabled={sending} title="Let the agent continue while this cell runs"
+      onClick={async () => {
+        setSending(true);
+        const result = await client.background(cell.agentId, id);
+        setSending(false);
+        setError(result.ok ? "" : result.reason);
+      }}>Background</button>
+    {error && <span class="bad-text" role="alert">{error}</span>}
+  </>;
 }
 
 export function CellCode({ cell }: { cell: Cell }) {

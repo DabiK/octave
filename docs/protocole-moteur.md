@@ -17,6 +17,7 @@ Un renvoi avec le même UUID et le même texte dans la session ou une reprise de
 | `{"type":"send","id":"a","text":"Bonjour"}` | Lance un tour du principal. Une autre demande pendant le tour reçoit « Une demande est déjà en cours. ». |
 | `{"type":"steer","id":"s","text":"Conserve le contrat"}` | Ajoute une correction au tour actif du principal. L’accusé confirme la mise en attente. Le journal publie ensuite un `user_message` sous le même `turnId`. Un tour absent ou terminé provoque un refus. |
 | `{"type":"answer","id":"r","question":"q1","text":"2"}` | Répond à une question ouverte pendant le tour. Le premier envoi valide gagne. Les autres reçoivent un accusé négatif. |
+| `{"type":"background","id":"bg","agentId":"main","cellId":"cell-42"}` | Rend la main au modèle pour cette seule cellule de premier plan. Un clic tardif ou répété est sans effet et reçoit un refus. Le journal v1 publie `cell_backgrounded` avec les identifiants de la cellule. Le `tool_finished` qui suit clôt l’appel Pi. Seuls `cell_finished` ou `cell_error` clôturent alors le calcul, éventuellement après `turn_settled`. |
 | `{"type":"interrupt","id":"b"}` | Interrompt le tour en cours et conserve l’historique et Python tant que la session reste utilisable. Au repos, l’interruption est sans effet. |
 
 | Moteur → client | Champs et ordre |

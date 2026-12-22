@@ -281,6 +281,10 @@ h2.nav-title { margin: 0; font-weight: inherit; }
 .step { display: flex; flex-direction: column; margin: -6px 0; }
 .step.open { margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .step.bad.open { border-color: var(--red-line); }
+.cell-heading { display: flex; align-items: center; }
+.cell-heading .step-head { min-width: 0; }
+.cell-heading .background-cell { margin-right: 8px; flex-shrink: 0; }
+.background-cell { font-size: 12px; padding: 3px 9px; }
 .step-head { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; font-size: 13.5px; color: var(--muted); }
 .step-head:hover { color: var(--text); }
 .step-head:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }

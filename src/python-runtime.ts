@@ -11,14 +11,15 @@ export type RuntimeEvent =
   | { event: "result"; id: string; text: string }
   | { event: "error"; id: string | null; ename: string; evalue: string; traceback: string[] }
   | { event: "done"; id: string; status: "ok" | "error" }
-  | { event: "host_request"; id: string; data: Record<string, unknown> }
+  | { event: "host_request"; id: string; owner?: string | null; data: Record<string, unknown> }
   | { event: "display"; id: string | null; data: Record<string, unknown> };
 
-export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+export type HostRequestHandler = (data: Record<string, unknown>, signal: AbortSignal, cell?: string) => Promise<unknown>;
 
 export interface CellResult {
   id: string;
-  status: "ok" | "error";
+  status: "ok" | "error" | "running";
+  elapsedMs?: number;
   stdout: string;
   stderr: string;
   result: string;
@@ -58,12 +59,29 @@ export function clip(text: string, limit: number, reason: string, total = text.l
 
 interface PendingCell {
   value: CellResult;
+  started: number;
+  budget?: number;
+  resumed: number;
+  timer?: ReturnType<typeof setTimeout>;
+  background: boolean;
+  turnEnded?: boolean;
+  controller: AbortController;
+  completion: Promise<void>;
+  finish: () => void;
+  cleanup: () => void;
+  receipt?: (id: string, failed: boolean) => void;
+  wait?: { target: string; release: (error?: Error) => void };
+  delta?: PendingCell["captured"];
   internal: boolean;
   onDisplay?: (data: Record<string, unknown>) => void;
   captured: Record<Channel, { text: string; received: number }>;
   resolve: (value: CellResult) => void;
   reject: (error: Error) => void;
   interruptDeadline?: ReturnType<typeof setTimeout>;
+}
+
+function buffers(): PendingCell["captured"] {
+  return Object.fromEntries(CHANNELS.map(channel => [channel, { text: "", received: 0 }])) as PendingCell["captured"];
 }
 
 export type CellObserver = (event: { type: string; cellId: string; [key: string]: unknown }) => void;
@@ -107,14 +125,15 @@ export class PythonRuntime {
   readonly process: KernelProcess;
   private readonly allowHostImages: boolean;
   private readonly lifetime = new AbortController();
-  private cellSignal?: AbortSignal;
+  hasCorrection?: () => boolean;
   private readonly hostHandler?: HostRequestHandler;
   readonly exited: Promise<void>;
   private readonly ready: Promise<void>;
   private readyResolve!: () => void;
   private readyReject!: (error: Error) => void;
-  private pending?: PendingCell;
-  private pendingCompletion?: Promise<void>;
+  private readonly cells = new Map<string, PendingCell>();
+  private foreground?: PendingCell;
+  private readonly deltas = new Map<string, CellResult>();
   private hostRequests = 0;
   private readonly waits = new Map<string, AbortController>();
   private sequence = 0;
@@ -126,7 +145,26 @@ export class PythonRuntime {
   private readonly onCell?: CellObserver;
   readonly displayChars: number;
   readonly images = new ReplImages();
-  readonly workerNotices: string[] = [];
+  private readonly notices = new Map<string, string[]>();
+  private inheritedThrough = 0;
+
+  workerNotice(cell: string | undefined, text: string) {
+    if (!cell || !this.cells.has(cell)) return;
+    const notices = this.notices.get(cell) ?? [];
+    notices.push(text);
+    this.notices.set(cell, notices);
+  }
+
+  takeNotices(id: string) {
+    const notices = this.notices.get(id) ?? [];
+    this.notices.delete(id);
+    return notices;
+  }
+
+  endTurn() {
+    for (const cell of this.cells.values()) if (cell.background) cell.turnEnded = true;
+  }
+
   readonly processNotices: string[] = [];
   private readonly outputs = new Map<string, CellResult>();
   private stderrChars = 0;
@@ -139,7 +177,8 @@ export class PythonRuntime {
    */
   afterCell?: (signal?: AbortSignal) => Promise<void>;
 
-  get activeCellId(): string | undefined { return this.pending?.value.id; }
+  get activeCellId(): string | undefined { return this.foreground?.value.id; }
+  get hasBackground(): boolean { return this.cells.size > Number(!!this.foreground); }
   get hasActiveHostRequest(): boolean { return this.hostRequests > 0; }
   get usable(): boolean { return !this.failure && !this.closing && this.process.exitCode === null && this.process.signalCode === null; }
 
@@ -234,9 +273,11 @@ export class PythonRuntime {
     this.failure ??= error;
     this.lifetime.abort();
     this.readyReject(error);
-    clearTimeout(this.pending?.interruptDeadline);
-    this.pending?.reject(error);
-    this.pending = undefined;
+    for (const cell of this.cells.values()) {
+      this.remove(cell);
+      if (!cell.internal) this.onCell?.({ type: "cell_failure", cellId: cell.value.id, error: { name: error.name, message: error.message } });
+      cell.reject(error);
+    }
   }
 
   private send(request: object): void {
@@ -245,10 +286,11 @@ export class PythonRuntime {
   }
 
   private handle(event: RuntimeEvent): void {
+    const pending = "id" in event && event.id ? this.cells.get(event.id) : undefined;
     if (event.event === "host_request" && event.data.authorize !== undefined) {
       // Une fermeture sérialisée peut contenir des valeurs privées du parent. Jamais de copie vers les observateurs.
       this.onEvent({ ...event, data: { ...event.data, authorize: true } });
-    } else if (!this.pending?.internal || !("id" in event) || event.id !== this.pending.value.id) this.onEvent(event);
+    } else if (!pending?.internal) this.onEvent(event);
     if (event.event === "ready") {
       if (event.protocol !== 3) throw new Error(`Unsupported Python protocol ${event.protocol}.`);
       this.readyResolve();
@@ -256,12 +298,10 @@ export class PythonRuntime {
       // Ne jamais attendre ici : la cellule attend sa réponse sur ce même lecteur. Une requête détachée (gestionnaire
       // d'un widget) n'appartient à aucune cellule : elle ne suit que le kernel, jamais la cellule qui tourne à son arrivée.
       const detached = event.data.detached === true;
-      const signal = this.cellSignal && !detached
-        ? AbortSignal.any([this.lifetime.signal, this.cellSignal]) : this.lifetime.signal;
-      void this.replyToHost(event, signal, detached);
-    } else if ("id" in event && event.id === this.pending?.value.id) {
-      const pending = this.pending;
-      if (!pending) return;
+      const owner = detached ? undefined : event.owner === undefined ? this.foreground : this.cells.get(event.owner ?? "");
+      const signal = owner ? AbortSignal.any([this.lifetime.signal, owner.controller.signal]) : this.lifetime.signal;
+      void this.replyToHost(event, signal, detached, owner);
+    } else if (pending && "id" in event && event.id) {
       if (event.event === "display") pending.onDisplay?.(event.data);
       else if (event.event === "stdout" || event.event === "stderr") this.capture(pending, event.event, event.text);
       else if (event.event === "result") this.capture(pending, "result", event.text);
@@ -276,29 +316,46 @@ export class PythonRuntime {
         const lengths = this.settle(pending);
         if (!pending.internal) {
           this.outputs.set(event.id, structuredClone(pending.value));
-          if (this.outputs.size > OUTPUT_HISTORY_CELLS) this.outputs.delete(this.outputs.keys().next().value!);
+          if (pending.delta) this.deltas.set(event.id, this.snapshot(pending, pending.delta));
+          if (this.outputs.size > OUTPUT_HISTORY_CELLS) {
+            const oldest = this.outputs.keys().next().value!;
+            this.outputs.delete(oldest);
+            this.deltas.delete(oldest);
+            this.images.discard(oldest);
+            this.notices.delete(oldest);
+          }
           this.onCell?.({ type: "cell_end", cellId: event.id, result: pending.value,
             lengths, lengthUnit: "JS UTF-16 code units", upstreamOmitted: "unknown" });
         }
-        this.pending = undefined;
+        this.remove(pending);
+        if (this.foreground?.wait?.target === event.id) this.foreground.wait.release();
+        try { pending.receipt?.(event.id, event.status === "error"); }
+        catch (error) {
+          if (!pending.background) { pending.reject(error as Error); return; }
+          // A failed late receipt remains unknown on disk. Never retry the code.
+        }
         pending.resolve(pending.value);
       }
     }
   }
 
-  private async replyToHost(event: Extract<RuntimeEvent, { event: "host_request" }>, signal: AbortSignal, detached = false): Promise<void> {
+  private async replyToHost(event: Extract<RuntimeEvent, { event: "host_request" }>, signal: AbortSignal, detached = false, owner?: PendingCell): Promise<void> {
     // Une requête détachée n'occupe aucune cellule : l'écoute permanente d'un widget ne bloque pas l'inventaire des noms.
     const counted = !detached;
     if (counted) this.hostRequests++;
     try {
       let data: object;
       try {
-        signal.throwIfAborted();
-        if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
+        if (event.data.type !== "repl.cancel_wait") signal.throwIfAborted();
+        if (event.data.type === "repl.wait") data = { status: "ok", result: await this.waitForCell(owner, event.data, signal) };
+        else if (event.data.type === "repl.cancel_wait") {
+          owner?.wait?.release(new Error("Wait cancelled."));
+          data = { status: "ok", result: true };
+        } else if (event.data.type === "repl.read") data = { status: "ok", result: this.readOutput(event.data) };
         else if (event.data.type === "repl.image") {
           if (!this.allowHostImages) throw new Error("repl.image is unavailable with an injected kernel.");
-          const cell = this.activeCellId;
-          if (!cell || this.pending?.internal || event.data.cell !== cell) throw new Error("Image outside a cell.");
+          const cell = owner?.value.id;
+          if (!cell || owner?.internal || event.data.cell !== cell) throw new Error("Image outside a cell.");
           data = { status: "ok", result: await this.images.add(event.data.path, cell, signal) };
         } else if (event.data.type === "process.exit") {
           const { pid, code } = event.data;
@@ -307,6 +364,8 @@ export class PythonRuntime {
           if (this.processNotices.length > 32) this.processNotices.shift();
           data = { status: "ok", result: true };
         } else {
+          if (owner?.turnEnded && /^(task|rlm|user|team|reminder|compaction)\./.test(String(event.data.type)))
+            throw new Error("The originating turn has ended.");
           if (!this.hostHandler) throw new Error(`Unsupported host_request: ${event.data.type}`);
           const { type, waitId } = event.data;
           if (type === "wait.cancel" && typeof waitId === "string") {
@@ -316,14 +375,14 @@ export class PythonRuntime {
             if (this.waits.has(waitId)) throw new Error("Wait ID already in use.");
             const wait = new AbortController();
             this.waits.set(waitId, wait);
-            try { data = { status: "ok", result: await this.hostHandler(event.data, AbortSignal.any([signal, wait.signal])) }; }
+            try { data = { status: "ok", result: await this.hostHandler(event.data, AbortSignal.any([signal, wait.signal]), owner?.value.id) }; }
             finally { this.waits.delete(waitId); }
-          } else data = { status: "ok", result: await this.hostHandler(event.data, signal) };
+          } else data = { status: "ok", result: await this.hostHandler(event.data, signal, owner?.value.id) };
         }
       } catch (error) {
         data = { status: "error", error: error instanceof Error ? error.message : "Host request failed." };
       }
-      if (!this.failure && !this.closing) {
+      if (!this.failure && (!this.closing || event.data.type === "repl.cancel_wait")) {
         try { this.send({ type: "host_reply", id: event.id, data }); }
         catch (error) { this.fail(error instanceof Error ? error : new Error("host_reply failed.")); }
       }
@@ -333,7 +392,8 @@ export class PythonRuntime {
   /** Read retained host data only: never execute another cell while host_request is pending. */
   private readOutput(data: Record<string, unknown>) {
     if (typeof data.cell !== "string") throw new Error("repl.read: cell is required.");
-    const cell = this.outputs.get(data.cell);
+    const active = this.cells.get(data.cell);
+    const cell = active && !active.internal ? this.snapshot(active) : this.outputs.get(data.cell);
     if (!cell) throw new Error("repl.read: unknown or expired cell in this runtime.");
     const channels: Record<string, string> = cellChannels(cell);
     if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read: invalid channel.");
@@ -351,16 +411,22 @@ export class PythonRuntime {
   captureHistory(): RuntimeHistory { return { sequence: this.sequence, outputs: structuredClone([...this.outputs]) }; }
 
   adoptHistory(history: RuntimeHistory): void {
-    if (this.pending) throw new Error("REPL history: runtime busy.");
+    if (this.cells.size) throw new Error("REPL history: runtime busy.");
     // Never reuse an id this runtime already issued for its own bootstrap cells.
     this.sequence = Math.max(this.sequence, history.sequence);
+    this.inheritedThrough = this.sequence;
     this.outputs.clear();
+    this.deltas.clear();
     for (const [id, cell] of structuredClone(history.outputs)) this.outputs.set(id, cell);
   }
 
   /** Each channel has its own bound, so a chatty stdout never costs the error. Only the middle is ever dropped. */
   private capture(pending: PendingCell, channel: Channel, text: string): void {
-    const captured = pending.captured[channel];
+    this.append(pending.captured[channel], text);
+    if (pending.delta) this.append(pending.delta[channel], text);
+  }
+
+  private append(captured: PendingCell["captured"][Channel], text: string) {
     captured.received += text.length;
     captured.text += text;
     // Slack between two cuts, so many small writes do not copy the buffer each time.
@@ -370,7 +436,7 @@ export class PythonRuntime {
   }
 
   /** Write the bounded channels into the cell. Returns lengths of original output, marks excluded. */
-  private settle({ value, captured }: PendingCell) {
+  private settle({ value, captured }: Pick<PendingCell, "value" | "captured">) {
     const kept = Object.fromEntries(CHANNELS.map(channel =>
       [channel, clip(captured[channel].text, MAX_CELL_CHARS, "lost: capture limit", captured[channel].received)])) as Record<Channel, ReturnType<typeof clip>>;
     value.stdout = kept.stdout.text;
@@ -389,10 +455,12 @@ export class PythonRuntime {
   }
 
   private interrupt(id: string): void {
-    const pending = this.pending;
+    const pending = this.cells.get(id);
     // Agent/session teardown may follow AbortSignal cancellation while the
     // cell is already in its finally. Join that same cancellation and deadline.
     if (!pending || pending.value.id !== id || pending.interruptDeadline) return;
+    clearTimeout(pending.timer);
+    pending.controller.abort();
     this.send({ type: "interrupt", id });
     pending.interruptDeadline = setTimeout(() => {
       this.fail(new Error(`Python: no response to interrupt for ${id}.`));
@@ -400,42 +468,125 @@ export class PythonRuntime {
     }, INTERRUPT_GRACE_MS);
   }
 
-  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay }: {
+  private remove(cell: PendingCell) {
+    clearTimeout(cell.timer);
+    clearTimeout(cell.interruptDeadline);
+    cell.cleanup();
+    cell.wait?.release(new Error("Cell ended."));
+    this.cells.delete(cell.value.id);
+    if (this.foreground === cell) this.foreground = undefined;
+    cell.finish();
+  }
+
+  private snapshot(cell: PendingCell, captured = cell.captured): CellResult {
+    const value = { ...cell.value, lost: undefined };
+    this.settle({ value, captured });
+    return value;
+  }
+
+  private resumeBudget(cell: PendingCell) {
+    if (cell.budget === undefined || cell.background || cell.interruptDeadline || cell.wait) return;
+    cell.resumed = performance.now();
+    cell.timer = setTimeout(() => this.background(cell.value.id), Math.ceil(cell.budget));
+  }
+
+  /** The tool returns once. Only the Python done frame completes the operation. */
+  background(id: string): boolean {
+    const cell = this.foreground;
+    if (!cell || cell.value.id !== id || cell.budget === undefined || cell.interruptDeadline || this.closing) return false;
+    clearTimeout(cell.timer);
+    cell.background = true;
+    this.foreground = undefined;
+    // A manual yield ends the voluntary wait like a timeout. Never leave a chain of waiters.
+    cell.wait?.release();
+    const result = this.snapshot(cell);
+    result.status = "running";
+    result.elapsedMs = Math.round(performance.now() - cell.started);
+    cell.delta = buffers();
+    this.onCell?.({ type: "cell_background", cellId: id });
+    cell.resolve(result);
+    return true;
+  }
+
+  correctWait() {
+    this.foreground?.wait?.release(new Error("Wait interrupted by a correction. Read the correction before continuing."));
+  }
+
+  private async waitForCell(owner: PendingCell | undefined, data: Record<string, unknown>, signal: AbortSignal) {
+    const { cell: id, timeout } = data;
+    if (!owner || owner.internal || owner !== this.foreground || owner.wait || typeof id !== "string" || id === owner.value.id)
+      throw new Error("repl.wait requires a foreground cell and a different target in this kernel.");
+    if (timeout !== null && (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 0 || timeout > 2147483))
+      throw new Error("Invalid repl.wait timeout.");
+    if (/^cell-[1-9]\d*$/.test(id) && Number(id.slice(5)) <= this.inheritedThrough) throw new Error("Use repl.read for captures inherited from another kernel.");
+    const target = this.cells.get(id);
+    if (target && !target.background) throw new Error("Cannot wait on the foreground cell.");
+    if (target && timeout !== 0) {
+      clearTimeout(owner.timer);
+      if (owner.budget !== undefined) owner.budget = Math.max(0, owner.budget - (performance.now() - owner.resumed));
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => release(new Error("Wait interrupted."));
+          const timer = timeout === null ? undefined : setTimeout(() => release(), Math.ceil(timeout * 1000));
+          const release = (error?: Error) => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", abort);
+            owner.wait = undefined;
+            if (error) reject(error); else resolve();
+          };
+          owner.wait = { target: id, release };
+          signal.addEventListener("abort", abort, { once: true });
+          if (this.hasCorrection?.()) this.correctWait();
+        });
+      } finally { this.resumeBudget(owner); }
+    }
+    const active = this.cells.get(id);
+    const result = active ? this.snapshot(active, active.delta) : this.deltas.get(id) ?? this.outputs.get(id);
+    if (!result) throw new Error("repl.wait: unknown or expired cell in this kernel.");
+    if (active) {
+      result.status = "running";
+      active.delta = buffers();
+    } else {
+      this.deltas.set(id, { ...result, stdout: "", stderr: "" });
+    }
+    this.images.transfer(id, owner.value.id);
+    for (const notice of this.takeNotices(id)) this.workerNotice(owner.value.id, notice);
+    return { ...result, cell: id, error: result.error ?? null };
+  }
+
+  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay, yieldMs, receipt }: {
     internal?: boolean; numbered?: boolean; onDisplay?: PendingCell["onDisplay"];
+    yieldMs?: number; receipt?: PendingCell["receipt"];
   } = {}): Promise<CellResult> {
     if (this.closing) throw new Error("Python is shutting down.");
     if (this.failure) throw this.failure;
-    if (this.pending) throw new Error("A Python cell is already running. Run cells sequentially.");
+    if (this.foreground) throw new Error("A Python cell is already running. Run cells sequentially.");
     signal?.throwIfAborted();
     const id = internal && !numbered ? `internal-${++this.internalSequence}` : `cell-${++this.sequence}`;
-    this.cellSignal = signal;
-    const abort = () => {
-      // L'interruption et sa récupération sont entièrement celles du runtime upstream.
-      if (this.failure) return;
-      this.interrupt(id);
+    const abort = () => { if (!this.failure) this.interrupt(id); };
+    let resolve!: PendingCell["resolve"], reject!: PendingCell["reject"], finish!: () => void;
+    const promise = new Promise<CellResult>((ok, fail) => { resolve = ok; reject = fail; });
+    const completion = new Promise<void>(done => { finish = done; });
+    const cell: PendingCell = {
+      value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
+      internal, onDisplay, resolve, reject, captured: buffers(), receipt,
+      started: performance.now(), resumed: 0, budget: yieldMs, background: false,
+      controller: new AbortController(), completion, finish,
+      cleanup: () => signal?.removeEventListener("abort", abort),
     };
+    this.cells.set(id, cell);
+    this.foreground = cell;
+    signal?.addEventListener("abort", abort, { once: true });
     try {
-      const result = new Promise<CellResult>((resolve, reject) => {
-        this.pending = {
-          value: { id, status: "ok", stdout: "", stderr: "", result: "", truncated: false },
-          internal, onDisplay, resolve, reject,
-          captured: Object.fromEntries(CHANNELS.map(channel => [channel, { text: "", received: 0 }])) as PendingCell["captured"],
-        };
-      });
-      this.pendingCompletion = result.then(() => {}, () => {});
-      signal?.addEventListener("abort", abort, { once: true });
       this.send({ type: "execute", id, code });
       if (!internal) this.onCell?.({ type: "cell_start", cellId: id, code, boundary: "execute accepted by stdin.write; acknowledgement in runtime events" });
-      return await result;
+      if (yieldMs === 0) this.background(id);
+      else this.resumeBudget(cell);
     } catch (error) {
-      if (!internal) this.onCell?.({ type: "cell_failure", cellId: id,
-        error: error instanceof Error ? { name: error.name, message: error.message } : { message: String(error) } });
+      this.remove(cell);
       throw error;
-    } finally {
-      this.pendingCompletion = undefined;
-      this.cellSignal = undefined;
-      signal?.removeEventListener("abort", abort);
     }
+    return promise;
   }
 
   close(): Promise<void> {
@@ -447,12 +598,13 @@ export class PythonRuntime {
     this.lifetime.abort();
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (!this.failure && this.pending) {
+      if (!this.failure && this.cells.size) {
         // Sending shutdown/EOF immediately would start the vendor's shorter
         // teardown window while the cell is still cleaning up. First collect
         // its error+done (or the interrupt failure), then close the protocol.
-        this.interrupt(this.pending.value.id);
-        await this.pendingCompletion;
+        const cells = [...this.cells.values()];
+        for (const cell of cells) this.interrupt(cell.value.id);
+        await Promise.all(cells.map(cell => cell.completion));
       }
       deadline = setTimeout(() => this.process.kill("SIGKILL"), 2_000);
       if (!this.failure) {
@@ -463,6 +615,9 @@ export class PythonRuntime {
       if (this.cleanupFailure) throw this.cleanupFailure;
     } finally {
       this.outputs.clear();
+      this.deltas.clear();
+      this.images.clear();
+      this.notices.clear();
       clearTimeout(deadline);
     }
   }

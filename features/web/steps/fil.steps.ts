@@ -8,7 +8,7 @@ import { expectColoredTokens } from "../pages/code-colors.ts";
 import { fontSize } from "../pages/text-size.ts";
 import { ThreadDetails } from "../pages/thread-details.ts";
 import { ThreadThoughts } from "../pages/thoughts.ts";
-import { LIVE_TEXT, LIVE_THINKING, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
+import { LIVE_TEXT, LIVE_THINKING, backgroundTurn, cellPlan, hostCell, hugeTraceback, pastTurn, playTurns, runCell, settleTurn, thinkLive, turnFailure, writeLive } from "../support/fil.ts";
 import { admitWorker, settleWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
@@ -258,4 +258,25 @@ Then("le panneau Cells liste, de la plus récente à la plus ancienne :", async 
 
 When("je choisis tous les agents dans le panneau Cells", async function (this: OctaveWorld) {
   await new Addresses(this.app).cellAgent.selectOption({ label: "All agents" });
+});
+
+Given("une cellule Python qui attend mon passage en arrière-plan", function (this: OctaveWorld) {
+  backgroundTurn(this.engine, LONG_CELL);
+});
+
+Then("le bouton Background apparaît après dix secondes dans le fil", async function (this: OctaveWorld) {
+  await details(this).expectDelayedBackground();
+});
+
+When("je clique sur Background dans le détail de la cellule", async function (this: OctaveWorld) {
+  await details(this).backgroundInDetail();
+});
+
+Then("la cellule {int} du fil continue en arrière-plan", async function (this: OctaveWorld, number: number) {
+  await expect(details(this).state(number)).toContainText("background");
+  await expect(details(this).backgroundButtons).toHaveCount(0);
+});
+
+When("je clique sur Background dans le fil", async function (this: OctaveWorld) {
+  await details(this).backgroundInThread();
 });

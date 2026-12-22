@@ -2,6 +2,12 @@
 
 L’interface web suit une session d’Octave dans la [fenêtre Octave](app-bureau.md) : fil de la conversation, agents, cellules, questions. Elle parle au moteur détaché par le [protocole WebSocket v1](protocole-moteur.md) et ne lui ajoute rien.
 
+## Passer une cellule en arrière-plan
+
+Dans le fil et le détail de **Cells**, le bouton **Background** apparaît après dix secondes au premier plan, y compris pour un agent délégué. Le clic libère le modèle et laisse tourner le calcul. **Stop** interrompt le tour. Sans clic, la restitution automatique intervient par défaut après trente secondes. Le modèle peut modifier ce délai pour chaque appel.
+
+La même cellule passe de `running · foreground` à `background`, puis affiche sa durée ou son erreur. Si elle attendait explicitement une autre cellule, le clic libère aussi cette attente comme à l’expiration de son délai. La cible continue. Le journal permet de retrouver l’état après reconnexion. Les sorties sont disponibles dans la page lorsque la fin est observée en direct. [Attente et relecture dans Python](guide.md#cellules-en-arrière-plan).
+
 ## Lancer
 
 ```bash

@@ -48,6 +48,8 @@ export interface Cell {
   code?: string;
   codeTruncated: boolean;
   status: CellStatus;
+  background?: boolean;
+  executionAt?: string;
   startedAt: string;
   endedAt?: string;
   /** Sortie vue en direct seulement : le journal ne garde aucune sortie Python. */

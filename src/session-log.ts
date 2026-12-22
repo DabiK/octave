@@ -364,6 +364,10 @@ export class SessionLog {
           this.record("model_retry", { callId: event.callId, purpose: event.purpose, attempt: event.attempt, maxRetries: event.maxRetries, delayMs: event.delayMs,
             ...failureFields(event) }, agentId, origin); break;
         case "cell_start": this.record("cell_started", links, agentId, origin); break;
+        case "cell_background":
+          // A later compaction request through an alias can still make the deferred code private.
+          if (agentId === "main") this.deferredCellCode.delete(String(event.toolCallId));
+          this.record("cell_backgrounded", links, agentId, origin); break;
         case "cell_end":
           this.flushPythonActivity(agentId, cellId);
           this.record("cell_finished", { ...links, status: (event.result as { status?: unknown } | undefined)?.status }, agentId, origin); break;
