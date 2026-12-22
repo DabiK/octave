@@ -352,6 +352,8 @@ export class AgentSession {
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
   private admissions = 0;
+  /** Lancements du principal en cours d'admission. Propre au tour : ceux d'un tour fini ne retiennent pas le suivant. */
+  private launches = { count: 0 };
   private active = false;
   private acceptingChildren = true;
   private readonly retries = new RetryCoordinator();
@@ -867,6 +869,7 @@ export class AgentSession {
     this.completion.reset();
     this.modelCallBudget.used = 0;
     this.admissions = 0;
+    this.launches = { count: 0 };
     this.request = prompt;
     const save = this.options.resumeSave;
     let settle: (() => void) | undefined;
@@ -986,7 +989,7 @@ export class AgentSession {
    * Vrai quand il a de quoi reprendre : une remise qu'il n'a pas lue, ou une entrée de l'utilisateur.
    */
   private async holdTurn(signal: AbortSignal): Promise<boolean> {
-    const working = () => this.directChildren("main").some(child => child.status === "running");
+    const working = () => this.launches.count > 0 || this.directChildren("main").some(child => child.status === "running");
     if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
     while (!signal.aborted) {
       // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
@@ -1006,6 +1009,15 @@ export class AgentSession {
       });
     }
     return false;
+  }
+
+  /** Un lancement en cours d'admission retient le tour comme un worker au travail. */
+  private async launch<T>(owner: Child | undefined, start: () => Promise<T>): Promise<T> {
+    if (owner) return start();
+    const { launches } = this;
+    launches.count++;
+    try { return await start(); }
+    finally { launches.count--; this.wakeWaits(); }
   }
 
   /** Arrête le tour actif en conservant le kernel principal et l'historique. */
@@ -1367,14 +1379,14 @@ export class AgentSession {
         const filter = this.childFilter(data.authorize, owner);
         if (data.workspace === undefined || data.workspace === "shared") return this.fork(data, filter);
         if (data.workspace !== "isolated") throw new AgentRunError("workspace must be shared or isolated.");
-        return this.workspaceOperation(async () => {
+        return this.launch(owner, () => this.workspaceOperation(async () => {
           signal.throwIfAborted();
           const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
           try {
             signal.throwIfAborted();
             return this.fork(data, filter, workspace);
           } catch (error) { await workspace.dispose(); throw error; }
-        });
+        }));
       }
       case "task.diff":
       case "task.merge":
@@ -1396,7 +1408,7 @@ export class AgentSession {
         });
       }
       case "task.spawn":
-      case "rlm.run": return this.spawn(data, this.childFilter(data.authorize, owner), signal, owner);
+      case "rlm.run": return this.launch(owner, () => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner));
       case "task.list": return { children: this.directChildren(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.model.provider}/${child.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,

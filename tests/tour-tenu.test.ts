@@ -385,6 +385,43 @@ test("Sans avis d'équipe, un message ne rappelle pas le principal", slow, async
   assert.equal(r.seen.length, 3);
 });
 
+test("Un lancement encore en admission retient le tour", slow, async t => {
+  let admit!: () => void;
+  const admitted = new Promise<void>(resolve => { admit = resolve; });
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {},
+    select: async () => { await admitted; return { selector, routing: { mode: "automatic", reason: "test" } }; } } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "prêt"],
+    { worker: finish(), options: { routing } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  admit();
+  assert.equal(await turn, "prêt");
+  assert.deepEqual(r.settled, ["done"]);
+});
+
+test("Un lancement refusé pendant l'attente laisse finir le tour", slow, async t => {
+  let refuse!: () => void;
+  const refused = new Promise<never>((_, reject) => { refuse = () => reject(new Error("refusé")); });
+  refused.catch(() => {});
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {}, select: () => refused } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens"], { options: { routing } });
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  refuse();
+  assert.equal(await turn, "je vous préviens");
+});
+
+test("Un lancement interrompu en admission ne retient pas le tour suivant", slow, async t => {
+  const routing = { config: { learning: false }, history: {}, checkInherited: async () => {}, select: () => new Promise(() => {}) } as unknown as SessionOptions["routing"];
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.run("observer", name="analyste"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "suite"], { options: { routing } });
+  const turn = r.turn();
+  turn.catch(() => {});
+  await r.held("je vous préviens");
+  r.session.interrupt();
+  await assert.rejects(turn, /Turn interrupted/);
+  assert.equal(await Promise.race([r.turn("et après ?"), delay(5000).then(() => "toujours ouvert")]), "suite");
+});
+
 /** Dépôt Git jetable, avec un fichier `a.txt`. */
 function repository(): string {
   const cwd = mkdtempSync(join(tmpdir(), "octave-tenu-git-"));
@@ -393,6 +430,21 @@ function repository(): string {
   git("init", "-q"); git("add", "."); git("commit", "-qm", "départ");
   return cwd;
 }
+
+test("Une branche isolée encore en copie retient le tour", slow, async t => {
+  const r = await rig(t, [{ code: 'import asyncio\nbg = asyncio.create_task(task.fork("modifier", name="branche", workspace="isolated"))\nawait asyncio.sleep(0.1)' }, "je vous préviens", "prêt"],
+    { cwd: repository(), worker: finish() });
+  const host = r.session as unknown as { workspaceOperation(run: () => Promise<unknown>): Promise<unknown> };
+  const operation = host.workspaceOperation.bind(host);
+  let copy!: () => void;
+  const copied = new Promise<void>(resolve => { copy = resolve; });
+  host.workspaceOperation = async run => { await copied; return operation(run); };
+  const turn = r.turn();
+  await r.held("je vous préviens");
+  copy();
+  assert.equal(await turn, "prêt");
+  assert.deepEqual(r.settled, ["done"]);
+});
 
 test("Python du principal mort pendant l'attente ferme le tour sans appel du modèle", slow, async t => {
   const r = await rig(t, [{ code: `${spawn.code}\nawait reminder.before("finish", message="RELIRE")` }, "je vous préviens"]);
