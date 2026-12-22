@@ -431,7 +431,9 @@ npm run setup:gondolin
 OCTAVE_CHILD_SANDBOX=gondolin npm run chat
 ```
 
-A sandboxed child has full access to its folder, mounted at `/tmp/workspace`, and can send HTTP(S) requests to public addresses. It sees nothing else on the machine, cannot reach internal addresses and cannot delegate. Its writes reach the host immediately. Without a filter, it can read the secrets in its folder and send them to the web. Use [`authorize=`](#permissions-written-per-worker) to deny writes, secret files or the network. The principal stays local and trusted.
+A sandboxed child has full access to its folder, mounted at `/tmp/workspace`, and can send HTTP(S) requests to public addresses. It sees nothing else on the machine, cannot reach internal addresses. Its writes reach the host immediately. Without a filter, it can read the secrets in its folder and send them to the web. Use [`authorize=`](#permissions-written-per-worker) to deny writes, secret files or the network. The principal stays local and trusted.
+
+By default, a first-level Gondolin worker can use `task.spawn` or `task.run` to start a worker in a separate VM with the same project directory and private temporary files. Omit `cwd` inside the VM. Forks, workers with `authorize=` and second-level workers cannot delegate. Use `--max-depth 1` to allow only the principal to delegate.
 
 [Sandbox setup and filter reference](README.fr.md#isoler-les-enfants-dans-une-micro-vm-expérimental)
 

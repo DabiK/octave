@@ -25,5 +25,5 @@ export async function childSandbox(profile: string | undefined): Promise<KernelL
   if (sandboxAtStartup(profile).session === "local") return undefined;
   const { gondolinKernel } = await import("./infra/gondolin-kernel.ts");
   // Accès complet au dossier de l’enfant et au réseau : seul le filtre `authorize=` du principal restreint.
-  return gondolinKernel({ authorize: () => true });
+  return { ...gondolinKernel({ authorize: () => true }), delegation: "same-workspace" };
 }

@@ -301,6 +301,107 @@ test("la fermeture de session attend le nettoyage de la branche isolée en cours
   } finally { await session.close(); }
 });
 
+test("Gondolin : un worker lance son propre enfant par défaut, le troisième niveau reste interdit", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-profondeur-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, ".git"));
+  mkdirSync(join(root, "module"));
+  writeFileSync(join(root, "module", "AGENTS.md"), "ORIGINAL_MODULE_RULE");
+  const prompts = new Map<string, string>();
+  const launcher = (await childSandbox("gondolin"))!;
+  const real = process.env.OCTAVE_TEST_GONDOLIN === "1";
+  const launches: KernelLaunch[] = [];
+  const edges: unknown[] = [];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const mission = lastUser(context.messages);
+    prompts.set(mission, JSON.stringify(context.messages[0]));
+    const code = mission === "principal" ? `
+h = await task.spawn("manager", cwd="module")
+r = await task.wait(h)
+assert r.status == "done", r
+${finish("r.artifact['value']")}` : mission === "manager" ? `
+assert 'spawn' in dir(task)
+from pathlib import Path
+Path('AGENTS.md').write_text('CHANGED_MODULE_RULE')
+${real ? "Path('/tmp/manager-only').touch()" : ""}
+for options in [dict(cwd='..'), dict(authorize=lambda action: True)]:
+    try:
+        await task.spawn("refus", **options)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("droits étendus")
+h = await task.spawn("exécutant")
+assert str(h.session_dir) == "/tmp/workspace", h
+r = await task.wait(h)
+assert r.status == "done", r
+${finish("r.artifact['value']")}` : `
+assert 'spawn' not in dir(task)
+${real ? "from pathlib import Path; assert Path.cwd() == Path('/tmp/workspace') and not Path('/tmp/manager-only').exists()" : ""}
+from harness_task import Task
+try:
+    await Task().spawn("interdit")
+except RuntimeError as error:
+    assert "Leaf agent" in str(error)
+else:
+    raise AssertionError("troisième niveau accepté")
+${finish("42")}`;
+    return response(model, [cell(mission, code)]);
+  } }, selector, undefined, { cwd: root, resourceDiscovery: "project", maxModelCalls: 1,
+    onTrace(event) {
+      if (event.type === "child_admitted") edges.push([event.parentAgentId, event.agentId, event.depth]);
+    },
+    childKernel: { ...launcher, async start(launch) {
+      launches.push(launch);
+      if (real) return launcher.start(launch);
+      return Object.assign(await localKernel.start(launch), { guestCwd: "/tmp/workspace", guestRoot: "/tmp/workspace" });
+    } },
+  });
+  try {
+    const answer = await session.runTurn("principal");
+    assert.deepEqual(edges, [["main", "child:1", 1], ["child:1", "child:2", 2]]);
+    assert.deepEqual(launches.map(k => [k.agentId, k.kind]), [["child:1", "spawn"], ["child:2", "spawn"]]);
+    assert.equal(launches[0]!.cwd, launches[1]!.cwd);
+    assert.equal(JSON.parse(answer).artifact.value, 42);
+    for (const mission of ["manager", "exécutant"]) {
+      assert.ok(prompts.get(mission)?.includes("ORIGINAL_MODULE_RULE"), mission);
+      assert.ok(!prompts.get(mission)?.includes("CHANGED_MODULE_RULE"), mission);
+    }
+  } finally { await session.close(); }
+});
+
+test("Gondolin : maxDepth 1 bloque le second lancement même par import direct", async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-profondeur-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const launcher = (await childSandbox("gondolin"))!;
+  const launches: string[] = [];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context) => {
+    const mission = lastUser(context.messages);
+    return response(model, [cell(mission, mission === "parent" ? `
+r = await task.run("worker")
+await task.finish(r)` : `
+assert "spawn" not in dir(task)
+from harness_task import Task
+try:
+    await Task().spawn("interdit")
+except RuntimeError as error:
+    assert "Leaf agent" in str(error), error
+else:
+    raise AssertionError("deuxième niveau accepté")
+${finish("1")}`)]);
+  } }, selector, undefined, { cwd: root, maxDepth: 1, maxModelCalls: 1, resourceDiscovery: "none",
+    childKernel: { ...launcher, async start(launch) {
+      launches.push(launch.agentId);
+      return (process.env.OCTAVE_TEST_GONDOLIN === "1" ? launcher : localKernel).start(launch);
+    } },
+  });
+  try {
+    const answer = await session.runTurn("parent");
+    assert.deepEqual(launches, ["child:1"]);
+    assert.equal(JSON.parse(answer).artifact.value, 1);
+  } finally { await session.close(); }
+});
+
 test("Le lanceur enfant reçoit run et fork, sans délégation secondaire ni repli local", async t => {
   const root = mkdtempSync(join(tmpdir(), "octave-enfants-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -423,6 +524,13 @@ assert 'decide' not in globals()
 if 'marker' in globals():
     assert 'unavailable' in repr(classify)
 assert 'spawn' not in dir(task)
+from harness_task import Task
+try:
+    await Task().spawn('interdit')
+except RuntimeError as error:
+    assert 'Leaf agent' in str(error), error
+else:
+    raise AssertionError('délégation filtrée acceptée')
 from harness_decide import decide as imported
 for operation in (lambda: imported.models(), lambda: repl.image('x.png')):
     try:
@@ -437,6 +545,7 @@ ${finish(request === "branche" ? "marker" : "1")}`)]);
     const request = event.event as { event: string; data?: { authorize?: unknown } };
     if (request.event === "host_request" && request.data?.authorize !== undefined) traced.push(request.data.authorize);
   }, childKernel: {
+    delegation: "same-workspace",
     async start() { throw new Error("Lancement sans filtre"); },
     async startAuthorized(launch, authorize) {
       const check = (operation: string, name: string) => authorize(launch, { type: "filesystem", operation, path: `/tmp/workspace/${name}` });

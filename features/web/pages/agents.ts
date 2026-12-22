@@ -29,6 +29,12 @@ export class AgentsView {
   }
   rowState(name: string) { return this.row(name).locator(".agent-status"); }
   get rowNames() { return this.app.sessionPanel.locator(".agent-name"); }
+  get children() { return this.app.sessionPanel.getByRole("navigation", { name: "Subagents" }); }
+  get childNames() { return this.children.locator(".agent-name"); }
+  child(name: string) { return this.children.getByRole("button").filter({ has: this.page.getByText(name, { exact: true }) }); }
+  parent(name: string) {
+    return this.app.sessionPanel.getByRole("navigation", { name: "Agent path" }).getByRole("button", { name, exact: true });
+  }
   get workerThread() { return this.app.sessionPanel.getByRole("region", { name: "Agent thread" }); }
   get title() { return this.app.sessionPanel.getByRole("heading", { level: 2 }); }
   get readOnly() { return this.app.sessionPanel.getByText(/^Read only/); }
