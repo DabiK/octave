@@ -98,11 +98,17 @@ export function Agents({ store, state, agentId, live, onSelect, onOpenCells }: P
     }
     previous.current = agentId;
   }, [agentId, agent?.id]);
+  const rows = agentRows(state);
+  const children = agent ? rows.filter(row => row.parentId === agent.id) : [];
   const parent = agent?.parentId && agent.parentId !== "main" ? state.agents[agent.parentId] : undefined;
   if (agent) return (
     <div class="view agent-detail">
+      <nav class="agent-path" aria-label="Agent path">
+        <button ref={back} onClick={() => onSelect()}>All agents</button>
+        {parent && <><ChevronRight /><button title={parent.name} onClick={() => onSelect(parent.id)}>{parent.name}</button></>}
+        <ChevronRight /><span aria-current="page" title={agent.name}>{agent.name}</span>
+      </nav>
       <header class="agent-heading">
-        <button ref={back} class="icon-btn" aria-label="All agents" title="All agents" onClick={() => onSelect()}><ChevronRight /></button>
         <AgentMark agent={agent} />
         <div class="agent-identity">
           <h2>{agent.name}</h2>
@@ -111,12 +117,21 @@ export function Agents({ store, state, agentId, live, onSelect, onOpenCells }: P
         </div>
         {onOpenCells && agent.cells > 0 && <button class="btn" onClick={() => onOpenCells(agent.id)}>{plural(agent.cells, "cell")}</button>}
       </header>
+      {children.length > 0 && <nav class="agent-children" aria-label="Subagents">
+        <div>Subagents · {children.length}</div>
+        {children.map(child => (
+          <button key={child.id} onClick={() => onSelect(child.id)}>
+            <AgentMark agent={child} /><span class="agent-name">{child.name}</span>
+            <AgentStatus agent={child} /><ChevronRight />
+          </button>
+        ))}
+      </nav>}
       <Thread key={agent.id} store={store} state={state} agentId={agent.id} live={live} onOpenCells={onOpenCells} onOpenAgent={onSelect} />
-      <div class="agent-foot">Read only · Instructions come from {parent
-        ? <button onClick={() => onSelect(parent.id)}>{parent.name}</button> : "the main session"}</div>
+      <div class="agent-foot">Read only · Instructions come from {parent?.name ?? "the main session"}</div>
     </div>
   );
-  const rows = agentRows(state);
+  const counts = new Map<string, number>();
+  for (const row of rows) if (row.parentId) counts.set(row.parentId, (counts.get(row.parentId) ?? 0) + 1);
   const active = rows.filter(working);
   const finished = rows.filter(a => !working(a)).reverse().sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""));
   const group = (label: string, agents: AgentInfo[]) => agents.length > 0 && (
@@ -132,6 +147,7 @@ export function Agents({ store, state, agentId, live, onSelect, onOpenCells }: P
               <span class="agent-preview">{store && working(item) && state.streaming[item.id]
                 ? <StreamingPreview store={store} id={item.id} /> : cleanPreview(preview(state, item))}</span>
               {parent && <span class="agent-parent">From {parent.name}</span>}
+              {counts.has(item.id) && <span class="agent-parent">{plural(counts.get(item.id)!, "subagent")}</span>}
             </span>
             <span class="agent-timing"><AgentStatus agent={item} />
               {item.endedAt ? ago(item.endedAt, now) : item.cells ? plural(item.cells, "cell") : null}

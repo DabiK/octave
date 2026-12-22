@@ -11,8 +11,8 @@ const repl = (displayChars: number) => `Python previews show up to ${displayChar
 const imageInstruction = `await repl.image("capture.png") attaches a local image to your next decision only if the model supports images.`;
 const diskInstruction = "Each agent has its own Python session and the same access to the local filesystem.";
 
-const sandbox = "Child agents can only see their own directory in the project. They cannot delegate or use repl.image.";
-const filter = "You can restrict a child with authorize=function on task.spawn, task.run or task.fork. Only True grants permission, within the host’s limits. This filter disables decide for that child. See help(task.spawn).";
+const sandbox = "Child agents can only see their own directory in the project. They cannot use repl.image.";
+const filter = "You can restrict a child with authorize=function on task.spawn, task.run or task.fork. Only True grants permission, within the host’s limits. This filter disables delegation and decide for that child. See help(task.spawn).";
 
 const environment = (images: boolean, filtered: boolean) => `From Python, r = await bash('git status --short', timeout=30) gives r.exit_code, r.output (merged stdout and stderr) and r.duration in seconds. A nonzero exit code is a recoverable result. Keep r in Python and display useful excerpts. The default timeout is 600 seconds. After TimeoutError, narrow the scope before retrying. cd affects only that shell command. os.chdir changes Python's working directory. See help(bash).
 For a long command, j = await process.start("command") returns immediately. Use await j.status(), await j.tail(30), await j.wait(timeout=30), await j.stop(), await process.list(). await j.notify_on_exit() notifies you on the next call without waking you. Processes remain local to the running Python session. ${images ? imageInstruction : "repl.image is unavailable here."}
@@ -48,7 +48,7 @@ export const WORKER_INSTRUCTIONS = workerInstructions("You are a leaf agent. Rec
 export const MANAGER_INSTRUCTIONS = workerInstructions("To coordinate distinct steps (development followed by review), use task.run with an explicit objective for each child. Your children are leaf agents.");
 
 export const DELEGATION_API = `await task.request() retrieves the request. r = await task.run() assigns it to a fresh worker and waits for the result. To work in parallel, use h = await task.spawn('mission'), then after your independent work, r = await task.wait(h) waits indefinitely for the result, even for a long task. Setting timeout= in seconds returns the current state on expiry, possibly running. await task.collect(h) reads it immediately. await task.list() lists your children.
-Set cwd= to an existing directory. await task.steer(h, "correction") redirects an active child. await task.cancel(h) stops it. await task.delete(h) also removes it. With keep=True, task.follow_up(h, "follow-up") restarts the worker after submission during this request, keeping a slot occupied. See help(task.spawn) and help(task.wait).
+await task.steer(h, "correction") redirects an active child. await task.cancel(h) stops it. await task.delete(h) also removes it. With keep=True, task.follow_up(h, "follow-up") restarts the worker after submission during this request, keeping a slot occupied. See help(task.spawn) and help(task.wait).
 wait_any also accepts worker handles. Read r.status, r.artifact, r.checks and r.remaining. For error or cancelled, check r.error. For unstructured, read r.answer_text.
 Fresh workers can be routed by mission when routing is available, otherwise they inherit the parent model. Inspect h.model, h.routing, r.model and r.routing. Workers inherit reasoning effort unless you set thinking='low' (off to max). await task.models(query='specific need', limit=8) lists configured models. Use model='provider/model' for the exact selector.
 Set team_brief='visible mission' at launch to share the mission and enable messaging. Within your own permissions, grant the necessary access with access={'data':'read'}. Without access, the child has no access to shared spaces.`;
@@ -107,6 +107,7 @@ export function agentInstructions(role: AgentRole, options: InstructionOptions):
     options.reminders && reminders(spaces),
     role !== "solo" && (options.sandbox ? sandbox : diskInstruction),
     guest && "Use paths relative to the guest directory. The parent’s absolute paths and guides may be inaccessible.",
+    guest && role === "manager" && "Each worker gets a separate sandbox with the same project directory. Omit cwd.",
     role !== "solo" && team,
     role === "leaf" && "await task.request() retrieves your mission.",
     !root && (options.report ? "Your mission is visible. await team.report('progress') publishes your progress." : "This mission has no team_brief. team.report is unavailable."),
@@ -124,6 +125,7 @@ export function agentInstructions(role: AgentRole, options: InstructionOptions):
     delegates && DELEGATION_API,
     principal && FORK_API,
     principal && (options.leafChildren ? "Your children cannot delegate." : "A fresh worker can launch leaf workers."),
+    delegates && !guest && "Set cwd= to an existing directory.",
     principal && options.sandbox && "cwd must stay within the project.",
     principal && options.authorize && filter,
     options.completion && delegates && handoff,

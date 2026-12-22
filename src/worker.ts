@@ -23,6 +23,8 @@ interface Assignment {
   parentId: string;
   depth: number;
   cwd: string;
+  /** Chemin du montage tel que le voit le parent si celui-ci est invité. */
+  parentCwd?: string;
   model: Model<Api>;
   effort: ModelThinkingLevel;
   teamBrief?: string;
@@ -70,6 +72,7 @@ export class Worker {
   cause?: Error;
   launch?: AbortController;
   runtime?: PythonRuntime;
+  resourcePrompt = "";
   agent?: Agent;
   variablesObserved?: true;
   reminders?: Reminders;
@@ -95,11 +98,13 @@ export class Worker {
   markRead() { this.handoff.known = true; }
   acknowledge(id: unknown) { this.handoff.acknowledge(id); }
 
+  get sessionDir() { return this.assignment.parentCwd ?? this.assignment.cwd; }
+
   snapshot() {
-    const { cwd, model, routing } = this.assignment;
+    const { model, routing } = this.assignment;
     const { answer } = this.handoff;
     return {
-      rlm_child_id: this.id, session_name: this.name, session_dir: cwd,
+      rlm_child_id: this.id, session_name: this.name, session_dir: this.sessionDir,
       model: `${model.provider}/${model.id}`, routing,
       status: this.status, settled: this.status !== "running",
       answer_text: answer ?? null, answer_preview: answer?.slice(0, 256) ?? null,

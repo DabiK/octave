@@ -107,3 +107,25 @@ Fonctionnalité: Sous-agents de la session
     Alors le fil annonce « testeur is working… » à la place de « Thinking… »
     Quand je recharge la page pendant le tour
     Alors le fil annonce « testeur is working… » à la place de « Thinking… »
+
+  Scénario: descendre dans les délégations d’un agent puis remonter à sa conversation
+    Étant donné un principal qui lance pendant son tour :
+      | agent    | lancé par | sorte      | modèle          |
+      | backend  | principal | délégation | openai/gpt-mini |
+      | frontend | principal | délégation | openai/gpt-mini |
+      | api      | backend   | délégation | openai/gpt-mini |
+      | tests    | backend   | délégation | openai/gpt-mini |
+      | styles   | frontend  | délégation | openai/gpt-mini |
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « Prépare la livraison »
+    Et j'ouvre l'agent « backend » dans le panneau Agents
+    Alors ses seuls sous-agents sont « api » et « tests »
+    Quand l'agent « tests » échoue
+    Alors son sous-agent « tests » est à « Failed »
+    Quand je descends dans la conversation du sous-agent « api »
+    Alors le panneau titre la conversation « api »
+    Et le chemin des agents indique « backend » comme parent
+    Quand je recharge la page pendant le tour
+    Et je remonte à l'agent « backend »
+    Alors le panneau titre la conversation « backend »
+    Et ses seuls sous-agents sont « api » et « tests »

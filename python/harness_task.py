@@ -191,14 +191,14 @@ For method details, use help(task.spawn)."""
         Omit objective to forward the exact request. Omit model to route or inherit. Inspect h.model, h.routing.
         thinking: off, minimal, low, medium, high, xhigh, max. Omit to inherit.
         keep=True keeps the worker available for task.follow_up during this request and occupies a slot.
-        cwd selects an existing directory, absolute or relative to the parent's initial directory.
+        cwd selects an existing directory. From a sandbox, omit cwd to reuse the same mount in a separate VM.
         Set team_brief at launch to make the mission visible to the team.
         access={'data': 'read'} grants read access within the limits of your shared.permissions.
 
         authorize(action) is an optional main-agent filter for spawn, run and fork.
         It requires a compatible sandbox. Only True grants permission, subject to host restrictions.
         Without a filter, a child in the Gondolin VM can modify its directory and access the public web.
-        A filtered child lacks decide because its data would leave via the host, bypassing the filter.
+        A filtered child cannot delegate or use decide, which would bypass the filter.
         The function (def or async def) is copied at launch and runs in a dedicated host-side Python
         process outside your REPL. If a decision takes over 2 seconds, the filter stops granting access.
         Use a fast, self-contained function with no side effects, secrets or calls to task.
@@ -430,7 +430,7 @@ def bind_task(role, authorize, sandbox):
         ManagerTask.spawn.__doc__ = _spawn_doc.partition("        authorize(action)")[0] + f"        authorize unavailable ({reason})."
         Task.fork.__doc__ = _fork_doc + f"\n        authorize unavailable ({reason})."
     if sandbox:
-        ManagerTask.spawn.__doc__ += "\n        cwd must stay inside the project. The child cannot delegate."
+        ManagerTask.spawn.__doc__ += "\n        cwd must stay inside the project."
     return task
 
 

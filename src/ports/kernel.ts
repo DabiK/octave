@@ -35,6 +35,8 @@ export interface KernelLaunch {
 export interface KernelLauncher {
   /** Nom de l’environnement pour le journal (gondolin…). */
   readonly sandbox?: string;
+  /** Chaque lancement isole un nouveau kernel avec les mêmes droits sur le dossier initial. */
+  readonly delegation?: "same-workspace";
   start(launch: KernelLaunch): Promise<KernelProcess>;
   /** Lancement sans repli : l’adaptateur doit cumuler les droits hôte et ce filtre supplémentaire. */
   startAuthorized?(launch: KernelLaunch, authorize: Authorize): Promise<KernelProcess>;

@@ -286,3 +286,23 @@ Then("le chat conserve les deux remises {texte} et {texte} dans cet ordre", asyn
 When("un sous-agent démarre dans la session en arrière-plan", function (this: OctaveWorld) {
   admitWorker(this.engine, { id: "child:1", name: "tests" });
 });
+
+Then("ses seuls sous-agents sont {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string) {
+  await expect(view(this).childNames).toHaveText([first, second]);
+});
+
+Then("son sous-agent {texte} est à {texte}", async function (this: OctaveWorld, name: string, status: string) {
+  await expect(view(this).child(name)).toContainText(status);
+});
+
+When("je descends dans la conversation du sous-agent {texte}", async function (this: OctaveWorld, name: string) {
+  await view(this).child(name).click();
+});
+
+Then("le chemin des agents indique {texte} comme parent", async function (this: OctaveWorld, name: string) {
+  await expect(view(this).parent(name)).toBeVisible();
+});
+
+When("je remonte à l'agent {texte}", async function (this: OctaveWorld, name: string) {
+  await view(this).parent(name).click();
+});

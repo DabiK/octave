@@ -243,7 +243,7 @@ function run(vm: VM, { signal, snapshot, cwd, isolatedRoot, sessionId }: KernelL
   };
 }
 
-export function gondolinKernel(options: Options): Required<KernelLauncher> {
+export function gondolinKernel(options: Options) {
   async function start(launch: KernelLaunch, filter?: Authorize) {
     launch.signal?.throwIfAborted();
     const vm = await VM.create(vmOptions(options, launch, filter));
@@ -255,5 +255,5 @@ export function gondolinKernel(options: Options): Required<KernelLauncher> {
       throw error;
     }
   }
-  return { sandbox: "gondolin", start, startAuthorized: start };
+  return { sandbox: "gondolin", start, startAuthorized: start } satisfies KernelLauncher;
 }

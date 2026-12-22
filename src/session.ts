@@ -180,10 +180,14 @@ function causeOf(error: Error, phase: WorkerPhase | undefined): Record<string, u
   };
 }
 
+function canDelegate(launcher: KernelLauncher | undefined) {
+  return !launcher || launcher.delegation === "same-workspace";
+}
+
 export interface SessionOptions {
   /** CLI sessions install a router. Embedded clients can provide their own config or stay offline. */
   routing?: WorkerRouter | (() => WorkerRouter);
-  /** Enfants seulement. Un lanceur explicite n’autorise ni repli local ni délégation depuis l’invité. */
+  /** Enfants seulement. Aucun repli local. Le lanceur doit autoriser explicitement la délégation. */
   childKernel?: KernelLauncher;
   /** Désactivation explicite pour les comparaisons hors rappels. */
   reminders?: boolean;
@@ -343,7 +347,7 @@ export class AgentSession {
       discovery: options.discovery ?? discoveryEnabled(),
       role: this.subagents === "enabled" ? "main" : "solo", identity: "main", access: this.shared.permissions("main"),
       reminders: !!this.turn.reminders, widgets: !!this.widgets, compaction: !!compaction, sandbox: options.childKernel ? "parent" : undefined,
-      authorize: !!options.childKernel?.startAuthorized, leafChildren: !!options.childKernel || options.maxDepth === 1,
+      authorize: !!options.childKernel?.startAuthorized, leafChildren: options.maxDepth === 1 || !canDelegate(options.childKernel),
     };
     this.compaction = compaction;
     this.runtime = runtime;
@@ -1296,11 +1300,16 @@ export class AgentSession {
     if (data.keep !== undefined && typeof data.keep !== "boolean") throw new AgentRunError("keep must be a boolean.");
     const base = owner?.assignment.cwd ?? this.runtime.cwd;
     if (data.cwd !== undefined && (typeof data.cwd !== "string" || !data.cwd.trim())) throw new AgentRunError("Invalid child working directory.");
-    let cwd = typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
+    // Une VM ne choisit jamais de chemin hôte. Réutiliser le montage du manager tel quel.
+    const guestCwd = owner && this.options.childKernel ? owner.runtime?.process.guestCwd ?? "." : undefined;
+    if (guestCwd && data.cwd !== undefined && data.cwd !== "." && data.cwd !== guestCwd) {
+      throw new AgentRunError("Sandboxed workers must use their initial workspace. Omit cwd.");
+    }
+    let cwd = !guestCwd && typeof data.cwd === "string" ? resolve(base, data.cwd) : base;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new AgentRunError("Child working directory not found.");
     if (this.options.childKernel) {
       cwd = realpathSync(cwd);
-      const path = relative(realpathSync(base), cwd);
+      const path = relative(guestCwd ? base : realpathSync(base), cwd);
       if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
         throw new AgentRunError("The child's working directory must stay within the project.");
       }
@@ -1336,7 +1345,7 @@ export class AgentSession {
     }
     const model = this.access.resolve(selector);
     const child = new Worker({
-      id: `child:${++this.sequence}`, name, cwd, parentId: owner?.id ?? "main", depth: (owner?.assignment.depth ?? 0) + 1,
+      id: `child:${++this.sequence}`, name, cwd, parentCwd: guestCwd, parentId: owner?.id ?? "main", depth: (owner?.assignment.depth ?? 0) + 1,
       model, effort, routing, costOwner: owner?.assignment.costOwner ?? attempt, teamBrief: brief,
     }, { keep: data.keep === true, attempt });
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
@@ -1347,7 +1356,7 @@ export class AgentSession {
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotices.push(`[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
     child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.events.wake());
-    return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${model.provider}/${model.id}`, routing };
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.sessionDir, model: `${model.provider}/${model.id}`, routing };
   }
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
@@ -1393,7 +1402,7 @@ export class AgentSession {
       base: owned ? "tip" : data.at, model: `${this.model.provider}/${this.model.id}`, objective: data.objective,
       ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     child.done = this.runChild(child, data.objective, filter, { base, owned }).finally(() => this.turn.events.wake());
-    return { rlm_child_id: child.id, name: child.name, session_dir: child.assignment.cwd, model: `${this.model.provider}/${this.model.id}`,
+    return { rlm_child_id: child.id, name: child.name, session_dir: child.sessionDir, model: `${this.model.provider}/${this.model.id}`,
       kind: "fork", workspace: workspace ? "isolated" : "shared", skipped: base.snapshot.skipped };
   }
 
@@ -1431,7 +1440,8 @@ export class AgentSession {
         const { authorize } = authorizer;
         launcher = { start: launch => filter.start(launch, authorize) };
       }
-      const leaf = !!fork || !!launcher || depth >= (this.options.maxDepth ?? 2);
+      // Un filtre ne peut jamais être perdu par une nouvelle délégation.
+      const leaf = !!fork || !!filter || !canDelegate(launcher) || depth >= (this.options.maxDepth ?? 2);
       child.phase = "kernel";
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
@@ -1447,7 +1457,7 @@ export class AgentSession {
         if (typeof data.type === "string" && ["shared.", "team.", "compaction.", "decide."].some(prefix => (data.type as string).startsWith(prefix))) {
           return this.handle(data, signal, child);
         }
-        if (!fork && !launcher) return this.handle(data, signal, child);
+        if (!leaf) return this.handle(data, signal, child);
         throw new AgentRunError("Leaf agent: recursive delegation and host services are unavailable.");
       }, cwd, hooks.observe, {
         displayChars: this.options.replDisplayChars,
@@ -1493,15 +1503,22 @@ export class AgentSession {
           sessionId: this.options.forkSession === "fresh" ? undefined : this.agent.sessionId, callScope: child.id };
       }
       child.phase = "resources";
-      const resources = fork || cwd === this.runtime.cwd ? this.resources :
-        await loadAgentResources(cwd, this.options.resourceDiscovery ?? "project", true);
+      // Le manager et son enfant partagent le montage. Ne pas redécouvrir depuis l’hôte
+      // des consignes ou des liens que l’invité aurait modifiés entre les deux lancements.
+      if (child.assignment.parentCwd !== undefined) {
+        child.resourcePrompt = this.turn.workers.get(child.parentId)?.resourcePrompt ?? "";
+      } else {
+        const resources = fork || cwd === this.runtime.cwd ? this.resources :
+          await loadAgentResources(cwd, this.options.resourceDiscovery ?? "project", true);
+        child.resourcePrompt = resources.prompt;
+      }
       if (child.status !== "running") return;
       child.phase = "agent";
       const instructions = branch && !launcher
         ? (model: Model<Api>) => this.mainInstructions(model, !profile.discovery)
         : (model: Model<Api>) => agentInstructions(profile.role, {
         ...profile, spaces: Object.keys(profile.access).length > 0, images: model.input.includes("image"),
-        displayChars: child.runtime!.displayChars, completion: true, resources: resources.prompt,
+        displayChars: child.runtime!.displayChars, completion: true, resources: child.resourcePrompt,
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
       });
       const stream = costOwner?.meter(this.access.stream) ?? this.access.stream;
