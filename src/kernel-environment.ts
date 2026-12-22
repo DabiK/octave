@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { SESSION_ID_PATTERN } from "./session-log.ts";
@@ -8,6 +8,21 @@ import { SESSION_ID_PATTERN } from "./session-log.ts";
 const outer = process.env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL;
 if (outer) for (const name of ["TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"])
   if (process.env[name]?.startsWith(dirname(outer) + sep)) delete process.env[name];
+
+const marker = ".octave-runtime";
+
+function ownedDirectory(path: string) {
+  const stat = lstatSync(path);
+  return stat.isDirectory() && (!process.getuid || stat.uid === process.getuid());
+}
+
+function scratch(prefix: string) {
+  const path = mkdtempSync(prefix);
+  try {
+    writeFileSync(join(path, marker), "", { flag: "wx", mode: 0o600 });
+    return path;
+  } catch (error) { rmSync(path, { recursive: true, force: true }); throw error; }
+}
 
 /**
  * Efface les dossiers `<prefix><pid>-…` dont l'hôte est mort sans pouvoir le faire (SIGKILL, coupure).
@@ -20,12 +35,14 @@ function removeOrphans(parent: string, prefix: string) {
   // Un ménage impossible ou incomplet n'empêche pas Python de démarrer : le reste attendra le lancement suivant.
   try { names = readdirSync(parent); } catch { return; }
   for (const name of names) {
-    const pid = name.startsWith(prefix) && /^(\d+)-/.exec(name.slice(prefix.length))?.[1];
+    const pid = name.startsWith(prefix) && /^(\d+)-[a-zA-Z0-9]{6}$/.exec(name.slice(prefix.length))?.[1];
     if (!pid) continue;
     try { process.kill(Number(pid), 0); continue; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue; }
     const path = join(parent, name);
-    try { if (!process.getuid || lstatSync(path).uid === process.getuid()) rmSync(path, { recursive: true, force: true }); }
+    try {
+      if (ownedDirectory(path) && lstatSync(join(path, marker)).isFile()) rmSync(path, { recursive: true, force: true });
+    }
     catch { /* Un autre Octave nettoie peut-être en même temps. */ }
   }
 }
@@ -36,11 +53,15 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
   if (!isAbsolute(home)) throw new Error("Python: HOME must be an absolute path.");
   // Creating a private child also verifies that the effective HOME is writable.
   // Pas dans le dossier temporaire du système : il purge les fichiers inactifs, même ceux d'une session ouverte.
-  const runtime = join(home, ".octave", "runtime");
-  mkdirSync(runtime, { recursive: true, mode: 0o700 });
-  removeOrphans(runtime, "");
+  const octave = join(home, ".octave"), runtime = join(octave, "runtime");
+  mkdirSync(octave, { recursive: true, mode: 0o700 });
+  // Un lien vers un répertoire externe ne permet pas d'en déduire la propriété du contenu.
+  const local = ownedDirectory(octave);
+  if (local) mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  const managed = local && ownedDirectory(runtime);
+  if (managed) removeOrphans(runtime, "");
   if (process.platform !== "win32") removeOrphans("/tmp", "octave-pw-");
-  const directory = mkdtempSync(join(runtime, `${process.pid}-`));
+  const directory = scratch(managed ? join(runtime, `${process.pid}-`) : join(home, ".harness-runtime-"));
   const journal = join(directory, "processes.jsonl");
   let shortDirectory: string | undefined;
   function removeDirectories() {
@@ -56,7 +77,7 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
     if (shell && !isAbsolute(shell)) throw new Error("Python: the configured shell must be an absolute path.");
     // Le socket Unix de la CLI est limité à 103 octets, suffixe de Playwright inclus.
     if (process.platform !== "win32" && Buffer.byteLength(join(directory, "playwright")) > 60)
-      shortDirectory = mkdtempSync(`/tmp/octave-pw-${process.pid}-`);
+      shortDirectory = scratch(`/tmp/octave-pw-${process.pid}-`);
     const env: NodeJS.ProcessEnv = {
       PATH: binDir + delimiter + (source.PATH ?? (process.platform === "win32" ? `${source.SYSTEMROOT ?? source.SystemRoot}\\System32` : "/usr/local/bin:/usr/bin:/bin")),
       OCTAVE_PLAYWRIGHT_HOME: join(shortDirectory ?? directory, "playwright"),

@@ -15,6 +15,13 @@ async def wait_request(operation, data):
         raise
 
 
+async def acknowledge(handoffs):
+    """Acknowledge only delivered rounds, even after a concurrent delete or follow-up."""
+    from rlm.repl import current_cell_id
+    if handoffs:
+        await host_request("task.ack", {"handoffs": handoffs, "cell": current_cell_id()})
+
+
 class Event(NamedTuple):
     source: object
     result: object
@@ -50,9 +57,7 @@ async def wait_any(*sources, timeout=None):
             if future in done:
                 result = future.result()
                 if hasattr(source, "rlm_child_id"):
-                    # The host marks only the returned handoff as read.
-                    from harness_task import task
-                    await task.collect(source)
+                    await acknowledge({result._worker_id: result._handoff_id})
                 return Event(source, result)
     finally:
         for future in waits:

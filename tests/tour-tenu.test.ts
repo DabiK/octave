@@ -578,3 +578,24 @@ print("fusion faite")` }, "je n'ai rien lu", "annoncée"], { cwd: repository(), 
   assert.match(r.seen[1]!, /fusion faite/);
   assert.match(r.seen[2]!, /\[Worker branche finished/);
 });
+
+test("Une collecte rlm annulée pendant la cellule laisse la remise à annoncer", slow, async t => {
+  const r = await rig(t, [{ code: `import asyncio, pathlib
+from rlm import rlm
+${spawn.code}
+pending = asyncio.create_task(rlm.collect("analyste", timeout_ms=10000))
+await asyncio.sleep(0)
+pending.cancel()
+await asyncio.gather(pending, return_exceptions=True)
+assert pending.cancelled()
+pathlib.Path("go").touch()
+while (await task.list())[0].status == "running": await asyncio.sleep(0.02)
+await asyncio.sleep(0.1)
+print("cancelled")` }, "en attente", "annoncé"], { worker: `import asyncio, pathlib
+while not pathlib.Path("go").exists(): await asyncio.sleep(0.02)
+${finish()}` });
+  const answer = await r.turn();
+  assert.match(r.seen[1]!, /\[stdout\]\\ncancelled/);
+  assert.equal(answer, "annoncé");
+  assert.match(r.seen[2]!, /\[Worker analyste finished/);
+});

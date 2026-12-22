@@ -524,11 +524,14 @@ async def collect(
         raise TypeError(
             f"targets must be None, a target, or a list of targets, got {type(targets).__name__}"
         )
-    payload = await host_request("rlm.collect", {"targets": selectors, "timeout_ms": timeout_ms})
+    from harness_wait import acknowledge, wait_request
+    payload = await wait_request("rlm.collect", {"targets": selectors, "timeout_ms": timeout_ms, "peek": True})
     results = payload.get("results")
     if not isinstance(results, list):
         raise RuntimeError("rlm.collect returned an invalid results list")
-    return [_child_result_from_payload(entry) for entry in results]
+    decoded = [_child_result_from_payload(entry) for entry in results]
+    await acknowledge({row["rlm_child_id"]: row["handoffId"] for row in results if row.get("handoffId")})
+    return decoded
 
 
 RLM_PROGRESS_NOTE_MAX_LENGTH = 512
