@@ -201,8 +201,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       if (options.maxModelCalls !== undefined && budget.used + 2 > options.maxModelCalls) return;
       const previous = options.compaction!.status().current;
       const messages = await transform(agent.state.messages, streamOptions?.signal, true, !!images);
-      const publication = options.compaction!.status();
-      if (publication.status !== "published" || publication.current === previous) return;
+      if (options.compaction!.status().current === previous) return;
       const reduced = withEnvironment(normalizeContext({ messages }), currentModel, cwd ?? null, guestRoot, instructions(currentModel));
       return callStream("agent", [currentModel, reduced, streamOptions], { notices, images });
     } : undefined;
