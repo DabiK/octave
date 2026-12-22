@@ -43,7 +43,7 @@ voit que le début et la fin de ses sorties. Octave compte cette place avec les
 jetons mesurés par le fournisseur au dernier appel, car un tableau de nombres en
 demande environ deux fois plus que l’estimation. Les
 demandes protégées restent entières pour l’agent. Au-delà de 2 048 jetons
-estimés ou de 10 % de la fenêtre, seule leur référence est dupliquée pour le
+estimés ou de 5 % de la fenêtre, seule leur référence est dupliquée pour le
 résumeur. Une synthèse peut omettre des détails. Les sources restent lisibles
 avec `compaction.read_json`.
 

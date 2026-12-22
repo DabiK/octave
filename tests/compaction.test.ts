@@ -210,7 +210,7 @@ const small = { contextWindow: 24_000, thresholdTokens: undefined, reserveTokens
 /** Le fournisseur compte l'historique jusqu'à la dernière réponse de l'agent. */
 function counted(service: CompactionService, messages: AgentMessage[]) {
   const at = messages.findLastIndex(message => message.role === "assistant"), last = messages[at] as AssistantMessage;
-  last.usage = { ...last.usage, input: dense(service.resumeMessages(messages.slice(0, at + 1))), output: 0 };
+  last.usage = { ...last.usage, input: dense(service.resumeMessages(messages.slice(0, at))), output: dense([last]) };
   service.agentCallEnded(last);
 }
 
@@ -264,6 +264,41 @@ test("un passage suivant sans rien à retirer, ou en échec, garde la synthèse 
     // Un appel payé reste compté. Sinon, rien à signaler après une réussite.
     assert.equal(f.service.archive.list().filter(row => row.kind === "compaction_refused").length, failing ? 1 : 0);
   }
+});
+
+test("de longues demandes gardées laissent au résumeur la place de répondre", async t => {
+  const f = fixture({ ...small, keeps: message => message.role === "user" }); t.after(f.close);
+  const messages = base();
+  for (let n = 0; n < 3; n++) messages.push({ role: "user", content: "w".repeat(8000), timestamp: n + 1 });
+  for (let n = 0; n < 5; n++) messages.push(...batch(`lecture-${n}`, "x".repeat(4000)));
+  counted(f.service, messages);
+  await f.service.transform(messages, undefined, async request => request.maxTokens! < 4096
+    ? assistant([], "length") : assistant([{ type: "text", text: "Continuer." }]));
+  assert.equal(f.service.status().status, "published", f.service.status().reason);
+});
+
+test("un secours vise assez bas pour un lot plus dense que la mesure", async t => {
+  const f = fixture({ ...small, contextWindow: 32_000 }); t.after(f.close);
+  // Prose à quatre caractères par jeton, puis un lot jamais mesuré à deux.
+  const tokens = (messages: readonly unknown[]) => { const text = JSON.stringify(messages); return Math.ceil((text.length + (text.match(/x/g)?.length ?? 0)) / 4); };
+  const messages = [...base(), ...batch("prose", "w".repeat(23_000)), ...batch("dense", "x".repeat(17_000), 4)];
+  assert.ok(tokens(messages) > 32_000);
+  const view = await f.service.transform(messages, undefined, summary, { recovery: true });
+  assert.ok(tokens(view) <= 32_000, `vue de ${tokens(view)} jetons`);
+});
+
+test("un /compact reçu entre deux passages est une nouvelle demande : son refus se voit", async () => {
+  const events: string[] = [];
+  let asked = false;
+  const service: CompactionService = new CompactionService({ objective: "Mission", ...small, contextWindow: 32_000 }, [], async () => {
+    if (!asked) { asked = true; service.request("user", "garde les ports"); }
+    return { names: [], omitted: 0 };
+  }, event => { events.push(event.type); });
+  const messages = [...base(), ...batch("ancien", "x".repeat(4000)), { role: "user", content: "x".repeat(56_000), timestamp: 1 } as AgentMessage, ...batch("recent", "Continue")];
+  counted(service, messages);
+  await service.transform(messages, undefined, summary);
+  assert.equal(service.status().status, "refused");
+  assert.equal(events.filter(type => type === "compaction_refused").length, 1);
 });
 
 test("vue résumeur : sortie outil bornée tête/queue, sans details dupliqué, archive et messages exacts", async t => {

@@ -265,7 +265,7 @@ test("le chat et le moteur activent la compaction par défaut", limits, async t 
     }
     switch (++calls) {
       case 1: return reply(model, "Première réponse");
-      case 2: return reply(model, "Réponse entière du deuxième tour " + "x".repeat(14_000), 8000);
+      case 2: return reply(model, "Réponse entière du deuxième tour " + "x".repeat(14_000), 5000);
       case 3:
         assert.equal(`${model.provider}/${model.id}`, smaller);
         const text = JSON.stringify(context.messages);

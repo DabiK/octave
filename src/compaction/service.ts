@@ -77,6 +77,8 @@ interface TransformOptions {
   remainingCalls?: number;
   /** Jetons réels par jeton estimé, mesurés au premier passage : une fois l'historique remplacé, il n'y a plus de mesure. */
   density?: number;
+  /** Suite d'un passage publié, pour la même demande. */
+  later?: boolean;
 }
 type SnapshotNames = (signal?: AbortSignal) => Promise<PythonNames>;
 const unavailableNames = (id: string) => `[python-state snapshot ${id}] Python names at compaction are unavailable. No reliable list was retrieved. The namespace may still contain objects.`;
@@ -413,7 +415,7 @@ export class CompactionService {
   }
 
   async transform(messages: AgentMessage[], signal: AbortSignal | undefined, summarize: Summarize,
-    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity, density }: TransformOptions = {}): Promise<AgentMessage[]> {
+    { reserveLastCall, protectLatestTools, recovery, model, remainingCalls = Infinity, density, later = false }: TransformOptions = {}): Promise<AgentMessage[]> {
     signal?.throwIfAborted();
     const original = messages;
     messages = replayable(original);
@@ -427,7 +429,6 @@ export class CompactionService {
     const previous = () => this.view(messages, refs);
     const pending = this.pending;
     const trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
-    const later = density !== undefined;
     const real = (value: unknown) => Math.ceil(contextSize(value).estimatedTokens * (density ?? 1));
     let before: ContextGauge | undefined;
     let metrics: { durationMs: number; usage: Usage | null; requestedOutputTokens: number } | undefined;
@@ -446,10 +447,10 @@ export class CompactionService {
       if (!recovery && !pending && attempt === this.lastAttempt) return view;
       const sizeBefore = contextSize(view);
       const { contextWindow, summaryTokens } = this.options;
-      // Mesurer sur ce que le fournisseur a compté : un lot juste reçu, seulement estimé, fausserait le rapport.
+      // Mesurer sur la dernière entrée comptée : un lot juste reçu n'est qu'estimé, et la réponse compte un raisonnement qui n'est pas rejoué.
       // Un dépassement prouve que la vue remplit au moins la fenêtre.
-      const counted = this.baseline ? messages.lastIndexOf(this.baseline.message) + 1 : 0;
-      density ??= Math.max(1, counted ? this.baseline!.tokens / contextSize(this.view(messages.slice(0, counted), refs)).estimatedTokens : 1,
+      const counted = this.baseline ? messages.lastIndexOf(this.baseline.message) : -1;
+      density ??= Math.max(1, counted > 0 ? (this.baseline!.tokens - this.baseline!.message.usage.output) / contextSize(this.view(messages.slice(0, counted), refs)).estimatedTokens : 1,
         recovery ? contextWindow / sizeBefore.estimatedTokens : 1);
       this.lastAttempt = attempt;
       this.pending = undefined;
@@ -523,7 +524,7 @@ export class CompactionService {
       // de doubler une entrée volumineuse dans chaque requête de synthèse.
       const requests = pinned.flatMap(group => group.messages.filter(m => m.role === "user").map(m => {
         const ref = refs.get(m)!;
-        return contextSize(m).estimatedTokens > Math.min(2048, this.options.contextWindow / 10)
+        return contextSize(m).estimatedTokens > Math.min(2048, contextWindow / 20)
           ? { ref, omitted: true } : { ref, content: m.content };
       }));
       const metadata = this.archive.clean({ objective: this.options.objective, requests,
@@ -551,7 +552,8 @@ export class CompactionService {
       const send = async (context: TranscriptContext) => {
         controller.signal.throwIfAborted();
         const inputSize = contextSize(context.messages);
-        const room = this.options.contextWindow - real(context.messages);
+        // Seule la conversation suit la densité mesurée : les demandes et le prompt de Pi sont du texte ordinaire.
+        const room = contextWindow - inputSize.estimatedTokens - Math.ceil((density! - 1) * serialization.projectedSize.estimatedTokens);
         if (room < Math.min(4096, this.options.reserveTokens, this.options.summaryTokens)) throw new Error("summary_input_over_budget");
         // L'estimation peut manquer un quart des jetons réels : ne demander que la moitié de la place restante.
         const maxTokens = Math.min(this.options.summaryTokens, Math.ceil(room / 2), model?.maxTokens ?? Infinity);
@@ -618,13 +620,15 @@ export class CompactionService {
       // cancellation after publication propagates; it is never a refusal.
       return this.afterPublication(candidate, messages, refs, sizeBefore.utf16, signal).finally(() => {
         this.report({ type: "compaction_finished", ...metrics, trigger, before,
-          after: this.measure(messages, () => contextSize(this.view(messages, refs)).estimatedTokens), instructions: Boolean(pending?.instructions) });
+          after: this.measure(messages, () => real(this.view(messages, refs))), instructions: Boolean(pending?.instructions) });
       }).then(view => {
         // Chaque passage retire au moins un groupe : la reprise sur le reste se termine toujours.
         // Garder un appel pour l'agent, après celui-ci et le suivant.
-        if (real(view) <= this.ceiling || remainingCalls < 3) return view;
+        // Un secours n'a droit qu'à un essai : il vise plus bas, car un lot jamais mesuré peut être plus dense.
+        if (real(view) <= (recovery ? Math.min(this.ceiling, contextWindow * 0.7) : this.ceiling) || remainingCalls < 3) return view;
+        const asked = this.pending !== undefined;
         this.pending ??= pending;
-        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1, density });
+        return this.transform(original, signal, summarize, { reserveLastCall, protectLatestTools, recovery, model, remainingCalls: remainingCalls - 1, density, later: !asked });
       });
     } catch (error) {
       const allowed = /^(review_reserved|archive_failed|aborted|incomplete_tool_batch|no_compactable_groups|retained_context_over_budget|summary_input_over_budget|summary_timeout|summary_aborted|summary_incomplete|summary_size_refused|projection_over_budget_or_not_smaller)$/;
