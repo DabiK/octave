@@ -256,8 +256,10 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       // Un envoi en cours de génération n'était pas dans le contexte de cette réponse.
       const lateBtw = options.btwInbox?.pending.length && late;
       // Un clic de widget qui demande le réveil de l'agent (`wake`) est repris dans le tour, mais ne corrige pas la demande :
-      // une remise prête part telle quelle, et le moteur ouvre le tour réveillé après celui-ci.
-      const lateWake = options.widgets?.wakePending && late && !options.completion!.submitted;
+      // une remise prête part telle quelle, et le moteur ouvre le tour réveillé après celui-ci. Trop proche du rappel
+      // précédent, il attend de même : dans le tour tenu, ou au repos.
+      const lateWake = options.widgets?.wakePending && options.widgets.wakeDelay(0) === 0 && late && !options.completion!.submitted;
+      if (lateWake) options.widgets!.markWake();
       if ((agent.hasQueuedMessages() || lateAnswer || lateBtw || lateWake) && !signal?.aborted) {
         options.completion!.reset();
         return { action: "continue" };

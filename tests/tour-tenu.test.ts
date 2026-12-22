@@ -16,6 +16,7 @@ import { SessionLog } from "../src/session-log.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { TeamMailbox } from "../src/team-mailbox.ts";
+import { WIDGET_WAKE_INTERVAL_MS } from "../src/widgets.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test" });
 const selector = "openai/gpt-6.3-astra";
@@ -455,6 +456,60 @@ test("Python du principal mort pendant l'attente ferme le tour sans appel du mod
   const closed = await Promise.race([turn.then(() => "rendu", (error: Error) => error.message), delay(8000).then(() => "toujours ouvert")]);
   assert.match(closed, /Python is unavailable/);
   assert.deepEqual([r.settled, r.seen.length], [["cancelled"], 2]);
+});
+
+test("Les clics de widget rappellent le principal avec le même espacement qu'au repos", slow, async t => {
+  const click = () => r.session.widgets!.deliver(r.session.widgets!.list()[0]!.id, "choix", null, true);
+  const r: Awaited<ReturnType<typeof rig>> = await rig(t, [{ code: `${spawn.code}\nw = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])` },
+    "j'attends", () => { click(); return "rafale lue"; }, "clic suivant lu", "prêt"], { options: { widgets: true } });
+  r.session.widgets!.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  for (let i = 0; i < 4; i++) { click(); await delay(20); }
+  // Un cinquième clic arrive pendant la génération, d'autres après : ils attendent l'intervalle.
+  await r.held("rafale lue");
+  for (let i = 0; i < 3; i++) { click(); await delay(150); }
+  await r.held("rafale lue");
+  assert.equal(r.seen.length, 3);
+  r.open();
+  assert.equal(await turn, "clic suivant lu");
+  assert.match(r.seen[3]!, /Widget event pending/, "l'appel suivant annonce les clics gardés");
+});
+
+test("Un clic gardé rappelle le principal quand l'intervalle est écoulé", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}\nw = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])` }, "j'attends", "clic lu", "prêt"], { options: { widgets: true } });
+  const widgets = r.session.widgets!;
+  widgets.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  (widgets as unknown as { lastWake: number }).lastWake = Date.now() - WIDGET_WAKE_INTERVAL_MS + 1200;
+  widgets.deliver(widgets.list()[0]!.id, "choix", null, true);
+  await delay(400);
+  assert.equal(r.seen.length, 2, "l'intervalle n'est pas écoulé");
+  await r.held("clic lu");
+  r.open();
+  assert.equal(await turn, "prêt");
+});
+
+test("Un clic déjà lu par une tâche de fond ne prive pas la rafale suivante de son regroupement", slow, async t => {
+  const r = await rig(t, [{ code: `${spawn.code}
+import asyncio
+w = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])
+async def lire():
+    while not w.events(): await asyncio.sleep(0.02)
+bg = asyncio.create_task(lire())` }, "j'attends", "rafale lue", "prêt"], { options: { widgets: true } });
+  const widgets = r.session.widgets!, click = () => widgets.deliver(widgets.list()[0]!.id, "choix", null, true);
+  widgets.connect(() => {}, () => {});
+  const turn = r.turn();
+  await r.held("j'attends");
+  click();
+  assert.ok(await r.until(() => !widgets.wakePending) && r.seen.length === 2, "lu par la tâche de fond, sans rappel");
+  await delay(500);
+  for (let i = 0; i < 3; i++) { click(); await delay(20); }
+  await r.held("rafale lue");
+  assert.equal(/Widget event pending · \S+ \((\d+)/.exec(r.seen[2]!)?.[1], "3");
+  r.open();
+  assert.equal(await turn, "prêt");
 });
 
 test("Un message de l'utilisateur rend au principal son plafond de workers", slow, async t => {

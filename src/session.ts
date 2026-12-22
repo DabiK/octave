@@ -991,6 +991,8 @@ export class AgentSession {
   private async holdTurn(signal: AbortSignal): Promise<boolean> {
     const working = () => this.launches.count > 0 || this.directChildren("main").some(child => child.status === "running");
     if (working() && this.options.resumeSave) await this.saveResume(this.options.resumeSave, undefined, true);
+    /** Heure du rappel dû aux clics en attente. */
+    let clickAt: number | undefined;
     while (!signal.aborted) {
       // Python mort, plus rien ne peut aboutir : l'arrêt évite aussi la relecture de fin de tour, un appel perdu.
       if (!this.runtime.usable) { this.agent.abort(); return false; }
@@ -999,11 +1001,16 @@ export class AgentSession {
         child.known = true;
         this.runtime.processNotices.push(`${FINISHED}${child.name} finished · read it with r = await task.collect(${JSON.stringify(child.name)})]`);
       }
-      if (this.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending || this.widgets?.wakePending) return true;
+      if (this.mailbox.recall("main") || finished.length || this.agent.hasQueuedMessages() || this.user.hasUnread || this.btwInbox.wakePending) return true;
       if (!working()) return false;
+      if (this.widgets?.wakePending) {
+        clickAt ??= Date.now() + this.widgets.wakeDelay();
+        if (Date.now() >= clickAt) { this.widgets.markWake(); return true; }
+      } else clickAt = undefined;
       // L'état vient d'être lu sans rien céder : aucun réveil ne peut se glisser avant l'inscription.
       await new Promise<void>(resolve => {
-        const wake = () => { this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        const wake = () => { clearTimeout(timer); this.waits.delete(wake); signal.removeEventListener("abort", wake); resolve(); };
+        const timer = clickAt === undefined ? undefined : setTimeout(wake, clickAt - Date.now());
         signal.addEventListener("abort", wake, { once: true });
         this.waits.add(wake);
       });
