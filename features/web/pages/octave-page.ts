@@ -1,7 +1,7 @@
 // Page object racine : la page de session d'Octave, ouverte par le lien à clé unique du lanceur.
 // Chaque zone de la page a son page object ; les étapes ne connaissent ni les classes CSS ni la structure du DOM.
 import { expect } from "playwright/test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { ComposerPanel } from "./composer.ts";
 import { SidebarPanel } from "./sidebar.ts";
 import { ThreadPanel } from "./thread.ts";
@@ -102,11 +102,26 @@ export class OctavePage {
     await expect(this.openTabs).toHaveCount(0);
   }
 
+  /**
+   * Joue `event` une fois, entre la lecture de la page et le premier geste ou la première attente qui suit, dès que `target` est affiché.
+   * À appeler juste avant le geste visé : une étape glissée entre les deux déclencherait `event` trop tôt.
+   */
+  async beforeNextGesture(target: Locator, event: () => Promise<void>): Promise<void> {
+    await this.page.addLocatorHandler(target, event, { times: 1, noWaitAfter: true });
+  }
+
+  /**
+   * Ouvre une vue du panneau, d'où qu'on parte. Un agent ou un workflow qui démarre ouvre le panneau tout seul : si la cible d'un geste
+   * disparaît entre sa lecture et le clic, on repart de ce que la page montre.
+   */
   async openView(name: string | RegExp) {
-    if (!await this.sessionPanel.isVisible()) await this.openPanel.click();
-    if (await this.tab(name).isVisible()) return this.tab(name).click();
-    if (!await this.card(name).isVisible()) await this.newTab.click();
-    await this.card(name).click();
+    const click = (target: Locator) => target.click({ timeout: 2000 });
+    await expect(async () => {
+      if (!await this.sessionPanel.isVisible()) await click(this.openPanel);
+      if (await this.tab(name).isVisible()) return click(this.tab(name));
+      if (!await this.card(name).isVisible()) await click(this.newTab);
+      await click(this.card(name));
+    }).toPass({ timeout: 15_000 });
   }
 
   async checkSplitWithoutSidebar() {

@@ -1,7 +1,8 @@
-import { Then, When } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { scrollAreaOf } from "../pages/scroll-area.ts";
 import { ContextPanel } from "../pages/context-panel.ts";
+import { admitWorker } from "../support/workers.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 When("j'agrandis le panneau de session", async function (this: OctaveWorld) {
@@ -48,6 +49,20 @@ Then("la zone de saisie reste accessible en défilant", async function (this: Oc
 
 Then("les raccourcis Cells et Workflows ne flottent plus dans le fil", async function (this: OctaveWorld) {
   await this.app.checkNoFloatingTools();
+});
+
+/** L'agent démarre, puis la page ouvre seule l'onglet Agents, avant que le geste n'atteigne sa cible. */
+async function startAgent(world: OctaveWorld, name: string): Promise<void> {
+  admitWorker(world.engine, { id: "child:1", name });
+  await expect(world.app.tab("Agents")).toBeVisible();
+}
+
+Given("un agent {texte} qui démarre à l'instant où je vais ouvrir le panneau", async function (this: OctaveWorld, name: string) {
+  await this.app.beforeNextGesture(this.app.openPanel, () => startAgent(this, name));
+});
+
+Given("un agent {texte} qui démarre à l'instant où je vais choisir la carte {texte}", async function (this: OctaveWorld, name: string, card: string) {
+  await this.app.beforeNextGesture(this.app.card(card), () => startAgent(this, name));
 });
 
 When("j'ouvre le panneau de session", async function (this: OctaveWorld) {
