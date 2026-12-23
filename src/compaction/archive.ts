@@ -65,9 +65,11 @@ export class ArchiveReader {
   }
 }
 
-/** Synchronous, sole host writer. Immutable files fsynced before pointer rename. Sans dossier, tout reste en mémoire. */
+/** Synchronous, sole host writer. Immutable files fsynced before pointer rename.
+ * Avec un dossier, seules les références restent en mémoire ; sans dossier, la mémoire est l'unique copie. */
 export class Archive extends ArchiveReader {
   private sequence = 0;
+  private readonly refs: SourceRef[] = [];
   private readonly records: ArchiveRecord[] = [];
   private secrets: string[] = [];
   constructor(directory = "", secrets: readonly string[] = []) {
@@ -118,8 +120,11 @@ export class Archive extends ArchiveReader {
     const id = `${this.sessionId}:${++this.sequence}`;
     const record: ArchiveRecord = { schemaVersion: 1, id, kind, digest: digest(payload), bytes: Buffer.byteLength(JSON.stringify(payload)), losses, payload };
     this.immutable(`records/${this.sequence}.json`, record);
-    this.records.push(record);
-    return { id, digest: record.digest };
+    const ref = { id, digest: record.digest };
+    if (this.directory) this.refs.push(ref);
+    else this.records.push(record);
+    return ref;
   }
-  list(): readonly ArchiveRecord[] { return this.records; }
+  /** Relit et vérifie chaque fichier quand l'archive a un dossier : réservé aux bilans et aux tests. */
+  list(): readonly ArchiveRecord[] { return this.directory ? this.refs.map(ref => this.read(ref)) : this.records; }
 }
