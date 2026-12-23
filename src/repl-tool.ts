@@ -186,6 +186,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (initial) {
       const btw = options.btwInbox?.notice();
       if (btw) notices.push(btw);
+      const events = options.events?.notice();
+      if (events) notices.push(events);
       const userNotice = options.user?.notice();
       if (userNotice) notices.push(userNotice);
       const widgetNotice = options.widgets?.notice();
@@ -283,11 +285,11 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   agent.subscribe(event => {
     if (event.type === "agent_end") runtime.images.clear(true);
     if (event.type === "message_end" && event.message.role === "assistant") runtime.forgetCalls();
-    if (event.type === "message_end" && event.message.role === "assistant" && options.btwInbox) {
-      const message = event.message;
-      if (message.stopReason === "stop" || message.stopReason === "toolUse") options.btwInbox.settle("delivered");
+    if (event.type === "message_end" && event.message.role === "assistant" && (options.btwInbox || options.events)) {
+      const { btwInbox, events } = options, message = event.message;
+      if (message.stopReason === "stop" || message.stopReason === "toolUse") { btwInbox?.settle("delivered"); events?.settleNotice("delivered"); }
       // Le transport a déjà tenté sa récupération. Ne pas bloquer tous les tours avec la même tranche.
-      else if (providerFailure(message)?.category === "context_overflow") options.btwInbox.settle("overflow");
+      else if (providerFailure(message)?.category === "context_overflow") { btwInbox?.settle("overflow"); events?.settleNotice("overflow"); }
     }
   });
   if (options.resume) agent.sessionId = options.resume.sessionId;

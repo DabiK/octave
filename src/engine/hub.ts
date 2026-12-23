@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AgentRunError } from "../agent-run.ts";
 import type { Receipt } from "../execution-store.ts";
+import type { InboxEvent } from "../event-inbox.ts";
+import { eventPrompt } from "../session-events.ts";
 import type { AgentSession } from "../session.ts";
 import { SESSION_ID_PATTERN } from "../session-log.ts";
 import type { SessionEvent, SessionLog } from "../session-log.ts";
@@ -25,15 +27,21 @@ export interface EnginePeer {
   close(code: number, reason: string): void;
   buffered(): number;
 }
-type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "background" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw" | "btwInbox">>;
+type EngineSession = Pick<AgentSession, "runTurn" | "interrupt" | "closed"> & Partial<Pick<AgentSession, "result" | "background" | "steer" | "user" | "admit" | "widgets" | "compact" | "openBtw" | "btwInbox" | "events">>;
+/** Ce qui ouvre un tour sans message de la personne. */
+type TurnWake = "btw" | { event: InboxEvent } | WidgetWake;
 interface HubOptions {
   maxBufferedBytes?: number; signal?: AbortSignal; unavailableReason?: string;
   /** Délai avant un tour réveillé par un widget, et intervalle minimal entre deux tels tours. Réglables pour les tests. */
   wakeSettleMs?: number; wakeIntervalMs?: number;
+  /** Intervalle entre deux lectures des échéances et de la boîte d'événements. Réglable pour les tests. */
+  eventPollMs?: number;
 }
 
 /** Au-delà, le diff d'une branche arrive coupé à la page : la trame reste bien sous le seuil du client lent (1 Mio). */
 export const BRANCH_DIFF_BYTES = 256 * 1024;
+/** Même seuil pour la liste des échéances : au-delà, chaque texte arrive coupé à la page. */
+const SCHEDULES_TEXT_CHARS = 1000;
 
 export class EngineHub {
   /** Seuls les messages explicitement transmis survivent dans le fil principal, en mémoire. */
@@ -96,6 +104,7 @@ export class EngineHub {
   bindSession(session: EngineSession, unavailableReason?: string): void {
     if (session !== this.session) {
       this.session?.btwInbox?.connect(undefined);
+      this.session?.events?.connect();
       this.btwDeliveries.clear();
       this.closeBtw();
     }
@@ -121,6 +130,7 @@ export class EngineHub {
     });
     session.user?.connect(event => this.broadcast(this.userFrame(event)), true);
     session.widgets?.connect(frame => this.broadcast(this.widgetFrame(frame)), () => this.wake());
+    session.events?.connect(() => this.wakeEvent(), this.options.eventPollMs);
   }
 
   /** Offre les commandes de réglage aux clients. Sans cet appel, elles sont refusées. */
@@ -284,6 +294,23 @@ export class EngineHub {
       return;
     }
     if (command.type === "branches" || command.type === "branch_diff" || command.type === "branch_settle") { this.branchCommand(peer, command); return; }
+    if (command.type === "schedules" || command.type === "schedule_cancel") {
+      // Comme la coordination : possible pendant un tour, au seul client demandeur, textes masqués. Annuler ne demande pas l'accord de l'agent.
+      try {
+        const events = this.activity === "closed" ? undefined : this.session?.events;
+        if (!events) throw new AgentRunError("Schedules are unavailable on this engine.");
+        if (command.type === "schedule_cancel") {
+          if (!events.cancel(command.schedule)) throw new AgentRunError("This schedule no longer exists.");
+        } else if (!this.send(peer, wireCopy({ type: "schedules", request: command.id, ...events.overview() }, text => {
+          const clean = this.log.mask(text);
+          return clean.length > SCHEDULES_TEXT_CHARS ? clean.slice(0, SCHEDULES_TEXT_CHARS) + "…" : clean;
+        }) as EngineMessage)) return;
+        this.send(peer, { type: "ack", id: command.id, ok: true });
+      } catch (error) {
+        this.send(peer, { type: "ack", id: command.id, ok: false, reason: error instanceof AgentRunError ? this.log.mask(error.message) : "Could not read schedules." });
+      }
+      return;
+    }
     if (command.type === "coordination") {
       // Lecture de l'état JavaScript de la session : possible pendant un tour, au seul client demandeur, masquée.
       if (!this.coordination) { this.send(peer, { type: "ack", id: command.id, ok: false, reason: "The coordination view is unavailable on this engine." }); return; }
@@ -552,7 +579,8 @@ export class EngineHub {
     if (command.type === "interrupt") {
       const pending = this.pending;
       // La personne arrête le travail : un clic en attente de réveil n'en relance pas un autre, il s'annoncera au tour suivant.
-      if (pending) { this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
+      // Les événements, eux, gardent leur droit à un tour : ils attendent seulement un peu.
+      if (pending) { this.session?.events?.pause(); this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
       if (pending) queueMicrotask(() => { if (this.pending === pending) this.session?.interrupt(); });
       this.send(peer, { type: "ack", id, ok: true });
       return;
@@ -618,7 +646,15 @@ export class EngineHub {
     this.startTurn(session, "Reply to the request forwarded via BTW in the main chat.", undefined, "btw");
   }
 
-  private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake | "btw"): void {
+  /** Un événement attend un tour. Rien n'est consommé tant que le moteur ne peut pas l'ouvrir. */
+  private wakeEvent(): void {
+    const session = this.session;
+    if (this.activity !== "idle" || this.unavailableReason) return;
+    const event = session?.events?.next();
+    if (event) this.startTurn(session!, eventPrompt(event), undefined, { event });
+  }
+
+  private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: TurnWake): void {
     this.turnId = undefined;
     // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
     this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, text, receipt, wake));
@@ -648,6 +684,7 @@ export class EngineHub {
   close(reason: string): void {
     this.closing = reason;
     this.session?.btwInbox?.connect(undefined);
+    this.session?.events?.connect();
     this.closeBtw();
     clearTimeout(this.wakeTimer);
     this.wakeTimer = undefined;
@@ -661,23 +698,26 @@ export class EngineHub {
     }
   }
 
-  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: WidgetWake | "btw"): Promise<void> {
+  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: TurnWake): Promise<void> {
     let result: EngineResult;
     // Le journal distingue les réveils des messages saisis par la personne.
-    if (wake) this.log.markWake(wake === "btw" ? wake : wake.widgets);
+    const widgets = typeof wake === "object" && "widgets" in wake ? wake.widgets : undefined;
+    const event = typeof wake === "object" && "event" in wake ? wake.event : undefined;
+    const mark = event ? { events: [{ id: event.id, source: event.source }] } : wake === "btw" ? wake : widgets;
+    if (mark) this.log.markWake(mark);
     try {
-      const answer = await session.runTurn(text, this.options.signal, receipt, wake === "btw" ? "btw" : undefined);
+      const answer = await session.runTurn(text, this.options.signal, receipt, wake === "btw" || typeof wake === "object" && "event" in wake ? wake : undefined);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
       const reason = error instanceof AgentRunError ? error.message : "Request failed.";
       // Un tour réveillé qui n'a pas démarré rend ses widgets à l'avis du prochain appel du modèle.
-      if (wake && wake !== "btw" && this.turnId === undefined) session.widgets?.announce(wake.widgets.map(widget => widget.id));
+      if (widgets && this.turnId === undefined) session.widgets?.announce(widgets.map(widget => widget.id));
       const turnId = this.turnId ?? this.fallbackTurnId();
       this.log.turnFailed(reason, turnId);
       result = { type: "result", turnId, ok: false, reason: this.log.mask(reason) };
     } finally {
-      if (wake) this.log.markWake(undefined);
+      if (mark) this.log.markWake(undefined);
     }
     const seq = this.log.lastSeq;
     const previous = this.results.get(seq);
@@ -687,6 +727,7 @@ export class EngineHub {
     this.command = undefined;
     this.broadcast(result);
     this.wakeBtw();
+    this.wakeEvent();
     // Un clic arrivé après la dernière lecture du tour n'attend pas le message suivant de la personne.
     this.wake();
   }

@@ -432,7 +432,7 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
         const earlier = priorRequests(directory, row, through).filter(r => r.key !== through || base.transcript.checkpoint
           || r.operations.some(op => op.state === "unknown"));
         for (const request of earlier) {
-          if (request.key !== through) base.transcript.messages.push({ role: "user", timestamp: request.source === "btw" ? 0 : Date.parse(request.acceptedAt), content: request.prompt });
+          if (request.key !== through) base.transcript.messages.push({ role: "user", timestamp: request.source ? 0 : Date.parse(request.acceptedAt), content: request.prompt });
         }
         base.interrupted = earlier;
         const unknown = [...earlier, row].reduce((n, r) => n + r.operations.filter(op => op.state === "unknown").length, 0);

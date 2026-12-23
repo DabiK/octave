@@ -26,6 +26,12 @@ def _ui_facade():
     return 'harness_ui' in sys.modules and _namespace().get('ui') is sys.modules['harness_ui'].ui
 
 
+def _schedule_facade():
+    """Only the main agent of a saved session has it; an agent variable named schedule is kept."""
+    module = sys.modules.get('harness_schedule')
+    return module is not None and _namespace().get('schedule') is module.schedule
+
+
 def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=None):
     # Le compte d'octets vérifiés et les réductions valent pour la copie en cours, de reprise ou de branche.
     ui_module = sys.modules.get('harness_ui')
@@ -36,6 +42,8 @@ def _write_snapshot(directory, excluded=(), on_shared=None, retry=None, on_name=
     observation = sys.modules.get('harness_observe')
     if observation and _namespace().get('observe') is observation.observe:
         excluded = (*excluded, 'observe')
+    if _schedule_facade():
+        excluded = (*excluded, 'schedule')
     discovery = sys.modules.get('harness_discovery')
     if discovery and isinstance(_namespace().get('discover'), discovery.Discovery):
         excluded = (*excluded, 'discover')
