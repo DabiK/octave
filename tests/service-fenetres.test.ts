@@ -179,15 +179,33 @@ test("une session en train de se fermer n'est plus proposée ; la reprendre atte
   // Deux fenêtres demandent la même reprise, l'une par le début de l'identifiant : un seul moteur doit la faire.
   const resuming = [box.open({ engine: ["--resume", page.session.slice(0, 8)] }), box.open({ engine: ["--resume", page.session.slice(0, 8)] })];
   await until(async () => (await serviceStatus(service))!.windows === 3 && resuming.every(item => /still being saved/.test(item.output)), "reprises en attente");
-  const left = box.open({ engine: ["--resume", page.session] });
-  await until(() => /still being saved/.test(left.output), "troisième reprise en attente");
-  await left.close();
   process.kill(pid, "SIGCONT");
   await closing;
   const [first, second] = await Promise.all(resuming.map(async item => new URL(await item.link()).pathname));
   assert.equal(first, second);
   assert.ok(![page.session, other.session].some(id => first!.includes(id)), "reprise dans un nouveau moteur");
-  assert.equal((await serviceStatus(service))!.sessions.length, 2, "une fenêtre partie pendant l'attente ne lance rien");
+  assert.equal((await serviceStatus(service))!.sessions.length, 2);
+});
+
+test("une fenêtre partie en attendant sa reprise ne lance aucun moteur", timeout, async t => {
+  const box = sandbox(t), window = box.open(), page = await openPage(await window.link()), service = readService(box.directory)!;
+  await page.turn("retiens la valeur");
+  page.socket.terminate();
+  await window.close();
+  const { pid } = (await serviceStatus(service))!.sessions[0]!;
+  process.kill(pid, "SIGSTOP");
+  t.after(() => { if (alive(pid)) process.kill(pid, "SIGKILL"); });
+  const closing = stopSession(service, page.session, false);
+  await until(async () => (await serviceStatus(service))!.sessions[0]?.closing, "fermeture demandée");
+  const left = box.open({ engine: ["--resume", page.session] });
+  await until(() => /still being saved/.test(left.output), "reprise en attente");
+  await left.close();
+  await until(async () => (await serviceStatus(service))!.windows === 0, "fenêtre oubliée");
+  process.kill(pid, "SIGCONT");
+  await closing;
+  // Un autre lancement suit : à sa réponse, celui de la fenêtre partie aurait déjà commencé.
+  await openPage(await box.open({ engine: ["--effort", "low"] }).link());
+  assert.equal((await serviceStatus(service))!.sessions.length, 1);
 });
 
 test("l'accord donné pour arrêter ne vaut pas pour un tour commencé depuis", timeout, async t => {
