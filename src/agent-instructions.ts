@@ -83,6 +83,8 @@ const widgets = (wake: boolean) => `The user follows the turn in a web interface
 
 const reminders = (spaces: boolean) => `Optional personal reminders expire at the end of the request. Use id = await reminder.after(calls=3, message='…') or minutes=10. await reminder.every(minutes=15,count=4,message='…').${spaces ? " For a space you can access, use await reminder.on_change('space',message='…',lot=None)." : ""} Notifications appear on the next call without waking you. await reminder.before('finish',message='…') explicitly requests one deferral of submission (text or task.finish) if the budget allows. await reminder.list() and await reminder.cancel(id). See help(reminder).`;
 
+const schedules = `Schedules survive this request and wake you without a user message. Each due date opens a turn marked as a scheduled event. id = await schedule.at('2026-12-24T09:00', tz='Europe/Paris', message='…') runs once. await schedule.cron('0 9 * * 1-5', tz='Europe/Paris', message='…') repeats. Write message as a complete instruction to your future self. If the date falls during a turn, if_active='hold' waits for its end, 'deliver' shows it in that turn and 'discard' drops it. Between turns, if_idle='wake' opens a turn and 'hold' waits for the next one. Occurrences missed while the engine was stopped arrive as a single event with their number. await schedule.list() and await schedule.cancel(id). Each wake-up costs a model turn. See help(schedule).`;
+
 const compaction = `Standard compaction is active. Python stays alive. await compaction.status() shows context usage and a reference to the latest summary. If needed, await compaction.compact("what to keep") requests a handoff on the next call. page = await compaction.sources(cursor=0, limit=8) lists session references by id and digest. page['next'] gives the next cursor. await compaction.read_json(ref) reloads a source into Python. The summary shortens large outputs. Keep useful references and display only the requested detail.`;
 
 export interface InstructionOptions {
@@ -90,6 +92,8 @@ export interface InstructionOptions {
   completion: boolean;
   discovery?: boolean;
   reminders: boolean;
+  /** Durable schedules: the principal of a saved session, while an engine can wake it. */
+  schedules?: boolean;
   /** Widget instructions for the principal only. */
   widgetMode?: "off" | "display" | "wake";
   user?: "notify" | "interactive";
@@ -134,9 +138,10 @@ export function agentInstructions(role: AgentRole, options: InstructionOptions):
     options.completion && finish,
     // The parent and local branches share a prefix. The branch notice selects
     // the role without changing messages or tool call and result pairs.
-    principal && "If the host identifies you as a branch, the following block does not apply. You cannot use user, ui or compaction services or delegate work.\n[Principal only]",
+    principal && "If the host identifies you as a branch, the following block does not apply. You cannot use schedule, user, ui or compaction services or delegate work.\n[Principal only]",
     root && options.user && 'Use await user.notify("message") for updates during the turn.',
     root && options.user === "interactive" && `q = await user.ask("question", options=["A","B"]) returns immediately. Options are optional and the user can type a free-form answer. Continue independent work. Check q.answered and q.answer or wait with await q.wait() if needed. wait_any accepts q. The question expires at the end of the turn. Never ask for secrets.`,
+    root && options.schedules && schedules,
     root && options.widgetMode && (options.widgetMode === "off"
       ? "Widgets are enabled, but display is unavailable without a connected web interface. await ui.list() lists existing widgets."
       : widgets(options.widgetMode === "wake")),

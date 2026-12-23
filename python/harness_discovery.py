@@ -207,6 +207,7 @@ class Discovery:
         role,
         widgets=False,
         reminders=False,
+        schedules=False,
         compaction=False,
         images=False,
         filtered=False,
@@ -227,6 +228,8 @@ class Discovery:
             self._tags.update(("ui.show", "ui.flow", "widget.wake_on", "widget.wake_off"))
         if not reminders:
             self._tags.add("reminder")
+        if not schedules:
+            self._tags.add("schedule")
         if not compaction:
             self._tags.add("compaction")
         if not images:

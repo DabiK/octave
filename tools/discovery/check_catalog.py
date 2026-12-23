@@ -20,6 +20,7 @@ FACADES = {
     "process": {"Processes": "process", "Job": "job"},
     "reminder": {"Reminder": "reminder"},
     "repl": {"Repl": "repl"},
+    "schedule": {"Schedule": "schedule"},
     "shared": {"Shared": "shared", "_Lots": "shared.lots", "_LotView": "lots"},
     "task": {"TaskLifecycle": "task", "ManagerTask": "task", "Task": "task", "Team": "team"},
     "ui": {"UI": "ui", "Widget": "widget", "FlowWidget": "flow"},

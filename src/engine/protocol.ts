@@ -13,6 +13,7 @@ import type { AgentSession } from "../session.ts";
 import type { ContextBreakdown } from "../context-breakdown.ts";
 import type { ProviderUsage } from "../provider-usage.ts";
 import type { WidgetFrame } from "../widgets.ts";
+import type { EventsOverview } from "../session-events.ts";
 import type { BtwStatus } from "../btw-inbox.ts";
 export interface BtwItem { role: "user" | "assistant" | "queued" | "error"; text: string; noteId?: string; status?: BtwStatus }
 export type Coordination = ReturnType<AgentSession["coordination"]>;
@@ -46,7 +47,8 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "set_key"; id: string; provider: string; key: string }
   | { type: "variables"; id: string; agentId: string }
   | { type: "watch_variables"; id: string; agentId: string; on: boolean }
-  | { type: "coordination" | "context" | "provider_usage"; id: string }
+  | { type: "coordination" | "context" | "provider_usage" | "schedules"; id: string }
+  | { type: "schedule_cancel"; id: string; schedule: string }
   | { type: "compact"; id: string; instructions?: string }
   | { type: "btw_open"; id: string; text?: string }
   | { type: "btw_send"; id: string; chat: string; text: string }
@@ -83,6 +85,7 @@ export type EngineMessage =
   | { type: "coordination"; request: string; coordination: Coordination }
   | { type: "context"; request: string; context: ContextBreakdown }
   | { type: "provider_usage"; request: string; usage: ProviderUsage }
+  | ({ type: "schedules"; request: string } & EventsOverview)
   | { type: "btw_delivery"; noteId: string; text: string; status: BtwStatus }
   | { type: "btw"; chat: string | null; busy: boolean; item?: BtwItem }
   | { type: "branches"; request: string; branches: Branch[] }
@@ -135,7 +138,8 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   const agentId = field("agentId");
   if (value.type === "variables" && agentId) return { type: "variables", id, agentId };
   if (value.type === "watch_variables" && agentId && typeof fields.on === "boolean") return { type: "watch_variables", id, agentId, on: fields.on };
-  if (value.type === "coordination" || value.type === "context" || value.type === "provider_usage") return { type: value.type, id };
+  if (value.type === "coordination" || value.type === "context" || value.type === "provider_usage" || value.type === "schedules") return { type: value.type, id };
+  if (value.type === "schedule_cancel" && typeof value.schedule === "string") return { type: "schedule_cancel", id, schedule: value.schedule };
   // Consigne facultative pour le résumeur : sa longueur est vérifiée par la compaction, qui en donne la raison.
   if (value.type === "compact" && (fields.instructions === undefined || typeof fields.instructions === "string"))
     return { type: "compact", id, ...(fields.instructions !== undefined ? { instructions: fields.instructions as string } : {}) };

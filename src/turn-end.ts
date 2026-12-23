@@ -4,6 +4,7 @@ import type { PythonRuntime } from "./python-runtime.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { TaskCompletion } from "./task-result.ts";
 import type { Turn } from "./turn.ts";
+import type { SessionEvents } from "./session-events.ts";
 import type { UserChannel } from "./user-channel.ts";
 import type { WidgetBoard } from "./widgets.ts";
 
@@ -11,6 +12,7 @@ interface Inputs {
   user?: UserChannel;
   widgets?: WidgetBoard;
   btwInbox?: BtwInbox;
+  events?: SessionEvents;
 }
 
 export interface TurnEndOptions extends Inputs {
@@ -64,7 +66,7 @@ interface Host extends Inputs {
 }
 
 /** Après une réponse libre, vrai si le principal a du nouveau à lire. */
-export async function holdTurn(turn: Turn, { agent, runtime, user, btwInbox, widgets }: Host, signal: AbortSignal,
+export async function holdTurn(turn: Turn, { agent, runtime, user, btwInbox, widgets, events }: Host, signal: AbortSignal,
   checkpoint?: () => Promise<unknown>): Promise<boolean> {
   const working = () => turn.launching || turn.workers.direct("main").some(worker => worker.status === "running");
   if (working() && checkpoint) await checkpoint();
@@ -78,6 +80,8 @@ export async function holdTurn(turn: Turn, { agent, runtime, user, btwInbox, wid
     }
     if (turn.mailbox.recall("main") || finished.length || agent.hasQueuedMessages() || user?.hasUnread || btwInbox?.wakePending) return true;
     if (!working()) return false;
+    // Seulement pendant l'attente des workers. Une réponse finie reste celle de la demande : l'événement ouvrira son propre tour.
+    if (events?.deliverable()) return true;
     if (widgets?.wakePending) {
       clickAt ??= Date.now() + widgets.wakeDelay();
       if (Date.now() >= clickAt) { widgets.markWake(); return true; }
