@@ -6,7 +6,7 @@ import { resolveFolder } from "./home.ts";
 
 /** Fin d'une fenêtre : code de sortie, sorties bornées, et `missing` quand la commande n'existe pas sur la machine. */
 export interface DialogOutcome { code: number | null; stdout: string; stderr: string; missing?: boolean }
-export type DialogRun = (command: string, args: string[], signal: AbortSignal) => Promise<DialogOutcome>;
+export type DialogRun = (command: string, args: string[], signal: AbortSignal, environment?: NodeJS.ProcessEnv) => Promise<DialogOutcome>;
 interface Dialog { command: string; args: string[]; cancelled(outcome: DialogOutcome): boolean }
 
 const PROMPT = "Choose the session folder";
@@ -42,9 +42,9 @@ export function folderDialogs(platform: NodeJS.Platform, start?: string): Dialog
 }
 
 const LIMIT = 16_384;
-export const runDialog: DialogRun = (command, args, signal) => new Promise(done => {
+export const runDialog: DialogRun = (command, args, signal, env) => new Promise(done => {
   let stdout = "", stderr = "";
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], signal });
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], signal, env });
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if (stdout.length < LIMIT) stdout += chunk; });
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => { if (stderr.length < LIMIT) stderr += chunk; });
   child.once("error", error => done({ code: null, stdout, stderr, ...((error as NodeJS.ErrnoException).code === "ENOENT" ? { missing: true } : {}) }));
@@ -52,18 +52,18 @@ export const runDialog: DialogRun = (command, args, signal) => new Promise(done 
 });
 
 export interface FolderPicker {
-  /** Ouvre la fenêtre, partant de `start`. Rend le dossier réel choisi, ou `undefined` si elle est annulée ou fermée par `signal`. */
-  pick(start?: string, signal?: AbortSignal): Promise<string | undefined>;
+  /** Ouvre la fenêtre, partant de `start`, sur l'écran que nomme `environment`. Rend le dossier réel choisi, ou `undefined` si elle est annulée ou fermée par `signal`. */
+  pick(start?: string, signal?: AbortSignal, environment?: NodeJS.ProcessEnv): Promise<string | undefined>;
   /** Ferme la fenêtre ouverte, s'il y en a une. */
   close(): void;
 }
 
 /** Une seule fenêtre à la fois. Le chemin rendu repasse par `resolveFolder` : seul un dossier existant en sort. */
 export function createFolderPicker(options: { platform?: NodeJS.Platform; run?: DialogRun; timeoutMs?: number; environment?: NodeJS.ProcessEnv } = {}): FolderPicker {
-  const run = options.run ?? runDialog, platform = options.platform ?? process.platform, environment = options.environment ?? process.env;
+  const run = options.run ?? runDialog, platform = options.platform ?? process.platform;
   let open: AbortController | undefined;
   return {
-    async pick(start, signal) {
+    async pick(start, signal, environment = options.environment ?? process.env) {
       if (open) throw new Error("A folder picker is already open.");
       const dialogs = folderDialogs(platform, start);
       if (!dialogs.length) throw new Error("This system has no folder picker. Enter the path.");
@@ -77,7 +77,7 @@ export function createFolderPicker(options: { platform?: NodeJS.Platform; run?: 
       try {
         if (signal?.aborted) return undefined;
         for (const dialog of dialogs) {
-          const outcome = await run(dialog.command, dialog.args, controller.signal);
+          const outcome = await run(dialog.command, dialog.args, controller.signal, environment);
           if (controller.signal.aborted) return undefined;
           if (outcome.missing) continue;
           if (dialog.cancelled(outcome)) return undefined;

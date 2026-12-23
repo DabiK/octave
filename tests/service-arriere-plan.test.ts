@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ServiceBusy, readService, serviceEnvironment, serviceStatus, stopService, stopSession } from "../gui/server/service-client.ts";
-import { family, gone, http, openPage, processes, release, running, sandbox, services, timeout, until } from "./fixtures/service.ts";
+import { alive, family, gone, http, openPage, processes, release, running, sandbox, services, timeout, until } from "./fixtures/service.ts";
 
 test("fermer la fenêtre pendant un tour le laisse finir ; une nouvelle fenêtre lit sa réponse et retrouve Python", timeout, async t => {
   const box = sandbox(t), first = box.open(), before = await openPage(await first.link());
@@ -134,13 +134,26 @@ test("le service garde sa page en mémoire quand octave update la reconstruit", 
   assert.match(body, /Octave/);
 });
 
+test("un moteur figé ne bloque pas la personne : octave service kill termine tout sans attendre", timeout, async t => {
+  const box = sandbox(t), window = box.open();
+  await window.link();
+  const service = readService(box.directory)!, rows = family(service.pid), engine = rows.find(row => row.command.includes("src/cli.ts"))!;
+  process.kill(engine.pid, "SIGSTOP");
+  t.after(() => { if (alive(engine.pid)) process.kill(engine.pid, "SIGKILL"); });
+  assert.equal(await stopService(box.directory, service, { force: true, timeoutMs: 1000 }), false, "l'arrêt attend la sauvegarde");
+  assert.equal((await serviceStatus(service))!.stopping, true);
+  assert.equal(await stopService(box.directory, service, { kill: true, timeoutMs: 20_000 }), true);
+  await gone(rows);
+  assert.equal(readService(box.directory), undefined);
+});
+
 test("des fenêtres parties avant la réponse du service ne restent pas comptées et n'accumulent pas de sessions", timeout, async t => {
   const box = sandbox(t), window = box.open();
   await window.link();
-  const service = readService(box.directory)!, body = JSON.stringify({ folder: box.project, flags: [], environment: {}, envFile: join(box.root, "absent.env") });
+  const service = readService(box.directory)!, body = JSON.stringify({ folder: box.project, flags: [], environment: box.environment, envFile: join(box.root, "absent.env") });
   for (let index = 0; index < 20; index++) await new Promise<void>(done => {
     const socket = connect(Number(new URL(service.url).port), "127.0.0.1", () => {
-      socket.write(`POST /window HTTP/1.1\r\nHost: ${new URL(service.url).host}\r\nAuthorization: Bearer ${service.token}\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => { socket.destroy(); done(); });
+      socket.write(`POST /window HTTP/1.1\r\nHost: ${new URL(service.url).host}\r\nAuthorization: Bearer ${service.token}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`, () => { socket.destroy(); done(); });
     });
   });
   await sleep(500);

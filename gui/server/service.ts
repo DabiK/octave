@@ -68,7 +68,7 @@ async function serve(options: { settings: string; directory: string; page: strin
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
-      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
+      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window) } });
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
   engines = new Engines({ origins: page.origins, settings, envFile: join(options.release.home, ".env.local"), say: () => {},
     trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
@@ -97,19 +97,17 @@ async function serve(options: { settings: string; directory: string; page: strin
   async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const { folder, flags, environment, envFile } = windowRequest(await read(request)), id = randomUUID();
     response.on("error", () => { /* Fenêtre partie pendant une écriture. */ });
-    // Partie pendant la lecture : son « close » est déjà passé, elle resterait comptée pour toujours.
-    if (response.destroyed || request.socket.destroyed) return;
     response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
     const send = (event: WindowEvent) => { if (!response.writableEnded && !response.destroyed) response.write(`${JSON.stringify(event)}\n`); };
     windows.set(id, send);
     engines!.addWindow(id, { environment, envFile, flags, say: line => { if (windows.has(id)) send({ type: "log", line }); } });
-    response.once("close", () => { windows.delete(id); engines!.removeWindow(id); note(`window closed, ${windows.size} left`); });
+    response.once("close", () => { windows.delete(id); engines!.removeWindow(id); page.forgetWindow(id); note(`window closed, ${windows.size} left`); });
     note(`window opened, ${windows.size} open`);
     send({ type: "opened", window: id });
     if (stopping) { send({ type: "stopping" }); response.end(); return; }
     try {
       const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
-      send({ type: "link", link: page.mintLink(engine.id, engine.waiting && "/sessions/new", id) });
+      send({ type: "link", link: page.mintLink(engine.id, engine.waiting && `/sessions/new?moteur=${engine.id}`, id) });
     } catch (error) {
       send({ type: "error", message: error instanceof Error ? error.message : "Engine unavailable." });
       response.end();
@@ -124,8 +122,17 @@ async function serve(options: { settings: string; directory: string; page: strin
     if (request.method === "GET" && request.url === "/status") return reply(response, 200, status());
     if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
     if (request.method === "POST" && request.url === "/stop") {
-      const { session, force, unused } = await read(request);
-      const running = engines!.sessions().filter(item => item.running && (session === undefined || item.id === session));
+      const { session, force, interrupt, unused, kill } = await read(request);
+      if (kill === true) {
+        const killed = engines!.kill();
+        note(`killed ${killed} engines`);
+        reply(response, 200, { killed });
+        void stop("kill");
+        return;
+      }
+      // `interrupt` : les seuls tours que la personne a acceptés d'interrompre. Un tour commencé depuis n'en fait pas partie.
+      const agreed = Array.isArray(interrupt) ? interrupt : [];
+      const running = engines!.sessions().filter(item => item.running && (session === undefined || item.id === session) && !agreed.includes(item.id));
       if (running.length && force !== true) return reply(response, 409, `${running.length === 1 ? "A session is" : `${running.length} sessions are`} running a turn.`);
       if (session !== undefined) {
         if (typeof session !== "string" || !await engines!.stopSession(session)) return reply(response, 404, "No open session has this ID.");

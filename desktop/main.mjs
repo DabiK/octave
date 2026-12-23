@@ -138,14 +138,15 @@ function askService(purpose) {
   tell({ type: "status" });
 }
 
-/** Question ou état venus du lanceur. Une réponse n'est envoyée qu'après le choix de la personne. */
+/** Question ou état venus du lanceur. Une réponse n'est envoyée qu'après le choix de la personne. `confirm` : un tour a commencé depuis son accord, il faut le redemander. */
 async function answer(message) {
   const outdated = outdatedDialog(message);
   if (outdated) {
     const { choices, ...box } = outdated;
     if (finder && !hidden) app.focus({ steal: true });
     tell({ type: "answer", choice: choices[await ask(box)] ?? "cancel" });
-  } else if (message.type === "status" && wanted) {
+  } else if (message.type === "status" && (wanted || message.confirm)) {
+    if (message.confirm) wanted = "stop";
     try {
       if (wanted === "show" || message.pid === undefined) await ask(serviceDialog(message));
       else if (await ask(stopServiceDialog(message)) === 0) tell({ type: "stop" });

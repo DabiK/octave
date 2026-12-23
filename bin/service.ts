@@ -39,8 +39,9 @@ function describe(runtime: ServiceRuntime, status: ServiceStatus | undefined): s
       `  Version   ${sameRelease(status.release, current) ? "current" : status.release.home === current.home ? "previous. Run octave service restart to use the new one" : `another copy, ${short(status.release.home)}`}`,
       `  Windows   ${status.windows}`,
       `  Sessions  ${sessions.length}${running ? `, ${running} running a turn` : ""}`,
-      ...sessions.map(({ id, folder, running }) => `    ${id?.slice(0, 8) ?? "starting"}  ${running ? "running" : "idle   "}  ${short(folder)}`));
-    if (sessions.length) lines.push("Stop one with octave service stop SESSION, or everything with octave service stop. Sessions are saved.");
+      ...sessions.map(({ id, folder, running, closing }) => `    ${id?.slice(0, 8) ?? "starting"}  ${closing ? "closing" : running ? "running" : "idle   "}  ${short(folder)}`));
+    if (status.stopping) lines.push("It is saving its sessions. If it never ends, octave service kill ends it without saving.");
+    else if (sessions.length) lines.push("Stop one with octave service stop SESSION, or everything with octave service stop. Sessions are saved.");
   }
   if (runtime.agents) lines.push(`Start at login: ${{ on: "on. Turn it off with octave service disable", other: "on, for another copy of Octave. Run octave service enable to use this one",
     off: "off. Turn it on with octave service enable" }[agentState(runtime.agents, agentCommand(runtime))]}`);
@@ -62,7 +63,7 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
   async function stopAll(info: ServiceInfo, force: boolean, action: string): Promise<boolean> {
     say("Saving and closing the open sessions…");
     try {
-      if (!await stopService(directory, info, { force })) throw new Error(`The background service (pid ${info.pid}) is still saving its sessions. Run octave service to check it.`);
+      if (!await stopService(directory, info, { force })) throw new Error(`The background service (pid ${info.pid}) is still saving its sessions. Run octave service to check it, or octave service kill to end it without saving.`);
       return true;
     } catch (error) {
       if (!(error instanceof ServiceBusy)) throw error;
@@ -99,6 +100,12 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
     if (service && !await stopAll(service.info, command.force, command.action)) return 1;
     if (command.action === "restart") say(startedLine((await start()).status));
     else say(service ? `Octave no longer runs in the background.${service.status.sessions.some(item => !item.waiting) ? " Your sessions are saved." : ""}` : NOT_RUNNING);
+    return 0;
+  }
+  if (command.action === "kill") {
+    const service = await current(directory);
+    if (service && !await stopService(directory, service.info, { kill: true })) throw new Error(`The background service (pid ${service.info.pid}) did not end.`);
+    say(service ? "Octave no longer runs in the background. Its sessions were not saved again: they resume from their last save." : NOT_RUNNING);
     return 0;
   }
   if (!runtime.agents) throw new Error("Start at login is only available on macOS. Elsewhere, the service starts with the window.");

@@ -18,6 +18,7 @@ const LOST = "The background service stopped unexpectedly. Reopen Octave, then r
 const count = (value: number, name: string) => `${value} ${name}${value === 1 ? "" : "s"}`;
 const say = (text: string) => { process.stderr.write(`${text}\n`); };
 const sessionsOf = (status: ServiceStatus) => status.sessions.filter(item => !item.waiting);
+const runningIn = (status: ServiceStatus | undefined) => (status?.sessions ?? []).filter(item => item.running && item.id).map(item => item.id!);
 
 export async function runWindow(options: WindowOptions): Promise<number> {
   const cwd = options.cwd ?? process.cwd(), directory = options.directory ?? serviceDirectory();
@@ -30,25 +31,32 @@ export async function runWindow(options: WindowOptions): Promise<number> {
 
   let info: ServiceInfo | undefined, window: string | undefined, started = false, abandoned = false;
   let answer: ((choice: OutdatedChoice) => void) | undefined;
+  /** Tours en cours que la fenêtre a montrés à la personne : son accord ne vaut que pour eux. */
+  let running: string[] = [];
   process.on("message", message => {
     const { type, choice } = (message ?? {}) as { type?: unknown; choice?: unknown };
     if (type === "answer" && (choice === "restart" || choice === "keep" || choice === "cancel")) answer?.(choice);
-    else if (type === "status") void describe();
+    else if (type === "status") void describe(false);
     else if (type === "stop") void requestStop();
     else if (type === "unreachable") { abandoned = true; close(); }
   });
   const tell = (message: unknown) => { if (process.connected) process.send!(message, () => { /* Fenêtre déjà partie. */ }); };
 
-  async function describe(): Promise<void> {
+  /** `confirm` : la fenêtre doit redemander l'accord, un tour a commencé depuis sa question. */
+  async function describe(confirm: boolean): Promise<void> {
     const status = await serviceStatus(info).catch(() => undefined);
-    tell({ type: "status", ...(status ? { pid: status.pid, startedAt: status.startedAt, windows: status.windows,
+    running = runningIn(status);
+    tell({ type: "status", ...(confirm ? { confirm } : {}), ...(status ? { pid: status.pid, startedAt: status.startedAt, windows: status.windows,
       sessions: sessionsOf(status).map(({ id, folder, running }) => ({ id, folder, running })) } : {}) });
   }
   /** La fenêtre a déjà montré ce qui s'arrête et obtenu l'accord de la personne. */
   async function requestStop(): Promise<void> {
     if (!info) return;
-    try { await stopService(directory, info, { force: true }); }
-    catch (error) { say(`[error] ${error instanceof Error ? error.message : "Could not stop the background service."}`); }
+    try { await stopService(directory, info, { interrupt: running }); }
+    catch (error) {
+      if (error instanceof ServiceBusy) return describe(true);
+      say(`[error] ${error instanceof Error ? error.message : "Could not stop the background service."}`);
+    }
   }
 
   /** Un service lancé par une autre version d'Octave : rien à perdre, il est remplacé ; sinon la personne choisit. */
@@ -57,7 +65,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
     for (;;) {
       const joined = await ensureService({ directory, environment, port: options.port, entry: options.entry, signal: closed.signal });
       if (sameRelease(joined.info.release, release)) return joined;
-      const sessions = sessionsOf(joined.status), running = sessions.filter(item => item.running).length;
+      const sessions = sessionsOf(joined.status);
+      running = runningIn(joined.status);
       let choice: OutdatedChoice = "restart";
       if (sessions.length || joined.status.windows) {
         if (OCTAVE_WINDOW_DIALOGS !== "1") {
@@ -67,14 +76,15 @@ export async function runWindow(options: WindowOptions): Promise<number> {
         const otherHome = joined.info.release.home === release.home ? undefined : joined.info.release.home;
         choice = await new Promise<OutdatedChoice>(done => {
           answer = done;
+          if (closed.signal.aborted) done("cancel");
           closed.signal.addEventListener("abort", () => done("cancel"), { once: true });
-          tell({ type: "outdated", sessions: sessions.length, running, windows: joined.status.windows, ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
+          tell({ type: "outdated", sessions: sessions.length, running: running.length, windows: joined.status.windows, ...(otherHome ? { otherHome } : {}) } satisfies OutdatedService);
         });
       }
       if (choice === "keep") return joined;
       if (choice === "cancel") return undefined;
       // Un tour commencé pendant la question n'a pas été montré : le service refuse, et la question revient avec le nouveau compte.
-      try { await stopService(directory, joined.info, { force: running > 0 }); }
+      try { await stopService(directory, joined.info, { interrupt: running }); }
       catch (error) { if (!(error instanceof ServiceBusy)) throw error; }
     }
   }
@@ -86,8 +96,8 @@ export async function runWindow(options: WindowOptions): Promise<number> {
       if (abandoned && started && window) { await stopService(directory, info, { unused: window }); return; }
       const status = await serviceStatus(info);
       if (!status || status.stopping) return;
-      const sessions = sessionsOf(status), running = sessions.filter(item => item.running).length;
-      say(`Octave keeps running in the background with ${count(sessions.length, "open session")}${running ? ` (${running} running a turn)` : ""}. Run octave service to see it, octave service stop to stop it.`);
+      const turns = runningIn(status).length;
+      say(`Octave keeps running in the background with ${count(sessionsOf(status).length, "open session")}${turns ? ` (${turns} running a turn)` : ""}. Run octave service to see it, octave service stop to stop it.`);
     } catch { /* Service occupé ou parti : rien à ajouter. */ }
   }
 

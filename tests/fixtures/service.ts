@@ -107,16 +107,17 @@ process.exitCode = await runService({ page: ${JSON.stringify(page)}, release: JS
   writeFileSync(window, `import { runWindow } from ${module("window.ts")};
 process.exitCode = await runWindow(JSON.parse(process.argv[2]));`);
   writeFileSync(join(root, "version.json"), JSON.stringify({ home: root, fingerprint: "v1" }));
-  const base: NodeJS.ProcessEnv = { ...process.env, HARNESS_AUTH_DIR: auth, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "essai-sans-reseau",
+  const base: NodeJS.ProcessEnv = { ...process.env, HOME: root, HARNESS_AUTH_DIR: auth, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "essai-sans-reseau",
     OPENAI_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: join(root, "absent.env"), NODE_OPTIONS: `--import=${join(root, "modele.mjs")}`,
     ESSAI_TRACES: traces, ESSAI_LIBERER: free };
   delete base.HARNESS_SESSION_LOG_DIR;
   const opened: ChildProcess[] = [];
   t.after(async () => {
     for (const child of opened) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    const info = readService(directory), rows = info ? family(info.pid) : [];
-    if (info && alive(info.pid)) {
-      await stopService(directory, info, { force: true, timeoutMs: 20_000 }).catch(() => {});
+    // Le PID du fichier ne prouve rien (un essai y met le sien) : seul un service qui répond est arrêté, puis tué s'il résiste.
+    const info = readService(directory), answered = await serviceStatus(info).catch(() => undefined), rows = answered ? family(answered.pid) : [];
+    if (info && answered) {
+      await stopService(directory, info, { force: true, timeoutMs: 10_000 }).catch(() => {});
       for (const row of rows) if (alive(row.pid)) process.kill(row.pid, "SIGKILL");
     }
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
@@ -131,11 +132,11 @@ process.exitCode = await runWindow(JSON.parse(process.argv[2]));`);
     engines: () => readdirSync(traces).map(file => JSON.parse(readFileSync(join(traces, file), "utf8"))) };
 }
 
-export function http(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; body: string }> {
+export function http(url: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; body: string; policy: string }> {
   return new Promise((done, fail) => {
     const call = request(url, { method: options.method ?? "GET", headers: options.headers, agent: false }, response => {
       let body = "";
-      response.setEncoding("utf8").on("data", chunk => { body += chunk; }).on("end", () => done({ status: response.statusCode ?? 0, body }));
+      response.setEncoding("utf8").on("data", chunk => { body += chunk; }).on("end", () => done({ status: response.statusCode ?? 0, body, policy: String(response.headers["content-security-policy"] ?? "") }));
     });
     call.once("error", fail);
     call.end(options.body);
@@ -143,10 +144,14 @@ export function http(url: string, options: { method?: string; headers?: Record<s
 }
 export const post = (origin: string, path: string, body: unknown) => http(origin + path, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-/** Ce que fait la page : échanger sa clé, puis suivre le moteur depuis le début de son journal. */
+/** Ce que fait la page : lire le moteur que le serveur lui annonce, échanger sa clé pour lui, puis suivre le moteur depuis le début de son journal. */
 export async function openPage(link: string) {
-  const { origin, pathname, hash } = new URL(link);
-  const access = JSON.parse((await post(origin, "/api/session", { key: hash.slice("#cle=".length) })).body) as { url: string; token: string; launcher: string; window: string };
+  const { origin, pathname, search, hash } = new URL(link), page = await http(origin + pathname + search);
+  const engine = /name="octave-moteur" content="([^"]*)"/.exec(page.body)?.[1];
+  const reply = await post(origin, "/api/session", { engine, key: hash.slice("#cle=".length) });
+  assert.equal(reply.status, 200, `accès de la page au moteur ${engine} : ${reply.body}`);
+  const access = JSON.parse(reply.body) as { url: string; token: string; launcher: string; window: string };
+  assert.ok(page.policy.includes(` ws://${new URL(access.url).host};`), "la politique de la page permet de joindre ce moteur");
   const frames: EngineMessage[] = [], socket = new WebSocket(`${access.url}?token=${access.token}`, { origin });
   socket.on("message", data => frames.push(JSON.parse(String(data)) as EngineMessage));
   socket.on("error", () => { /* Moteur arrêté par l'essai. */ });

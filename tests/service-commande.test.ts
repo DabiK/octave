@@ -44,7 +44,7 @@ test("octave service n'est jamais envoyé au modèle comme une demande, et refus
   assert.deepEqual(parseOctaveArgs(["service", "stop", "--force"]), { kind: "service", args: ["stop", "--force"], action: "stop" });
   assert.deepEqual(parseOctaveArgs(["service de messagerie : résume-le"]), { kind: "cli", args: ["service de messagerie : résume-le"] });
   assert.deepEqual(parseServiceArgs(["stop", "2ec4d88b"]), { action: "stop", force: false, session: "2ec4d88b" });
-  for (const args of [["arrête"], ["stop", "2ec"], ["stop", "../x"], ["stop", "2ec4d88b", "2ec4d88c"], ["start", "--force"], ["status", "x"], ["stop", "--force", "--force"], ["enable", "2ec4d88b"]])
+  for (const args of [["arrête"], ["stop", "2ec"], ["stop", "../x"], ["stop", "2ec4d88b", "2ec4d88c"], ["start", "--force"], ["status", "x"], ["stop", "--force", "--force"], ["kill", "2ec4d88b"], ["enable", "2ec4d88b"]])
     assert.throws(() => parseServiceArgs(args), UsageError, args.join(" "));
 });
 
@@ -54,7 +54,7 @@ test("octave construit la page avant de lancer le service, et seulement là", ()
     update: () => assert.fail(), window: () => assert.fail(), handOver: launch => { calls.push("lancement"); launches.push(launch); } });
   for (const action of ["start", "restart"]) run("service", action);
   assert.deepEqual(calls.splice(0), ["page", "lancement", "page", "lancement"]);
-  for (const args of [[], ["stop", "--force"], ["enable"], ["disable"]]) run("service", ...args);
+  for (const args of [[], ["stop", "--force"], ["enable"], ["kill"]]) run("service", ...args);
   assert.deepEqual(calls, ["lancement", "lancement", "lancement", "lancement"]);
   assert.deepEqual([launches[3]!.file, launches[3]!.args], ["/n/node", ["/o/bin/service.ts", "stop", "--force"]]);
 });
@@ -88,6 +88,9 @@ test("les commandes lancent, montrent et arrêtent le service", timeout, async t
   assert.match((await octave("restart")).text, /Octave runs in the background \(pid \d+\)\.$/);
   await gone(rows);
   assert.match((await octave("stop")).text, /Octave no longer runs in the background\.$/);
+  assert.equal((await octave("kill")).text, "Octave is not running in the background.");
+  await octave("start");
+  assert.match((await octave("kill")).text, /resume from their last save/);
   assert.equal(readService(box.directory), undefined);
 });
 

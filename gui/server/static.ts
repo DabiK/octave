@@ -27,7 +27,7 @@ export interface Supervisor {
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
   start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string>;
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
-  pickFolder?(engine: string, signal: AbortSignal): Promise<string | undefined>;
+  pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string, window?: string): Promise<unknown>;
 }
@@ -40,6 +40,8 @@ export interface GuiServer {
    * La clé ouvre le moteur `engine`, pour la fenêtre `window`. Chaque page ou worker ne joint que son moteur.
    */
   mintLink(engine: string, address?: string, window?: string): string;
+  /** La fenêtre est fermée : ses pages perdent leurs droits sur le lanceur. */
+  forgetWindow(window: string): void;
   close(): Promise<void>;
 }
 
@@ -63,8 +65,9 @@ interface EngineDirectory {
 export function resolvePage(url: URL, options: EngineDirectory) {
   const [, prefix, requested] = url.pathname.split("/");
   const session = prefix === "sessions" && requested && SESSION_ID.test(requested) ? requested : undefined;
-  const legacy = url.pathname === "/" ? url.searchParams.get("moteur") || undefined : undefined;
-  const target = session ? options.engineForSession?.(session) : undefined;
+  const named = url.searchParams.get("moteur") || undefined, legacy = url.pathname === "/" ? named : undefined;
+  // L'accueil d'une fenêtre sans projet nomme son moteur d'attente : celui par défaut peut être la session d'une autre fenêtre.
+  const target = session ? options.engineForSession?.(session) : url.pathname === "/sessions/new" ? named : undefined;
   const selected = target ? options.engine(target) : undefined;
   const access = legacy ? options.engine(legacy) : selected ?? options.engine();
   const id = legacy ?? access?.id ?? (selected && target) ?? "principal";
@@ -166,7 +169,9 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     // Une page rechargée dit de quelle fenêtre elle vient. Une fenêtre inconnue ou fermée n'a plus d'environnement.
     const window = opening ? opening.window : typeof fields.window === "string" ? fields.window : undefined;
     pages.set(launcher, { engine: engineId, ...(window ? { window } : {}) });
-    if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!);
+    // Limite par fenêtre : les chargements de l'une ne retirent pas ses droits à une autre, ouverte depuis longtemps.
+    const same = [...pages].filter(([, page]) => page.window === window);
+    if (same.length > MAX_PAGES) pages.delete(same[0]![0]);
     options.supervisor?.opened?.(engineId, window);
     json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}), ...(engine.waiting ? { waiting: true } : {}), ...(window ? { window } : {}) }, engineId);
   }
@@ -196,7 +201,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         const closed = new AbortController();
         response.once("close", () => { if (!response.writableFinished) closed.abort(); });
         if (request.socket.destroyed) closed.abort();
-        const folder = await supervisor.pickFolder(page.engine, closed.signal);
+        const folder = await supervisor.pickFolder(page.engine, closed.signal, page.window);
         json(response, folder === undefined ? { cancelled: true } : { folder });
         return;
       }
@@ -318,6 +323,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   return {
     port, origins,
     mintLink: (engine, address, window) => mint(engine, undefined, address, window),
+    forgetWindow: window => { for (const entries of [pages, keys]) for (const [secret, entry] of entries) if (entry.window === window) entries.delete(secret); },
     close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }
