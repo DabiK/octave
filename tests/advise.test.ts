@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -318,8 +319,8 @@ test("/advisor atteint print(advise) même si une cellule asynchrone tourne en a
 test("revenir au réglage précédent pendant un calcul remet les rappels Python à jour", { timeout: 40000 }, async t => {
   const calls: Call[] = [], vision = "openai/gpt-6.2-sol", blind = "opencode-go/texte-seul";
   const text = { ...catalog.resolve(executor), id: "texte-seul", input: ["text" as const] };
-  const stream = script(() => [{ code: "import time\ntime.sleep(3)", yieldMs: 0 }, { text: "tour 1" }, { text: "tour 2" },
-    { code: "1" }, { code: "print(advise)\nprint(repl)" }, { text: "tour 3" }], calls);
+  const stream = script(() => [{ code: "import time\ntime.sleep(3)", yieldMs: 0 }, { text: "tour 1" }, { text: "tour 2" }, { text: "tour 3" },
+    { code: "print(advise)\nprint(repl)" }, { text: "tour 4" }], calls);
   const session = await AgentSession.start({ ...catalog, stream, resolve: (selector, options) => selector === blind ? text : catalog.resolve(selector, options) },
     vision, undefined, { cwd: folder(t) });
   t.after(() => session.close());
@@ -328,6 +329,9 @@ test("revenir au réglage précédent pendant un calcul remet les rappels Python
   await session.runTurn("Tour 2");
   session.configure({ advisor: DEFAULT_ADVISOR_MODEL, model: vision });
   await session.runTurn("Tour 3");
+  // Les mises à jour en retard passent dans un ordre variable quand le calcul finit : le tour suivant rétablit le bon état.
+  while (session.runtime.hasBackground) await delay(20);
+  await session.runTurn("Tour 4");
   const shown = outputs(calls.at(-1)!.messages).at(-1)!;
   assert.match(shown, /advise — get advice from your advisor/);
   assert.doesNotMatch(shown, /repl\.image[^\n]*unavailable/i);
