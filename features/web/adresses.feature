@@ -76,6 +76,7 @@ Fonctionnalité: Adresses de la page
     Quand j'ouvre les réglages des fournisseurs
     Et je recharge l'onglet de la page
     Alors les réglages sont ouverts sur la section « Providers »
+    Et la session de la fenêtre reste « Revue du parseur » dans la barre latérale
     Quand je reviens en arrière dans le navigateur
     Alors l'onglet est en direct sur la session « Revue du parseur »
 

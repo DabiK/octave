@@ -42,6 +42,7 @@ test("la fenêtre ne retient qu'un lien local du lanceur", () => {
 
 test("la question sur un service d'une autre version dit ce qui se fermerait, et n'interrompt jamais un tour par défaut", () => {
   const idle = outdatedDialog({ type: "outdated", sessions: 2, running: 0, windows: 1 })!;
+  assert.equal(idle.buttons[1], "Restart Later");
   assert.match(idle.detail, /previous version\. It has 2 open sessions, in 1 open window\./);
   assert.deepEqual([idle.choices[idle.defaultId], idle.choices[idle.cancelId], idle.buttons.length], ["restart", "cancel", idle.choices.length]);
   const busy = outdatedDialog({ type: "outdated", sessions: 1, running: 1, windows: 0, otherHome: "/ailleurs/octave" })!;

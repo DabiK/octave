@@ -113,6 +113,8 @@ Un processus détaché, un seul par personne, possède tous les moteurs et sert 
 
 Pour une nouvelle session dans la fenêtre rouverte, utilisez **New session**.
 
+Une session garde les clés et les réglages reçus à son lancement. Si `.env.local` ou une variable de clé a changé depuis, une session où aucun message n’a été envoyé est remplacée par une neuve (un échange dans **/btw** seul est perdu). Une session qui a déjà servi, ou une reprise, reste telle quelle et le terminal le dit : créez une session pour utiliser la nouvelle clé.
+
 ### Voir et arrêter
 
 Dans la fenêtre, le menu **Octave** (**File** sous Linux) contient **Background Service…**, qui montre l’état, et **Stop Background Service…**, qui demande un accord avant de tout fermer. Dans un terminal :
@@ -124,17 +126,20 @@ Dans la fenêtre, le menu **Octave** (**File** sous Linux) contient **Background
 | `octave service stop ID` | Sauvegarde et ferme une seule session. Les premiers caractères de l’identifiant suffisent. |
 | `octave service start` | Démarre le service sans fenêtre |
 | `octave service restart` | Arrêt puis démarrage, par exemple après une mise à jour |
+| `octave service kill` | Dernier recours si l’arrêt ne finit jamais : tue les moteurs sans attendre leur sauvegarde |
 
-Si un tour est en cours, `stop` et `restart` ne font rien et le disent. `--force` interrompt le tour. Une session fermée ainsi se reprend comme les autres.
+Si un tour est en cours, `stop` et `restart` ne font rien et le disent. `--force` interrompt le tour. Une session fermée ainsi se reprend comme les autres. Après `kill`, elle repart de sa dernière sauvegarde.
 
-Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et indique la commande à lancer. Ouvrir une fenêtre dans un dossier reste possible.
+Dans la fenêtre, votre accord ne vaut que pour les tours qu’elle vous a montrés. Si un autre tour commence avant votre réponse, elle redemande.
+
+Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et dit comment en fermer. La page ne sait pas encore fermer une session seule : utilisez `octave service stop ID`. Ouvrir une fenêtre dans un dossier reste possible.
 
 ### Après une mise à jour
 
-Un service démarré avant `octave update` continue avec son ancien code. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
+Un service démarré avant `octave update` garde son ancien code et son ancienne page, mais ses nouvelles sessions lancent le moteur mis à jour : redémarrez-le dès que ses sessions peuvent se fermer. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
 
 - sans session ni fenêtre ouverte, elle remplace le service sans rien demander ;
-- sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées), garder l’ancienne version, ou annuler. Si un tour est en cours, le choix par défaut est de garder l’ancienne version.
+- sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées), redémarrer plus tard, ou annuler. Si un tour est en cours, le choix par défaut est de redémarrer plus tard.
 
 La même question se pose si le service vient d’un autre dépôt d’Octave. Une app empaquetée plus ancienne, qui ne sait pas la poser, garde le service en cours et l’écrit au terminal.
 
@@ -159,7 +164,8 @@ macOS peut demander l’accès au dossier Documents, Bureau ou Téléchargements
 - Le service démarre avec un environnement réduit (compte, langue, affichage, `HARNESS_AUTH_DIR`, `PATH` du système) : ni clé, ni variable d’un projet. Chaque fenêtre lui envoie son environnement et ses options. Ils ne servent qu’aux sessions lancées depuis cette fenêtre et sont oubliés à sa fermeture.
 - Le dossier `~/.harness/service` (ou `HARNESS_AUTH_DIR/service`) est privé (0700). `service.json` (0600) contient l’adresse et le jeton du service. `service.log` (0600) contient les démarrages et les arrêts, avec des identifiants et des codes, jamais de jeton ni de texte d’une session.
 - La commande et la fenêtre parlent au service par un canal local distinct de la page : `127.0.0.1`, jeton en en-tête, `Host` exact. Toute requête venue d’un navigateur (en-tête `Origin`) y est refusée.
-- Le service garde la page en mémoire : `octave update` peut la reconstruire sans mélanger deux versions.
+- Le service garde la page en mémoire : `octave update` peut la reconstruire sans changer celle des fenêtres ouvertes.
+- Une page n’atteint que le moteur pour lequel elle a été ouverte. Si ce moteur s’arrête, elle n’en rejoint pas un autre. Le service oublie les droits remis aux pages d’une fenêtre quand elle se ferme.
 - Un moteur mort n’est pas relancé tout seul : reprenez sa session depuis la barre latérale.
 
 ## Empaqueter
@@ -201,13 +207,13 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 - Un Cmd+Q pendant une sortie commencée depuis plus d’une seconde et demie quitte sans attendre un lanceur qui tarde (`[error] The launcher is still closing…`).
 - Si le lanceur échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app ; sans terminal, une boîte du système la montre. Un lanceur tué fait quitter l’app en échec (`[error] Launcher stopped by …`), sans toucher aux sessions.
 - Si la page ne se charge pas ou si le premier moteur refuse de démarrer, l’app quitte en échec. Le service qu’elle venait de démarrer s’arrête, sauf si une autre fenêtre l’utilise.
-- Un service arrêté proprement attend que chaque moteur ait sauvegardé sa session et fermé son Python. Un service tué (`kill -9`) ferme l’entrée de ses moteurs, qui s’arrêtent alors d’eux-mêmes proprement (`--stop-with-stdin`) ; la fenêtre le dit et se ferme.
+- Un service arrêté proprement attend que chaque moteur ait sauvegardé sa session et fermé son Python. Si un moteur est bloqué, `octave service kill` met fin à cette attente. Un service tué (`kill -9`) ferme l’entrée de ses moteurs, qui s’arrêtent alors d’eux-mêmes proprement (`--stop-with-stdin`) ; la fenêtre le dit et se ferme.
 - Deux fenêtres donnent deux apps et deux lanceurs, reliés au même service.
-- Le service s’arrête avec la machine ou à la fermeture de la session du système.
+- Le service s’arrête avec la machine et, sous macOS, à la fermeture de la session du système. Sous Linux, il peut lui survivre selon le réglage de systemd (`KillUserProcesses`) : utilisez `octave service stop` avant de vous déconnecter.
 
 ## Tests
 
-`tests/app-bureau.test.ts` vérifie le canal machine du lanceur, les règles et les textes de la fenêtre, sans Electron. `tests/service-arriere-plan.test.ts`, `tests/service-fenetres.test.ts` et `tests/service-commande.test.ts` vérifient le service avec de vrais processus, un modèle simulé et des dossiers jetables ; `launchctl` y est toujours simulé. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
+`tests/app-bureau.test.ts` vérifie le canal machine du lanceur, les règles et les textes de la fenêtre, sans Electron. `tests/service-arriere-plan.test.ts`, `tests/service-fenetres.test.ts`, `tests/service-commande.test.ts` et `tests/service-version.test.ts` vérifient le service avec de vrais processus, un modèle simulé et des dossiers jetables ; `launchctl` y est toujours simulé. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
 
 ```bash
 npm --prefix desktop test

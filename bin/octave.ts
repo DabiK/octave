@@ -22,6 +22,7 @@ export const usage = `Usage: octave [--gui [options] | service | update | doctor
       stop [SESSION] [--force]   Save and close one session or all of them, then stop the service
       start, restart [--force]   Start it without a window, or restart it after an update
       enable, disable       Start it at login or not (macOS, off by default)
+      kill                  Last resort: end it now without saving
       --force interrupts running turns
   octave update             Fast-forward main, run npm ci, install missing components and report status
   octave doctor             Check which components are ready or missing without installing anything
@@ -41,12 +42,12 @@ export type OctaveCommand =
 
 export class UsageError extends Error {}
 
-export interface ServiceCommand { action: "status" | "start" | "stop" | "restart" | "enable" | "disable"; /** Début de l'identifiant d'une session. */ session?: string; force: boolean }
+export interface ServiceCommand { action: "status" | "start" | "stop" | "restart" | "kill" | "enable" | "disable"; /** Début de l'identifiant d'une session. */ session?: string; force: boolean }
 
 /** Lit les arguments de `octave service`. Un mot inconnu est refusé : il ne doit jamais partir au moteur comme une demande. */
 export function parseServiceArgs(args: readonly string[]): ServiceCommand {
   const [action = "status", ...rest] = args, force = rest.includes("--force"), names = rest.filter(arg => arg !== "--force");
-  if (action !== "status" && action !== "start" && action !== "stop" && action !== "restart" && action !== "enable" && action !== "disable")
+  if (action !== "status" && action !== "start" && action !== "stop" && action !== "restart" && action !== "kill" && action !== "enable" && action !== "disable")
     throw new UsageError(`Unknown command "octave service ${action}".`);
   if (force && action !== "stop" && action !== "restart" || rest.length - names.length > 1) throw new UsageError(`octave service ${action} does not accept these options.`);
   const [session, ...extra] = names;

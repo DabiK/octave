@@ -5,6 +5,7 @@ import { removedGuiOption } from "../../desktop/rules.mjs";
 import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -13,6 +14,7 @@ import { EFFORT_LEVELS } from "../../src/models.ts";
 import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
+import { DISPLAY_VARIABLES } from "./service-client.ts";
 import type { ServiceSession } from "./service-client.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
@@ -84,15 +86,28 @@ export async function conversationWorkflows(folder: string, sessionId: string | 
 }
 
 /** `sessionId` : la session que le moteur écrit ; `sessionsRoot` : racine réelle de ses journaux ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
-interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number>;
+interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; /** Début d'identifiant demandé à `--resume`, tant que le moteur n'a pas dit quelle session il reprend. */ resuming?: string; ready: Promise<EngineAccess>; exited: Promise<number>;
   /** Moteur d'attente : il sert la page tant qu'aucun dossier n'est choisi. */ waiting?: true;
-  /** Rang de la dernière ouverture dans une page : une fenêtre rouverte retrouve la session la plus récente. */ opened: number }
+  /** Arrêt demandé : il sauvegarde, puis sort. Aucune fenêtre ne doit plus le choisir. */ closing?: true;
+  /** Rang de la dernière ouverture dans une page : une fenêtre rouverte retrouve la session la plus récente. */ opened: number;
+  /** Empreinte des clés et réglages reçus au lancement. */ settings: string }
 
 /**
  * Ce qui vient de la fenêtre qui lance un moteur : son environnement, son fichier de clés et ses options ne servent qu'aux
  * sessions qu'elle demande. `say` reçoit les lignes de ses moteurs, pour le terminal qui l'a ouverte.
  */
 export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string; flags: readonly string[]; say?: (line: string) => void }
+
+/**
+ * Empreinte des clés et réglages qu'un moteur lit au démarrage : le fichier de clés et les variables d'Octave et des fournisseurs.
+ * Elle dit si une session ouverte plus tôt les ignore. Seule l'empreinte est gardée, jamais une valeur.
+ */
+export function launchSettings({ environment, envFile }: LaunchContext): string {
+  let keys = "";
+  try { keys = readFileSync(envFile, "utf8"); } catch { /* Aucun fichier de clés. */ }
+  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|DESKTOP_.*)$/.test(name));
+  return createHash("sha256").update(JSON.stringify([keys, variables.sort(([a], [b]) => a < b ? -1 : 1)])).digest("hex");
+}
 
 /** Au-delà, une page doit d'abord faire fermer une session : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -175,10 +190,11 @@ export class Engines implements Supervisor {
   }
   get first(): Engine | undefined { return this.engines.values().next().value; }
 
-  /** Lance un moteur : `principal` pour le premier. */
+  /** Lance un moteur : `principal` pour le premier. Un identifiant ne sert qu'une fois : une page restée ouverte sur un moteur arrêté ne doit pas en atteindre un autre. */
   launch(folder: string, flags: readonly string[] = [], context = this.base): Engine {
     if (this.stopping) throw new Error("The launcher is shutting down.");
-    const id = this.engines.size ? `m${++this.sequence}` : "principal";
+    const id = this.sequence ? `m${this.sequence}` : "principal";
+    this.sequence++;
     const child = spawn(process.execPath, engineArgs(context.envFile, this.cli, this.options.origins, flags),
     { cwd: folder, stdio: ["pipe", "pipe", "pipe"], env: context.environment });
     child.stdin!.on("error", () => { /* Moteur déjà sorti. */ });
@@ -198,7 +214,8 @@ export class Engines implements Supervisor {
     let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
     const ready = new Promise<EngineAccess>((ok, fail) => { resolveReady = ok; rejectReady = fail; });
     const resumeAt = flags.indexOf("--resume"), resumed = resumeAt >= 0 && SESSION_ID.test(flags[resumeAt + 1] ?? "") ? flags[resumeAt + 1] : undefined;
-    const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, ...(resumed ? { resumed } : {}) };
+    const engine: Engine = { id, folder, process: child, ready, exited, opened: ++this.openings, settings: launchSettings(context), ...(resumed ? { resumed } : {}),
+      ...(resumeAt >= 0 && !resumed && !flags[resumeAt + 1]?.startsWith("--") ? { resuming: flags[resumeAt + 1] } : {}) };
     this.engines.set(id, engine);
     ready.catch(() => { /* Chaque demande lit ce refus ; sans demande, il ne doit pas arrêter le processus. */ });
     void exited.then(code => {
@@ -245,21 +262,35 @@ export class Engines implements Supervisor {
    * Moteur que montre une fenêtre qui s'ouvre. Sans option, elle retrouve la session vivante la plus récente de son dossier (ou, sans
    * dossier, de tous) qu'aucune autre fenêtre ne montre : rouvrir la fenêtre ne crée pas de session de plus. Des options ou deux
    * fenêtres sur le même dossier donnent une nouvelle session. `--resume id` rejoint le moteur vivant qui sert déjà cette session.
+   * Si les clés ou les réglages ont changé depuis, une session encore vierge est remplacée ; une autre, ou une reprise, est rouverte, et le terminal le dit.
    */
   async open(window: string, request: { folder?: string; flags: readonly string[] }): Promise<Engine> {
     const context = this.context(window), folder = request.folder === undefined ? undefined : await resolveFolder(request.folder);
+    const at = request.flags.indexOf("--resume"), wanted = at >= 0 && !request.flags[at + 1]?.startsWith("--") ? request.flags[at + 1] : undefined;
+    const serves = (item: Engine) => item.folder === folder && ([item.sessionId, item.resumed].some(id => id?.startsWith(wanted!))
+      || !item.resumed && item.resuming !== undefined && (item.resuming.startsWith(wanted!) || wanted!.startsWith(item.resuming)));
+    // Reprendre une session qui se ferme lit sa dernière sauvegarde : il faut d'abord la laisser finir.
+    const closing = wanted ? this.live.filter(item => item.closing && serves(item)) : [];
+    if (closing.length) {
+      context.say?.("This session is still being saved. It will open when that ends.");
+      await Promise.all(closing.map(item => item.exited));
+    }
+    if (!this.windows.has(window)) throw new Error("The window closed before its session opened.");
     // Du choix à `opened`, aucune attente : deux fenêtres ouvertes ensemble ne choisissent pas le même moteur.
     if (this.stopping) throw new Error("The launcher is shutting down.");
     const shown = new Set([...this.windows].filter(([id]) => id !== window).map(([, item]) => item.engine));
-    const free = this.live.filter(item => !shown.has(item.id)).sort((a, b) => b.opened - a.opened);
-    const at = request.flags.indexOf("--resume"), wanted = at >= 0 && !request.flags[at + 1]?.startsWith("--") ? request.flags[at + 1] : undefined;
+    const free = this.live.filter(item => !item.closing && !shown.has(item.id)).sort((a, b) => b.opened - a.opened);
     let engine: Engine | undefined;
-    if (folder === undefined) engine = free.find(item => !item.waiting) ?? free.find(item => item.waiting) ?? this.launchWaiting(request.flags, context);
-    else {
-      if (wanted) engine = this.live.find(item => item.folder === folder && [item.sessionId, item.resumed].some(id => id?.startsWith(wanted)));
-      else if (withoutResume(request.flags).length === 0) engine = free.find(item => !item.waiting && item.folder === folder);
-      engine ??= this.launch(folder, request.flags, context);
+    if (folder === undefined) engine = free.find(item => !item.waiting) ?? free.find(item => item.waiting);
+    else if (wanted) engine = this.live.find(item => !item.closing && serves(item));
+    else if (withoutResume(request.flags).length === 0) engine = free.find(item => !item.waiting && item.folder === folder);
+    if (engine && engine.settings !== launchSettings(context)) {
+      if (!wanted && !engine.resumed && this.activity(engine) === "starting") {
+        this.close(engine);
+        engine = engine.waiting ? undefined : this.launch(engine.folder, request.flags, context);
+      } else context.say?.("This session keeps the keys and settings it started with. New sessions use the current ones.");
     }
+    engine ??= folder === undefined ? this.launchWaiting(request.flags, context) : this.launch(folder, request.flags, context);
     this.opened(engine.id, window);
     await engine.ready;
     if (!engine.waiting) this.remember(engine.folder);
@@ -270,21 +301,24 @@ export class Engines implements Supervisor {
     try { rememberFolder(this.options.settings, folder); } catch { /* Dossier des réglages indisponible : la session est lancée sans historique. */ }
   }
 
-  /** Sessions vivantes. Le tour en cours est lu dans `presence.json`, que chaque journal tient à jour. */
-  sessions(): ServiceSession[] {
-    return this.live.map(item => {
-      let running = false;
-      try { running = JSON.parse(readFileSync(join(item.sessionsRoot!, item.sessionId!, "presence.json"), "utf8")).activity === "running"; }
-      catch { /* Moteur en démarrage, ou journal illisible : aucun tour connu. */ }
-      return { ...(item.sessionId ? { id: item.sessionId } : {}), folder: item.folder, pid: item.process.pid ?? 0, running, ...(item.waiting ? { waiting: true as const } : {}) };
-    });
+  /** Activité lue dans `presence.json`, que chaque journal tient à jour : « starting » avant le premier tour, puis « running » ou « idle ». */
+  private activity(engine: Engine): string | undefined {
+    try { return JSON.parse(readFileSync(join(engine.sessionsRoot!, engine.sessionId!, "presence.json"), "utf8")).activity; }
+    catch { return undefined; /* Moteur en démarrage, ou journal illisible. */ }
   }
+
+  sessions(): ServiceSession[] {
+    return this.live.map(item => ({ ...(item.sessionId ? { id: item.sessionId } : {}), folder: item.folder, pid: item.process.pid ?? 0,
+      running: !item.closing && this.activity(item) === "running", ...(item.closing ? { closing: true as const } : {}), ...(item.waiting ? { waiting: true as const } : {}) }));
+  }
+
+  private close(engine: Engine): void { engine.closing = true; engine.process.kill("SIGTERM"); }
 
   /** Arrête le moteur d'une session, qui la sauvegarde. `false` si aucun ne la sert. */
   async stopSession(sessionId: string): Promise<boolean> {
     const engine = this.live.find(item => item.sessionId === sessionId);
     if (!engine) return false;
-    engine.process.kill("SIGTERM");
+    this.close(engine);
     await engine.exited;
     return true;
   }
@@ -316,12 +350,15 @@ export class Engines implements Supervisor {
       defaults: sessionDefaults({ flags: [...flags], environment, envFile, settings: this.options.settings }) };
   }
 
-  /** Fenêtre de choix de dossier du système, ouverte sur le dossier de la page qui la demande. */
-  pickFolder(engine: string, signal?: AbortSignal): Promise<string | undefined> {
+  /** Fenêtre de choix de dossier du système, ouverte sur le dossier et sur l'écran de la page qui la demande. */
+  pickFolder(engine: string, signal?: AbortSignal, window?: string): Promise<string | undefined> {
     // Une fenêtre ouverte pendant l'arrêt retiendrait le serveur jusqu'à son délai.
     if (this.stopping) return Promise.reject(new Error("The launcher is shutting down."));
     const current = this.engines.get(engine);
-    return this.picker.pick(current?.waiting ? undefined : current?.folder, signal);
+    // Le service a pu démarrer sans écran, ou sur un autre : celui de la fenêtre fait foi.
+    const { environment } = this.context(window), pick = (from: NodeJS.ProcessEnv, display: boolean) =>
+      Object.fromEntries(Object.entries(from).filter(([name]) => DISPLAY_VARIABLES.includes(name) === display));
+    return this.picker.pick(current?.waiting ? undefined : current?.folder, signal, { ...pick(process.env, false), ...pick(environment, true) });
   }
 
   async rename(sessionId: string, name: string, window?: string): Promise<void> {
@@ -344,15 +381,18 @@ export class Engines implements Supervisor {
         throw new Error("Unknown session in this folder.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
-      const running = this.serving(request.resume);
-      if (running) { await running.ready; return running.id; }
+      // Celle qui se ferme finit d'abord sa sauvegarde.
+      for (let running = this.serving(request.resume); running; running = this.serving(request.resume)) {
+        if (!running.closing) { await running.ready; return running.id; }
+        await running.exited;
+      }
       flags.push("--resume", request.resume);
     }
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal").length >= max)
-      throw new Error(`Octave already has ${max} sessions open. Run octave service to list them and octave service stop SESSION to close one.`);
+      throw new Error(`Octave already has ${max} sessions open. Run octave service to list them and octave service stop SESSION to close one, or stop the background service from the app menu.`);
     const engine = this.launch(folder, flags, context);
-    const timeout = setTimeout(() => engine.process.kill("SIGTERM"), this.options.startMs ?? 60_000);
+    const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
     this.remember(folder);
     return engine.id;
@@ -365,6 +405,14 @@ export class Engines implements Supervisor {
     const running = [...this.engines.values()].filter(engine => engine.process.exitCode === null && engine.process.signalCode === null);
     for (const engine of running) engine.process.kill(signal);
     await Promise.all(running.map(engine => engine.exited));
+  }
+
+  /** Dernier recours : tue les moteurs restants sans attendre leur sauvegarde. Rend leur nombre. */
+  kill(): number {
+    this.stopping = true;
+    const left = this.live;
+    for (const engine of left) engine.process.kill("SIGKILL");
+    return left.length;
   }
 }
 

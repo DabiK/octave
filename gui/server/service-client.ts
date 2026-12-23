@@ -14,7 +14,7 @@ import type { Release } from "./release.ts";
 
 export interface ServiceInfo { version: 1; instance: string; pid: number; url: string; token: string; startedAt: string; release: Release }
 /** `waiting` : moteur d'attente, sans projet ; `running` : un tour est en cours. */
-export interface ServiceSession { id?: string; folder: string; pid: number; running: boolean; waiting?: true }
+export interface ServiceSession { id?: string; folder: string; pid: number; running: boolean; /** Arrêt demandé, sauvegarde en cours. */ closing?: true; waiting?: true }
 export interface ServiceStatus { instance: string; pid: number; startedAt: string; release: Release; /** Port de la page. */ port: number;
   stopping: boolean; windows: number; sessions: ServiceSession[] }
 
@@ -77,12 +77,13 @@ export const logPath = (directory: string) => join(directory, LOG_FILE);
  * ni clé, ni variable de session, ni PATH d'un projet n'y entre. Les moteurs reçoivent celui de leur fenêtre.
  */
 export function serviceEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const kept = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LANGUAGE", "TZ", "__CF_USER_TEXT_ENCODING", "HARNESS_AUTH_DIR",
-    // Fenêtre de choix de dossier sous Linux.
-    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS"];
+  const kept = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LANGUAGE", "TZ", "__CF_USER_TEXT_ENCODING", "HARNESS_AUTH_DIR", ...DISPLAY_VARIABLES];
   return { ...Object.fromEntries(Object.entries(environment).filter(([name, value]) => value !== undefined && (kept.includes(name) || name.startsWith("LC_")))),
     PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
 }
+
+/** L'écran où s'ouvre la fenêtre de choix de dossier, sous Linux. */
+export const DISPLAY_VARIABLES = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS"];
 
 class Refused extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 
@@ -168,7 +169,7 @@ export async function ensureService(options: StartOptions): Promise<Joined> {
     // Un service qui s'arrête sauvegarde ses sessions : le suivant attend, il ne doit pas les reprendre en même temps.
     if (info && status) {
       deadline = Date.now() + START_MS;
-      if (Date.now() - (stopping ??= Date.now()) > PREVIOUS_MS) throw new Error(`The previous background service (pid ${info.pid}) is still saving its sessions. Try again in a moment.`);
+      if (Date.now() - (stopping ??= Date.now()) > PREVIOUS_MS) throw new Error(`The previous background service (pid ${info.pid}) is still saving its sessions. Try again in a moment, or run octave service kill to end it without saving.`);
     }
     else if (failure !== undefined) throw new Error(failure);
     else if (!launched || settled) {
@@ -183,18 +184,21 @@ export async function ensureService(options: StartOptions): Promise<Joined> {
 
 export class ServiceBusy extends Error {}
 
+/** `force` : interrompre tout tour en cours ; `interrupt` : seulement ceux de ces sessions ; `kill` : ne pas attendre les sauvegardes. */
+export interface StopOptions { force?: boolean; interrupt?: string[]; unused?: string; kill?: boolean; timeoutMs?: number }
+
 /**
- * Demande l'arrêt. Sans `force`, le service refuse si un tour est en cours. `unused` : l'arrêter seulement si aucune autre fenêtre
+ * Demande l'arrêt. Le service refuse si un tour non accepté est en cours. `unused` : l'arrêter seulement si aucune autre fenêtre
  * que celle-ci ne l'utilise. Rend `false` si le service tourne encore après `timeoutMs`.
  */
-export async function stopService(directory: string, info: ServiceInfo, options: { force?: boolean; unused?: string; timeoutMs?: number } = {}): Promise<boolean> {
-  try { await json(info, "POST", "/stop", { force: options.force === true, ...(options.unused ? { unused: options.unused } : {}) }); }
+export async function stopService(directory: string, info: ServiceInfo, { timeoutMs = STOP_MS, ...body }: StopOptions = {}): Promise<boolean> {
+  try { await json(info, "POST", "/stop", body); }
   catch (error) {
     if (error instanceof Refused) throw error.status === 409 ? new ServiceBusy(error.message) : error;
     if (await serviceStatus(info)) throw error;
   }
   // Le service retire son fichier une fois ses moteurs sortis, puis se termine aussitôt.
-  const deadline = Date.now() + (options.timeoutMs ?? STOP_MS);
+  const deadline = Date.now() + timeoutMs;
   while (readService(directory)?.instance === info.instance && alive(info.pid)) {
     if (Date.now() > deadline) return false;
     await sleep(POLL_MS);

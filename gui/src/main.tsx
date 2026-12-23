@@ -138,13 +138,15 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember) =
   }
 };
 
-let engine = asked, session = meta("session") || undefined, granted = await authorize(engine, key), other = false;
+let engine = asked, session = meta("session") || undefined, granted: Access | undefined, other = false;
 const matched = meta("correspondance") === "vivante", last = remembered("moteur"), lastSession = remembered("session");
-// Réglages et accueil ne nomment ni session ni moteur : le serveur en propose un que cette fenêtre n'a peut-être jamais ouvert.
-if (!granted && !key && !matched && !named && last && last !== asked && lastSession) {
+// Réglages et accueil ne nomment ni session ni moteur (ou un moteur d'attente disparu) : le serveur en propose un que cette fenêtre
+// n'a peut-être jamais ouvert, mais dont une autre a pu laisser le droit de réouverture. La dernière session montrée ici passe avant.
+if (!key && !matched && asked !== named && last && last !== asked && lastSession) {
   granted = await authorize(last);
-  [engine, session, other] = [last, lastSession, true];
+  if (granted) [engine, session, other] = [last, lastSession, true];
 }
+granted ??= await authorize(asked, key);
 if (!granted) render(<Gate />, root);
 else {
   // La politique de la page ne permet que le moteur proposé : un autre se joint par son worker, comme en changeant de session.

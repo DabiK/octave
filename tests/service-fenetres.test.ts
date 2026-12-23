@@ -1,10 +1,12 @@
 // Ce que chaque fenêtre trouve et apporte au service d'arrière-plan : session montrée, environnement, version, échecs.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { Engines } from "../gui/server/launch.ts";
 import { readService, serviceStatus, stopSession } from "../gui/server/service-client.ts";
-import { family, gone, openPage, post, release, running, sandbox, services, timeout, until } from "./fixtures/service.ts";
+import { startGuiServer } from "../gui/server/static.ts";
+import { alive, family, gone, openPage, post, release, running, sandbox, services, timeout, until } from "./fixtures/service.ts";
 import type { Extra } from "./fixtures/service.ts";
 
 test("l'environnement d'une fenêtre ne sert qu'à ses sessions, et disparaît avec elle", timeout, async t => {
@@ -21,9 +23,8 @@ test("l'environnement d'une fenêtre ne sert qu'à ses sessions, et disparaît a
   assert.ok(received(projects[2]!)!.args.includes("--effort"));
   // La page survit à sa fenêtre le temps de l'essai : elle ne peut plus rien lancer avec l'environnement oublié.
   await window.close();
-  const late = await start(projects[3]!);
-  assert.equal(received(projects[3]!), undefined, "sans le modèle simulé de la fenêtre, le moteur n'a rien reçu d'elle");
-  assert.ok(!late.body.includes("secret-a"));
+  assert.equal((await start(projects[3]!)).status, 403);
+  assert.equal(received(projects[3]!), undefined);
 });
 
 test("rouvrir retrouve la session du dossier ; des options en lancent une autre ; --resume rejoint une session ouverte", timeout, async t => {
@@ -53,6 +54,20 @@ test("sans projet ni session, la fenêtre s'ouvre sur l'accueil", timeout, async
   assert.equal(new URL(await window.link()).pathname, "/sessions/new");
   await window.close();
   assert.match(window.output, /with 0 open sessions/, "le moteur d'attente n'est pas une session");
+});
+
+test("sans projet, l'accueil s'ouvre toujours sur son propre moteur, même s'il n'est pas le premier du service", timeout, async t => {
+  const box = sandbox(t), home = async () => {
+    const window = box.open({ chooseFolder: true }), link = await window.link(), page = await openPage(link);
+    assert.equal(new URL(link).pathname, "/sessions/new");
+    return { window, page };
+  };
+  const project = await openPage(await box.open().link());
+  const beside = await home();
+  assert.notEqual(beside.page.access.url, project.access.url, "la seule session est montrée par l'autre fenêtre");
+  await beside.window.close();
+  writeFileSync(join(box.root, "absent.env"), "ESSAI_CLE=nouvelle\n");
+  assert.notEqual((await home()).page.access.url, beside.page.access.url, "le moteur d'attente prend la nouvelle clé");
 });
 
 test("un service d'une autre version sans session est remplacé sans question", timeout, async t => {
@@ -131,4 +146,131 @@ test("un moteur qui refuse de démarrer l'explique, sans laisser un service vide
   assert.match(window.output, /\[error\]/);
   assert.equal(window.output.match(/\[error\]/g)!.length, 1, `l'erreur n'est dite qu'une fois : ${window.output}`);
   await until(() => services(box).length === 0, "service arrêté");
+});
+
+test("une fenêtre restée ouverte sur une session arrêtée n'atteint jamais le projet d'une autre", timeout, async t => {
+  const box = sandbox(t), other = join(box.root, "autre");
+  mkdirSync(other);
+  writeFileSync(join(other, "b.txt"), "contenu du second projet");
+  const page = await openPage(await box.open().link()), service = readService(box.directory)!;
+  const list = () => post(page.origin, "/api/project", { launcher: page.access.launcher, op: "list", path: "" });
+  assert.equal((await list()).status, 200);
+  await stopSession(service, page.session, false);
+  const window = box.open({ cwd: other }), second = await openPage(await window.link());
+  const { status, body } = await list();
+  assert.equal(status, 404, body);
+  assert.ok(!body.includes("b.txt"));
+  await window.close();
+  assert.equal((await openPage(await box.open({ cwd: other }).link())).session, second.session, "la seconde fenêtre retrouve la sienne");
+});
+
+test("une session en train de se fermer n'est plus proposée ; la reprendre attend sa sauvegarde", timeout, async t => {
+  const box = sandbox(t), window = box.open(), page = await openPage(await window.link()), service = readService(box.directory)!;
+  await page.turn("retiens la valeur");
+  page.socket.terminate();
+  await window.close();
+  const { pid } = (await serviceStatus(service))!.sessions[0]!;
+  process.kill(pid, "SIGSTOP");
+  t.after(() => { if (alive(pid)) process.kill(pid, "SIGKILL"); });
+  const closing = stopSession(service, page.session, false);
+  await until(async () => (await serviceStatus(service))!.sessions.some(item => item.id === page.session && item.closing), "fermeture demandée");
+  const other = await openPage(await box.open().link());
+  assert.notEqual(other.session, page.session, "la fenêtre ne rejoint pas un moteur qui s'en va");
+  // Deux fenêtres demandent la même reprise, l'une par le début de l'identifiant : un seul moteur doit la faire.
+  const resuming = [box.open({ engine: ["--resume", page.session.slice(0, 8)] }), box.open({ engine: ["--resume", page.session.slice(0, 8)] })];
+  await until(async () => (await serviceStatus(service))!.windows === 3 && resuming.every(item => /still being saved/.test(item.output)), "reprises en attente");
+  const left = box.open({ engine: ["--resume", page.session] });
+  await until(() => /still being saved/.test(left.output), "troisième reprise en attente");
+  await left.close();
+  process.kill(pid, "SIGCONT");
+  await closing;
+  const [first, second] = await Promise.all(resuming.map(async item => new URL(await item.link()).pathname));
+  assert.equal(first, second);
+  assert.ok(![page.session, other.session].some(id => first!.includes(id)), "reprise dans un nouveau moteur");
+  assert.equal((await serviceStatus(service))!.sessions.length, 2, "une fenêtre partie pendant l'attente ne lance rien");
+});
+
+test("l'accord donné pour arrêter ne vaut pas pour un tour commencé depuis", timeout, async t => {
+  const box = sandbox(t), window = box.open(), page = await openPage(await window.link()), service = readService(box.directory)!;
+  window.child.send({ type: "status" });
+  assert.equal("confirm" in await window.message("status"), false);
+  await page.send("attends la fermeture");
+  await until(() => running(box), "tour en cours");
+  window.messages.length = 0;
+  window.child.send({ type: "stop" });
+  const asked = await window.message("status");
+  assert.equal(asked.confirm, true, "la question revient, avec le tour en cours");
+  assert.deepEqual((asked.sessions as { running: boolean }[]).map(item => item.running), [true]);
+  assert.equal((await serviceStatus(service))!.stopping, false);
+  window.child.send({ type: "stop" });
+  assert.equal(await window.exited, 0, window.output);
+});
+
+test("après une mise à jour, un tour commencé pendant la question la fait revenir", timeout, async t => {
+  const box = sandbox(t), page = await openPage(await box.open().link()), other = await openPage(await box.open().link());
+  const service = readService(box.directory)!, turns = async () => (await serviceStatus(service))!.sessions.filter(item => item.running).length;
+  await page.send("attends la fermeture");
+  await until(async () => await turns() === 1, "premier tour");
+  const later = box.open({ release: release(box, "v2"), env: { OCTAVE_WINDOW_DIALOGS: "1" } });
+  assert.equal((await later.message("outdated")).running, 1);
+  await other.send("attends la fermeture");
+  await until(async () => await turns() === 2, "second tour");
+  later.messages.length = 0;
+  later.child.send({ type: "answer", choice: "restart" });
+  assert.equal((await later.message("outdated")).running, 2, "l'accord ne valait que pour le premier");
+  assert.equal(await turns(), 2);
+});
+
+test("des clés changées servent à la réouverture : une session vierge est remplacée, une autre le dit et reste", timeout, async t => {
+  const box = sandbox(t), keys = join(box.root, "absent.env"), session = async (engine: string[] = []) => {
+    const window = box.open({ engine }), page = await openPage(await window.link());
+    return { window, page, close: async () => { page.socket.terminate(); await window.close(); } };
+  };
+  const first = await session();
+  await first.close();
+  writeFileSync(keys, "ESSAI_CLE=nouvelle\n");
+  const second = await session();
+  assert.notEqual(second.page.session, first.page.session, "la session vierge gardait l'ancienne clé");
+  await until(async () => (await serviceStatus(readService(box.directory)))!.sessions.length === 1, "ancienne session fermée");
+  assert.doesNotMatch(second.window.output, /keeps the keys/);
+  await second.page.turn("retiens la valeur");
+  await second.close();
+  writeFileSync(keys, "ESSAI_CLE=encore une autre\n");
+  const third = await session();
+  assert.equal(third.page.session, second.page.session, "une session qui a servi reste");
+  assert.match(third.window.output, /This session keeps the keys and settings it started with/);
+  assert.doesNotMatch(third.window.output + readFileSync(join(box.directory, "service.log"), "utf8"), /encore une autre/);
+  await third.close();
+  await stopSession(readService(box.directory)!, third.page.session, false);
+  const resumed = await session(["--resume", third.page.session]);
+  await resumed.close();
+  writeFileSync(keys, "ESSAI_CLE=la dernière\n");
+  assert.equal((await session()).page.session, resumed.page.session, "une reprise pas encore utilisée n'est pas perdue");
+});
+
+test("les pages d'une fenêtre n'épuisent pas les droits d'une autre, et les perdent à sa fermeture", async t => {
+  const box = sandbox(t), engine = { url: "ws://127.0.0.1:9/", token: "0".repeat(64), id: "principal" };
+  const server = await startGuiServer({ root: join(box.root, "page"), engine: () => engine, supervisor: { home: async () => ({}), start: async () => "principal", journal: async () => ({}) } });
+  t.after(() => server.close());
+  const load = async (window: string) => JSON.parse((await post(server.origins[0]!, "/api/session", { key: server.mintLink("principal", undefined, window).split("#cle=")[1] })).body).launcher as string;
+  const home = async (launcher: string) => (await post(server.origins[0]!, "/api/home", { launcher })).status;
+  const first = await load("w1"), second = await load("w2");
+  for (let index = 0; index < 64; index++) await load("w2");
+  assert.deepEqual([await home(first), await home(second)], [200, 403], "la limite vaut par fenêtre");
+  server.forgetWindow("w1");
+  assert.equal(await home(first), 403);
+});
+
+test("le choix de dossier s'ouvre sur l'écran de la fenêtre qui le demande, pas sur celui du service", async t => {
+  const box = sandbox(t), seen: (NodeJS.ProcessEnv | undefined)[] = [];
+  const engines = new Engines({ origins: [], settings: join(box.root, "auth"), envFile: join(box.root, "absent.env"),
+    picker: { pick: async (_start, _signal, environment) => { seen.push(environment); return undefined; }, close() {} } });
+  engines.addWindow("w1", { environment: { DISPLAY: ":7", ESSAI_SECRET: "secret-a" }, envFile: "/absent", flags: [] });
+  await engines.pickFolder("principal", undefined, "w1");
+  assert.equal(seen[0]!.DISPLAY, ":7");
+  assert.equal(seen[0]!.ESSAI_SECRET, undefined, "seulement l'écran");
+  assert.equal(seen[0]!.PATH, process.env.PATH);
+  engines.addWindow("w2", { environment: {}, envFile: "/absent", flags: [] });
+  await engines.pickFolder("principal", undefined, "w2");
+  assert.equal("DISPLAY" in seen[1]!, false);
 });

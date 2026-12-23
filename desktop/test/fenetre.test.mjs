@@ -27,8 +27,8 @@ function sandbox(t) {
   const directory = serviceDirectory(auth);
   // Le service jetable de l'essai, jamais celui de la personne : il ne se trouve que par ce dossier.
   t.after(async () => {
-    const info = readService(directory), rows = info ? [{ pid: info.pid }, ...descendants(info.pid)] : [];
-    if (info) await stopService(directory, info, { force: true, timeoutMs: 20_000 }).catch(() => {});
+    const info = readService(directory), answered = await serviceStatus(info).catch(() => undefined), rows = answered ? [{ pid: answered.pid }, ...descendants(answered.pid)] : [];
+    if (info && answered) await stopService(directory, info, { force: true, timeoutMs: 20_000 }).catch(() => {});
     for (const row of rows) if (alive(row.pid)) process.kill(row.pid, "SIGKILL");
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
@@ -295,7 +295,7 @@ test("ouverte comme depuis le Finder, l'app demande un dossier puis y lance la p
   const exited = new Promise(done => child.once("exit", code => done(code)));
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
   const page = await app.firstWindow();
-  await page.waitForURL(/\/sessions\/new$/, { timeout: 60_000 });
+  await page.waitForURL(/\/sessions\/new\?moteur=principal$/, { timeout: 60_000 });
   // Aucun fournisseur dans ces réglages jetables : la bienvenue vient d'abord, sans attendre de projet.
   await page.getByRole("button", { name: "Set up Octave", exact: true }).click({ timeout: 60_000 });
   await page.getByRole("button", { name: "Later", exact: true }).click();
@@ -401,7 +401,7 @@ test("après une mise à jour, l'app demande avant de remplacer un service qui a
   assert.match(cancelled.output.stderr, /\[dialog\] Octave was updated while running in the background: .* It has 1 open session\./);
   assert.deepEqual(kept.filter(row => !alive(row.pid)), []);
 
-  box.env.OCTAVE_DESKTOP_ANSWER = "Keep Previous Version";
+  box.env.OCTAVE_DESKTOP_ANSWER = "Restart Later";
   const keeping = await launch(t, box);
   assert.equal((await threadPage(keeping.app)).url(), address);
   await keeping.app.evaluate(({ app }) => app.quit());
