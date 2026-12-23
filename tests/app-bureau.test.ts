@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { externalLink, findHome, launcherLink, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { externalLink, findHome, finderEnvironment, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
 import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
@@ -95,11 +95,50 @@ test("la fenêtre n'écrit jamais la clé du lien au terminal", () => {
   assert.equal(maskKey("Rien à masquer."), "Rien à masquer.");
 });
 
-test("sans --cwd, la fenêtre travaille dans le dossier courant, jamais à la racine", () => {
+test("sans --cwd, la fenêtre travaille dans le dossier courant ; à la racine, elle s'ouvre sans dossier", () => {
   assert.equal(workFolder(undefined, "/projet"), "/projet");
   assert.equal(workFolder("sous/dossier", "/projet"), "/projet/sous/dossier");
   assert.equal(workFolder("/ailleurs", "/"), "/ailleurs", "--cwd vaut même lancé depuis la racine");
-  assert.throws(() => workFolder(undefined, "/"), /--cwd/, "app ouverte depuis le Finder");
+  assert.equal(workFolder(undefined, "/"), undefined, "app ouverte depuis le Finder : la page demandera un dossier");
+});
+
+test("ouverte depuis le Finder, la fenêtre reprend le dépôt et le Node de la commande octave installée", () => {
+  const script = "#!/bin/sh\nOCTAVE_HOME='/Users/moi/l'\\''atelier/octave'\nOCTAVE_NODE='/opt/node 24/bin/node'\nexport OCTAVE_HOME\n";
+  assert.deepEqual(installedCommand(script), { home: "/Users/moi/l'atelier/octave", node: "/opt/node 24/bin/node" });
+  assert.deepEqual(installedCommand("#!/bin/sh\nexec node\n"), {});
+  assert.deepEqual(installedCommand(undefined), {}, "commande absente");
+
+  const launchd = { PATH: "/usr/bin:/bin", LANG: "fr_FR.UTF-8" };
+  const found = finderEnvironment(launchd, "/Users/moi", { node: "/opt/node/bin/node" }, () => true);
+  assert.deepEqual(found, { LANG: "fr_FR.UTF-8", OCTAVE_NODE: "/opt/node/bin/node",
+    PATH: "/opt/node/bin:/Users/moi/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" });
+  assert.deepEqual(launchd, { PATH: "/usr/bin:/bin", LANG: "fr_FR.UTF-8" }, "l'environnement reçu ne change pas");
+  assert.equal(finderEnvironment({ ...launchd, OCTAVE_NODE: "/mien/node" }, "/Users/moi", { node: "/opt/node/bin/node" }, () => true).OCTAVE_NODE, "/mien/node");
+  assert.equal(finderEnvironment({ ...launchd, OCTAVE_NODE: "node" }, "/Users/moi", {}, () => true).PATH, "/Users/moi/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    "un nom nu ne met pas le dossier courant dans le PATH");
+  const moved = finderEnvironment(launchd, "/Users/moi", { node: "/disparu/node" }, () => false);
+  assert.equal(moved.OCTAVE_NODE, undefined, "un Node désinstallé laisse chercher celui du PATH");
+  assert.equal(moved.PATH, "/Users/moi/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+
+  const files = (...repos: string[]) => (path: string) => repos.some(repo => [`${repo}/gui/server/launch.ts`, `${repo}/desktop/package.json`].includes(path));
+  const repo = files("/depot");
+  assert.equal(findHome({}, "/Applications/Octave.app/Contents/Resources/app", repo, "/depot"), "/depot", "app déplacée hors du dépôt");
+  assert.equal(findHome({}, "/Applications/Octave.app/Contents/Resources/app", repo, "/disparu"), undefined);
+  assert.equal(findHome({}, "/depot/desktop", files("/depot", "/autre"), "/autre"), "/depot", "le dépôt qui contient l'app passe d'abord");
+});
+
+test("seule une app ouverte sans son point d'entrée est traitée comme venue du Finder", () => {
+  assert.equal(openedFromFinder("/", {}), true);
+  assert.equal(openedFromFinder("/projet", {}), false);
+  assert.equal(openedFromFinder("/", { OCTAVE_DESKTOP_ENTRY: "1" }), false, "octave --gui lancé depuis la racine garde son PATH et son terminal");
+  assert.equal(openedFromFinder("/", { OCTAVE_HOME: "/depot" }), true, "OCTAVE_HOME se règle aussi pour les apps du Finder, avec launchctl setenv");
+});
+
+test("un lanceur arrêté sans qu'on le demande a toujours une raison à montrer", () => {
+  assert.equal(launcherFailure(0, null, "Ancienne erreur."), undefined, "une fin normale n'est pas un échec");
+  assert.equal(launcherFailure(1, null, "Unknown model."), "Unknown model.");
+  assert.match(launcherFailure(1, null, undefined)!, /octave --gui/);
+  assert.equal(launcherFailure(null, "SIGKILL", "Ancienne erreur."), "The launcher was stopped by SIGKILL.");
 });
 
 test("l'état de l'app se lit sans Electron : binaire déjà téléchargé, versions épinglées, app empaquetée à jour", t => {

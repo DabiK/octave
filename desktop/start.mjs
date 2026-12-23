@@ -31,7 +31,8 @@ const home = resolve(process.env.OCTAVE_HOME?.trim() || join(desktop, ".."));
 // Un nom nu (`node`) reste à chercher dans le PATH ; un chemin est résolu.
 const node = process.env.OCTAVE_NODE?.trim() || process.execPath;
 // Comme `octave --gui` : les clés du dépôt (.env.local), jamais celles du projet ouvert.
-const env = { ...process.env, OCTAVE_NODE: /[\\/]/.test(node) ? resolve(node) : node, OCTAVE_HOME: home,
+// OCTAVE_DESKTOP_ENTRY dit à la fenêtre qu'un terminal l'a ouverte : elle le retire avant de lancer le reste.
+const env = { ...process.env, OCTAVE_DESKTOP_ENTRY: "1", OCTAVE_NODE: /[\\/]/.test(node) ? resolve(node) : node, OCTAVE_HOME: home,
   OCTAVE_ENV_FILE: resolve(process.env.OCTAVE_ENV_FILE?.trim() || join(home, ".env.local")) };
 // Héritée d'un hôte bâti sur Electron, elle ferait tourner l'app comme un simple Node.
 delete env.ELECTRON_RUN_AS_NODE;

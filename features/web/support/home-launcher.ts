@@ -10,7 +10,7 @@ import type { RecentFolder, RecentSession } from "../../../gui/server/home.ts";
 import { conversationWorkflows } from "../../../gui/server/launch.ts";
 import type { Supervisor } from "../../../gui/server/static.ts";
 import { SessionLog } from "../../../src/session-log.ts";
-import { FakeControl } from "./fake-control.ts";
+import { FakeControl, connectionsOf } from "./fake-control.ts";
 import { FakeEngine } from "./fake-engine.ts";
 import type { OctaveWorld } from "./world.ts";
 
@@ -85,6 +85,10 @@ export class HomeLauncher implements Supervisor {
   defaults?: { model: string; effort: string };
   /** Dossier que rendra la fenêtre de choix de dossier du système ; sans lui, la fenêtre est annulée. */
   picked?: string;
+  /** Vrai tant que le lanceur n'a pas fini de lire les dossiers : l'accueil attend. */
+  silent = false;
+  /** Vrai tant que la lecture des dossiers échoue. */
+  failing = false;
 
   constructor(world: OctaveWorld) { this.world = world; }
 
@@ -154,11 +158,14 @@ export class HomeLauncher implements Supervisor {
   }
 
   async home(engine: string): Promise<unknown> {
+    if (this.silent) await new Promise(() => {});
+    if (this.failing) throw new Error("lecture impossible");
     const current = engine === "principal" ? this.world.engine.log.identity.sessionId : this.served.get(engine)?.session.id;
     const real = await readHome(this.settings, this.environment, current);
     const served = [...this.served.values()].map(item => item.session);
     const sessions = [...real.sessions, ...served, ...this.rows.map(row => row.session)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const folders = [...real.folders, ...this.folders.filter(folder => !real.folders.some(item => item.path === folder.path))];
+    if (engine === "principal" && this.world.withoutProject) return { folders, sessions, choosing: true, live: [], ...(this.defaults ? { defaults: this.defaults } : {}) };
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
     return { folders, sessions, currentName: real.currentName, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
       live: [this.world.engine.log.identity.sessionId, ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
@@ -221,7 +228,7 @@ export class HomeLauncher implements Supervisor {
     }
     if (request.resume !== undefined) throw new Error(`Aucun moteur à lancer dans ${basename(request.folder)} pour ce scénario.`);
     const engine = new FakeEngine({ cwd: request.folder });
-    const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { openai: "oauth", "opencode-go": "key" });
+    const control = new FakeControl(this.world, request.model ?? this.defaults?.model ?? MODEL, { ...connectionsOf(this.world) ?? { openai: "oauth", "opencode-go": "key" } });
     control.effort = request.effort ?? this.defaults?.effort ?? control.effort;
     engine.hub.bindControl(control);
     const id = `m${this.served.size + 1}`;

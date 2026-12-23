@@ -1,6 +1,6 @@
 // Règles pures de la fenêtre d'Octave : lien du lanceur, navigation, permissions, options et emplacements.
 // Sans Electron ni code du dépôt : main.mjs les applique, tests/app-bureau.test.ts les vérifie sous Node.
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Seule la fenêtre reçoit le lien du lanceur, par le canal privé entre les deux processus. */
 export function launcherLink(value) {
@@ -67,18 +67,56 @@ export function windowArgs(argv, defaultApp) {
   return folder === undefined ? { launcher } : { folder, launcher };
 }
 
-/** Dossier de travail : `--cwd`, sinon le dossier courant, mais jamais la racine par défaut (app ouverte depuis le Finder). */
+/** Dossier de travail : `--cwd`, sinon le dossier courant. Aucun à la racine (app ouverte depuis le Finder) : la page le demande. */
 export function workFolder(folder, cwd) {
-  if (folder === undefined && resolve(cwd) === "/") throw new Error("No working folder. Start the window from a project or use --cwd.");
+  if (folder === undefined && resolve(cwd) === "/") return undefined;
   return resolve(cwd, folder ?? ".");
 }
 
-/** Le dépôt d'Octave : OCTAVE_HOME (exportée par la commande octave), sinon le dossier parent qui contient desktop/ et le lanceur. */
-export function findHome(env, start, exists) {
+/** Ce que la commande `octave` posée par scripts/install.sh sait de son dépôt et de son Node, lu dans son texte sans la lancer. */
+export function installedCommand(script) {
+  const value = name => new RegExp(`^${name}='(.*)'$`, "m").exec(script ?? "")?.[1]?.replaceAll("'\\''", "'") || undefined;
+  const home = value("OCTAVE_HOME"), node = value("OCTAVE_NODE");
+  return { ...(home ? { home } : {}), ...(node ? { node } : {}) };
+}
+
+/**
+ * Ouverte depuis le Finder ou le Dock : dossier courant `/`, sans passer par start.mjs, qui pose OCTAVE_DESKTOP_ENTRY. Lancée par
+ * `octave --gui`, même depuis la racine, l'app garde le PATH et le terminal de la personne. OCTAVE_HOME ne dit rien : on le règle
+ * aussi pour les apps du Finder.
+ */
+export function openedFromFinder(cwd, env) {
+  return resolve(cwd) === "/" && !env.OCTAVE_DESKTOP_ENTRY;
+}
+
+/** Pourquoi le lanceur s'est arrêté sans qu'on le demande, ou `undefined` s'il a fini normalement. `reason` : sa dernière erreur. */
+export function launcherFailure(code, signal, reason) {
+  if (code === 0) return undefined;
+  if (code === null) return `The launcher was stopped by ${signal}.`;
+  return reason ?? "The launcher stopped. Run octave --gui in a terminal to see why.";
+}
+
+/**
+ * Environnement d'une app ouverte depuis le Finder. launchd ne donne que le PATH du système : sans ces dossiers, ni le lanceur
+ * ni les commandes de l'agent ne trouveraient node, npm ou git installés par l'utilisateur. Un Node donné par son seul nom n'a pas
+ * de dossier à ajouter : `.` ferait passer les fichiers du projet avant les vraies commandes.
+ */
+export function finderEnvironment(env, user, installed, exists) {
+  const node = env.OCTAVE_NODE?.trim() || (installed.node && exists(installed.node) ? installed.node : undefined);
+  const folders = [...(node && isAbsolute(node) ? [dirname(node)] : []), join(user, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", ...(env.PATH ?? "").split(delimiter)];
+  return { ...env, ...(node ? { OCTAVE_NODE: node } : {}), PATH: [...new Set(folders.filter(Boolean))].join(delimiter) };
+}
+
+/**
+ * Le dépôt d'Octave : OCTAVE_HOME (exportée par la commande octave), sinon le dossier parent qui contient desktop/ et le lanceur,
+ * sinon celui de la commande installée (app déplacée dans /Applications).
+ */
+export function findHome(env, start, exists, installed) {
   if (env.OCTAVE_HOME?.trim()) return resolve(env.OCTAVE_HOME);
+  const repository = folder => exists(join(folder, "gui/server/launch.ts")) && exists(join(folder, "desktop/package.json"));
   for (let folder = resolve(start); ; folder = dirname(folder)) {
-    if (exists(join(folder, "gui/server/launch.ts")) && exists(join(folder, "desktop/package.json"))) return folder;
-    if (dirname(folder) === folder) return undefined;
+    if (repository(folder)) return folder;
+    if (dirname(folder) === folder) return installed && repository(installed) ? installed : undefined;
   }
 }
 

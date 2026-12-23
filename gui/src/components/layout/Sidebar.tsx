@@ -109,7 +109,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       </div>
     );
   };
-  const cwd = folderName(state.session?.cwd ?? "");
+  const cwd = recent?.choosing ? "" : folderName(state.session?.cwd ?? "");
   const sessionsTitle = useId();
   return (
     <nav id="conversations-sidebar" class="sidebar" aria-label="Conversations" hidden={collapsed}>

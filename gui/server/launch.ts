@@ -5,7 +5,7 @@ import { removedGuiOption } from "../../desktop/rules.mjs";
 import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -17,29 +17,36 @@ import type { FolderPicker } from "./pick-folder.ts";
 import { startGuiServer } from "./static.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
-const usage = `Usage: npm run gui -- [--cwd folder] [--port N] [engine options]
+const usage = `Usage: npm run gui -- [--cwd folder] [--choose-folder] [--port N] [engine options]
+  --choose-folder  Open without a project and choose its folder in the window
   --port N    Local interface port (default: any available port)
   Engine options: --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2, --model provider/model, --effort level
   OCTAVE_WIDGETS=off disables agent widgets (enabled by default)`;
 
-export function parseGuiArgs(args: string[]): { port?: number; engine: string[] } {
+export function parseGuiArgs(args: string[]): { port?: number; chooseFolder?: true; engine: string[] } {
   const engine: string[] = [];
-  let port: number | undefined;
+  let port: number | undefined, chooseFolder = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === "--port") {
       const value = args[++index];
       if (port !== undefined || !value || !/^\d+$/.test(value) || Number(value) > 65535) throw new Error(usage);
       port = Number(value);
-    } else if (removedGuiOption(arg) || arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--chat" || arg === "--attach") throw new Error(usage);
+    } else if (arg === "--choose-folder") chooseFolder = true;
+    else if (removedGuiOption(arg) || arg === "--serve" || arg === "--allow-origin" || arg === "--widgets" || arg === "--chat" || arg === "--attach") throw new Error(usage);
     else engine.push(arg);
   }
-  return { port, engine };
+  return { port, ...(chooseFolder ? { chooseFolder } : {}), engine };
 }
 
 /** Arguments d'un moteur du lanceur : la page s'y branche, il a donc les widgets de l'agent, que `OCTAVE_WIDGETS=off` coupe. */
 export function engineArgs(envFile: string, cli: string, origins: readonly string[], flags: readonly string[]): string[] {
   return [`--env-file-if-exists=${envFile}`, cli, "--serve", "--widgets", "on", ...origins.flatMap(origin => ["--allow-origin", origin]), ...flags];
+}
+
+/** Options du moteur sans la reprise demandée, avec ou sans identifiant de session. */
+export function withoutResume(flags: readonly string[]): string[] {
+  return flags.filter((arg, index) => arg !== "--resume" && !(flags[index - 1] === "--resume" && !arg.startsWith("--")));
 }
 
 /** Lit l'adresse et le jeton publiés par le moteur. Le fichier est privé (0600) et n'est lu que par le même utilisateur. */
@@ -75,7 +82,8 @@ export async function conversationWorkflows(folder: string, sessionId: string | 
 }
 
 /** `sessionId` : la session que le moteur écrit ; `sessionsRoot` : racine réelle de ses journaux ; `resumed` : celle qu'il a reprise, qui ne doit pas l'être une seconde fois. */
-interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number> }
+interface Engine { id: string; folder: string; process: ChildProcess; access?: EngineAccess; sessionId?: string; sessionsRoot?: string; resumed?: string; ready: Promise<EngineAccess>; exited: Promise<number>;
+  /** Moteur d'attente : il sert la page tant qu'aucun dossier n'est choisi. */ waiting?: true }
 
 /** Au-delà, une nouvelle session demande de relancer le lanceur : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -123,7 +131,9 @@ export class Engines implements Supervisor {
 
   access(id?: string): EngineAccess | undefined {
     if (id !== undefined) return this.engines.get(id)?.access;
-    return this.engines.get("principal")?.access ?? [...this.engines.values()].find(item => item.access)?.access;
+    // Sans identifiant (réglages, accueil, introduction), une session ouverte passe avant le moteur d'attente.
+    const principal = this.engines.get("principal"), open = [...this.engines.values()].find(item => item.access && !item.waiting);
+    return (principal?.access && !principal.waiting ? principal : open ?? principal)?.access;
   }
 
   private serving(sessionId: string): Engine | undefined {
@@ -177,12 +187,23 @@ export class Engines implements Supervisor {
             if (typeof resumedFrom === "string" && SESSION_ID.test(resumedFrom)) engine.resumed = resumedFrom;
           } catch { /* Journal absent : seule la session courante est connue. */ }
         }
-        engine.access = { ...access, id, sessionId: engine.sessionId };
+        engine.access = { ...access, id, sessionId: engine.sessionId, ...(engine.waiting ? { waiting: true } : {}) };
         resolveReady(engine.access);
       }
       catch { rejectReady(new Error("Could not read the engine connection file.")); child.kill("SIGTERM"); }
     });
     return engine;
+  }
+
+  /**
+   * Moteur d'attente d'une app ouverte sans projet, dans un dossier vide des réglages privés : la bienvenue, la connexion et les
+   * réglages marchent avant le choix d'un dossier. Ni son dossier ni sa session ne sont proposés à la page. Il ne reprend rien :
+   * une session se reprend dans son dossier, qui reste à choisir.
+   */
+  launchWaiting(flags: string[] = []): Engine {
+    const folder = join(this.options.settings, "sans-dossier");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return Object.assign(this.launch(folder, withoutResume(flags)), { waiting: true as const });
   }
 
   projectFolder(engine: string) { return this.engines.get(engine)?.folder; }
@@ -195,8 +216,9 @@ export class Engines implements Supervisor {
 
   async home(engine: string): Promise<unknown> {
     const current = this.engines.get(engine);
-    return { ...await readHome(this.options.settings, this.options.environment, current?.sessionId), current: current?.folder, currentSession: current?.sessionId,
-      live: [...this.engines.values()].filter(item => item.access && item.sessionId).map(item => item.sessionId),
+    return { ...await readHome(this.options.settings, this.options.environment, current?.sessionId),
+      ...(current?.waiting ? { choosing: true } : { current: current?.folder, currentSession: current?.sessionId }),
+      live: [...this.engines.values()].filter(item => item.access && item.sessionId && !item.waiting).map(item => item.sessionId),
       defaults: sessionDefaults({ flags: this.options.flags, environment: this.options.environment, envFile: this.envFile, settings: this.options.settings }) };
   }
 
@@ -204,7 +226,8 @@ export class Engines implements Supervisor {
   pickFolder(engine: string, signal?: AbortSignal): Promise<string | undefined> {
     // Une fenêtre ouverte pendant l'arrêt retiendrait le serveur jusqu'à son délai.
     if (this.stopping) return Promise.reject(new Error("The launcher is shutting down."));
-    return this.picker.pick(this.engines.get(engine)?.folder, signal);
+    const current = this.engines.get(engine);
+    return this.picker.pick(current?.waiting ? undefined : current?.folder, signal);
   }
 
   async rename(sessionId: string, name: string): Promise<void> {
@@ -264,11 +287,12 @@ async function main(): Promise<number> {
     pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
   const say = (text: string) => process.stderr.write(`${text}\n`);
   // Les nouvelles sessions reprennent les options de délégation et de compaction, pas une reprise.
-  const flags = options.engine.filter((arg, index, all) => arg !== "--resume" && !(all[index - 1] === "--resume" && !arg.startsWith("--")));
+  const flags = withoutResume(options.engine);
+  if (options.chooseFolder && options.engine.includes("--resume")) say("--resume needs a project folder. Choose one, then open the session from the sidebar.");
   // OCTAVE_ENV_FILE (commande octave, app de bureau) : les clés du dépôt, même quand le lanceur tourne dans un autre projet.
   engines = new Engines({ origins: server.origins, settings: modelAuthDirectory(), flags, say, envFile: process.env.OCTAVE_ENV_FILE?.trim() || undefined });
   try {
-    const first = engines.launch(process.cwd(), options.engine);
+    const first = options.chooseFolder ? engines.launchWaiting(options.engine) : engines.launch(process.cwd(), options.engine);
     const stop = (signal: NodeJS.Signals) => { stopping = true; void engines!.stop(signal); };
     process.on("SIGINT", () => stop("SIGINT"));
     process.on("SIGTERM", () => stop("SIGTERM"));
@@ -277,8 +301,8 @@ async function main(): Promise<number> {
     if (!process.connected) stop("SIGTERM");
     void first.ready.then(() => {
       if (stopping) return;
-      try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
-      process.send!(server.mintLink(first.id), error => { if (error) stop("SIGTERM"); });
+      if (!first.waiting) try { rememberFolder(modelAuthDirectory(), process.cwd()); } catch { /* Dossier des réglages indisponible : pas d'historique. */ }
+      process.send!(server.mintLink(first.id, first.waiting && "/sessions/new"), error => { if (error) stop("SIGTERM"); });
     }, error => { say(error instanceof Error ? error.message : "Engine unavailable."); });
     // Chaque moteur a sa propre durée de vie. Le serveur reste joignable tant qu’il en reste un.
     let code = await first.exited;

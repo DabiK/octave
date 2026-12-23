@@ -1,0 +1,79 @@
+import { Given, Then, When } from "@cucumber/cucumber";
+import type { DataTable } from "@cucumber/cucumber";
+import { expect } from "playwright/test";
+import { HomePanel } from "../pages/home.ts";
+import { homeLauncher } from "../support/home-launcher.ts";
+import type { OctaveWorld } from "../support/world.ts";
+
+const home = (world: OctaveWorld) => new HomePanel(world.app.page);
+
+Given("Octave ouvert sans projet", function (this: OctaveWorld) { this.withoutProject = true; });
+
+When("j'ouvre l'interface sans projet", async function (this: OctaveWorld) { await this.openInterface(); });
+
+Then("la page demande un dossier", async function (this: OctaveWorld) {
+  await expect(home(this).folderQuestion).toBeVisible();
+});
+
+Then("la page demande un dossier, avec ces dossiers récents :", async function (this: OctaveWorld, table: DataTable) {
+  await expect(home(this).folderQuestion).toBeVisible();
+  await expect(home(this).offeredFolders).toHaveCount(table.raw().length);
+  // Entier à l'écran : un chemin long ne doit pas pousser le nombre de sessions hors de la carte.
+  for (const [name, sessions] of table.raw()) await expect(home(this).offeredFolder(name!).getByText(sessions!, { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+Then("la barre latérale ne montre aucune session en cours", async function (this: OctaveWorld) {
+  await expect(this.app.sidebar.root).toBeVisible();
+  await expect(this.app.sidebar.ready).toHaveCount(0);
+});
+
+Given("un lanceur qui lit encore les dossiers", function (this: OctaveWorld) { homeLauncher(this).silent = true; });
+
+Given("un lanceur qui n'arrive pas à lire les dossiers", function (this: OctaveWorld) { homeLauncher(this).failing = true; });
+
+When("le lanceur peut de nouveau lire les dossiers", function (this: OctaveWorld) { homeLauncher(this).failing = false; });
+
+Then("la page dit que les dossiers n'ont pas pu être lus", async function (this: OctaveWorld) {
+  await expect(home(this).retry).toBeVisible();
+});
+
+When("je relance leur lecture", async function (this: OctaveWorld) { await home(this).retry.click(); });
+
+Then("le dossier récent {texte} est proposé", async function (this: OctaveWorld, name: string) {
+  await expect(home(this).offeredFolder(name)).toBeVisible();
+  await expect(home(this).retry).toHaveCount(0);
+});
+
+When("la page est en direct avec son moteur", async function (this: OctaveWorld) {
+  await expect(this.app.sidebar.settings).toBeVisible();
+  await expect.poll(() => this.engine.hub["peers"].size).toBe(1);
+  await this.app.page.evaluate(() => new Promise(done => setTimeout(done, 300)));
+});
+
+Then("la bienvenue ne revient pas", async function (this: OctaveWorld) {
+  await this.app.page.evaluate(() => new Promise(done => setTimeout(done, 300)));
+  await expect(this.app.page.getByRole("button", { name: "Set up Octave", exact: true })).toHaveCount(0);
+});
+
+When("je vide le chemin depuis le menu du dossier", async function (this: OctaveWorld) {
+  await home(this).folderButton.click();
+  await home(this).folderMenu.getByRole("menuitem", { name: "Enter a path…", exact: true }).click();
+  await home(this).path.fill("");
+});
+
+Then("le champ du chemin reste ouvert", async function (this: OctaveWorld) {
+  await expect(home(this).path).toBeFocused();
+  await expect(home(this).folderQuestion).toHaveCount(0);
+});
+
+When("je choisis le dossier récent {texte}", async function (this: OctaveWorld, name: string) {
+  await home(this).offeredFolder(name).click();
+});
+
+When("je saisis le chemin du dossier {texte}", async function (this: OctaveWorld, name: string) {
+  await home(this).typeFolder(homeLauncher(this).path(name));
+});
+
+When("je demande la fenêtre de choix de dossier", async function (this: OctaveWorld) {
+  await home(this).systemPicker.click();
+});

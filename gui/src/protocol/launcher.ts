@@ -10,7 +10,7 @@ import type { Workflows } from "./workflows.ts";
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
 
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -26,6 +26,7 @@ export function parseHome(value: unknown): Home | undefined {
     sessions: value.sessions.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder) && text(item.startedAt) && text(item.status) && text(item.model)
       && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, name, resumedFrom }) => ({ id, folder, startedAt, status, model,
         ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) })),
+    ...(value.choosing === true ? { choosing: true as const } : {}),
     ...(text(value.current) ? { current: value.current } : {}),
     ...(text(value.currentName) ? { currentName: value.currentName } : {}),
     ...(text(value.currentSession) ? { currentSession: value.currentSession } : {}),
