@@ -34,11 +34,11 @@
   },
   "dependencies": {
     "@earendil-works/gondolin": "0.14.0",
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
+    "@earendil-works/pi-tui": "1.11.0",
     "@playwright/cli": "0.1.26",
     "proper-lockfile": "4.1.2",
     "ws": "8.23.1"
