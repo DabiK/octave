@@ -51,11 +51,29 @@ When("l'agent épingle le widget {texte}", function (this: OctaveWorld, title: s
   pinWidget(this.engine, title, `<p>Contenu de ${title}</p>`);
 });
 
+When("l'agent épingle le widget {texte} et je choisis {texte} dès que le nouvel onglet apparaît", async function (this: OctaveWorld, title: string, name: string) {
+  await pinned(this).chooseOnceAdded(name, title, () => pinWidget(this.engine, title, `<p>Contenu de ${title}</p>`));
+});
+
+When("l'agent épingle le widget {texte} et je choisis {texte} avant que toute la page soit redessinée", async function (this: OctaveWorld, title: string, name: string) {
+  await pinned(this).chooseBeforeNextFrame(name, title, () => pinWidget(this.engine, title, `<p>Contenu de ${title}</p>`));
+});
+
 // Un widget nouvellement épinglé ouvre le panneau, y compris quand la page le reçoit en se connectant.
 Then("le panneau des widgets épinglés est ouvert", async function (this: OctaveWorld) {
   const panel = pinned(this);
   await expect(panel.toggle).toHaveAttribute("aria-expanded", "true");
   await expect(panel.panel).toBeVisible();
+});
+
+Then("le panneau des widgets épinglés est fermé", async function (this: OctaveWorld) {
+  const panel = pinned(this);
+  await expect(panel.toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.panel).toHaveCount(0);
+});
+
+Then("aucun widget n'est épinglé", async function (this: OctaveWorld) {
+  await expect(pinned(this).toggle).toHaveCount(0);
 });
 
 When("je choisis le widget épinglé {texte}", async function (this: OctaveWorld, name: string) {
@@ -68,6 +86,18 @@ When(/^j'appuie sur la flèche (droite|gauche) du clavier, sur les onglets des w
 
 When("je ramène le widget épinglé {texte} dans le fil", async function (this: OctaveWorld, name: string) {
   await pinned(this).shownWidget(name).getByRole("button", { name: "Return to thread" }).click();
+});
+
+When("je choisis le widget épinglé {texte} et le ramène dans le fil dès qu'il s'affiche", async function (this: OctaveWorld, name: string) {
+  await pinned(this).returnOnceShown(name);
+});
+
+When("j'épingle le widget {texte} du fil", async function (this: OctaveWorld, title: string) {
+  await this.app.thread.pinWidget(title);
+});
+
+When("je ferme le panneau des widgets épinglés", async function (this: OctaveWorld) {
+  await pinned(this).toggle.click();
 });
 
 When(/^je tire le bord des widgets épinglés de (\d+) pixels vers la (droite|gauche)$/, async function (this: OctaveWorld, distance: string, side: string) {

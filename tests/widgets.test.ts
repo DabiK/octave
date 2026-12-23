@@ -17,7 +17,7 @@ import { WIDGET_FRAME_HTML } from "../gui/server/widget-frame.ts";
 import { FLOW_RUNTIME, flowDirection, flowLayout, flowStepRequest } from "../gui/server/widget-flow.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
-import { initialState, reduce } from "../gui/src/store/reducer.ts";
+import { initialState, pinWidget, reduce } from "../gui/src/store/reducer.ts";
 import { draftRefusal, emitRefusal, placeProposal, withinRate } from "../gui/src/store/widget-guard.ts";
 import { clampWidgetScale, createWidgetScale, minWidgetScale, readWidgetScale, widgetLayoutWidth, widgetScaleKey, widgetScaleRange } from "../gui/src/preferences/widget-scale.ts";
 import { wakeLine, widgetLabels } from "../gui/src/store/widget-labels.ts";
@@ -834,6 +834,24 @@ test("La page place le widget sous sa cellule, quel que soit l'ordre du journal 
   reduce(state, parseFrame(JSON.stringify(frames[0]))!);
   assert.deepEqual([state.widgets["w1-ab"]?.phase, state.widgets["w2-ab"]?.phase], ["lost", "closed"]);
   assert.equal(parseFrame(JSON.stringify({ type: "widget", op: "open", widget: { id: "w" } })), undefined, "trame mal formée ignorée");
+});
+
+test("L'épinglage choisi dans la page tient après une reconnexion, sauf si l'agent a changé le sien entre-temps", () => {
+  const state = initialState();
+  const receive = (...raw: unknown[]) => { for (const item of raw) { const frame = parseFrame(JSON.stringify(item)); assert.ok(frame, JSON.stringify(item)); reduce(state, frame as Frame); } };
+  const hello = { type: "hello", protocol: 1, schemaVersion: 1, sessionId: "s", model: "m", activity: "idle" };
+  const open = (id: string, pinned: boolean) => ({ type: "widget", op: "open", widget: { id, agentId: "main", cellId: null, title: id, html: "<p>x</p>", data: null, pinned, version: 1, createdAt: "2026-01-01T00:00:00.000Z" } });
+  const pinned = () => Object.values(state.widgets).filter(widget => widget.pinned).map(widget => widget.id);
+  receive(hello, open("w1-ab", true), open("w2-ab", false));
+  assert.deepEqual(pinned(), ["w1-ab"], "la page part de l'épinglage de l'agent");
+  pinWidget(state, "w1-ab", false);
+  pinWidget(state, "w2-ab", true);
+  receive(hello, open("w1-ab", true), open("w2-ab", false));
+  assert.deepEqual(pinned(), ["w2-ab"], "la coupure garde le choix de la page");
+  receive(hello, open("w1-ab", true), open("w2-ab", true), hello, open("w1-ab", true), open("w2-ab", false));
+  assert.deepEqual(pinned(), [], "un épinglage changé par l'agent pendant la coupure l'emporte");
+  receive({ type: "widget", op: "pin", id: "w1-ab", pinned: true }, hello, open("w1-ab", true));
+  assert.deepEqual(pinned(), ["w1-ab"], "comme celui qu'il change en direct");
 });
 
 test("Le cadre des widgets a sa propre politique : scripts en ligne, aucune connexion, intégrable par la seule page", async t => {

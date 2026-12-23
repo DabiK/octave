@@ -16,6 +16,9 @@ export class ThreadPanel {
   /** Widget affiché dans le fil, désigné par son titre. */
   widget(title: string): Locator { return this.root.getByRole("region", { name: `Widget ${title}`, exact: true }); }
 
+  /** Épingle un widget du fil par son bouton. */
+  async pinWidget(title: string): Promise<void> { await this.widget(title).getByRole("button", { name: "Pin", exact: true }).click(); }
+
   /** Contenu du widget du fil, dans son cadre isolé : ce que la personne y voit et y clique. */
   widgetContent(title: string): FrameLocator { return this.widget(title).frameLocator("iframe"); }
 

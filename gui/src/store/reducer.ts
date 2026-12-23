@@ -129,16 +129,18 @@ function placeWidget(state: AppState, id: string, agentId: string, cellId: unkno
 
 function widgetFrame(state: AppState, frame: WidgetFrame): void {
   if (frame.op === "open") {
-    const { widget } = frame;
+    const { widget } = frame, before = state.widgets[widget.id];
+    // Renvoyé après une coupure, un widget garde l'épinglage choisi dans la page, sauf si l'agent a changé le sien entre-temps.
+    const pinned = before?.enginePinned === widget.pinned ? before.pinned : widget.pinned;
     state.widgets[widget.id] = { id: widget.id, agentId: widget.agentId, cellId: widget.cellId, title: widget.title, html: widget.html, data: widget.data,
-      version: widget.version, pinned: widget.pinned, phase: "open" };
+      version: widget.version, pinned, enginePinned: widget.pinned, phase: "open" };
     placeWidget(state, widget.id, widget.agentId, widget.cellId);
     return;
   }
   const widget = state.widgets[frame.id];
   if (!widget) return;
   if (frame.op === "data") { if (frame.version > widget.version) { widget.data = frame.data; widget.version = frame.version; } }
-  else if (frame.op === "pin") widget.pinned = frame.pinned;
+  else if (frame.op === "pin") widget.pinned = widget.enginePinned = frame.pinned;
   else { widget.phase = "closed"; widget.html = ""; widget.data = null; widget.pinned = false; }
 }
 
