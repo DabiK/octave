@@ -337,6 +337,20 @@ test("un tour lancé par un widget s'affiche dans la TUI sans passer pour un mes
   assert.doesNotMatch(client.screen.output, /Widget wake-up/);
 });
 
+test("un tour lancé par un événement s'affiche dans la TUI sans son texte", timeout, async t => {
+  const { hub, log, connect, tui } = await engine(t, model => response(model, [text("réponse à l'événement")]));
+  const client = tui(), peer = connect();
+  await client.ready();
+  log.markWake({ events: [{ id: "evt-1", source: "schedule" }] });
+  send(hub, peer, "[Scheduled event · TEXTE-ÉVÉNEMENT]");
+  await hub.waitForTurn();
+  await until(() => client.screen.output.includes("réponse à l'événement"), "réponse affichée");
+  assert.match(client.screen.output, /A scheduled or external event started this turn without a message from you\./);
+  assert.match(client.screen.output, /request in progress/);
+  assert.equal(client.screen.output.match(/réponse à l'événement/g)?.length, 1, "la réponse n'est affichée qu'une fois");
+  assert.doesNotMatch(client.screen.output, /TEXTE-ÉVÉNEMENT|A widget started/);
+});
+
 test("la TUI envoie un message puis arrête le tour", timeout, async t => {
   let calls = 0;
   const { hub, session, tui } = await engine(t, model => ++calls === 1

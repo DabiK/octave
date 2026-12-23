@@ -24,6 +24,8 @@ const PYTHON_ACTIVITY_MAX_MS = 10_000;
 const MAX_PYTHON_ACTIVITIES = 1024;
 export class SessionLogError extends Error {}
 type FinalStatus = "finished" | "error" | "cancelled";
+const MAX_WAKE_EVENTS = 64;
+type Wake = "btw" | { widgets: { widgetId: string; events: number }[] } | { events: { eventId: string; source: string }[]; count: number };
 interface PythonActivity {
   agentId: string; cellId: string | null; channel: string; links: Record<string, unknown>; turnId: string | null;
   receivedChars: number; fragments: number; startedAt: number; timer?: ReturnType<typeof setTimeout>;
@@ -106,7 +108,7 @@ export class SessionLog {
   /** Agent call awaiting its response; consumed once, so a response with no call of its own gets no callId. */
   private readonly calls = new Map<string, string>();
   /** Origine du réveil du principal : son premier message vient de l'hôte, pas de la personne. */
-  private wake?: "btw" | { widgetId: string; events: number }[];
+  private wake?: Wake;
   private sequence = 0;
   private turn = 0;
   private turnId: string | null = null;
@@ -270,13 +272,13 @@ export class SessionLog {
             this.turnId = `${this.identity.sessionId}:${++this.turn}`;
             this.rememberOrigin("agent:main", this.turnId);
             this.activity = "running";
-            this.record("turn_started", wake ? { origin: wake === "btw" ? "btw" : "widget" } : {}, agentId);
+            this.record("turn_started", wake ? { origin: wake === "btw" ? "btw" : "widgets" in wake ? "widget" : "event" } : {}, agentId);
             this.pulse();
           }
           // Le message d'un tour réveillé vient de l'hôte : des ids et des compteurs, jamais un message de la personne.
           if (wake) {
             this.wake = undefined;
-            if (wake !== "btw") this.record("widget_wake", { widgets: wake }, agentId);
+            if (wake !== "btw") this.record("widgets" in wake ? "widget_wake" : "event_wake", wake, agentId);
           } else this.record("user_message", { excerpt: this.excerpt(publicText(withoutResumeNotice(event.message.content))) }, agentId);
         }
         if (event.type === "message_end" && event.message.role === "assistant") {
@@ -446,9 +448,13 @@ export class SessionLog {
     } catch { this.fail(); }
   };
 
-  /** Marque le prochain tour du principal comme réveillé par BTW ou ces widgets ; `undefined` retire la marque. */
-  markWake(widgets: "btw" | { id: string; events: number }[] | undefined): void {
-    this.wake = widgets === "btw" ? "btw" : widgets?.map(({ id, events }) => ({ widgetId: this.clean(String(id)).slice(0, 64), events: Number.isSafeInteger(events) && events >= 0 ? events : 0 }));
+  /** Marque le prochain tour du principal comme réveillé par BTW, ces widgets ou ces événements (horaire, source externe) ;
+   * `undefined` retire la marque. D'un événement, seuls l'id et le nom de la source entrent au journal. */
+  markWake(source: "btw" | { id: string; events: number }[] | { events: { id: string; source: string }[] } | undefined): void {
+    const name = (text: unknown) => this.clean(String(text)).slice(0, 64);
+    if (source === undefined || source === "btw") this.wake = source;
+    else if (Array.isArray(source)) this.wake = { widgets: source.map(({ id, events }) => ({ widgetId: name(id), events: count(events) ?? 0 })) };
+    else this.wake = { events: source.events.slice(0, MAX_WAKE_EVENTS).map(event => ({ eventId: name(event.id), source: name(event.source) })), count: source.events.length };
   }
 
   accept(id: string): void {
