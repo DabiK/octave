@@ -2,7 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Model, TranscriptContext } from "@earendil-works/pi-ai";
 import type { MessageGroup } from "./context.ts";
 
-// Surface publique de pi-coding-agent 1.10. Éviter les augmentations globales
+// Surface publique de pi-coding-agent 1.11. Éviter les augmentations globales
 // des types de messages de la CLI, comme dans agent-resources.ts.
 interface Entry { type: "message"; id: string; parentId: string | null; timestamp: string; message: AgentMessage }
 interface Preparation {

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <code>Node.js ≥ 24</code> · <code>Pi 1.10.0</code> · <code>CPython 3.14.2</code>
+  <code>Node.js ≥ 24</code> · <code>Pi 1.11.0</code> · <code>CPython 3.14.2</code>
 </p>
 
 <p align="center">

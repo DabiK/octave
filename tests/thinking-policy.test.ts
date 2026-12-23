@@ -19,8 +19,8 @@ function reply(model: Parameters<StreamFn>[0], content: AssistantMessage["conten
   return stream;
 }
 
-test("MAX demandé utilise le catalogue Pi réel : max Go, high o3, off sans reasoning", () => {
-  for (const [selector, effective] of [[DEFAULT_MODEL, "max"], ["openai/o3", "high"], ["openai/gpt-4.1-mini", "off"]]) {
+test("MAX demandé utilise le catalogue Pi réel : max Go, high gpt-5.1, off sans reasoning", () => {
+  for (const [selector, effective] of [[DEFAULT_MODEL, "max"], ["openai/gpt-5.1", "high"], ["openai/gpt-4.1-mini", "off"]]) {
     const policy = thinkingPolicy(catalog.resolve(selector!));
     assert.equal(policy.requestedThinkingLevel, "max");
     assert.equal(policy.effectiveThinkingLevel, effective);
@@ -36,7 +36,7 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
   let session: AgentSession;
   session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
     calls.push({ model: model.id, effort: options?.reasoning });
-    if (model.id === "o3") assert.throws(() => session.configure({ effort: "max" }), /Wait for the current work to finish/);
+    if (model.id === "gpt-5.1") assert.throws(() => session.configure({ effort: "max" }), /Wait for the current work to finish/);
     const last = context.messages.at(-1);
     if (last?.role === "user" && JSON.stringify(last.content).includes("workers")) return reply(model, [{ type: "toolCall", id: "spawn-effort", name: "python_repl", arguments: { code: "a = await task.spawn('inherited', name='inherited')\nb = await task.spawn('explicit max', name='explicit', thinking='max')\nrows = await task.wait([a,b],timeout=10)\nassert all(row.status == 'unstructured' for row in rows), rows" } }], "toolUse");
     if (last?.role === "toolResult") assert.equal(last.isError, false);
@@ -46,7 +46,7 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
     const pid = session.runtime.process.pid, id = session.agent.sessionId;
     await session.runtime.execute("marker = 42");
     await session.runTurn("premier");
-    session.configure({ model: "openai/o3", effort: "low" });
+    session.configure({ model: "openai/gpt-5.1", effort: "low" });
     assert.equal(session.thinking.requestedThinkingLevel, "low");
     await session.runTurn("second");
     assert.equal(session.agent.state.messages.filter(m => m.role === "user").length, 2);
@@ -54,17 +54,17 @@ test("modèle/effort au repos : même contexte/Python, réglage transmis au tran
     assert.equal((await session.runtime.execute("print(marker)")).stdout.trim(), "42");
     assert.throws(() => session.configure({ model: "openai/does-not-exist", effort: "max" }), /Unknown model/);
     assert.throws(() => session.configure({ effort: "wat" }), /Invalid effort level/);
-    assert.equal(session.agent.state.model.id, "o3"); assert.equal(session.thinking.requestedThinkingLevel, "low");
+    assert.equal(session.agent.state.model.id, "gpt-5.1"); assert.equal(session.thinking.requestedThinkingLevel, "low");
     session.configure({ model: "openai/gpt-4.1-mini" });
     assert.equal(session.thinking.effectiveThinkingLevel, "off");
-    session.configure({ model: "openai/o3" });
+    session.configure({ model: "openai/gpt-5.1" });
     assert.equal(session.thinking.effectiveThinkingLevel, "low", "requested effort survives clamping on a non-reasoning model");
     await session.runTurn("workers");
-    assert.deepEqual(calls.slice(0, 2), [{ model: "deepseek-v4.1-flash", effort: "max" }, { model: "o3", effort: "low" }]);
+    assert.deepEqual(calls.slice(0, 2), [{ model: "deepseek-v4.1-flash", effort: "max" }, { model: "gpt-5.1", effort: "low" }]);
     assert.equal(calls.filter(call => call.effort === "high").length, 1);
     assert.equal(calls.filter(call => call.effort === "low").length, 4);
     assert.ok(traces.some(e => e.type === "agent_created" && e.agentId !== "main" && e.requestedThinkingLevel === "low"));
-    assert.ok(traces.some(e => e.type === "agent_configured" && e.model === "openai/o3" && e.requestedThinkingLevel === "low"));
+    assert.ok(traces.some(e => e.type === "agent_configured" && e.model === "openai/gpt-5.1" && e.requestedThinkingLevel === "low"));
   } finally { await session.close(); }
 });
 
@@ -94,13 +94,13 @@ for level in ['wat','',42]:
         raise AssertionError('invalid level accepted')
 a = await task.spawn('default',name='default')
 b = await task.spawn('explicit',name='explicit',thinking='max')
-c = await task.spawn('limited',name='limited',model='openai/o3')
+c = await task.spawn('limited',name='limited',model='openai/gpt-5.1')
 d = await task.spawn('no-reasoning',name='plain',model='openai/gpt-4.1-mini',thinking='max')
 rows = await task.wait([a,b,c,d],timeout=10)
 assert all(row.status == 'unstructured' for row in rows), rows
 e = await task.spawn('low',name='low',thinking='low')
 f = await task.spawn('unsupported',name='unsupported',thinking='medium')
-g = await task.spawn('medium',name='medium',model='openai/o3',thinking='medium')
+g = await task.spawn('medium',name='medium',model='openai/gpt-5.1',thinking='medium')
 rows = await task.wait([e,f,g],timeout=10)
 assert all(row.status == 'unstructured' for row in rows), rows
 `);
@@ -113,7 +113,7 @@ assert all(row.status == 'unstructured' for row in rows), rows
     assert.deepEqual(Object.fromEntries([...levels].map(([id, level]) => [names.get(id), level])),
       Object.fromEntries(Object.entries(expected).map(([name, [, effective]]) => [name, effective])));
     assert.deepEqual(calls.sort(), ["deepseek-v4.1-flash high", "deepseek-v4.1-flash low", "deepseek-v4.1-flash max", "deepseek-v4.1-flash max",
-      "deepseek-v4.1-flash max", "gpt-4.1-mini off", "o3 high", "o3 medium"]);
+      "deepseek-v4.1-flash max", "gpt-4.1-mini off", "gpt-5.1 high", "gpt-5.1 medium"]);
     for (const type of ["agent_created", "model_input"]) {
       const events = observed.filter(e => e.type === type);
       assert.equal(events.length, 8);
