@@ -89,12 +89,12 @@ When("je choisis un dossier dans la fenêtre du système depuis l'accueil", asyn
 });
 
 Then("l'accueil annonce le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
-  await expect(ComposerSettings.chosen(home(this).model)).toHaveText(model);
+  await expect(home(this).model.button).toHaveText(model);
   await expect(ComposerSettings.chosen(home(this).effort)).toHaveText(effort);
 });
 
 When("je choisis sur l'accueil le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
-  await home(this).model.selectOption({ label: model });
+  await home(this).model.choose(model);
   await home(this).effort.selectOption({ label: effort });
 });
 

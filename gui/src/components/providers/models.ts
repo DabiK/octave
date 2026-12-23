@@ -26,3 +26,37 @@ export function fallbackModel(settings: Pick<Settings, "model" | "models" | "ava
   const models = settings.models.filter(model => model.connected && model.id !== settings.model && model.provider !== refused);
   return models.find(model => model.suggested) ?? models[0];
 }
+
+/** Modèles utilisables maintenant : ceux des fournisseurs connectés, le modèle courant toujours présent. */
+export function usableModels(settings: Pick<Settings, "model" | "models">): ModelChoice[] {
+  const models = settings.models.filter(model => model.connected);
+  if (!models.some(model => model.id === settings.model)) {
+    const current = settings.models.find(model => model.id === settings.model);
+    if (current) models.unshift(current);
+  }
+  return models;
+}
+
+const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * Chaque mot cherché se trouve dans l'identifiant, le nom ou le fournisseur du modèle. Les séparateurs ne comptent pas :
+ * « gpt5.5 » trouve `gpt-5.5`, et « opus 5.6 » trouve `claude-opus-5-6`.
+ */
+export function matchesModel(model: ModelChoice, provider: string, query: string): boolean {
+  const fields = [model.id.slice(model.id.indexOf("/") + 1), model.name, model.provider, provider].map(compact);
+  return query.split(/\s+/).map(compact).every(word => fields.some(field => field.includes(word)));
+}
+
+export interface ModelSection { id: string; title: string; models: ModelChoice[] }
+
+/** Liste du choix du modèle : les favoris, puis les autres modèles par fournisseur. Un groupe vide est omis. */
+export function modelSections(settings: Pick<Settings, "model" | "models" | "providers">, favorites: readonly string[], query: string): ModelSection[] {
+  const names = new Map(settings.providers.map(provider => [provider.id, provider.name]));
+  const found = orderModels(usableModels(settings), [...names.keys()]).filter(model => matchesModel(model, names.get(model.provider) ?? "", query));
+  const others = found.filter(model => !favorites.includes(model.id));
+  return [
+    { id: "favorites", title: "Favorites", models: favorites.flatMap(id => found.find(model => model.id === id) ?? []) },
+    ...settings.providers.map(({ id, name }) => ({ id, title: name, models: others.filter(model => model.provider === id) })),
+  ].filter(section => section.models.length > 0);
+}

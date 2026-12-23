@@ -19,16 +19,16 @@ Given("un moteur réglé sur le modèle {texte}, avec ChatGPT connecté et OpenC
 });
 
 Then("la zone de saisie montre le modèle {texte} et l'effort {texte}", async function (this: OctaveWorld, model: string, effort: string) {
-  await expect(ComposerSettings.chosen(composer(this).model)).toHaveText(model);
+  await expect(composer(this).model.button).toHaveText(model);
   await expect(ComposerSettings.chosen(composer(this).effort)).toHaveText(effort);
 });
 
 When("je choisis le modèle {texte} dans la zone de saisie", async function (this: OctaveWorld, model: string) {
-  await composer(this).chooseModel(model);
+  await composer(this).model.choose(model);
 });
 
 Then("la zone de saisie ne permet plus de changer le modèle ni l'effort", async function (this: OctaveWorld) {
-  await expect(composer(this).model).toBeDisabled();
+  await expect(composer(this).model.button).toBeDisabled();
   await expect(composer(this).effort).toBeDisabled();
 });
 

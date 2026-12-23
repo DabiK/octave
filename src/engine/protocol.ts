@@ -38,6 +38,7 @@ export type EngineControlCommand = { type: "settings" | "login_cancel"; id: stri
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
+  | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
   | { type: "login" | "logout"; id: string; provider: string }
@@ -114,6 +115,8 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   }
   if (value.type === "set_discovery" && typeof fields.enabled === "boolean" && Object.keys(fields).length === 3)
     return { type: value.type, id, enabled: fields.enabled };
+  if (value.type === "set_favorite" && selector(fields.model) && typeof fields.favorite === "boolean")
+    return { type: value.type, id, model: fields.model as string, favorite: fields.favorite };
   if (value.type === "sandbox_prepare" || value.type === "sandbox_cancel") return { type: value.type, id };
   if (value.type === "sandbox_test" && isSandboxProfile(fields.profile)) return { type: value.type, id, profile: fields.profile };
   // `compactAt` : seuil du compactage automatique en jetons ; zéro rend le seuil d'origine.
