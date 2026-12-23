@@ -8,7 +8,7 @@ import { createModelAuth } from "../src/model-auth.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 
-const claude = "anthropic/claude-opus-5-5";
+const claude = "anthropic/claude-opus-5-6";
 const key = "cle-claude-d-essai-0123456789";
 const signal = () => new AbortController().signal;
 
@@ -77,7 +77,7 @@ test("une clé Claude s'enregistre, ouvre les modèles Claude et se retire", asy
   assert.deepEqual(await connection(), { id: "anthropic", name: "Claude", method: "key", connection: "none" });
   await access.setKey("anthropic", ` ${key}\n`);
   assert.equal((await connection())?.connection, "key");
-  assert.equal(access.resolve(claude).id, "claude-opus-5-5");
+  assert.equal(access.resolve(claude).id, "claude-opus-5-6");
   assert.deepEqual([...new Set(access.list({ configuredOnly: true }).map(model => model.provider))], ["anthropic"]);
   assert.equal(JSON.parse(readFileSync(join(directory, "auth.json"), "utf8")).anthropic.key, key);
   assert.ok(secrets.includes(key), "la clé est masquée dans le journal dès son enregistrement");
@@ -97,7 +97,7 @@ test("une clé Claude s'enregistre, ouvre les modèles Claude et se retire", asy
 type Block = { type: "text"; text: string } | { type: "thinking"; thinking: string } | { type: "tool_use"; id: string; name: string; input: unknown };
 /** Réponse en flux de l'API Messages. */
 function messages(blocks: Block[]): Response {
-  const events: { type: string; [name: string]: unknown }[] = [{ type: "message_start", message: { id: "msg_essai", type: "message", role: "assistant", model: "claude-opus-5-5",
+  const events: { type: string; [name: string]: unknown }[] = [{ type: "message_start", message: { id: "msg_essai", type: "message", role: "assistant", model: "claude-opus-5-6",
     content: [], stop_reason: null, usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 30, cache_creation_input_tokens: 50 } } }];
   for (const [index, block] of blocks.entries()) {
     const delta = (value: object) => events.push({ type: "content_block_delta", index, delta: value });
@@ -145,7 +145,7 @@ test("un agent Claude exécute Python et délègue à un worker Claude", { timeo
     assert.equal(await session.runTurn("délègue"), "fini");
   } finally { await session.close(); }
   assert.ok(requests.every(request => new URL(request.url).origin === "https://api.anthropic.com" && request.headers.get("x-api-key") === key));
-  assert.deepEqual(new Set(payloads.map(payload => payload.model)), new Set(["claude-opus-5-5"]), "le worker hérite du modèle Claude");
+  assert.deepEqual(new Set(payloads.map(payload => payload.model)), new Set(["claude-opus-5-6"]), "le worker hérite du modèle Claude");
   assert.ok(payloads.some(payload => JSON.stringify(payload.messages[0]).includes("MISSION")), "le worker a bien appelé Claude");
   // Dans un tour, seule la suite part ; le résultat de la cellule y est.
   assert.deepEqual(payloads[1]!.thread, { type: "continue", previous_message_id: "msg_essai" });
@@ -159,5 +159,5 @@ test("un agent Claude exécute Python et délègue à un worker Claude", { timeo
   assert.deepEqual((resent.thinking as { block_binding?: unknown }).block_binding, { prefix_mismatch_behavior: "drop_block" });
   const usage = access.providerUsage().providers.find(provider => provider.id === "anthropic")?.models[0];
   const answered = payloads.length - 1;
-  assert.deepEqual([usage?.model, usage?.calls, usage?.cacheRead, usage?.cacheWrite], ["claude-opus-5-5", answered, 30 * answered, 50 * answered]);
+  assert.deepEqual([usage?.model, usage?.calls, usage?.cacheRead, usage?.cacheWrite], ["claude-opus-5-6", answered, 30 * answered, 50 * answered]);
 });
