@@ -18,6 +18,8 @@ export interface UpdateSteps {
   dependencies(): void;
   /** bin/prepare.ts avec ces options : ce qui manque, puis le bilan. Rend son code de sortie. */
   prepare(skip: readonly string[]): number;
+  /** Dit si un service d'arrière-plan de l'ancienne version tourne encore. Il n'est jamais arrêté ici. */
+  service(): void;
 }
 
 export interface UpdateOptions {
@@ -85,6 +87,11 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
       if (result.error) throw new Error(`Could not start bin/prepare.ts (${result.error.message}).`);
       return result.status ?? 1;
     },
+    service: () => {
+      const script = join(home, "bin/service.ts");
+      // Une information, jamais un échec de la mise à jour.
+      if (existsSync(script)) spawnSync(node, [script, "--after-update"], { cwd: home, env, stdio: ["ignore", "inherit", "ignore"], timeout: 15_000 });
+    },
   };
 }
 
@@ -139,6 +146,8 @@ export function updateOctave(options: UpdateOptions): void {
   say("Installing dependencies (npm ci)…");
   steps.dependencies();
   const done = before === after ? "Octave is up to date" : `Octave is up to date: ${short(before)} → ${short(after)}`;
-  if (steps.prepare(options.skip ?? []) !== 0) throw new UpdateIncomplete(`${done}. The report shows a missing component. Follow the instructions above, then run octave doctor.`);
+  const prepared = steps.prepare(options.skip ?? []);
+  steps.service();
+  if (prepared !== 0) throw new UpdateIncomplete(`${done}. The report shows a missing component. Follow the instructions above, then run octave doctor.`);
   say(`${done}.`);
 }

@@ -1,4 +1,4 @@
-// Commande `octave`, écrite par scripts/install.sh : chat, interface web, mise à jour ou bilan, depuis n'importe quel dossier.
+// Commande `octave`, écrite par scripts/install.sh : chat, interface web, service d'arrière-plan, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
 import { realpathSync, writeSync } from "node:fs";
@@ -11,12 +11,18 @@ import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepa
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage: octave [--gui [options] | update | doctor | --help | engine options]
+export const usage = `Usage: octave [--gui [options] | service | update | doctor | --help | engine options]
   octave                    Start a terminal chat in the current directory (same as npm run chat)
   octave --chat --chatgpt   Chat using only ChatGPT accounts (same as npm run chatgpt)
   octave --gui [options]    Open the Octave desktop app with the first session in the current directory
       --port N, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
+                            Closing the window keeps its sessions open in the background
+  octave service            Show the background service and its open sessions
+      stop [SESSION] [--force]   Save and close one session or all of them, then stop the service
+      start, restart [--force]   Start it without a window, or restart it after an update
+      enable, disable       Start it at login or not (macOS, off by default)
+      --force interrupts running turns
   octave update             Fast-forward main, run npm ci, install missing components and report status
   octave doctor             Check which components are ready or missing without installing anything
       --skip-gondolin, --skip-chromium, --skip-desktop    Skip the Gondolin microVM, Playwright Chromium
@@ -29,10 +35,25 @@ export type OctaveCommand =
   | { kind: "help" }
   | { kind: "update"; skip: string[] }
   | { kind: "doctor"; skip: string[] }
+  | { kind: "service"; args: string[]; action: ServiceCommand["action"] }
   | { kind: "gui"; args: string[] }
   | { kind: "cli"; args: string[] };
 
 export class UsageError extends Error {}
+
+export interface ServiceCommand { action: "status" | "start" | "stop" | "restart" | "enable" | "disable"; /** Début de l'identifiant d'une session. */ session?: string; force: boolean }
+
+/** Lit les arguments de `octave service`. Un mot inconnu est refusé : il ne doit jamais partir au moteur comme une demande. */
+export function parseServiceArgs(args: readonly string[]): ServiceCommand {
+  const [action = "status", ...rest] = args, force = rest.includes("--force"), names = rest.filter(arg => arg !== "--force");
+  if (action !== "status" && action !== "start" && action !== "stop" && action !== "restart" && action !== "enable" && action !== "disable")
+    throw new UsageError(`Unknown command "octave service ${action}".`);
+  if (force && action !== "stop" && action !== "restart" || rest.length - names.length > 1) throw new UsageError(`octave service ${action} does not accept these options.`);
+  const [session, ...extra] = names;
+  if (extra.length || session !== undefined && (action !== "stop" || !/^[0-9a-f][0-9a-f-]{3,35}$/.test(session)))
+    throw new UsageError(action === "stop" ? "octave service stop accepts one session ID, at least its first 4 characters." : `octave service ${action} takes no argument.`);
+  return { action, force, ...(session === undefined ? {} : { session }) };
+}
 
 /** Lit les arguments de `octave`. `--gui` peut venir n'importe où (`octave --resume --gui`) ; le reste va au lanceur ou au moteur. */
 export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
@@ -43,6 +64,7 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
     if (unknown !== undefined) throw new UsageError(`Unknown option "${unknown}". octave ${kind} only accepts ${SKIP_LIST}.`);
     return { kind, skip };
   }
+  if (args[0] === "service") return { kind: "service", args: args.slice(1), action: parseServiceArgs(args.slice(1)).action };
   const gui = args.filter(arg => arg === "--gui").length;
   if (gui > 1) throw new UsageError("Use --gui only once.");
   const removed = args.find(removedGuiOption);
@@ -93,7 +115,7 @@ export interface OctaveRuntime {
   handOver(launch: Launch): void;
 }
 
-/** Seule la fenêtre Electron a besoin de la page construite. */
+/** Seuls la fenêtre Electron et le service, qui sert sa page, ont besoin de la page construite. */
 export function runOctave(args: readonly string[], runtime: OctaveRuntime): number {
   const command = parseOctaveArgs(args);
   const { home, node, environment, say } = runtime;
@@ -103,6 +125,11 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     // Le bilan seul : bin/prepare.ts --bilan ne charge Gondolin qu'après avoir vérifié les dépendances.
     runtime.handOver({ file: node, args: [join(home, "bin/prepare.ts"), "--bilan", ...command.skip],
       env: { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node } });
+    return 0;
+  }
+  if (command.kind === "service") {
+    if (command.action === "start" || command.action === "restart") runtime.ensurePage(home, say, node);
+    runtime.handOver({ file: node, args: [join(home, "bin/service.ts"), ...command.args], env: environment });
     return 0;
   }
   if (command.kind === "gui") {
