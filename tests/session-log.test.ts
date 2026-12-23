@@ -5,12 +5,16 @@ import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import { SESSION_EXCERPT_CHARS, SESSION_STALE_MS, SessionLog, inspectSession, listSessions } from "../src/session-log.ts";
+import type { SessionEvent } from "../src/session-log.ts";
+import { parseFrame } from "../gui/src/protocol/frames.ts";
+import { initialState, reduce } from "../gui/src/store/reducer.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test-only-not-a-credential" });
 const modelName = "openai/gpt-4.1-mini";
@@ -536,4 +540,117 @@ test("le retour anticipé ne publie pas une consigne de compaction différée", 
   const { events } = await inspectSession(root, log.identity.sessionId);
   assert.equal(events.filter(e => e.type === "cell_backgrounded").length, 1);
   assert.doesNotMatch(JSON.stringify(events), /private-instruction|private-output/);
+});
+
+/** Journal sur horloge simulée : des minutes de sortie Python sans attente réelle. */
+function activityLog(t: TestContext) {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const root = directory();
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {} });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  const events: { at: number; event: SessionEvent }[] = [];
+  log.subscribe(event => events.push({ at: now, event }));
+  const links = (cellId: string) => ({ agentId: "main", callId: `call-${cellId}`, toolCallId: `tool-${cellId}`, cellId });
+  return {
+    log, events, links,
+    advance(ms: number) { for (let i = 0; i < ms; i += 10) { now += 10; t.mock.timers.tick(10); } },
+    now: () => now,
+    print: (cellId: string, text: string, channel = "stdout") => log.onTrace({ type: "runtime_event", ...links(cellId), event: { event: channel, text } }),
+    activities: (cellId: string) => events.filter(({ event }) => event.type === "python_activity" && event.data.cellId === cellId),
+  };
+}
+const totals = (rows: { event: SessionEvent }[]) => rows.reduce((sum, { event }) => ({ chars: sum.chars + Number(event.data.receivedChars), fragments: sum.fragments + Number(event.data.fragments) }), { chars: 0, fragments: 0 });
+
+test("cellule longue et bavarde : peu d'événements, progrès régulier et totaux exacts avant la fin", t => {
+  const { log, events, links, advance, now, print, activities } = activityLog(t);
+  const started = now();
+  log.onTrace({ type: "cell_start", ...links("cell-1") });
+  for (let i = 0; i < 12_000; i++) { print("cell-1", "sortie"); advance(50); }
+  const during = activities("cell-1").length;
+  log.onTrace({ type: "cell_end", ...links("cell-1"), result: { status: "ok" } });
+  const rows = activities("cell-1");
+  assert.equal(rows[0]!.at, started, "le premier fragment est écrit aussitôt");
+  assert.ok(rows.filter(row => row.at <= started + 1000).length >= 5, "une cellule courte garde un progrès rapide");
+  assert.ok(during < 100, `${during} événements pour dix minutes de sortie`);
+  const gaps = rows.slice(1).map((row, i) => row.at - rows[i]!.at);
+  assert.ok(Math.max(...gaps) <= 10_000, `progrès visible au moins toutes les 10 s : ${Math.max(...gaps)} ms`);
+  assert.deepEqual(totals(rows), { chars: 72_000, fragments: 12_000 });
+  assert.equal(events.at(-1)!.event.type, "cell_finished");
+  assert.equal(events.at(-2)!.event.type, "python_activity");
+  // Le lecteur web additionne les cumuls sans connaître la fenêtre.
+  const state = initialState();
+  const hello = { type: "hello", protocol: 1, schemaVersion: 1, sessionId: log.identity.sessionId, model: modelName, activity: "idle" };
+  for (const frame of [hello, ...events.map(({ event }) => ({ type: "event", event }))]) reduce(state, parseFrame(JSON.stringify(frame))!);
+  assert.deepEqual(Object.values(state.cells).map(cell => cell.received), [{ stdout: 72_000 }]);
+});
+
+test("sortie espacée : les silences n'annulent pas l'élargissement et une ligne isolée reste immédiate", t => {
+  const { advance, now, print, activities } = activityLog(t);
+  for (let i = 0; i < 3000; i++) { print("cell-1", "ligne"); advance(200); }
+  assert.ok(activities("cell-1").length < 100, `${activities("cell-1").length} événements pour une ligne toutes les 200 ms`);
+  advance(60_000);
+  assert.deepEqual(totals(activities("cell-1")), { chars: 15_000, fragments: 3000 }, "un silence finit d'écrire le cumul");
+  const before = activities("cell-1").length, at = now();
+  print("cell-1", "seule");
+  assert.equal(activities("cell-1").length, before + 1);
+  assert.equal(activities("cell-1").at(-1)!.at, at);
+  print("cell-1", "suite");
+  advance(9_000);
+  assert.equal(activities("cell-1").length, before + 1, "la fenêtre est restée large");
+  advance(1_000);
+  assert.equal(activities("cell-1").length, before + 2);
+});
+
+test("sortie détachée : aucun cumul perdu sans marqueur de fin, même avec beaucoup de flux", t => {
+  const { log, events, links, advance, print, activities } = activityLog(t);
+  log.onTrace({ type: "cell_start", ...links("cell-0") });
+  log.onTrace({ type: "cell_end", ...links("cell-0"), result: { status: "ok" } });
+  const finished = events.length;
+  for (let i = 0; i < 100; i++) { print("cell-0", "tard"); advance(100); }
+  advance(10_000);
+  assert.ok(events.slice(finished).every(({ event }) => event.type === "python_activity" && event.data.toolCallId === "tool-cell-0"));
+  assert.deepEqual(totals(activities("cell-0")), { chars: 400, fragments: 100 });
+  // Beaucoup de flux actifs à la fois : aucun ne perd sa fenêtre au profit d'un autre.
+  const before = events.length, streams = Array.from({ length: 1100 }, (_, i) => `flux-${i}`);
+  for (let i = 0; i < 50; i++) { for (const id of streams) print(id, "ab"); advance(20); }
+  assert.ok(events.length - before < 12 * streams.length, `${events.length - before} événements pour ${50 * streams.length} fragments`);
+  log.finish("finished");
+  for (const id of ["flux-0", "flux-500", "flux-1099"]) assert.deepEqual(totals(activities(id)), { chars: 100, fragments: 50 });
+});
+
+test("flux silencieux : une rafale est ramenée à la borne, les plus anciens repartent d'une fenêtre courte", t => {
+  const { advance, print, activities } = activityLog(t);
+  const streams = Array.from({ length: 1100 }, (_, i) => `flux-${i}`);
+  for (const id of streams) print(id, "a");
+  advance(4000);
+  for (const id of streams) print(id, "a");
+  advance(5000);
+  const written = (id: string) => {
+    const count = activities(id).length;
+    print(id, "a"); print(id, "b"); advance(200);
+    return activities(id).length - count;
+  };
+  assert.equal(written("flux-0"), 1, "l'âge est retenu pendant un silence : la suite attend une fenêtre large");
+  advance(5000);
+  print("nouveau", "a");
+  assert.equal(written("flux-1000"), 1, "un flux récent garde son âge");
+  assert.equal(written("flux-50"), 2, "tout l'excédent est oublié, pas un seul flux");
+});
+
+test("longue sortie : le tour d'origine survit à l'oubli des anciennes attributions", t => {
+  const { log, events, links, advance, print, activities } = activityLog(t);
+  log.onAgent({ subscribe: (listener: (event: unknown) => void) => {
+    listener({ type: "message_start", message: { role: "user", content: "produire" } });
+    return () => {};
+  } } as unknown as Parameters<SessionLog["onAgent"]>[0], "main");
+  log.onTrace({ type: "model_input", agentId: "main", callId: "call-longue", purpose: "agent" });
+  log.onTrace({ type: "cell_start", ...links("longue") });
+  print("longue", "a");
+  for (let i = 0; i < 4200; i++) log.onTrace({ type: "model_input", agentId: "main", callId: `autre-${i}`, purpose: "agent" });
+  for (let i = 0; i < 20; i++) { print("longue", "b"); advance(1000); }
+  const { turnId } = events.find(({ event }) => event.type === "cell_started")!.event;
+  assert.equal(turnId, `${log.identity.sessionId}:1`);
+  assert.deepEqual([...new Set(activities("longue").map(({ event }) => event.turnId))], [turnId]);
 });

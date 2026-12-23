@@ -17,12 +17,16 @@ import { FAILURE_LABELS, failureMessage, providerFailure } from "./model-retry.t
 
 export const SESSION_EXCERPT_CHARS = 4096;
 export const SESSION_STALE_MS = 10_000;
-const PYTHON_ACTIVITY_INTERVAL_MS = 100;
+/** Fenêtre de `python_activity` : un quart de l'âge du flux, entre ces bornes. */
+const PYTHON_ACTIVITY_MIN_MS = 100;
+const PYTHON_ACTIVITY_MAX_MS = 10_000;
+/** Au-delà, un nouveau flux fait oublier les plus anciens flux silencieux. Un flux actif est toujours gardé. */
+const MAX_PYTHON_ACTIVITIES = 1024;
 export class SessionLogError extends Error {}
 type FinalStatus = "finished" | "error" | "cancelled";
 interface PythonActivity {
   agentId: string; cellId: string | null; channel: string; links: Record<string, unknown>; turnId: string | null;
-  receivedChars: number; fragments: number; writtenAt: number; timer?: ReturnType<typeof setTimeout>;
+  receivedChars: number; fragments: number; startedAt: number; timer?: ReturnType<typeof setTimeout>;
 }
 export interface SessionIdentity {
   schemaVersion: 1; sessionId: string; pid: number; processStarted: string | null;
@@ -217,25 +221,34 @@ export class SessionLog {
     if (!fragments) return;
     activity.receivedChars = 0;
     activity.fragments = 0;
-    activity.writtenAt = performance.now();
     this.record("python_activity", { ...links, channel, receivedChars, fragments, outputTextOmitted: true }, agentId, turnId);
   }
 
   private collectPythonActivity(agentId: string, cellId: string | null, channel: string, links: Record<string, unknown>, turnId: string | null, receivedChars: number): void {
     if (this.closed || this.failed) return;
     const key = JSON.stringify([agentId, cellId, channel]);
-    const activity = this.pythonActivity.get(key) ?? { agentId, cellId, channel, links, turnId, receivedChars: 0, fragments: 0, writtenAt: -Infinity };
-    this.pythonActivity.set(key, activity);
+    let activity = this.pythonActivity.get(key);
+    if (!activity) {
+      // Une sortie détachée n'a pas de marqueur de fin. Un flux sans fenêtre ouverte n'a aucun cumul en attente.
+      for (const [oldest, { timer }] of this.pythonActivity) {
+        if (this.pythonActivity.size < MAX_PYTHON_ACTIVITIES) break;
+        if (!timer) this.pythonActivity.delete(oldest);
+      }
+      activity = { agentId, cellId, channel, links, turnId, receivedChars: 0, fragments: 0, startedAt: performance.now() };
+      this.pythonActivity.set(key, activity);
+    }
     activity.receivedChars += receivedChars;
     activity.fragments++;
-    if (performance.now() - activity.writtenAt < PYTHON_ACTIVITY_INTERVAL_MS) return;
-    const write = () => {
-      if (!activity.fragments) { this.pythonActivity.delete(key); return; }
-      activity.timer = setTimeout(write, PYTHON_ACTIVITY_INTERVAL_MS).unref();
-      this.writePythonActivity(activity);
-    };
-    clearTimeout(activity.timer);
-    write();
+    if (!activity.timer) this.openPythonWindow(activity);
+  }
+
+  /** Écrit le cumul, puis retient la suite pendant une fenêtre. Un silence garde l'âge du flux : une ligne isolée est écrite aussitôt, sans rétrécir la fenêtre. */
+  private openPythonWindow(activity: PythonActivity): void {
+    activity.timer = undefined;
+    if (!activity.fragments) return;
+    const age = performance.now() - activity.startedAt;
+    activity.timer = setTimeout(() => this.openPythonWindow(activity), Math.min(PYTHON_ACTIVITY_MAX_MS, Math.max(PYTHON_ACTIVITY_MIN_MS, age / 4))).unref();
+    this.writePythonActivity(activity);
   }
 
   private flushPythonActivity(agentId?: string, cellId?: string | null): void {
