@@ -159,7 +159,7 @@ export function createEngineControl(options: {
       storage();
       // « Vérifier » tient parole : une clé que le fournisseur refuse n'est pas enregistrée et ne remplace rien.
       // Sans réseau, la clé est gardée, non vérifiée.
-      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError("The provider rejected the key. It was not saved.");
+      if (await access.probeKey(provider, key, signal) === "denied") throw new AgentRunError(`The provider rejected the key. It was not saved.${provider === "anthropic" ? " If the key is correct, check that it is scoped to one workspace." : ""}`);
       try { await access.setKey(provider, key, signal); } finally { stale(); }
     },
   };

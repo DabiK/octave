@@ -17,7 +17,7 @@ test("catalogues locaux et clés propres à OpenAI / OpenCode Go, sans choix imp
   assert.deepEqual(empty.list({ configuredOnly: true }), []);
   assert.throws(() => empty.resolve(goModel), /Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY/);
   assert.throws(() => empty.resolve(openaiModel), /OPENAI_API_KEY is missing/);
-  assert.throws(() => empty.resolve("anthropic/claude"), /Provider anthropic is not configured/);
+  assert.throws(() => empty.resolve("mistral/large"), /Provider mistral is not configured\. Supported providers: anthropic, openai, openai-codex, opencode-go\./);
   assert.throws(() => empty.resolve("opencode-go/not-a-model"), /Unknown model/);
   const goOnly = createModelAccess({ OPENCODE_GO_API_KEY: "test-go" });
   assert.equal(goOnly.resolve(goModel).provider, "opencode-go");
@@ -182,7 +182,8 @@ test("decide n'accepte qu'un modèle de décision", () => {
     /opencode-go\/deepseek-v4\.1-flash is a chat model\. decide only accepts a decision model\. See await decide\.models\(\)\./);
   assert.throws(() => access.resolveClassifier("opencode-go/inconnu"), /Unknown decision model in the Pi catalog: opencode-go\/inconnu\. See await decide\.models\(\)\./);
   assert.throws(() => access.resolveClassifier("jev-1.14"), /provider\/id/);
-  assert.throws(() => access.resolveClassifier("anthropic/jev"), /Provider anthropic is not configured/);
+  assert.throws(() => access.resolveClassifier("mistral/jev"), /Provider mistral is not configured/);
+  assert.throws(() => access.resolveClassifier("anthropic/claude-opus-5-5"), /is a chat model\. decide only accepts a decision model/);
   // Accès contrôlé comme pour resolve, avec un message propre à decide.
   assert.throws(() => access.resolveClassifier("openai/gpt-6-luna"), /OPENAI_API_KEY is missing/);
   assert.equal(access.resolveClassifier("openai/gpt-6-luna", { requireAuth: false }).type, "classifier");

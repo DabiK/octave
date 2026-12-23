@@ -11,10 +11,11 @@ import type { OctaveWorld } from "./world.ts";
 
 type Connection = ProviderAccess["connection"];
 
-/** Catalogue du faux moteur : deux modèles ChatGPT, un modèle OpenCode Go. */
+/** Catalogue du faux moteur : deux modèles ChatGPT, un modèle Claude, un modèle OpenCode Go. */
 const MODELS = [
   { id: "openai/gpt-essai", name: "Essai", provider: "openai", contextWindow: 400_000 },
   { id: "openai/gpt-essai-pro", name: "Essai pro", provider: "openai", contextWindow: 400_000 },
+  { id: "anthropic/claude-essai", name: "Claude Essai", provider: "anthropic", contextWindow: 1_000_000 },
   { id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek Flash", provider: "opencode-go", contextWindow: 128_000 },
 ];
 /** Lien d'autorisation fictif, jamais ouvert par les scénarios. */

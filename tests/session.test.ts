@@ -465,7 +465,7 @@ async def fails(operation, expected):
     else:
         raise AssertionError('erreur attendue')
 await fails(rlm.spawn('task', name='unknown', model='openai/not-in-catalog'), 'Unknown model')
-await fails(rlm.spawn('task', name='provider', model='anthropic/claude'), 'Provider anthropic is not configured')
+await fails(rlm.spawn('task', name='provider', model='mistral/large'), 'Provider mistral is not configured')
 await fails(rlm.collect('unknown-child'), 'Unknown child agent')
 await fails(rlm.spawn('task', name='cwd', cwd='/tmp'), 'Unsupported spawn option')
 await fails(rlm.spawn('task', name='thinking', thinking='wat'), 'thinking')

@@ -2,6 +2,7 @@ import { clampThinkingLevel, createModels, getSupportedThinkingLevels } from "@e
 import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, LoginOptions,
   ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
@@ -52,6 +53,7 @@ export interface ModelAccess {
 }
 
 interface ModelEnvironment {
+  ANTHROPIC_API_KEY?: string;
   OPENAI_API_KEY?: string;
   OPENCODE_GO_API_KEY?: string;
   OPENCODE_API_KEY?: string;
@@ -67,7 +69,7 @@ export interface ManagedModelAccess extends ModelAccess {
   verifyAccess(model: Model<Api>, signal: AbortSignal): Promise<ModelAccessCheck>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string, signal?: AbortSignal): Promise<void>;
-  /** Enregistre une clé API dans le stockage Harness. Seul opencode-go en accepte une : chez openai, elle remplacerait la connexion ChatGPT. */
+  /** Enregistre une clé API dans le stockage Harness, pour les fournisseurs de méthode `key` : chez openai, elle remplacerait la connexion ChatGPT. */
   setKey(provider: string, key: string, signal?: AbortSignal): Promise<void>;
   /** Interroge le fournisseur avec une clé sans rien enregistrer. */
   probeKey(provider: string, key: string, signal?: AbortSignal): Promise<ModelAccessCheck["state"]>;
@@ -92,7 +94,36 @@ export interface ProviderAccess {
   connection: "oauth" | "key" | "environment" | "none";
 }
 /** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment. */
-export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
+export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "anthropic", name: "Claude", method: "key" },
+  { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
+
+const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
+/** Catalogue distant de chaque fournisseur : le lire vérifie une clé sans inférence. Une clé ne part jamais vers un autre fournisseur que le sien. */
+const CATALOGS: Record<string, { url: string; headers(key: string): Record<string, string>; denied: readonly number[] }> = {
+  openai: { url: "https://api.openai.com/v1/models", headers: bearer, denied: [401, 403] },
+  "opencode-go": { url: "https://opencode.ai/inference/go/openai/v1/models", headers: bearer, denied: [401, 403] },
+  // 400 : clé valable pour toute l'organisation. Chaque appel devrait nommer un espace de travail, ce que Pi ne fait pas.
+  anthropic: { url: "https://api.anthropic.com/v1/models", headers: key => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }), denied: [400, 401, 403] },
+};
+async function probeCatalog(provider: string, key: string, signal: AbortSignal): Promise<"verified" | "unverified" | "denied"> {
+  const catalog = CATALOGS[provider];
+  if (!catalog) return "unverified";
+  const response = await fetch(catalog.url, { signal, redirect: "error", headers: catalog.headers(key) });
+  void response.body?.cancel().catch(() => {});
+  return catalog.denied.includes(response.status) ? "denied" : response.ok ? "verified" : "unverified";
+}
+/** Jeton d'abonnement Claude : Pi le reconnaît à ce préfixe et passerait en mode abonnement, qu'Octave ne propose pas. */
+const subscriptionToken = (key: string) => key.includes("sk-ant-oat");
+/** Clé prête à l'emploi, ou refus : seuls les fournisseurs de méthode `key` en acceptent une. */
+function savedKey(provider: string, key: string): string {
+  const accepted = PROVIDERS.filter(item => item.method === "key").map(item => item.id as string);
+  if (!accepted.includes(provider)) throw new AgentRunError(`Only ${accepted.join(" and ")} accept a saved key.`);
+  const value = key.trim();
+  // Hors ASCII imprimable, la clé ne peut pas partir dans un en-tête.
+  if (value.length < 12 || /[^\x21-\x7e]/.test(value)) throw new AgentRunError("Invalid API key.");
+  if (provider === "anthropic" && subscriptionToken(value)) throw new AgentRunError("This is a Claude subscription token, not an API key. Create an API key in the Claude Console.");
+  return value;
+}
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean;
@@ -100,7 +131,10 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   retry?: Partial<ProviderRetry>;
   /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
   usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
+  // Seuls ces noms sont transmis à Pi : ni jeton d'abonnement Claude, ni fédération d'identité.
+  const claudeKey = environment.ANTHROPIC_API_KEY?.trim();
   const keys: Record<string, string | undefined> = {
+    ANTHROPIC_API_KEY: claudeKey && !subscriptionToken(claudeKey) ? claudeKey : undefined,
     OPENAI_API_KEY: environment.OPENAI_API_KEY?.trim() || undefined,
     OPENCODE_API_KEY: environment.OPENCODE_GO_API_KEY?.trim() || environment.OPENCODE_API_KEY?.trim() || undefined,
   };
@@ -109,24 +143,27 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   models.setProvider(openaiProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(opencodeGoProvider());
+  models.setProvider(anthropicProvider());
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
   const meter = new ProviderUsageMeter();
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>([
-    ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []),
+    ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []), ...(keys.ANTHROPIC_API_KEY ? ["anthropic"] : []),
   ]);
   function requireAuth(provider: string): void {
-    if (!models.getProvider(provider)) throw new AgentRunError(`Provider ${provider} is not configured. Supported providers: openai, openai-codex, opencode-go.`);
+    if (!models.getProvider(provider)) throw new AgentRunError(`Provider ${provider} is not configured. Supported providers: anthropic, openai, openai-codex, opencode-go.`);
     if (configured.has(provider)) return;
-    if (options.oauthOnly) throw new AgentRunError(provider === "opencode-go"
+    if (options.oauthOnly) throw new AgentRunError(provider === "opencode-go" || provider === "anthropic"
       ? "ChatGPT mode. Use /login openai followed by /model."
       : `ChatGPT access is not configured. Use /login ${provider}.`);
     const missing = provider === "opencode-go" ? "Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY for opencode-go."
       : provider === "openai" ? "OPENAI_API_KEY is missing and no ChatGPT account is connected for openai."
+      : provider === "anthropic" ? `ANTHROPIC_API_KEY is missing${claudeKey ? " or holds a subscription token" : ""} and no Claude API key is saved for anthropic.`
       : "No ChatGPT account connected for openai-codex.";
     const action = provider === "opencode-go" ? "Set your Go API key or use /login openai followed by /model to select OpenAI."
+      : provider === "anthropic" ? "Set ANTHROPIC_API_KEY or save a key in the web settings."
       : `Use /login ${provider} in chat.`;
     throw new AgentRunError(`${missing} ${action} The command loads .env.local if present.`);
   }
@@ -148,10 +185,11 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     },
     async verifyAccess(model, signal) {
       const { provider } = model;
-      const go = provider === "opencode-go";
       const probe = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       const unverified = { state: "unverified" } as const;
-      let action = go ? "Check OPENCODE_GO_API_KEY or OPENCODE_API_KEY." : "Check OPENAI_API_KEY or use /login openai.";
+      let action = provider === "opencode-go" ? "Check OPENCODE_GO_API_KEY or OPENCODE_API_KEY."
+        : provider === "anthropic" ? "Check ANTHROPIC_API_KEY or the saved key. It must be scoped to one workspace."
+        : "Check OPENAI_API_KEY or use /login openai.";
       const denied = (): ModelAccessCheck => ({ state: "denied", note: `Access denied for ${provider}. ${action}` });
       try {
         const stored = await options.credentials?.read(provider, { signal: probe });
@@ -164,11 +202,8 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
           return stored?.type === "oauth" && current?.type === "oauth" && current.expires > stored.expires
             ? { state: "verified" } : unverified;
         }
-        const url = go ? "https://opencode.ai/inference/go/openai/v1/models" : "https://api.openai.com/v1/models";
-        const response = await fetch(url, { signal: probe, redirect: "error", headers: { Authorization: `Bearer ${auth.auth.apiKey}` } });
-        void response.body?.cancel().catch(() => {});
-        if (response.status === 401 || response.status === 403) return denied();
-        return response.ok ? { state: "verified" } : unverified;
+        const state = await probeCatalog(provider, auth.auth.apiKey, probe);
+        return state === "denied" ? denied() : { state };
       } catch (error) {
         signal.throwIfAborted();
         // Pi 1.8 transmet le statut du renouvellement dans le message de la cause.
@@ -194,25 +229,17 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
     },
     async setKey(provider, key, signal) {
-      if (provider !== "opencode-go") throw new AgentRunError("Only opencode-go accepts a saved key.");
+      const value = savedKey(provider, key);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
-      const value = key.trim();
-      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
       meter.resetLimits(provider);
       goUsage.reset();
       configured.add(provider);
     },
     async probeKey(provider, key, signal) {
-      if (provider !== "opencode-go") throw new AgentRunError("Only opencode-go accepts a saved key.");
-      const value = key.trim();
-      if (value.length < 12 || /\s/.test(value)) throw new AgentRunError("Invalid API key.");
-      try {
-        const response = await fetch("https://opencode.ai/inference/go/openai/v1/models", { redirect: "error", headers: { Authorization: `Bearer ${value}` },
-          signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]) });
-        void response.body?.cancel().catch(() => {});
-        return response.status === 401 || response.status === 403 ? "denied" : response.ok ? "verified" : "unverified";
-      } catch { signal?.throwIfAborted(); return "unverified"; }
+      const value = savedKey(provider, key);
+      try { return await probeCatalog(provider, value, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)])); }
+      catch { signal?.throwIfAborted(); return "unverified"; }
     },
     async forget(provider, signal) {
       // `openai-codex` n'est plus proposé, mais une connexion déjà enregistrée doit pouvoir se retirer.

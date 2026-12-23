@@ -69,7 +69,7 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
 | `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |
-| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Interroge le fournisseur avec la clé, puis l’enregistre dans le stockage privé d’Octave (`auth.json`, `0600`). Une clé refusée n’est pas enregistrée et ne remplace pas la précédente. Seul `opencode-go` en accepte une. |
+| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Interroge le fournisseur avec la clé, puis l’enregistre dans le stockage privé d’Octave (`auth.json`, `0600`). Une clé refusée n’est pas enregistrée et ne remplace pas la précédente. `anthropic` et `opencode-go` en acceptent une. |
 
 | Moteur → client | Champs |
 | --- | --- |

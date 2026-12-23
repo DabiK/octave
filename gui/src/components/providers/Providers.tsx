@@ -7,8 +7,11 @@ import { Check } from "../content/icons.tsx";
 
 const about: Record<string, string> = {
   openai: "Sign in with your ChatGPT subscription in your browser. Your account permissions and quotas apply.",
+  anthropic: "API key from the Claude Console, scoped to one workspace. Billed by usage, separately from a Claude subscription.",
   "opencode-go": "API key. DeepSeek models, billed by usage.",
 };
+/** Nom d'usage de la clé, rappelé dans le champ où la coller. */
+const keyName: Record<string, string> = { anthropic: "ANTHROPIC_API_KEY", "opencode-go": "OPENCODE_GO_API_KEY" };
 const connectionLabel: Record<ProviderAccess["connection"], string> = {
   oauth: "Connected", key: "Key saved", environment: "Key from environment", none: "Not connected",
 };
@@ -61,7 +64,7 @@ export function Provider({ provider, step, client, place, card }: {
       {askKey && (
         <div class="provider-form">
           <label class="sr-only" for={input}>API key {provider.name}</label>
-          <input id={input} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder="Paste your OPENCODE_GO_API_KEY"
+          <input id={input} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder={`Paste your ${keyName[provider.id] ?? "API key"}`}
             onInput={event => setKey(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && key.trim()) void saveKey(); }} />
           <button class="btn" disabled={!key.trim() || request.busy} onClick={saveKey}>{request.busy ? "Verifying…" : "Verify"}</button>
           {replacing && <button class="btn" onClick={() => { setReplacing(false); setKey(""); }}>Cancel</button>}

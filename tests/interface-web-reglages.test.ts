@@ -145,7 +145,7 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   // Aucun réseau : la vérification suit seulement la présence d'un accès.
   let denied = false;
   // Aucun réseau : la sonde de clé et la vérification d'accès sont remplacées.
-  const access = { ...real, async probeKey(provider: string, value: string) { if (provider !== "opencode-go" || value.length < 12) return real.probeKey(provider, value); return denied || value.includes("refusee") ? "denied" as const : "verified" as const; },
+  const access = { ...real, async probeKey(provider: string, value: string) { if (!["anthropic", "opencode-go"].includes(provider) || value.length < 12) return real.probeKey(provider, value); return denied || value.includes("refusee") ? "denied" as const : "verified" as const; },
     async verifyAccess() { return real.list({ configuredOnly: true }).some(model => model.provider === "opencode-go")
     ? { state: "verified" as const } : { state: "missing" as const, note: "Accès non configuré pour opencode-go." }; } };
   const model = real.resolve("opencode-go/deepseek-v4.1-flash", { requireAuth: false });
@@ -157,14 +157,14 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   hub.attach(peer);
   await until(() => peer.of("settings").length === 1);
   const before = peer.of("settings")[0]!.settings;
-  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none"]]);
+  assert.deepEqual([before.available, before.reason, before.providers.map(provider => provider.connection)], [false, "Accès non configuré pour opencode-go.", ["none", "none", "none"]]);
   assert.equal(before.models.some(item => item.connected), false);
   hub.handle(peer, JSON.stringify({ type: "send", id: "s0", text: "bonjour" }));
   assert.equal(peer.ack("s0")?.ok, false);
 
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k0", provider: "openai", key }));
   await until(() => peer.ack("k0") !== undefined);
-  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only opencode-go accepts a saved key." });
+  assert.deepEqual(peer.ack("k0"), { type: "ack", id: "k0", ok: false, reason: "Only anthropic and opencode-go accept a saved key." });
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k1", provider: "opencode-go", key: "trop court" }));
   await until(() => peer.ack("k1") !== undefined);
   assert.equal(peer.ack("k1")?.ok, false);
@@ -174,6 +174,10 @@ test("une clé enregistrée débloque les envois sans entrer dans le journal", t
   await until(() => peer.ack("k2") !== undefined);
   assert.deepEqual(peer.ack("k2"), { type: "ack", id: "k2", ok: false, reason: "The provider rejected the key. It was not saved." });
   assert.equal(JSON.parse(readFileSync(join(authDirectory, "auth.json"), "utf8"))["opencode-go"], undefined);
+  hub.handle(peer, JSON.stringify({ type: "set_key", id: "k2c", provider: "anthropic", key: "cle-refusee-0123456789abcdef" }));
+  await until(() => peer.ack("k2c") !== undefined);
+  assert.deepEqual(peer.ack("k2c"), { type: "ack", id: "k2c", ok: false, reason: "The provider rejected the key. It was not saved. If the key is correct, check that it is scoped to one workspace." });
+  assert.equal(JSON.parse(readFileSync(join(authDirectory, "auth.json"), "utf8")).anthropic, undefined);
   denied = false;
   hub.handle(peer, JSON.stringify({ type: "set_key", id: "k", provider: "opencode-go", key }));
   await until(() => peer.ack("k") !== undefined);
@@ -410,8 +414,8 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max") };
   const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory, signal: new AbortController().signal });
   const settings = await control.settings();
-  assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["opencode-go", "OpenCode Go", "key"]]);
-  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["openai", "opencode-go"]);
+  assert.deepEqual(settings.providers.map(provider => [provider.id, provider.name, provider.method]), [["openai", "ChatGPT", "oauth"], ["anthropic", "Claude", "key"], ["opencode-go", "OpenCode Go", "key"]]);
+  assert.deepEqual([...new Set(settings.models.map(item => item.provider))].sort(), ["anthropic", "openai", "opencode-go"]);
   // Une session reprise sur un modèle openai-codex reste résolue par le moteur.
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
