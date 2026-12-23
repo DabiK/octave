@@ -13,3 +13,9 @@ export function launcherFailure(code: number | null, signal: string | null, reas
 export function nodeCommand(env: Record<string, string | undefined>): string;
 export function maskKey(text: unknown): string;
 export function workFolder(folder: string | undefined, cwd: string): string | undefined;
+/** Options de `dialog.showMessageBox`. */
+export interface Box { type: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number }
+interface ServiceState { pid?: number; startedAt?: string; windows: number; sessions: readonly { folder: string; running: boolean }[] }
+export function outdatedDialog(value: unknown): Box & { choices: ("restart" | "keep" | "cancel")[] } | undefined;
+export function serviceDialog(state: ServiceState | { pid?: undefined }): Box;
+export function stopServiceDialog(state: ServiceState): Box;

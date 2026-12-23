@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { externalLink, findHome, finderEnvironment, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, permissionAllowed, windowArgs, workFolder } from "../desktop/rules.mjs";
+import { externalLink, findHome, finderEnvironment, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "../desktop/rules.mjs";
 import { APP_FILES, dependenciesReady, electronBinary, packagedApp, windowAvailable } from "../desktop/state.mjs";
 
 const link = `http://127.0.0.1:5123/?moteur=principal#cle=${"a".repeat(64)}`;
@@ -38,6 +38,29 @@ test("la fenêtre ne retient qu'un lien local du lanceur", () => {
     link.replace("http:", "https:"), link.replace(":5123", ""), link.replace(":5123", ":80"), link.split("#")[0],
     link.replace("http://", "http://moi@"), "file:///Applications/Calculator.app#cle=x"])
     assert.equal(launcherLink(value), undefined);
+});
+
+test("la question sur un service d'une autre version dit ce qui se fermerait, et n'interrompt jamais un tour par défaut", () => {
+  const idle = outdatedDialog({ type: "outdated", sessions: 2, running: 0, windows: 1 })!;
+  assert.match(idle.detail, /previous version\. It has 2 open sessions, in 1 open window\./);
+  assert.deepEqual([idle.choices[idle.defaultId], idle.choices[idle.cancelId], idle.buttons.length], ["restart", "cancel", idle.choices.length]);
+  const busy = outdatedDialog({ type: "outdated", sessions: 1, running: 1, windows: 0, otherHome: "/ailleurs/octave" })!;
+  assert.match(busy.detail, /runs from \/ailleurs\/octave\. It has 1 open session, 1 is running a turn\./);
+  assert.match(busy.detail, /interrupts the running work/);
+  assert.equal(busy.choices[busy.defaultId], "keep");
+  for (const value of [undefined, null, "outdated", link, { type: "status" }]) assert.equal(outdatedDialog(value), undefined);
+});
+
+test("le menu montre l'état du service et demande un accord avant de l'arrêter", () => {
+  const sessions = [{ folder: "/moi/projet", running: true }, { folder: "/moi/autre", running: false }];
+  const state = { pid: 12, startedAt: "2026-12-23T10:00:00.000Z", windows: 2, sessions };
+  assert.match(serviceDialog(state).detail, /pid 12\), with 2 open windows\.\n2 open sessions:\n• projet: running a turn\n• autre: idle\n/);
+  assert.match(serviceDialog({}).message, /not responding/);
+  const stop = stopServiceDialog(state);
+  assert.match(stop.detail, /closes 2 open sessions.* 1 session is running a turn, which will be interrupted\.\n\nThis window and 1 other window will close\./);
+  assert.equal(stop.defaultId, stop.cancelId, "un tour en cours : Entrée n'arrête rien");
+  assert.equal(stop.buttons[0], "Stop Service");
+  assert.equal(stopServiceDialog({ ...state, windows: 1, sessions: [] }).defaultId, 0);
 });
 
 test("la fenêtre ne navigue que dans l'origine du lanceur et n'ouvre ailleurs que des liens web", () => {

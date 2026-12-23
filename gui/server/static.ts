@@ -2,7 +2,7 @@
 // par le lanceur. Il n'écoute que sur 127.0.0.1, vérifie Host et Origin, et n'envoie aucun en-tête CORS.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,18 +13,23 @@ import { SESSION_ID } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string; /** Aucun projet choisi : la page n'a pas de session à montrer. */ waiting?: true }
-/** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
+/**
+ * Ce que la page peut demander au lanceur, une fois authentifiée par son secret. `window` : la fenêtre de la page, quand le
+ * service en connaît plusieurs. Elle n'ouvre aucun droit ; elle dit seulement de qui viennent l'environnement et les options.
+ */
 export interface Supervisor {
-  home(engine: string): Promise<unknown>;
-  rename?(sessionId: string, name: string): Promise<void>;
+  home(engine: string, window?: string): Promise<unknown>;
+  rename?(sessionId: string, name: string, window?: string): Promise<void>;
+  /** Une page vient de recevoir l'accès à ce moteur. */
+  opened?(engine: string, window?: string): void;
   projectFolder?(engine: string): string | undefined;
   workflows?(engine: string): Promise<unknown>;
   /** Lance un moteur dans `folder`, avec le modèle et l'effort choisis, ou reprend la session `resume` de ce dossier. Rend l'identifiant du moteur. */
-  start(request: { folder: string; resume?: string; model?: string; effort?: string }): Promise<string>;
+  start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string>;
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
   pickFolder?(engine: string, signal: AbortSignal): Promise<string | undefined>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
-  journal(sessionId: string): Promise<unknown>;
+  journal(sessionId: string, window?: string): Promise<unknown>;
 }
 export interface GuiServer {
   port: number;
@@ -32,9 +37,9 @@ export interface GuiServer {
   origins: string[];
   /**
    * Lien d'ouverture avec une clé à usage unique, portée par le fragment : elle ne part dans aucune requête d'URL.
-   * La clé ouvre le moteur `engine`. Chaque page ou worker ne joint que son moteur.
+   * La clé ouvre le moteur `engine`, pour la fenêtre `window`. Chaque page ou worker ne joint que son moteur.
    */
-  mintLink(engine: string, address?: string): string;
+  mintLink(engine: string, address?: string, window?: string): string;
   close(): Promise<void>;
 }
 
@@ -72,13 +77,24 @@ export function resolvePage(url: URL, options: EngineDirectory) {
   return { url: access?.url ?? null, redirect, meta };
 }
 
-export async function startGuiServer(options: EngineDirectory & { root: string; port?: number; supervisor?: Supervisor }): Promise<GuiServer> {
+/** Tous les fichiers de la page, par chemin absolu. */
+async function pageFiles(root: string): Promise<Map<string, Buffer>> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return new Map(await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
+    const path = join(entry.parentPath, entry.name);
+    return [path, await readFile(path)] as const;
+  })));
+}
+
+/** `keepPage` garde la page en mémoire : un service qui dure sert celle de sa version, même si `octave update` la reconstruit. */
+export async function startGuiServer(options: EngineDirectory & { root: string; port?: number; supervisor?: Supervisor; keepPage?: boolean }): Promise<GuiServer> {
   const root = resolve(options.root);
+  const kept = options.keepPage ? await pageFiles(root) : undefined;
   // Un nouveau lancement invalide tous les droits de réouverture, même sur le même port.
   const signingKey = randomBytes(32);
-  const keys = new Map<string, { expires: number; engine: string }>();
+  const keys = new Map<string, { expires: number; engine: string; window?: string }>();
   /** Secret de chaque page ouverte, remis avec l'accès au moteur : il seul autorise l'accueil et le lancement de moteurs. */
-  const pages = new Map<string, string>();
+  const pages = new Map<string, { engine: string; window?: string }>();
   let port = 0, origins: string[] = [];
 
   function headers(extra: Record<string, string> = {}, url: string | null | undefined = options.engine()?.url): Record<string, string> {
@@ -147,37 +163,40 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     if (match !== undefined) keys.delete(match);
     else if (typeof fields.reopen !== "string" || !timingSafeEqual(digest(fields.reopen), digest(reopen))) return deny();
     const launcher = randomBytes(32).toString("hex");
-    pages.set(launcher, engineId);
+    // Une page rechargée dit de quelle fenêtre elle vient. Une fenêtre inconnue ou fermée n'a plus d'environnement.
+    const window = opening ? opening.window : typeof fields.window === "string" ? fields.window : undefined;
+    pages.set(launcher, { engine: engineId, ...(window ? { window } : {}) });
     if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!);
-    json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}), ...(engine.waiting ? { waiting: true } : {}) }, engineId);
+    options.supervisor?.opened?.(engineId, window);
+    json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}), ...(engine.waiting ? { waiting: true } : {}), ...(window ? { window } : {}) }, engineId);
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
   async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
     const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
-    const supervisor = options.supervisor, page = find(pages, fields.launcher);
+    const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
     try {
       if (action === "project") {
-        const folder = supervisor.projectFolder?.(pages.get(page)!);
+        const folder = supervisor.projectFolder?.(page.engine);
         if (!folder) { refuse(response, 404, "Project unavailable."); return; }
         json(response, await projectRequest(folder, fields));
         return;
       }
       if (action === "workflows") {
         if (!supervisor.workflows) { refuse(response, 404, "Workflows unavailable."); return; }
-        json(response, await supervisor.workflows(pages.get(page)!));
+        json(response, await supervisor.workflows(page.engine));
         return;
       }
-      if (action === "home") { json(response, await supervisor.home(pages.get(page)!)); return; }
+      if (action === "home") { json(response, await supervisor.home(page.engine, page.window)); return; }
       if (action === "pick") {
         if (!supervisor.pickFolder) { refuse(response, 404, "Folder picker unavailable. Enter the path."); return; }
         // La page fermée ou la requête abandonnée ferment la fenêtre : elle ne reste pas ouverte sans personne pour la lire.
         const closed = new AbortController();
         response.once("close", () => { if (!response.writableFinished) closed.abort(); });
         if (request.socket.destroyed) closed.abort();
-        const folder = await supervisor.pickFolder(pages.get(page)!, closed.signal);
+        const folder = await supervisor.pickFolder(page.engine, closed.signal);
         json(response, folder === undefined ? { cancelled: true } : { folder });
         return;
       }
@@ -186,13 +205,13 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         if (typeof fields.session !== "string" || !SESSION_ID.test(fields.session) || typeof fields.name !== "string") {
           refuse(response, 400, "Invalid session or name."); return;
         }
-        await supervisor.rename(fields.session, fields.name);
+        await supervisor.rename(fields.session, fields.name, page.window);
         json(response, {});
         return;
       }
       if (action === "journal") {
         if (typeof fields.session !== "string") { refuse(response, 400, "Invalid session."); return; }
-        json(response, await supervisor.journal(fields.session));
+        json(response, await supervisor.journal(fields.session, page.window));
         return;
       }
       // Rejoindre un moteur connu ne relit aucun dossier et ne relance jamais un moteur disparu.
@@ -200,7 +219,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         const session = fields.live;
         const id = typeof session === "string" && SESSION_ID.test(session) ? options.engineForSession?.(session) : undefined;
         if (!id || options.engine(id)?.sessionId !== session) { refuse(response, 404, "Session unavailable."); return; }
-        json(response, { engine: id, link: mint(id, String(request.headers.origin)) });
+        json(response, { engine: id, link: mint(id, String(request.headers.origin), undefined, page.window) });
         return;
       }
       // La page ne donne qu'un dossier et, pour une reprise, un identifiant ; pour une nouvelle session, un modèle et un effort au plus.
@@ -208,15 +227,15 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       const optional = (name: string) => fields[name] === undefined || typeof fields[name] === "string";
       if (typeof fields.folder !== "string" || !optional("resume") || !optional("model") || !optional("effort")) { refuse(response, 400, "Invalid folder, session, model or effort."); return; }
       const engine = await supervisor.start({ folder: fields.folder, ...(["resume", "model", "effort"] as const).reduce((chosen, name) =>
-        fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) });
-      json(response, { engine, link: mint(engine, String(request.headers.origin)) });
+        fields[name] === undefined ? chosen : { ...chosen, [name]: fields[name] as string }, {}) }, page.window);
+      json(response, { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
     } catch (error) {
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Could not start.");
     }
   }
-  function mint(engine: string, origin = origins[0]!, page?: string): string {
+  function mint(engine: string, origin = origins[0]!, page?: string, window?: string): string {
     const key = randomBytes(32).toString("hex");
-    keys.set(key, { expires: Date.now() + KEY_TTL_MS, engine });
+    keys.set(key, { expires: Date.now() + KEY_TTL_MS, engine, ...(window ? { window } : {}) });
     if (keys.size > MAX_KEYS) keys.delete(keys.keys().next().value!);
     const sessionId = options.engine(engine)?.sessionId;
     const address = page ?? (sessionId && SESSION_ID.test(sessionId) ? `/sessions/${sessionId}` : `/?moteur=${encodeURIComponent(engine)}`);
@@ -238,7 +257,11 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       return;
     }
     let content: Buffer;
-    try { content = await readFile(path); } catch { refuse(response, 404, "Not found."); return; }
+    try {
+      const known = kept?.get(path);
+      if (kept && !known) { refuse(response, 404, "Not found."); return; }
+      content = known ?? await readFile(path);
+    } catch { refuse(response, 404, "Not found."); return; }
     if (page) content = Buffer.from(content.toString("utf8").replace(/<head>/i, head => head + "\n" + page.meta));
     const immutable: Record<string, string> = relative.startsWith("/assets/") ? { "Cache-Control": "private, max-age=31536000, immutable" } : {};
     response.writeHead(200, headers({ "Content-Type": type, "Content-Length": String(content.length), ...immutable }, page?.url));
@@ -294,7 +317,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   return {
     port, origins,
-    mintLink: (engine, address) => mint(engine, undefined, address),
+    mintLink: (engine, address, window) => mint(engine, undefined, address, window),
     close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }

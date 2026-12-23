@@ -2,7 +2,7 @@
 // Aucun message n'est envoyé : aucun modèle n'est appelé. Prérequis : npm ci à la racine, npm --prefix desktop ci, page construite.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
+import { readService, serviceDirectory, serviceStatus, stopService } from "../../gui/server/service-client.ts";
 
 const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const electron = String(createRequire(import.meta.url)("electron"));
@@ -23,7 +24,14 @@ function sandbox(t) {
   const project = join(root, "projet"), auth = join(root, "auth");
   mkdirSync(project);
   mkdirSync(auth, { mode: 0o700 });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = serviceDirectory(auth);
+  // Le service jetable de l'essai, jamais celui de la personne : il ne se trouve que par ce dossier.
+  t.after(async () => {
+    const info = readService(directory), rows = info ? [{ pid: info.pid }, ...descendants(info.pid)] : [];
+    if (info) await stopService(directory, info, { force: true, timeoutMs: 20_000 }).catch(() => {});
+    for (const row of rows) if (alive(row.pid)) process.kill(row.pid, "SIGKILL");
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  });
   // Fichier de clés jetable et absent : ni les clés du dépôt, ni celles du projet.
   const envFile = join(root, "cles.env");
   // Fenêtre cachée : les essais ne s'affichent pas et ne prennent pas le focus sur l'écran de qui travaille.
@@ -31,7 +39,7 @@ function sandbox(t) {
     OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1" };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
   for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_DESKTOP_ENTRY", "ELECTRON_RUN_AS_NODE"]) delete env[name];
-  return { root, project, env, envFile, profile: join(root, "profil") };
+  return { root, project, env, envFile, profile: join(root, "profil"), directory };
 }
 
 /** Lance l'app comme `electron desktop --cwd projet`, avec un profil Chromium jetable. */
@@ -70,7 +78,6 @@ async function engineStarted(t, { child, output }) {
   });
   await sleep(1000);
   const tree = descendants(child.pid);
-  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
   assert.equal(tree.filter(row => row.command.includes("gui/server/launch.ts")).length, 1);
   assert.ok(tree.some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")));
   return tree;
@@ -106,14 +113,26 @@ async function allGone(pids, ms = 30_000) {
   return pids.filter(alive);
 }
 
-/** Processus du lanceur et de ses moteurs sous l'app, une fois la page ouverte. */
-function harnessProcesses(child) {
-  const tree = descendants(child.pid);
+/** Processus de la fenêtre (`tree`, dont son lanceur) et du service (`kept` : lui, ses moteurs et leurs Python), une fois la page ouverte. */
+function harnessProcesses(box, child) {
+  // Sans les commandes de passage du service (ps), qui finissent d'elles-mêmes.
+  const { pid } = readService(box.directory), kept = descendants(pid).filter(row => /src\/cli\.ts|rlm\.repl/.test(row.command));
+  const tree = descendants(child.pid).filter(row => row.pid !== pid && !kept.some(item => item.pid === row.pid));
   const launcher = tree.filter(row => row.command.includes("gui/server/launch.ts"));
-  const engines = tree.filter(row => row.command.includes("src/cli.ts") && row.command.includes("--serve"));
+  const engines = kept.filter(row => row.command.includes("src/cli.ts") && row.command.includes("--serve"));
   assert.equal(launcher.length, 1, "un lanceur sous l'app");
-  assert.ok(engines.length >= 1, "au moins un moteur sous le lanceur");
-  return { tree, launcher, engines };
+  assert.ok(engines.length >= 1, "au moins un moteur sous le service");
+  return { tree, launcher, engines, kept: [{ pid, ppid: 0, command: "service" }, ...kept] };
+}
+
+/** La fenêtre est partie sans toucher au service. Un arrêt demandé ne laisse ensuite ni moteur ni Python. */
+async function sessionsKept(box, tree, kept) {
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), [], "aucun processus de la fenêtre ne survit");
+  assert.deepEqual(kept.filter(row => !alive(row.pid)), [], "le service, ses moteurs et leurs Python tournent toujours");
+  const info = readService(box.directory);
+  assert.equal((await serviceStatus(info)).windows, 0);
+  assert.equal(await stopService(box.directory, info), true);
+  assert.deepEqual(await allGone(kept.map(row => row.pid)), [], "rien ne reste après l'arrêt demandé");
 }
 
 /** État de la fenêtre vu par Electron : affichée, active, dans le Dock (macOS), dessinée (capture non vide), et page qui se croit visible. */
@@ -136,7 +155,7 @@ async function threadPage(app) {
   return page;
 }
 
-test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, moteur et kernels à sa fermeture", timeout, async t => {
+test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessions ouvertes à sa fermeture", timeout, async t => {
   const box = sandbox(t);
   const other = await otherOrigin(t);
   const { app, child, exited } = await launch(t, box);
@@ -145,9 +164,9 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   assert.equal(await app.evaluate(({ app }) => app.getName()), "Octave");
   const hiddenWindow = { visible: false, focused: false, dock: false, painted: true, page: "visible", throttled: false };
   assert.deepEqual(await windowState(app), hiddenWindow, "fenêtre cachée, mais dessinée");
-  const { tree, launcher, engines } = harnessProcesses(child);
+  const { tree, launcher, engines, kept } = harnessProcesses(box, child);
   assert.doesNotMatch(launcher[0].command, /--link-json|--no-open|#cle=/);
-  assert.ok(tree.some(row => row.command.includes("rlm.repl")), "le kernel Python du moteur tourne sous l'app");
+  assert.ok(kept.some(row => row.command.includes("rlm.repl")), "le kernel Python du moteur tourne sous le service");
   assert.ok(engines[0].command.includes(`--env-file-if-exists=${box.envFile} `), "le moteur lit OCTAVE_ENV_FILE, pas le .env.local du projet");
 
   // Lien target=_blank : le navigateur du système (simulé ici), jamais une fenêtre Electron ; seulement http(s).
@@ -245,13 +264,11 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   assert.deepEqual(other.hits, [], "aucune requête vers l'autre origine");
   assert.deepEqual(await windowState(app), hiddenWindow, "toujours cachée après clics, navigations et presse-papiers");
 
-  // Fermer la fenêtre arrête le lanceur, qui arrête ses moteurs et leurs kernels ; l'app attend puis quitte.
-  const pids = tree.map(row => row.pid);
+  // Fermer la fenêtre quitte l'app et son lanceur, rien d'autre.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   const { code } = await exited;
   assert.equal(code, 0);
-  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "lanceur et moteur arrêtés");
-  assert.deepEqual(await allGone(pids), [], "aucun processus de la fenêtre ne survit");
+  await sessionsKept(box, tree, kept);
 });
 
 /** L'environnement que launchd donne à une app : PATH du système, et la commande octave installée pour retrouver Node. */
@@ -288,11 +305,11 @@ test("ouverte comme depuis le Finder, l'app demande un dossier puis y lance la p
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.getByRole("region", { name: "Home", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
   await threadPage(app);
-  const { tree, engines } = harnessProcesses(child);
+  const { tree, engines, kept } = harnessProcesses(box, child);
   assert.equal(engines.length, 2, "le moteur d'attente et celui du projet");
   await app.evaluate(({ app }) => app.quit());
   assert.equal(await exited, 0);
-  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  await sessionsKept(box, tree, kept);
 });
 
 test("sans terminal, toute fermeture en échec s'explique dans une boîte du système", timeout, async t => {
@@ -324,73 +341,136 @@ test("sans terminal, toute fermeture en échec s'explique dans une boîte du sys
   assert.match(killed.output.stderr, /\[dialog\] Octave stopped: The launcher was stopped by SIGKILL\./);
 });
 
-test("Cmd+Q attend l'arrêt du lanceur et de ses moteurs avant de quitter", timeout, async t => {
+test("Cmd+Q laisse la session ouverte ; l'app rouverte la retrouve avec le même moteur", timeout, async t => {
   const box = sandbox(t);
-  const { app, child, exited } = await launch(t, box, ["--compaction", "off"]);
-  await threadPage(app);
-  const { tree, engines } = harnessProcesses(child);
+  const { app, child, exited, output } = await launch(t, box, ["--compaction", "off"]);
+  const address = (await threadPage(app)).url();
+  const { tree, engines, kept } = harnessProcesses(box, child);
   assert.ok(engines[0].command.includes("--compaction off"), "options transmises au moteur");
   await app.evaluate(({ app }) => app.quit());
   assert.equal((await exited).code, 0);
-  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  assert.match(output.stderr, /Octave keeps running in the background with 1 open session\./);
+  const again = await launch(t, box);
+  assert.equal((await threadPage(again.app)).url(), address, "même service, même session");
+  assert.deepEqual(harnessProcesses(box, again.child).engines.map(row => row.pid), engines.map(row => row.pid));
+  await again.app.evaluate(({ app }) => app.quit());
+  await again.exited;
+  await sessionsKept(box, tree, kept);
 });
 
-test("une app tuée sans prévenir n'abandonne ni lanceur ni moteur", timeout, async t => {
+/** Clique une entrée du menu de l'app, comme la personne. */
+const menu = (app, id) => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).click(), id);
+async function printed(output, text) {
+  for (const deadline = Date.now() + 20_000; !text.test(output.stderr); await sleep(100)) assert.ok(Date.now() < deadline, output.stderr);
+}
+
+test("le menu montre l'état du service ; son arrêt, une fois accepté, ferme la fenêtre et tout le reste", timeout, async t => {
+  const box = sandbox(t), refusing = await launch(t, box);
+  await threadPage(refusing.app);
+  const { kept } = harnessProcesses(box, refusing.child);
+  await menu(refusing.app, "service-status");
+  await printed(refusing.output, /\[dialog\] Octave runs in the background: Since .* 1 open session: • projet: idle/);
+  await menu(refusing.app, "service-stop");
+  await printed(refusing.output, /\[dialog\] Stop the background service\?: This saves and closes 1 open session\./);
+  await sleep(1000);
+  assert.equal((await serviceStatus(readService(box.directory))).stopping, false, "Annuler ne fait rien");
+  await refusing.app.evaluate(({ app }) => app.quit());
+  await refusing.exited;
+
+  box.env.OCTAVE_DESKTOP_ANSWER = "Stop Service";
+  const { app, child, exited } = await launch(t, box);
+  await threadPage(app);
+  const { tree } = harnessProcesses(box, child);
+  await menu(app, "service-stop").catch(() => { /* L'app a déjà quitté. */ });
+  assert.equal((await exited).code, 0);
+  assert.deepEqual(await allGone([...tree, ...kept].map(row => row.pid)), []);
+  assert.equal(readService(box.directory), undefined);
+});
+
+test("après une mise à jour, l'app demande avant de remplacer un service qui a des sessions", timeout, async t => {
+  const box = sandbox(t), first = await launch(t, box), address = (await threadPage(first.app)).url();
+  const { kept } = harnessProcesses(box, first.child);
+  await first.app.evaluate(({ app }) => app.quit());
+  await first.exited;
+  // Le service publié annonce une autre empreinte, comme si `octave update` avait changé le dépôt depuis son démarrage.
+  const file = join(box.directory, "service.json"), info = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...info, release: { ...info.release, fingerprint: "ancienne" } }));
+
+  const cancelled = startEntry(box);
+  assert.deepEqual(await cancelled.exited, { code: 0, signal: null }, cancelled.output.stderr);
+  assert.match(cancelled.output.stderr, /\[dialog\] Octave was updated while running in the background: .* It has 1 open session\./);
+  assert.deepEqual(kept.filter(row => !alive(row.pid)), []);
+
+  box.env.OCTAVE_DESKTOP_ANSWER = "Keep Previous Version";
+  const keeping = await launch(t, box);
+  assert.equal((await threadPage(keeping.app)).url(), address);
+  await keeping.app.evaluate(({ app }) => app.quit());
+  await keeping.exited;
+
+  box.env.OCTAVE_DESKTOP_ANSWER = "Restart Service";
+  const restarted = await launch(t, box);
+  assert.notEqual((await threadPage(restarted.app)).url(), address);
+  assert.notEqual(readService(box.directory).instance, info.instance);
+  assert.deepEqual(await allGone(kept.map(row => row.pid)), []);
+});
+
+test("une app tuée sans prévenir ne laisse pas de lanceur, et garde ses sessions ouvertes", timeout, async t => {
   const box = sandbox(t);
   const { app, child, exited } = await launch(t, box);
   await threadPage(app);
-  const { launcher, engines, tree } = harnessProcesses(child);
+  const { tree, kept } = harnessProcesses(box, child);
   t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
   process.kill(child.pid, "SIGKILL");
   await exited;
-  assert.deepEqual(await allGone([...launcher, ...engines].map(row => row.pid)), [], "le canal IPC du lanceur s'est fermé : il arrête ses moteurs");
-  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  await sessionsKept(box, tree, kept);
 });
 
-test("un signal au seul point d'entrée ferme la fenêtre et arrête lanceur et moteur", timeout, async t => {
+test("un signal au seul point d'entrée ferme la fenêtre et garde les sessions", timeout, async t => {
   // ELECTRON_RUN_AS_NODE, héritée d'un hôte bâti sur Electron, ne doit pas faire tourner l'app comme un simple Node.
   const box = sandbox(t);
   box.env.ELECTRON_RUN_AS_NODE = "1";
   // Comme `octave --gui` l'appellera : le signal vise ce PID, pas le groupe du terminal.
   const entry = startEntry(box);
-  const tree = await engineStarted(t, entry);
+  await engineStarted(t, entry);
+  const { tree, kept } = harnessProcesses(box, entry.child);
   entry.child.kill("SIGINT");
   assert.deepEqual(await entry.exited, { code: 0, signal: null });
-  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+  await sessionsKept(box, tree, kept);
   assert.doesNotMatch(entry.output.stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
 });
 
-test("Ctrl+C au terminal arrête tout sans forcer l'arrêt", timeout, async t => {
+test("Ctrl+C au terminal ferme la fenêtre sans atteindre le service", timeout, async t => {
   const box = sandbox(t);
   // Ctrl+C atteint tout le groupe du terminal, ici celui du point d'entrée : l'app, dans son propre groupe, ne reçoit que
   // le signal relayé. Deux SIGINT la tueraient : Electron ne prend que le premier en douceur.
   const entry = startEntry(box, [], { detached: true });
-  const tree = await engineStarted(t, entry);
+  await engineStarted(t, entry);
+  const { tree, kept } = harnessProcesses(box, entry.child);
   process.kill(-entry.child.pid, "SIGINT");
   assert.deepEqual(await entry.exited, { code: 0, signal: null });
-  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
-  assert.doesNotMatch(entry.output.stderr, /\[erreur\]/);
+  assert.doesNotMatch(entry.output.stderr, /\[error\]/);
+  await sessionsKept(box, tree, kept);
 });
 
-test("si le lanceur échoue, l'app quitte et l'erreur reste au terminal", timeout, async t => {
+test("si le lanceur échoue, l'app quitte, l'erreur reste au terminal et aucun service vide ne reste", timeout, async t => {
   const box = sandbox(t);
   const entry = startEntry(box, ["--model", "openai/modele-inexistant"]);
   const { code } = await entry.exited;
   assert.notEqual(code, 0);
   assert.match(entry.output.stderr, /\[error\] Unknown model in the Pi catalog: openai\/modele-inexistant/);
   assert.doesNotMatch(entry.output.stderr, /#cle=/, "la clé du lien ne s'affiche jamais");
+  assert.equal(readService(box.directory), undefined);
 });
 
-test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit", timeout, async t => {
+test("si le lanceur meurt fenêtre ouverte, l'app se ferme en échec et le dit ; les sessions restent", timeout, async t => {
   const box = sandbox(t);
   const { app, child, exited, output } = await launch(t, box);
   await threadPage(app);
-  const { tree, launcher } = harnessProcesses(child);
-  // Ses moteurs, orphelins, ne verront pas l'arrêt : l'essai les arrête lui-même.
-  t.after(() => { for (const row of tree) if (alive(row.pid)) process.kill(row.pid, "SIGKILL"); });
+  const { tree, launcher, kept } = harnessProcesses(box, child);
   process.kill(launcher[0].pid, "SIGKILL");
   assert.deepEqual(await exited, { code: 1, signal: null });
   assert.match(output.stderr, /\[error\] Launcher stopped by SIGKILL\./);
+  await sessionsKept(box, tree, kept);
 });
 
 /** Un port que Chromium refuse de charger (ERR_UNSAFE_PORT) et que le lanceur peut ouvrir. */
@@ -420,7 +500,7 @@ test("si la page ne se charge pas, l'app arrête tout en échec sans afficher la
   assert.match(entry.output.stderr, /\[error\] Could not reach the launcher page \(ERR_UNSAFE_PORT\)\./);
   assert.doesNotMatch(entry.output.stderr, /#cle=[^…]/, "la clé du lien ne s'affiche jamais");
   assert.ok([...seen.values()].some(row => row.command.includes("src/cli.ts") && row.command.includes("--serve")), "le moteur avait démarré");
-  assert.deepEqual(await allGone([...seen.keys()]), [], "lanceur, moteur et kernel arrêtés");
+  assert.deepEqual(await allGone([...seen.keys()]), [], "lanceur, moteur et kernel arrêtés, avec le service lancé pour cette fenêtre");
 });
 
 /** Dépôt de remplacement dont le lanceur est `source` : la fenêtre le lance comme le vrai, avec OCTAVE_HOME. */
@@ -561,7 +641,7 @@ test("un second Cmd+Q quitte sans attendre un lanceur figé, qui s'arrête à la
   assert.equal(child.exitCode, null, "l'app l'attend");
   await app.evaluate(({ app }) => app.quit()).catch(() => {});
   assert.deepEqual(await Promise.race([exited, sleep(10_000).then(() => "toujours ouverte")]), { code: 1, signal: null });
-  assert.match(output.stderr, /\[error\] The launcher is still shutting down/);
+  assert.match(output.stderr, /\[error\] The launcher is still closing/);
   assert.deepEqual(await allGone([launcher.pid], 10_000), [], "canal IPC fermé : le lanceur s'arrête");
 });
 

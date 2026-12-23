@@ -1,6 +1,6 @@
-// Règles pures de la fenêtre d'Octave : lien du lanceur, navigation, permissions, options et emplacements.
+// Règles pures de la fenêtre d'Octave : lien du lanceur, navigation, permissions, options, emplacements et textes du service.
 // Sans Electron ni code du dépôt : main.mjs les applique, tests/app-bureau.test.ts les vérifie sous Node.
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Seule la fenêtre reçoit le lien du lanceur, par le canal privé entre les deux processus. */
 export function launcherLink(value) {
@@ -87,6 +87,44 @@ export function installedCommand(script) {
  */
 export function openedFromFinder(cwd, env) {
   return resolve(cwd) === "/" && !env.OCTAVE_DESKTOP_ENTRY;
+}
+
+const count = (value, name) => `${value} ${name}${value === 1 ? "" : "s"}`;
+const runningTurns = value => value === 1 ? "1 is running a turn" : `${value} are running a turn`;
+
+/**
+ * Question posée quand le service d'arrière-plan vient d'une autre version d'Octave, ou `undefined` si ce n'en est pas une.
+ * `choices[i]` est la réponse du bouton `i`. Un tour en cours n'est jamais arrêté par défaut : Entrée garde alors ce service.
+ */
+export function outdatedDialog(value) {
+  if (value?.type !== "outdated") return undefined;
+  const { sessions, running, windows, otherHome } = value;
+  return { type: "question", message: otherHome ? "Octave is already running from another copy" : "Octave was updated while running in the background",
+    detail: `${otherHome ? `The background service runs from ${otherHome}.` : "The background service still runs the previous version."} `
+      + `It has ${count(sessions, "open session")}${running ? `, ${runningTurns(running)}` : ""}${windows ? `, in ${count(windows, "open window")}` : ""}.\n\n`
+      + `Restarting saves and closes these sessions${running ? " and interrupts the running work" : ""}. You can resume them from the sidebar.`,
+    buttons: ["Restart Service", otherHome ? "Use the Other Copy" : "Keep Previous Version", "Cancel"], choices: ["restart", "keep", "cancel"], defaultId: running ? 1 : 0, cancelId: 2 };
+}
+
+/** État du service, tel que le menu l'affiche. `pid` absent : il ne répond plus. */
+export function serviceDialog({ pid, startedAt, windows, sessions }) {
+  if (pid === undefined) return { type: "warning", message: "The background service is not responding", detail: "Run octave service in a terminal to check it.", buttons: ["OK"], defaultId: 0, cancelId: 0 };
+  return { type: "info", message: "Octave runs in the background",
+    detail: [`Since ${new Date(startedAt).toLocaleString()} (pid ${pid}), with ${count(windows, "open window")}.`,
+      sessions.length ? `${count(sessions.length, "open session")}:` : "No open sessions.",
+      ...sessions.map(({ folder, running }) => `• ${basename(folder)}: ${running ? "running a turn" : "idle"}`),
+      "", "Closing the window keeps the sessions open. Stop Background Service, in the same menu, saves and closes them. In a terminal: octave service."].join("\n"),
+    buttons: ["OK"], defaultId: 0, cancelId: 0 };
+}
+
+/** Confirmation avant d'arrêter le service depuis le menu : ce qui se ferme, et ce qui serait interrompu. */
+export function stopServiceDialog({ windows, sessions }) {
+  const running = sessions.filter(item => item.running).length, others = windows - 1;
+  return { type: "warning", message: "Stop the background service?",
+    detail: `${sessions.length ? `This saves and closes ${count(sessions.length, "open session")}. You can resume ${sessions.length === 1 ? "it" : "them"} later.` : "No session is open."}`
+      + (running ? ` ${running === 1 ? "1 session is running a turn, which" : `${running} sessions are running a turn, which`} will be interrupted.` : "")
+      + `\n\nThis window${others > 0 ? ` and ${count(others, "other window")}` : ""} will close.`,
+    buttons: ["Stop Service", "Cancel"], defaultId: running ? 1 : 0, cancelId: 1 };
 }
 
 /** Pourquoi le lanceur s'est arrêté sans qu'on le demande, ou `undefined` s'il a fini normalement. `reason` : sa dernière erreur. */

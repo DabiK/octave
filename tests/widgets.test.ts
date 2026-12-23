@@ -399,7 +399,7 @@ except Exception as error:
 
 test("Seul un moteur qui les demande a les widgets : le lanceur de la GUI passe --widgets on, OCTAVE_WIDGETS tranche s'il est posé", () => {
   const launched = engineArgs("/projet/.env.local", "/projet/src/cli.ts", ["http://127.0.0.1:1"], []);
-  assert.deepEqual(launched.slice(1, 5), ["/projet/src/cli.ts", "--serve", "--widgets", "on"]);
+  assert.deepEqual(launched.slice(1, 6), ["/projet/src/cli.ts", "--serve", "--stop-with-stdin", "--widgets", "on"]);
   const gui = parseServeArgs(launched.slice(3)), bare = parseServeArgs([]);
   assert.equal(widgetsEnabled(gui, {}), true, "moteur de la GUI");
   assert.equal(widgetsEnabled(gui, { OCTAVE_WIDGETS: " off " }), false, "coupés par la variable");
@@ -414,7 +414,7 @@ test("Seul un moteur qui les demande a les widgets : le lanceur de la GUI passe 
   // Les options du moteur qui suivent --widgets on restent lues : reprise et choix de modèle depuis la page.
   const id = "00000000-0000-4000-8000-000000000000";
   const resumed = parseSubagentsArgs(engineArgs("/e", "/cli.ts", ["http://127.0.0.1:1"], ["--resume", id, "--model", "a/b", "--effort", "high"]).slice(2));
-  assert.deepEqual([resumed.args, resumed.resume, resumed.model, resumed.effort], [["--serve", "--widgets", "on", "--allow-origin", "http://127.0.0.1:1"], { id }, "a/b", "high"]);
+  assert.deepEqual([resumed.args, resumed.resume, resumed.model, resumed.effort], [["--serve", "--stop-with-stdin", "--widgets", "on", "--allow-origin", "http://127.0.0.1:1"], { id }, "a/b", "high"]);
   assert.equal(widgetsEnabled(parseServeArgs(resumed.args.slice(1)), {}), true);
 });
 

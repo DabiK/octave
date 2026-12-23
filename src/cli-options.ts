@@ -135,12 +135,14 @@ export function interactiveCompaction(interactive: boolean, directory: string, m
   } catch (error) { throw new AgentRunError((error as Error).message); }
 }
 
-export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[]; widgets?: boolean } {
+/** `stopWithStdin` : le moteur appartient au processus qui tient son entrée et s'arrête proprement quand elle se ferme. */
+export function parseServeArgs(args: string[]): { port?: number; allowedOrigins: string[]; widgets?: boolean; stopWithStdin?: true } {
   const allowedOrigins: string[] = [];
-  let port: number | undefined, widgets: boolean | undefined;
+  let port: number | undefined, widgets: boolean | undefined, stopWithStdin = false;
   for (let i = 0; i < args.length; i += 2) {
     const option = args[i], value = args[i + 1];
-    if (option === "--port" && port === undefined && value && /^\d+$/.test(value) && Number(value) <= 65535) {
+    if (option === "--stop-with-stdin" && !stopWithStdin) { stopWithStdin = true; i--; }
+    else if (option === "--port" && port === undefined && value && /^\d+$/.test(value) && Number(value) <= 65535) {
       port = Number(value);
     } else if (option === "--allow-origin" && value) {
       const url = URL.parse(value);
@@ -150,7 +152,7 @@ export function parseServeArgs(args: string[]): { port?: number; allowedOrigins:
       allowedOrigins.push(url.origin);
     } else if (option === "--widgets" && widgets === undefined && (value === "on" || value === "off")) {
       widgets = value === "on";
-    } else throw new AgentRunError("Usage: --serve [--port N] [--allow-origin URL]… [--widgets on|off]");
+    } else throw new AgentRunError("Usage: --serve [--port N] [--allow-origin URL]… [--widgets on|off] [--stop-with-stdin]");
   }
-  return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}) };
+  return { port, allowedOrigins, ...(widgets !== undefined ? { widgets } : {}), ...(stopWithStdin ? { stopWithStdin } : {}) };
 }

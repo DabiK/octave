@@ -1,0 +1,207 @@
+// Service d'arrière-plan : un processus détaché par personne, qui possède les moteurs et sert leur page. Les fenêtres vont et
+// viennent par son canal de contrôle, un second serveur en boucle locale que la page ne peut pas joindre. Il ne s'arrête que
+// sur demande (octave service stop, menu de l'app) ou sur un signal, après avoir sauvegardé ses sessions.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, statSync, truncateSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import lockfile from "proper-lockfile";
+import { modelAuthDirectory } from "../../src/model-auth.ts";
+import { Engines, parseGuiArgs } from "./launch.ts";
+import { currentRelease } from "./release.ts";
+import type { Release } from "./release.ts";
+import { logPath, privateServiceDirectory, publishService, readService, serviceDirectory, serviceStatus, withdrawService } from "./service-client.ts";
+import type { ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
+import { startGuiServer } from "./static.ts";
+
+/** Journal du service : des étapes, des identifiants et des codes, jamais le texte d'un moteur. */
+const MAX_LOG = 1024 * 1024;
+/** L'environnement d'une fenêtre tient largement dans cette borne (ARG_MAX vaut 1 Mio sous macOS). */
+const MAX_BODY = 4 * 1024 * 1024;
+const digest = (value: string) => createHash("sha256").update(value).digest();
+const note = (text: string) => { process.stderr.write(`${new Date().toISOString()} ${text}\n`); };
+const text = (value: unknown): value is string => typeof value === "string" && !value.includes("\0");
+
+/** Vérifie ce qu'une fenêtre envoie. Le jeton prouve que c'est la même personne ; la forme évite un moteur mal lancé. */
+function windowRequest(value: Record<string, unknown>): WindowRequest {
+  const { folder, flags, environment, envFile } = value;
+  if (folder !== undefined && !text(folder) || !Array.isArray(flags) || !flags.every(text) || !text(envFile) || !environment || typeof environment !== "object"
+    || Array.isArray(environment) || !Object.values(environment).every(text)) throw new Error("Invalid window request.");
+  return { ...(folder === undefined ? {} : { folder }), flags: parseGuiArgs(flags).engine, environment: environment as NodeJS.ProcessEnv, envFile };
+}
+
+export interface ServiceOptions { settings?: string; /** Dossier de la page construite. */ page?: string; port?: number; release?: Release }
+
+/**
+ * Prend la place du service, ou rend `undefined` si un autre répond déjà. Le verrou couvre la vérification et la publication :
+ * de deux démarrages simultanés, le second trouve le premier.
+ */
+export async function startService(options: ServiceOptions = {}) {
+  const settings = options.settings ?? modelAuthDirectory(), directory = privateServiceDirectory(serviceDirectory(settings));
+  const page = options.page ?? fileURLToPath(new URL("../dist/", import.meta.url));
+  let lost = false;
+  const release = await lockfile.lock(directory, { lockfilePath: join(directory, "start.lock"), stale: 10_000,
+    retries: { retries: 300, minTimeout: 100, maxTimeout: 100, factor: 1 }, onCompromised: () => { lost = true; } });
+  try {
+    const previous = readService(directory);
+    if (await serviceStatus(previous)) return undefined;
+    withdrawService(directory, previous?.instance);
+    if ((statSync(logPath(directory), { throwIfNoEntry: false })?.size ?? 0) > MAX_LOG) truncateSync(logPath(directory));
+    if (!existsSync(join(page, "index.html"))) throw new Error("The interface has not been built. Run npm run gui or npm run gui:build.");
+    const service = await serve({ settings, directory, page, port: options.port, release: options.release ?? currentRelease(), held: () => !lost });
+    return service;
+  } finally { await release().catch(() => { /* Verrou déjà perdu. */ }); }
+}
+
+async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; held: () => boolean }) {
+  const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
+  const windows = new Map<string, (event: WindowEvent) => void>();
+  let engines: Engines | undefined, stopping: Promise<void> | undefined;
+
+  const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
+    engineForSession: session => engines?.engineForSession(session), supervisor: {
+      projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
+      rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
+      workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
+      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal) => engines!.pickFolder(engine, signal) } });
+  // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
+  engines = new Engines({ origins: page.origins, settings, envFile: join(options.release.home, ".env.local"), say: () => {},
+    trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
+
+  const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release: options.release, port: page.port,
+    stopping: stopping !== undefined, windows: windows.size, sessions: engines!.sessions() });
+
+  function reply(response: ServerResponse, code: number, body: unknown): void {
+    response.writeHead(code, { "Content-Type": typeof body === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8", "Cache-Control": "no-store" })
+      .end(typeof body === "string" ? body : JSON.stringify(body));
+  }
+
+  async function read(request: IncomingMessage): Promise<Record<string, unknown>> {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request as AsyncIterable<Buffer>) {
+      if ((size += chunk.length) > MAX_BODY) throw new Error("Request too large.");
+      chunks.push(chunk);
+    }
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid JSON body.");
+    return value as Record<string, unknown>;
+  }
+
+  /** La réponse reste ouverte autant que la fenêtre. Sa fermeture oublie la fenêtre et son environnement, pas ses moteurs. */
+  async function openWindow(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const { folder, flags, environment, envFile } = windowRequest(await read(request)), id = randomUUID();
+    response.on("error", () => { /* Fenêtre partie pendant une écriture. */ });
+    // Partie pendant la lecture : son « close » est déjà passé, elle resterait comptée pour toujours.
+    if (response.destroyed || request.socket.destroyed) return;
+    response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+    const send = (event: WindowEvent) => { if (!response.writableEnded && !response.destroyed) response.write(`${JSON.stringify(event)}\n`); };
+    windows.set(id, send);
+    engines!.addWindow(id, { environment, envFile, flags, say: line => { if (windows.has(id)) send({ type: "log", line }); } });
+    response.once("close", () => { windows.delete(id); engines!.removeWindow(id); note(`window closed, ${windows.size} left`); });
+    note(`window opened, ${windows.size} open`);
+    send({ type: "opened", window: id });
+    if (stopping) { send({ type: "stopping" }); response.end(); return; }
+    try {
+      const engine = await engines!.open(id, { ...(folder === undefined ? {} : { folder }), flags });
+      send({ type: "link", link: page.mintLink(engine.id, engine.waiting && "/sessions/new", id) });
+    } catch (error) {
+      send({ type: "error", message: error instanceof Error ? error.message : "Engine unavailable." });
+      response.end();
+    }
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    // Un navigateur envoie toujours Origin sur ces requêtes : aucune page, pas même celle d'Octave, n'a de raison de venir ici.
+    if (request.headers.host !== `127.0.0.1:${port}` || request.headers.origin !== undefined) return reply(response, 403, "Not allowed.");
+    const supplied = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    if (!timingSafeEqual(digest(supplied), digest(token))) return reply(response, 401, "Missing or invalid token.");
+    if (request.method === "GET" && request.url === "/status") return reply(response, 200, status());
+    if (request.method === "POST" && request.url === "/window") return openWindow(request, response);
+    if (request.method === "POST" && request.url === "/stop") {
+      const { session, force, unused } = await read(request);
+      const running = engines!.sessions().filter(item => item.running && (session === undefined || item.id === session));
+      if (running.length && force !== true) return reply(response, 409, `${running.length === 1 ? "A session is" : `${running.length} sessions are`} running a turn.`);
+      if (session !== undefined) {
+        if (typeof session !== "string" || !await engines!.stopSession(session)) return reply(response, 404, "No open session has this ID.");
+        return reply(response, 200, {});
+      }
+      // Fenêtre qui n'a pas pu s'ouvrir : le service qu'elle vient de lancer ne reste que si une autre l'a rejoint.
+      if (unused !== undefined && [...windows.keys()].some(id => id !== unused)) return reply(response, 409, "Another window uses the background service.");
+      reply(response, 200, {});
+      void stop("request");
+      return;
+    }
+    reply(response, 404, "Not found.");
+  }
+
+  const control = createServer((request, response) => {
+    handle(request, response).catch(error => {
+      if (response.headersSent) response.destroy();
+      else reply(response, 400, error instanceof Error ? error.message : "Invalid request.");
+    });
+  });
+  const listening = once(control, "listening");
+  control.listen(0, "127.0.0.1");
+  await listening;
+  const { port } = control.address() as AddressInfo;
+
+  let ended!: () => void;
+  const stopped = new Promise<void>(done => { ended = done; });
+  /** Arrêt propre : les fenêtres le savent d'abord, puis chaque moteur sauvegarde. Le fichier part en dernier : un nouveau service attend jusque-là. */
+  function stop(reason: string): Promise<void> {
+    return stopping ??= (async () => {
+      note(`stopping (${reason}), ${engines!.sessions().length} sessions`);
+      for (const send of windows.values()) send({ type: "stopping" });
+      try { await engines!.stop(); await page.close(); }
+      finally {
+        withdrawService(directory, instance);
+        control.close();
+        control.closeAllConnections();
+        note("stopped");
+        ended();
+      }
+    })();
+  }
+  try {
+    if (!options.held()) throw new Error("Lost the background service lock while starting. Try again.");
+    publishService(directory, { version: 1, instance, pid: process.pid, url: `http://127.0.0.1:${port}/`, token, startedAt, release: options.release });
+  } catch (error) {
+    control.close();
+    await page.close();
+    throw error;
+  }
+  note(`started pid=${process.pid} node=${process.version}`);
+  return { stop, stopped };
+}
+
+/** Le processus du service : il prévient par IPC celui qui l'a lancé, puis ne dépend plus de lui. */
+export async function runService(options: ServiceOptions = {}): Promise<number> {
+  const tell = (message: { ready: true } | { failed: string }) => new Promise<void>(done => {
+    if (process.connected) process.send!(message, undefined, undefined, () => done());
+    else done();
+  });
+  process.on("disconnect", () => { /* Le lanceur est parti : le service reste. */ });
+  try {
+    const service = await startService(options);
+    if (!service) { note("already running"); await tell({ ready: true }); return 0; }
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { void service.stop(signal); });
+    await tell({ ready: true });
+    if (process.connected) process.disconnect();
+    await service.stopped;
+    return 0;
+  } catch (error) {
+    // Les erreurs de Node nomment des fichiers de la personne : le dossier personnel n'a pas à rester dans le journal.
+    const message = error instanceof Error ? error.message : "Could not start the background service.";
+    note(`failed: ${message.replaceAll(homedir(), "~")}`);
+    await tell({ failed: message });
+    return 1;
+  } finally { if (process.connected) process.disconnect(); }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await runService(parseGuiArgs(process.argv.slice(2)));
