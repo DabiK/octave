@@ -12,9 +12,12 @@ import { WidgetsPeek } from "../components/thread/WidgetsPeek.tsx";
 import { WorkflowPanel } from "../components/thread/WorkflowPanel.tsx";
 import { useWorkflows } from "../store/workflows.ts";
 import { Composer } from "../components/thread/Composer.tsx";
-import { Onboarding } from "../pages/Onboarding.tsx";
+import { Onboarding, type OnboardingStep } from "../pages/onboarding/Onboarding.tsx";
 import { useRequest } from "../hooks/use-request.ts";
 import { Settings } from "../pages/settings/Settings.tsx";
+import { Introduction } from "../pages/introduction/Introduction.tsx";
+import { Tip, type TipNumber } from "../components/thread/Tip.tsx";
+import { fallbackModel } from "../components/providers/models.ts";
 import { needsConnection } from "../store/reducer.ts";
 import { working } from "../store/state.ts";
 import { usePanelTabs, type PanelTab } from "./panel-tabs.ts";
@@ -74,8 +77,19 @@ export function App(props: Props) {
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
-  const [signIn, setSignIn] = useState<number>();
-  const onboarding = signIn === generation;
+  const [signIn, setSignIn] = useState<{ generation: number; start: OnboardingStep }>();
+  const onboarding = signIn?.generation === generation ? signIn.start : undefined;
+  // La bienvenue ne se propose qu'une fois : remise à plus tard, elle ne couvre pas la session suivante, servie par un autre moteur.
+  const offered = useRef(false);
+  // Vrai après un premier lancement mené au bout : l'accueil en est la dernière étape.
+  const [justSetUp, setJustSetUp] = useState(false);
+  // Repère montré dans la première session. Gardé ici : lancer cette session depuis l'accueil change de moteur.
+  const [tip, setTip] = useState<TipNumber>();
+  // L'introduction couvre la page ; la fermer rend celle qu'on a quittée.
+  const introduction = route.page === "introduction";
+  const left = useRef<Route>({ page: "root" });
+  if (!introduction) left.current = route;
+  const openIntroduction = () => navigate({ page: "introduction" });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarAction = sidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar";
   const [listing, setListing] = useState<{ source: Launcher; data: HomeData }>();
@@ -123,36 +137,38 @@ export function App(props: Props) {
   const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
   const selected = route.page === "root" || (route.page === "session" && !pastId);
   return <div class="app">
-      <div hidden={onboarding} class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
+      <div hidden={!!onboarding || introduction} class={`sidebar-frame${sidebarCollapsed ? " collapsed" : ""}`}>
         <button class="icon-btn sidebar-toggle" aria-label={sidebarAction} title={sidebarAction}
           aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
         <Boundary name="Agents">
           <Sidebar state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
             homeOpen={route.page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
-            onSelect={returnToSession} onSettings={openSettings} />
+            onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
       </div>
-      {sidebar && !onboarding && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
+      {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       <Workspace key={generation} fileDrafts={fileDrafts} {...props} route={route} home={home} homeError={homeError} readHome={readHome}
-        onboarding={onboarding} setOnboarding={show => setSignIn(show ? generation : undefined)} />
+        onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
+        offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
+        tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
   </div>;
 }
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, fileDrafts }: Props & {
+  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts }: Props & {
   fileDrafts: Map<string, FileDraft>;
-  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding: boolean; setOnboarding(show: boolean): void;
+  route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; justSetUp: boolean; onSetUp(): void;
+  tip?: TipNumber; setTip(tip: TipNumber | undefined): void; onIntroduction(): void; onCloseIntroduction(): void;
 }) {
   useStore(store.page);
   const { state, connection } = store;
   const sessionId = state.session?.id ?? initialSession;
-  const openSettings = () => navigate({ page: "settings" });
   // Keep the install status and any failure visible when switching pages during a download.
   const closeBtw = useRequest(client);
   const discoveryRequest = useRequest(client);
-  const offered = useRef(false);
+  const replaceModel = useRequest(client);
   const past = useOtherSession(route, sessionId, launcher, home, homeError);
   // Chaque journal est relu une fois pour le fil et le panneau Agents.
   const pastState = useMemo(() => past?.journal ? replayJournal(past.journal.session.id, past.journal.session.model, past.journal.events) : undefined, [past?.journal]);
@@ -199,9 +215,9 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   const live = connection.phase === "live";
   // Premier lancement : sans aucun fournisseur connecté, la page propose la connexion une fois.
   const unconnected = needsConnection(state);
-  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding(true); } }, [unconnected]);
+  useEffect(() => { if (unconnected && !offered.current) { offered.current = true; setOnboarding("welcome"); } }, [unconnected]);
   const pageTitle = page === "past" ? pastName || past?.journal?.session.title || pastState?.title
-    : page === "settings" ? "Settings" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : title;
+    : page === "settings" ? "Settings" : page === "introduction" ? "How Octave works" : page === "home" ? "New session" : page === "unknown" ? "Unknown address" : title;
   useEffect(() => { document.title = pageTitle ? `${pageTitle} · Octave` : "Octave"; }, [pageTitle]);
 
   // Sous-agent dont on lit la conversation : la saisie reste réservée à la session, qui lui donne ses consignes.
@@ -221,18 +237,31 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
     : everLive.current ? undefined
     : connection.phase === "offline" ? "Engine temporarily unavailable"
     : connection.phase === "replaying" ? "Replaying log…" : connection.phase === "connecting" ? "Connecting to engine…" : undefined;
+  const introduction = route.page === "introduction";
+  const fallback = state.settings && !state.settings.available && !unconnected ? fallbackModel(state.settings) : undefined;
+  // Quitter les variables pendant le deuxième repère vaut « Next » : il ne parle que d'elles.
+  useEffect(() => { if (tip === 2 && page === "session" && view !== "variables") setTip(3); }, [tip, page, view]);
+  const endTips = () => setTip(undefined);
   return (<>
-    {onboarding && (
+    {introduction && (
+      <Boundary name="Introduction">
+        <Introduction key={String(route.agents)} agents={!!route.agents} connected={!unconnected} onClose={onCloseIntroduction}
+          onAgents={() => navigate({ page: "introduction", agents: true })} onSession={() => navigate({ page: "introduction" })}
+          onSetUp={() => { setOnboarding("connect"); onCloseIntroduction(); }} />
+      </Boundary>
+    )}
+    {onboarding && !introduction && (
       <div class="app column">
         <Boundary name="Sign in">
           <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
         </Boundary>
         <Boundary name="Provider sign-in">
-          <Onboarding discoveryRequest={discoveryRequest} state={state} client={client} live={live} onDone={() => setOnboarding(false)} />
+          <Onboarding start={onboarding} discoveryRequest={discoveryRequest} state={state} client={client} live={live}
+              onLater={() => setOnboarding(undefined)} onFinish={() => { setOnboarding(undefined); onSetUp(); }} onIntroduction={onIntroduction} />
         </Boundary>
       </div>
     )}
-    <div class="session-views" hidden={onboarding}>
+    <div class="session-views" hidden={!!onboarding || introduction}>
       {page === "unknown" && <NotFound onReturn={returnToSession} />}
       {route.page === "settings" && (
         <main class="main">
@@ -240,14 +269,14 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
             <Banner connection={connection} everLive={everLive.current} onRetry={() => client.retryNow()} />
           </Boundary>
           <Boundary name="Settings">
-            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} />
+            <Settings discoveryRequest={discoveryRequest} section={route.section} state={state} client={client} live={live} theme={theme} onIntroduction={onIntroduction} />
           </Boundary>
         </main>
       )}
       {page === "home" && launcher && (
         <main class="main">
           <Boundary name="Home">
-            <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} />
+            <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
           </Boundary>
         </main>
       )}
@@ -291,9 +320,13 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   state={state} live={live} waiting={waiting} agentId={child?.id ?? "main"} onOpenCells={openCells} onOpenAgent={openAgents} history={lineage.history} historyNote={lineage.note} />
               </Boundary>
               {state.settings && !state.settings.available && (
-                <div class="access" role="alert">
-                  <span class="grow-wide">{state.settings.reason ?? "No model access."}</span>
-                  <button class="btn" onClick={() => unconnected ? setOnboarding(true) : openSettings()}>{unconnected ? "Connect a provider" : "Open settings"}</button>
+                <div class={`access ${unconnected ? "neutral" : ""}`} role="alert">
+                  {unconnected
+                    ? <span class="grow-wide"><b>Connect a provider to send a message.</b> You can still browse past sessions and settings.</span>
+                    : <span class="grow-wide">{replaceModel.error ?? state.settings.reason ?? "No model access."}</span>}
+                  {fallback && <button class="btn" disabled={!live || replaceModel.busy || state.session?.activity === "turn"} title="For this session only"
+                    onClick={() => replaceModel.run({ type: "configure", model: fallback.id })}>Use {fallback.name || fallback.id}</button>}
+                  <button class="btn" onClick={() => unconnected ? setOnboarding("connect") : navigate({ page: "settings", section: "providers" })}>{unconnected ? "Connect a provider" : "Open settings"}</button>
                 </div>
               )}
               <Boundary name="Questions">
@@ -310,6 +343,10 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                 </div>
               ) : (
                 <Boundary name="Composer">
+                  {/* Zone déjà présente quand le premier repère paraît, sans être demandé : un lecteur d'écran l'annonce. */}
+                  {tip !== undefined && <p class="sr-only" role="status" aria-label="Tips">{tip === 1 && state.cellCount > 0 && "A tip about this cell is above the message field."}</p>}
+                  {tip === 1 && state.cellCount > 0 && <Tip number={1} onEnd={endTips} onNext={() => { setTip(2); openView("variables", "main"); }} />}
+                  {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
                   <Composer onBtw={() => openView("btw")} engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
@@ -362,6 +399,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
               )}
               {view === "variables" && page === "session" && (
                 <div class="view">
+                  {tip === 2 && <Tip number={2} onEnd={endTips} onNext={() => { setTip(3); if (!chatVisible) openThread(); }} />}
                   <Boundary name="Variables">
                     <Variables state={state} client={client} live={live} agentId={agentId || "main"} onAgent={agent => openView("variables", agent)} detailWidth={detailWidth} />
                   </Boundary>

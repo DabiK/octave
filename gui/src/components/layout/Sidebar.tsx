@@ -1,7 +1,7 @@
 import type { ConnectionStatus } from "../../protocol/client.ts";
 import { ago, folderName } from "../../lib/format.ts";
 import type { AppState } from "../../store/state.ts";
-import { Check, ChevronDown, ChevronRight, Close, Gear, Pencil, Plus, Search } from "../content/icons.tsx";
+import { Book, Check, ChevronDown, ChevronRight, Close, Gear, Pencil, Plus, Search } from "../content/icons.tsx";
 import type { Home, Launcher } from "../../protocol/launcher.ts";
 import { folderGroups, folderOpen, SESSION_STATUS } from "../../store/sessions.ts";
 import type { FolderGroup, SessionEntry } from "../../store/sessions.ts";
@@ -46,9 +46,9 @@ function RenameSession({ entry, launcher, onCancel, onSaved }: {
   </>);
 }
 
-export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, onRenamed, onHome, onSelect, onSettings, pastOpen, onPast }: {
+export function Sidebar({ state, connection, selected, settingsOpen, collapsed, homeOpen, recent, launcher, onRenamed, onHome, onSelect, onSettings, onIntroduction, pastOpen, onPast }: {
   state: AppState; connection: ConnectionStatus; selected: boolean; settingsOpen: boolean; collapsed: boolean; homeOpen?: boolean; recent?: Home; launcher?: Launcher;
-  onRenamed(): void; onHome?(): void; onSelect(): void; onSettings(): void;
+  onRenamed(): void; onHome?(): void; onSelect(): void; onSettings(): void; onIntroduction(): void;
   pastOpen?: string; onPast?(sessionId: string): void;
 }) {
   // Recherche dans les sessions connues du lanceur, y compris celles trop anciennes pour la liste.
@@ -163,6 +163,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       {failure && <div class="nav-empty bad-text" role="alert">{failure}</div>}
       <div class="grow" />
       {cwd && <div class="nav-foot" title={state.session?.cwd}>{cwd}</div>}
+      <button class="nav-action plain" onClick={onIntroduction}><Book />How Octave works</button>
       <button class={`nav-action plain ${settingsOpen ? "on" : ""}`} aria-current={settingsOpen ? "page" : undefined} onClick={onSettings}><Gear />Settings</button>
     </nav>
   );

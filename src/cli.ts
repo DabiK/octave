@@ -7,7 +7,7 @@ import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
 import { runChat } from "./chat.ts";
 import { ChatUI } from "./chat-ui.ts";
-import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "./models.ts";
+import { DEFAULT_MODEL, EFFORT_LEVELS, SUGGESTED_MODELS, createModelAccess } from "./models.ts";
 import { readPreferences } from "./preferences.ts";
 import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirectory } from "./model-auth.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -152,7 +152,7 @@ async function main(): Promise<void> {
   // Un modèle préféré disparu du catalogue ne doit pas empêcher le lancement.
   try { if (preferences.model) access.resolve(preferences.model, { requireAuth: false }); } catch { delete preferences.model; }
   let selector = chatGPT
-    ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : "openai/gpt-6.2-sol")
+    ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : SUGGESTED_MODELS.openai)
     : parsed.model || process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
   let effort: ModelThinkingLevel = parsed.effort ?? resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
   let advisor = resumeBase?.transcript.advisor ?? preferences.advisor;

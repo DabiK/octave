@@ -44,6 +44,17 @@ export class HomePanel {
 
   get effort(): Locator { return this.root.getByRole("combobox", { name: "New session effort", exact: true }); }
 
+  /** Phrase de fin du premier lancement : il ne reste qu'un dossier et un premier message. */
+  get lastStep(): Locator { return this.root.getByText("You’re connected. Last step: a folder and a first message.", { exact: true }); }
+
+  /** Exemples de premier message, proposés tant qu'aucune session n'a servi. */
+  private get examples(): Locator { return this.root.getByRole("region", { name: "Three ways to see what it does", exact: true }); }
+  get starters(): Locator { return this.examples.getByRole("button"); }
+  starter(name: string): Locator { return this.examples.getByRole("button", { name: new RegExp(`^${name}`) }); }
+
+  /** Envoi permis : l'accueil connaît un dossier, donc a lu la liste du lanceur. */
+  get recentFoldersKnown(): Locator { return this.start; }
+
   /** Bouton d'envoi de l'accueil, distinct de « Nouvelle session » de la barre latérale. */
   get start(): Locator { return this.root.getByRole("button", { name: "New session", exact: true }); }
 }

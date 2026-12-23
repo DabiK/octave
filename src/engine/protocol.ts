@@ -74,7 +74,7 @@ export type EngineMessage =
   | { type: "error"; reason: string }
   | EngineLiveMessage
   | { type: "settings"; settings: EngineSettings }
-  | { type: "sandbox_progress"; state: "running" | "done" | "failed"; message: string }
+  | { type: "sandbox_progress"; state: "running" | "done" | "failed"; message: string; /** Avec `failed` : arrêtée à la demande d'une page. */ canceled?: true }
   | { type: "sandbox_testing"; request: string; profile: SandboxProfile }
   | { type: "sandbox_result"; request: string; profile: SandboxProfile; result: SandboxResult }
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }

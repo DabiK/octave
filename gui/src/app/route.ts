@@ -1,12 +1,13 @@
 import { SESSION_ID } from "../../session-id.ts";
 
-export type Section = "providers" | "model" | "workers" | "discovery" | "sandbox" | "appearance";
+export type Section = "setup" | "providers" | "model" | "workers" | "discovery" | "sandbox" | "appearance";
 export type View = "thread" | "panel" | "btw" | "agents" | "cells" | "variables" | "lots" | "branches" | "workflows" | "files";
 export type SessionRoute = { page: "session"; sessionId: string; view: View; agentId?: string; cell?: number; threadId?: string };
 export type Route =
   | { page: "root"; engine?: string }
   | { page: "home" }
   | { page: "settings"; section?: Section }
+  | { page: "introduction"; agents?: true }
   | SessionRoute
   | { page: "unknown"; address: string };
 
@@ -18,10 +19,12 @@ export function parseRoute(pathname: string, search: string): Route {
   const [start, group, id, view, detail, extra] = pathname.split("/");
   if (start !== "" || extra !== undefined) return unknown;
   if (group === "settings" && view === undefined) {
-    if (id === undefined || id === "providers" || id === "model" || id === "workers" || id === "discovery" || id === "sandbox" || id === "appearance")
+    if (id === undefined || id === "setup" || id === "providers" || id === "model" || id === "workers" || id === "discovery" || id === "sandbox" || id === "appearance")
       return { page: "settings", section: id };
     return unknown;
   }
+  if (group === "introduction" && view === undefined && (id === undefined || id === "agents"))
+    return id ? { page: "introduction", agents: true } : { page: "introduction" };
   if (group !== "sessions" || !id || !SESSION_ID.test(id)) return unknown;
   const session = { page: "session", sessionId: id } as const;
   if (view === undefined) return { ...session, view: "thread" };
@@ -51,6 +54,7 @@ export function formatRoute(route: Route): string {
     case "root": return route.engine === undefined ? "/" : `/?moteur=${encodeURIComponent(route.engine)}`;
     case "home": return "/sessions/new";
     case "settings": return route.section ? `/settings/${route.section}` : "/settings";
+    case "introduction": return route.agents ? "/introduction/agents" : "/introduction";
     case "unknown": return route.address;
     case "session": {
       const base = `/sessions/${route.sessionId}`;

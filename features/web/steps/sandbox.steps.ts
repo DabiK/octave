@@ -53,7 +53,7 @@ Then("la préparation indique {texte}", async function (this: OctaveWorld, messa
 });
 When("le téléchargement de l'image se termine", function (this: OctaveWorld) { this.engine.open("image Alpine"); });
 Then("tous les prérequis de la sandbox sont prêts", async function (this: OctaveWorld) {
-  await expect(sandbox(this).checks).toHaveText([/Ready/, /Ready/]);
+  await expect(sandbox(this).checks).toHaveText([/Ready/, /Ready/, /Ready/]);
   await expect(sandbox(this).button("Prepare")).toHaveCount(0);
 });
 Then("le test de la sandbox indique {texte}", async function (this: OctaveWorld, message: string) {

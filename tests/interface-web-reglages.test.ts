@@ -9,6 +9,7 @@ import { OFFLINE, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { SocketLike } from "../gui/src/protocol/client.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
+import { fallbackModel, orderModels } from "../gui/src/components/providers/models.ts";
 import { initialState, needsConnection, reduce } from "../gui/src/store/reducer.ts";
 import { AgentRunError } from "../src/agent-run.ts";
 import { createEngineControl } from "../src/engine/control.ts";
@@ -420,6 +421,43 @@ test("ChatGPT se connecte par une seule entrée", timeout, async t => {
   assert.equal(real.resolve("openai-codex/gpt-5.6-sol", { requireAuth: false }).provider, "openai-codex");
 });
 
+test("le moteur propose un modèle par fournisseur et dit si les décisions typées ont un accès", timeout, async t => {
+  const { root } = journal(t);
+  const model = createModelAccess().resolve("opencode-go/deepseek-v4.1-flash", { requireAuth: false });
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max") };
+  const read = (environment: Parameters<typeof createModelAccess>[0]) => createEngineControl({
+    access: { ...createModelAccess(environment), async verifyAccess() { return { state: "verified" as const }; } },
+    session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal }).settings();
+  const bare = await read({});
+  // Un seul modèle proposé par fournisseur, celui que la ligne de commande prend déjà sans choix ou avec --chatgpt.
+  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-5", "openai/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"]);
+  assert.deepEqual(bare.decisions, { model: "opencode-go/jev-1.14", name: bare.decisions?.name, available: false });
+  assert.ok(bare.decisions?.name);
+  assert.equal((await read({ OPENCODE_GO_API_KEY: "test-only" })).decisions?.available, true);
+});
+
+test("un modèle refusé n'est jamais remplacé par un modèle du même fournisseur", () => {
+  const models = [["anthropic", "refuse"], ["anthropic", "autre"], ["openai", "essai"]].map(([provider, name]) =>
+    ({ id: `${provider}/${name}`, name: name!, provider: provider!, connected: true, contextWindow: 1 }));
+  const settings = { model: "anthropic/refuse", available: false, models } as unknown as Parameters<typeof fallbackModel>[0];
+  assert.equal(fallbackModel(settings)?.id, "openai/essai");
+  assert.equal(fallbackModel({ ...settings, models: models.slice(0, 2) }), undefined, "sa connexion est à réparer");
+});
+
+test("les modèles se présentent par fournisseur, le modèle proposé puis par version décroissante", () => {
+  const suggested = ["openai/gpt-6.2-sol", "anthropic/claude-opus-5-5", "opencode-go/deepseek-v4.1-flash"];
+  // Identifiants et ordre du catalogue de Pi : les plus anciens y passent souvent devant.
+  const catalog = ["anthropic/claude-fable-5", "anthropic/claude-fable-5-2", "anthropic/claude-haiku-4-5-20251001", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5",
+    "openai/chat-latest", "openai/gpt-4.1", "openai/gpt-4o-2024-08-06", "openai/gpt-6.2-sol", "openai/gpt-6.3-astra",
+    "opencode-go/claude-haiku-5-5", "opencode-go/minimax-m4", "opencode-go/qwen3.8-max", "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-5.6-luna", "opencode-go/gpt-6-luna"]
+    .map(id => ({ id, name: id, provider: id.split("/")[0]!, connected: true, contextWindow: 1, suggested: suggested.includes(id) }));
+  assert.deepEqual(orderModels(catalog, ["openai", "anthropic", "opencode-go"]).map(model => model.id), [
+    "openai/gpt-6.2-sol", "openai/gpt-6.3-astra", "openai/gpt-4.1", "openai/gpt-4o-2024-08-06", "openai/chat-latest",
+    "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-fable-5-2", "anthropic/claude-fable-5", "anthropic/claude-haiku-4-5-20251001",
+    // Plusieurs marques : le numéro ne dit pas laquelle est la plus récente, il tient seulement les vieux modèles à l'écart.
+    "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-6-luna", "opencode-go/gpt-5.6-luna", "opencode-go/claude-haiku-5-5", "opencode-go/minimax-m4", "opencode-go/qwen3.8-max"]);
+});
+
 test("la préférence de sandbox persiste et écarte les profils inconnus", t => {
   const { root } = journal(t);
   for (const childSandbox of ["local", "gondolin"] as const) {
@@ -536,7 +574,9 @@ test("le moteur accuse immédiatement les opérations longues de sandbox et perm
   hub.handle(other, JSON.stringify({ type: "sandbox_cancel", id: "c" }));
   assert.equal(other.ack("c")?.ok, true);
   await until(() => peer.of("sandbox_progress").at(-1)?.state === "failed");
-  assert.equal(peer.of("sandbox_progress").at(-1)?.message, "Setup canceled.");
+  const canceled = peer.of("sandbox_progress").at(-1)!;
+  assert.deepEqual([canceled.message, canceled.canceled], ["Setup canceled.", true], "une page distingue une annulation d'une panne");
+  assert.deepEqual(parseFrame(JSON.stringify(canceled)), canceled);
   hub.handle(peer, JSON.stringify({ type: "sandbox_test", id: "t", profile: "gondolin" }));
   assert.equal(peer.ack("t")?.ok, true);
   hub.handle(other, JSON.stringify({ type: "sandbox_test", id: "t2", profile: "local" }));

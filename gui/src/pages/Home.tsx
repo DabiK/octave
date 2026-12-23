@@ -5,6 +5,15 @@ import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { EFFORT_CHOICES, EffortSelect, ModelSelect, effortLabel } from "../components/providers/Providers.tsx";
 import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
 
+/** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
+const STARTERS = [
+  ["Rank the files by size", "Shows the session. The list stays in Python for your next question.",
+    "List the files of this project by size, and keep the list in a variable. Show me the three largest."],
+  ["Run the tests while it reads", "Shows parallel work. The tests run in the background of the same session.",
+    "Run the tests in the background. While they run, read the last commit and tell me what it could break."],
+  ["Send two workers", "Shows delegation. Each worker has its own Python and uses your quota too.",
+    "Start two workers: one reads the tests, the other reads the code they cover. Compare what they find."],
+] as const;
 
 const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
 
@@ -13,8 +22,8 @@ const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
  * Le dossier se choisit dans la fenêtre du système, ouverte par le lanceur, ou parmi les dossiers récents.
  * « Par défaut » n'envoie aucun choix : le moteur prend alors ses propres réglages, que le lanceur annonce.
  */
-export function Home({ launcher, home, settings, error, onRefresh }: {
-  launcher: Launcher; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void;
+export function Home({ launcher, home, settings, error, onRefresh, justSetUp }: {
+  launcher: Launcher; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
 }) {
   const [folder, setFolder] = useState(home?.current ?? "");
   const [message, setMessage] = useState("");
@@ -73,10 +82,12 @@ export function Home({ launcher, home, settings, error, onRefresh }: {
   const defaults = home?.defaults;
   const recent = home?.folders ?? [];
   const name = folder.trim() ? folderName(folder.trim()) : "";
+  // Une session sans titre n'a reçu aucun message : tant qu'il n'y en a pas d'autre, montrer par où commencer.
+  const newcomer = home !== undefined && !home.sessions.some(session => session.title);
   return (
-    <section class="home" aria-label="Home">
+    <section class={`home ${newcomer ? "newcomer" : ""}`} aria-label="Home">
       <div class="home-hero">
-        <span class="home-mark"><Prompt /></span>
+        {newcomer ? justSetUp && <p class="sub">You’re connected. Last step: a folder and a first message.</p> : <span class="home-mark"><Prompt /></span>}
         <h1 class="home-title">
           {name ? <>What would you like to create in <span class="home-name" title={folder}>{name}</span>?</> : <>What would you like to create?</>}
         </h1>
@@ -148,6 +159,17 @@ export function Home({ launcher, home, settings, error, onRefresh }: {
           {failure ? <span class="bad-text">{failure}</span> : busy === "new" ? "Starting session…" : null}
         </div>
       </form>
+      {newcomer && (
+        <section class="starters" aria-labelledby="accueil-pistes">
+          <h2 id="accueil-pistes">Three ways to see what it does</h2>
+          {STARTERS.map(([title, shows, text]) => (
+            <button key={title} class="starter" aria-pressed={message === text} disabled={busy === "new"} onClick={() => { setMessage(text); input.current?.focus(); }}>
+              <b>{title}</b> <span>{shows}</span>
+            </button>
+          ))}
+          <p class="sub">Choosing one fills the message. You can edit it before you send.</p>
+        </section>
+      )}
     </section>
   );
 }

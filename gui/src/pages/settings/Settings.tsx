@@ -3,6 +3,7 @@ import type { Section } from "../../app/route.ts";
 import { Discover, type DiscoveryRequest } from "./Discover.tsx";
 import { WorkerModels } from "./WorkerModels.tsx";
 import { Sandbox } from "./Sandbox.tsx";
+import { Setup } from "./Setup.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { THEMES, THEME_LABEL } from "../../preferences/theme.ts";
 import type { Theme, ThemeControl } from "../../preferences/theme.ts";
@@ -13,15 +14,16 @@ import { EFFORT_CHOICES, EffortSelect, ModelSelect, Provider } from "../../compo
 import { useRequest } from "../../hooks/use-request.ts";
 import { ProviderAnalytics, useProviderUsage } from "../../components/providers/ProviderUsage.tsx";
 
-const sections = [["providers", "Providers"], ["model", "Model, effort and context"], ["workers", "Worker models"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["appearance", "Appearance"]] as const;
+const sections = [["setup", "Setup"], ["providers", "Providers"], ["model", "Model, effort and context"], ["workers", "Worker models"], ["discovery", "Discover"], ["sandbox", "Subagent sandbox"], ["appearance", "Appearance"]] as const;
 
 /** Réglages : chaque ligne dit où sa valeur est enregistrée. */
-export function Settings({ state, client, live, theme, discoveryRequest, section = "providers" }: { discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
+export function Settings({ state, client, live, theme, discoveryRequest, section: chosenSection, onIntroduction }: { onIntroduction(): void; discoveryRequest: DiscoveryRequest; section?: Section; state: AppState; client: EngineClient; live: boolean; theme?: ThemeControl }) {
+  const section = chosenSection ?? "setup";
   const [chosen, setChosen] = useState<Theme>(theme?.get() ?? "system");
   useEffect(() => theme?.subscribe(setChosen), [theme]);
   // Another engine or the CLI can change this installation's opt-in.
   useEffect(() => {
-    if (!live || (section !== "discovery" && section !== "workers")) return;
+    if (!live || (section !== "setup" && section !== "discovery" && section !== "workers")) return;
     const refresh = () => { void client.request({ type: "settings" }); };
     refresh();
     window.addEventListener("focus", refresh);
@@ -33,11 +35,12 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   return (
     <div class="settings">
       <nav class="settings-nav" aria-label="Sections">
-        {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => navigate({ page: "settings", section: id }, { replace: id === section })}>{label}</button>)}
+        {/* /settings n'est qu'une entrée : y choisir une rubrique la remplace, et Précédent rend la page d'avant les réglages. */}
+        {sections.map(([id, label]) => <button key={id} class={`nav-row ${section === id ? "on" : ""}`} aria-current={section === id ? "page" : undefined} onClick={() => navigate({ page: "settings", section: id }, { replace: !chosenSection || id === section })}>{label}</button>)}
       </nav>
       <section class="settings-body">
         <h1 class="settings-title">Settings</h1>
-        <p class="sub">Each row shows where the setting is saved.</p>
+        {section !== "setup" && <p class="sub">Each row shows where the setting is saved.</p>}
         {section === "appearance" && (
           <>
             <h2 class="settings-heading">Appearance</h2>
@@ -51,6 +54,7 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
           </>
         )}
         {!settings && section !== "appearance" && <p class="muted pad-top">{live ? "This engine does not report its settings." : "Settings unavailable offline."}</p>}
+        {settings && section === "setup" && <Setup state={state} settings={settings} client={client} live={live} discoveryRequest={discoveryRequest} onIntroduction={onIntroduction} />}
         {settings && section === "discovery" && (
           <>
             <h2 class="settings-heading">Discover</h2>

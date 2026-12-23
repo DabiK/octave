@@ -7,7 +7,7 @@ import { discoveryEnabled } from "../discovery-config.ts";
 import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
-import { EFFORT_LEVELS, PROVIDERS } from "../models.ts";
+import { DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
 import type { Preferences } from "../preferences.ts";
@@ -25,7 +25,10 @@ export interface EngineSettings {
   available: boolean;
   reason?: string;
   providers: ProviderAccess[];
-  models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number }[];
+  /** `suggested` : modèle proposé quand on vient de connecter ce fournisseur. */
+  models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number; suggested?: true }[];
+  /** Modèle par défaut de `decide`, et s'il a un accès. */
+  decisions?: { model: string; name: string; available: boolean };
   defaults: Preferences;
   workerFilter?: WorkerFilter & { available: string[] };
   discovery?: { enabled: boolean };
@@ -81,6 +84,14 @@ export function createEngineControl(options: {
   };
   const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
   const home = homedir();
+  /** Le modèle par défaut de `decide`. Un catalogue qui ne le connaît plus n'empêche pas de lire les autres réglages. */
+  const decisionModel = async (): Promise<EngineSettings["decisions"]> => {
+    try {
+      const { provider, id, name } = access.resolveClassifier(DEFAULT_DECISION_MODEL, { requireAuth: false });
+      const reachable = await access.listClassifiers({ configuredOnly: true, signal });
+      return { model: DEFAULT_DECISION_MODEL, name, available: reachable.some(item => item.provider === provider && item.id === id) };
+    } catch { return undefined; }
+  };
   return {
     setup,
     async settings() {
@@ -102,12 +113,15 @@ export function createEngineControl(options: {
       };
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
+      const suggested = new Set<string>(Object.values(SUGGESTED_MODELS));
+      const decisions = await decisionModel();
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
-        models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),
+        models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow, ...(suggested.has(id) ? { suggested: true as const } : {}) }; }),
+        ...(decisions ? { decisions } : {}),
         ...(workerFilter ? { workerFilter } : {}),
         discovery: { enabled: discoveryEnabled() },
         defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
