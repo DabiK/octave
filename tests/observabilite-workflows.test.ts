@@ -22,7 +22,12 @@ const lab = resolve("showcase/factory");
 const python = resolve(".venv/bin/python");
 function setup(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "octave-observation-"));
-  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  // Un moteur vivant réécrirait ses fichiers pendant la suppression ; elle échouerait et Node abandonnerait les nettoyages suivants.
+  const running: Engines[] = [];
+  t.after(async () => {
+    await Promise.all(running.map(engines => engines.stop("SIGKILL")));
+    rmSync(cwd, { force: true, recursive: true });
+  });
   const skill = join(cwd, ".agents/skills/factory");
   cpSync(join(lab, ".agents/skills/factory"), skill, { recursive: true });
   const dir = join(cwd, ".harness-state/workflows");
@@ -32,7 +37,7 @@ function setup(t: TestContext) {
   const run = (code: string, overrides: Record<string, string> = {}) => execFileSync(python, ["-c", code], { cwd, env: { ...env, ...overrides }, timeout: 10000 });
   const bareRun = (code: string) => execFileSync(python, ["-c", code], { cwd, env: base, timeout: 10000 });
   const list = async (ids: readonly string[] = [sessionId]) => parseWorkflows(await readWorkflows(cwd, ids));
-  return { cwd, dir, env, skill, sessionId, run, bareRun, list };
+  return { cwd, dir, env, skill, sessionId, run, bareRun, list, running };
 }
 
 test("Le REPL présente et trace un workflow sans skill ni import dans un projet vide", async t => {
@@ -495,12 +500,12 @@ travail()
 });
 
 test("Le vrai lanceur lit la conversation sous la racine des journaux que son moteur annonce", { timeout: 120_000 }, async t => {
-  const { cwd, run } = setup(t);
+  const { cwd, run, running } = setup(t);
   const sessionsRoot = join(cwd, "journaux");
   const environment = { ...process.env, PI_MODEL: "openai/gpt-4.1-mini", OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
     HARNESS_AUTH_DIR: join(cwd, "reglages"), HARNESS_SESSION_LOG_DIR: sessionsRoot };
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(cwd, "reglages"), environment, envFile: join(cwd, "absent.env") });
-  t.after(() => engines.stop("SIGKILL"));
+  running.push(engines);
   await engines.launch(cwd).ready;
   const current = engines.access("principal")?.sessionId;
   assert.ok(current, "le moteur annonce sa session");
