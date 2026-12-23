@@ -297,12 +297,13 @@ test("un calcul synchrone refuse une cellule concurrente sans la rejouer", { tim
   const runtime = await PythonRuntime.start();
   t.after(() => runtime.close());
   const run = pythonReplTool(runtime).execute;
-  const a = await run("a", { code: "import time\nprint('starting')\ntime.sleep(6)", yield_time_ms: 120 });
+  const a = await run("a", { code: "from harness_repl import repl\nimport time\nprint('starting')\ntime.sleep(6)", yield_time_ms: 120 });
   assert.equal(a.details.status, "running");
-  const b = await run("b", { code: "unexpected_effect=True" });
+  const b = await run("b", { code: "r = await repl.wait('cell-1', timeout=0)\nunexpected_effect=True" });
   assert.equal(b.details.errorType, "KernelBusy");
+  assert.match(JSON.stringify(b.content), /await repl\.wait.*cell-1.*on its own/);
   assert.doesNotMatch(JSON.stringify(b.content), /stop_cell/);
-  assert.equal((await run("c", { code: "assert 'unexpected_effect' not in globals()" })).isError, false);
+  assert.equal((await run("c", { code: "assert 'unexpected_effect' not in globals() and 'r' not in globals()" })).isError, false);
 });
 
 test("fermer pendant repl.wait termine toutes les cellules sans tuer le noyau", { timeout: 7000 }, async () => {
@@ -348,4 +349,82 @@ assert not (await repl.read('cell-2', channel='error.traceback')).text` });
   const error = await run("d", { code: "raise RuntimeError('Wait interrupted by a correction. Read the correction before continuing.')" });
   assert.equal(error.details.status, "error");
   assert.match(JSON.stringify(error.content), /Traceback/);
+});
+
+test("Pi attend une cellule synchrone au-delà de l'admission sans relance ni double effet", { timeout: 15_000 }, async t => {
+  const ends: string[] = [];
+  const runtime = await PythonRuntime.start(undefined, undefined, undefined, event => {
+    if (event.type === "cell_end") ends.push(event.cellId);
+  });
+  t.after(() => runtime.close());
+  let calls = 0;
+  const agent = createPythonAgent(runtime, model, () => {
+    const args = [
+      { code: "from harness_repl import repl\nimport time\nruns = globals().get('runs',0)+1\ntime.sleep(6.5)\nprint('late')\n42", yield_time_ms: 150 },
+      { code: "r = await repl.wait('cell-1', timeout=300)\nprint(r)", yield_time_ms: 300 },
+    ][calls++];
+    return args ? reply([{ type: "toolCall", id: "t" + calls, name: "python_repl", arguments: args }], "toolUse")
+      : reply([{ type: "text", text: "ok" }], "stop");
+  });
+  await agent.prompt("Attends le calcul");
+  const results = agent.state.messages.filter(m => m.role === "toolResult");
+  assert.equal(calls, 3);
+  assert.deepEqual(ends, ["cell-1", "cell-2"]);
+  assert.equal(results[1]!.isError, false);
+  assert.match(JSON.stringify(results[1]!.content), /late/);
+  assert.equal((await runtime.execute("assert runs==1 and r.status=='ok' and r.result=='42'")).status, "ok");
+});
+
+test("un noyau occupé accepte la consultation, le délai et la correction sans consommer la fin", { timeout: 10000 }, async t => {
+  const runtime = await PythonRuntime.start();
+  t.after(() => runtime.close());
+  const run = pythonReplTool(runtime).execute;
+  await run("a", { code: "from harness_repl import repl\nimport time\ntime.sleep(3)\nprint('done')", yield_time_ms: 120 });
+  const start = performance.now();
+  const poll = await run("poll", { code: "await repl.wait('cell-1', timeout=0)" });
+  assert.match(JSON.stringify(poll.content), /status='running'/);
+  const timed = await run("timed", { code: "pending = await repl.wait('cell-1', timeout=.15); print(pending.id, pending.status)" });
+  assert.match(JSON.stringify(timed.content), /cell-1 running/);
+  assert.ok(performance.now() - start >= 140);
+  runtime.hasCorrection = () => true;
+  const wait = await run("wait", { code: "r=await repl.wait('cell-1')" });
+  assert.equal(wait.details.status, "wait_interrupted");
+  assert.ok(performance.now() - start < 2000);
+  runtime.hasCorrection = () => false;
+  assert.match(JSON.stringify((await run("end", { code: "await repl.wait('cell-1')" })).content), /done/);
+  assert.equal((await runtime.execute("assert pending.status=='running' and 'r' not in globals()")).status, "ok");
+});
+
+test("l'attente directe après restitution immédiate préserve les erreurs et le résultat", { timeout: 9000 }, async t => {
+  const runtime = await PythonRuntime.start();
+  t.after(() => runtime.close());
+  const run = pythonReplTool(runtime).execute;
+  await run("boot", { code: "from harness_repl import repl\nimport time" });
+  const a = await run("a", { code: "time.sleep(1.8)\nraise ValueError('preserved')", yield_time_ms: 0 });
+  assert.match(JSON.stringify(a.content), /await repl\.wait\(.*cell-2.*on its own/);
+  const poll = await run("poll", { code: "print(await repl.wait('cell-2', 0))" });
+  assert.match(JSON.stringify(poll.content), /status='running'/);
+  const bad = await run("bad", { code: "await repl.wait('cell-999')" });
+  assert.equal(bad.details.errorType, "RuntimeError");
+  const wait = await run("retrieve", { code: "answer = await repl.wait('cell-2')\nanswer" });
+  assert.match(JSON.stringify(wait.content), /ValueError.*preserved/);
+  assert.equal((await runtime.execute("assert answer is _ and answer.status == 'error'")).status, "ok");
+});
+
+test("un arrêt ciblé de l'attente ne tue pas le calcul synchrone", { timeout: 8000 }, async t => {
+  const runtime = await PythonRuntime.start();
+  t.after(() => runtime.close());
+  const run = pythonReplTool(runtime).execute;
+  await run("block", { code: "from harness_repl import repl\nimport time\ntime.sleep(2)\n42", yield_time_ms: 150 });
+  const controller = new AbortController();
+  const waiting = run("wait", { code: "await repl.wait('cell-1')" }, controller.signal);
+  const deadline = performance.now() + 1500;
+  while (!runtime.hasActiveHostRequest && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(runtime.hasActiveHostRequest);
+  controller.abort();
+  assert.equal((await waiting).details.errorType, "KeyboardInterrupt");
+  assert.equal(runtime.hasBackground, true);
+  const result = await run("finish", { code: "await repl.wait('cell-1')" });
+  assert.match(JSON.stringify(result.content), /result='42'/);
+  assert.equal(runtime.hasActiveHostRequest, false);
 });

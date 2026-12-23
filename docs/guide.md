@@ -455,19 +455,23 @@ Les rappels survivent à la compaction pendant la demande en cours. Ils expirent
 
 L’outil unique `python_repl` reçoit `code`, puis les paramètres facultatifs `yield_time_ms` et `preview_limit`. Après 30 000 ms par défaut, la cellule qui travaille encore rend la main au modèle. La valeur `0` rend la main dès l’envoi au noyau. Le calcul garde son identifiant et continue une seule fois. Les délais des opérations, par exemple `bash(..., timeout=60)`, restent indépendants.
 
-La réponse `cell=cell-42 status=running` indique le temps écoulé et donne un aperçu borné des sorties. Le modèle peut travailler sur autre chose ou demander le résultat dans une cellule suivante.
+La réponse `cell=cell-42 status=running` donne le temps écoulé et un aperçu borné des sorties. Pour afficher le résultat même si le noyau est occupé, envoyer cette seule ligne dans une nouvelle cellule avec l’identifiant reçu.
 
 ```python
-r = await repl.wait("cell-42", timeout=0)  # consulter immédiatement
-if r.status == "running":
-    r = await repl.wait("cell-42")         # attendre la fin
-print(r.status, r.stdout, r.stderr, r.result, r.error)
+await repl.wait("cell-42")
+```
+
+Pour conserver le résultat dans une variable, on peut aussi écrire ceci.
+
+```python
+r = await repl.wait("cell-42", timeout=300)
+print(r)
 ```
 
 - `timeout` se mesure en secondes. Un délai positif écoulé rend `running` avec le même `r.id`. Une cellule terminée rend aussitôt `ok` ou `error`. `r.result` contient la représentation du résultat et `r.error` décrit l’exception éventuelle.
 - `stdout` et `stderr` contiennent les nouvelles sorties depuis le retour anticipé ou la dernière consultation. `r.truncated` signale une perte sur cette tranche. Pour relire la capture conservée, utiliser `await repl.read("cell-42", channel="stdout")`. Les images jointes après le retour anticipé sont présentées à la récupération. La fin seule ne déclenche ni message au modèle ni réveil du fil.
 - Appeler `await repl.wait(...)` directement dans la cellule de premier plan du même agent. Le compteur de cette cellule est suspendu pendant cette seule attente, puis reprend avec le temps restant. Un nouveau message interrompt la cellule qui attend avec le statut neutre `wait_interrupted`. L’agent lit le message et le calcul initial continue. Un nouvel appel à `repl.wait` avec l’identifiant initial récupère les sorties encore inédites. Pour soumettre un résultat avec `task.finish`, attendre les calculs utiles puis soumettre dans un lot distinct entièrement terminé.
-- Deux cellules du même agent partagent leurs variables et la boucle asynchrone. Éviter de réaffecter les mêmes noms. Le code synchrone peut monopoliser le noyau. Après environ cinq secondes de blocage à l’admission, le noyau peut refuser la nouvelle cellule avec `KernelBusy`. Son code n’a alors pas été exécuté.
+- Deux cellules du même agent partagent leurs variables et la boucle asynchrone. Éviter de réaffecter les mêmes noms. Un calcul synchrone peut monopoliser la boucle Python. L’attente directe passe par le canal de contrôle du noyau. Utiliser des valeurs littérales pour l’identifiant et le délai, par exemple `await repl.wait("cell-42", timeout=0)`. Une affectation simple peut être suivie de `print(r)` ou de `print(r.status, r.stdout)`. Garder les autres opérations pour une cellule séparée. Elles nécessitent la boucle Python et peuvent encore recevoir `KernelBusy` après cinq secondes, sans avoir été exécutées. Une extension native qui garde le verrou global de Python peut aussi retarder le canal de contrôle.
 - Le calcul dépend du noyau. La fermeture interrompt les cellules en cours. Une sauvegarde prise pendant leur exécution conserve la conversation et les captures terminées, sans copie des variables en cours de modification. Après reprise ou dans un fork, les anciennes captures se relisent avec `repl.read`. Aucune exécution en cours n’est restaurée ou rejouée. Vérifier les effets externes avant toute nouvelle tentative.
 
 ## Limites
