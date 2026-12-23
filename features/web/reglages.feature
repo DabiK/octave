@@ -8,7 +8,7 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
   Scénario: la page propose la connexion quand aucun fournisseur n'est connecté
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
-    Alors le premier lancement propose ChatGPT et OpenCode Go, tous deux « Not connected »
+    Alors le premier lancement propose ChatGPT, Claude et OpenCode Go, tous « Not connected »
     Et le premier lancement ne permet pas encore de continuer
     Quand je me connecte à ChatGPT depuis le premier lancement
     Alors le premier lancement donne le lien d'autorisation « https://auth.exemple.test/autoriser »
@@ -22,6 +22,18 @@ Fonctionnalité: Fournisseurs, modèle et effort depuis la page
     Alors la zone de saisie montre le modèle « gpt-essai-pro » et l'effort « High »
     Quand je rouvre la page après le premier lancement
     Alors la zone de saisie montre le modèle « gpt-essai-pro » et l'effort « High »
+
+  Scénario: une clé collée au premier lancement donne accès aux modèles Claude
+    Étant donné un moteur dont aucun fournisseur n'est connecté
+    Quand j'ouvre l'interface pour un premier lancement
+    Alors le premier lancement demande une clé « ANTHROPIC_API_KEY » pour Claude
+    Et le premier lancement demande une clé « OPENCODE_GO_API_KEY » pour OpenCode Go
+    Quand je colle une clé pour Claude et je la fais vérifier
+    Alors le premier lancement montre Claude « Key saved »
+    Quand je continue vers le choix du modèle par défaut
+    Et je choisis le modèle par défaut « anthropic/claude-essai » et l'effort « High »
+    Et je termine le premier lancement
+    Alors la zone de saisie montre le modèle « claude-essai » et l'effort « High »
 
   Scénario: les réglages ne partent qu'en direct
     Étant donné un moteur réglé sur le modèle « openai/gpt-essai », avec ChatGPT et OpenCode Go connectés

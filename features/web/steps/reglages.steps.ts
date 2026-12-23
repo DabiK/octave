@@ -32,10 +32,18 @@ When("j'ouvre l'interface pour un premier lancement", async function (this: Octa
   finally { control.release(); }
 });
 
-Then("le premier lancement propose ChatGPT et OpenCode Go, tous deux {texte}", async function (this: OctaveWorld, state: string) {
+Then("le premier lancement propose ChatGPT, Claude et OpenCode Go, tous {texte}", async function (this: OctaveWorld, state: string) {
   await expect(onboarding(this).connectTitle).toBeVisible();
-  await expect(onboarding(this).providerState("ChatGPT")).toHaveText(state);
-  await expect(onboarding(this).providerState("OpenCode Go")).toHaveText(state);
+  for (const provider of ["ChatGPT", "Claude", "OpenCode Go"]) await expect(onboarding(this).providerState(provider)).toHaveText(state);
+});
+
+Then(/^le premier lancement demande une clé « ([^»]*) » pour (Claude|OpenCode Go)$/, async function (this: OctaveWorld, name: string, provider: string) {
+  await expect(onboarding(this).keyField(provider)).toHaveAttribute("placeholder", `Paste your ${name}`);
+});
+
+When("je colle une clé pour Claude et je la fais vérifier", async function (this: OctaveWorld) {
+  await onboarding(this).keyField("Claude").fill("cle-claude-d-essai");
+  await onboarding(this).verifyButton("Claude").click();
 });
 
 Then("le premier lancement ne permet pas encore de continuer", async function (this: OctaveWorld) {
@@ -55,8 +63,8 @@ When("l'autorisation de ChatGPT aboutit", function (this: OctaveWorld) {
   this.engine.open(AUTHORIZED);
 });
 
-Then("le premier lancement montre ChatGPT {texte}", async function (this: OctaveWorld, state: string) {
-  await expect(onboarding(this).providerState("ChatGPT")).toHaveText(state);
+Then(/^le premier lancement montre (ChatGPT|Claude) « ([^»]*) »$/, async function (this: OctaveWorld, provider: string, state: string) {
+  await expect(onboarding(this).providerState(provider)).toHaveText(state);
   await expect(onboarding(this).continueButton).toBeEnabled();
 });
 

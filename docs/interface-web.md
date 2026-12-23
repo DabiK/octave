@@ -145,7 +145,8 @@ Quand aucun fournisseur n’est connecté, la page s’ouvre sur deux étapes : 
 
 - **ChatGPT** : une seule connexion, par l’abonnement. « Se connecter » demande au moteur de lancer la connexion par navigateur. La page affiche le lien d’autorisation à ouvrir, puis se met à jour seule quand la connexion aboutit. « Annuler » l’interrompt.
 - **OpenCode Go** : colle la clé puis « Vérifier ». Le moteur l’enregistre dans le dossier privé des réglages (`~/.harness` ou `HARNESS_AUTH_DIR`) et vérifie l’accès. La clé ne revient jamais vers la page et n’entre pas dans le journal.
-- **Clé d’environnement** : un fournisseur servi par `OPENAI_API_KEY`, `OPENCODE_GO_API_KEY` ou `OPENCODE_API_KEY` apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page.
+- **Claude** : même geste, avec une clé d’API de la Claude Console. Elle doit être limitée à un espace de travail : une clé valable pour toute l’organisation est refusée. L’usage est facturé à part d’un abonnement Claude, qui ne donne pas accès à Octave.
+- **Clé d’environnement** : un fournisseur servi par `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENCODE_GO_API_KEY` ou `OPENCODE_API_KEY` apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page.
 
 Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
 

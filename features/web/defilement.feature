@@ -37,7 +37,7 @@ Fonctionnalité: Défilement de la page
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
     Et la fenêtre passe à 180 pixels de haut
-    Alors le premier lancement propose ChatGPT et OpenCode Go, tous deux « Not connected »
+    Alors le premier lancement propose ChatGPT, Claude et OpenCode Go, tous « Not connected »
     Et le premier lancement dépasse de sa zone, qui défile
     Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
 

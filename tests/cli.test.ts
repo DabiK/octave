@@ -137,7 +137,7 @@ test("le catalogue est consultable sans clé et sans démarrer Python", () => {
 
 test("un modèle inconnu ou un fournisseur non configuré échoue avant le kernel", t => {
   const logs = privateLogRoot(t);
-  for (const [selector, expected] of [["openai/does-not-exist", /Unknown model/], ["anthropic/claude", /Provider anthropic is not configured/]] as const) {
+  for (const [selector, expected] of [["openai/does-not-exist", /Unknown model/], ["mistral/large", /Provider mistral is not configured/]] as const) {
     const result = spawnSync(process.execPath, ["src/cli.ts", "demande"], {
       encoding: "utf8", env: { ...process.env, HARNESS_AUTH_DIR: join(logs, "auth"), HARNESS_SESSION_LOG_DIR: logs, OPENAI_API_KEY: "test-only", PI_MODEL: selector }, timeout: 5000,
     });

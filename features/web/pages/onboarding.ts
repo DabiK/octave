@@ -24,6 +24,10 @@ export class OnboardingPage {
 
   connectButton(name: string): Locator { return this.provider(name).getByRole("button", { name: "Sign in", exact: true }); }
 
+  keyField(name: string): Locator { return this.provider(name).getByLabel(`API key ${name}`, { exact: true }); }
+
+  verifyButton(name: string): Locator { return this.provider(name).getByRole("button", { name: "Verify", exact: true }); }
+
   authorizationLink(name: string): Locator { return this.provider(name).getByRole("link", { name: "open the sign-in page", exact: true }); }
 
   /** Choix d'un modèle par son identifiant complet, affiché sur la ligne du choix. */

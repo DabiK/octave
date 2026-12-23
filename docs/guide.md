@@ -58,6 +58,7 @@ Avec `npm run chat` et `npm run serve`, `--model fournisseur/modèle` et `--effo
 | Sélecteur | Accès utilisé |
 | :--- | :--- |
 | `opencode-go/<modèle>` | `OPENCODE_GO_API_KEY`, sinon `OPENCODE_API_KEY` |
+| `anthropic/<modèle>` | Clé enregistrée depuis la page, sinon `ANTHROPIC_API_KEY` |
 | `openai/<modèle>` | Connexion `/login openai`, sinon `OPENAI_API_KEY` |
 | `openai-codex/<modèle>` | Connexion `/login openai-codex` |
 
