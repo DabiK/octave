@@ -419,6 +419,11 @@ export class EngineHub {
         settle(control.setDefault(change), "Could not apply the setting.");
         return;
       }
+      case "set_favorite": {
+        if (!control.setFavorite) { refuse("Favorite models are unavailable on this engine."); return; }
+        settle(control.setFavorite(command.model, command.favorite), "Could not save favorite models.");
+        return;
+      }
       case "logout": settle(control.logout(command.provider), "Could not sign out."); return;
       case "set_key": settle(control.setKey(command.provider, command.key), "Key rejected."); return;
       case "login_cancel": this.login?.abort.abort(); accept(); return;

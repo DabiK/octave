@@ -2,6 +2,7 @@
 // modèle et effort de la nouvelle session. Le nom d'un dossier récent et son nombre de sessions ne sont que des morceaux
 // du nom de son élément de menu, dont les enfants sont présentationnels : aucun rôle ne les désigne, d'où les classes.
 import type { Locator, Page } from "playwright";
+import { ModelPicker } from "./model-picker.ts";
 
 const exact = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
 
@@ -40,7 +41,7 @@ export class HomePanel {
 
   get message(): Locator { return this.root.getByRole("textbox", { name: "First message (optional)", exact: true }); }
 
-  get model(): Locator { return this.root.getByRole("combobox", { name: "New session model", exact: true }); }
+  get model(): ModelPicker { return new ModelPicker(this.page, "New session model"); }
 
   get effort(): Locator { return this.root.getByRole("combobox", { name: "New session effort", exact: true }); }
 

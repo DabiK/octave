@@ -58,6 +58,8 @@ export interface Settings {
   providers: ProviderAccess[]; models: ModelChoice[];
   /** Modèle par défaut des décisions typées et son accès ; absent avec un moteur qui ne le publie pas. */
   decisions?: { model: string; name: string; available: boolean };
+  /** Modèles favoris, dans l'ordre où ils ont été ajoutés ; absent avec un moteur qui ne les garde pas. */
+  favoriteModels?: string[];
   defaults: { model?: string; effort?: string; compactAt?: number };
   storage: string;
   /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
@@ -156,6 +158,7 @@ export type ControlCommand =
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
+  | { type: "set_favorite"; id: string; model: string; favorite: boolean }
   | { type: "sandbox_prepare" | "sandbox_cancel"; id: string }
   | { type: "sandbox_test"; id: string; profile: SandboxProfile }
   | { type: "login" | "logout"; id: string; provider: string }
@@ -240,6 +243,7 @@ function settings(value: unknown): Settings | undefined {
     defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
+    ...(texts(value.favoriteModels) ? { favoriteModels: value.favoriteModels } : {}),
     ...(compaction ? { compaction } : {}), ...(sandbox ? { sandbox } : {}),
     ...(isFields(value.workerFilter) && (value.workerFilter.allow === null || texts(value.workerFilter.allow))
       && texts(value.workerFilter.available) && typeof value.workerFilter.crossProvider === "boolean"

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { folderName, plural } from "../lib/format.ts";
+import type { EngineClient } from "../protocol/client.ts";
 import type { Settings } from "../protocol/frames.ts";
 import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
-import { EFFORT_CHOICES, EffortSelect, ModelSelect, effortLabel } from "../components/providers/Providers.tsx";
+import { ModelPicker } from "../components/providers/ModelPicker.tsx";
+import { EFFORT_CHOICES, EffortSelect, effortLabel } from "../components/providers/Providers.tsx";
 import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
 import { FolderChoice } from "./FolderChoice.tsx";
 
@@ -23,8 +25,8 @@ const shortModel = (model: string) => model.slice(model.indexOf("/") + 1);
  * Le dossier se choisit dans la fenêtre du système, ouverte par le lanceur, ou parmi les dossiers récents.
  * « Par défaut » n'envoie aucun choix : le moteur prend alors ses propres réglages, que le lanceur annonce.
  */
-export function Home({ launcher, home, settings, error, onRefresh, justSetUp }: {
-  launcher: Launcher; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
+export function Home({ launcher, client, home, settings, error, onRefresh, justSetUp }: {
+  launcher: Launcher; client: EngineClient; home?: HomeData; settings?: Settings; error?: string; onRefresh(): void; justSetUp: boolean;
 }) {
   const [folder, setFolder] = useState(home?.current ?? "");
   const [message, setMessage] = useState("");
@@ -148,8 +150,7 @@ export function Home({ launcher, home, settings, error, onRefresh, justSetUp }: 
             <div class="grow" />
             {settings ? (
               <>
-                <label class="sr-only" for="accueil-modele">New session model</label>
-                <ModelSelect id="accueil-modele" value={model} settings={settings} disabled={busy === "new"} onChange={setModel}
+                <ModelPicker id="accueil-modele" label="New session model" value={model} settings={settings} client={client} disabled={busy === "new"} onChange={setModel}
                   empty={defaults ? `Default · ${shortModel(defaults.model)}` : "Default model"} />
                 <label class="sr-only" for="accueil-effort">New session effort</label>
                 <EffortSelect id="accueil-effort" value={effort} levels={EFFORT_CHOICES} disabled={busy === "new"} onChange={setEffort}

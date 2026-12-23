@@ -29,7 +29,9 @@ export interface EngineSettings {
   models: { id: string; name: string; provider: string; connected: boolean; contextWindow: number; suggested?: true }[];
   /** Modèle par défaut de `decide`, et s'il a un accès. */
   decisions?: { model: string; name: string; available: boolean };
-  defaults: Preferences;
+  /** Modèles favoris, communs à toutes les sessions, dans l'ordre où ils ont été ajoutés. */
+  favoriteModels?: string[];
+  defaults: Omit<Preferences, "favoriteModels">;
   workerFilter?: WorkerFilter & { available: string[] };
   discovery?: { enabled: boolean };
   sandbox?: { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] };
@@ -51,6 +53,8 @@ export interface EngineControl {
   setup?: Pick<GondolinSetup, "prepare" | "test">;
   configure(change: { model?: string; effort?: string; compactAt?: number; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
+  /** Ajoute ou retire un seul favori : une page à la liste périmée n'efface pas les favoris ajoutés depuis une autre session. */
+  setFavorite?(model: string, favorite: boolean): Promise<void>;
   setWorkerFilter?(filter: WorkerFilter, expected: WorkerFilter): Promise<void>;
   setDiscovery?(enabled: boolean): Promise<void>;
   login(provider: string, interaction: AuthInteraction): Promise<void>;
@@ -83,6 +87,10 @@ export function createEngineControl(options: {
     return current;
   };
   const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
+  const save = (change: Preferences) => {
+    try { writePreferences(options.authDirectory, change); }
+    catch { throw new AgentRunError("Could not save settings. Check the settings directory."); }
+  };
   const home = homedir();
   /** Le modèle par défaut de `decide`. Un catalogue qui ne le connaît plus n'empêche pas de lire les autres réglages. */
   const decisionModel = async (): Promise<EngineSettings["decisions"]> => {
@@ -103,7 +111,7 @@ export function createEngineControl(options: {
         if (started === generation) check = verified;
       }
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
-      const defaults = readPreferences(options.authDirectory);
+      const { favoriteModels = [], ...defaults } = readPreferences(options.authDirectory);
       const personal = options.routingHome ? personalRouting(options.routingHome) : undefined;
       const workerFilter = personal && {
         allow: personal.allow ?? null, crossProvider: personal.crossProvider === true,
@@ -124,7 +132,7 @@ export function createEngineControl(options: {
         ...(decisions ? { decisions } : {}),
         ...(workerFilter ? { workerFilter } : {}),
         discovery: { enabled: discoveryEnabled() },
-        defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
+        favoriteModels, defaults, sandbox: { ...sandbox, default: defaults.childSandbox, checks },
         compaction: thresholds?.adjustable ? { enabled: true, window: thresholds.window, compactAt: thresholds.compactAt, automatic: thresholds.automatic,
           ...(thresholds.chosen !== undefined ? { chosen: thresholds.chosen } : {}) } : { enabled: false, window: model.contextWindow },
         storage: options.authDirectory.startsWith(home) ? `~${options.authDirectory.slice(home.length)}` : options.authDirectory,
@@ -151,8 +159,15 @@ export function createEngineControl(options: {
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Invalid effort: ${EFFORT_LEVELS.join(", ")}.`);
       const { compactAt } = change;
       if (compactAt !== undefined && (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT))) throw new AgentRunError(COMPACT_AT_INVALID);
-      try { writePreferences(options.authDirectory, change); }
-      catch { throw new AgentRunError("Could not save settings. Check the settings directory."); }
+      save(change);
+    },
+    async setFavorite(id, favorite) {
+      storage();
+      const favorites = readPreferences(options.authDirectory).favoriteModels ?? [];
+      // Retirer ne vérifie rien : le modèle a pu quitter le catalogue depuis.
+      if (!favorite) { save({ favoriteModels: favorites.filter(item => item !== id) }); return; }
+      const model = access.resolve(id, { requireAuth: false }), added = `${model.provider}/${model.id}`;
+      if (!favorites.includes(added)) save({ favoriteModels: [...favorites, added] });
     },
     async login(provider, interaction) {
       storage();

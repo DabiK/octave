@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import { useRequest } from "../../hooks/use-request.ts";
-import type { ModelChoice, ProviderAccess, Settings } from "../../protocol/frames.ts";
+import type { ProviderAccess, Settings } from "../../protocol/frames.ts";
 import type { AuthProgress } from "../../store/state.ts";
 import { Check } from "../content/icons.tsx";
+import { usableModels } from "./models.ts";
 
 const about: Record<string, string> = {
   openai: "Sign in with your ChatGPT subscription in your browser. Your account permissions and quotas apply.",
@@ -100,16 +101,6 @@ export function Provider({ provider, step, client, place, card }: {
       {request.error && <div class="sub bad-text" role="alert">{request.error}</div>}
     </div>
   );
-}
-
-/** Modèles utilisables maintenant : ceux des fournisseurs connectés, le modèle courant toujours présent. */
-export function usableModels(settings: Settings): ModelChoice[] {
-  const models = settings.models.filter(model => model.connected);
-  if (!models.some(model => model.id === settings.model)) {
-    const current = settings.models.find(model => model.id === settings.model);
-    if (current) models.unshift(current);
-  }
-  return models;
 }
 
 export function ModelSelect({ id, value, settings, disabled, empty, onChange }: {

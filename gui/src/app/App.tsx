@@ -282,7 +282,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       {page === "home" && launcher && (
         <main class="main">
           <Boundary name="Home">
-            <Home launcher={launcher} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
+            <Home launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
           </Boundary>
         </main>
       )}

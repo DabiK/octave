@@ -8,7 +8,8 @@ import { placeProposal } from "../../store/widget-guard.ts";
 import { ContextGauge } from "../providers/ContextPanel.tsx";
 import { ProviderGauge } from "../providers/ProviderUsage.tsx";
 import { Send, Stop } from "../content/icons.tsx";
-import { EffortSelect, ModelSelect } from "../providers/Providers.tsx";
+import { ModelPicker } from "../providers/ModelPicker.tsx";
+import { EffortSelect } from "../providers/Providers.tsx";
 import { useRequest } from "../../hooks/use-request.ts";
 import { completeCommand, findCommand, parseSlash, suggestCommands } from "../../lib/commands.ts";
 import type { SlashCommand } from "../../lib/commands.ts";
@@ -223,8 +224,8 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
         <div class="composer-bar">
           {settings ? (
             <>
-              <label class="sr-only" for="saisie-modele">Session model</label>
-              <ModelSelect id="saisie-modele" value={settings.model} settings={settings} disabled={!live || turn || changing.busy} onChange={model => changing.run({ type: "configure", model })} />
+              <ModelPicker id="saisie-modele" label="Session model" value={settings.model} settings={settings} client={client} disabled={!live || turn || changing.busy}
+                onOpen={() => setPanel(undefined)} onChange={model => changing.run({ type: "configure", model })} />
               <label class="sr-only" for="saisie-effort">Reasoning effort</label>
               <EffortSelect id="saisie-effort" value={settings.effort} levels={settings.efforts} disabled={!live || turn || changing.busy} onChange={effort => changing.run({ type: "configure", effort })} />
             </>

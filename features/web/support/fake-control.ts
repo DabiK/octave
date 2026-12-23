@@ -41,6 +41,15 @@ export class FakeControl implements EngineControl {
   compaction?: EngineSettings["compaction"];
   workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
   async setWorkerFilter(value: typeof this.workerFilter) { this.workerFilter = value; }
+  /** Modèles favoris enregistrés, dans l'ordre où ils ont été ajoutés. */
+  favoriteModels: string[] = [];
+  /** Raison du refus quand le moteur ne peut pas enregistrer les favoris. */
+  favoriteRefusal?: string;
+  async setFavorite(model: string, favorite: boolean): Promise<void> {
+    if (this.favoriteRefusal) throw new AgentRunError(this.favoriteRefusal);
+    const others = this.favoriteModels.filter(id => id !== model);
+    this.favoriteModels = favorite ? [...others, model] : others;
+  }
   discoveryEnabled = false;
   failDiscoveryOnce = false;
   async setDiscovery(enabled: boolean): Promise<void> {
@@ -121,7 +130,7 @@ export class FakeControl implements EngineControl {
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },
       ...(this.compaction ? { compaction: this.compaction } : {}),
-      defaults: this.defaults, storage: "~/.harness",
+      favoriteModels: this.favoriteModels, defaults: this.defaults, storage: "~/.harness",
     };
   }
 
