@@ -209,6 +209,7 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 | `octave` | Terminal chat, with the keys from Octave’s `.env.local` (like `npm run chat`) |
 | `octave --chat --chatgpt` | Chat with ChatGPT sign-ins only, no API key (like `npm run chatgpt`) |
 | `octave --gui` | [Interface](docs/interface-web.md) in the [Octave window](docs/app-bureau.md); its first session works in the current folder. |
+| `octave service` | Sessions kept open after the window closes: [see them, stop them](docs/app-bureau.md#service-darrière-plan) (French) |
 | `octave update` | Update Octave |
 | `octave doctor` | Report of what is ready and what is missing, without installing anything |
 | `octave --help` | Help; any other argument goes to the engine as is (`octave --chat --resume`, `octave --sessions`, `octave "request"`) |

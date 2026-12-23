@@ -1,6 +1,6 @@
 # App de bureau
 
-Octave affiche son [interface](interface-web.md) dans une fenêtre Electron. La fenêtre lance le serveur local et le moteur dans le dossier du projet.
+Octave affiche son [interface](interface-web.md) dans une fenêtre Electron. Les sessions tournent dans un [service d’arrière-plan](#service-darrière-plan) : fermer la fenêtre ne les arrête pas.
 
 ## Installer
 
@@ -66,7 +66,7 @@ Exemple : `node ~/octave/desktop/start.mjs --resume --model openai/gpt-4.1`.
 
 `npm --prefix <dépôt>/desktop start -- [options]` reconstruit d’abord la page, puis ouvre la fenêtre sur le dossier d’où `npm` a été lancé.
 
-La fenêtre s’ouvre une fois le moteur prêt. Le terminal garde les messages du lanceur et du moteur, et les erreurs `[erreur] …`. Le lien à clé n’y est jamais affiché : la fenêtre masque la clé dans ses erreurs et dans les avertissements d’Electron.
+La fenêtre s’ouvre une fois le moteur prêt. Tant qu’elle est ouverte, le terminal affiche les messages du lanceur, ceux des moteurs qu’elle a lancés et les erreurs `[error] …`. Le lien à clé n’y est jamais affiché : la fenêtre masque la clé dans ses erreurs et dans les avertissements d’Electron.
 
 ### Ouvrir sans projet
 
@@ -74,7 +74,7 @@ Ouverte depuis le Finder ou le Dock, l’app démarre à la racine `/`, sans pro
 
 - un moteur d’attente démarre dans un dossier vide et privé des réglages (`sans-dossier`, dans `~/.harness` ou `HARNESS_AUTH_DIR`). La bienvenue, la connexion et les réglages marchent avant le choix d’un projet ;
 - la page demande un dossier : fenêtre du système, chemin saisi ou dossier récent. Ni le dossier d’attente ni sa session n’apparaissent dans les listes ;
-- la première session démarre ensuite un moteur dans le dossier choisi. Le moteur d’attente s’arrête avec l’app. Son journal, sans message, reste dans `sans-dossier/.harness-state/sessions`.
+- la première session démarre ensuite un moteur dans le dossier choisi. Le moteur d’attente reste dans le service et sert à la prochaine ouverture sans projet. Son journal, sans message, reste dans `sans-dossier/.harness-state/sessions`.
 
 macOS ne donne à cette app que le `PATH` du système. La fenêtre lit donc le dépôt et le Node que `scripts/install.sh` a écrits dans `~/.local/bin/octave`, sans lancer cette commande. Une commande installée ailleurs avec `OCTAVE_BIN_DIR` n’est pas trouvée. Elle ajoute au `PATH` du lanceur le dossier de ce Node, `~/.local/bin`, `/opt/homebrew/bin` et `/usr/local/bin`. Les commandes Bash de l’agent en héritent. Les autres dossiers ajoutés par votre shell n’y sont pas.
 
@@ -84,19 +84,83 @@ Faute de terminal, une boîte du système affiche la raison quand l’app ne peu
 
 ### Node et dépôt
 
-Le lanceur et ses moteurs tournent sur le vrai Node, jamais sur le binaire d’Electron. Le processus principal d’Electron n’importe aucun code du dépôt : il lance `<node> <dépôt>/gui/server/launch.ts [options]` dans le dossier de travail.
+Le lanceur, le service et ses moteurs tournent sur le vrai Node, jamais sur le binaire d’Electron. Le processus principal d’Electron n’importe aucun code du dépôt : il lance `<node> <dépôt>/gui/server/launch.ts [options]` dans le dossier de travail.
 
 | Variable | Rôle | Sans elle |
 | --- | --- | --- |
 | `OCTAVE_NODE` | Node qui lance le lanceur. | `start.mjs` donne le Node qui l’exécute ; ouverte depuis le Finder, la fenêtre prend celui de la commande `octave` installée ; sinon `node` du `PATH`. |
 | `OCTAVE_HOME` | Dépôt d’Octave. | `start.mjs` donne son propre dépôt ; lancée autrement, la fenêtre remonte depuis l’app jusqu’au dossier qui contient `desktop/` et `gui/server/launch.ts`, puis, ouverte depuis le Finder, essaie le dépôt de la commande `octave` installée. |
-| `OCTAVE_ENV_FILE` | Fichier des clés que le lanceur donne à ses moteurs. | `start.mjs` donne `<dépôt>/.env.local`, jamais celui du projet ouvert. Le lanceur seul lit le `.env.local` de son dossier si la variable est absente. |
+| `OCTAVE_ENV_FILE` | Fichier des clés donné aux moteurs que cette fenêtre lance. | `<dépôt>/.env.local`, jamais celui du projet ouvert. |
 
 La commande `octave` exporte ces trois variables. `start.mjs` résout leurs chemins relatifs depuis le dossier où on le lance, car le lanceur tourne dans le dossier de travail ; un nom nu comme `node` reste cherché dans le `PATH`. La fenêtre transmet tout l’environnement au lanceur sans le modifier, sauf ouverte depuis le Finder. `start.mjs` pose aussi `OCTAVE_DESKTOP_ENTRY`, que la fenêtre retire aussitôt : c’est ainsi qu’elle sait qu’un terminal l’a ouverte. `start.mjs` retire `ELECTRON_RUN_AS_NODE`, qu’un hôte bâti sur Electron peut laisser dans l’environnement et qui ferait tourner l’app comme un simple Node.
 
 ### Communication entre la fenêtre et le lanceur
 
-Electron ouvre un canal privé (IPC) avec le lanceur. Quand le moteur est prêt, le lanceur transmet le lien à usage unique sur ce canal. La fenêtre refuse les liens sans port explicite ou hors de `http://127.0.0.1`. Le lanceur exige ce canal au démarrage et arrête ses moteurs si la fenêtre disparaît.
+Electron ouvre un canal privé (IPC) avec le lanceur. Quand le moteur est prêt, le lanceur transmet le lien à usage unique sur ce canal. La fenêtre refuse les liens sans port explicite ou hors de `http://127.0.0.1`. Le lanceur exige ce canal au démarrage et se termine si la fenêtre disparaît, sans toucher au service. Le même canal porte la question posée quand le service vient d’une autre version, et les demandes du menu.
+
+## Service d’arrière-plan
+
+Un processus détaché, un seul par personne, possède tous les moteurs et sert leur page. La fenêtre le rejoint, ou le démarre s’il manque. Quand vous fermez la fenêtre, le service, les sessions ouvertes, le tour en cours et les variables Python restent.
+
+### Rouvrir
+
+| Ouverture | Session affichée |
+| --- | --- |
+| Dans un dossier, sans option | La dernière session ouverte de ce dossier qu’aucune autre fenêtre n’affiche, sinon une nouvelle |
+| Sans projet (Finder, Dock) | La dernière session ouverte, tous dossiers confondus, sinon l’accueil |
+| Avec des options (`--model`, `--effort`…) | Une nouvelle session |
+| Avec `--resume id` | La session, rejointe si elle est encore ouverte, reprise sinon |
+
+Pour une nouvelle session dans la fenêtre rouverte, utilisez **New session**.
+
+### Voir et arrêter
+
+Dans la fenêtre, le menu **Octave** (**File** sous Linux) contient **Background Service…**, qui montre l’état, et **Stop Background Service…**, qui demande un accord avant de tout fermer. Dans un terminal :
+
+| Commande | Effet |
+| --- | --- |
+| `octave service` | État : version, fenêtres, sessions avec leur dossier et leur activité |
+| `octave service stop` | Sauvegarde et ferme toutes les sessions, puis arrête le service et ferme ses fenêtres |
+| `octave service stop ID` | Sauvegarde et ferme une seule session. Les premiers caractères de l’identifiant suffisent. |
+| `octave service start` | Démarre le service sans fenêtre |
+| `octave service restart` | Arrêt puis démarrage, par exemple après une mise à jour |
+
+Si un tour est en cours, `stop` et `restart` ne font rien et le disent. `--force` interrompt le tour. Une session fermée ainsi se reprend comme les autres.
+
+Chaque session ouverte garde un moteur et son Python en mémoire. À partir de huit sessions ouvertes en plus de la première, la page refuse d’en créer une autre et indique la commande à lancer. Ouvrir une fenêtre dans un dossier reste possible.
+
+### Après une mise à jour
+
+Un service démarré avant `octave update` continue avec son ancien code. `octave update` le signale sans l’arrêter. À l’ouverture, la fenêtre compare le code du service à celui du dépôt :
+
+- sans session ni fenêtre ouverte, elle remplace le service sans rien demander ;
+- sinon, elle demande : redémarrer (les sessions sont sauvegardées et fermées), garder l’ancienne version, ou annuler. Si un tour est en cours, le choix par défaut est de garder l’ancienne version.
+
+La même question se pose si le service vient d’un autre dépôt d’Octave. Une app empaquetée plus ancienne, qui ne sait pas la poser, garde le service en cours et l’écrit au terminal.
+
+### Démarrer à l’ouverture de session
+
+Sous macOS, et seulement si vous le demandez :
+
+```bash
+octave service enable
+```
+
+```bash
+octave service disable
+```
+
+La première commande écrit `~/Library/LaunchAgents/local.octave.service.plist` et le charge : le service démarre aussitôt, puis à chaque ouverture de session. La seconde le retire et laisse tourner un service en cours. L’agent lance `octave service start`, qui détache le service puis se termine : launchd ne peut donc ni arrêter ni relancer vos sessions. Les erreurs de démarrage vont dans `~/.harness/service/login.log`. Après un changement de Node ou de dépôt, relancez `octave service enable`.
+
+macOS peut demander l’accès au dossier Documents, Bureau ou Téléchargements pour `node` quand le service est lancé ainsi. Sous Linux, le service démarre avec la fenêtre ; aucun démarrage automatique n’est prévu.
+
+### Environnement et sécurité
+
+- Le service démarre avec un environnement réduit (compte, langue, affichage, `HARNESS_AUTH_DIR`, `PATH` du système) : ni clé, ni variable d’un projet. Chaque fenêtre lui envoie son environnement et ses options. Ils ne servent qu’aux sessions lancées depuis cette fenêtre et sont oubliés à sa fermeture.
+- Le dossier `~/.harness/service` (ou `HARNESS_AUTH_DIR/service`) est privé (0700). `service.json` (0600) contient l’adresse et le jeton du service. `service.log` (0600) contient les démarrages et les arrêts, avec des identifiants et des codes, jamais de jeton ni de texte d’une session.
+- La commande et la fenêtre parlent au service par un canal local distinct de la page : `127.0.0.1`, jeton en en-tête, `Host` exact. Toute requête venue d’un navigateur (en-tête `Origin`) y est refusée.
+- Le service garde la page en mémoire : `octave update` peut la reconstruire sans mélanger deux versions.
+- Un moteur mort n’est pas relancé tout seul : reprenez sa session depuis la barre latérale.
 
 ## Empaqueter
 
@@ -132,23 +196,24 @@ Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/a
 
 ## Durée de vie
 
-- Fermer la fenêtre, **Cmd+Q**, **Ctrl+C** dans le terminal, ou un signal (SIGINT, SIGTERM, SIGHUP) au processus de `start.mjs` : la fenêtre envoie SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels Python. L’app attend sa sortie, puis quitte avec son code.
-- `start.mjs` lance l’app dans son propre groupe de processus : Ctrl+C n’atteint que lui, et il relaie le signal à l’app. Electron traite le premier signal comme Cmd+Q ; le suivant tue l’app.
-- Un Cmd+Q pendant un arrêt commencé depuis plus d’une seconde et demie (fenêtre fermée, premier Cmd+Q, signal ou échec) quitte sans attendre un lanceur qui tarde (`[erreur] Le lanceur ne s’est pas encore arrêté…`). Le lanceur arrête alors ses moteurs à la fermeture du canal IPC, comme quand l’app meurt d’un second signal.
-- Si le lanceur s’arrête ou échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app ; sans terminal, une boîte du système la montre. Un lanceur tué par un signal que la fenêtre n’a pas envoyé fait quitter l’app en échec (`[erreur] Lanceur arrêté par …`).
-- Si la page du lanceur ne se charge pas, la fenêtre arrête le lanceur et quitte en échec : `[erreur] Page du lanceur injoignable (ERR_…)`.
-- Une app tuée sans prévenir ferme le canal IPC du lanceur, qui arrête ses moteurs.
-- Deux dossiers ouverts en même temps donnent deux apps, chacune avec son lanceur.
+- Fermer la fenêtre, **Cmd+Q**, **Ctrl+C** dans le terminal, ou un signal (SIGINT, SIGTERM, SIGHUP) au processus de `start.mjs` : l’app et son lanceur quittent. Le service et ses sessions restent, et le terminal le rappelle.
+- `start.mjs` lance l’app dans son propre groupe de processus : Ctrl+C n’atteint que lui, et il relaie le signal à l’app. Electron traite le premier signal comme Cmd+Q ; le suivant tue l’app. Le service est détaché du terminal : Ctrl+C ne l’atteint jamais.
+- Un Cmd+Q pendant une sortie commencée depuis plus d’une seconde et demie quitte sans attendre un lanceur qui tarde (`[error] The launcher is still closing…`).
+- Si le lanceur échoue, la fenêtre se ferme. L’erreur reste dans le terminal qui a lancé l’app ; sans terminal, une boîte du système la montre. Un lanceur tué fait quitter l’app en échec (`[error] Launcher stopped by …`), sans toucher aux sessions.
+- Si la page ne se charge pas ou si le premier moteur refuse de démarrer, l’app quitte en échec. Le service qu’elle venait de démarrer s’arrête, sauf si une autre fenêtre l’utilise.
+- Un service arrêté proprement attend que chaque moteur ait sauvegardé sa session et fermé son Python. Un service tué (`kill -9`) ferme l’entrée de ses moteurs, qui s’arrêtent alors d’eux-mêmes proprement (`--stop-with-stdin`) ; la fenêtre le dit et se ferme.
+- Deux fenêtres donnent deux apps et deux lanceurs, reliés au même service.
+- Le service s’arrête avec la machine ou à la fermeture de la session du système.
 
 ## Tests
 
-`tests/app-bureau.test.ts` vérifie le canal machine du lanceur et les règles de la fenêtre, sans Electron. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
+`tests/app-bureau.test.ts` vérifie le canal machine du lanceur, les règles et les textes de la fenêtre, sans Electron. `tests/service-arriere-plan.test.ts`, `tests/service-fenetres.test.ts` et `tests/service-commande.test.ts` vérifient le service avec de vrais processus, un modèle simulé et des dossiers jetables ; `launchctl` y est toujours simulé. Les tests de `desktop/` vérifient l’icône (jeu `.icns` complet, app empaquetée qui le porte) et lancent la vraie app contre le vrai lanceur et un vrai moteur, sans message au modèle :
 
 ```bash
 npm --prefix desktop test
 ```
 
-Il reconstruit la page, puis vérifie qu’une app ouverte comme depuis le Finder, empaquetée hors du dépôt sous macOS, demande un dossier et y lance la première session. Il vérifie que la fenêtre charge le fil et qu’un lien `target=_blank` n’ouvre aucune fenêtre (le navigateur du système est simulé). Une autre origine est un vrai serveur local : la navigation, une redirection et un cadre vers elle n’y envoient aucune requête. Il vérifie aussi que le presse-papiers et les permissions suivent leurs règles, et que la fermeture, Cmd+Q, Ctrl+C, un signal ou une app tuée arrêtent le lanceur et les processus du moteur (PID vérifiés). Il vérifie enfin les arrêts en échec : lanceur tué, page qui ne se charge pas (port refusé par Chromium, clé absente du terminal), lien refusé, et second Cmd+Q face à un lanceur figé. Le moteur lit le fichier de clés d’`OCTAVE_ENV_FILE`, et l’app empaquetée se construit réseau coupé. Le presse-papiers du système est rendu tel qu’il était. Playwright vient des dépendances de la racine. Comme les autres suites, lancez-le seul sur la machine.
+Il reconstruit la page, puis vérifie qu’une app ouverte comme depuis le Finder, empaquetée hors du dépôt sous macOS, demande un dossier et y lance la première session. Il vérifie que la fenêtre charge le fil et qu’un lien `target=_blank` n’ouvre aucune fenêtre (le navigateur du système est simulé). Une autre origine est un vrai serveur local : la navigation, une redirection et un cadre vers elle n’y envoient aucune requête. Il vérifie aussi que le presse-papiers et les permissions suivent leurs règles, et que la fermeture, Cmd+Q, Ctrl+C, un signal ou une app tuée arrêtent le lanceur sans toucher au service, dont l’arrêt demandé ne laisse rien (PID vérifiés). Il vérifie que l’app rouverte retrouve sa session, que le menu montre et arrête le service, et la question posée après une mise à jour. Les boîtes du système sont remplacées par une ligne au terminal, et `OCTAVE_DESKTOP_ANSWER` y choisit le bouton. Il vérifie enfin les arrêts en échec : lanceur tué, page qui ne se charge pas (port refusé par Chromium, clé absente du terminal), lien refusé, et second Cmd+Q face à un lanceur figé. Le moteur lit le fichier de clés d’`OCTAVE_ENV_FILE`, et l’app empaquetée se construit réseau coupé. Le presse-papiers du système est rendu tel qu’il était. Playwright vient des dépendances de la racine. Comme les autres suites, lancez-le seul sur la machine.
 
 Les essais tournent fenêtre cachée : `OCTAVE_DESKTOP_HIDDEN=1`, réservée aux essais, crée la fenêtre sans jamais l’afficher ni l’activer, et garde l’app hors du Dock sous macOS. Rien ne s’ouvre sur l’écran de qui travaille pendant les essais. La page tourne comme dans une fenêtre affichée (`backgroundThrottling` coupé : minuteries non ralenties, visibilité `visible`) et elle est dessinée : `webContents.capturePage()` la capture. L’essai vérifie que la fenêtre reste cachée, inactive et hors du Dock jusqu’à sa fermeture. Un autre relève l’app auprès de LaunchServices dès son lancement : elle ne passe jamais au premier plan. Sous macOS, son icône paraît quand même un instant dans le Dock (moins de 0,2 s) : le binaire d’Electron s’y déclare avant que `main.mjs` ne tourne, et seule une clé `LSUIElement` de son `Info.plist` l’éviterait. Un seul essai montre la vraie fenêtre, pour regarder l’icône dans le Dock. Il est ignoré par `npm --prefix desktop test` et se lance à la main :
 
@@ -161,6 +226,7 @@ npm --prefix desktop run essai:visible
 - Ouverte depuis le Finder ou le Dock, l’app n’a pas tout le `PATH` du terminal : un outil installé ailleurs que dans les [dossiers ajoutés](#ouvrir-sans-projet) reste introuvable pour l’agent.
 - Pas de signature de développeur ni de notarisation : l’app ne se distribue pas, elle se construit sur la machine qui l’utilise. Déplacée hors du dépôt, elle le retrouve par la commande `octave` installée dans `~/.local/bin` ; sans elle, il lui faut `OCTAVE_HOME`. Recopiez l’app après chaque mise à jour de `desktop/`.
 - Une fenêtre par lanceur.
+- Une session ouverte garde son moteur et son Python jusqu’à son arrêt demandé, même sans fenêtre.
 - `octave --gui` lancé depuis la racine `/` sans `--cwd` s’ouvre aussi sans projet : la page demande un dossier. Le `PATH` et les erreurs restent ceux du terminal.
 - L’installation et `octave update` ne regardent que les versions épinglées de `desktop/`, son binaire d’Electron, et le code et la version d’Electron copiés dans l’app. Un verrou changé seul ne refait pas `npm --prefix desktop ci`, et un `package.mjs` ou un `icon/octave.icns` changé seul ne refait pas l’app : lancez alors `npm --prefix desktop run package`.
-- `start.mjs` tué sans prévenir (SIGKILL) laisse la fenêtre ouverte, dans son propre groupe de processus : la fermer arrête le lanceur et ses moteurs.
+- `start.mjs` tué sans prévenir (SIGKILL) laisse la fenêtre ouverte, dans son propre groupe de processus.

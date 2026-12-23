@@ -598,7 +598,7 @@ function copies(t: TestContext) {
   let dependencies = () => {}, prepared = 0;
   const update = (skip: string[] = []) => updateOctave({ home, environment: gitEnvironment, say: line => lines.push(line), skip, steps: {
     dependencies: () => { calls.push("npm ci"); dependencies(); },
-    prepare: options => { calls.push(["prepare", ...options].join(" ")); return prepared; } } });
+    prepare: options => { calls.push(["prepare", ...options].join(" ")); return prepared; }, service: () => { calls.push("service"); } } });
   const publish = (file: string, content: string, message: string, force = false) => { commit(publisher, file, content, message, force); git(publisher, "push", "--quiet"); };
   return { home, calls, lines, update, publish, head: () => git(home, "rev-parse", "HEAD"),
     setDependencies: (step: () => void) => { dependencies = step; }, setPrepared: (code: number) => { prepared = code; } };
@@ -658,7 +658,7 @@ test("octave update avance main, garde les fichiers non suivis, puis npm ci et b
   assert.equal(readFileSync(join(copy.home, "README.md"), "utf8"), "deux\n");
   assert.equal(readFileSync(join(copy.home, "brouillon.txt"), "utf8"), "non suivi\n");
   assert.equal(readFileSync(join(copy.home, ".env.local"), "utf8"), "CLE=privée\n");
-  assert.deepEqual(copy.calls, ["npm ci", "prepare --sans-gondolin"], "les options de saut vont à bin/prepare.ts");
+  assert.deepEqual(copy.calls, ["npm ci", "prepare --sans-gondolin", "service"], "les options de saut vont à bin/prepare.ts");
   assert.match(copy.lines.at(-1)!, /^Octave is up to date: [0-9a-f]{7} → [0-9a-f]{7}\.$/);
 
   // Une mise à jour interrompue après l'avance rapide : la relance refait dépendances et préparation.
@@ -668,7 +668,7 @@ test("octave update avance main, garde les fichiers non suivis, puis npm ci et b
   assert.throws(() => copy.update(), /npm ci a échoué/);
   copy.setDependencies(() => {});
   copy.update();
-  assert.deepEqual(copy.calls, ["npm ci", "npm ci", "prepare"]);
+  assert.deepEqual(copy.calls, ["npm ci", "npm ci", "prepare", "service"]);
   assert.ok(copy.lines.includes(`Already up to date (${copy.head().slice(0, 7)}).`));
   assert.equal(copy.lines.at(-1), "Octave is up to date.");
 
@@ -688,7 +688,7 @@ test("octave update avance main, garde les fichiers non suivis, puis npm ci et b
   copy.update();
   assert.equal(copy.head(), local);
   assert.ok(copy.lines.includes("main is ahead of origin/main. Nothing to pull."));
-  assert.deepEqual(copy.calls, ["npm ci", "prepare"]);
+  assert.deepEqual(copy.calls, ["npm ci", "prepare", "service"]);
 });
 
 test("octave update lance npm ci avec les dépendances facultatives, puis le bin/prepare.ts récupéré, et rend son code", t => {
