@@ -558,6 +558,7 @@ test("le serveur local ne remet le jeton qu'à la page ouverte par le lanceur", 
 
   assert.deepEqual(parseGuiArgs(["--port", "4100", "--resume", "abc"]), { port: 4100, engine: ["--resume", "abc"] });
   assert.deepEqual(parseGuiArgs([]), { port: undefined, engine: [] });
+  assert.deepEqual(parseGuiArgs(["--choose-folder", "--effort", "low"]), { port: undefined, chooseFolder: true, engine: ["--effort", "low"] });
   for (const args of [["--navigateur"], ["--no-open"], ["--link-json"], ["--allow-origin", "https://ailleurs.test"], ["--serve"], ["--port", "99999"], ["--port"]]) assert.throws(() => parseGuiArgs(args), /Usage/);
 });
 

@@ -12,7 +12,7 @@ import { ENGINE_WORKER } from "./engine-worker.ts";
 import { SESSION_ID } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
-export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string }
+export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string; /** Aucun projet choisi : la page n'a pas de session à montrer. */ waiting?: true }
 /** Ce que la page peut demander au lanceur, une fois authentifiée par son secret. */
 export interface Supervisor {
   home(engine: string): Promise<unknown>;
@@ -34,7 +34,7 @@ export interface GuiServer {
    * Lien d'ouverture avec une clé à usage unique, portée par le fragment : elle ne part dans aucune requête d'URL.
    * La clé ouvre le moteur `engine`. Chaque page ou worker ne joint que son moteur.
    */
-  mintLink(engine: string): string;
+  mintLink(engine: string, address?: string): string;
   close(): Promise<void>;
 }
 
@@ -149,7 +149,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     const launcher = randomBytes(32).toString("hex");
     pages.set(launcher, engineId);
     if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!);
-    json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}) }, engineId);
+    json(response, { url: engine.url, token: engine.token, ...(fields.engine ? { reopen } : {}), ...(options.supervisor ? { launcher } : {}), ...(engine.waiting ? { waiting: true } : {}) }, engineId);
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
@@ -214,12 +214,12 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       refuse(response, 422, error instanceof Error && error.message ? error.message : "Could not start.");
     }
   }
-  function mint(engine: string, origin = origins[0]!): string {
+  function mint(engine: string, origin = origins[0]!, page?: string): string {
     const key = randomBytes(32).toString("hex");
     keys.set(key, { expires: Date.now() + KEY_TTL_MS, engine });
     if (keys.size > MAX_KEYS) keys.delete(keys.keys().next().value!);
     const sessionId = options.engine(engine)?.sessionId;
-    const address = sessionId && SESSION_ID.test(sessionId) ? `/sessions/${sessionId}` : `/?moteur=${encodeURIComponent(engine)}`;
+    const address = page ?? (sessionId && SESSION_ID.test(sessionId) ? `/sessions/${sessionId}` : `/?moteur=${encodeURIComponent(engine)}`);
     return `${origins.includes(origin) ? origin : origins[0]}${address}#cle=${key}`;
   }
 
@@ -294,7 +294,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   return {
     port, origins,
-    mintLink: engine => mint(engine),
+    mintLink: (engine, address) => mint(engine, undefined, address),
     close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),
   };
 }

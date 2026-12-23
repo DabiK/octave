@@ -4,6 +4,7 @@ import type { Settings } from "../protocol/frames.ts";
 import type { Home as HomeData, Launcher } from "../protocol/launcher.ts";
 import { EFFORT_CHOICES, EffortSelect, ModelSelect, effortLabel } from "../components/providers/Providers.tsx";
 import { ChevronDown, Folder, Prompt, Send } from "../components/content/icons.tsx";
+import { FolderChoice } from "./FolderChoice.tsx";
 
 /** Premiers messages proposés à qui n'a encore rien demandé : nom, ce qu'on y voit, message. */
 const STARTERS = [
@@ -36,6 +37,7 @@ export function Home({ launcher, home, settings, error, onRefresh, justSetUp }: 
   const picker = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const path = useRef<HTMLInputElement>(null);
+  const answered = useRef(false);
   // Demande de fenêtre en cours : l'abandonner ferme la fenêtre, y compris quand on quitte l'accueil.
   const picking = useRef<AbortController | undefined>(undefined);
   useEffect(() => { if (!folder && home?.current) setFolder(home.current); }, [home?.current]);
@@ -78,6 +80,11 @@ export function Home({ launcher, home, settings, error, onRefresh, justSetUp }: 
     catch (cause) { setFailure(reason(cause, "Could not start session.")); }
     finally { setBusy(undefined); }
   };
+
+  // Une fois un dossier choisi, vider son chemin pour en saisir un autre ne ramène pas à la question.
+  if (folder) answered.current = true;
+  if (home?.choosing && !answered.current) return <FolderChoice folders={home.folders} picking={busy === "pick"} failure={failure} unread={error} onRetry={onRefresh} onPick={() => void pick()}
+    onCancel={() => picking.current?.abort()} onChoose={path => { setFolder(path); setFailure(undefined); setTyping(false); }} />;
 
   const defaults = home?.defaults;
   const recent = home?.folders ?? [];

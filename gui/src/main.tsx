@@ -68,7 +68,7 @@ function prepare(id: string, granted: Access, session?: string) {
     onFrame: frame => store.receive(frame), onStatus: status => store.setConnection(status), onReset: () => store.reset(),
   });
   const launcher = granted.launcher ? createLauncher(granted.launcher, switchSession, beginOpening) : undefined;
-  return { engine: id, store, client, launcher };
+  return { engine: id, store, client, launcher, waiting: granted.waiting };
 }
 
 function show(next: ReturnType<typeof prepare>, initialSession?: string, matched = true) {

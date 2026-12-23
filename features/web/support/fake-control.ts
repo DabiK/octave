@@ -163,6 +163,9 @@ export function bindControl(world: OctaveWorld, model: string, connections: Reco
   return control;
 }
 
+/** Connexions des réglages du scénario, s'il en a préparé : tous les moteurs d'un lanceur partagent les mêmes. */
+export const connectionsOf = (world: OctaveWorld): Record<string, Connection> | undefined => controls.get(world)?.connections;
+
 export function controlOf(world: OctaveWorld): FakeControl {
   const control = controls.get(world);
   if (!control) throw new Error("Aucun réglage du moteur : ajoutez l'étape qui le prépare.");

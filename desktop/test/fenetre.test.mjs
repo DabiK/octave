@@ -30,7 +30,7 @@ function sandbox(t) {
   const env = { ...process.env, HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions"), PI_MODEL: "",
     OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: envFile, OCTAVE_DESKTOP_HIDDEN: "1" };
   // Sans OCTAVE_NODE ni OCTAVE_HOME, la fenêtre prend node du PATH et le dépôt qui contient desktop/.
-  for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "ELECTRON_RUN_AS_NODE"]) delete env[name];
+  for (const name of ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_DESKTOP_ENTRY", "ELECTRON_RUN_AS_NODE"]) delete env[name];
   return { root, project, env, envFile, profile: join(root, "profil") };
 }
 
@@ -254,6 +254,76 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et arrête lanceur, 
   assert.deepEqual(await allGone(pids), [], "aucun processus de la fenêtre ne survit");
 });
 
+/** L'environnement que launchd donne à une app : PATH du système, et la commande octave installée pour retrouver Node. */
+function finderSandbox(box) {
+  mkdirSync(join(box.root, ".local", "bin"), { recursive: true });
+  writeFileSync(join(box.root, ".local", "bin", "octave"), `#!/bin/sh\nOCTAVE_HOME='${dirname(desktop)}'\nOCTAVE_NODE='${process.execPath}'\n`);
+  return { ...box.env, HOME: box.root, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+}
+
+/** Sous macOS, l'app empaquetée hors du dépôt, comme copiée dans /Applications : seule la commande installée la ramène au dépôt. */
+function copiedApp(box) {
+  if (process.platform !== "darwin") return [electron, desktop];
+  execFileSync(process.execPath, [join(desktop, "package.mjs"), "--out", join(box.root, "Applications")], { stdio: ["ignore", "ignore", "pipe"] });
+  return [join(box.root, "Applications", `Octave-darwin-${process.arch}`, "Octave.app", "Contents", "MacOS", "Octave")];
+}
+
+test("ouverte comme depuis le Finder, l'app demande un dossier puis y lance la première session", timeout, async t => {
+  const box = sandbox(t);
+  // Dossier courant `/`, sans le node d'un gestionnaire de versions. La commande octave installée le connaît.
+  const env = finderSandbox(box);
+  const [executablePath, ...entry] = copiedApp(box);
+  const app = await _electron.launch({ executablePath, args: [`--user-data-dir=${box.profile}`, ...entry], cwd: "/", env, timeout: 60_000 });
+  const child = app.process();
+  const exited = new Promise(done => child.once("exit", code => done(code)));
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+  const page = await app.firstWindow();
+  await page.waitForURL(/\/sessions\/new$/, { timeout: 60_000 });
+  // Aucun fournisseur dans ces réglages jetables : la bienvenue vient d'abord, sans attendre de projet.
+  await page.getByRole("button", { name: "Set up Octave", exact: true }).click({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Later", exact: true }).click();
+  await page.getByRole("heading", { name: "Choose a folder to work in", exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Enter a path…", exact: true }).click();
+  await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(box.project);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByRole("region", { name: "Home", exact: true }).getByRole("button", { name: "New session", exact: true }).click();
+  await threadPage(app);
+  const { tree, engines } = harnessProcesses(child);
+  assert.equal(engines.length, 2, "le moteur d'attente et celui du projet");
+  await app.evaluate(({ app }) => app.quit());
+  assert.equal(await exited, 0);
+  assert.deepEqual(await allGone(tree.map(row => row.pid)), []);
+});
+
+test("sans terminal, toute fermeture en échec s'explique dans une boîte du système", timeout, async t => {
+  const box = sandbox(t), env = finderSandbox(box);
+  const open = (args, more = {}) => {
+    const child = spawn(electron, [`--user-data-dir=${box.profile}`, desktop, ...args], { cwd: "/", env: { ...env, ...more }, stdio: ["ignore", "pipe", "pipe"] });
+    const output = { stderr: "" }, exited = new Promise(done => child.once("exit", code => done(code)));
+    child.stderr.on("data", chunk => { output.stderr += chunk; });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+    return { child, output, exited };
+  };
+  const failed = open(["--model", "openai/modele-inexistant"]);
+  assert.notEqual(await failed.exited, 0);
+  assert.match(failed.output.stderr, /\[dialog\] Octave stopped: .*openai\/modele-inexistant/);
+
+  const unreachable = open(["--port", String(await unsafePort())]);
+  assert.equal(await unreachable.exited, 1);
+  assert.match(unreachable.output.stderr, /\[dialog\] Octave could not start: Could not reach the launcher page \(ERR_UNSAFE_PORT\)\./);
+  // OCTAVE_HOME réglé pour les apps du Finder (launchctl setenv) ne les prive ni de Node ni de la boîte.
+  const refused = open([], { OCTAVE_HOME: fakeHome(box, REFUSED_LINK_LAUNCHER) });
+  assert.equal(await refused.exited, 1);
+  assert.match(refused.output.stderr, /\[dialog\] Octave could not start: The window rejected the link supplied by the launcher\./);
+  assert.doesNotMatch(unreachable.output.stderr + refused.output.stderr, /#cle=[^…]|secret-essai/);
+
+  const killed = open([]);
+  const tree = await engineStarted(t, killed);
+  process.kill(tree.find(row => row.command.includes("gui/server/launch.ts")).pid, "SIGKILL");
+  assert.equal(await killed.exited, 1);
+  assert.match(killed.output.stderr, /\[dialog\] Octave stopped: The launcher was stopped by SIGKILL\./);
+});
+
 test("Cmd+Q attend l'arrêt du lanceur et de ses moteurs avant de quitter", timeout, async t => {
   const box = sandbox(t);
   const { app, child, exited } = await launch(t, box, ["--compaction", "off"]);
@@ -363,7 +433,7 @@ function fakeHome(box, source) {
 }
 
 /** Lanceur de remplacement qui écrit ce qu'il reçoit de l'environnement, puis s'arrête avec le code 3. */
-const ENV_LAUNCHER = `const names = ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_ENV_FILE", "ELECTRON_RUN_AS_NODE"];
+const ENV_LAUNCHER = `const names = ["OCTAVE_NODE", "OCTAVE_HOME", "OCTAVE_ENV_FILE", "OCTAVE_DESKTOP_ENTRY", "ELECTRON_RUN_AS_NODE"];
 process.stderr.write("ENV " + JSON.stringify(Object.fromEntries(names.map(name => [name, process.env[name] ?? null]))) + "\\n");
 process.exit(3);
 `;
@@ -373,11 +443,13 @@ test("le point d'entrée donne au lanceur le Node, le dépôt et ses clés, et r
   box.env.OCTAVE_HOME = fakeHome(box, ENV_LAUNCHER);
   box.env.ELECTRON_RUN_AS_NODE = "1";
   delete box.env.OCTAVE_ENV_FILE;
-  const entry = startEntry(box);
+  // Depuis la racine, comme une app du Finder : le point d'entrée dit qu'un terminal est là, et sa marque ne va pas plus loin.
+  const entry = startEntry(box, [], { cwd: "/" });
   assert.deepEqual(await entry.exited, { code: 3, signal: null }, entry.output.stderr);
   const line = entry.output.stderr.split("\n").find(text => text.startsWith("ENV "));
   assert.deepEqual(JSON.parse(line.slice(4)), { OCTAVE_NODE: process.execPath, OCTAVE_HOME: box.env.OCTAVE_HOME,
-    OCTAVE_ENV_FILE: join(box.env.OCTAVE_HOME, ".env.local"), ELECTRON_RUN_AS_NODE: null }, "les clés du dépôt, jamais celles du projet");
+    OCTAVE_ENV_FILE: join(box.env.OCTAVE_HOME, ".env.local"), OCTAVE_DESKTOP_ENTRY: null, ELECTRON_RUN_AS_NODE: null }, "les clés du dépôt, jamais celles du projet");
+  assert.doesNotMatch(entry.output.stderr, /\[dialog\]/, "l'erreur reste au terminal");
 });
 
 test("le point d'entrée résout OCTAVE_NODE, OCTAVE_HOME et OCTAVE_ENV_FILE depuis le dossier de la commande", timeout, async t => {

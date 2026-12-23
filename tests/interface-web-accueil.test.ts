@@ -132,6 +132,27 @@ test("l'accueil liste les dossiers et les sessions récents tirés des journaux"
   assert.ok(parseHome({ ...home, live: [] }), "la page lit la réponse du lanceur");
 });
 
+test("sans projet, le moteur d'attente ne propose ni son dossier ni sa session", { timeout: 60_000 }, async t => {
+  const root = temporary(t), project = join(root, "projet"), settings = join(root, "auth");
+  mkdirSync(project);
+  const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
+    HARNESS_AUTH_DIR: settings, HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings, environment, envFile: join(root, "absent.env") });
+  t.after(async () => { await engines.stop("SIGKILL"); });
+  // Rien à reprendre sans projet : le moteur d'attente démarre quand même.
+  const waiting = engines.launchWaiting(["--resume"]);
+  await waiting.ready;
+  assert.ok(waiting.folder.startsWith(settings), "son dossier reste dans les réglages privés");
+  assert.equal(statSync(waiting.folder).mode & 0o777, 0o700);
+  const home = parseHome(await engines.home("principal"))!;
+  assert.deepEqual([home.choosing, home.current, home.currentSession, home.live, home.folders, home.sessions], [true, undefined, undefined, [], [], []]);
+  assert.deepEqual([engines.access()?.id, engines.access()?.waiting], ["principal", true], "la page sait qu'elle attend avant toute liste");
+  const id = await engines.start({ folder: project });
+  assert.deepEqual([engines.access()?.id, engines.access()?.waiting], [id, undefined], "recharger les réglages rejoint la session ouverte, pas l'attente");
+  const chosen = parseHome(await engines.home(id))!;
+  assert.deepEqual([chosen.choosing, chosen.current, chosen.live.length, chosen.folders.map(folder => folder.path)], [undefined, project, 1, [project]]);
+});
+
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {
   const root = temporary(t), project = join(root, "projet");
   mkdirSync(project);

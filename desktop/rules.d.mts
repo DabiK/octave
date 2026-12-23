@@ -5,7 +5,11 @@ export function navigationAllowed(origin: string | undefined, url: string): bool
 export function externalLink(url: string): string | undefined;
 export function permissionAllowed(origin: string | undefined, permission: string, requesting: string, isMainFrame: boolean): boolean;
 export function windowArgs(argv: readonly string[], defaultApp: boolean | undefined): { folder?: string; launcher: string[] };
-export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean): string | undefined;
+export function findHome(env: Record<string, string | undefined>, start: string, exists: (path: string) => boolean, installed?: string): string | undefined;
+export function installedCommand(script: string | undefined): { home?: string; node?: string };
+export function finderEnvironment(env: Record<string, string | undefined>, user: string, installed: { node?: string }, exists: (path: string) => boolean): Record<string, string | undefined>;
+export function openedFromFinder(cwd: string, env: Record<string, string | undefined>): boolean;
+export function launcherFailure(code: number | null, signal: string | null, reason: string | undefined): string | undefined;
 export function nodeCommand(env: Record<string, string | undefined>): string;
 export function maskKey(text: unknown): string;
-export function workFolder(folder: string | undefined, cwd: string): string;
+export function workFolder(folder: string | undefined, cwd: string): string | undefined;

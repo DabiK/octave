@@ -45,6 +45,8 @@ export class OctaveWorld extends World {
   /** Dossier réel du projet de la page, isolé par scénario et commun à ses moteurs successifs. */
   project?: string;
   withoutLauncher = false;
+  /** App ouverte sans projet : le moteur de la page attend qu'on choisisse un dossier. */
+  withoutProject = false;
   supervisor?: Supervisor;
   /** Options du contexte Chromium (thème, stockage…), à régler avant l'ouverture. */
   contextOptions: BrowserContextOptions = {};
@@ -54,7 +56,7 @@ export class OctaveWorld extends World {
   engines = new Map<string, FakeEngine>();
   resolveEngine(id = "principal"): EngineAccess | undefined {
     const engine = this.engines.get(id);
-    return engine?.access && { ...engine.access, id, sessionId: engine.log.identity.sessionId };
+    return engine?.access && { ...engine.access, id, sessionId: engine.log.identity.sessionId, ...(this.withoutProject && id === "principal" ? { waiting: true as const } : {}) };
   }
   engineForSession(session: string): string | undefined {
     const live = [...this.engines].filter(([, engine]) => engine.access);
@@ -77,7 +79,9 @@ export class OctaveWorld extends World {
     this.page = await this.context.newPage();
     await this.beforeOpen?.(this.page);
     this.octave = new OctavePage(this.page);
-    await this.octave.goto(this.gui.mintLink("principal"));
+    // Sans projet, le lien mène à l'accueil : aucune zone de saisie de session à attendre.
+    if (this.withoutProject) await this.page.goto(this.gui.mintLink("principal", "/sessions/new"));
+    else await this.octave.goto(this.gui.mintLink("principal"));
     return this.octave;
   }
 

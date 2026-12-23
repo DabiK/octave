@@ -69,7 +69,8 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   const out: SessionEntry[] = [];
   const currentRow = home?.sessions.find(session => session.id === currentId);
   const currentOrigin = continuesConversation(state) ? state.session?.resumedFrom : undefined;
-  if (currentId) {
+  // Sans projet choisi, la session de la page n'est qu'une attente : elle ne se propose pas.
+  if (currentId && !home?.choosing) {
     // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
     const folder = trimFolder(state.session?.cwd || home?.current || currentRow?.folder || "");
     const title = home?.currentName || currentRow?.name || (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "New session";
@@ -112,7 +113,7 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
     if (entry.kind === "current" || entry.id === keep || target.entries.length < limit + Number(target.current)) target.entries.push(entry);
   }
   // Le dossier de la page vient en tête même quand la recherche écarte sa session.
-  const currentFolder = trimFolder(state.session?.cwd || home?.current || "");
+  const currentFolder = home?.choosing ? "" : trimFolder(state.session?.cwd || home?.current || "");
   if (currentFolder && groups.has(currentFolder)) groups.get(currentFolder)!.current = true;
   return [...groups.values()]
     .filter(found => !words.length || found.entries.length > 0 || containsAll(found.name, words))

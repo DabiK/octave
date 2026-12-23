@@ -49,6 +49,7 @@ import type { Route, SessionRoute, View } from "./route.ts";
 
 interface Props {
   generation: number; engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
+  /** Moteur d'attente d'une app ouverte sans projet. */ waiting?: true;
   theme?: ThemeControl; sidebar?: SidebarWidthControl; detailWidth?: DetailWidthControl; widgetScale?: WidgetScaleControl;
 }
 
@@ -72,7 +73,7 @@ function useSidebarChanges(store: Store) {
 }
 
 export function App(props: Props) {
-  const { store, generation, sidebar, launcher, matched, initialSession } = props;
+  const { store, generation, sidebar, launcher, matched, initialSession, waiting: withoutProject } = props;
   useSidebarChanges(store);
   const { state, connection } = store;
   const route = usePageRoute(matched, state.session?.id);
@@ -95,11 +96,13 @@ export function App(props: Props) {
   const [listing, setListing] = useState<{ source: Launcher; data: HomeData }>();
   // Garder la liste pendant la relecture des dossiers. Les informations du dossier et du nom
   // courants appartiennent au moteur et ne doivent jamais venir du précédent.
-  const home = useMemo(() => {
-    if (!listing || listing.source === launcher) return listing?.data;
+  const home = useMemo((): HomeData | undefined => {
+    // Avant toute réponse du lanceur, la page sait par son accès qu'elle n'a pas de projet : sa session d'attente ne se montre jamais.
+    if (!listing) return withoutProject ? { folders: [], sessions: [], live: [], choosing: true } : undefined;
+    if (listing.source === launcher) return listing.data;
     const row = listing.data.sessions.find(item => item.id === sessionId);
-    return { ...listing.data, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder };
-  }, [listing, launcher, sessionId, state.session?.cwd]);
+    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder };
+  }, [listing, launcher, sessionId, state.session?.cwd, withoutProject]);
   // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
   const drafts = useRef(new Map<string, Map<string, FileDraft>>());
   const fileDrafts = useMemo(() => (sessionId && drafts.current.get(sessionId)) || new Map<string, FileDraft>(), [sessionId]);
@@ -129,6 +132,9 @@ export function App(props: Props) {
   const turn = state.session?.activity === "turn";
   useEffect(() => { if (!turn || !home || listing?.source !== launcher) readHome(); }, [launcher, turn]);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
+  // Sans projet, la page n'a pas de session à montrer : toute adresse qui y mène demande un dossier.
+  const waiting = home?.choosing && (route.page === "root" || (route.page === "session" && route.sessionId === sessionId));
+  useLayoutEffect(() => { if (waiting) navigate({ page: "home" }, { replace: true, automatic: true }); }, [waiting]);
   const openSettings = () => navigate({ page: "settings" });
   const openThread = (agent?: string, id = sessionId) => {
     if (id) navigate({ page: "session", sessionId: id, view: "thread", agentId: agent === "main" ? undefined : agent });

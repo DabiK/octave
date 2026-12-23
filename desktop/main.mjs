@@ -1,11 +1,13 @@
 // Fenêtre de bureau d'Octave. Electron ne fait que la fenêtre : le lanceur (gui/server/launch.ts) et ses moteurs tournent
 // sur le vrai Node, qu'il lance dans le dossier de travail. Ce processus n'importe aucun code du dépôt.
 // La page affiche des widgets écrits par l'agent : fenêtre isolée, navigation bornée à l'origine du lanceur, permissions refusées.
-import { app, BrowserWindow, Menu, session, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { externalLink, findHome, launcherLink, maskKey, navigationAllowed, nodeCommand, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
+import { createInterface } from "node:readline";
+import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -28,26 +30,62 @@ let quittingSince = 0, failure;
 /** Un Cmd+Q venu ce délai après la première demande d'arrêt (fermeture, Cmd+Q, signal, échec) quitte sans attendre le lanceur. Plus tôt, c'est la même demande, faite deux fois. */
 const FORCE_AFTER_MS = 1500;
 
+/** Ouverte depuis le Finder ou le Dock : dossier courant `/`, PATH du système, et personne pour lire le terminal. */
+const finder = openedFromFinder(process.cwd(), process.env);
+// Propre à cette fenêtre : une app ouverte depuis une session d'Octave ne doit pas en hériter.
+delete process.env.OCTAVE_DESKTOP_ENTRY;
 const fail = message => process.stderr.write(`[error] ${maskKey(message)}\n`);
+/** Sans terminal, une boîte du système dit pourquoi l'app se ferme. Cachée pour les essais, elle s'écrit au terminal. */
+function explain(title, message) {
+  if (!finder) return;
+  if (hidden) process.stderr.write(`[dialog] ${title}: ${maskKey(message)}\n`);
+  else dialog.showErrorBox(title, maskKey(message));
+}
+/** Échec avant la fenêtre : l'app quitte aussitôt. */
+function quitWith(code, message) {
+  fail(message);
+  explain("Octave could not start", message);
+  app.exit(code);
+}
+/** Échec fenêtre ou lanceur ouverts : le lanceur s'arrête d'abord. */
+function stopWith(message) {
+  fail(message);
+  explain("Octave could not start", message);
+  stop(1);
+}
 // Les avertissements de Node et d'Electron (« Failed to load URL … ») passent au terminal sans la clé du lien.
 process.removeAllListeners("warning");
 process.on("warning", warning => process.stderr.write(`${warning.name}: ${maskKey(warning.message)}\n`));
 
 function prepare() {
   const options = windowArgs(process.argv, process.defaultApp);
-  const home = findHome(process.env, app.getAppPath(), existsSync);
-  if (!home) throw new Error("Octave repository not found. Set OCTAVE_HOME.");
+  const installed = finder ? installedCommand(readInstalled()) : {};
+  const home = findHome(process.env, app.getAppPath(), existsSync, installed.home);
+  if (!home) throw new Error("Octave repository not found. Run scripts/install.sh or set OCTAVE_HOME.");
   const folder = workFolder(options.folder, process.cwd());
-  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`Working folder not found: ${folder}`);
-  return { node: nodeCommand(process.env), launch: join(home, "gui/server/launch.ts"), folder, args: options.launcher };
+  if (folder !== undefined && (!existsSync(folder) || !statSync(folder).isDirectory())) throw new Error(`Working folder not found: ${folder}`);
+  // Comme start.mjs, qui ne passe pas par ici : les clés du dépôt, jamais celles du dossier courant.
+  const env = finder ? { OCTAVE_ENV_FILE: join(home, ".env.local"), ...finderEnvironment(process.env, homedir(), installed, existsSync) } : process.env;
+  return { node: nodeCommand(env), launch: join(home, "gui/server/launch.ts"), env,
+    ...(folder === undefined ? { folder: homedir(), args: ["--choose-folder", ...options.launcher] } : { folder, args: options.launcher }) };
+}
+
+/** Texte de la commande `octave` installée, si elle existe. */
+function readInstalled() {
+  try { return readFileSync(join(homedir(), ".local/bin/octave"), "utf8"); } catch { return undefined; }
 }
 
 /** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. */
-function startLauncher({ node, launch, folder, args }) {
-  launcher = spawn(node, [launch, ...args], { cwd: folder, env: process.env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+function startLauncher({ node, launch, folder, args, env }) {
+  launcher = spawn(node, [launch, ...args], { cwd: folder, env, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
+  // Sans terminal, la dernière erreur du lanceur explique la fermeture.
+  let reason;
+  if (launcher.stderr) createInterface({ input: launcher.stderr }).on("line", line => {
+    process.stderr.write(`${line}\n`);
+    reason = /^\[error\] (.+)$/.exec(line)?.[1] ?? reason;
+  });
   launcher.once("error", error => {
-    fail(`Could not start ${node} (${error.message}). Set OCTAVE_NODE to Node.js 24 or later.`);
-    app.exit(1);
+    quitWith(1, `Could not start ${node} (${error.message}). Set OCTAVE_NODE to Node.js 24 or later.`);
   });
   launcher.once("exit", (code, signal) => {
     // Arrêté à la demande ou de lui-même (échec, moteurs arrêtés) : la fenêtre se ferme, l'erreur est au terminal.
@@ -55,12 +93,20 @@ function startLauncher({ node, launch, folder, args }) {
     quitting = true;
     if (code === null && !requested) fail(`Launcher stopped by ${signal}.`);
     if (window && !window.isDestroyed()) window.destroy();
-    app.exit(failure ?? code ?? (requested ? 0 : 1));
+    const leave = () => {
+      const failed = requested ? undefined : launcherFailure(code, signal, reason);
+      if (failed) explain("Octave stopped", failed);
+      app.exit(failure ?? code ?? (requested ? 0 : 1));
+    };
+    // Sa dernière erreur peut arriver juste après sa sortie : l'attendre, sans rester bloqué si un de ses enfants garde le canal.
+    if (!launcher.stderr || launcher.stderr.closed) { leave(); return; }
+    const late = setTimeout(leave, 500);
+    launcher.stderr.once("close", () => { clearTimeout(late); leave(); });
   });
   launcher.once("message", message => {
     if (quitting) return;
     const link = launcherLink(message);
-    if (!link) { fail("The window rejected the link supplied by the launcher."); stop(1); return; }
+    if (!link) { stopWith("The window rejected the link supplied by the launcher."); return; }
     origin = new URL(link).origin;
     openWindow(link);
   });
@@ -79,8 +125,7 @@ function openWindow(link) {
   // Une autre navigation de la page remplace le premier chargement (ERR_ABORTED) : ce n'est pas un échec.
   window.loadURL(link).catch(error => {
     if (quitting || error.code === "ERR_ABORTED") return;
-    fail(`Could not reach the launcher page (${error.code ?? "unknown error"}).`);
-    stop(1);
+    stopWith(`Could not reach the launcher page (${error.code ?? "unknown error"}).`);
   });
 }
 
@@ -127,7 +172,7 @@ app.on("before-quit", event => {
 app.on("window-all-closed", () => stop());
 
 let plan;
-try { plan = prepare(); } catch (error) { fail(error.message); app.exit(2); }
+try { plan = prepare(); } catch (error) { quitWith(2, error.message); }
 
 if (plan) {
   app.whenReady().then(() => {
