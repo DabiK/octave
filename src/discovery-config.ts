@@ -12,14 +12,19 @@ export function discoveryConfigPath(home = installation): string {
   return join(home, ".harness-state", "discovery", "enabled.json");
 }
 
-export function discoveryEnabled(home?: string): boolean {
+/** The saved choice, or undefined if nobody has turned Discover on or off yet. */
+export function discoveryChoice(home?: string): boolean | undefined {
   const path = discoveryConfigPath(home);
   try {
     const info = statSync(path);
-    if (!info.isFile() || info.size > 4096) return false;
+    if (!info.isFile() || info.size > 4096) return undefined;
     const config = JSON.parse(readFileSync(path, "utf8"));
-    return config?.version === 1 && config.enabled === true;
+    return config?.version === 1 && typeof config.enabled === "boolean" ? config.enabled : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function discoveryEnabled(home?: string): boolean {
+  return discoveryChoice(home) === true;
 }

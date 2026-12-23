@@ -120,7 +120,8 @@ def main(*, build=False, disable=False, check=False):
     marker = d.INDEX.with_name("enabled.json")
     with _exclusive(d.BUNDLE.parent if build else marker.parent):
         if disable:
-            marker.unlink(missing_ok=True)
+            # Stored rather than removed: the installer tells a refusal from a choice nobody has made.
+            _publish(marker, b'{"version":1,"enabled":false}\n')
             print("Discovery disabled for new sessions. The model and index remain installed.")
             return
         _install_index(build)

@@ -371,7 +371,9 @@ function fakeInstallation(t: TestContext) {
   const root = temporary(t), copy = join(root, "octave"), tools = join(root, "node-bin"), log = join(root, "journal");
   mkdirSync(join(copy, "scripts"), { recursive: true });
   mkdirSync(join(copy, "bin"));
+  mkdirSync(join(copy, "src"));
   copyFileSync(installer, join(copy, "scripts/install.sh"));
+  copyFileSync(join(repo, "src/discovery-config.ts"), join(copy, "src/discovery-config.ts"));
   writeFileSync(join(copy, "bin/prepare.ts"), `import { appendFileSync } from "node:fs";
 appendFileSync(process.env.JOURNAL, "prepare " + JSON.stringify([process.cwd(), ...process.argv.slice(2)]) + "\\n");
 console.log("Bilan factice");
@@ -381,18 +383,39 @@ process.exitCode = Number(process.env.BILAN ?? 0);
   symlinkSync(process.execPath, join(tools, "node"));
   writeFileSync(join(tools, "npm"), `#!/bin/sh
 echo "npm $*" >> "$JOURNAL"
+if [ "$1" = ci ] && [ -n "$ENABLED_MEANWHILE" ]; then echo '{"version":1,"enabled":true}' > .harness-state/discovery/enabled.json; fi
 if [ "$*" = "run disable:discovery" ]; then
   if [ -n "$DISCOVERY_STATUS" ]; then exit "$DISCOVERY_STATUS"; fi
-  rm -f .harness-state/discovery/enabled.json
+  mkdir -p .harness-state/discovery && echo '{"version":1,"enabled":false}' > .harness-state/discovery/enabled.json
 fi
-if [ "$*" = "run setup:discovery" ] && [ -n "$DISCOVERY_STATUS" ]; then exit "$DISCOVERY_STATUS"; fi
+if [ "$*" = "run setup:discovery" ]; then
+  if [ -n "$DISCOVERY_STATUS" ]; then exit "$DISCOVERY_STATUS"; fi
+  mkdir -p .harness-state/discovery && echo '{"version":1,"enabled":true}' > .harness-state/discovery/enabled.json
+fi
 `, { mode: 0o755 });
   writeFileSync(join(tools, "uv"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  const run = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync("/bin/bash", [join(copy, "scripts/install.sh"), ...args], { cwd: root, encoding: "utf8", timeout: 30_000,
+  const options = (env: NodeJS.ProcessEnv) => ({ cwd: root, encoding: "utf8" as const, timeout: 30_000,
     env: { PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`, HOME: root, OCTAVE_BIN_DIR: join(root, "bin"), JOURNAL: log, ...env } });
+  const run = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync("/bin/bash", [join(copy, "scripts/install.sh"), ...args], options(env));
+  /** La même commande dans un vrai terminal : répond dès que la question s'affiche, sinon laisse faire. */
+  const answer = (reply: string, env: NodeJS.ProcessEnv = {}) => spawnSync(join(repo, ".venv/bin/python"), ["-c", `import os, pty, sys
+seen, sent = b"", False
+def read(fd):
+    global seen, sent
+    data = os.read(fd, 1024)
+    seen += data
+    if not sent and b"[y/N]" in seen:
+        sent = True
+        marker = os.environ.get("ENABLED_AT_PROMPT")
+        if marker:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            open(marker, "w").write('{"version":1,"enabled":true}')
+        os.write(fd, sys.argv[1].encode())
+    return data
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(["/bin/bash", sys.argv[2]], read)))`, reply, join(copy, "scripts/install.sh")], options(env));
   const journal = () => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
-  return { root, copy, log, run, journal };
+  return { root, copy, log, run, answer, journal };
 }
 
 test("install.sh passe ses options de saut à bin/prepare.ts, en dernier, et sort avec le code de son bilan", { timeout: 30_000 }, t => {
@@ -425,8 +448,8 @@ test("install.sh passe ses options de saut à bin/prepare.ts, en dernier, et sor
   assert.ok(!existsSync(join(root, "bin")), "rien d'écrit");
 });
 
-test("install.sh annonce le modèle avant tout téléchargement et désactive la recherche uniquement après une réinstallation réussie", { timeout: 30_000 }, t => {
-  const { copy, run, journal } = fakeInstallation(t);
+test("install.sh garde le choix enregistré pour la recherche quand on le relance, activée ou non", { timeout: 30_000 }, t => {
+  const { copy, run, answer, journal } = fakeInstallation(t);
   const help = run(["--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /--with-discovery.*off by default/i);
@@ -443,17 +466,81 @@ test("install.sh annonce le modèle avant tout téléchargement et désactive la
   assert.equal(run(["--offline"]).status, 0);
   assert.ok(existsSync(marker));
   assert.deepEqual(journal(), []);
-  assert.equal(run([], { BILAN: "3" }).status, 3);
-  assert.ok(existsSync(marker));
-  const locked = run([], { DISCOVERY_STATUS: "7" });
-  assert.equal(locked.status, 7, "respecter le verrou d’une installation en cours");
-  assert.ok(existsSync(marker));
-  const disabled = run([]);
-  assert.equal(disabled.status, 0, disabled.stderr);
-  assert.match(disabled.stdout, /Discover.*off.*--with-discovery/i);
-  assert.ok(!existsSync(marker));
+  for (const [enabled, message] of [[true, /Discover stays on/], [false, /Discover stays off.*--with-discovery/]] as const) {
+    const saved = JSON.stringify({ version: 1, enabled });
+    writeFileSync(marker, saved);
+    // FORCE_COLOR colore ce que Node affiche : le choix doit rester lisible.
+    for (const again of [run([]), answer("y\n"), run([], { FORCE_COLOR: "1" }), answer("\n", { FORCE_COLOR: "1" })]) {
+      assert.equal(again.status, 0, again.stderr);
+      assert.match(again.stdout, message);
+      assert.doesNotMatch(again.stdout, /\[y\/N\]/, "un choix enregistré n'est pas redemandé");
+      assert.equal(readFileSync(marker, "utf8"), saved);
+    }
+  }
   assert.equal(readFileSync(index, "utf8"), "cached");
-  assert.ok(!journal().includes("npm run setup:discovery"));
+  assert.ok(!journal().some(line => /discovery/.test(line)), "ni activation ni désactivation");
+});
+
+test("install.sh propose la recherche une fois dans un terminal et retient la réponse", { timeout: 60_000 }, t => {
+  const { root, copy, log, answer, journal } = fakeInstallation(t);
+  const marker = join(copy, ".harness-state/discovery/enabled.json"), launcher = join(root, "bin/octave");
+  const accepted = answer("y\n");
+  assert.equal(accepted.status, 0, accepted.stdout);
+  assert.match(accepted.stdout, /Discover[\s\S]*Ollama[\s\S]*622 MB[\s\S]*\[y\/N\][\s\S]*Installing dependencies/, "la question vient avant tout téléchargement");
+  assert.equal(journal().at(-1), "npm run setup:discovery");
+  assert.match(answer("n\n").stdout, /Discover stays on/);
+
+  for (const refusal of ["n\n", "\n"]) {
+    rmSync(marker);
+    rmSync(log);
+    const refused = answer(refusal);
+    assert.equal(refused.status, 0, refused.stdout);
+    assert.ok(!journal().includes("npm run setup:discovery"));
+    assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { version: 1, enabled: false });
+    assert.match(answer("y\n").stdout, /Discover stays off/);
+  }
+
+  // Ollama arrêté : Octave reste installé, et la question reviendra puisque rien n'est enregistré.
+  rmSync(marker);
+  rmSync(launcher);
+  const failed = answer("yes\n", { DISCOVERY_STATUS: "7" });
+  assert.equal(failed.status, 0, failed.stdout);
+  assert.match(failed.stdout, /Discover was not enabled \(see the error above\)\. Octave works without it\.[\s\S]*npm run setup:discovery/);
+  assert.ok(existsSync(launcher) && !existsSync(marker));
+  // Un composant manque au bilan : la réponse compte quand même, et l'installation garde son code d'échec.
+  assert.equal(answer("n\n", { BILAN: "3" }).status, 3);
+  assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { version: 1, enabled: false });
+  rmSync(marker);
+  assert.equal(answer("y\n", { BILAN: "3" }).status, 3);
+  assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { version: 1, enabled: true });
+  // Activée ailleurs pendant l'installation : ce choix plus récent l'emporte sur le refus.
+  rmSync(marker);
+  assert.equal(answer("n\n", { ENABLED_MEANWHILE: "1" }).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { version: 1, enabled: true });
+  rmSync(marker);
+  // Même chose pendant que la question attend sa réponse.
+  assert.equal(answer("\n", { ENABLED_AT_PROMPT: marker }).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { version: 1, enabled: true });
+  rmSync(marker);
+  // Ctrl+D ferme la saisie sans répondre.
+  const closed = answer("\x04");
+  assert.equal(closed.status, 0, closed.stdout);
+  assert.ok(!existsSync(marker));
+});
+
+test("install.sh sans terminal ne pose pas de question et laisse la recherche désactivée", { timeout: 30_000 }, t => {
+  const { copy, run, answer, journal } = fakeInstallation(t);
+  const silent = run([]);
+  assert.equal(silent.status, 0, silent.stderr);
+  assert.match(silent.stdout, /Discover is off.*--with-discovery/);
+  assert.doesNotMatch(silent.stdout, /\[y\/N\]/);
+  assert.ok(!journal().some(line => /discovery/.test(line)));
+  // Un terminal simulé par la CI : personne n'est là pour répondre.
+  const ci = answer("y\n", { CI: "true" });
+  assert.equal(ci.status, 0, ci.stdout);
+  assert.doesNotMatch(ci.stdout, /\[y\/N\]/);
+  assert.ok(!existsSync(join(copy, ".harness-state/discovery")), "rien n'est retenu sans réponse");
+  assert.match(answer("\n", { CI: "false" }).stdout, /\[y\/N\]/, "CI=false n'est pas une CI");
 });
 
 test("install.sh prépare la recherche locale sur demande avant de publier la commande", { timeout: 30_000 }, t => {

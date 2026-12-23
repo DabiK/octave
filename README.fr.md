@@ -217,11 +217,11 @@ Dans le terminal, tapez `/login openai` à la première connexion et ouvrez le l
 
 ### Chercher une opération par intention
 
-Discover est facultatif et désactivé par défaut. Démarrez Ollama en local, puis choisissez **Install and enable** au premier démarrage ou dans **Settings → Discover**. Octave télécharge EmbeddingGemma 300M si nécessaire (environ 622 Mo). L’index est fourni avec Octave et les requêtes sont encodées localement. **Disable** retire la fonction et sa consigne des prochaines sessions, y compris les reprises, et conserve le modèle sur disque.
+Discover est facultatif et désactivé par défaut. Lancé dans un terminal, `scripts/install.sh` le propose et garde votre choix quand vous le relancez. Vous pouvez aussi démarrer Ollama en local, puis choisir **Install and enable** au premier démarrage ou dans **Settings → Discover**. Octave télécharge EmbeddingGemma 300M si nécessaire (environ 622 Mo). L’index est fourni avec Octave et les requêtes sont encodées localement. **Disable** retire la fonction et sa consigne des prochaines sessions, y compris les reprises, et conserve le modèle sur disque.
 
 Une fois l’option activée, `print(discover("afficher un formulaire HTML interactif"))` suggère jusqu’à trois opérations avec leur signature, leur aide en anglais et l’indication d’un éventuel `await`. `discover()` liste les familles. Vérifiez les propositions avec `help(obj)`. Une suggestion peut être hors sujet et ne confère aucun droit.
 
-Dans le terminal, utilisez `scripts/install.sh --with-discovery` ou `npm run setup:discovery` depuis une installation existante. Pour désactiver la fonction, utilisez `npm run disable:discovery`. [Installation et mesures](docs/discovery.md).
+Dans le terminal, utilisez `scripts/install.sh --with-discovery` pour l’activer sans question, ou `npm run setup:discovery` depuis une installation existante. Pour désactiver la fonction, utilisez `npm run disable:discovery`. [Installation et mesures](docs/discovery.md).
 
 ### Essayez en deux messages
 

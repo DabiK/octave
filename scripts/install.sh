@@ -4,6 +4,7 @@
 # Chromium, et le bilan.
 # Relancer ce script est sans risque : il refait npm ci et la page, le reste seulement s'il manque, et ne remplace que la
 # commande qu'il a lui-même écrite. Les options de saut sont retenues pour octave update et octave doctor.
+# Dans un terminal, il propose la recherche locale Discover tant que personne n'a choisi, puis garde ce choix.
 # Bash 3.2 (macOS) suffit.
 set -euo pipefail
 # Un CDPATH exporté ferait imprimer leur dossier aux cd des substitutions ci-dessous.
@@ -18,10 +19,10 @@ Usage: scripts/install.sh [--skip-gondolin] [--skip-chromium] [--skip-desktop] [
   --skip-chromium  Skip Playwright Chromium (web checks and agent browser).
   --skip-desktop    Install terminal-only Octave without the Electron window.
                    These three choices persist for octave update and octave doctor. Rerun without them to reset.
-  --with-discovery Enable Discover for new sessions (off by default).
+  --with-discovery Enable Discover for new sessions without asking (off by default).
                    Requires local Ollama. Downloads a ~622 MB model if missing.
                    Octave ships a precomputed index and encodes queries locally. No API key required.
-                   Reinstalling without this flag turns Discover off. --offline keeps the current setting.
+                   Without this flag, the installer asks in a terminal until you choose, then keeps your choice.
   --force          Replace an octave command pointing to another existing checkout.
   --offline        Write only the launcher. Do not download, prepare or change saved choices.
                    Also available as OCTAVE_INSTALL_OFFLINE=1. Run octave doctor to check for missing components.
@@ -109,13 +110,48 @@ if [ -e "$target" ] || [ -L "$target" ]; then
 fi
 
 cd "$repo"
+# true, false, ou rien si personne n'a encore choisi.
+saved_discovery() {
+  "$node" --input-type=module -e 'import { discoveryChoice } from "./src/discovery-config.ts"; process.stdout.write(String(discoveryChoice(process.cwd()) ?? ""))'
+}
+ci=${CI:-}
+[ "$ci" != false ] || ci=
+answer=
 if [ -z "$offline" ]; then
   if [ -n "$discovery" ]; then
     echo "Discover requires local Ollama and will download a ~622 MB embedding model if missing."
     echo "Octave ships a precomputed index and encodes queries locally. No API key required."
   else
-    echo "Discover will be off after installation. Use --with-discovery to enable it."
-    echo "The option requires local Ollama and downloads a ~622 MB model if missing."
+    case $(saved_discovery) in
+      true) echo "Discover stays on. To turn it off, run npm run disable:discovery in $repo." ;;
+      false) echo "Discover stays off. Use --with-discovery to enable it." ;;
+      *)
+        if [ -t 0 ] && [ -t 1 ] && [ -z "$ci" ]; then
+          echo "Discover lets agents find Python operations by describing what they need."
+          echo "It requires local Ollama, downloads a ~622 MB model if missing and encodes queries locally. No API key required."
+          printf 'Enable Discover? [y/N] '
+          # Saisie fermée (Ctrl+D) : pas de réponse, la question reviendra.
+          if read -r answer; then
+            case $answer in
+              [yY]|[yY][eE][sS]) answer=yes ;;
+              *)
+                # Écrit tout de suite, au format de tools/discovery/setup.py : Python n'est pas encore prêt, et la suite peut échouer.
+                answer=
+                # Un choix fait ailleurs pendant que la question attendait est gardé.
+                if [ -z "$(saved_discovery)" ]; then
+                  mkdir -p .harness-state/discovery
+                  printf '{"version":1,"enabled":false}\n' >.harness-state/discovery/enabled.json
+                fi ;;
+            esac
+          else
+            answer=
+            echo
+          fi
+        else
+          echo "Discover is off. Use --with-discovery to enable it."
+          echo "The option requires local Ollama and downloads a ~622 MB model if missing."
+        fi ;;
+    esac
   fi
   echo "Installing dependencies (npm ci)…"
   # --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
@@ -171,10 +207,11 @@ if [ -n "$offline" ]; then
   exit 0
 fi
 [ -z "$discovery" ] || exit 0
-# Leave the previous setting intact if preparation fails. Keep cached indexes and models.
+status=0
 # shellcheck disable=SC2086
-"$node" bin/prepare.ts --retenir $skip
-if [ -d .harness-state/discovery ]; then
-  # Reuse the same lock as a concurrent GUI or CLI installation.
-  npm run disable:discovery
+"$node" bin/prepare.ts --retenir $skip || status=$?
+if [ -n "$answer" ]; then
+  # Une option acceptée en passant ne fait pas échouer l'installation : Octave marche sans elle.
+  npm run setup:discovery || echo "Discover was not enabled (see the error above). Octave works without it. To try again, run npm run setup:discovery in $repo."
 fi
+exit "$status"
