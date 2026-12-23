@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { discoveryConfigPath, discoveryEnabled } from "../src/discovery-config.ts";
+import { discoveryChoice, discoveryConfigPath, discoveryEnabled } from "../src/discovery-config.ts";
 import test from "node:test";
 import { withoutResumeNotice } from "../src/resume-notice.ts";
 import { AgentSession } from "../src/session.ts";
@@ -22,6 +22,7 @@ test("only an explicit, valid installation opt-in enables discovery", t => {
     '{"version":2,"enabled":true}', '{"version":1,"enabled":false}']) {
     writeFileSync(file, raw);
     assert.equal(discoveryEnabled(root), false, raw);
+    assert.equal(discoveryChoice(root), raw === '{"version":1,"enabled":false}' ? false : undefined, raw);
   }
   writeFileSync(file, '{"version":1,"enabled":true}');
   assert.equal(discoveryEnabled(root), true);

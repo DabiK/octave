@@ -17,17 +17,17 @@ The session supplies its role, access, model and interface profile. For instance
 
 ## Local installation
 
-Discover is off by default. A disabled session imports no discovery module, binds no search object and adds no search hint to the system prompt. Start Ollama locally on `127.0.0.1:11434`. During onboarding or in **Settings → Discover**, choose **Install and enable**. The same actions are available from the checkout.
+Discover is off by default. Run in a terminal, `scripts/install.sh` offers it and keeps your choice on later runs. It never asks in CI or without a terminal. A disabled session imports no discovery module, binds no search object and adds no search hint to the system prompt. Start Ollama locally on `127.0.0.1:11434`. During onboarding or in **Settings → Discover**, choose **Install and enable**. The same actions are available from the checkout.
 
 ```sh
-scripts/install.sh --with-discovery   # new installation
+scripts/install.sh --with-discovery   # install without the question
 npm run setup:discovery              # existing installation
 npm run disable:discovery            # keep the downloaded model
 ```
 
 Activation downloads [EmbeddingGemma 300M](https://ollama.com/library/embeddinggemma) through the local Ollama CLI if missing (about 622 MB). The repository ships a [precomputed index](../tools/discovery/embeddinggemma-v1.bin) covering the bilingual operation descriptions. There is no external vector database. Setup verifies the bundle and reuses it without encoding the catalog if the model digest matches. A missing or incompatible bundle triggers a local rebuild during explicit setup. A live session never downloads a model or rebuilds the index. `--offline` does not accept `--with-discovery`.
 
-Each installation has a separate `.harness-state/discovery/enabled.json` marker. Activation writes it only after success. The settings change takes effect on the next new or resumed session. Running sessions keep their existing profile. Disabling removes only the marker. A normal online reinstall without the flag turns Discover off. Offline installation, doctor and updates preserve the choice.
+Each installation has a separate `.harness-state/discovery/enabled.json` marker. Activation writes it only after success. Turning Discover off stores that choice there too. The settings change takes effect on the next new or resumed session. Running sessions keep their existing profile. Disabling keeps the model and index. Reinstalling, offline installation, doctor and updates preserve the choice. If setup fails after you accept during installation, Octave is still installed and the next installation asks again. With `--with-discovery`, a failed setup stops the installation.
 
 The index stores 768-dimensional float32 vectors, the model digest, input prefixes, a catalog hash and a payload checksum. A local cache lives in `.harness-state/discovery/`. If it goes stale, the runtime checks the versioned bundle. The query and document encoders must share a compatible vector space. For Gemma we use the [recommended retrieval prefixes](https://ai.google.dev/gemma/docs/embeddinggemma/inference-embeddinggemma-with-sentence-transformers).
 

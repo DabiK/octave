@@ -91,7 +91,8 @@ class DiscoveryTests(unittest.TestCase):
         self.digest.reset_mock()
         setup.main(disable=True)
         setup.main(disable=True)
-        self.assertFalse(self.marker.exists())
+        # An explicit refusal is stored, so the installer does not ask again.
+        self.assertEqual(json.loads(self.marker.read_text()), {"version": 1, "enabled": False})
         self.assertEqual(self.index.read_bytes(), self.bundle.read_bytes())
         self.embed.assert_not_called()
         self.digest.assert_not_called()
@@ -291,7 +292,7 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             setup.main()
         self.assertEqual(self.index.read_bytes(), broken)
-        self.assertEqual(list(self.index.parent.iterdir()), [self.index])
+        self.assertEqual(sorted(self.index.parent.iterdir()), sorted([self.index, self.marker]))
 
     def test_rank_and_normalization(self):
         self.assertEqual(d.rank({"b": 1, "c": 2, "a": 1}), ["c", "a", "b"])

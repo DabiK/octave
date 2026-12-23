@@ -217,11 +217,11 @@ The first time you sign in, type `/login openai` in the terminal and press **Ctr
 
 ### Find an operation by intent
 
-Discover is optional and off by default. Start Ollama locally, then select **Install and enable** during onboarding or in **Settings → Discover**. Octave downloads EmbeddingGemma 300M if needed (about 622 MB). It ships a precomputed index and encodes queries locally. **Disable** removes the tool and prompt hint from new and resumed sessions and keeps the model on disk.
+Discover is optional and off by default. Run in a terminal, `scripts/install.sh` offers it and keeps your choice when you run it again. You can also start Ollama locally, then select **Install and enable** during onboarding or in **Settings → Discover**. Octave downloads EmbeddingGemma 300M if needed (about 622 MB). It ships a precomputed index and encodes queries locally. **Disable** removes the tool and prompt hint from new and resumed sessions and keeps the model on disk.
 
 Once enabled, try `print(discover("show an interactive HTML form"))` or `print(discover("lancer un sous-agent"))` in the Python REPL. Results include English usage, the signature and whether the call needs `await`. Use `discover()` for families and `help(obj)` for details. Suggestions may be irrelevant and never grant permission.
 
-For the terminal, use `scripts/install.sh --with-discovery` or `npm run setup:discovery` from an installed checkout. Use `npm run disable:discovery` to turn it off. See the [setup and benchmark](docs/discovery.md).
+For the terminal, use `scripts/install.sh --with-discovery` to skip the question, or `npm run setup:discovery` from an installed checkout. Use `npm run disable:discovery` to turn it off. See the [setup and benchmark](docs/discovery.md).
 
 ### Try it in two messages
 
