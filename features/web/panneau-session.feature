@@ -98,6 +98,20 @@ Fonctionnalité: Panneau de session à droite du fil
     Quand je ferme l'onglet « Cells » du panneau
     Alors l'onglet actif du panneau est « Agents »
 
+  Scénario: ouvrir une vue quand l'onglet Agents ouvre le panneau au même moment
+    Étant donné l'interface ouverte sur la session
+    Et un agent « lecteur » qui démarre à l'instant où je vais ouvrir le panneau
+    Quand j'ouvre la vue des cellules
+    Alors l'onglet actif du panneau est « Cells »
+    Et le panneau contient 2 onglets
+
+  Scénario: ouvrir une vue quand l'onglet Agents remplace les cartes au même moment
+    Étant donné l'interface ouverte sur la session
+    Et un agent « lecteur » qui démarre à l'instant où je vais choisir la carte « Cells »
+    Quand j'ouvre la vue des cellules
+    Alors l'onglet actif du panneau est « Cells »
+    Et le panneau contient 2 onglets
+
   Scénario: ouvrir le suivi d'une exécution en cours et garder les cartes après sa fermeture
     Étant donné une exécution en cours « Relecture » de la session de la page
     Et l'interface ouverte sur la session
