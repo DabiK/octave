@@ -41,7 +41,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const child = app
   ? spawn(app, process.argv.slice(2), { stdio: "inherit", env, detached: true })
   : spawn(development, [desktop, ...process.argv.slice(2)], { stdio: "inherit", env, detached: true });
-// Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre, qui arrête le lanceur : on attend sa sortie pour rendre son code.
+// Un signal à ce processus, ou Ctrl+C au terminal, ferme la fenêtre comme Cmd+Q : on attend sa sortie pour rendre son code.
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { child.kill(signal); });
 child.once("error", error => { process.stderr.write(`[error] Could not open the window: ${error.message}\n`); process.exitCode = 1; });
 child.once("exit", (code, signal) => { process.exitCode = code ?? (signal === "SIGINT" ? 130 : 1); });

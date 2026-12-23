@@ -68,6 +68,17 @@ Fonctionnalité: Adresses de la page
     Et je reviens en arrière dans le navigateur
     Alors l'onglet est en direct sur la session « Revue du parseur »
 
+  Scénario: une seconde fenêtre garde sa session en rechargeant ses réglages
+    Étant donné une autre session « Revue du parseur » servie par un second moteur du lanceur
+    Et l'interface ouverte sur la session
+    Quand une autre fenêtre s'ouvre sur la session « Revue du parseur »
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Quand j'ouvre les réglages des fournisseurs
+    Et je recharge l'onglet de la page
+    Alors les réglages sont ouverts sur la section « Providers »
+    Quand je reviens en arrière dans le navigateur
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+
   Scénario: une ancienne adresse en ?moteur= mène à l'adresse de la session
     Étant donné l'interface ouverte sur la session
     Quand j'ouvre l'ancienne adresse en ?moteur= de la page dans le même onglet

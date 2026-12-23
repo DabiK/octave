@@ -4,7 +4,7 @@ import { Addresses } from "../pages/addresses.ts";
 import { HomePanel } from "../pages/home.ts";
 import { SettingsPage } from "../pages/settings.ts";
 import { homeLauncher } from "../support/home-launcher.ts";
-import { legacyAddress, plainAddress } from "../support/reopen.ts";
+import { legacyAddress, openInOtherProfile, plainAddress } from "../support/reopen.ts";
 import type { OctaveWorld } from "../support/world.ts";
 import { idOf } from "./sous-agents.steps.ts";
 
@@ -81,6 +81,10 @@ Then("l'adresse de la page est celle de la session {texte}", async function (thi
 
 When("j'ouvre l'adresse de la session {texte} dans le même onglet", async function (this: OctaveWorld, title: string) {
   await this.app.visit(past(this, title));
+});
+
+When("une autre fenêtre s'ouvre sur la session {texte}", async function (this: OctaveWorld, title: string) {
+  await openInOtherProfile(this, this.gui!.mintLink(homeLauncher(this).servedId(title)));
 });
 
 When("j'ouvre l'adresse {texte} dans le même onglet", async function (this: OctaveWorld, path: string) {

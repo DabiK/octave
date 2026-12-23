@@ -1,5 +1,6 @@
-// Fenêtre de bureau d'Octave. Electron ne fait que la fenêtre : le lanceur (gui/server/launch.ts) et ses moteurs tournent
-// sur le vrai Node, qu'il lance dans le dossier de travail. Ce processus n'importe aucun code du dépôt.
+// Fenêtre de bureau d'Octave. Electron ne fait que la fenêtre : le lanceur (gui/server/launch.ts) tourne sur le vrai Node, lancé
+// dans le dossier de travail. Il relie la fenêtre au service d'arrière-plan, qui possède les moteurs : fermer la fenêtre ou
+// quitter l'app n'arrête aucune session. Ce processus n'importe aucun code du dépôt.
 // La page affiche des widgets écrits par l'agent : fenêtre isolée, navigation bornée à l'origine du lanceur, permissions refusées.
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { spawn } from "node:child_process";
@@ -7,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, permissionAllowed, windowArgs, workFolder } from "./rules.mjs";
+import { externalLink, finderEnvironment, findHome, installedCommand, launcherFailure, launcherLink, maskKey, navigationAllowed, nodeCommand, openedFromFinder, outdatedDialog, permissionAllowed, serviceDialog, stopServiceDialog, windowArgs, workFolder } from "./rules.mjs";
 
 app.setName("Octave");
 app.enableSandbox();
@@ -23,7 +24,7 @@ const ICON = join(import.meta.dirname, "icon", "octave.png");
 let origin;
 let window;
 let launcher;
-/** Arrêt demandé (fenêtre fermée, Cmd+Q, signal) : le lanceur arrête ses moteurs, puis l'app quitte. */
+/** Arrêt demandé (fenêtre fermée, Cmd+Q, signal) : le lanceur se détache du service, puis l'app quitte. */
 let quitting = false;
 /** Moment de la première demande d'arrêt, et code de sortie d'un arrêt que la fenêtre décide sur un échec. */
 let quittingSince = 0, failure;
@@ -41,17 +42,30 @@ function explain(title, message) {
   if (hidden) process.stderr.write(`[dialog] ${title}: ${maskKey(message)}\n`);
   else dialog.showErrorBox(title, maskKey(message));
 }
+/**
+ * Pose une question dans une boîte du système et rend le numéro du bouton. Cachée pour les essais, elle s'écrit au terminal, et
+ * OCTAVE_DESKTOP_ANSWER y nomme le bouton choisi ; sans elle, la réponse est celle d'Échap.
+ */
+async function ask(box) {
+  if (hidden) {
+    process.stderr.write(`[dialog] ${box.message}: ${box.detail.replaceAll("\n", " ")}\n`);
+    const answer = box.buttons.indexOf(process.env.OCTAVE_DESKTOP_ANSWER);
+    return answer < 0 ? box.cancelId : answer;
+  }
+  const options = { title: "Octave", noLink: true, ...box };
+  return (await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))).response;
+}
 /** Échec avant la fenêtre : l'app quitte aussitôt. */
 function quitWith(code, message) {
   fail(message);
   explain("Octave could not start", message);
   app.exit(code);
 }
-/** Échec fenêtre ou lanceur ouverts : le lanceur s'arrête d'abord. */
-function stopWith(message) {
+/** Échec fenêtre ou lanceur ouverts : le lanceur s'arrête d'abord. `unreachable` : il arrête aussi le service qu'il vient de lancer, si rien d'autre ne l'utilise. */
+function stopWith(message, unreachable) {
   fail(message);
   explain("Octave could not start", message);
-  stop(1);
+  stop(1, unreachable);
 }
 // Les avertissements de Node et d'Electron (« Failed to load URL … ») passent au terminal sans la clé du lien.
 process.removeAllListeners("warning");
@@ -75,9 +89,9 @@ function readInstalled() {
   try { return readFileSync(join(homedir(), ".local/bin/octave"), "utf8"); } catch { return undefined; }
 }
 
-/** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. */
+/** Le lien passe par le canal IPC. Sa fermeture prévient le lanceur si la fenêtre disparaît. OCTAVE_WINDOW_DIALOGS dit au lanceur que cette fenêtre sait poser ses questions. */
 function startLauncher({ node, launch, folder, args, env }) {
-  launcher = spawn(node, [launch, ...args], { cwd: folder, env, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
+  launcher = spawn(node, [launch, ...args], { cwd: folder, env: { ...env, OCTAVE_WINDOW_DIALOGS: "1" }, stdio: ["ignore", "ignore", finder ? "pipe" : "inherit", "ipc"] });
   // Sans terminal, la dernière erreur du lanceur explique la fermeture.
   let reason;
   if (launcher.stderr) createInterface({ input: launcher.stderr }).on("line", line => {
@@ -88,7 +102,7 @@ function startLauncher({ node, launch, folder, args, env }) {
     quitWith(1, `Could not start ${node} (${error.message}). Set OCTAVE_NODE to Node.js 24 or later.`);
   });
   launcher.once("exit", (code, signal) => {
-    // Arrêté à la demande ou de lui-même (échec, moteurs arrêtés) : la fenêtre se ferme, l'erreur est au terminal.
+    // Arrêté à la demande ou de lui-même (échec, service arrêté) : la fenêtre se ferme, l'erreur est au terminal.
     const requested = quitting;
     quitting = true;
     if (code === null && !requested) fail(`Launcher stopped by ${signal}.`);
@@ -103,13 +117,40 @@ function startLauncher({ node, launch, folder, args, env }) {
     const late = setTimeout(leave, 500);
     launcher.stderr.once("close", () => { clearTimeout(late); leave(); });
   });
-  launcher.once("message", message => {
+  launcher.on("message", message => {
     if (quitting) return;
+    if (message !== null && typeof message === "object") { void answer(message); return; }
+    if (origin) return;
     const link = launcherLink(message);
     if (!link) { stopWith("The window rejected the link supplied by the launcher."); return; }
     origin = new URL(link).origin;
     openWindow(link);
   });
+}
+
+const tell = message => { if (launcher?.connected) launcher.send(message, () => { /* Lanceur déjà parti. */ }); };
+
+/** Ce que le menu attend de l'état du service : l'afficher, ou demander l'accord avant de l'arrêter. */
+let wanted;
+function askService(purpose) {
+  if (wanted || !origin) return;
+  wanted = purpose;
+  tell({ type: "status" });
+}
+
+/** Question ou état venus du lanceur. Une réponse n'est envoyée qu'après le choix de la personne. */
+async function answer(message) {
+  const outdated = outdatedDialog(message);
+  if (outdated) {
+    const { choices, ...box } = outdated;
+    if (finder && !hidden) app.focus({ steal: true });
+    tell({ type: "answer", choice: choices[await ask(box)] ?? "cancel" });
+  } else if (message.type === "status" && wanted) {
+    try {
+      if (wanted === "show" || message.pid === undefined) await ask(serviceDialog(message));
+      else if (await ask(stopServiceDialog(message)) === 0) tell({ type: "stop" });
+    } finally { wanted = undefined; }
+  }
 }
 
 function openWindow(link) {
@@ -125,26 +166,27 @@ function openWindow(link) {
   // Une autre navigation de la page remplace le premier chargement (ERR_ABORTED) : ce n'est pas un échec.
   window.loadURL(link).catch(error => {
     if (quitting || error.code === "ERR_ABORTED") return;
-    stopWith(`Could not reach the launcher page (${error.code ?? "unknown error"}).`);
+    stopWith(`Could not reach the launcher page (${error.code ?? "unknown error"}).`, true);
   });
 }
 
 const running = () => launcher !== undefined && launcher.exitCode === null && launcher.signalCode === null;
 
-/** Fenêtre fermée ou échec : SIGTERM au lanceur, qui arrête ses moteurs et leurs kernels ; l'app quitte à sa sortie. */
-function stop(status) {
+/** Fenêtre fermée ou échec : SIGTERM au lanceur, qui se détache du service ; l'app quitte à sa sortie. Les sessions restent ouvertes. */
+function stop(status, unreachable) {
   failure ??= status;
   if (quitting) return;
   quitting = true;
   quittingSince = Date.now();
-  if (running()) launcher.kill("SIGTERM");
+  if (running() && unreachable) tell({ type: "unreachable" });
+  else if (running()) launcher.kill("SIGTERM");
   else app.exit(failure ?? 0);
 }
 
-/** Cmd+Q. Répété pendant un arrêt qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture du canal IPC. */
+/** Cmd+Q. Répété pendant une sortie qui traîne, il quitte sans attendre : le lanceur s'arrêtera à la fermeture du canal IPC. */
 function quit() {
   if (!quitting || !running() || Date.now() - quittingSince < FORCE_AFTER_MS) { stop(); return; }
-  fail("The launcher is still shutting down. The window will close now and the launcher will stop its engines.");
+  fail("The launcher is still closing. The window will close now. Run octave service to see your open sessions.");
   app.exit(1);
 }
 
@@ -184,8 +226,12 @@ if (plan) {
     permissions.setDevicePermissionHandler(() => false);
     permissions.on("will-download", event => event.preventDefault());
     if (!app.isPackaged && !hidden) app.dock?.setIcon(ICON);
+    const service = [{ id: "service-status", label: "Background Service…", click: () => askService("show") },
+      { id: "service-stop", label: "Stop Background Service…", click: () => askService("stop") }, { type: "separator" }];
+    // Sous macOS, le menu de l'app reprend celui du système, avec le service en plus : quitter l'app le laisse tourner.
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      ...(process.platform === "darwin" ? [{ role: "appMenu" }] : [{ role: "fileMenu" }]),
+      process.platform === "darwin" ? { label: "Octave", submenu: [{ role: "about" }, { type: "separator" }, ...service, { role: "services" }, { type: "separator" },
+        { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] } : { label: "File", submenu: [...service, { role: "quit" }] },
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
     startLauncher(plan);

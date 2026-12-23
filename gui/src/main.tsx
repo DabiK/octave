@@ -29,7 +29,7 @@ const widgetScale = createWidgetScale(storage);
 
 const root = document.getElementById("app")!;
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="octave-${name}"]`)?.content;
-const engine = meta("moteur") ?? new URLSearchParams(location.search).get("moteur") ?? "principal";
+const named = new URLSearchParams(location.search).get("moteur"), asked = meta("moteur") ?? named ?? "principal";
 const key = /^#cle=([0-9a-f]{64})$/.exec(location.hash)?.[1];
 if (location.hash) history.replaceState(history.state, "", location.href.split("#")[0]);
 
@@ -38,7 +38,7 @@ function Gate() {
     <main class="gate">
       <div class="brand">Octave</div>
       <p>This window no longer has access to the session.</p>
-      <p class="muted">Restart Octave with <code>npm run gui</code> or <code>octave --gui</code>, then resume the session.</p>
+      <p class="muted">Close it, then open Octave again. Run <code>octave service</code> to see the sessions that are still open.</p>
     </main>
   );
 }
@@ -48,10 +48,19 @@ addEventListener("hashchange", () => { if (location.hash.startsWith("#cle=")) lo
 
 addEventListener("popstate", cancelOpening);
 
+// Propre à cette fenêtre, et gardé quand elle se recharge : la dernière session montrée, et le nom que le service donne à la fenêtre.
+let tab: Storage | undefined;
+try { tab = sessionStorage; } catch { /* Stockage refusé : une page rechargée repart du moteur par défaut. */ }
+const remembered = (name: string) => { try { return tab?.getItem(`octave:${name}`) ?? undefined; } catch { return undefined; } };
+const remember = (name: string, value: string) => { try { tab?.setItem(`octave:${name}`, value); } catch { /* Même repli. */ } };
+
 const authorize = (id: string, openingKey?: string, signal?: AbortSignal) => pageAccess(id, openingKey, storage, async body => {
   const response = await fetch("/api/session", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body), cache: "no-store", signal });
-  return response.ok ? response.json() : undefined;
+    body: JSON.stringify({ ...body, window: remembered("fenetre") }), cache: "no-store", signal });
+  if (!response.ok) return undefined;
+  const reply = await response.json();
+  if (typeof reply?.window === "string") remember("fenetre", reply.window);
+  return reply;
 });
 
 let current: EngineClient | undefined;
@@ -74,6 +83,7 @@ function prepare(id: string, granted: Access, session?: string) {
 function show(next: ReturnType<typeof prepare>, initialSession?: string, matched = true) {
   const previous = current;
   current = next.client;
+  if (initialSession) { remember("moteur", next.engine); remember("session", initialSession); }
   render(<Boundary name="Octave">
     <App {...next} generation={++generation} initialSession={initialSession} matched={matched}
       theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} />
@@ -128,10 +138,17 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember) =
   }
 };
 
-const granted = await authorize(engine, key);
+let engine = asked, session = meta("session") || undefined, granted = await authorize(engine, key), other = false;
+const matched = meta("correspondance") === "vivante", last = remembered("moteur"), lastSession = remembered("session");
+// Réglages et accueil ne nomment ni session ni moteur : le serveur en propose un que cette fenêtre n'a peut-être jamais ouvert.
+if (!granted && !key && !matched && !named && last && last !== asked && lastSession) {
+  granted = await authorize(last);
+  [engine, session, other] = [last, lastSession, true];
+}
 if (!granted) render(<Gate />, root);
 else {
-  const initial = prepare(engine, granted);
-  show(initial, meta("session") || undefined, meta("correspondance") === "vivante");
+  // La politique de la page ne permet que le moteur proposé : un autre se joint par son worker, comme en changeant de session.
+  const initial = prepare(engine, granted, other ? session : undefined);
+  show(initial, session, matched);
   initial.client.start();
 }

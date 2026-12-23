@@ -27,6 +27,7 @@ const usage = `Usage: npm --silent start -- "request"
   --subagents on|off   Enable or disable subagents (default on). Works with --chat.
   --debug    Show technical diagnostics alongside messages and actions in --chat
   --serve [--port N] [--allow-origin URL]… [--widgets on|off]   Start the engine on 127.0.0.1. Use --widgets on to give the agent web widgets (enabled by the GUI, otherwise off by default).
+             Add --stop-with-stdin to stop the engine cleanly when its standard input closes.
   --resume [id]   Resume a closed session with --chat or --serve
   --compaction on|off   Compact context in chat and the engine (default on)
   --model provider/model, --effort level   Set the model and effort for --chat or --serve, overriding PI_MODEL and preferences
@@ -182,6 +183,11 @@ async function main(): Promise<void> {
   const interrupt = () => { if (!ui?.handleInterrupt()) cancel(); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
+  // Le propriétaire du moteur a disparu : même arrêt que SIGTERM. Ses sorties sont coupées aussi, elles ne doivent pas interrompre la sauvegarde.
+  if (serve?.stopWithStdin) {
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+    process.stdin.once("error", terminate).once("close", terminate).resume();
+  }
   const diagnostic = (text: string) => { if (ui) ui.note(`[debug] ${text}`); else process.stderr.write(`${text}\n`); };
   let hub: EngineHub | undefined;
   let pythons: import("./engine/pythons.ts").EnginePythons | undefined;
@@ -307,6 +313,7 @@ async function main(): Promise<void> {
           ui?.close();
           process.off("SIGINT", interrupt);
           process.off("SIGTERM", terminate);
+          if (serve?.stopWithStdin) process.stdin.off("close", terminate).destroy();
           if (signalExitCode) process.exitCode = signalExitCode;
         }
       }
