@@ -145,6 +145,17 @@ L’instantané en direct ne change rien pour l’agent : ni la numérotation de
 
 Messages, progressions et rappels vivent le temps d’un tour.
 
+### Échéances et événements (extension additive)
+
+| Client → moteur | Effet |
+| --- | --- |
+| `{ type: "schedules", id }` | Répond au seul client demandeur `{ type: "schedules", request, schedules, events, eventCount }`, masqué, puis l’accusé. |
+| `{ type: "schedule_cancel", id, schedule }` | Annule l’échéance `schedule` et son occurrence en attente, sans accord de l’agent. Refus si elle n’existe plus. |
+
+Les deux commandes n’exécutent pas de Python et restent possibles pendant un tour. `schedules` contient `{ id, text, next, createdAt, ifActive, ifIdle }` avec `at`, ou `cron` et `tz`. `events` contient les 50 plus anciens événements en attente : `{ id, source, at, text, ifActive, ifIdle }`. `eventCount` donne leur nombre total. Un texte est coupé après 1 000 caractères et finit alors par `…`. Une session sans enregistrement ou fermée répond par un refus.
+
+Au repos, un événement ouvre un tour ordinaire, avec son `result`. Dans le journal, `turn_started` porte `origin` égal à `event`. `event_wake` suit, avec `events` (`eventId`, `source`) et `count`, sans `user_message` ni texte. [Règles et contrat de fichiers](evenements.md).
+
 ### Contexte du principal (extension additive)
 
 `{ type: "context", id }` répond au seul client demandeur `{ type: "context", request, context }`, puis l’accusé. Comme la coordination, la lecture porte sur l’état JavaScript de la session : elle n’exécute pas de Python et reste possible pendant un tour. Un moteur qui ne l’offre pas refuse par accusé. La trame ne porte que des compteurs, jamais un texte de l’invite, d’un message ou d’une sortie.

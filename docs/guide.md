@@ -482,6 +482,18 @@ await reminder.cancel(ci)
 
 Les rappels survivent à la compaction pendant la demande en cours. Ils expirent à la fin de la demande, à son interruption ou à la fermeture de l’agent. Un worker ou un fork démarre avec une liste vide. Les avis sont transitoires. Une erreur de transport peut empêcher leur livraison. Un agent peut conserver au plus 16 rappels de 512 caractères chacun. Évitez les secrets dans les messages, car le code des cellules peut apparaître dans les journaux. [Protocole et résultats des essais](validation/rappels/bilan.md).
 
+Pour être réveillé plus tard, même après la fin de la demande, l’agent utilise les échéances durables.
+
+## Échéances durables
+
+Demandez par exemple à Octave de relire les issues chaque matin à 9 h. L’agent programme son réveil avec `schedule`. À l’heure dite, le moteur ouvre un tour sans message de votre part. Les échéances survivent à l’arrêt du moteur et à la reprise de la session.
+
+```python
+await schedule.cron("0 9 * * 1-5", tz="Europe/Paris", message="Lire les nouvelles issues et préparer un résumé")
+```
+
+Le moteur doit tourner à l’heure prévue. Sinon, les occurrences manquées arrivent en un seul événement à sa prochaine ouverture. Chaque réveil coûte un tour de modèle. [Options, garanties et contrat de fichiers](evenements.md).
+
 ## Cellules en arrière-plan
 
 L’outil unique `python_repl` reçoit `code`, puis les paramètres facultatifs `yield_time_ms` et `preview_limit`. Après 30 000 ms par défaut, la cellule qui travaille encore rend la main au modèle. La valeur `0` rend la main dès l’envoi au noyau. Le calcul garde son identifiant et continue une seule fois. Les délais des opérations, par exemple `bash(..., timeout=60)`, restent indépendants.
