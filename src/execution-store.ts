@@ -5,6 +5,7 @@ import lockfile from "proper-lockfile";
 import { AgentRunError } from "./agent-run.ts";
 import { SESSION_ID_PATTERN, processStarted } from "./session-log.ts";
 import { privateEntry } from "./private-entry.ts";
+import type { InboxEvent } from "./event-inbox.ts";
 import type { ResumeBase, ResumeTranscript } from "./session-resume.ts";
 import type { TaskResult } from "./task-result.ts";
 
@@ -14,11 +15,15 @@ interface Operation {
   state: "unknown" | "completed" | "error";
   cell?: string;
 }
+export type RequestSource = "btw" | "event";
 export interface Receipt {
   key: string; prompt: string; acceptedAt: string; settings: Settings; turn: number;
   turnId?: string;
-  source?: "btw";
+  /** Origine d'une demande venue de l'hôte et non de la personne. */
+  source?: RequestSource;
   operations: Operation[];
+  /** Événements remis à ce tour en plus de sa demande : un tour coupé garde leur trace. */
+  events?: Pick<InboxEvent, "source" | "at" | "text">[];
   result?: { ok: true; text: string; task?: TaskResult } | { ok: false; reason: string };
   generation?: string;
   prepared?: true;
@@ -31,12 +36,13 @@ function read(path: string) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function syncDirectory(directory: string) {
+export function syncDirectory(directory: string) {
   const fd = openSync(directory, "r");
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function publish(path: string, value: unknown) {
+/** Remplace un fichier privé en une fois : un lecteur voit l'ancien contenu ou le nouveau, jamais un mélange. */
+export function publish(path: string, value: unknown) {
   const temp = join(dirname(path), randomUUID() + ".tmp");
   try {
     writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
@@ -45,7 +51,8 @@ function publish(path: string, value: unknown) {
   } finally { rmSync(temp, { force: true }); }
 }
 
-function registry(directory: string) {
+/** Dossier de la première session de la lignée : il porte ce que toutes ses reprises partagent. */
+export function lineageRoot(directory: string): string {
   privateEntry(dirname(directory), true);
   const root = dirname(directory), seen = new Set<string>();
   let id = basename(directory), cwd: string | undefined;
@@ -57,10 +64,11 @@ function registry(directory: string) {
     const identity = read(join(dir, "session.json"));
     cwd ??= identity.cwd;
     if (identity.sessionId !== id || identity.cwd !== cwd) throw new AgentRunError("Inconsistent session lineage.");
-    if (!identity.resumedFrom) return join(dir, "requests");
+    if (!identity.resumedFrom) return dir;
     id = identity.resumedFrom;
   }
 }
+const registry = (directory: string) => join(lineageRoot(directory), "requests");
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 function receipt(path: string, key: string): Receipt {
@@ -112,7 +120,9 @@ export class ExecutionStore {
   private path: string;
   private directory: string;
   private readonly token = randomUUID();
-  get lineageId() { return basename(dirname(this.path)); }
+  /** Dossier partagé de la lignée. */
+  get root() { return dirname(this.path); }
+  get lineageId() { return basename(this.root); }
   private get owner() { return join(this.path, "owner.json"); }
   private constructor(directory: string) {
     this.directory = directory;
@@ -150,13 +160,15 @@ export class ExecutionStore {
     if (privateEntry(this.owner, false, true) && read(this.owner).token === this.token) rmSync(this.owner);
   }
 
-  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false, source?: "btw") {
+  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false, source?: RequestSource) {
     // Les anciens clients utilisaient un compteur local. Seuls les UUID sont stables entre deux sessions.
     const key = digest(SESSION_ID_PATTERN.test(id) ? id : settings.sessionId + "/" + id);
     const path = join(this.path, key + ".json");
     if (privateEntry(path, false, true)) {
       const row = receipt(this.path, key);
-      if (row.prompt !== prompt || row.source !== source) throw new AgentRunError("This ID is already associated with another request.");
+      // Préparé mais jamais ouvert, un événement a pu absorber d'autres occurrences manquées depuis.
+      const renewed = row.prepared && row.source === "event";
+      if (row.prompt !== prompt && !renewed || row.source !== source) throw new AgentRunError("This ID is already associated with another request.");
       if (!row.prepared) return { duplicate: true, row };
     }
     if (lookupOnly) return;
@@ -179,9 +191,20 @@ export class ExecutionStore {
     return { duplicate: false, row };
   }
 
-  save(row: Receipt) {
+  /** Vrai si cette demande de la lignée a déjà été admise, quel qu'en soit le résultat. */
+  admitted(id: string): boolean {
+    const key = digest(id);
+    return privateEntry(join(this.path, key + ".json"), false, true) && !receipt(this.path, key).prepared;
+  }
+
+  /** Refuse toute écriture dans la lignée dès qu'un autre moteur en est propriétaire. */
+  guard() {
     privateEntry(this.path, true);
     if (read(this.owner).token !== this.token) throw new AgentRunError("Resume lock lost.");
+  }
+
+  save(row: Receipt) {
+    this.guard();
     publish(join(this.path, row.key + ".json"), row);
   }
 
