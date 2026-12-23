@@ -25,6 +25,8 @@ export interface ResumeTranscript {
   subagents: SubagentPolicy;
   maxDepth: 1 | 2;
   compaction?: CompactMode;
+  /** Advisor choisi : « provider/id » ou « off ». Absent des sauvegardes plus anciennes. */
+  advisor?: string;
   python: "python" | null;
   turns: number;
   integrity?: 1;
@@ -174,6 +176,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
     || (row.subagents !== undefined && row.subagents !== "enabled" && row.subagents !== "disabled")
     || (row.maxDepth !== undefined && row.maxDepth !== 1 && row.maxDepth !== 2)
     || (row.compaction !== undefined && row.compaction !== "on" && row.compaction !== "off")
+    || (row.advisor !== undefined && typeof row.advisor !== "string")
     || (row.python !== undefined && row.python !== null && row.python !== "python")
     || typeof row.turns !== "number" || !Number.isSafeInteger(row.turns) || row.turns < 1
     || typeof row.savedAt !== "string" || !Number.isFinite(Date.parse(row.savedAt))

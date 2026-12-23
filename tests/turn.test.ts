@@ -48,7 +48,7 @@ test("une correction rouvre les admissions sans réinitialiser les appels ni les
 
 function worker() {
   const model = createModelAccess({ OPENAI_API_KEY: "test-only" }).resolve("openai/gpt-4.1-mini");
-  return new Worker({ id: "child:1", name: "analyst", parentId: "main", depth: 1, cwd: ".", model, effort: "low" }, { keep: true });
+  return new Worker({ id: "child:1", name: "analyst", parentId: "main", depth: 1, cwd: ".", model, effort: "low", advisor: "off" }, { keep: true });
 }
 
 test("une lecture tardive ou par un autre parent ne masque pas la nouvelle remise", async () => {

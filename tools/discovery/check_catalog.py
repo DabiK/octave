@@ -14,6 +14,7 @@ PYTHON = Path(__file__).resolve().parents[2] / "python"
 # Bound names include handles returned by the public facades. Internal helpers,
 # serialization methods, result records and the search service are not search targets.
 FACADES = {
+    "advise": {"Advise": "advise"},
     "compaction": {"Compaction": "compaction"},
     "decide": {"Decide": "decide"},
     "process": {"Processes": "process", "Job": "job"},

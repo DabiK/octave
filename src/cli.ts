@@ -21,7 +21,7 @@ import type { EngineHub } from "./engine/hub.ts";
 const usage = `Usage: npm --silent start -- "request"
   npm run chat (or npm --silent start -- --chat) starts a persistent terminal chat.
   --chatgpt  Use only ChatGPT with --chat, without an API key (npm run chatgpt)
-  --chat     /login, /logout, /model, /effort, /help, /exit, /quit. In the TUI, press Ctrl+C to stop the turn or twice while idle to quit.
+  --chat     /login, /logout, /model, /effort, /advisor, /help, /exit, /quit. In the TUI, press Ctrl+C to stop the turn or twice while idle to quit.
              No overall message or inactivity timeout
   --max-depth 1|2   Maximum delegation depth (default 2)
   --subagents on|off   Enable or disable subagents (default on). Works with --chat.
@@ -155,6 +155,7 @@ async function main(): Promise<void> {
     ? (resumeBase?.transcript.model.match(/^openai(-codex)?\//) ? resumeBase.transcript.model : "openai/gpt-6.2-sol")
     : parsed.model || process.env.PI_MODEL?.trim() || resumeBase?.transcript.model || preferences.model || DEFAULT_MODEL;
   let effort: ModelThinkingLevel = parsed.effort ?? resumeBase?.transcript.effort ?? (EFFORT_LEVELS.find(level => level === preferences.effort) ?? "max");
+  let advisor = resumeBase?.transcript.advisor ?? preferences.advisor;
   let invalidModel: string | undefined;
   if (serve) {
     try { const model = access.resolve(selector, { requireAuth: false }); selector = `${model.provider}/${model.id}`; }
@@ -208,7 +209,7 @@ async function main(): Promise<void> {
     }
     if (previous && ui) currentLog.subscribe(event => { if (event.type === "session_resumed") ui.showResume(event.data); });
     session = await AgentSession.start(access, selector, signal, { cwd: process.cwd(), resourceDiscovery: "project", subagents,
-      routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
+      routing: subagents === "enabled" ? projectRouter(process.cwd()) : undefined, maxDepth, childLimits: limits, effort, advisor, secrets, allowUnconfiguredModel: chat || Boolean(serve), modelRetry: retrySettings.policy,
       childKernel: await childSandbox(sandbox.session),
       compaction: interactiveCompaction(chat || Boolean(serve), currentLog.directory, compactionMode, process.env, preferences.compactAt),
       ...(chat || serve ? { resumeSave: { directory: currentLog.directory, sessionId: currentLog.identity.sessionId, checkpointEvery, timeoutMs }, resume: previous } : {}),
@@ -249,7 +250,7 @@ async function main(): Promise<void> {
     if (chat) await runChat(session, { input: process.stdin, output: process.stdout, diagnostics: process.stderr,
       terminal, signal: controller.signal, onInterrupt: cancel, ui, createSession, modelAccess: access, authStorageNotice,
       verifyAccess: terminal ? access.verifyAccess : undefined,
-      onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; } });
+      onConfigurationChange(current) { selector = `${current.agent.state.model.provider}/${current.agent.state.model.id}`; effort = current.thinking.requestedThinkingLevel; advisor = current.advisor; } });
     else if (serve) {
       const engineLog = log!;
       diagnostic("Checking access…");

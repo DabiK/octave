@@ -93,7 +93,7 @@ assert callable(bash) and callable(environment) and callable(repl.read)
 from rlm import host_request`);
     assert.equal(facade.status, "ok", facade.error?.evalue);
     for (const operation of ["rlm.run", "rlm.spawn", "rlm.collect", "rlm.list_subagents", "rlm.delete_subagent", "rlm.find_models",
-      "rlm.create_session", "rlm.factory.run", "task.spawn", "task.run", "task.wait", "task.collect", "task.list", "task.models", "task.delete"]) {
+      "rlm.create_session", "rlm.factory.run", "task.spawn", "task.advise", "task.run", "task.wait", "task.collect", "task.list", "task.models", "task.delete"]) {
       const denied = await session.runtime.execute(`await host_request(${JSON.stringify(operation)}, {'prompt': 'test', 'kwargs': {'name':'blocked', 'model':'invalid/model'}, 'targets':[], 'timeout_ms':0})`);
       assert.equal(denied.status, "error", operation);
       assert.match(denied.error?.evalue ?? "", /Subagents disabled \(subagents=disabled\)/);

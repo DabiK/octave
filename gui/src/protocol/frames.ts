@@ -50,6 +50,8 @@ export interface Settings {
   workerFilter?: { allow: string[] | null; crossProvider: boolean; available: string[] };
   discovery?: { enabled: boolean };
   model: string; effort: string; effectiveEffort: string; efforts: string[];
+  /** Modèle consulté par les agents, ou « off » ; absent avec un moteur qui ne le publie pas. */
+  advisor?: string;
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
   defaults: { model?: string; effort?: string; compactAt?: number };
@@ -146,7 +148,7 @@ export type Command =
 /** Commandes de réglage : extension additive, qu'un moteur plus ancien refuse par un accusé négatif. */
 export type ControlCommand =
   | { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
+  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
@@ -228,7 +230,7 @@ function settings(value: unknown): Settings | undefined {
   return {
     model: value.model, effort: value.effort, effectiveEffort: typeof value.effectiveEffort === "string" ? value.effectiveEffort : value.effort,
     efforts: texts(value.efforts) ? value.efforts : [], available: value.available, ...(text(value.reason) ? { reason: value.reason } : {}),
-    providers, models,
+    providers, models, ...(text(value.advisor) ? { advisor: value.advisor } : {}),
     defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",

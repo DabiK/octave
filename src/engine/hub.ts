@@ -405,12 +405,12 @@ export class EngineHub {
         return;
       }
       case "configure": {
-        const { model, effort, compactAt } = command;
+        const { model, effort, compactAt, advisor } = command;
         if (this.pending) {
-          refuse(model === undefined && effort === undefined ? "Wait for the turn to finish before changing the compaction threshold." : "Wait for the turn to finish before changing the model or effort.");
+          refuse(advisor !== undefined ? "Wait for the turn to finish before changing the advisor." : model === undefined && effort === undefined ? "Wait for the turn to finish before changing the compaction threshold." : "Wait for the turn to finish before changing the model or effort.");
           return;
         }
-        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) }), "Could not apply the change. The current configuration is unchanged.");
+        settle(control.configure({ ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}), ...(advisor !== undefined ? { advisor } : {}) }), "Could not apply the change. The current configuration is unchanged.");
         return;
       }
       case "set_default": {

@@ -19,7 +19,7 @@ import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAuth } from "../src/model-auth.ts";
 import { createModelAccess, thinkingPolicy } from "../src/models.ts";
 import { readPreferences, writePreferences } from "../src/preferences.ts";
-import type { AgentSession } from "../src/session.ts";
+import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const timeout = { timeout: 30000 };
@@ -106,6 +106,34 @@ test("le moteur publie ses réglages et les met à jour après un changement", t
   bare.handle(old, JSON.stringify({ type: "settings", id: "x" }));
   assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Settings are unavailable on this engine." });
   assert.deepEqual(old.frames.map(frame => frame.type), ["hello", "event", "live", "ack"]);
+});
+
+test("la page change l'advisor d'une vraie session et reçoit le nouveau réglage", timeout, async t => {
+  const { root, log } = journal(t);
+  const access = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" }, { usage: { fetch: async () => new Response(null, { status: 503 }) } });
+  // Aucun réseau : la vérification d'accès est remplacée.
+  const offline = { ...access, async verifyAccess() { return { state: "verified" as const }; } };
+  const session = await AgentSession.start(offline, "opencode-go/deepseek-v4.1-flash", undefined, { cwd: root });
+  t.after(() => session.close());
+  const hub = new EngineHub(session, log);
+  hub.bindControl(createEngineControl({ access: offline, session: () => session, authDirectory: join(root, "reglages"), signal: new AbortController().signal }));
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(() => peer.of("settings").length === 1);
+  assert.equal(peer.of("settings")[0]!.settings.advisor, "openai/gpt-6.2-sol");
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "a", advisor: "openai/gpt-4.1-mini" }));
+  await until(() => peer.ack("a") !== undefined);
+  assert.deepEqual(peer.ack("a"), { type: "ack", id: "a", ok: true });
+  assert.equal(session.advisor, "openai/gpt-4.1-mini");
+  assert.equal(peer.of("settings").at(-1)!.settings.advisor, "openai/gpt-4.1-mini");
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "b", advisor: "openai/nope" }));
+  await until(() => peer.ack("b") !== undefined);
+  assert.deepEqual(peer.ack("b"), { type: "ack", id: "b", ok: false, reason: "Unknown model in the Pi catalog: openai/nope. See --models." });
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "c", advisor: "off" }));
+  await until(() => peer.ack("c") !== undefined);
+  assert.equal(session.advisor, "off");
+  hub.handle(peer, JSON.stringify({ type: "set_default", id: "d", advisor: "off" }));
+  assert.equal(peer.ack("d")?.ok, false, "le défaut se règle dans preferences.json");
 });
 
 test("une clé enregistrée débloque les envois sans entrer dans le journal", timeout, async t => {

@@ -10,7 +10,7 @@ function setup() {
   const turn = new Turn(new TeamMailbox());
   turn.begin("question");
   const model = createModelAccess({ OPENAI_API_KEY: "test-only" }).resolve("openai/gpt-4.1-mini");
-  const worker = new Worker({ id: "child:1", name: "review", parentId: "main", depth: 1, cwd: ".", model, effort: "low" });
+  const worker = new Worker({ id: "child:1", name: "review", parentId: "main", depth: 1, cwd: ".", model, effort: "low", advisor: "off" });
   worker.done = new Promise<void>(() => {});
   turn.workers.add(worker);
   const controller = new AbortController();

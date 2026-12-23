@@ -14,6 +14,8 @@ import type { ProviderRetry } from "./model-retry.ts";
 export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 /** Modèle de décision de `decide` quand l'agent n'en nomme pas. Un modèle de décision ne conduit jamais un agent. */
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
+/** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
+export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.2-sol";
 export const REQUESTED_THINKING_LEVEL = "max";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 

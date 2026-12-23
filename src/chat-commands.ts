@@ -6,6 +6,7 @@ export const CHAT_COMMANDS = [
   { name: "logout", description: "Disconnect ChatGPT with /logout [openai|openai-codex] (default openai)" },
   { name: "model", description: "Choose a model with ↑↓ and Enter or /model provider/model" },
   { name: "effort", description: "Set reasoning effort with /effort off|minimal|low|medium|high|xhigh|max" },
+  { name: "advisor", description: "Choose the model agents consult with /advisor provider/model or turn it off with /advisor off" },
   { name: "cells", description: "List observed Python cells or use /cells N for details" },
   { name: "vars", description: "Inspect the selected agent’s variables while idle. Filter with /vars name" },
   { name: "chat", description: "Close the inspector and return to the input" },

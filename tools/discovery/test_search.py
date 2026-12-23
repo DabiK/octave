@@ -162,6 +162,7 @@ class DiscoveryTests(unittest.TestCase):
                 "ui.show",
                 "decide",
                 "decide.models",
+                "advise",
                 "team.report",
                 "shared",
                 "shared.lots",
@@ -207,6 +208,19 @@ class DiscoveryTests(unittest.TestCase):
         self.assertFalse(main("repl.image"))
         self.assertTrue(main("user.ask"))
         self.assertTrue(main("question.wait"))
+        # The advisor can be switched on or off between turns. Other updates leave it unchanged.
+        self.assertFalse(main("advise"))
+        d.configure(main, False, "interactive", advisor=True)
+        self.assertTrue(main("advise")[0]["async"])
+        for intent in ("get advice from a stronger model", "demander conseil à un modèle plus fort"):
+            self.assertEqual(main(intent)[0]["name"], "advise", intent)
+        d.configure(main, False, "interactive")
+        self.assertTrue(main("advise"))
+        d.configure(main, False, "interactive", advisor=False)
+        self.assertFalse(main("advise"))
+        self.assertTrue(d.Discovery(role="manager", advisor=True)("advise"))
+        for role in ("leaf", "solo"):
+            self.assertFalse(d.Discovery(role=role)("advise"), role)
         self.embed.assert_not_called()
 
     def test_lexical(self):

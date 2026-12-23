@@ -2,6 +2,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { AgentSession } from "./session.ts";
 import type { TaskResult } from "./task-result.ts";
+import { ADVISOR_OFF } from "./advisor.ts";
 import { AgentRunError } from "./agent-run.ts";
 import type { ChatUI } from "./chat-ui.ts";
 import { CHAT_HELP } from "./chat-commands.ts";
@@ -106,11 +107,11 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
       if (["/exit", "/quit"].includes(command)) break;
       if (/^\/steer(?:\s|$)/.test(command)) note("Piped requests run sequentially. Use the TUI or engine protocol to steer a turn.");
       else if (command === "/help") view("Octave help", help);
-      else if (/^\/(login|logout|model|effort)(?:\s|$)/.test(command)) {
+      else if (/^\/(login|logout|model|effort|advisor)(?:\s|$)/.test(command)) {
         const [name, ...args] = command.split(/\s+/);
         const arg = args.join(" ");
         try {
-          if (name === "/model" || name === "/effort") await session.waitForResumeSave();
+          if (["/model", "/effort", "/advisor"].includes(name!)) await session.waitForResumeSave();
           if ((name === "/login" || name === "/logout") && options.authStorageNotice) throw new AgentRunError(options.authStorageNotice);
           if (name === "/login") {
             if (!options.modelAccess) throw new AgentRunError("Login is not configured for this chat.");
@@ -165,6 +166,18 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
               const policy = session.thinking;
               note(`Model: ${session.agent.state.model.provider}/${session.agent.state.model.id} · effort ${policy.effectiveThinkingLevel}${policy.thinkingLimitation ? `\n${policy.thinkingLimitation}` : ""}`);
               await checkAccess();
+            }
+          } else if (name === "/advisor") {
+            let selected = arg;
+            if (!selected) {
+              const models = options.modelAccess?.list({ configuredOnly: true }) ?? [];
+              if (terminal && options.ui && models.length) selected = await options.ui.chooseModel(models, session.advisor, "No advisor") ?? "";
+              else view("Advisor", [`Current: ${session.advisor}`, ...models.map(model => `${model.provider}/${model.id} · ${model.name}`),
+                "Select with /advisor provider/model or turn it off with /advisor off."].join("\n"));
+            }
+            if (selected) {
+              session.configure({ advisor: selected }); options.onConfigurationChange?.(session);
+              note(session.advisor === ADVISOR_OFF ? "Advisor off. Workers inherit this setting." : `Advisor: ${session.advisor}. Workers inherit it.`);
             }
           } else if (!arg) {
             const p = session.thinking;

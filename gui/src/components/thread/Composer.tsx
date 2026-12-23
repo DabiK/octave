@@ -88,17 +88,25 @@ export function Composer({ engine, state, connection, client, onBtw, onSteered, 
       setPanel("context");
       return true;
     }
-    const btw = slash.name === "btw";
+    const btw = slash.name === "btw", advisor = slash.name === "advisor";
+    if (advisor && !slash.args) {
+      if (!home) draft.set("");
+      setNotice({ text: settings?.advisor ? `Current advisor: ${settings.advisor}. Change it with /advisor provider/model or turn it off with /advisor off.`
+        : "This engine does not publish its advisor.", bad: false });
+      return true;
+    }
     // /compact : la synthèse a lieu au prochain appel du modèle ; le fil dira ce qu'elle a donné.
     const during = turn;
     setWaiting("command");
     // Vidée ici, la saisie compte comme vide au retour, même si la page n'a pas encore été redessinée.
     if (!home) { draft.show(""); latest.current = ""; }
-    void client.request(btw ? { type: "btw_open", ...(slash.args ? { text: slash.args } : {}) } : { type: "compact", ...(slash.args ? { instructions: slash.args } : {}) }).then(outcome => {
+    void client.request(btw ? { type: "btw_open", ...(slash.args ? { text: slash.args } : {}) }
+      : advisor ? { type: "configure", advisor: slash.args } : { type: "compact", ...(slash.args ? { instructions: slash.args } : {}) }).then(outcome => {
       setWaiting(undefined);
       if (outcome.ok) {
         if (!home) draft.forget();
         if (btw) { onBtw(); return; }
+        if (advisor) { setNotice({ text: slash.args === "off" ? "Advisor off. Workers inherit this setting." : `Advisor: ${slash.args}. Workers inherit it.`, bad: false }); return; }
         setNotice({ text: during ? "Compaction requested. It will run on the next model call."
           : "Compaction requested. It will run before the reply to your next message.", bad: false });
         return;

@@ -148,7 +148,7 @@ test("TUI /login : interaction host, saisie OAuth éphémère, annulation locale
   assert.equal(attempts, 2); assert.equal(calls, 0); assert.equal(session.runtime.usable, false);
 });
 
-test("TUI /model : filtre, flèche bas, sélection et retour au chat", { timeout: 5000 }, async t => {
+test("TUI /model et /advisor : filtre, flèche bas, sélection et retour au chat", { timeout: 5000 }, async t => {
   const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
   input.resume();
   const controller = new AbortController();
@@ -167,6 +167,13 @@ test("TUI /model : filtre, flèche bas, sélection et retour au chat", { timeout
   terminal.input!("/model"); terminal.input!("\r"); await delay(30);
   terminal.input!("\x1b"); terminal.input!("/effort low"); terminal.input!("\r"); await delay(30);
   assert.equal(session.thinking.requestedThinkingLevel, "low");
+  terminal.input!("/advisor"); terminal.input!("\r"); await delay(30);
+  terminal.input!("astra"); terminal.input!("\r"); await delay(30);
+  assert.equal(session.advisor, "openai/gpt-6.2-astra");
+  terminal.input!("/advisor"); terminal.input!("\r"); await delay(30);
+  terminal.input!("off"); terminal.input!("\r"); await delay(30);
+  assert.equal(session.advisor, "off");
+  assert.equal(session.agent.state.model.id, "gpt-6.2-astra", "le modèle du principal ne change pas");
   input.end(); await chat;
 });
 

@@ -381,6 +381,7 @@ Octave s’appuie sur la boucle d’agent de Pi. Chaque agent dispose d’un pro
 | **Comparer des correctifs** | Créer deux forks isolés à partir du même état, examiner leurs différences et appliquer le patch retenu au dossier de travail. |
 | **Coordonner une équipe** | Partager un tableau de tâches versionné, réserver un lot et prévenir un autre agent quand une information change. |
 | **Vérifier une interface** | Rechercher et lire des pages publiques, piloter Chromium avec [Playwright](docs/guide.md#vérifier-une-interface-web) et examiner une capture avec un modèle compatible. |
+| **Demander un second avis** | `advise('question')` consulte un autre modèle, en principe plus fort, qui lit toute la session et le projet. Il se choisit avec `/advisor`. |
 | **Arbitrer un workflow** | Poser des questions typées à un modèle de décision avec `decide` pour trier, orienter ou arrêter un travail sans lancer d’agent. |
 | **Isoler un worker** | Faire tourner les enfants dans une micro-VM Gondolin et restreindre chacun avec son propre filtre `authorize=`. |
 | **Tracer un workflow** | Utiliser le décorateur `@observe` intégré à `python_repl` pour suivre les étapes en direct dans le panneau Workflows. Voir `help(observe)`. |

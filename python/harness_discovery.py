@@ -214,6 +214,7 @@ class Discovery:
         report=False,
         access=None,
         guest=False,
+        advisor=False,
     ):
         self._role = role
         self._rights = frozenset((access or {}).values())
@@ -233,6 +234,8 @@ class Discovery:
         self._tags.update(("user.ask", "question", "user.notify"))
         if filtered:
             self._tags.add("decide")
+        if not advisor:
+            self._tags.add("advise")
         if role == "solo":
             self._tags.add("team")
         if not report:
@@ -303,8 +306,8 @@ class Discovery:
         raise TypeError("Discovery is bound to the current kernel")
 
 
-def configure(discovery, images, interface, widgets="off"):
-    # The model and the host UI can change between turns.
+def configure(discovery, images, interface, widgets="off", advisor=None):
+    # The model, the host UI and the advisor can change between turns.
     if not isinstance(discovery, Discovery):
         return
     tags = discovery._tags
@@ -318,6 +321,8 @@ def configure(discovery, images, interface, widgets="off"):
         tags.discard("repl.image")
     else:
         tags.add("repl.image")
+    if advisor is not None:
+        (tags.discard if advisor else tags.add)("advise")
     if discovery._role in ("main", "solo"):
         tags.update(("user.ask", "question", "user.notify"))
         if interface in ("notify", "interactive"):

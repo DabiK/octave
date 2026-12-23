@@ -371,7 +371,7 @@ export class CompactionService {
   /** Projection courante, sans lecture d'archive ni nouvelle synthèse. */
   resumeMessages(messages: AgentMessage[]): AgentMessage[] { return this.projection(messages).messages; }
 
-  /** Projection courante, avec ce que la compaction y ajoute (`added`) et le nombre de messages qu'elle en retire. Pour mesurer. */
+  /** Projection courante, avec ce que la compaction y ajoute (`added`, la synthèse d'abord) et le nombre de messages qu'elle en retire. Pour mesurer. */
   projection(messages: AgentMessage[]): { messages: AgentMessage[]; added: AgentMessage[]; hidden: number } {
     messages = replayable(messages);
     const added: AgentMessage[] = [];
