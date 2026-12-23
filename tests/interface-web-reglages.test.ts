@@ -430,7 +430,7 @@ test("le moteur propose un modèle par fournisseur et dit si les décisions typ�
     session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), signal: new AbortController().signal }).settings();
   const bare = await read({});
   // Un seul modèle proposé par fournisseur, celui que la ligne de commande prend déjà sans choix ou avec --chatgpt.
-  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-5", "openai/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"]);
+  assert.deepEqual(bare.models.filter(item => item.suggested).map(item => item.id).sort(), ["anthropic/claude-opus-5-6", "openai/gpt-6.2-sol", "opencode-go/deepseek-v4.1-flash"]);
   assert.deepEqual(bare.decisions, { model: "opencode-go/jev-1.14", name: bare.decisions?.name, available: false });
   assert.ok(bare.decisions?.name);
   assert.equal((await read({ OPENCODE_GO_API_KEY: "test-only" })).decisions?.available, true);
@@ -445,15 +445,15 @@ test("un modèle refusé n'est jamais remplacé par un modèle du même fourniss
 });
 
 test("les modèles se présentent par fournisseur, le modèle proposé puis par version décroissante", () => {
-  const suggested = ["openai/gpt-6.2-sol", "anthropic/claude-opus-5-5", "opencode-go/deepseek-v4.1-flash"];
+  const suggested = ["openai/gpt-6.2-sol", "anthropic/claude-opus-5-6", "opencode-go/deepseek-v4.1-flash"];
   // Identifiants et ordre du catalogue de Pi : les plus anciens y passent souvent devant.
-  const catalog = ["anthropic/claude-fable-5", "anthropic/claude-fable-5-2", "anthropic/claude-haiku-4-5-20251001", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5",
+  const catalog = ["anthropic/claude-fable-5", "anthropic/claude-fable-5-2", "anthropic/claude-haiku-4-5-20251001", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-6",
     "openai/chat-latest", "openai/gpt-4.1", "openai/gpt-4o-2024-08-06", "openai/gpt-6.2-sol", "openai/gpt-6.3-astra",
     "opencode-go/claude-haiku-5-5", "opencode-go/minimax-m4", "opencode-go/qwen3.8-max", "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-5.6-luna", "opencode-go/gpt-6-luna"]
     .map(id => ({ id, name: id, provider: id.split("/")[0]!, connected: true, contextWindow: 1, suggested: suggested.includes(id) }));
   assert.deepEqual(orderModels(catalog, ["openai", "anthropic", "opencode-go"]).map(model => model.id), [
     "openai/gpt-6.2-sol", "openai/gpt-6.3-astra", "openai/gpt-4.1", "openai/gpt-4o-2024-08-06", "openai/chat-latest",
-    "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-fable-5-2", "anthropic/claude-fable-5", "anthropic/claude-haiku-4-5-20251001",
+    "anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-fable-5-2", "anthropic/claude-fable-5", "anthropic/claude-haiku-4-5-20251001",
     // Plusieurs marques : le numéro ne dit pas laquelle est la plus récente, il tient seulement les vieux modèles à l'écart.
     "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-6-luna", "opencode-go/gpt-5.6-luna", "opencode-go/claude-haiku-5-5", "opencode-go/minimax-m4", "opencode-go/qwen3.8-max"]);
 });
