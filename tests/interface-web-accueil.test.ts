@@ -23,9 +23,16 @@ import { SessionLog } from "../src/session-log.ts";
 const timeout = { timeout: 60_000 };
 const selector = "openai/gpt-4.1-mini";
 
-function temporary(t: TestContext): string {
+/**
+ * Dossier du test, supprimé à la fin, après l'arrêt des moteurs ajoutés à `running`. Un moteur vivant y réécrirait ses fichiers et ferait échouer
+ * la suppression ; Node abandonnerait alors les nettoyages suivants, le moteur survivrait et la suite ne se terminerait jamais.
+ */
+function temporary(t: TestContext, running: Engines[] = []): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-accueil-")));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(async () => {
+    await Promise.all(running.map(engines => engines.stop("SIGKILL")));
+    rmSync(root, { recursive: true, force: true });
+  });
   return root;
 }
 function http(port: number, path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
@@ -95,10 +102,10 @@ test("le lanceur ne sert l'accueil et les lancements qu'à une page qui a échan
 });
 
 test("le lanceur refuse un dossier ou une session invalide", timeout, async t => {
-  const root = temporary(t), file = join(root, "fichier.txt");
+  const running: Engines[] = [], root = temporary(t, running), file = join(root, "fichier.txt");
   writeFileSync(file, "x");
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "reglages"), environment: { HARNESS_SESSION_LOG_DIR: join(root, "sessions") } });
-  t.after(() => engines.stop());
+  running.push(engines);
   const cases: [{ folder: string; resume?: string }, RegExp][] = [
     [{ folder: "relatif/projet" }, /absolute/], [{ folder: join(root, "absent") }, /not found/], [{ folder: file }, /not a folder/],
     [{ folder: "" }, /Invalid folder path/], [{ folder: `${root}\0` }, /Invalid folder path/],
@@ -133,12 +140,12 @@ test("l'accueil liste les dossiers et les sessions récents tirés des journaux"
 });
 
 test("sans projet, le moteur d'attente ne propose ni son dossier ni sa session", { timeout: 60_000 }, async t => {
-  const root = temporary(t), project = join(root, "projet"), settings = join(root, "auth");
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), settings = join(root, "auth");
   mkdirSync(project);
   const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
     HARNESS_AUTH_DIR: settings, HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings, environment, envFile: join(root, "absent.env") });
-  t.after(async () => { await engines.stop("SIGKILL"); });
+  running.push(engines);
   // Rien à reprendre sans projet : le moteur d'attente démarre quand même.
   const waiting = engines.launchWaiting(["--resume"]);
   await waiting.ready;
@@ -154,13 +161,13 @@ test("sans projet, le moteur d'attente ne propose ni son dossier ni sa session",
 });
 
 test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec lui", { timeout: 120_000 }, async t => {
-  const root = temporary(t), project = join(root, "projet");
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet");
   mkdirSync(project);
   const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
     HARNESS_AUTH_DIR: join(root, "auth"), HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "auth"), environment, envFile: join(root, "absent.env"), max: 2 });
   const pids: (number | undefined)[] = [];
-  t.after(async () => { await engines.stop("SIGKILL"); });
+  running.push(engines);
   const principal = engines.launch(root);
   pids.push(principal.process.pid);
   await principal.ready;
@@ -378,7 +385,7 @@ test("la fenêtre de choix de dossier rend un vrai dossier, ou rien quand on l'a
 });
 
 test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon sur ceux annoncés par défaut", { timeout: 120_000 }, async t => {
-  const root = temporary(t), project = join(root, "projet"), auth = join(root, "auth"), envFile = join(root, ".env.local");
+  const running: Engines[] = [], root = temporary(t, running), project = join(root, "projet"), auth = join(root, "auth"), envFile = join(root, ".env.local");
   mkdirSync(project);
   // Défauts annoncés : options du moteur, PI_MODEL de l'environnement puis du fichier, préférences, réglage d'origine.
   assert.deepEqual(sessionDefaults({ environment: {}, settings: auth }), { model: DEFAULT_MODEL, effort: "max" });
@@ -421,7 +428,7 @@ test("une nouvelle session démarre sur le modèle et l'effort choisis, sinon su
   const environment = { ...process.env, PI_MODEL: selector, OPENAI_API_KEY: "", OPENCODE_GO_API_KEY: "", OPENCODE_API_KEY: "",
     HARNESS_AUTH_DIR: auth, HARNESS_SESSION_LOG_DIR: join(root, "sessions") };
   const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: auth, environment, envFile: join(root, "absent.env") });
-  t.after(async () => { await engines.stop("SIGKILL"); });
+  running.push(engines);
   assert.deepEqual((await engines.home("principal") as { defaults: unknown }).defaults, { model: selector, effort: "medium" }, "l'accueil annonce le défaut du moteur");
   const settings = async (id: string) => {
     const access = engines.access(id)!;
