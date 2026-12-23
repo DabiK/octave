@@ -274,8 +274,10 @@ export function PinnedWidgets({ state, selected, onSelect, onClose }: { state: A
     return () => observer.disconnect();
   }, [current?.id, ids]);
   // Ramené dans le fil, le widget quitte le panneau avec le bouton qui avait le focus : l'onglet affiché le reprend.
+  // Dans le même passage que chaque rendu : différé, l'effet d'un rendu antérieur au clic passerait après lui et rendrait
+  // le focus à l'onglet qui disparaît.
   const refocus = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!refocus.current) return;
     refocus.current = false;
     if (current) document.getElementById(`${ids}-tab-${current.id}`)?.focus();

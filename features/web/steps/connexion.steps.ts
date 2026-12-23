@@ -40,6 +40,18 @@ When("le moteur redevient joignable", function (this: OctaveWorld) {
   engineRelay(this).restore();
 });
 
+When("le moteur redevient joignable, sans renvoyer encore ses widgets", function (this: OctaveWorld) {
+  const relay = engineRelay(this);
+  relay.holdWidgets();
+  relay.restore();
+});
+
+When("le moteur renvoie le widget {texte}", async function (this: OctaveWorld, title: string) {
+  const relay = engineRelay(this);
+  await expect.poll(() => relay.holdsWidget(title)).toBe(true);
+  relay.releaseWidget(title);
+});
+
 When("pendant la coupure, l'agent exécute une cellule affichant {texte} et répond {texte}", async function (this: OctaveWorld, stdout: string, answer: string) {
   continuations.set(this, engine => {
     engine.cell(`print(${JSON.stringify(stdout)})`, { stdout: `${stdout}\n` });

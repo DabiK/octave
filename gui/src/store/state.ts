@@ -64,6 +64,8 @@ export interface Cell {
 export type QuestionState = "open" | "answered" | "expired" | "lost";
 /** POC des widgets. `lost` : connu par le journal ou d'avant une coupure, sans contenu ; le moteur renvoie les ouverts. */
 export interface WidgetInfo { id: string; agentId: string; cellId: string | null; title: string; html: string; data: unknown; version: number; pinned: boolean;
+  /** Dernier épinglage annoncé par le moteur, qui ignore celui choisi dans la page (`pinned`). */
+  enginePinned?: boolean;
   phase: "open" | "closed" | "lost" }
 export interface AgentUpdate { kind: "notification"; key: string; text: string }
 export type ThreadItem =

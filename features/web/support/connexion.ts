@@ -16,6 +16,8 @@ export class EngineRelay {
   private awaitedAck?: string;
   /** Version du protocole annoncée à la page sur les prochaines connexions, à la place de celle du moteur. */
   private protocol?: number;
+  /** Widgets renvoyés par le moteur et retenus avant la page, par titre ; absent, ils passent. */
+  private heldWidgets?: Map<string, string | Buffer>;
 
   /** Installe le relais sur l'onglet avant le chargement de la page (préparation `beforeOpen`). */
   async install(page: Page, engineUrl: string): Promise<void> {
@@ -53,6 +55,10 @@ export class EngineRelay {
       return;
     }
     if (frame?.type === "hello" && this.protocol !== undefined) { connection.page.send(JSON.stringify({ ...frame, protocol: this.protocol })); return; }
+    if (this.heldWidgets && frame?.type === "widget" && frame.op === "open") {
+      this.heldWidgets.set((frame.widget as { title: string }).title, message);
+      return;
+    }
     connection.page.send(message);
   }
 
@@ -85,6 +91,20 @@ export class EngineRelay {
 
   /** Les prochaines connexions annoncent cette version du protocole à la page. */
   announceProtocol(version: number): void { this.protocol = version; }
+
+  /** Retient les widgets que le moteur envoie, jusqu'à leur remise un par un : la page peut se dessiner entre deux. */
+  holdWidgets(): void { this.heldWidgets = new Map(); }
+
+  /** Vrai quand le moteur a renvoyé ce widget et que la page ne l'a pas encore reçu. */
+  holdsWidget(title: string): boolean { return this.heldWidgets?.has(title) === true; }
+
+  /** Remet à la page un widget retenu, tel que le moteur l'a envoyé. */
+  releaseWidget(title: string): void {
+    const message = this.heldWidgets?.get(title);
+    if (message === undefined) throw new Error(`Aucun widget « ${title} » retenu.`);
+    this.heldWidgets!.delete(title);
+    this.inject([message]);
+  }
 
   /** Remet à la page, sur la connexion ouverte, des données telles quelles. */
   inject(messages: (string | Buffer)[]): void {

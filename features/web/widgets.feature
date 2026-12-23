@@ -75,17 +75,132 @@ Fonctionnalité: Widgets épinglés
     Quand l'agent épingle le widget « Carte »
     Alors le panneau des widgets épinglés montre seulement le widget « Carte »
 
+  Scénario: un widget ramené dans le fil sitôt affiché laisse le focus à l'onglet qui le remplace
+    Étant donné l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Quand je choisis le widget épinglé « Suivi »
+    Alors le panneau des widgets épinglés montre seulement le widget « Suivi »
+    Quand je choisis le widget épinglé « Notes » et le ramène dans le fil dès qu'il s'affiche
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+    Et l'onglet du widget épinglé « Suivi » a le focus
+    Et le fil montre le widget « Notes »
+
+  Scénario: un onglet choisi sitôt un nouveau widget épinglé reste choisi
+    Étant donné l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Quand l'agent épingle le widget « Carte » et je choisis « Suivi » dès que le nouvel onglet apparaît
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+      | Notes |
+      | Carte |
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+
+  Scénario: un onglet choisi avant que toute la page soit redessinée reste choisi
+    Étant donné l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Quand l'agent épingle le widget « Carte » et je choisis « Suivi » avant que toute la page soit redessinée
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+      | Notes |
+      | Carte |
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+
   Scénario: le widget choisi reste affiché quand la connexion revient
     Étant donné une connexion entre la page et le moteur qui peut tomber
     Et l'agent qui a épinglé les widgets :
       | Suivi |
       | Notes |
     Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
     Quand je choisis le widget épinglé « Suivi »
     Et la connexion au moteur tombe
-    Et le moteur redevient joignable
+    Alors le bandeau de connexion dit « Lost connection to the engine »
+    Quand le moteur redevient joignable
     Alors le bandeau de connexion a disparu
     Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+
+  Scénario: le widget choisi reste affiché quand les widgets reviennent un par un après une coupure
+    Étant donné une connexion entre la page et le moteur qui peut tomber
+    Et l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+      | Carte |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Carte »
+    Quand je choisis le widget épinglé « Suivi »
+    Alors le panneau des widgets épinglés montre seulement le widget « Suivi »
+    Quand la connexion au moteur tombe
+    Alors le bandeau de connexion dit « Lost connection to the engine »
+    Quand le moteur redevient joignable, sans renvoyer encore ses widgets
+    Alors aucun widget n'est épinglé
+    Quand le moteur renvoie le widget « Suivi »
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+    Quand le moteur renvoie le widget « Notes »
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+      | Notes |
+    Quand le moteur renvoie le widget « Carte »
+    Alors les onglets des widgets épinglés sont, dans l'ordre :
+      | Suivi |
+      | Notes |
+      | Carte |
+    Et le panneau des widgets épinglés montre seulement le widget « Suivi »
+
+  Scénario: un panneau de widgets fermé reste fermé quand les widgets reviennent un par un après une coupure
+    Étant donné une connexion entre la page et le moteur qui peut tomber
+    Et l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Quand je ferme le panneau des widgets épinglés
+    Alors le panneau des widgets épinglés est fermé
+    Quand la connexion au moteur tombe
+    Alors le bandeau de connexion dit « Lost connection to the engine »
+    Quand le moteur redevient joignable, sans renvoyer encore ses widgets
+    Alors aucun widget n'est épinglé
+    Quand le moteur renvoie le widget « Suivi »
+    Alors le bouton des widgets épinglés dit « Widgets · 1 »
+    Quand le moteur renvoie le widget « Notes »
+    Alors le bouton des widgets épinglés dit « Widgets · 2 »
+    Et le panneau des widgets épinglés est fermé
+
+  Scénario: l'épinglage choisi dans la page tient après une coupure
+    Étant donné une connexion entre la page et le moteur qui peut tomber
+    Et l'agent qui a épinglé les widgets :
+      | Suivi |
+      | Notes |
+    Et l'agent qui a montré le widget « Carte » affichant « Paris »
+    Et l'interface ouverte sur la session
+    Alors le panneau des widgets épinglés montre seulement le widget « Notes »
+    Quand je ramène le widget épinglé « Notes » dans le fil
+    Et je ferme le panneau des widgets épinglés
+    Et j'épingle le widget « Carte » du fil
+    Alors le panneau des widgets épinglés montre seulement le widget « Carte »
+    Quand la connexion au moteur tombe
+    Alors le bandeau de connexion dit « Lost connection to the engine »
+    Quand le moteur redevient joignable, sans renvoyer encore ses widgets
+    Alors aucun widget n'est épinglé
+    Quand le moteur renvoie le widget « Suivi »
+    Et le moteur renvoie le widget « Notes »
+    Alors le fil montre le widget « Notes »
+    Quand le moteur renvoie le widget « Carte »
+    Alors le panneau des widgets épinglés montre seulement le widget « Carte »
+    Et les onglets des widgets épinglés sont, dans l'ordre :
+      | Carte |
+      | Suivi |
 
   Scénario: l'onglet du widget affiché reste en vue quand les onglets débordent
     Étant donné l'agent qui a épinglé les widgets :

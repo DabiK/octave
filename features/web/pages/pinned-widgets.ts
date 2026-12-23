@@ -36,6 +36,72 @@ export class PinnedWidgetsPanel {
   /** Le cadre isolé du widget affiché. */
   get frame(): Locator { return this.shown.locator("iframe"); }
 
+  /**
+   * Choisit l'onglet `name` et ramène son widget dans le fil dès que la page l'a dessiné, dans la même tâche :
+   * les effets de ce dessin attendent encore, comme sur une page lente. Une souris pilotée arrive trop tard pour cela.
+   */
+  async returnOnceShown(name: string): Promise<void> {
+    await this.panel.evaluate((panel, name) => new Promise<void>((resolve, reject) => {
+      const observer = new MutationObserver(() => {
+        const shown = panel.querySelector('[role="tabpanel"]');
+        if (document.getElementById(shown?.getAttribute("aria-labelledby") ?? "")?.textContent !== name) return;
+        observer.disconnect();
+        const back = [...shown!.querySelectorAll("button")].find(button => button.textContent === "Return to thread");
+        if (!back) { reject(new Error(`Widget « ${name} » affiché sans « Return to thread ».`)); return; }
+        back.focus();
+        back.click();
+        resolve();
+      });
+      observer.observe(panel, { childList: true, subtree: true });
+      const tab = [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === name);
+      if (tab) tab.click(); else reject(new Error(`Aucun onglet « ${name} ».`));
+    }), name);
+  }
+
+  /** Choisit l'onglet `name` dès que l'onglet `added` apparaît, dans la même tâche ; `add` le fait apparaître. */
+  async chooseOnceAdded(name: string, added: string, add: () => void): Promise<void> {
+    const chosen = await this.panel.evaluateHandle((panel, [name, added]) => {
+      const tab = (title: string) => [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === title);
+      return { done: new Promise<void>(resolve => {
+        const observer = new MutationObserver(() => {
+          if (!tab(added!)) return;
+          observer.disconnect();
+          tab(name!)!.click();
+          resolve();
+        });
+        observer.observe(panel, { childList: true, subtree: true });
+      }) };
+    }, [name, added]);
+    add();
+    await chosen.evaluate(({ done }) => done);
+  }
+
+  /**
+   * Choisit l'onglet `name` dès que l'onglet `added` apparaît, l'image suivante de la page étant retenue jusque-là.
+   * Le panneau, redessiné seul par une touche sur son bord, montre alors l'onglet avant que le reste de la page suive ;
+   * un widget qui annonce sa taille au même moment fait pareil.
+   */
+  async chooseBeforeNextFrame(name: string, added: string, add: () => void): Promise<void> {
+    const chosen = await this.panel.evaluateHandle((panel, [name, added]) => {
+      const tab = (title: string) => [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === title);
+      const nextFrame = window.requestAnimationFrame, held: FrameRequestCallback[] = [];
+      window.requestAnimationFrame = callback => held.push(callback);
+      return { done: new Promise<void>(resolve => {
+        const timer = setInterval(() => {
+          if (!tab(added!)) { panel.querySelector('[role="separator"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); return; }
+          clearInterval(timer);
+          tab(name!)!.click();
+          window.requestAnimationFrame = nextFrame;
+          for (const callback of held) nextFrame(callback);
+          // Les effets de l'image retenue passent après elle : la page n'est redessinée qu'à la suivante.
+          nextFrame(() => nextFrame(() => setTimeout(resolve)));
+        }, 5);
+      }) };
+    }, [name, added]);
+    add();
+    await chosen.evaluate(({ done }) => done);
+  }
+
   /** Texte affiché dans le cadre du widget `name` du panneau. */
   shownText(name: string, text: string): Locator { return this.shownWidget(name).frameLocator("iframe").getByText(text, { exact: true }); }
 
