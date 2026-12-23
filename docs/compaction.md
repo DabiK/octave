@@ -152,7 +152,7 @@ l’occupation avant et après avec la source de chaque mesure, la durée et l�
 du résumeur, et la présence éventuelle d’une consigne. `compaction_refused`
 indique le déclencheur et le motif d’un refus. En cas de tentative, les deux événements distinguent le nombre de jetons demandé de l’usage effectivement observé. Un usage absent reste inconnu. Le fournisseur peut dépasser la quantité demandée.
 
-En mode interactif, l’archive conserve les messages filtrés, les synthèses, leurs références et des métriques. La consigne peut y figurer. Le contexte fournisseur complet et les invitations éphémères ne sont pas recopiés à chaque appel. Gardez cette archive privée, car elle peut contenir du code et des extraits de résultats. Le journal d’événements diffère de l’archive. Avec compaction, l’extrait d’une cellule du principal est différé à `tool_finished` et omis si elle a demandé une synthèse. Un lecteur qui n’examine que `tool_started` ne verra pas ces extraits.
+En mode interactif, l’archive conserve les messages filtrés, les synthèses, leurs références et des métriques. La consigne peut y figurer. Le contexte fournisseur complet et les invitations éphémères ne sont pas recopiés à chaque appel. Gardez cette archive privée, car elle peut contenir du code et des extraits de résultats. Le [journal d’événements](session-logs.md) diffère de l’archive. Avec compaction, l’extrait d’une cellule du principal est différé à `tool_finished` et omis si elle a demandé une synthèse. Un lecteur qui n’examine que `tool_started` ne verra pas ces extraits.
 
 Pour reproduire les essais payants avec un compte Octave déjà connecté,
 choisissez un modèle disponible et lancez chaque scénario séparément.
