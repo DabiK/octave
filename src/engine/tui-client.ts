@@ -157,6 +157,10 @@ export async function runEngineTui(info: EngineInfo, options: {
       // Tour ouvert par un widget que l'agent a choisi pour le réveiller : aucun message de la personne à montrer.
       if (live && !turn?.begun) begin();
       ui.note("A widget started this turn without a message from you.");
+    } else if (type === "event_wake") {
+      // Horaire ou source externe : l'hôte a ouvert le tour, le journal n'en donne que l'id et la source.
+      if (live && !turn?.begun) begin();
+      ui.note("A scheduled or external event started this turn without a message from you.");
     } else if (type === "user_message") {
       const prompt = journalText(data.excerpt);
       if (prompt === undefined) return;

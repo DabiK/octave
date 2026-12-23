@@ -654,3 +654,48 @@ test("longue sortie : le tour d'origine survit à l'oubli des anciennes attribut
   assert.equal(turnId, `${log.identity.sessionId}:1`);
   assert.deepEqual([...new Set(activities("longue").map(({ event }) => event.turnId))], [turnId]);
 });
+
+test("tour réveillé par un événement : id et source bornés et masqués, jamais son texte ni un faux message", async t => {
+  const root = directory(), secret = "jeton-privé-42";
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: { CUSTOM_KEY: secret } });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  let emit!: (event: unknown) => void;
+  log.onAgent({ subscribe: (listener: typeof emit) => { emit = listener; return () => {}; } } as unknown as Parameters<SessionLog["onAgent"]>[0], "main");
+  const turn = (text: string) => {
+    emit({ type: "message_start", message: { role: "user", content: text } });
+    log.onTrace({ type: "turn_settled", agentId: "main", reusable: true, durationMs: 1 });
+  };
+  const due = { id: "evt-1", source: `rapport ${secret}`, text: "TEXTE-ÉVÉNEMENT", payload: { body: "CHARGE-UTILE" } };
+  log.markWake({ events: [due, { id: "i".repeat(100), source: "s".repeat(100) }] });
+  turn("[Scheduled event · TEXTE-ÉVÉNEMENT]");
+  turn("message de la personne");
+  log.markWake({ events: Array.from({ length: 70 }, (_, i) => ({ id: `lot-${i}`, source: "webhook" })) });
+  turn("[External events]");
+  log.markWake({ events: [due] });
+  log.markWake(undefined);
+  turn("marque retirée");
+  log.markWake([{ id: "w1-ab", events: 2 }]);
+  turn("[Widget wake-up]");
+
+  const raw = readFileSync(log.path, "utf8");
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
+  const of = (type: string) => events.filter(event => event.type === type);
+  assert.deepEqual(of("turn_started").map(event => event.data.origin ?? null), ["event", null, "event", null, "widget"]);
+  const [first, batch] = of("event_wake");
+  assert.deepEqual(first!.data, { events: [{ eventId: "evt-1", source: "rapport [REDACTED]" }, { eventId: "i".repeat(64), source: "s".repeat(64) }], count: 2 });
+  assert.equal(first!.turnId, of("turn_started")[0]!.turnId);
+  assert.equal((batch!.data.events as unknown[]).length, 64);
+  assert.equal(batch!.data.count, 70);
+  assert.deepEqual(of("widget_wake").map(event => event.data), [{ widgets: [{ widgetId: "w1-ab", events: 2 }] }]);
+  assert.deepEqual(of("user_message").map(event => (event.data.excerpt as { text: string }).text), ["message de la personne", "marque retirée"]);
+  for (const leak of ["TEXTE-ÉVÉNEMENT", "CHARGE-UTILE", "External events", secret]) assert.ok(!raw.includes(leak), `${leak} absent du journal`);
+
+  // Les lecteurs actuels ne connaissent pas cet événement : ils le passent sans erreur ni ligne fausse.
+  const state = initialState();
+  const hello = { type: "hello", protocol: 1, schemaVersion: 1, sessionId: log.identity.sessionId, model: modelName, activity: "idle" };
+  for (const frame of [hello, ...events.map(event => ({ type: "event", event }))]) reduce(state, parseFrame(JSON.stringify(frame))!);
+  assert.deepEqual(state.thread.map(item => item.kind), ["user", "user", "wake"]);
+  const inspected = await inspectSession(root, log.identity.sessionId, { tail: 100 });
+  assert.equal(inspected.incompleteTail, false);
+  assert.equal(inspected.workers.main!.status, "idle");
+});

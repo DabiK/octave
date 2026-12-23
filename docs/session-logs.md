@@ -28,3 +28,16 @@ La fenêtre vaut un quart du temps écoulé depuis le premier fragment du flux, 
 - Si le moteur est tué, les compteurs des dix dernières secondes au plus manquent.
 
 Un lecteur additionne les événements sans supposer leur rythme.
+
+## Origine d’un tour
+
+`turn_started` porte `origin` quand l’hôte a ouvert le tour sans message de la personne. Aucun `user_message` ne suit.
+
+| `origin` | Événement suivant | Contenu |
+| --- | --- | --- |
+| `btw` | aucun | une réponse demandée par un aparté |
+| `widget` | `widget_wake` | `widgets` : `widgetId` et nombre d’événements |
+| `event` | `event_wake` | `events` : `eventId` et `source`, 64 au plus ; `count` : nombre exact |
+
+`event` désigne un horaire ou une source externe. L’identifiant et le nom de la source sont masqués puis coupés à
+64 caractères. Le texte de l’événement n’entre jamais au journal. Un lecteur ignore une origine qu’il ne connaît pas.
