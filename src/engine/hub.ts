@@ -370,7 +370,8 @@ export class EngineHub {
         const current: NonNullable<EngineHub["preparation"]> = this.preparation = { abort: new AbortController() };
         const signal = AbortSignal.any([current.abort.signal, this.diagnosticSignal]);
         const notify = (state: "running" | "done" | "failed", message: string) => {
-          current.progress = { type: "sandbox_progress", state, message: this.log.mask(message) };
+          current.progress = { type: "sandbox_progress", state, message: this.log.mask(message),
+            ...(state === "failed" && current.abort.signal.aborted ? { canceled: true as const } : {}) };
           this.broadcast(current.progress);
         };
         // Les téléchargements et le démarrage d’une VM peuvent dépasser le délai d’accusé du client.

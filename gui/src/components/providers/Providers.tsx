@@ -1,4 +1,4 @@
-import { useId, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { EngineClient } from "../../protocol/client.ts";
 import { useRequest } from "../../hooks/use-request.ts";
 import type { ModelChoice, ProviderAccess, Settings } from "../../protocol/frames.ts";
@@ -36,9 +36,22 @@ export function Provider({ provider, step, client, place, card }: {
   // Chaque fournisseur est un groupe nommé par son nom : ses boutons « Se connecter », « Retirer »… ont un contexte.
   // Son état de connexion est un statut, annoncé quand il change.
   const nameId = useId();
-  const askKey = provider.method === "key" && (!connected || replacing);
+  // Une carte du premier lancement ne montre le champ de clé qu'à la demande.
+  const askKey = provider.method === "key" && (replacing || (!connected && !card));
+  // Ouvrir le champ retire le bouton qui avait le focus, le fermer retire le champ : le focus suit, au clavier comme à la voix.
+  // `leaving` : la personne ferme elle-même le champ. Une clé ajoutée depuis une autre fenêtre ne déplace pas son focus.
+  const field = useRef<HTMLInputElement>(null), opener = useRef<HTMLButtonElement>(null), leaving = useRef(false);
+  useEffect(() => {
+    if (replacing) field.current?.focus();
+    else if (leaving.current && !askKey) {
+      leaving.current = false;
+      if (document.activeElement === document.body) opener.current?.focus();
+    }
+  }, [replacing, askKey]);
   const saveKey = async () => {
+    leaving.current = true;
     if (await request.run({ type: "set_key", provider: provider.id, key })) { setKey(""); setReplacing(false); }
+    else leaving.current = false;
   };
   return (
     <div class={`provider ${card ? "card-like" : "row-like"} ${connected && card ? "on" : ""}`} role="group" aria-labelledby={nameId}>
@@ -52,26 +65,23 @@ export function Provider({ provider, step, client, place, card }: {
           : place && <span class="pill plain">Global · {place}</span>}
         {provider.method === "oauth" && !signingIn && (connected
           ? <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Disconnect</button>
-          : <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "login", provider: provider.id })}>Sign in</button>)}
+          : <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "login", provider: provider.id })}>{step?.state === "failed" ? "Try again" : "Sign in"}</button>)}
         {provider.method === "oauth" && signingIn && <button class="btn" onClick={() => request.run({ type: "login_cancel" })}>Cancel</button>}
-        {provider.method === "key" && connected && !replacing && (
-          <>
-            <button class="btn" onClick={() => setReplacing(true)}>Replace key</button>
-            <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Remove</button>
-          </>
-        )}
+        {/* Un seul bouton pour les deux états : l'accusé peut arriver avant la connexion, et le bouton garde alors le focus. */}
+        {provider.method === "key" && !askKey && <button class="btn" ref={opener} onClick={() => setReplacing(true)}>{connected ? "Replace key" : "Add a key"}</button>}
+        {provider.method === "key" && !askKey && connected && <button class="btn" disabled={request.busy} onClick={() => request.run({ type: "logout", provider: provider.id })}>Remove</button>}
       </div>
       {askKey && (
         <div class="provider-form">
           <label class="sr-only" for={input}>API key {provider.name}</label>
-          <input id={input} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder={`Paste your ${keyName[provider.id] ?? "API key"}`}
+          <input id={input} ref={field} class="field grow-wide" type="password" autocomplete="off" spellcheck={false} value={key} placeholder={`Paste your ${keyName[provider.id] ?? "API key"}`}
             onInput={event => setKey(event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter" && key.trim()) void saveKey(); }} />
           <button class="btn" disabled={!key.trim() || request.busy} onClick={saveKey}>{request.busy ? "Verifying…" : "Verify"}</button>
-          {replacing && <button class="btn" onClick={() => { setReplacing(false); setKey(""); }}>Cancel</button>}
+          {replacing && <button class="btn" onClick={() => { leaving.current = true; setReplacing(false); setKey(""); }}>Cancel</button>}
         </div>
       )}
       {signingIn && step?.url && !step.code && <div class="sub">Authorize Octave in your browser: <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">open the sign-in page</a>. This page will update automatically.</div>}
-      {signingIn && step?.url && step.code && <div class="sub">Enter the code <code class="strong">{step.code}</code> on <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">the sign-in page</a>.</div>}
+      {signingIn && step?.url && step.code && <div class="sub">Enter the code <code class="provider-code">{step.code}</code> on <a class="link" href={step.url} target="_blank" rel="noopener noreferrer">the sign-in page</a>.</div>}
       {step?.state === "info" && <div class="sub">Connecting…</div>}
       {step?.state === "prompt" && step.options && (
         <div class="provider-form">

@@ -22,7 +22,7 @@ test("chaque vue retrouve son adresse, sa section, son agent et son numéro de c
     `${base}/cells?agent=`, `${base}/cells?agent=${encoded}`, `${base}/cells/2`, `${base}/cells/2?agent=main`,
     `${base}/cells/2?agent=main&thread=${encoded}`, `${base}/lots?thread=${encoded}`,
     `${base}/variables`, `${base}/variables?agent=${encoded}`, `${base}/lots`, `${base}/branches`, `${base}/workflows`, `${base}/workflows?thread=${encoded}`,
-    "/settings", "/settings/providers", "/settings/model", "/settings/sandbox", "/settings/appearance"]) {
+    "/introduction", "/introduction/agents", "/settings", "/settings/setup", "/settings/providers", "/settings/model", "/settings/sandbox", "/settings/appearance"]) {
     const url = new URL(address, "http://localhost");
     const route = parseRoute(url.pathname, url.search);
     assert.notEqual(route.page, "unknown", address);
@@ -35,7 +35,7 @@ test("chaque vue retrouve son adresse, sa section, son agent et son numéro de c
 test("une adresse mal formée ou une vue inconnue ne désigne aucune session", () => {
   for (const path of ["/inconnue", "/sessions", "/sessions/m2", "/sessions/new/cells", `/sessions/${second.slice(1)}`,
     `${base}/autre`, `${base}/agents/`, `${base}/agents/%zz`, `${base}/agents/a/b`, `${base}/cells/0`, `${base}/cells/-1`,
-    `${base}/cells/2.5`, `${base}/cells/2/suite`, `${base}/lots/abc`, "/settings/inconnu", "/settings/model/suite"]) {
+    `${base}/cells/2.5`, `${base}/cells/2/suite`, `${base}/lots/abc`, "/settings/inconnu", "/settings/model/suite", "/introduction/autre", "/introduction/agents/suite"]) {
     const route = parseRoute(path, "?agent=main");
     assert.equal(route.page, "unknown", path);
     assert.equal(formatRoute(route), path + "?agent=main");
@@ -68,6 +68,7 @@ test("la résolution d'une adresse sépare l'identité publique du moteur et ses
   assert.equal(past.url, engines.principal!.url);
   assert.match(past.meta, /content="defaut"/);
   assert.equal(page("/settings").url, engines.principal!.url);
+  assert.equal(page("/introduction/agents").url, engines.principal!.url);
   assert.match(page("/?moteur=m%22%3E%3Cscript%3E%26").meta, /content="m&quot;&gt;&lt;script&gt;&amp;"/);
   assert.equal(page("/?moteur=absent").url, null);
   delete engines.principal;

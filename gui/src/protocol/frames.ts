@@ -39,7 +39,9 @@ export type WidgetFrame =
   | { op: "close"; id: string };
 
 export interface ProviderAccess { id: string; name: string; method: "oauth" | "key"; connection: "oauth" | "key" | "environment" | "none" }
-export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number }
+export interface ModelChoice { id: string; name: string; provider: string; connected: boolean; contextWindow: number;
+  /** Modèle proposé quand on vient de connecter son fournisseur. */
+  suggested?: boolean }
 export type SandboxProfile = "local" | "gondolin";
 interface SandboxCheck { id: string; label: string; ok: boolean; detail?: string }
 export interface SandboxSettings { session: SandboxProfile; default?: SandboxProfile; override?: SandboxProfile; checks: SandboxCheck[] }
@@ -54,6 +56,8 @@ export interface Settings {
   advisor?: string;
   available: boolean; reason?: string;
   providers: ProviderAccess[]; models: ModelChoice[];
+  /** Modèle par défaut des décisions typées et son accès ; absent avec un moteur qui ne le publie pas. */
+  decisions?: { model: string; name: string; available: boolean };
   defaults: { model?: string; effort?: string; compactAt?: number };
   storage: string;
   /** Compactage automatique du principal ; absent avec un moteur qui ne le publie pas. */
@@ -111,7 +115,7 @@ export type AuthStep =
 
 export type Frame =
   | { type: "settings"; settings: Settings }
-  | { type: "sandbox_progress"; state: "running" | "done" | "failed"; message: string }
+  | { type: "sandbox_progress"; state: "running" | "done" | "failed"; message: string; /** Avec `failed` : arrêtée à la demande d'une page. */ canceled?: true }
   | { type: "sandbox_testing"; request: string; profile: SandboxProfile }
   | { type: "sandbox_result"; request: string; profile: SandboxProfile; result: SandboxResult }
   | { type: "variables"; request: string; agentId: string; snapshot: VariablesSnapshot; live?: true }
@@ -222,7 +226,7 @@ function settings(value: unknown): Settings | undefined {
     && (item.method === "oauth" || item.method === "key") && ["oauth", "key", "environment", "none"].includes(item.connection as string)) : [];
   const models = Array.isArray(value.models) ? value.models.filter((item): item is ModelChoice => isFields(item) && text(item.id) && typeof item.name === "string"
     && text(item.provider) && typeof item.connected === "boolean").map(item => ({ ...item, contextWindow: typeof item.contextWindow === "number" ? item.contextWindow : 0 })) : [];
-  const sandbox = sandboxSettings(value.sandbox);
+  const sandbox = sandboxSettings(value.sandbox), decisions = value.decisions;
   const defaults = isFields(value.defaults) ? value.defaults : {}, policy = value.compaction;
   const compaction: Compaction | undefined = isFields(policy) && typeof policy.enabled === "boolean" && count(policy.window) ? { enabled: policy.enabled, window: policy.window,
     ...(count(policy.compactAt) ? { compactAt: policy.compactAt } : {}), ...(count(policy.automatic) ? { automatic: policy.automatic } : {}),
@@ -231,6 +235,8 @@ function settings(value: unknown): Settings | undefined {
     model: value.model, effort: value.effort, effectiveEffort: typeof value.effectiveEffort === "string" ? value.effectiveEffort : value.effort,
     efforts: texts(value.efforts) ? value.efforts : [], available: value.available, ...(text(value.reason) ? { reason: value.reason } : {}),
     providers, models, ...(text(value.advisor) ? { advisor: value.advisor } : {}),
+    ...(isFields(decisions) && text(decisions.model) && text(decisions.name) && typeof decisions.available === "boolean"
+      ? { decisions: { model: decisions.model, name: decisions.name, available: decisions.available } } : {}),
     defaults: { ...(text(defaults.model) ? { model: defaults.model } : {}), ...(text(defaults.effort) ? { effort: defaults.effort } : {}),
       ...(count(defaults.compactAt) && defaults.compactAt > 0 ? { compactAt: defaults.compactAt } : {}) },
     storage: typeof value.storage === "string" ? value.storage : "",
@@ -388,7 +394,7 @@ export function parseFrame(raw: string): Frame | undefined {
     case "settings": { const parsed = settings(value.settings); return parsed && { type: "settings", settings: parsed }; }
     case "sandbox_progress":
       if (text(value.message) && (value.state === "running" || value.state === "done" || value.state === "failed"))
-        return { type: "sandbox_progress", state: value.state, message: value.message };
+        return { type: "sandbox_progress", state: value.state, message: value.message, ...(value.canceled === true ? { canceled: true as const } : {}) };
       return;
     case "sandbox_testing": {
       const profile = profileOf(value.profile);

@@ -31,7 +31,8 @@ L’adresse du fil contient l’UUID du journal de la session. Recharger garde l
 | `/sessions/{id}/cells`, `/sessions/{id}/cells/{n}` | Liste des cellules ou détail de la cellule portant le numéro affiché `n` |
 | `/sessions/{id}/files` | Fichiers du projet et changements Git |
 | `/sessions/{id}/variables`, `/sessions/{id}/lots`, `/sessions/{id}/branches`, `/sessions/{id}/workflows` | Variables, lots, branches ou workflows |
-| `/settings`, `/settings/{section}` | Réglages, avec les rubriques `providers`, `model`, `sandbox` et `appearance` |
+| `/settings`, `/settings/{section}` | Réglages, avec les rubriques `setup` (ouverte par défaut), `providers`, `model`, `sandbox` et `appearance` |
+| `/introduction`, `/introduction/agents` | Introduction : la session Python, puis les agents |
 
 La barre des conversations à gauche se replie avec le bouton situé dans son en-tête. Une bande étroite garde le bouton de réouverture ; la barre retrouve sa largeur en se dépliant.
 
@@ -141,14 +142,30 @@ Le suivi commence au premier appel annoté, après l’écriture du code. Dans u
 
 ## Premier lancement et fournisseurs
 
-Quand aucun fournisseur n’est connecté, la page s’ouvre sur deux étapes : connecter un fournisseur, puis choisir le modèle et l’effort par défaut. « Plus tard » ferme ces étapes ; elles restent accessibles par les réglages.
+Quand aucun fournisseur n’est connecté, la page s’ouvre sur la bienvenue, puis trois étapes :
+
+1. **Connect** : connecter ChatGPT, Claude ou OpenCode Go. La colonne de droite montre ce qu’un seul message peut déclencher.
+2. **Model** : choisir le modèle et l’effort par défaut. Le moteur suggère un modèle par fournisseur connecté ; les autres suivent par numéro de version décroissant. La page indique aussi quel modèle sert aux workers, aux conseils et aux décisions typées.
+3. **Extras** : activer la recherche d’outils et choisir où tournent les workers. Cette étape n’apparaît que si le moteur propose l’un de ces réglages.
+
+L’accueil termine le parcours : un dossier et un premier message. Tant qu’aucune session n’a servi, il propose trois exemples. En choisir un remplit la saisie, sans rien envoyer.
+
+« Later » ferme ces étapes. La session dit alors qu’il faut un fournisseur pour envoyer un message ; les sessions passées et les réglages restent accessibles.
+
+Pendant la première session ouverte par ce parcours, trois repères expliquent la cellule, ce que Python garde et la demande suivante. **Skip tips** les ferme. Une session ordinaire n’en montre aucun.
+
+L’**introduction** explique le fonctionnement d’Octave en deux pages : la session Python, qui garde les valeurs d’un message à l’autre, puis les agents que la session lance. **How Octave works**, dans la barre latérale, la rouvre à tout moment. Ses exemples sont écrits d’avance : elle n’appelle aucun modèle.
+
+**Settings → Setup** liste ce qu’Octave peut faire sur cette machine, ce qui est prêt et ce qui manque, avec l’action correspondante pour chaque capacité.
+
+La connexion dépend du fournisseur :
 
 - **ChatGPT** : une seule connexion, par l’abonnement. « Se connecter » demande au moteur de lancer la connexion par navigateur. La page affiche le lien d’autorisation à ouvrir, puis se met à jour seule quand la connexion aboutit. « Annuler » l’interrompt.
 - **OpenCode Go** : colle la clé puis « Vérifier ». Le moteur l’enregistre dans le dossier privé des réglages (`~/.harness` ou `HARNESS_AUTH_DIR`) et vérifie l’accès. La clé ne revient jamais vers la page et n’entre pas dans le journal.
 - **Claude** : même geste, avec une clé d’API de la Claude Console. Elle doit être limitée à un espace de travail : une clé valable pour toute l’organisation est refusée. L’usage est facturé à part d’un abonnement Claude, qui ne donne pas accès à Octave.
 - **Clé d’environnement** : un fournisseur servi par `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENCODE_GO_API_KEY` ou `OPENCODE_API_KEY` apparaît comme « Clé lue dans l’environnement ». Elle se change dans `.env.local`, pas dans la page.
 
-Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
+Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la page affiche la raison donnée par le moteur. Si un autre fournisseur est connecté, elle propose d’en utiliser le modèle pour cette session. Quand un fournisseur connecté refuse sa clé ou sa connexion, elle ne propose aucun autre de ses modèles et mène à ses réglages. Le modèle par défaut vaut pour les prochaines sessions de tous les projets ; `PI_MODEL` et la reprise d’une session passent avant lui.
 
 ## Limites connues
 
@@ -191,7 +208,7 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 | `gui/src/protocol/` | Client du protocole, sans interface : validation des trames, connexion, reprise, file d’envoi, accusés. |
 | `gui/src/store/` | Réducteur pur des trames vers l’état d’affichage, et store qui prévient les vues. |
 | `gui/src/app/` | Coquille de la page, barre latérale et zone principale. `route.ts` lit et compose les adresses. `history.ts` pilote l’historique et écoute `popstate`. `session-route.ts` rapproche la route du moteur de la page et ouvre le journal ou le moteur voulu. |
-| `gui/src/pages/` | Pages Preact : accueil, premier lancement, réglages, session passée, et les vues de la session (`session/` : fil, cellules, variables, lots, branches). Elles ne lisent que le store. |
+| `gui/src/pages/` | Pages Preact : accueil, premier lancement (`onboarding/`), introduction (`introduction/`), réglages, session passée, et les vues de la session (`session/` : fil, cellules, variables, lots, branches). Elles ne lisent que le store. |
 | `gui/src/components/` | Composants partagés : coquille (`layout/`), fil (`thread/`), contenu (`content/`), fournisseurs (`providers/`). |
 | `gui/src/hooks/`, `lib/`, `preferences/` | Hooks Preact, fonctions sans interface (format, Markdown, coloration, contexte), préférences gardées dans le navigateur (thème, largeurs). |
 | `gui/server/` | Lanceur interne à Electron et serveur local des fichiers construits. |

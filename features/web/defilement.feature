@@ -36,6 +36,7 @@ Fonctionnalité: Défilement de la page
   Scénario: dans une fenêtre très basse, le premier lancement défile sans faire défiler la page
     Étant donné un moteur dont aucun fournisseur n'est connecté
     Quand j'ouvre l'interface pour un premier lancement
+    Et je commence la configuration
     Et la fenêtre passe à 180 pixels de haut
     Alors le premier lancement propose ChatGPT, Claude et OpenCode Go, tous « Not connected »
     Et le premier lancement dépasse de sa zone, qui défile

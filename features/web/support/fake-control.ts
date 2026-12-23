@@ -11,12 +11,13 @@ import type { OctaveWorld } from "./world.ts";
 
 type Connection = ProviderAccess["connection"];
 
-/** Catalogue du faux moteur : deux modèles ChatGPT, un modèle Claude, un modèle OpenCode Go. */
-const MODELS = [
-  { id: "openai/gpt-essai", name: "Essai", provider: "openai", contextWindow: 400_000 },
+/** Catalogue du faux moteur : deux modèles ChatGPT, deux modèles Claude dont le proposé n'est pas le premier, un modèle OpenCode Go. */
+const MODELS: Omit<EngineSettings["models"][number], "connected">[] = [
+  { id: "openai/gpt-essai", name: "Essai", provider: "openai", contextWindow: 400_000, suggested: true },
   { id: "openai/gpt-essai-pro", name: "Essai pro", provider: "openai", contextWindow: 400_000 },
-  { id: "anthropic/claude-essai", name: "Claude Essai", provider: "anthropic", contextWindow: 1_000_000 },
-  { id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek Flash", provider: "opencode-go", contextWindow: 128_000 },
+  { id: "anthropic/claude-essai-1", name: "Claude Essai 1", provider: "anthropic", contextWindow: 200_000 },
+  { id: "anthropic/claude-essai", name: "Claude Essai", provider: "anthropic", contextWindow: 1_000_000, suggested: true },
+  { id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek Flash", provider: "opencode-go", contextWindow: 128_000, suggested: true },
 ];
 /** Lien d'autorisation fictif, jamais ouvert par les scénarios. */
 export const AUTH_URL = "https://auth.exemple.test/autoriser";
@@ -25,10 +26,17 @@ export const AUTHORIZED = "autorisation ChatGPT";
 
 export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
+  private catalog = MODELS;
   model: string;
   effort = "max";
   advisor = "openai/gpt-essai-pro";
   defaults: Preferences = {};
+  /** Réglages par défaut enregistrés, dans l'ordre reçu. */
+  readonly saved: Preferences[] = [];
+  /** Modèle dont la vérification d'accès traîne : la première publication après l'avoir choisi attend `ms`. */
+  slow?: { model: string; ms: number };
+  /** Fournisseurs connectés dont le moteur refuse les identifiants. */
+  readonly denied = new Set<string>();
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
   workerFilter: Pick<NonNullable<EngineSettings["workerFilter"]>, "allow" | "crossProvider"> = { allow: null, crossProvider: false };
@@ -47,17 +55,22 @@ export class FakeControl implements EngineControl {
   /** Faux : la session suit les réglages, sans OCTAVE_CHILD_SANDBOX. */
   sandboxImposed = true;
   imageReady = true;
+  uvReady = true;
+  /** Raison donnée par le prochain téléchargement, qui échoue alors. */
+  prepareError?: string;
   startupError?: string;
   setup: GondolinSetup = {
     status: async () => [
       { id: "guest", label: "Guest Linux Python", ok: true },
       { id: "image", label: "Alpine image", ok: this.imageReady },
+      { id: "uv", label: "uv for setup", ok: this.uvReady, detail: "Install uv, then try again." },
     ],
     prepare: async (signal, notify) => {
       notify("Guest Linux Python…");
       notify("Alpine image…");
       await this.world.engine.wait("image Alpine");
       signal.throwIfAborted();
+      if (this.prepareError) throw new Error(this.prepareError);
       this.imageReady = true;
     },
     // Le Python local démarre plus vite qu'une VM : le temps affiché dit quel profil a été essayé.
@@ -74,20 +87,36 @@ export class FakeControl implements EngineControl {
     this.connections = connections;
   }
 
+  /** Complète le catalogue d'un fournisseur jusqu'à `count` modèles, numérotés à la suite. */
+  fillCatalog(provider: string, count: number): void {
+    const known = this.catalog.filter(item => item.provider === provider);
+    const more = Array.from({ length: count - known.length }, (_, index) => {
+      const number = known.length + index + 1;
+      return { id: `${provider}/gpt-essai-${number}`, name: `Essai ${number}`, provider, contextWindow: 400_000 };
+    });
+    this.catalog = [...known, ...more, ...this.catalog.filter(item => item.provider !== provider)];
+  }
+
   /** Retient la publication des réglages jusqu'à `release` : la page s'ouvre d'abord sur sa session. */
   hold(): void { this.held = new Promise(resolve => { this.releaseHeld = resolve; }); }
   release(): void { this.releaseHeld?.(); this.held = undefined; }
 
   async settings(): Promise<EngineSettings> {
     await this.held;
-    const provider = this.model.slice(0, this.model.indexOf("/"));
-    const available = (this.connections[provider] ?? "none") !== "none";
+    if (this.slow?.model === this.model) {
+      const { ms } = this.slow;
+      this.slow = undefined;
+      await new Promise(done => setTimeout(done, ms));
+    }
+    const provider = this.model.slice(0, this.model.indexOf("/")), denied = this.denied.has(provider);
+    const available = (this.connections[provider] ?? "none") !== "none" && !denied;
     return {
       model: this.model, effort: this.effort, advisor: this.advisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
-      available, ...(available ? {} : { reason: "Accès non configuré : connecte un fournisseur." }),
+      available, ...(available ? {} : { reason: denied ? `Access denied for ${provider}.` : "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
-      models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
-      workerFilter: { ...this.workerFilter, available: MODELS.filter(m => (this.connections[m.provider] ?? "none") !== "none").map(m => m.id) },
+      models: this.catalog.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
+      workerFilter: { ...this.workerFilter, available: this.catalog.filter(m => (this.connections[m.provider] ?? "none") !== "none").map(m => m.id) },
+      decisions: { model: "opencode-go/jev-essai", name: "Jev Essai", available: (this.connections["opencode-go"] ?? "none") !== "none" },
       discovery: { enabled: this.discoveryEnabled },
       sandbox: this.sandboxProfile && { session: this.sandboxProfile, ...(this.sandboxImposed ? { override: this.sandboxProfile } : {}),
         default: this.defaults.childSandbox, checks: await this.setup.status() },
@@ -97,14 +126,17 @@ export class FakeControl implements EngineControl {
   }
 
   async configure(change: { model?: string; effort?: string; advisor?: string }): Promise<void> {
-    if (change.model !== undefined && !MODELS.some(item => item.id === change.model)) throw new AgentRunError(`Modèle inconnu : ${change.model}.`);
-    if (change.advisor !== undefined && change.advisor !== "off" && !MODELS.some(item => item.id === change.advisor)) throw new AgentRunError(`Modèle inconnu : ${change.advisor}.`);
+    if (change.model !== undefined && !this.catalog.some(item => item.id === change.model)) throw new AgentRunError(`Modèle inconnu : ${change.model}.`);
+    if (change.advisor !== undefined && change.advisor !== "off" && !this.catalog.some(item => item.id === change.advisor)) throw new AgentRunError(`Modèle inconnu : ${change.advisor}.`);
     if (change.model !== undefined) this.model = change.model;
     if (change.advisor !== undefined) this.advisor = change.advisor;
     if (change.effort !== undefined) this.effort = change.effort;
   }
 
-  async setDefault(change: Preferences): Promise<void> { this.defaults = { ...this.defaults, ...change }; }
+  async setDefault(change: Preferences): Promise<void> {
+    this.saved.push(change);
+    this.defaults = { ...this.defaults, ...change };
+  }
 
   async login(provider: string, interaction: AuthInteraction): Promise<void> {
     interaction.notify({ state: "url", url: AUTH_URL });
@@ -115,7 +147,10 @@ export class FakeControl implements EngineControl {
 
   async logout(provider: string): Promise<void> { this.connections[provider] = "none"; }
 
-  async setKey(provider: string): Promise<void> { this.connections[provider] = "key"; }
+  async setKey(provider: string): Promise<void> {
+    this.connections[provider] = "key";
+    this.denied.delete(provider);
+  }
 }
 
 const controls = new WeakMap<OctaveWorld, FakeControl>();
