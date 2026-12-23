@@ -204,7 +204,7 @@ test("la compaction journalise son usage ou son refus", { timeout: 20_000 }, asy
 
 test("un worker qui se termine laisse les noms de ses variables", { timeout: 20_000 }, async t => {
   const { of, traces, raw } = await runTeam(t, { manyNames: true });
-  const names = ["Path", "SharedConflict", "SharedPermissionError", "SharedValueError", "[REDACTED]", "asyncio",
+  const names = ["Path", "SharedConflict", "SharedPermissionError", "SharedValueError", "[REDACTED]", "advise", "asyncio",
     "bash", "bind_shared", "decide", "discover", "env", "environment", "gate", "observe", "process", "receiver", "reminder", "repl", "shared", "sys", "task", "team",
     ...Array.from({ length: 205 }, (_, i) => `v${String(i).padStart(3, "0")}`), "visible", "wait_any", "wait_for", "web", "z"];
   assert.deepEqual(of("worker_variables", alpha), [{ names: names.slice(0, 200).sort(), count: names.length, truncated: true }]);

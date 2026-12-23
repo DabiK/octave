@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { Api, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { AgentRunError, ProviderFailureError } from "./agent-run.ts";
+import type { AdvisedSession } from "./advisor.ts";
 import type { ForkWorkspace } from "./fork-workspace.ts";
 import type { ProviderFailure } from "./model-retry.ts";
 import { MAX_CELL_CHARS, type PythonRuntime } from "./python-runtime.ts";
@@ -27,6 +28,8 @@ interface Assignment {
   parentCwd?: string;
   model: Model<Api>;
   effort: ModelThinkingLevel;
+  /** Advisor de cet agent et, par défaut, de ses enfants : « provider/id » ou « off ». */
+  advisor: string;
   teamBrief?: string;
   routing?: Route;
   costOwner?: WorkerAttempt;
@@ -67,6 +70,10 @@ export class Worker {
   done = Promise.resolve();
   attempt?: WorkerAttempt;
   workspace?: ForkWorkspace;
+  /** Session d'un autre agent, chargée dans `session` : reçue par un advisor, puis par ses propres workers. */
+  readonly session?: AdvisedSession;
+  /** Cet agent est l'advisor, et non l'un de ses workers. */
+  readonly advises: boolean;
   settledBy?: "merge" | "discard";
   phase?: WorkerPhase;
   cause?: Error;
@@ -77,10 +84,12 @@ export class Worker {
   variablesObserved?: true;
   reminders?: Reminders;
 
-  constructor(assignment: Assignment, options: { keep?: boolean; workspace?: ForkWorkspace; attempt?: WorkerAttempt } = {}) {
+  constructor(assignment: Assignment, options: { keep?: boolean; workspace?: ForkWorkspace; attempt?: WorkerAttempt; session?: AdvisedSession; advises?: boolean } = {}) {
     this.assignment = assignment;
     this.workspace = options.workspace;
     this.attempt = options.attempt;
+    this.session = options.session;
+    this.advises = options.advises === true;
     if (options.keep) this.round = deferred<void>();
   }
 

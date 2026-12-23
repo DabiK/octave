@@ -379,6 +379,7 @@ Octave uses Pi’s agent loop. Each agent runs its own Python process and can co
 | **Compare fixes** | Start two isolated forks from the same state, inspect their diffs, and apply the chosen patch to the working directory. |
 | **Coordinate a team** | Share a versioned task board, claim a task, and notify another agent when information changes. |
 | **Check a user interface** | Search and read public pages, drive Chromium with [Playwright](docs/guide.md#vérifier-une-interface-web), and inspect screenshots with a compatible model. |
+| **Get a second opinion** | `advise('question')` consults another, usually stronger, model that reads the full session and the project. Choose it with `/advisor`. |
 | **Gate a workflow** | Ask a decision model typed questions with `decide` to sort, route or stop work without starting an agent. |
 | **Sandbox a worker** | Run children in a Gondolin micro-VM and narrow each one with its own `authorize=` filter. |
 | **Trace a workflow** | Use the built-in `@observe` decorator in `python_repl` to follow steps live in the Workflows panel. See `help(observe)`. |

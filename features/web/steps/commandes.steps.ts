@@ -47,8 +47,8 @@ Then("l'avis n'offre plus d'envoyer ma saisie comme message", async function (th
   await expect(this.app.composer.sendAsMessage).toHaveCount(0);
 });
 
-Then("la zone de saisie propose les commandes {texte}, {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string, fourth: string) {
-  await expect(this.app.composer.commandNames).toHaveText([first, second, third, fourth]);
+Then("la zone de saisie propose les commandes {texte}, {texte}, {texte}, {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string, third: string, fourth: string, fifth: string) {
+  await expect(this.app.composer.commandNames).toHaveText([first, second, third, fourth, fifth]);
 });
 
 Then("la zone de saisie propose les commandes {texte} et {texte}", async function (this: OctaveWorld, first: string, second: string) {

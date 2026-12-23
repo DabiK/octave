@@ -17,6 +17,8 @@ import type { AgentSession } from "../session.ts";
 export interface EngineSettings {
   model: string;
   effort: string;
+  /** Modèle interrogé par `advise`, ou « off ». */
+  advisor?: string;
   effectiveEffort: string;
   efforts: readonly string[];
   /** Faux quand le modèle courant n'a pas d'accès utilisable : les envois sont alors refusés avec `reason`. */
@@ -44,7 +46,7 @@ export interface AuthInteraction { signal: AbortSignal; notify(notice: AuthNotic
 export interface EngineControl {
   settings(): Promise<EngineSettings>;
   setup?: Pick<GondolinSetup, "prepare" | "test">;
-  configure(change: { model?: string; effort?: string; compactAt?: number }): Promise<void>;
+  configure(change: { model?: string; effort?: string; compactAt?: number; advisor?: string }): Promise<void>;
   setDefault(change: Preferences): Promise<void>;
   setWorkerFilter?(filter: WorkerFilter, expected: WorkerFilter): Promise<void>;
   setDiscovery?(enabled: boolean): Promise<void>;
@@ -102,7 +104,7 @@ export function createEngineControl(options: {
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
-        model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, effectiveEffort: policy.effectiveThinkingLevel,
+        model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow }; }),

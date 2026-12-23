@@ -148,7 +148,9 @@ export class ChatUI {
           selectedPrefix: bold, selectedText: bold, description: muted, scrollInfo: muted, noMatch: muted } }, { paddingX: 1, autocompleteMaxVisible: 4 });
         editor.setAutocompleteProvider(new CombinedAutocompleteProvider((this.options.commands ?? CHAT_COMMANDS).map(command => ({ ...command,
           getArgumentCompletions: (prefix: string) => {
-            const choices = command.name === "model" ? (this.options.models?.() ?? []).map(m => ({ value: `${m.provider}/${m.id}`, label: `${m.provider}/${m.id}`, description: m.name }))
+            const models = () => (this.options.models?.() ?? []).map(m => ({ value: `${m.provider}/${m.id}`, label: `${m.provider}/${m.id}`, description: m.name }));
+            const choices = command.name === "model" ? models()
+              : command.name === "advisor" ? [{ value: "off", label: "off", description: "No advisor" }, ...models()]
               : command.name === "effort" ? EFFORT_LEVELS.map(value => ({ value, label: value }))
               : command.name === "login" ? ["openai", "openai-codex"].map(value => ({ value, label: value })) : [];
             return choices.filter(choice => choice.value.toLowerCase().includes(prefix.toLowerCase()));
@@ -272,13 +274,12 @@ export class ChatUI {
     }
   }
   endInput(): void { this.inputEnded = true; this.cancelLogin?.(); this.cancelModelPicker?.(); this.pendingInput?.(undefined); this.pendingInput = undefined; }
-  chooseModel(models: readonly ModelChoice[], current: string): Promise<string | undefined> {
+  /** `off` : description du choix « off », proposé en tête quand le modèle est facultatif. */
+  chooseModel(models: readonly ModelChoice[], current: string, off?: string): Promise<string | undefined> {
     const tui = this.tui, terminal = this.terminal;
     if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
-    const items = models.map(model => {
-      const value = `${model.provider}/${model.id}`;
-      return { value, label: value, description: value === current ? `Current · ${model.name}` : model.name };
-    });
+    const items = [...(off ? [{ value: "off", name: off }] : []), ...models.map(model => ({ value: `${model.provider}/${model.id}`, name: model.name }))]
+      .map(({ value, name }) => ({ value, label: value, description: value === current ? `Current · ${name}` : name }));
     const search = new Input({ prompt: "Filter: " });
     return new Promise(resolve => {
       let overlay: OverlayHandle;

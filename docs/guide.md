@@ -135,6 +135,7 @@ L’en-tête « OCTAVE · modèle » affiche le temps total du tour du principal
 | `/answer q1 texte` | Répondre en cours de tour par un texte libre ou le numéro d’une option, en TUI locale ou attachée |
 | `/steer consigne` | Réorienter le principal pendant le tour en cours, en TUI locale ou attachée |
 | `/login` · `/logout` | Enregistrer ou retirer une connexion ChatGPT |
+| `/advisor` | Au repos, consulter ou changer le modèle auquel les agents demandent conseil avec `/advisor provider/modèle`, ou le couper avec `/advisor off`. |
 | `/model` · `/effort` | Au repos, ouvrir le sélecteur ou choisir directement avec `/model provider/modèle`. Consulter l’effort avec `/effort` ou choisir un niveau affiché avec `/effort niveau`. |
 | `/agents` · `/agent nom` | Naviguer entre le principal et les workers |
 | `/cells` · `/vars` | Parcourir les cellules et inspecter un Python au repos |
@@ -318,6 +319,35 @@ print([(t["id"], d.choice, round(d.confidence, 2)) for t, d in zip(tickets, deci
 Par défaut, `decide` interroge `opencode-go/jev-1.14` ; `await decide.models()` liste les modèles de décision réellement disponibles et `model='provider/id'` en choisit un. Un modèle de décision ne conduit jamais un agent : le principal, `task.spawn`, `task.run`, `task.fork` et `/model` le refusent. À l’inverse, `decide` refuse un modèle de chat avant tout appel. Sous une connexion ChatGPT, OpenAI ne propose pas de modèle de décision : son point d’accès exige une clé API.
 
 `decide` est disponible pour le principal, les workers et les branches, même sans sous-agents. Seul un enfant lancé avec `authorize=` en est privé : l’appel part de l’hôte, et ses données sortiraient hors de son filtre. Une tâche Python annulée (par exemple par `asyncio.wait_for`) retire sa décision de la file, ou interrompt l’appel en cours. Au plus huit décisions partent en même temps pour toute la session ; les suivantes attendent leur tour. Un échec du modèle lève `RuntimeError`, sans résultat partiel. La consommation apparaît dans l’usage du fournisseur comme celle du chat. Le journal garde le modèle, le nombre de questions, la taille de l’état, la durée, le statut et l’usage, jamais l’état, les consignes, les critères ni les réponses.
+
+### Demander conseil à un modèle plus fort
+
+Un agent peut consulter un **advisor** : un worker lancé sur un autre modèle, qui lit la session de l’agent et les fichiers du projet, puis rend son conseil en texte.
+
+```python
+advice = await advise("Le test échoue encore après deux corrections du parseur. Est-ce la bonne piste ?")
+print(advice)
+```
+
+- **Ce que lit l’advisor.** Une copie figée de la session de l’agent qui demande conseil, dans la variable Python `session` : messages, code et sorties des cellules, dans l’ordre. Sa mission contient la question et un sommaire. Les sorties viennent de la capture conservée (32 768 caractères par canal, 64 dernières cellules) ; pour une cellule plus ancienne, seul reste l’aperçu montré à l’agent et `truncated` vaut vrai. La synthèse d’un compactage suit la première demande ; après une reprise, elle seule garde les messages compactés avant.
+- **Ce qu’il ne lit pas.** Le raisonnement privé et les secrets connus sont retirés. Les variables Python de l’agent ne sont pas copiées : mettez les données utiles dans la question.
+- **Déléguer.** L’advisor du principal peut lancer ses propres workers, qui reçoivent la même `session`. Celui d’un worker n’en lance pas : la limite de deux niveaux ne change pas. Un advisor ne peut pas consulter un autre advisor.
+- **Écriture.** Ses consignes lui demandent de ne rien modifier. Rien ne l’en empêche techniquement.
+- **Échec.** Un advisor coupé, sans accès ou en erreur lève `RuntimeError` dans la cellule, et l’agent peut continuer sans lui.
+
+L’agent retrouve cette fonction sans la connaître : `print(advise)` nomme l’advisor actif ou dit qu’il est indisponible, `help(advise)` donne le détail, `print(task)` la rappelle et [`discover`](discovery.md) la propose. Quand l’advisor est coupé ou sans accès, ces rappels disparaissent.
+
+L’advisor est `openai/gpt-6.2-sol` par défaut. `/advisor provider/modèle` le change pour la session, `/advisor off` le coupe, dans le terminal comme dans la page. Pour changer le défaut des prochaines sessions, ajoutez `"advisor": "provider/modèle"` à `preferences.json`. Sans accès au modèle choisi, les consignes ne proposent pas `advise`. Les filtres du [routage](routage-workers.md) ne s’appliquent pas à l’advisor, puisque son modèle est choisi explicitement.
+
+Les workers héritent de l’advisor de leur parent. `task.spawn` et `task.run` acceptent un autre choix pour un worker :
+
+```python
+r = await task.run("Corrige la migration", advisor="openai/gpt-6.3-astra")   # ou advisor="off"
+```
+
+Seul un worker capable de déléguer peut consulter un advisor : les workers d’un worker, un worker lancé avec `authorize=` et tous les workers sous `--max-depth 1` n’ont pas `advise`. Leur donner un `advisor=` autre que `off` lève une erreur.
+
+Annuler l’appel arrête l’advisor. Un nouveau message de votre part interrompt seulement l’attente : l’advisor continue et sa remise reste lisible avec `task.wait`. Un conseil compte dans la limite d’enfants de la demande et consomme le quota du modèle consulté. Le journal garde le lancement de l’advisor (`worker_created`, `kind` vaut `advisor`, modèle) et, comme pour tout worker, des extraits bornés de ses messages, dont le début du sommaire. La copie de la session n’y entre pas. Cette copie est un fichier privé temporaire, effacé à la fin de l’advisor.
 
 ### Processus et images
 

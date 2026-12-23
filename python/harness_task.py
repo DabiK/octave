@@ -181,15 +181,23 @@ Submit your own work at the end of a cell with await task.finish(dict(status='do
 It returns a submission (r.pending). An error in the batch cancels the handoff.
 For method details, use help(task.spawn)."""
 
+    @staticmethod
+    def _advice():
+        from harness_advise import advise
+        return "" if advise._advisor is None else """
+  advice = await advise('question')            ask your advisor, which reads your full session. See print(advise)"""
+
     def __repr__(self):
-        return "task — delegate to leaf workers\n" + self._workers + "\n" + self._tracking
+        return "task — delegate to leaf workers\n" + self._workers + self._advice() + "\n" + self._tracking
 
     async def spawn(self, objective=None, *, scope=None, deliverable=None, success=None, partial=None,
-                    constraints=None, name=None, model=None, thinking=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
+                    constraints=None, name=None, model=None, thinking=None, advisor=None, access=None, team_brief=None, cwd=None, keep=False, authorize=None):
         """Start an agent with a fresh Python environment and return its handle after admission.
 
         Omit objective to forward the exact request. Omit model to route or inherit. Inspect h.model, h.routing.
         thinking: off, minimal, low, medium, high, xhigh, max. Omit to inherit.
+        advisor='provider/model' sets the model this worker reaches with advise, 'off' disables it. Omit to inherit yours.
+        Only a worker that can delegate has advise.
         keep=True keeps the worker available for task.follow_up during this request and occupies a slot.
         cwd selects an existing directory. From a sandbox, omit cwd to reuse the same mount in a separate VM.
         Set team_brief at launch to make the mission visible to the team.
@@ -227,7 +235,7 @@ For method details, use help(task.spawn)."""
         additions = [f'{k}: {v}' for k, v in fields if v is not None]
         # A minimal request goes through verbatim; preserve the old labelled contract when supplied.
         prompt = '\n\n'.join([f'Objective: {objective}', *additions]) if additions else objective
-        options = dict(name=name, access=access, team_brief=team_brief, model=model, thinking=thinking)
+        options = dict(name=name, access=access, team_brief=team_brief, model=model, thinking=thinking, advisor=advisor)
         data = {'prompt': prompt, 'kwargs': {k: v for k, v in options.items() if v is not None}, 'keep': keep}
         if authorize is not None:
             from harness_authorize import encode
@@ -310,7 +318,7 @@ class Task(ManagerTask):
     _filter = ""
 
     def __repr__(self):
-        return "task — delegation\n" + self._workers + self._filter + """
+        return "task — delegation\n" + self._workers + self._advice() + self._filter + """
   h = await task.fork('mission')               fork this conversation and your variables (main agent only)
   h = await task.fork('mission', workspace='isolated')   then task.diff(h), task.merge(h) or task.discard(h)
 """ + self._tracking

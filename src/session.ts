@@ -31,11 +31,13 @@ import { AgentRunError, runPrompt } from "./agent-run.ts";
 import { RetryCoordinator } from "./model-retry.ts";
 import type { ModelRetryPolicy } from "./model-retry.ts";
 import type { ModelAccess } from "./models.ts";
-import { EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
+import { DEFAULT_ADVISOR_MODEL, EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkingPolicy } from "./models.ts";
+import { ADVISOR_OFF, sessionEntries, shareSession } from "./advisor.ts";
+import type { AdvisedSession } from "./advisor.ts";
 import { PythonRuntime, PythonStartError, MAX_CELL_CHARS } from "./python-runtime.ts";
 import { inspectPythonNames, MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 import type { PythonNames } from "./python-state.ts";
-import { createPythonAgent } from "./repl-tool.ts";
+import { configureAdvisor, createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
 import type { RuntimeEvent, RuntimeHistory } from "./python-runtime.ts";
 import { Turn } from "./turn.ts";
@@ -73,13 +75,17 @@ interface Profile {
   filtered?: boolean;
   leafChildren?: boolean;
   compaction?: boolean;
+  /** Advisor joignable par cet agent, « provider/id ». */
+  advisor?: string;
+  /** Cet agent est l'advisor d'un autre. */
+  advises?: boolean;
 }
 
 function bootstrap(profile: Profile, model: Model<Api>) {
   const { role, identity, access, reminders, widgets, report, sandbox, authorize, filtered } = profile;
   const principal = role === "main" || role === "solo";
   const flags = {
-    reminders, widgets, report, filtered, authorize, compaction: profile.compaction, guest: sandbox === "child",
+    reminders, widgets, report, filtered, authorize, advisor: !!profile.advisor, compaction: profile.compaction, guest: sandbox === "child",
     images: sandbox !== "child" && model.input.includes("image"),
   };
   const options = Object.entries(flags).map(([key, value]) => key + "=" + (value ? "True" : "False")).join(", ");
@@ -89,6 +95,7 @@ function bootstrap(profile: Profile, model: Model<Api>) {
     // Les paquets du projet restent importables sans masquer la bibliothèque standard.
     "sys.path.append(__import__('os').getcwd()) if __import__('os').getcwd() not in sys.path else None",
     `task = __import__('harness_task').bind_task('${role}', ${authorize ? "True" : "False"}, ${sandbox === "parent" ? "True" : "False"})`,
+    (role === "main" || role === "manager") && !profile.advises && `from harness_advise import advise\n${configureAdvisor(profile.advisor)}`,
     role !== "solo" && `from harness_task import team\nteam._configure(${report ? "True" : "False"})`,
     "from harness_repl import repl",
     `repl._configure(${sandbox !== "child" && model.input.includes("image") ? "True" : "False"})`,
@@ -124,7 +131,7 @@ function lastMessageText(messages: AgentMessage[], role: "user" | "assistant"): 
 export const LIMITS = { children: 8, concurrent: 10, waitMs: 2_147_483_647, checkpoints: 8, decisions: 8 } as const;
 
 /** Tool result given to a branch for the call that was still running when its base was captured. */
-export const FORK_NOTICE = "Fork: This conversation continues in an isolated copy with the same context and a copy of the Python variables. The current cell will not continue running here. Your task follows in the next message. You are a leaf. Ignore the main-only block and earlier notices for the main agent. Delegation, user, ui and compaction are unavailable. task.request() retrieves your mission and task.finish submits your result. Check shared.permissions for shared spaces and change reminders. team.report is unavailable unless your mission is visible.";
+export const FORK_NOTICE = "Fork: This conversation continues in an isolated copy with the same context and a copy of the Python variables. The current cell will not continue running here. Your task follows in the next message. You are a leaf. Ignore the main-only block and earlier notices for the main agent. Delegation, advise, user, ui and compaction are unavailable. task.request() retrieves your mission and task.finish submits your result. Check shared.permissions for shared spaces and change reminders. team.report is unavailable unless your mission is visible.";
 
 interface ChildFilter {
   encoded: string;
@@ -194,6 +201,8 @@ export interface SessionOptions {
   /** TUI can start without credentials so /login is reachable. No inference bypass. */
   allowUnconfiguredModel?: boolean;
   effort?: ModelThinkingLevel;
+  /** Modèle interrogé par `advise`, « provider/id » ou « off » ; `DEFAULT_ADVISOR_MODEL` par défaut. */
+  advisor?: string;
   /** Internal subagent capabilities; independent of concurrency limits. Enabled by default. */
   subagents?: SubagentPolicy;
   /** Main is depth zero. Spawned workers at the limit cannot delegate. */
@@ -277,6 +286,7 @@ export class AgentSession {
     ...this.profile, discovery: this.profile.discovery && !shadowed, displayChars: this.runtime.displayChars, completion: true,
     objective: this.compaction?.options.objective, resources: this.resources.prompt,
     widgetMode: this.widgets?.mode, user: this.user.mode, images: model.input.includes("image"),
+    advisor: this.mainAdvisor(),
   });
 
   /** Widgets du principal, absents sans `widgets: true` : ils survivent au tour, et le journal n'en garde que les noms et les tailles. */
@@ -289,6 +299,8 @@ export class AgentSession {
   private readonly access: ModelAccess;
   private model: Model<Api>;
   private effort: ModelThinkingLevel;
+  private advisorChoice: string;
+  get advisor() { return this.advisorChoice; }
   private workspaceQueue = Promise.resolve();
   private turn: Turn;
   private preparing?: AbortController;
@@ -354,6 +366,8 @@ export class AgentSession {
     this.access = access;
     this.model = model;
     this.effort = options.effort ?? options.resume?.transcript.effort ?? REQUESTED_THINKING_LEVEL;
+    this.advisorChoice = options.advisor ?? options.resume?.transcript.advisor ?? DEFAULT_ADVISOR_MODEL;
+    this.profile.advisor = this.mainAdvisor();
     this.turns = options.resume?.transcript.turns ?? 0;
     this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
@@ -365,6 +379,7 @@ export class AgentSession {
       get completion() { return session.turn.completion; },
       get reminders() { return session.turn.reminders; },
       discovery: this.profile.discovery, begin: this.beginOperation("main"),
+      ...(this.subagents === "enabled" ? { advisor: () => this.mainAdvisor() } : {}),
       afterBatch: async () => {
         const save = this.options.resumeSave;
         if (save && this.turn.checkpointDue(save.checkpointEvery ?? 1)) await this.saveResume(save, undefined, true);
@@ -498,7 +513,7 @@ export class AgentSession {
 
   private settings(save: ResumeSaveOptions) {
     return { schemaVersion: 1 as const, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
-      model: `${this.model.provider}/${this.model.id}`, effort: this.effort, subagents: this.subagents,
+      model: `${this.model.provider}/${this.model.id}`, effort: this.effort, advisor: this.advisor, subagents: this.subagents,
       maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
   }
 
@@ -732,9 +747,9 @@ export class AgentSession {
   get thinking() { return thinkingPolicy(this.model, this.effort); }
 
   /** Idle changes preserve the transcript, Python namespace and provider session identity. */
-  configure(settings: { model?: string; effort?: string; compactAt?: number }): void {
+  configure(settings: { model?: string; effort?: string; compactAt?: number; advisor?: string }): void {
     if (this.active || this.agent.state.isStreaming || this.runtime.activeCellId || [...this.turn.workers.values()].some(child => child.status === "running")) {
-      throw new AgentRunError("Wait for the current work to finish before changing the model, effort level or compaction threshold.");
+      throw new AgentRunError("Wait for the current work to finish before changing the model, effort level, advisor or compaction threshold.");
     }
     if (this.stopped || !this.runtime.usable) throw new AgentRunError("Session closed.");
     if (settings.effort !== undefined && !EFFORT_LEVELS.includes(settings.effort as ModelThinkingLevel)) throw new AgentRunError(`Invalid effort level. Choose one of ${EFFORT_LEVELS.join(", ")}.`);
@@ -745,14 +760,16 @@ export class AgentSession {
       if (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT)) throw new AgentRunError(COMPACT_AT_INVALID);
     }
     const model = settings.model ? this.access.resolve(settings.model) : this.model;
+    const advisor = settings.advisor === undefined ? this.advisor : this.resolveAdvisor(settings.advisor);
     try {
       if (model !== this.model) this.compaction?.configureModel(model.contextWindow);
       if (compactAt !== undefined) this.compaction!.configureThreshold(compactAt || undefined);
     } catch (error) { throw new AgentRunError((error as Error).message); }
     const effort = settings.effort as ModelThinkingLevel ?? this.effort;
-    const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort;
+    const changed = model.provider !== this.model.provider || model.id !== this.model.id || effort !== this.effort || advisor !== this.advisor;
     this.model = model;
     this.effort = effort;
+    this.advisorChoice = advisor;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
     const save = this.options.resumeSave;
@@ -760,7 +777,21 @@ export class AgentSession {
       const persist = async () => { await this.saveResume(save, { model: `${model.provider}/${model.id}`, effort }); };
       this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(persist);
     }
-    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, ...this.thinking });
+    this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor, ...this.thinking });
+  }
+
+  private resolveAdvisor(selector: unknown): string {
+    if (typeof selector !== "string" || !selector.trim()) throw new AgentRunError("advisor must be a provider/model selector or 'off'.");
+    if (selector.trim() === ADVISOR_OFF) return ADVISOR_OFF;
+    const model = this.access.resolve(selector.trim());
+    return `${model.provider}/${model.id}`;
+  }
+
+  private mainAdvisor(): string | undefined { return this.subagents === "enabled" ? this.reachableAdvisor(this.advisor) : undefined; }
+
+  /** Advisor à annoncer dans la consigne : aucun s'il est coupé ou si son modèle n'a pas d'accès. */
+  private reachableAdvisor(selector: string): string | undefined {
+    try { return this.resolveAdvisor(selector) === ADVISOR_OFF ? undefined : selector; } catch { return undefined; }
   }
 
   /** Ce que le principal envoie au modèle, en compteurs seulement. Lecture de l'état JavaScript, possible pendant un tour. */
@@ -1103,7 +1134,7 @@ export class AgentSession {
     }
     if (owner && (owner.status !== "running" || owner.assignment.depth >= (this.options.maxDepth ?? 2))) throw new AgentRunError("Leaf agent: delegation unavailable.");
     if (owner && !["task.wait", "task.collect", "task.ack", "task.steer", "task.cancel", "task.follow_up",
-      "task.spawn", "task.models", "task.list", "task.delete",
+      "task.spawn", "task.advise", "task.models", "task.list", "task.delete",
       "rlm.find_models", "rlm.run", "rlm.list_subagents", "rlm.collect", "rlm.delete_subagent"].includes(String(data.type))) throw new AgentRunError("This service is unavailable to workers.");
     signal.throwIfAborted();
     if (this.stopped) throw new AgentRunError("Session closed.");
@@ -1235,6 +1266,12 @@ export class AgentSession {
         const spawn = (signal: AbortSignal) => this.spawn(data, this.childFilter(data.authorize, owner), signal, owner, sourceCell);
         return owner ? spawn(signal) : this.turn.launch(signal, spawn);
       }
+      case "task.advise": {
+        const advisor = owner?.assignment.advisor ?? this.advisor;
+        if (advisor === ADVISOR_OFF) throw new AgentRunError("The advisor is off for this agent. Continue without it.");
+        const consult = (signal: AbortSignal) => this.spawn({ type: data.type, prompt: data.question, kwargs: { model: advisor }, defaultName: "advisor" }, undefined, signal, owner, sourceCell);
+        return owner ? consult(signal) : this.turn.launch(signal, consult);
+      }
       case "task.list": return { children: this.turn.workers.direct(parentId).map(child => ({
         rlm_child_id: child.id, name: child.name, model: `${child.assignment.model.provider}/${child.assignment.model.id}`,
         status: child.status === "done" ? child.result?.status ?? "unstructured" : child.status,
@@ -1294,7 +1331,7 @@ export class AgentSession {
     if (!kwargs || typeof kwargs !== "object" || Array.isArray(kwargs)) throw new AgentRunError("Invalid spawn options.");
     const args = kwargs as Record<string, unknown>;
     for (const key of Object.keys(args)) {
-      if (!["name", "model", "thinking", "access", "team_brief"].includes(key)) throw new AgentRunError(`Unsupported spawn option: ${key}.`);
+      if (!["name", "model", "thinking", "advisor", "access", "team_brief"].includes(key)) throw new AgentRunError(`Unsupported spawn option: ${key}.`);
     }
     if (args.thinking !== undefined && !EFFORT_LEVELS.includes(args.thinking as ModelThinkingLevel)) throw new AgentRunError(`Invalid thinking level. Choose one of ${EFFORT_LEVELS.join(", ")}.`);
     if (typeof data.prompt !== "string" || !data.prompt.trim() || data.prompt.length > MAX_CELL_CHARS) throw new AgentRunError("Child prompt is empty or too long.");
@@ -1321,6 +1358,13 @@ export class AgentSession {
       if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
         throw new AgentRunError("The child's working directory must stay within the project.");
       }
+    }
+    const advises = data.type === "task.advise";
+    // Un advisor n'a pas lui-même d'advisor : une question ne peut pas en ouvrir une autre.
+    const advisor = advises ? ADVISOR_OFF : args.advisor === undefined ? owner?.assignment.advisor ?? this.advisor : this.resolveAdvisor(args.advisor);
+    const depth = (owner?.assignment.depth ?? 0) + 1;
+    if (args.advisor !== undefined && advisor !== ADVISOR_OFF && this.isLeaf(depth, filter)) {
+      throw new AgentRunError("advisor= is unavailable here. This worker cannot delegate, so it cannot consult an advisor. Omit advisor.");
     }
     const inherited = owner?.assignment.model ?? this.model;
     const brief = teamBrief(args.team_brief);
@@ -1351,20 +1395,36 @@ export class AgentSession {
         }
       }
     }
-    const model = this.access.resolve(selector);
+    let model: Model<Api>;
+    try { model = this.access.resolve(selector); }
+    catch (error) {
+      if (!advises || !(error instanceof AgentRunError)) throw error;
+      throw new AgentRunError(`Advisor ${selector} is unavailable. ${error.message} Continue without it.`);
+    }
+    const session = advises ? this.adviseOn(data.prompt, owner) : owner?.session;
     const child = new Worker({
-      id: `child:${++this.sequence}`, name, cwd, parentCwd: guestCwd, parentId: owner?.id ?? "main", depth: (owner?.assignment.depth ?? 0) + 1,
-      model, effort, routing, costOwner: owner?.assignment.costOwner ?? attempt, teamBrief: brief,
-    }, { keep: data.keep === true, attempt });
+      id: `child:${++this.sequence}`, name, cwd, parentCwd: guestCwd, parentId: owner?.id ?? "main", depth,
+      model, effort, advisor, routing, costOwner: owner?.assignment.costOwner ?? attempt, teamBrief: brief,
+    }, { keep: data.keep === true, attempt, session, advises });
     this.shared.grant(child.id, args.access ?? {}, child.parentId);
     this.workerNames.add(child.name);
     this.turn.workers.add(child);
     this.options.onTrace?.({ type: "child_admitted", agentId: child.id, parentAgentId: child.parentId, depth: child.assignment.depth, name: child.name,
-      model: `${model.provider}/${model.id}`, objective: data.prompt, ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
+      model: `${model.provider}/${model.id}`, objective: data.prompt, ...(advises ? { kind: "advisor" } : {}), ...(brief !== undefined ? { teamBrief: brief } : {}), access: this.shared.permissions(child.id) });
     // L'admission ne dépend ni du démarrage Python ni du premier appel fournisseur.
     if (routing) actor.workerNotice(sourceCell, `[Worker ${name}] ${model.provider}/${model.id} (${routing.mode}, ${routing.skill ? routing.skill + ", " : ""}${routing.reason}${routing.sync ? ", benchmarks " + routing.sync : ""}${routing.quota_excluded ? ", quota excluded " + routing.quota_excluded : ""})`);
-    child.done = this.runChild(child, data.prompt, filter).finally(() => this.turn.events.wake());
+    child.done = this.runChild(child, advises ? session!.mission : data.prompt, filter).finally(() => this.turn.events.wake());
     return { rlm_child_id: child.id, name: child.name, session_dir: child.sessionDir, model: `${model.provider}/${model.id}`, routing };
+  }
+
+  /** Copie masquée de la session de l'appelant, prise pendant la cellule qui demande conseil. */
+  private adviseOn(question: string, owner?: Worker): AdvisedSession {
+    const messages = (owner?.agent ?? this.agent).state.messages, runtime = owner?.runtime ?? this.runtime;
+    // Seule la synthèse compte : l'avis sur les variables, ajouté ensuite, parle du Python de l'agent et non de celui de l'advisor.
+    const summary = owner ? undefined : this.compaction?.projection(messages).added[0];
+    return shareSession(owner?.name ?? "main", question,
+      sessionEntries(messages, { of: call => runtime.cellOf(call), capture: id => runtime.retained(id) }, summary),
+      [...environmentSecrets(process.env), ...(this.options.secrets ?? [])], this.turn.request);
   }
 
   /** Captured inside the parent's running cell: the transcript ends on that still-open tool call. */
@@ -1400,7 +1460,7 @@ export class AgentSession {
     }
     const child = new Worker({
       id: `child:${++this.sequence}`, name, cwd: workspace?.cwd ?? this.runtime.cwd, parentId: "main", depth: 1,
-      model: this.model, effort: this.effort, teamBrief: brief,
+      model: this.model, effort: this.effort, advisor: this.advisor, teamBrief: brief,
     }, { workspace });
     try { this.shared.grant(child.id, data.access ?? {}); }
     catch (error) { if (owned) rmSync(base.snapshot.directory, { recursive: true, force: true }); throw error; }
@@ -1426,8 +1486,13 @@ export class AgentSession {
       () => child.agent?.state.messages ?? []);
   }
 
+  private isLeaf(depth: number, filter?: ChildFilter): boolean {
+    return !!filter || !canDelegate(this.options.childKernel) || depth >= (this.options.maxDepth ?? 2);
+  }
+
   private async runChild(child: Worker, prompt: string, filter?: ChildFilter, fork?: { base: ForkBase; owned: boolean }): Promise<void> {
-    const sourceRequest = this.turn.request;
+    // L’advisor et ses workers peuvent être chez un autre fournisseur : ils lisent la demande masquée.
+    const sourceRequest = child.session ? child.session.request : this.turn.request;
     const { model, cwd, effort, depth, teamBrief, costOwner } = child.assignment;
     let authorizer: Awaited<ReturnType<typeof startAuthorizer>> | undefined;
     const reminders = child.reminders = this.remindersFor(child.id);
@@ -1449,7 +1514,7 @@ export class AgentSession {
         launcher = { start: launch => filter.start(launch, authorize) };
       }
       // Un filtre ne peut jamais être perdu par une nouvelle délégation.
-      const leaf = !!fork || !!filter || !canDelegate(launcher) || depth >= (this.options.maxDepth ?? 2);
+      const leaf = !!fork || this.isLeaf(depth, filter);
       child.phase = "kernel";
       child.runtime = await PythonRuntime.start(hooks.onEvent, async (data, signal, cell) => {
         if (typeof data.type === "string" && data.type.startsWith("reminder.")) {
@@ -1472,7 +1537,7 @@ export class AgentSession {
         ...(this.options.resumeSave ? { sessionId: this.options.resumeSave.sessionId } : {}),
         kernel: launcher && { launcher, launch: {
           agentId: child.id, kind: fork ? "fork" : "spawn", signal: child.launch.signal,
-          isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory,
+          isolatedRoot: child.workspace?.root, snapshot: fork?.base.snapshot.directory ?? child.session?.directory,
         } },
       }).catch((error: unknown) => {
         if (child.status === "cancelled" || error instanceof AgentRunError || !(error instanceof Error)) throw error;
@@ -1486,12 +1551,18 @@ export class AgentSession {
       const profile: Profile = {
         discovery: this.profile.discovery,
         role: leaf ? "leaf" : "manager", identity: child.id, access: this.shared.permissions(child.id),
-        reminders: !!reminders, sandbox: launcher ? "child" : undefined, filtered: !!filter, report: teamBrief !== undefined,
+        reminders: !!reminders, sandbox: launcher ? "child" : undefined, filtered: !!filter, report: teamBrief !== undefined, advises: child.advises,
+        advisor: leaf ? undefined : this.reachableAdvisor(child.assignment.advisor),
       };
       const childBootstrap = bootstrap(profile, model);
       child.phase = "bootstrap";
       const boot = await child.runtime.execute(childBootstrap);
       if (boot.status !== "ok") throw new AgentRunError("Child bootstrap failed.");
+      if (child.session) {
+        const directory = child.runtime.process.guestSnapshot ?? child.session.directory;
+        const loaded = await child.runtime.execute(`session = __import__('harness_advise').load_session(${JSON.stringify(directory)})`, undefined, { internal: true, numbered: false });
+        if (loaded.status !== "ok") throw new AgentRunError("Could not load the session to advise on.");
+      }
       if (child.status !== "running") return;
       let branch: { messages: AgentMessage[]; sessionId?: string; callScope: string } | undefined;
       if (fork) {
@@ -1528,6 +1599,7 @@ export class AgentSession {
         ...profile, spaces: Object.keys(profile.access).length > 0, images: model.input.includes("image"),
         displayChars: child.runtime!.displayChars, completion: true, resources: child.resourcePrompt,
         sourceRequest: branch || prompt === sourceRequest ? undefined : sourceRequest,
+        session: !!child.session,
       });
       const stream = costOwner?.meter(this.access.stream) ?? this.access.stream;
       const notice = branch?.messages.at(-1);
@@ -1572,6 +1644,7 @@ export class AgentSession {
         child.failShutdown(error);
       }
       if (fork?.owned) rmSync(fork.base.snapshot.directory, { recursive: true, force: true });
+      if (child.advises) rmSync(child.session!.directory, { recursive: true, force: true });
       const durationMs = child.settle();
       this.options.onTrace?.({ type: "agent_settled", agentId: child.id, durationMs, status: child.status, resultStatus: child.result?.status ?? null,
         ...(child.error ? { error: child.error } : {}), ...(child.failure ? { failure: child.failure } : {}),

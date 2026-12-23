@@ -72,8 +72,8 @@ reconnexion et reprend le journal et les résultats au dernier événement reçu
 Les traces de cellules et le texte en cours perdus pendant la coupure ne sont
 pas récupérés.
 
-`/help` liste les commandes disponibles. `/vars`, `/model`, `/effort`, `/login`,
-`/logout`, `/new`, `/compact`, `/session` et `/skills` relèvent du chat local.
+`/help` liste les commandes disponibles. `/vars`, `/model`, `/effort`, `/advisor`,
+`/login`, `/logout`, `/new`, `/compact`, `/session` et `/skills` relèvent du chat local.
 Utilisez `npm run chat` pour ces commandes ou relancez le moteur pour changer sa
 configuration. Les sections sur les variables, la connexion au fournisseur et
 les réglages de la session décrivent le chat local.
@@ -151,6 +151,7 @@ instantané disponible et indique qu’il faudra réessayer après la réponse.
 - Échap annule la connexion. La fermeture de l’entrée annule aussi une connexion en attente. La saisie OAuth reste dans l’éditeur temporaire.
 - Les identifiants d’Octave sont stockés sous `~/.harness/`, configurable via `HARNESS_AUTH_DIR` (dossier 0700, fichiers 0600). Pi gère les renouvellements avec un verrou entre processus et une sauvegarde par remplacement atomique. Un jeton enregistré prime sur la clé d’environnement du même fournisseur. `/logout` retire la connexion OpenAI ou `/logout openai-codex` celle de Codex.
 - `/model` ouvre le sélecteur. Tapez pour filtrer, utilisez ↑↓ et Entrée pour choisir, ou Échap pour fermer. La forme `/model provider/modèle` sélectionne directement un modèle. Le catalogue installé n'atteste pas les droits du compte. Aucun fournisseur n'est choisi automatiquement après connexion : choisir explicitement un modèle OpenAI si le modèle courant est Go.
+- `/advisor` ouvre le même sélecteur pour le modèle que les agents consultent avec `advise`, avec `off` pour le couper. `/advisor provider/modèle` et `/advisor off` évitent le sélecteur. Le choix vaut pour la session et reste après `/new`.
 - `/effort` montre le niveau demandé, effectif et les niveaux pris en charge ; `/effort off|minimal|low|medium|high|xhigh|max` change le réglage. Pi adapte le niveau au modèle. Le bandeau montre le niveau effectif. Le défaut reste `max`.
 
 Ces commandes concernent le Principal, même lorsqu'un worker est sélectionné. Les changements attendent la fin du travail ; ils conservent le même agent, le même historique et le même processus Python. Les prochains workers héritent du modèle et de l'effort courants ; un `thinking=` explicite au spawn choisit un autre niveau. `/new` garde les réglages sélectionnés pour ce lancement, tout en réinitialisant contexte et Python. Pour choisir le modèle au démarrage, réglez `PI_MODEL` dans `.env.local`.

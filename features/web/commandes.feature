@@ -1,17 +1,18 @@
 # language: fr
-# Commandes de la zone de saisie : /compact, /context et /help, proposées dès qu'on tape « / ».
+# Commandes de la zone de saisie : /compact, /context, /advisor et /help, proposées dès qu'on tape « / ».
 Fonctionnalité: Commandes de la zone de saisie
   Un message qui commence par une commande ne part pas à l'agent : la page l'exécute. Taper « / » propose les
   commandes avec ce qu'elles font. /compact demande au principal de résumer son contexte, avec une consigne
   facultative sur ce qu'il faut garder : la synthèse a lieu au prochain appel du modèle, et le fil dit ce qu'elle a
-  donné. /context ouvre la répartition du contexte. Un texte qui commence par un chemin, comme « /usr/bin », part
+  donné. /context ouvre la répartition du contexte. /advisor dit quel modèle les agents consultent et permet d'en
+  changer. Un texte qui commence par un chemin, comme « /usr/bin », part
   comme un message ; pour un chemin court qui ressemble à une commande, l'avis offre de l'envoyer tel quel.
 
   Scénario: taper « / » propose les commandes ; Tab complète, Entrée exécute, Échap ferme la liste
     Étant donné un principal dont le fournisseur a mesuré le contexte à 117 900 jetons sur 400 000
     Et l'interface ouverte sur la session
     Quand je tape « / » dans la zone de saisie
-    Alors la zone de saisie propose les commandes « /compact », « /context », « /help » et « /btw »
+    Alors la zone de saisie propose les commandes « /compact », « /context », « /advisor », « /help » et « /btw »
     Quand je ferme la liste des commandes par Échap
     Alors la zone de saisie ne propose plus de commande
     Quand je tape « /co » dans la zone de saisie
@@ -97,7 +98,24 @@ Fonctionnalité: Commandes de la zone de saisie
   Scénario: /help propose la liste des commandes
     Étant donné l'interface ouverte sur la session
     Quand j'envoie le message « /help »
-    Alors la zone de saisie propose les commandes « /compact », « /context », « /help » et « /btw »
+    Alors la zone de saisie propose les commandes « /compact », « /context », « /advisor », « /help » et « /btw »
+
+  Scénario: /advisor dit quel modèle les agents consultent, le remplace ou le coupe
+    Étant donné un moteur réglé sur le modèle « opencode-go/deepseek-v4.1-flash », avec ChatGPT et OpenCode Go connectés
+    Et l'interface ouverte sur la session
+    Quand j'envoie le message « /advisor »
+    Alors la zone de saisie dit « Current advisor: openai/gpt-essai-pro. Change it with /advisor provider/model or turn it off with /advisor off. »
+    Et la zone de saisie est vide
+    Quand j'envoie le message « /advisor openai/gpt-essai »
+    Alors la zone de saisie dit « Advisor: openai/gpt-essai. Workers inherit it. »
+    Quand j'envoie le message « /advisor »
+    Alors la zone de saisie dit « Current advisor: openai/gpt-essai. Change it with /advisor provider/model or turn it off with /advisor off. »
+    Quand j'envoie le message « /advisor openai/inconnu »
+    Alors la zone de saisie signale « Modèle inconnu : openai/inconnu. »
+    Et la zone de saisie contient « /advisor openai/inconnu »
+    Quand j'envoie le message « /advisor off »
+    Alors la zone de saisie dit « Advisor off. Workers inherit this setting. »
+    Et le fil ne montre aucun message
 
   Scénario: une commande inconnue reste dans la saisie, et l'avis offre de l'envoyer comme message
     Étant donné l'interface ouverte sur la session

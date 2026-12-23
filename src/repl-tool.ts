@@ -111,7 +111,7 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
       observe?.({ type: "repl_start", toolCallId, code });
       try {
         const done = begin?.(toolCallId, code);
-        const result = await runtime.execute(code, signal, { yieldMs: yield_time_ms, receipt: done });
+        const result = await runtime.execute(code, signal, { yieldMs: yield_time_ms, receipt: done, call: toolCallId });
         runtime.images.bind(result.id, toolCallId);
         const preview = cellPreview(result, preview_limit);
         const output = { content: [{ type: "text" as const, text: [preview.text, ...runtime.takeNotices(result.id)].join("\n") }], details: preview.metadata, isError: result.status === "error" };
@@ -128,8 +128,13 @@ export function pythonReplTool(runtime: PythonRuntime, observe?: ReplObserver, b
   };
 }
 
+/** Dit au Python de l'agent quel advisor il peut consulter. */
+export const configureAdvisor = (advisor?: string) => `__import__('harness_advise').advise._configure(${advisor ? JSON.stringify(advisor) : "None"})`;
+
 export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, streamFn: StreamFn, options: TurnEndOptions & {
   subagents?: SubagentPolicy;
+  /** Advisor joignable, relu avant chaque appel : `print(advise)` et `discover` suivent le réglage. */
+  advisor?: () => string | undefined;
   modelCallBudget?: { used: number };
   compaction?: CompactionService;
   instructions?: (model: Model<Api>) => string;
@@ -151,9 +156,11 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const guestRoot = runtime.process.guestRoot ?? runtime.process.guestCwd;
   // Sans le bootstrap d’AgentSession, seul le REPL est garanti.
   const instructions = options.instructions ?? (() => "Reply in the user's language. python_repl runs persistent Python with top-level await. Use dir() and help() to explore available objects.");
-  let previousMode: UserChannel["mode"];
-  let previousWidgets: WidgetBoard["mode"] = "off";
-  let previousImages = model.input.includes("image");
+  const reminders = (mode: UserChannel["mode"], images: boolean, widgets: WidgetBoard["mode"], advisor?: string) => JSON.stringify([mode ?? "off", images, widgets, advisor ?? null]);
+  /** Réglages que les rappels Python reflètent. Inconnus tant qu’une mise à jour envoyée n’est pas confirmée. */
+  let reminded: string | undefined = reminders(undefined, model.input.includes("image"), "off", options.advisor?.());
+  /** Faux si une mise à jour a rendu la main avant sa fin : elle peut encore s’exécuter après la suivante. */
+  let settled = true;
   let calls = 0;
   const fallback = { used: 0 };
   const budget = () => options.modelCallBudget ?? fallback;
@@ -250,20 +257,23 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       // Ne jamais réaffecter les noms qu’il a pu redéfinir dans son espace de travail.
       const mode = options.user?.mode, images = currentModel.input.includes("image");
       const widgets = options.widgets?.mode ?? "off";
-      if (options.user && (mode !== previousMode || images !== previousImages || widgets !== previousWidgets)) {
+      const advisor = options.advisor?.();
+      const wanted = reminders(mode, images, widgets, advisor);
+      if (options.user && wanted !== reminded) {
+        reminded = undefined;
         const update = await runtime.execute(
           [
             `__import__('harness_user').user._configure('${mode ?? "off"}')`,
             `__import__('harness_repl').repl._configure(${images ? "True" : "False"})`,
-            options.discovery && `__import__('harness_discovery').configure(globals().get('discover'), ${images ? "True" : "False"}, '${mode ?? "off"}', '${widgets}')`,
+            options.discovery && `__import__('harness_discovery').configure(globals().get('discover'), ${images ? "True" : "False"}, '${mode ?? "off"}', '${widgets}', ${advisor ? "True" : "False"})`,
+            options.advisor && configureAdvisor(advisor),
             options.widgets && `__import__('harness_ui').ui._configure('${widgets}')`,
           ].filter(Boolean).join("\n"),
-          streamOptions?.signal, { internal: true, numbered: false });
-        if (update.status === "ok") {
-          previousMode = mode;
-          previousWidgets = widgets;
-          previousImages = images;
-        }
+          // Un calcul synchrone en arrière-plan ne doit pas retenir l’agent : au-delà de ce délai, nouvel essai au prochain appel.
+          streamOptions?.signal, { internal: true, numbered: false, ...(runtime.hasBackground ? { yieldMs: 250 } : {}) });
+        const ordered = settled;
+        settled = update.status === "ok";
+        if (settled && ordered) reminded = wanted;
       }
       const cwd = await currentDirectory(runtime, calls === 0 && !options.resume && !options.fork, streamOptions?.signal);
       return callStream("agent", [currentModel, withEnvironment(context, currentModel, cwd, guestRoot, instructions(currentModel)), streamOptions], undefined, cwd);
@@ -272,6 +282,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   runtime.hasCorrection = () => agent.hasQueuedMessages();
   agent.subscribe(event => {
     if (event.type === "agent_end") runtime.images.clear(true);
+    if (event.type === "message_end" && event.message.role === "assistant") runtime.forgetCalls();
     if (event.type === "message_end" && event.message.role === "assistant" && options.btwInbox) {
       const message = event.message;
       if (message.stopReason === "stop" || message.stopReason === "toolUse") options.btwInbox.settle("delivered");

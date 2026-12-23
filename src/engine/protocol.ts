@@ -34,7 +34,7 @@ export type EngineCommand = { type: "send" | "steer"; id: string; text: string }
   | { type: "widget_event"; id: string; widget: string; name: string; value: unknown; gesture?: true } | EngineControlCommand;
 /** Réglages : extension additive à la v1, refusée par un moteur qui ne l'offre pas. */
 export type EngineControlCommand = { type: "settings" | "login_cancel"; id: string }
-  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number }
+  | { type: "configure"; id: string; model?: string; effort?: string; compactAt?: number; advisor?: string }
   | { type: "set_worker_filter"; id: string; allow: string[] | null; crossProvider: boolean; expected: { allow: string[] | null; crossProvider: boolean } }
   | { type: "set_discovery"; id: string; enabled: boolean }
   | { type: "set_default"; id: string; model?: string; effort?: string; compactAt?: number; childSandbox?: SandboxProfile }
@@ -118,12 +118,13 @@ export function parseCommand(text: string): EngineCommand | Extract<EngineMessag
   if (value.type === "sandbox_test" && isSandboxProfile(fields.profile)) return { type: value.type, id, profile: fields.profile };
   // `compactAt` : seuil du compactage automatique en jetons ; zéro rend le seuil d'origine.
   const { compactAt, childSandbox } = fields;
-  if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort].every(item => item === undefined || typeof item === "string")
+  if ((value.type === "configure" || value.type === "set_default") && [fields.model, fields.effort, fields.advisor].every(item => item === undefined || typeof item === "string")
     && (compactAt === undefined || (typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= 0))
     && (childSandbox === undefined || (value.type === "set_default" && isSandboxProfile(childSandbox)))
-    && (fields.model !== undefined || fields.effort !== undefined || compactAt !== undefined || childSandbox !== undefined)) {
-    const model = field("model"), effort = field("effort");
-    return { type: value.type, id, ...(childSandbox !== undefined ? { childSandbox } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };
+    && (fields.advisor === undefined || value.type === "configure")
+    && (fields.model !== undefined || fields.effort !== undefined || fields.advisor !== undefined || compactAt !== undefined || childSandbox !== undefined)) {
+    const model = field("model"), effort = field("effort"), advisor = field("advisor");
+    return { type: value.type, id, ...(childSandbox !== undefined ? { childSandbox } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(advisor !== undefined ? { advisor } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };
   }
   const provider = field("provider");
   if ((value.type === "login" || value.type === "logout") && provider) return { type: value.type, id, provider };

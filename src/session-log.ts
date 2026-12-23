@@ -339,7 +339,8 @@ export class SessionLog {
         case "agent_configured": this.record("agent_configured", { model: event.model,
           ...(typeof event.contextWindow === "number" && Number.isFinite(event.contextWindow) ? { contextWindow: event.contextWindow } : {}),
           requestedThinkingLevel: event.requestedThinkingLevel, effectiveThinkingLevel: event.effectiveThinkingLevel,
-          supportedThinkingLevels: event.supportedThinkingLevels, thinkingLimitation: event.thinkingLimitation }, agentId); break;
+          supportedThinkingLevels: event.supportedThinkingLevels, thinkingLimitation: event.thinkingLimitation,
+          ...(typeof event.advisor === "string" ? { advisor: event.advisor } : {}) }, agentId); break;
         case "child_admitted": this.record("worker_created", { parentAgentId: event.parentAgentId, name: event.name, model: event.model,
           objective: this.excerpt(String(event.objective ?? "")), depth: event.depth, kind: typeof event.kind === "string" ? event.kind : "spawn",
           ...(typeof event.teamBrief === "string" ? { teamBrief: this.excerpt(event.teamBrief) } : {}),

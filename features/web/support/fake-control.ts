@@ -26,6 +26,7 @@ export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
   model: string;
   effort = "max";
+  advisor = "openai/gpt-essai-pro";
   defaults: Preferences = {};
   /** Compactage automatique publié par le moteur ; absent, la page dit que le moteur ne le publie pas. */
   compaction?: EngineSettings["compaction"];
@@ -81,7 +82,7 @@ export class FakeControl implements EngineControl {
     const provider = this.model.slice(0, this.model.indexOf("/"));
     const available = (this.connections[provider] ?? "none") !== "none";
     return {
-      model: this.model, effort: this.effort, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
+      model: this.model, effort: this.effort, advisor: this.advisor, effectiveEffort: this.effort, efforts: ["low", "medium", "high", "max"],
       available, ...(available ? {} : { reason: "Accès non configuré : connecte un fournisseur." }),
       providers: PROVIDERS.map(item => ({ ...item, connection: this.connections[item.id] ?? "none" })),
       models: MODELS.map(item => ({ ...item, connected: (this.connections[item.provider] ?? "none") !== "none" })),
@@ -94,9 +95,11 @@ export class FakeControl implements EngineControl {
     };
   }
 
-  async configure(change: { model?: string; effort?: string }): Promise<void> {
+  async configure(change: { model?: string; effort?: string; advisor?: string }): Promise<void> {
     if (change.model !== undefined && !MODELS.some(item => item.id === change.model)) throw new AgentRunError(`Modèle inconnu : ${change.model}.`);
+    if (change.advisor !== undefined && change.advisor !== "off" && !MODELS.some(item => item.id === change.advisor)) throw new AgentRunError(`Modèle inconnu : ${change.advisor}.`);
     if (change.model !== undefined) this.model = change.model;
+    if (change.advisor !== undefined) this.advisor = change.advisor;
     if (change.effort !== undefined) this.effort = change.effort;
   }
 

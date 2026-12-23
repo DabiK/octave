@@ -13,7 +13,7 @@ import type { EngineSocketFactory } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
 import type { EngineActivity, EngineMessage } from "./protocol.ts";
 
-const localCommands = new Set(["/vars", "/model", "/effort", "/login", "/logout", "/new", "/compact", "/skills", "/session"]);
+const localCommands = new Set(["/vars", "/model", "/effort", "/advisor", "/login", "/logout", "/new", "/compact", "/skills", "/session"]);
 const alternative = "Use npm run chat or restart the engine to change its configuration.";
 const commands = CHAT_COMMANDS.filter(({ name }) => !localCommands.has(`/${name}`)).map(command =>
   command.name === "exit" ? { ...command, description: "Exit the TUI and leave the engine running" } : command);

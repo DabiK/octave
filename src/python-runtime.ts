@@ -169,6 +169,7 @@ export class PythonRuntime {
 
   readonly processNotices: string[] = [];
   private readonly outputs = new Map<string, CellResult>();
+  private readonly calls = new Map<string, string>();
   private stderrChars = 0;
   private started = { launchMs: 0, readyMs: 0 };
   /** Durées du lancement (environnement compris) et de l’attente de ready, pour le journal. */
@@ -391,11 +392,21 @@ export class PythonRuntime {
     } finally { if (counted) this.hostRequests--; }
   }
 
+  /** Capture of a cell among the last ones finished, or its current state while it runs. */
+  retained(id: string): CellResult | undefined {
+    const active = this.cells.get(id);
+    return active && !active.internal ? { ...this.snapshot(active), status: "running" } : this.outputs.get(id);
+  }
+
+  /** Cell started by a tool call, known before the call returns its result. */
+  cellOf(call: string): string | undefined { return this.calls.get(call); }
+  /** A new response starts: some providers reuse the same tool call ids in each one. */
+  forgetCalls(): void { this.calls.clear(); }
+
   /** Read retained host data only: never execute another cell while host_request is pending. */
   private readOutput(data: Record<string, unknown>) {
     if (typeof data.cell !== "string") throw new Error("repl.read: cell is required.");
-    const active = this.cells.get(data.cell);
-    const cell = active && !active.internal ? this.snapshot(active) : this.outputs.get(data.cell);
+    const cell = this.retained(data.cell);
     if (!cell) throw new Error("repl.read: unknown or expired cell in this runtime.");
     const channels: Record<string, string> = cellChannels(cell);
     if (typeof data.channel !== "string" || !Object.hasOwn(channels, data.channel)) throw new Error("repl.read: invalid channel.");
@@ -505,7 +516,7 @@ export class PythonRuntime {
     result.status = "running";
     result.elapsedMs = Math.round(performance.now() - cell.started);
     cell.delta = buffers();
-    this.onCell?.({ type: "cell_background", cellId: id });
+    if (!cell.internal) this.onCell?.({ type: "cell_background", cellId: id });
     cell.resolve(result);
     return true;
   }
@@ -558,8 +569,10 @@ export class PythonRuntime {
     return { ...result, cell: id, error: result.error ?? null };
   }
 
-  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay, yieldMs, receipt }: {
+  async execute(code: string, signal?: AbortSignal, { internal = false, numbered = true, onDisplay, yieldMs, receipt, call }: {
     internal?: boolean; numbered?: boolean; onDisplay?: PendingCell["onDisplay"];
+    /** Tool call that runs this cell. */
+    call?: string;
     yieldMs?: number; receipt?: PendingCell["receipt"];
   } = {}): Promise<CellResult> {
     if (this.closing) throw new Error("Python is shutting down.");
@@ -580,6 +593,7 @@ export class PythonRuntime {
     };
     this.cells.set(id, cell);
     this.foreground = cell;
+    if (call !== undefined) this.calls.set(call, id);
     signal?.addEventListener("abort", abort, { once: true });
     try {
       this.send({ type: "execute", id, code });
