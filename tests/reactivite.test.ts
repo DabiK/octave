@@ -387,3 +387,25 @@ assert (await task.wait(h)).artifact == 2`,
   assert.equal(step, 5);
   for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
 });
+
+test("un worker attend son calcul synchrone passé en arrière-plan sans relance", { timeout: 16000 }, async t => {
+  let step = 0, target = "", accepted = false;
+  const script = [
+    "h = await task.spawn('calcul')\nassert (await task.wait(h)).artifact == 42",
+    "import time\ntime.sleep(6.2)\n42",
+    "r = await repl.wait('TARGET', timeout=300)\nprint(r)",
+    "await task.finish(dict(status='done', artifact=int(r.result), checks=[], remaining=[]))",
+  ];
+  const session = await AgentSession.start({ ...catalog, stream: model => reply(model, script[step++]?.replace("TARGET", target)) },
+    selector, undefined, { cwd: folder(t), maxModelCalls: 5, onTrace(event) {
+      if (event.type !== "cell_start" || !String(event.code).includes("time.sleep")) return;
+      target = String(event.cellId);
+      const agent = String(event.agentId);
+      setTimeout(() => { accepted = session.background(agent, target); }, 120);
+    } });
+  t.after(() => session.close());
+  await session.runTurn("parent");
+  assert.ok(accepted);
+  assert.equal(step, 5);
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+});

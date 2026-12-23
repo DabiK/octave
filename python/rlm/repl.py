@@ -131,7 +131,7 @@ _cell_files: dict[str, str] = {}
 _SYNC_CELL_ADMISSION_WAIT_S = 5.0
 _KERNEL_BUSY_SYNC_CELL = (
     "cell '{holder}' is running blocking code and holds the kernel, so this cell did not run. "
-    "Wait for it to finish or reach an await point before retrying this cell."
+    'Run await repl.wait("{holder}") on its own before retrying this cell.'
 )
 _KERNEL_BUSY_UNKNOWN_CELL = (
     "a backgrounded cell is running blocking code and holds the kernel, so this cell did not run. "
@@ -286,16 +286,26 @@ def _kernel_busy_message() -> str:
     return _KERNEL_BUSY_SYNC_CELL.format(holder=holders[-1])
 
 
-def _admit_beside_sync_cell(req: dict[str, Any], queue: asyncio.Queue[dict[str, Any]]) -> None:
+def _admit_concurrent(req: dict[str, Any], queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     """The one guard on concurrent cells, on its own thread.
 
-    The loop thread is inside a running cell's synchronous code, so a new
-    cell cannot start until that code reaches an await point. Wait a bounded
+    A self-contained wait uses the host bridge directly. Other cells need
+    the loop to reach an await point or finish its current cell. Wait a bounded
     time for it, then refuse instead of queueing behind code that may never
     yield. An interrupt for the waiting cell ends the wait at once.
     """
     assert _loop is not None
     rid = req["id"]
+    if "repl" in req["code"] and "wait" in req["code"]:
+        try:
+            plan = getattr(sys.modules.get("harness_repl"), "direct_wait", None)
+            wait = plan(req["code"], ns) if plan is not None else None
+        except Exception:
+            # If the facade was modified, let Python handle the call normally.
+            wait = None
+        if wait is not None:
+            _run_direct_wait(rid, wait)
+            return
     deadline = time.monotonic() + _SYNC_CELL_ADMISSION_WAIT_S
     while _beside_sync_cell():
         with _interrupt_lock:
@@ -1475,7 +1485,34 @@ def _protocol_error(message: str) -> None:
     _send({"event": "error", "id": None, "ename": "ProtocolError", "evalue": message, "traceback": []})
 
 
-def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> None:
+def _run_direct_wait(rid: str, wait: Callable[[], Any]) -> None:
+    """The reader must remain free to deliver host replies and interrupts."""
+    token = _current_cell.set(rid)
+    status, error, output = "ok", None, None
+    try:
+        output, text = wait()
+    except WaitInterrupted:
+        status = "wait_interrupted"
+    except BaseException as exc:
+        status, error = "error", _error_event(rid, exc)
+    finally:
+        _current_cell.reset(token)
+        with _interrupt_lock:
+            interrupted = _consume_pending_interrupt(rid)
+            _finish_locked(rid)
+    if interrupted:
+        status, error = "error", _interrupt_event(rid, KeyboardInterrupt())
+    if error:
+        _send(error)
+    elif output == "result":
+        _send({"event": "result", "id": rid, "text": _cap_text(text)})
+    elif output == "stdout":
+        for start in range(0, len(text), _STREAM_FRAME_TEXT_CAP):
+            _send({"event": "stdout", "id": rid, "text": text[start : start + _STREAM_FRAME_TEXT_CAP]})
+    _send({"event": "done", "id": rid, "status": status})
+
+
+def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     assert _loop is not None
     req = json.loads(raw)
     if not isinstance(req, dict):
@@ -1523,6 +1560,7 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
     if rtype == "execute":
         with _interrupt_lock:
             # A reused in-flight id would corrupt interrupt/finish bookkeeping.
+            concurrent = bool(_inflight)
             duplicate = req["id"] in _inflight
             if not duplicate:
                 _inflight.add(req["id"])
@@ -1530,9 +1568,16 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         if duplicate:
             _protocol_error(f"duplicate in-flight request id: {req['id']!r}")
             return
-    if rtype == "execute" and _beside_sync_cell():
-        threading.Thread(target=_admit_beside_sync_cell, args=(req, queue), daemon=True).start()
-        return
+        # Also covers yield_time_ms=0, when the first cell has not reached the
+        # loop yet. A wait queued on that loop could get stuck behind it.
+        if concurrent and ("repl" in req["code"] and "wait" in req["code"] or _beside_sync_cell()):
+            try:
+                threading.Thread(target=_admit_concurrent, args=(req, queue, ns), daemon=True).start()
+            except RuntimeError as exc:
+                _finish_request(req["id"])
+                _send(_error_event(req["id"], exc))
+                _send({"event": "done", "id": req["id"], "status": "error"})
+            return
     if rtype == "shutdown":
         # No host reply follows a shutdown; a cell awaiting host_request
         # must fail now or it would block _serve from ever consuming this.
@@ -1541,7 +1586,7 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
     _loop.call_soon_threadsafe(queue.put_nowait, req)
 
 
-def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
+def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
     assert _loop is not None
     with os.fdopen(stdin_fd, "rb") as stream:
         for raw in stream:
@@ -1552,7 +1597,7 @@ def _read_requests(stdin_fd: int, queue: asyncio.Queue[dict[str, Any]]) -> None:
                 # The whole per-line handling sits inside the backstop: hostile
                 # input (RecursionError from pathological nesting, unhashable
                 # field types, ...) must never kill the reader thread.
-                _handle_request_line(raw, queue)
+                _handle_request_line(raw, queue, ns)
             except BaseException as err:  # noqa: BLE001
                 _protocol_error(f"{type(err).__name__}: {_safe_str(err)}")
     # Host closed stdin: shut the runtime down.
@@ -1720,7 +1765,7 @@ def main() -> None:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
     signal.signal(signal.SIGINT, _sigint_handler)
     file_guard.install()
-    threading.Thread(target=_read_requests, args=(stdin_fd, queue), daemon=True).start()
+    threading.Thread(target=_read_requests, args=(stdin_fd, queue, user_module.__dict__), daemon=True).start()
 
     _send({"event": "ready", "protocol": PROTOCOL_VERSION, "python": platform.python_version()})
 
