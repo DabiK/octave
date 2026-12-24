@@ -888,6 +888,32 @@ test("une occurrence sans réponse absorbe celles manquées pendant l'attente", 
   assert.match(last(engine.inputs[1]!), /3 planned occurrences were missed, from 2026-12-23T11:00/);
 });
 
+for (const overflow of [false, true]) test(`une compaction ${overflow ? "après un refus de contexte" : "avant le premier appel"}, pendant un essai sans réponse, laisse le transcript intact`, limit, async t => {
+  const { root, clock, start } = setup(t);
+  let summaries = 0, online = true, refused = false;
+  const engine = await start([], { compaction: { directory: join(root, "archive"), objective: "essai", contextWindow: 100_000, thresholdTokens: 60_000, keepRecentTokens: 100 },
+    stream: async (model, context, options) => {
+      if (options?.sessionId?.endsWith(":compaction")) { summaries++; return response(model, "Synthèse courte."); }
+      engine.inputs.push(JSON.stringify(context.messages));
+      if (online) return response(model, "lu");
+      if (overflow && !refused) { refused = true; return response(model, { error: "prompt is too long: 213462 tokens > 200000 maximum" }); }
+      return response(model, down);
+    } });
+  for (let i = 1; i <= 4; i++) { say(engine, `Demande ${i} ${"mot ".repeat(2000)}`); await engine.turn(i); }
+  const { messages } = engine.session.agent.state, before = [...messages], done = summaries;
+  online = false;
+  if (!overflow) engine.session.compact();
+  depositEvent(engine.log.directory, event("compacté"));
+  assert.equal((await engine.turn(5)).ok, false);
+  assert.equal(summaries, done + 1, "la compaction a bien eu lieu pendant cet essai");
+  assert.equal(engine.session.agent.state.messages, messages, "le tableau n'est jamais remplacé");
+  assert.deepEqual([...messages], before);
+  online = true;
+  clock.now += 60_000;
+  assert.equal((await engine.turn(6)).ok, true);
+  assert.equal(engine.inputs.at(-1)!.match(/Contenu de compacté/g)?.length, 1);
+});
+
 test("un événement que le fournisseur refuse toujours ne bloque pas les autres", limit, async t => {
   const { clock, start } = setup(t), seen: string[] = [];
   const engine = await start([], { stream: async (model, context) => {
