@@ -8,6 +8,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ServiceBusy, readService, serviceEnvironment, serviceStatus, stopService, stopSession } from "../gui/server/service-client.ts";
 import { alive, family, gone, http, openPage, processes, release, running, sandbox, services, timeout, until } from "./fixtures/service.ts";
 
+/** Sans point de reprise en cours de tour, la sauvegarde de fin de tour est la seule copie de Python. Sa limite dépasse les attentes de l'essai. */
+const ONE_COPY = { OCTAVE_CHECKPOINT_EVERY: "100", OCTAVE_SNAPSHOT_TIMEOUT: "120" };
+
 test("fermer la fenêtre pendant un tour le laisse finir ; une nouvelle fenêtre lit sa réponse et retrouve Python", timeout, async t => {
   const box = sandbox(t), first = box.open(), before = await openPage(await first.link());
   assert.equal(await before.turn("retiens la valeur"), "variable posée");
@@ -54,6 +57,22 @@ test("un arrêt propre sauvegarde la session, ferme la fenêtre et ne laisse ni 
   const resumed = await openPage(await box.open({ engine: ["--resume", page.session] }).link());
   assert.notEqual(resumed.session, page.session);
   assert.equal(await resumed.turn("relis la valeur"), "la variable vaut 42", "la sauvegarde contient les variables");
+});
+
+test("une fenêtre rouverte pendant la sauvegarde de fin de tour attend le moteur pour lui écrire", timeout, async t => {
+  const box = sandbox(t), window = box.open({ env: ONE_COPY }), before = await openPage(await window.link());
+  // La réponse de ce premier tour est rejouée à la fenêtre rouverte : elle ne dit rien du tour qui se sauvegarde.
+  assert.equal(await before.turn("retiens la valeur"), "variable posée");
+  await before.send("freine la sauvegarde");
+  await until(async () => existsSync(box.copying) && !await running(box), "sauvegarde commencée, session annoncée au repos");
+  before.socket.terminate();
+  await window.close();
+  const after = await openPage(await box.open().link());
+  assert.equal(after.session, before.session);
+  assert.equal(after.busy(), true, "le moteur se dit occupé jusqu'à la fin de sa sauvegarde");
+  const answer = after.turn("relis la valeur");
+  writeFileSync(box.free, "");
+  assert.equal(await answer, "la variable vaut 42");
 });
 
 test("un tour en cours refuse l'arrêt sans accord ; une seule session s'arrête sans toucher aux autres", timeout, async t => {

@@ -37,21 +37,36 @@ export function family(root: number): Row[] {
 
 /**
  * Modèle simulé, chargé dans le seul moteur par l'environnement de la fenêtre. « retiens » pose une variable Python, « relis » la
- * rend, « attends » bloque jusqu'au fichier `liberer`. Il note aussi ce que chaque moteur reçoit de sa fenêtre.
+ * rend, « attends » bloque jusqu'au fichier `liberer`. « freine » pose une variable dont la copie crée le fichier `copie`, puis bloque
+ * de même : la sauvegarde de fin de tour dure autant que l'essai le veut. Il note aussi ce que chaque moteur reçoit de sa fenêtre.
+ * Il lit la seule sortie de la cellule et le seul message de la personne : une heure ou une durée ailleurs ne change pas sa réponse.
  */
 const MODEL = `import { existsSync, writeFileSync } from "node:fs";
 if (process.argv.includes("--serve")) writeFileSync(process.env.ESSAI_TRACES + "/" + process.pid + ".json",
   JSON.stringify({ cwd: process.cwd(), secret: process.env.ESSAI_SECRET ?? null, args: process.execArgv.concat(process.argv.slice(2)) }));
-const python = code => ({ delta: { role: "assistant", tool_calls: [{ index: 0, id: "appel-" + Date.now(), type: "function", function: { name: "python_repl", arguments: JSON.stringify({ code }) } }] }, finish_reason: "tool_calls" });
+const python = (code, id) => ({ delta: { role: "assistant", tool_calls: [{ index: 0, id, type: "function", function: { name: "python_repl", arguments: JSON.stringify({ code }) } }] }, finish_reason: "tool_calls" });
+const SLOW = \`import os, time
+class Lente(int):
+    def __reduce__(self):
+        open(\${JSON.stringify(process.env.ESSAI_COPIE)}, "w").close()
+        while not os.path.exists(\${JSON.stringify(process.env.ESSAI_LIBERER)}): time.sleep(0.02)
+        return int, (41,)
+compteur = Lente(41)\`;
 const say = content => ({ delta: { role: "assistant", content }, finish_reason: "stop" });
 globalThis.fetch = async (_url, options) => {
   const body = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
   if (!body?.messages) return Response.json({ data: [] });
-  const last = body.messages.at(-1), text = JSON.stringify(last);
+  const { role, content } = body.messages.at(-1), text = typeof content === "string" ? content : content.at(-1).text;
+  // Le rang du message : unique dans la conversation, même reprise par un autre moteur.
+  const call = code => python(code, "appel-" + body.messages.length);
   let choice = say("prêt");
-  if (last.role === "tool") choice = say(text.includes("42") ? "la variable vaut 42" : "variable posée");
-  else if (text.includes("retiens")) choice = python("compteur = 41");
-  else if (text.includes("relis")) choice = python("print(compteur + 1)");
+  if (role === "tool") {
+    const printed = /\\n\\[stdout\\]\\n([^]*?)\\n+Reread with /.exec(text)?.[1];
+    choice = say(!/^\\S+ status=ok\\n/.test(text) ? "cellule en échec" : printed === undefined ? "variable posée" : "la variable vaut " + printed);
+  }
+  else if (text.includes("retiens")) choice = call("compteur = 41");
+  else if (text.includes("freine")) choice = call(SLOW);
+  else if (text.includes("relis")) choice = call("print(compteur + 1)");
   else if (text.includes("attends")) {
     while (!existsSync(process.env.ESSAI_LIBERER)) { options.signal?.throwIfAborted(); await new Promise(done => setTimeout(done, 30)); }
     choice = say("fini sans fenêtre");
@@ -62,7 +77,7 @@ globalThis.fetch = async (_url, options) => {
 `;
 
 export type Extra = Omit<Partial<WindowOptions>, "entry" | "environment" | "cwd"> & { cwd?: string; env?: NodeJS.ProcessEnv };
-export interface Box { root: string; project: string; directory: string; environment: NodeJS.ProcessEnv; free: string; traces: string; opened: ChildProcess[]; open(extra?: Extra): Window; engines(): { cwd: string; secret: string | null; args: string[] }[] }
+export interface Box { root: string; project: string; directory: string; environment: NodeJS.ProcessEnv; free: string; copying: string; traces: string; opened: ChildProcess[]; open(extra?: Extra): Window; engines(): { cwd: string; secret: string | null; args: string[] }[] }
 
 /** Une fenêtre sans Electron : le vrai processus de lien, avec son canal IPC. */
 export class Window {
@@ -94,7 +109,7 @@ export class Window {
 
 export function sandbox(t: TestContext): Box {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-service-")));
-  const project = join(root, "projet"), page = join(root, "page"), auth = join(root, "auth"), traces = join(root, "traces"), free = join(root, "liberer");
+  const project = join(root, "projet"), page = join(root, "page"), auth = join(root, "auth"), traces = join(root, "traces"), free = join(root, "liberer"), copying = join(root, "copie");
   for (const path of [project, page, traces]) mkdirSync(path);
   mkdirSync(auth, { mode: 0o700 });
   writeFileSync(join(page, "index.html"), "<!doctype html><html><head></head><body>Octave</body></html>");
@@ -109,7 +124,7 @@ process.exitCode = await runWindow(JSON.parse(process.argv[2]));`);
   writeFileSync(join(root, "version.json"), JSON.stringify({ home: root, fingerprint: "v1" }));
   const base: NodeJS.ProcessEnv = { ...process.env, HOME: root, HARNESS_AUTH_DIR: auth, PI_MODEL: "opencode-go/deepseek-v4.1-flash", OPENCODE_GO_API_KEY: "essai-sans-reseau",
     OPENAI_API_KEY: "", OPENCODE_API_KEY: "", OCTAVE_ENV_FILE: join(root, "absent.env"), NODE_OPTIONS: `--import=${join(root, "modele.mjs")}`,
-    ESSAI_TRACES: traces, ESSAI_LIBERER: free };
+    ESSAI_TRACES: traces, ESSAI_LIBERER: free, ESSAI_COPIE: copying };
   delete base.HARNESS_SESSION_LOG_DIR;
   const opened: ChildProcess[] = [];
   t.after(async () => {
@@ -122,7 +137,7 @@ process.exitCode = await runWindow(JSON.parse(process.argv[2]));`);
     }
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
-  return { root, project, directory, environment: base, free, traces, opened,
+  return { root, project, directory, environment: base, free, copying, traces, opened,
     open({ cwd = project, env = {}, ...extra } = {}) {
       const child = fork(window, [JSON.stringify({ engine: [], entry, release: { home: root, fingerprint: "v1" }, ...extra })],
         { cwd, env: { ...base, ...env }, stdio: ["ignore", "ignore", "pipe", "ipc"], execArgv: [] });
@@ -153,20 +168,33 @@ export async function openPage(link: string) {
   const access = JSON.parse(reply.body) as { url: string; token: string; launcher: string; window: string };
   assert.ok(page.policy.includes(` ws://${new URL(access.url).host};`), "la politique de la page permet de joindre ce moteur");
   const frames: EngineMessage[] = [], socket = new WebSocket(`${access.url}?token=${access.token}`, { origin });
-  socket.on("message", data => frames.push(JSON.parse(String(data)) as EngineMessage));
+  // Comme les clients d'Octave : le moteur dit lui-même quand il est libre. Son journal se dit au repos dès la fin du tour, avant sa
+  // sauvegarde. Les `result` rejoués avant `live` viennent de tours passés.
+  let live = false, busy = false;
+  socket.on("message", data => {
+    const frame = JSON.parse(String(data)) as EngineMessage;
+    frames.push(frame);
+    if (frame.type === "hello") busy = frame.activity === "turn";
+    else if (frame.type === "live") live = true;
+    else if (frame.type === "result" && live) busy = false;
+  });
   socket.on("error", () => { /* Moteur arrêté par l'essai. */ });
-  await until(() => frames.some(frame => frame.type === "live"), "direct");
+  await until(() => live, "direct");
   const texts = () => frames.flatMap(frame => frame.type === "event" ? [JSON.stringify(frame.event)] : []);
-  /** Envoie un message, et attend que le moteur l'accepte. */
+  const free = (text: string) => until(() => !busy, `moteur libre pour « ${text} »`);
+  /** Attend que le moteur soit libre, envoie un message, et attend qu'il l'accepte. */
   const send = async (text: string) => {
+    await free(text);
+    busy = true;
     const id = crypto.randomUUID(), ack = () => frames.find(frame => frame.type === "ack" && frame.id === id);
     socket.send(JSON.stringify({ type: "send", id, text } satisfies EngineCommand));
     await until(ack, `accusé de « ${text} »`);
     assert.deepEqual(ack(), { type: "ack", id, ok: true });
   };
-  return { origin, access, session: pathname.split("/")[2]!, texts, socket, send,
+  return { origin, access, session: pathname.split("/")[2]!, texts, socket, send, busy: () => busy,
     /** Envoie un message et rend la réponse complète du tour. */
     async turn(text: string): Promise<string> {
+      await free(text);
       const known = new Set(frames.flatMap(frame => frame.type === "result" ? [frame.turnId] : []));
       await send(text);
       const result = () => frames.find(frame => frame.type === "result" && !known.has(frame.turnId));
