@@ -193,11 +193,13 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessio
   // Permissions : le presse-papiers en écriture pour la page (boutons Copier), rien d'autre.
   // Le presse-papiers du système est rendu tel qu'il était (tous ses formats), même si l'essai échoue : ses données sont
   // copiées, car les éléments lus peuvent suivre le presse-papiers vivant.
-  const savedText = await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+  const clipboardState = () => app.evaluate(async ({ clipboard }) => ({ text: await clipboard.readText(), formats: (await clipboard.read()).flatMap(item => item.types) }));
+  const before = await clipboardState();
+  await app.evaluate(async ({ clipboard, ClipboardItem }) => {
     const items = await clipboard.read();
     globalThis.savedClipboard = await Promise.all(items.map(async item =>
       new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))));
-    return globalThis.savedText = await clipboard.readText();
+    globalThis.savedText = await clipboard.readText();
   });
   try {
     t.diagnostic("presse-papiers");
@@ -208,11 +210,16 @@ test("la fenêtre ouvre le fil, garde ses liens hors d'elle et laisse ses sessio
   } finally {
     await app.evaluate(async ({ clipboard }) => {
       const saved = globalThis.savedClipboard ?? [];
-      try { if (saved.length) await clipboard.write(saved); else clipboard.clear(); }
+      // Vider d'abord : un presse-papiers vide se lit comme le seul texte de recherche de macOS, et l'écrire laisserait celui de l'essai.
+      clipboard.clear();
+      try { if (saved.length) await clipboard.write(saved); }
       catch { await clipboard.writeText(globalThis.savedText ?? ""); }
     });
   }
-  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), savedText, "presse-papiers rendu");
+  // Pour une image, le texte est vide : seuls les formats disent si elle est revenue. macOS peut en ajouter d'équivalents.
+  const after = await clipboardState();
+  assert.equal(after.text, before.text, "presse-papiers rendu");
+  assert.deepEqual(before.formats.filter(format => !after.formats.includes(format)), [], "presse-papiers rendu avec tous ses formats");
   assert.equal(await page.evaluate(() => Notification.requestPermission()), "denied");
   assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: "geolocation" })).state), "denied");
   await assert.rejects(page.evaluate(() => navigator.clipboard.readText()));
