@@ -29,15 +29,15 @@ const limit = { timeout: 30_000 };
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Mercredi 23 décembre 2026, 11 h à Paris. */
 const START = Date.parse("2026-12-23T10:00:00Z");
-/** `cut` : le flux casse après un début de texte, de réflexion ou d'appel d'outil. */
-type Reply = string | { code: string } | { error: string; cut?: AssistantMessage["content"][number] };
+/** `cut` : le flux casse après un début de texte, de réflexion ou d'appel d'outil. `full` : la réponse s'achève là, à sa limite de taille. */
+type Reply = string | { code: string } | { error: string; cut?: AssistantMessage["content"][number]; full?: true };
 /** Une fonction s'exécute au moment de l'appel : elle dépose un événement ou avance l'horloge pendant le tour. */
 type Step = Reply | (() => Reply | Promise<Reply>);
 
 function response(model: Parameters<StreamFn>[0], step: Reply) {
-  const failed = typeof step === "object" && "error" in step, stopReason = failed ? "error" : typeof step === "string" ? "stop" : "toolUse";
+  const failed = typeof step === "object" && "error" in step, stopReason = failed ? step.full ? "length" : "error" : typeof step === "string" ? "stop" : "toolUse";
   const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason, timestamp: Date.now(),
-    content: failed ? [] : typeof step === "string" ? [{ type: "text", text: step }] : [{ type: "toolCall", id: `c${Math.random()}`, name: "python_repl", arguments: { code: (step as { code: string }).code } }],
+    content: failed ? step.full ? [step.cut!] : [] : typeof step === "string" ? [{ type: "text", text: step }] : [{ type: "toolCall", id: `c${Math.random()}`, name: "python_repl", arguments: { code: (step as { code: string }).code } }],
     ...(failed ? { errorMessage: step.error } : {}),
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
   const stream = createAssistantMessageEventStream(), cut = failed ? step.cut : undefined;
@@ -755,8 +755,9 @@ for (const [name, steps, retried] of [
   ["un début de texte", [{ ...down, cut: { type: "text", text: "Je lis" } }], false],
   ["un début d'appel d'outil", [{ ...down, cut: { type: "toolCall", id: "c", name: "python_repl", arguments: {} } }], false],
   ["une cellule lancée", [{ code: "1" }, down], false],
+  ["une réflexion achevée à la limite de taille", [{ ...down, full: true, cut: { type: "thinking", thinking: "Voyons" } }], false],
   ["une réflexion seule", [{ ...down, cut: { type: "thinking", thinking: "Voyons" } }], true],
-] as [string, Step[], boolean][]) test(`${name} avant la panne : l'événement ${retried ? "est retenté" : "n'est pas rejoué"}`, limit, async t => {
+] as [string, Step[], boolean][]) test(`${name} avant l'échec : l'événement ${retried ? "est retenté" : "n'est pas rejoué"}`, limit, async t => {
   const { clock, start } = setup(t);
   const engine = await start([...steps]);
   depositEvent(engine.log.directory, event("coupé"));
@@ -872,6 +873,7 @@ for (const during of [false, true]) test(`une échéance annulée ${during ? "pe
   clock.now += DAY;
   await settle();
   assert.equal(engine.inputs.length, 1);
+  assert.equal(engine.traces.filter(row => row.type === "event_deferred").length, during ? 0 : 1);
   assert.deepEqual(inbox(engine.log.directory), []);
 });
 
@@ -984,6 +986,21 @@ test("le reçu du tour nomme l'événement remis avant qu'il quitte la boîte", 
   events.notice();
   events.settleNotice("delivered");
   assert.deepEqual([waiting, inbox(directory).length, receipt.events?.map(row => row.text)], [[1], 0, ["Contenu de ordre"]]);
+});
+
+test("une horloge qui recule ne rallonge pas le délai propre d'un événement sans réponse", async t => {
+  const { directory, clock, events } = await bare(t);
+  depositEvent(directory, event("a"));
+  clock.now = Date.parse("2030-01-01T00:00:00Z");
+  events.begin(events.next(), { unanswered: true } as Receipt);
+  events.end("failed");
+  // Un tour réussi lève le délai commun : il ne reste que celui de l'événement.
+  events.begin();
+  events.end();
+  clock.now = START;
+  assert.equal(events.next(), undefined);
+  clock.now += 60_000;
+  assert.equal(events.next()?.id, "a");
 });
 
 test("la pause d'un arrêt et celle d'une panne ne se mélangent pas", async t => {
