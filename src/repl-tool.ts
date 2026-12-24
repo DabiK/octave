@@ -286,10 +286,12 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     if (event.type === "agent_end") runtime.images.clear(true);
     if (event.type === "message_end" && event.message.role === "assistant") runtime.forgetCalls();
     if (event.type === "message_end" && event.message.role === "assistant" && (options.btwInbox || options.events)) {
-      const { btwInbox, events } = options, message = event.message;
+      const { btwInbox, events } = options, message = event.message, category = providerFailure(message)?.category;
       if (message.stopReason === "stop" || message.stopReason === "toolUse") { btwInbox?.settle("delivered"); events?.settleNotice("delivered"); }
       // Le transport a déjà tenté sa récupération. Ne pas bloquer tous les tours avec la même tranche.
-      else if (providerFailure(message)?.category === "context_overflow") { btwInbox?.settle("overflow"); events?.settleNotice("overflow"); }
+      else if (category === "context_overflow") { btwInbox?.settle("overflow"); events?.settleNotice("refused"); }
+      // Ni panne passagère ni accès : la demande elle-même a pu être refusée, à cause du texte d'un événement joint.
+      else if (category === "invalid_request" || category === "unknown") events?.settleNotice("refused");
     }
   });
   if (options.resume) agent.sessionId = options.resume.sessionId;
