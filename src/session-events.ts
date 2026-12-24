@@ -9,6 +9,7 @@ import type { Schedule } from "./schedules.ts";
 
 /** Pause des réveils après une interruption, et après un premier échec. Elle double à chaque échec suivant, jusqu'au plafond. */
 const PAUSE_MS = 60_000, PAUSE_MAX_MS = 3_600_000;
+const longer = (delay: number) => delay ? Math.min(delay * 2, PAUSE_MAX_MS) : PAUSE_MS;
 /** Événements montrés aux interfaces, les plus anciens d'abord. */
 const OVERVIEW_EVENTS = 50;
 
@@ -53,7 +54,12 @@ export class SessionEvents {
   private retryDelay = 0;
   /** Avis refusés parce qu'ils faisaient déborder le contexte : les joindre de nouveau bloquerait chaque tour. */
   private readonly oversized = new Set<string>();
-  private turn?: { started: number; receipt?: Receipt; before: Set<string>; delivered: InboxEvent[]; inFlight: InboxEvent[] };
+  /** Événements dont le tour a échoué avant toute réponse. Leur propre délai double aussi, quoi que deviennent les autres. En mémoire. */
+  private readonly retries = new Map<string, { at: number; delay: number }>();
+  /** Rang de l'essai en cours, relu dans le registre après une reprise. */
+  private readonly attempts = new Map<string, number>();
+  /** `opener` : l'événement qui a ouvert ce tour, tant que le modèle n'a rien répondu. */
+  private turn?: { started: number; opener?: InboxEvent; receipt?: Receipt; before: Set<string>; delivered: InboxEvent[]; inFlight: InboxEvent[] };
 
   constructor(store: ExecutionStore, options: { now?: () => number; trace?: ReplObserver; onDeliverable: () => void }) {
     this.store = store;
@@ -90,8 +96,21 @@ export class SessionEvents {
   /** Prochain événement qui doit ouvrir un tour. À n'appeler que si le moteur peut l'ouvrir : une échéance due est alors convertie en événement. */
   next(): InboxEvent | undefined {
     if (this.turn) return;
+    const retryAt = (event: InboxEvent) => this.retries.get(event.id)?.at ?? 0;
     // Un avis trop lourd ne sera plus joint à un tour : le sien est sa seule issue, même avec `hold`.
-    return this.collect().find(event => event.ifIdle === "wake" || this.oversized.has(event.id));
+    // Un essai manqué passe après les autres : un événement toujours refusé ne bloque pas la file.
+    return this.collect().filter(event => (event.ifIdle === "wake" || this.oversized.has(event.id)) && retryAt(event) <= this.now())
+      .sort((a, b) => retryAt(a) - retryAt(b))[0];
+  }
+
+  /**
+   * Demande de l'essai à venir ou en cours. Chaque essai a son reçu, et le suivant n'existe que si le reçu précédent prouve
+   * que le modèle n'a rien répondu : un essai coupé, à l'issue inconnue, reste le dernier.
+   */
+  requestId(id: string): string {
+    let attempt = this.attempts.get(id) ?? 0;
+    while (this.store.unanswered(eventRequestId(id, attempt))) this.attempts.set(id, ++attempt);
+    return eventRequestId(id, attempt);
   }
 
   /** Vrai si l'événement attend encore : il a pu être annulé pendant la préparation de son tour. */
@@ -108,24 +127,41 @@ export class SessionEvents {
   pause(): void { this.stoppedUntil = this.now() + PAUSE_MS; }
 
   private backOff(): void {
-    this.retryDelay = this.retryDelay ? Math.min(this.retryDelay * 2, PAUSE_MAX_MS) : PAUSE_MS;
+    this.retryDelay = longer(this.retryDelay);
     this.retryAt = this.now() + this.retryDelay;
   }
 
-  /** Un tour s'ouvre. Son événement est déjà admis dans le registre des demandes : il peut quitter la boîte. */
+  /** Un tour s'ouvre. Son événement, déjà admis dans le registre des demandes, reste dans la boîte jusqu'à la première réponse. */
   begin(event?: InboxEvent, receipt?: Receipt): void {
-    this.turn = { started: this.now(), receipt, before: new Set(), delivered: [], inFlight: [] };
-    this.safely(() => {
-      if (event) this.settle(event, "event_opened");
-      if (this.connected) this.turn!.before = new Set(this.inbox.pending().map(row => row.id));
-    });
+    this.turn = { started: this.now(), opener: event, receipt, before: new Set(), delivered: [], inFlight: [] };
+    if (event) this.emit({ type: "event_opened", eventId: event.id, source: event.source });
+    this.safely(() => { if (this.connected) this.turn!.before = new Set(this.waitingEvents().map(row => row.id)); });
+  }
+
+  /** Vrai si un événement a ouvert ce tour et que le modèle n'a encore rien répondu. */
+  get unanswered(): boolean { return this.turn?.opener !== undefined; }
+
+  /** Le modèle a commencé à répondre : l'événement a eu son tour, il quitte la boîte. */
+  answered(): void {
+    const opener = this.turn?.opener;
+    if (!opener) return;
+    this.turn!.opener = undefined;
+    this.safely(() => this.release(opener.id));
   }
 
   end(outcome: "done" | "failed" | "interrupted" = "done"): void {
+    const retried = this.turn?.receipt?.unanswered ? this.turn.opener : undefined;
+    if (!retried) this.answered();
     // Une occurrence tombée depuis le dernier passage a eu lieu pendant ce tour.
     this.collect();
     this.turn = undefined;
-    // Une panne ne vide pas la boîte : un tour ouvert puis échoué consomme son événement, les autres attendent.
+    // Annulé pendant l'appel, il a déjà quitté la boîte.
+    if (retried && this.safely(() => this.waiting(retried.id))) {
+      const delay = longer(this.retries.get(retried.id)?.delay ?? 0);
+      this.retries.set(retried.id, { at: this.now() + delay, delay });
+      this.emit({ type: "event_deferred", eventId: retried.id, delayMs: delay });
+    }
+    // Une panne ne vide pas la boîte : tous les événements attendent.
     if (outcome === "failed") this.backOff();
     // Un tour réussi lève le délai des échecs, jamais la pause d'un arrêt.
     else if (outcome === "done") this.retryAt = this.retryDelay = 0;
@@ -198,7 +234,7 @@ export class SessionEvents {
 
   /** Vue pour les interfaces. Les textes doivent être masqués avant de sortir du moteur. */
   overview(): EventsOverview {
-    const schedules = [...this.requireBook().list()], pending = this.inbox.pending();
+    const schedules = [...this.requireBook().list()], pending = this.waitingEvents();
     return { schedules, events: pending.slice(0, OVERVIEW_EVENTS).map(({ schemaVersion: _, ...event }) => event), eventCount: pending.length };
   }
 
@@ -214,6 +250,12 @@ export class SessionEvents {
       if (error instanceof AgentRunError) throw error;
       throw new AgentRunError("Could not save schedules. Check disk space and permissions.");
     }
+  }
+
+  /** Contenu de la boîte, sans l'événement qui a ouvert le tour en cours. */
+  private waitingEvents(): InboxEvent[] {
+    const opener = this.turn?.opener;
+    return this.inbox.pending().filter(event => event.id !== opener?.id);
   }
 
   private ready(): InboxEvent[] {
@@ -235,20 +277,22 @@ export class SessionEvents {
         // L'horloge a reculé : les dates calculées avec l'ancienne heure sont ramenées.
         this.stoppedUntil = Math.min(this.stoppedUntil, now + PAUSE_MS);
         this.retryAt = Math.min(this.retryAt, now + this.retryDelay);
+        for (const row of this.retries.values()) row.at = Math.min(row.at, now + row.delay);
         this.book?.rebase(now);
       }
       this.last = now;
       if (!turn && now < Math.max(this.stoppedUntil, this.retryAt)) return [];
-      const pending = this.inbox.pending().filter(event => {
+      const pending = this.waitingEvents().filter(event => {
         // Admis avant une coupure : son tour a commencé, il ne recommence pas.
         if (!this.treated(event.id)) return true;
-        this.inbox.settle(event.id);
+        this.release(event.id);
         return false;
       });
       for (const schedule of this.book?.due(now) ?? []) {
         const before = !turn || Date.parse(schedule.next) < turn.started, rule = outcome(schedule, !!turn, before);
         // Une échéance qui ne peut pas encore être traitée reste due : ses occurrences suivantes s'ajouteront au même événement.
-        if (rule === "hold") continue;
+        // De même tant que l'occurrence qui a ouvert ce tour est sans réponse : après un échec, elle les absorbera.
+        if (rule === "hold" || rule === "deliver" && turn?.opener && occurrenceOf(turn.opener, schedule.id)) continue;
         const waiting = rule === "discard" ? undefined : pending.find(event => occurrenceOf(event, schedule.id));
         if (waiting) {
           // Déjà envoyée au modèle, elle ne change plus : la suivante attend et fera un autre événement.
@@ -265,7 +309,7 @@ export class SessionEvents {
         // Après l'écriture de l'événement : une coupure entre les deux le retrouve, jamais un second.
         this.book!.advance(schedule.id, now);
       }
-      return this.inbox.pending().filter(event => {
+      return this.waitingEvents().filter(event => {
         if (outcome(event, !!turn, turn?.before.has(event.id) ?? false) !== "discard") return true;
         this.settle(event, "event_discarded");
         return false;
@@ -273,10 +317,16 @@ export class SessionEvents {
     }) ?? [];
   }
 
-  private treated(id: string): boolean { return this.inbox.settled(id) || this.store.admitted(eventRequestId(id)); }
+  private treated(id: string): boolean { return this.inbox.settled(id) || this.store.admitted(this.requestId(id)); }
+
+  private release(id: string): void {
+    this.inbox.settle(id);
+    this.retries.delete(id);
+    this.attempts.delete(id);
+  }
 
   private settle(event: InboxEvent, type: string): void {
-    this.inbox.settle(event.id);
+    this.release(event.id);
     this.emit({ type, eventId: event.id, source: event.source });
   }
 

@@ -427,18 +427,22 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
       }
       if (row && (!row.generation || row.turn > base.transcript.turns || base.transcript.checkpoint
         || row.operations.some(operation => operation.state === "unknown"))) {
-        base.pending = row;
         const through = base.transcript.requestKey;
-        const earlier = priorRequests(directory, row, through).filter(r => r.key !== through || base.transcript.checkpoint
-          || r.operations.some(op => op.state === "unknown"));
-        for (const request of earlier) {
-          if (request.key !== through) base.transcript.messages.push({ role: "user", timestamp: request.source ? 0 : Date.parse(request.acceptedAt), content: request.prompt });
+        // Un événement resté sans réponse n'a rien produit : il attend dans la boîte, il n'y a rien à vérifier.
+        const earlier = [...priorRequests(directory, row, through).filter(r => r.key !== through || base.transcript.checkpoint
+          || r.operations.some(op => op.state === "unknown")), row].filter(r => !r.unanswered);
+        const pending = earlier.pop();
+        if (pending) {
+          base.pending = pending;
+          for (const request of earlier) {
+            if (request.key !== through) base.transcript.messages.push({ role: "user", timestamp: request.source ? 0 : Date.parse(request.acceptedAt), content: request.prompt });
+          }
+          base.interrupted = earlier;
+          const unknown = [...earlier, pending].reduce((n, r) => n + r.operations.filter(op => op.state === "unknown").length, 0);
+          const note = pending.result ? "Result recorded. Check the latest snapshot and side effects before continuing."
+            : "Request interrupted. Check existing side effects before continuing. No automatic replay.";
+          base.warning = [base.warning, note, earlier.length ? `Earlier requests to check: ${earlier.length}.` : "", unknown ? `Cells with unknown outcomes: ${unknown}.` : ""].filter(Boolean).join(" ");
         }
-        base.interrupted = earlier;
-        const unknown = [...earlier, row].reduce((n, r) => n + r.operations.filter(op => op.state === "unknown").length, 0);
-        const note = row.result ? "Result recorded. Check the latest snapshot and side effects before continuing."
-          : "Request interrupted. Check existing side effects before continuing. No automatic replay.";
-        base.warning = [base.warning, note, earlier.length ? `Earlier requests to check: ${earlier.length}.` : "", unknown ? `Cells with unknown outcomes: ${unknown}.` : ""].filter(Boolean).join(" ");
       }
       time = Math.max(Date.parse(base.transcript.savedAt), Date.parse(row?.acceptedAt ?? "") || 0);
       privateEntry(join(directory, "events.jsonl"), false);

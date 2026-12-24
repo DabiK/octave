@@ -154,7 +154,7 @@ Messages, progressions et rappels vivent le temps d’un tour.
 
 Les deux commandes n’exécutent pas de Python et restent possibles pendant un tour. `schedules` contient `{ id, text, next, createdAt, ifActive, ifIdle }` avec `at`, ou `cron` et `tz`. `events` contient les 50 plus anciens événements en attente : `{ id, source, at, text, ifActive, ifIdle }`. `eventCount` donne leur nombre total. Un texte est coupé après 1 000 caractères et finit alors par `…`. Une session sans enregistrement ou fermée répond par un refus.
 
-Au repos, un événement ouvre un tour ordinaire, avec son `result`. Dans le journal, `turn_started` porte `origin` égal à `event`. `event_wake` suit, avec `events` (`eventId`, `source`) et `count`, sans `user_message` ni texte. [Règles et contrat de fichiers](evenements.md).
+Au repos, un événement ouvre un tour ordinaire, avec son `result`. Si ce tour échoue avant toute réponse du modèle, l’événement revient dans `events` et ouvre plus tard un autre tour, avec un autre `turnId`. Pendant l’appel, il n’est pas dans `events`, mais `schedule_cancel` empêche encore un nouvel essai. Dans le journal, `turn_started` porte `origin` égal à `event`. `event_wake` suit, avec `events` (`eventId`, `source`) et `count`, sans `user_message` ni texte. [Règles et contrat de fichiers](evenements.md).
 
 ### Contexte du principal (extension additive)
 

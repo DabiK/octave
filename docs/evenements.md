@@ -32,13 +32,15 @@ Les workers, les branches et les sessions sans enregistrement n’ont pas `sched
 
 ## Ce qui est garanti
 
-- **Un tour au plus par événement.** Le tour porte un identifiant tiré de celui de l’événement et le registre des demandes ne l’admet qu’une fois, même après une coupure ou une reprise. Un tour coupé au milieu n’est pas relancé : la reprise signale une issue inconnue, à vérifier avant de recommencer, et rappelle les événements déjà remis à ce tour.
+- **Une seule réponse par événement.** Dès que le modèle commence à répondre, l’événement a eu son tour et n’en ouvre plus d’autre, même si la suite échoue. Chaque essai porte un identifiant tiré de celui de l’événement et de son rang. Le registre des demandes ne l’admet qu’une fois, même après une coupure ou une reprise.
+- **Pas de réveil perdu sur une panne.** Si le tour échoue avant toute réponse (aucun texte, aucun appel d’outil), l’événement revient en attente et ouvre un autre tour après un délai. Une réflexion interrompue ne compte pas comme une réponse. L’essai suivant n’est admis que si le registre prouve sur disque que le précédent n’a rien donné. Il en va de même si le moteur est fermé normalement pendant cet appel : l’événement repart à sa prochaine ouverture.
+- **Pas de reprise à l’aveugle.** Un tour coupé par l’arrêt brutal du moteur n’est pas relancé, même avant la première réponse : la reprise signale une issue inconnue, à vérifier avant de recommencer, et rappelle les événements déjà remis à ce tour. Un tour arrêté par la personne n’est pas relancé non plus.
 - **Un seul événement pour les occurrences manquées.** Après une veille, un arrêt ou un saut d’horloge, le texte donne leur nombre et leurs dates. Le compte s’arrête à 1 000.
 - **Heure d’été.** Pour un cron, une heure qui n’existe pas passe à la fin du saut : 2 h 30 devient 3 h. Pour une date unique, elle avance de la durée du saut : 2 h 30 devient 3 h 30. Une heure qui existe deux fois compte une fois. Un cron à intervalle, comme `*/30 * * * *`, suit le temps réel.
-- **Pas d’essai en boucle.** Sans accès au modèle, rien n’est consommé. Si un tour est refusé ou échoue, tous les réveils attendent une minute, puis le double à chaque nouvel échec, jusqu’à une heure. Un tour réussi remet le délai à zéro.
+- **Pas d’essai en boucle.** Sans accès au modèle, rien n’est consommé. Si un tour est refusé ou échoue, tous les réveils attendent une minute, puis le double à chaque nouvel échec, jusqu’à une heure. Un tour réussi remet ce délai commun à zéro. Un événement resté sans réponse a aussi son propre délai, qui suit la même progression, et passe après les autres : un événement que le fournisseur refuse toujours ne bloque pas la file. Le nombre d’essais n’est pas limité. Pour y mettre fin, annulez l’échéance. L’événement d’un autre programme n’a pas encore de commande d’annulation.
 - **Une pause après une interruption.** Quand la personne arrête un tour, aucun événement n’ouvre de tour pendant une minute. Elle a le temps d’écrire, et la réponse à son message ne raccourcit pas la pause. Les événements en attente le restent. Ceux que ce tour avait déjà reçus sont rappelés au modèle au tour suivant.
 
-Un tour qui a commencé puis échoué, par exemple sur une panne du fournisseur, compte comme ouvert et n’est pas relancé. Les autres événements attendent la fin du délai. Un moteur arrêté ne se réveille pas seul : il traite ce qui l’attend à sa prochaine ouverture.
+Chaque essai est un vrai tour : le journal et les pages en montrent un par essai, avec son échec. Dans la conversation envoyée au modèle, la demande d’un essai sans réponse est retirée, elle n’y figure donc qu’une fois. Un moteur arrêté ne se réveille pas seul : il traite ce qui l’attend à sa prochaine ouverture.
 
 ## Contrat de fichiers
 
@@ -49,7 +51,7 @@ Les fichiers sont dans le dossier de la **première session de la lignée**, à 
   requests/          registre des demandes, avec owner.json (moteur propriétaire)
   schedules.json     échéances
   inbox/
-    <sha256(id)>.json   événement en attente
+    <sha256(id)>.json   événement en attente, ou dont le tour n’a encore aucune réponse
     done/               événements traités, gardés pour reconnaître un second dépôt
     rejected/           fichiers hors contrat, écartés sans être lus de nouveau
 ```
