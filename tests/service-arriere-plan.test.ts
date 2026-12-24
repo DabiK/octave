@@ -75,6 +75,24 @@ test("une fenêtre rouverte pendant la sauvegarde de fin de tour attend le moteu
   assert.equal(await answer, "la variable vaut 42");
 });
 
+test("un arrêt demandé pendant la sauvegarde de fin de tour la laisse finir", timeout, async t => {
+  const box = sandbox(t), window = box.open({ env: ONE_COPY }), page = await openPage(await window.link()), service = readService(box.directory)!;
+  await page.send("freine la sauvegarde");
+  await until(async () => existsSync(box.copying) && !await running(box), "sauvegarde commencée, session annoncée au repos");
+  const rows = family(service.pid), journal = join(box.project, ".harness-state", "sessions", page.session, "events.jsonl");
+  const stopped = stopService(box.directory, service);
+  await until(() => readFileSync(journal, "utf8").includes('"session_cancelled"'), "le moteur a reçu l'arrêt");
+  // Le temps, pour un moteur qui n'attendrait pas, de fermer Python.
+  await sleep(500);
+  assert.deepEqual(rows.filter(row => !alive(row.pid)), [], "le service, le moteur et Python attendent la sauvegarde");
+  assert.equal(readService(box.directory)?.instance, service.instance, "l'arrêt n'est pas annoncé fini : aucun autre service ne démarre");
+  writeFileSync(box.free, "");
+  assert.equal(await stopped, true);
+  await gone(rows);
+  const resumed = await openPage(await box.open({ engine: ["--resume", page.session] }).link());
+  assert.equal(await resumed.turn("relis la valeur"), "la variable vaut 42", "la sauvegarde en cours à l'arrêt est complète");
+});
+
 test("un tour en cours refuse l'arrêt sans accord ; une seule session s'arrête sans toucher aux autres", timeout, async t => {
   const box = sandbox(t), first = await openPage(await box.open().link()), other = await openPage(await box.open().link()), service = readService(box.directory)!;
   await first.send("attends la fermeture");
