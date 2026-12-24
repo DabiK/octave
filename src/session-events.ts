@@ -52,12 +52,14 @@ export class SessionEvents {
   private stoppedUntil = 0;
   private retryAt = 0;
   private retryDelay = 0;
-  /** Avis refusés parce qu'ils faisaient déborder le contexte : les joindre de nouveau bloquerait chaque tour. */
-  private readonly oversized = new Set<string>();
+  /** Avis joints à une demande que le fournisseur a refusée, par exemple trop longue : les joindre de nouveau bloquerait chaque tour. */
+  private readonly refused = new Set<string>();
   /** Événements dont le tour a échoué avant toute réponse. Leur propre délai double aussi, quoi que deviennent les autres. En mémoire. */
   private readonly retries = new Map<string, { at: number; delay: number }>();
   /** Rang de l'essai en cours, relu dans le registre après une reprise. */
   private readonly attempts = new Map<string, number>();
+  /** Événements traités que le disque n'a pas encore pu classer : ils ne reviennent pas. */
+  private readonly unfiled = new Set<string>();
   /** `opener` : l'événement qui a ouvert ce tour, tant que le modèle n'a rien répondu. */
   private turn?: { started: number; opener?: InboxEvent; receipt?: Receipt; before: Set<string>; delivered: InboxEvent[]; inFlight: InboxEvent[] };
 
@@ -97,9 +99,9 @@ export class SessionEvents {
   next(): InboxEvent | undefined {
     if (this.turn) return;
     const retryAt = (event: InboxEvent) => this.retries.get(event.id)?.at ?? 0;
-    // Un avis trop lourd ne sera plus joint à un tour : le sien est sa seule issue, même avec `hold`.
+    // Un avis refusé ne sera plus joint à un tour : le sien est sa seule issue, même avec `hold`.
     // Un essai manqué passe après les autres : un événement toujours refusé ne bloque pas la file.
-    return this.collect().filter(event => (event.ifIdle === "wake" || this.oversized.has(event.id)) && retryAt(event) <= this.now())
+    return this.collect().filter(event => (event.ifIdle === "wake" || this.refused.has(event.id)) && retryAt(event) <= this.now())
       .sort((a, b) => retryAt(a) - retryAt(b))[0];
   }
 
@@ -124,11 +126,18 @@ export class SessionEvents {
   }
 
   /** Suspend les réveils. La personne qui arrête un tour a ainsi le temps d'écrire. */
-  pause(): void { this.stoppedUntil = this.now() + PAUSE_MS; }
+  pause(): void { this.stoppedUntil = this.after(PAUSE_MS); }
 
   private backOff(): void {
     this.retryDelay = longer(this.retryDelay);
-    this.retryAt = this.now() + this.retryDelay;
+    this.retryAt = this.after(this.retryDelay);
+  }
+
+  /** Date dans `delay`. L'heure lue est retenue : si elle était fausse, la correction ramènera cette date. */
+  private after(delay: number): number {
+    const now = this.now();
+    this.last = Math.max(this.last, now);
+    return now + delay;
   }
 
   /** Un tour s'ouvre. Son événement, déjà admis dans le registre des demandes, reste dans la boîte jusqu'à la première réponse. */
@@ -150,7 +159,9 @@ export class SessionEvents {
   }
 
   end(outcome: "done" | "failed" | "interrupted" = "done"): void {
-    const retried = this.turn?.receipt?.unanswered ? this.turn.opener : undefined;
+    // Un arrêt demandé pendant la sauvegarde d'un échec reste un arrêt.
+    const retried = outcome !== "interrupted" && this.turn?.receipt?.unanswered ? this.turn.opener : undefined;
+    const repeated = retried !== undefined && this.retries.has(retried.id);
     if (!retried) this.answered();
     // Une occurrence tombée depuis le dernier passage a eu lieu pendant ce tour.
     this.collect();
@@ -158,11 +169,12 @@ export class SessionEvents {
     // Annulé pendant l'appel, il a déjà quitté la boîte.
     if (retried && this.safely(() => this.waiting(retried.id))) {
       const delay = longer(this.retries.get(retried.id)?.delay ?? 0);
-      this.retries.set(retried.id, { at: this.now() + delay, delay });
+      this.retries.set(retried.id, { at: this.after(delay), delay });
       this.emit({ type: "event_deferred", eventId: retried.id, delayMs: delay });
     }
-    // Une panne ne vide pas la boîte : tous les événements attendent.
-    if (outcome === "failed") this.backOff();
+    // Une panne ne vide pas la boîte : tous les événements attendent. Celui qui échoue encore n'allonge que son propre délai.
+    if (repeated) this.retryAt = this.after(this.retryDelay = PAUSE_MS);
+    else if (outcome === "failed") this.backOff();
     // Un tour réussi lève le délai des échecs, jamais la pause d'un arrêt.
     else if (outcome === "done") this.retryAt = this.retryDelay = 0;
   }
@@ -189,12 +201,12 @@ export class SessionEvents {
     return lines.join("\n");
   }
 
-  /** Issue de l'appel qui portait l'avis. Après un débordement du contexte, l'événement reste en attente et ouvrira son propre tour. */
-  settleNotice(status: "delivered" | "overflow"): void {
+  /** Issue de l'appel qui portait l'avis. Si le fournisseur a refusé la demande, l'événement reste en attente et ouvrira son propre tour. */
+  settleNotice(status: "delivered" | "refused"): void {
     const turn = this.turn;
     if (!turn) return;
     const events = turn.inFlight.splice(0), { receipt } = turn;
-    if (status === "overflow") { for (const event of events) this.oversized.add(event.id); return; }
+    if (status === "refused") { for (const event of events) this.refused.add(event.id); return; }
     if (!events.length) return;
     turn.delivered.push(...events);
     // Le reçu d'abord : une coupure entre les deux laisse l'événement dans la boîte, avant tout effet de cette réponse.
@@ -263,8 +275,8 @@ export class SessionEvents {
     if (!turn) return [];
     // Les avis s'ajoutent après la compaction : leur total est borné pour tout le tour.
     let room = MAX_CELL_CHARS - turn.delivered.reduce((size, event) => size + event.text.length, 0);
-    // `delivered` compte aussi un événement que le disque n'a pas pu classer : il ne revient pas dans ce tour.
-    return this.collect().filter(event => !this.oversized.has(event.id) && !turn.delivered.some(row => row.id === event.id)
+    // Resté sans réponse dans son propre tour, un événement n'est pas joint à un autre : il pourrait le faire échouer aussi.
+    return this.collect().filter(event => !this.refused.has(event.id) && !this.retries.has(event.id)
       && outcome(event, true, turn.before.has(event.id)) === "deliver" && (room -= event.text.length) >= 0);
   }
 
@@ -317,10 +329,13 @@ export class SessionEvents {
     }) ?? [];
   }
 
-  private treated(id: string): boolean { return this.inbox.settled(id) || this.store.admitted(this.requestId(id)); }
+  private treated(id: string): boolean { return this.unfiled.has(id) || this.inbox.settled(id) || this.store.admitted(this.requestId(id)); }
 
   private release(id: string): void {
+    this.unfiled.add(id);
     this.inbox.settle(id);
+    this.unfiled.delete(id);
+    this.refused.delete(id);
     this.retries.delete(id);
     this.attempts.delete(id);
   }

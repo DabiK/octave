@@ -919,11 +919,7 @@ export class AgentSession {
       return answer;
     } catch (error) {
       if (turn.receipt) turn.receipt.result = { ok: false, reason: error instanceof AgentRunError ? error.message : "Turn interrupted or failed." };
-      if (turn.receipt && this.events?.unanswered && !turn.interrupted) {
-        turn.receipt.unanswered = true;
-        // Rien n'a eu lieu : la demande quitte le transcript, le prochain essai la remettra.
-        messages.length = before;
-      }
+      if (turn.receipt && this.events?.unanswered && !turn.interrupted) turn.receipt.unanswered = true;
       const received = this.events?.received();
       if (received) this.agent.state.messages.push({ role: "user", timestamp: 0, content: received });
       const pythonLost = !this.stopped && !this.runtime.usable;
@@ -942,8 +938,14 @@ export class AgentSession {
         if (save) {
           ++this.turns;
           // Le résultat est consultable même si la publication du snapshot échoue.
-          try { if (turn.receipt) this.store!.save(turn.receipt); }
-          catch { /* La publication réessaie de lier le reçu à sa génération. */ }
+          try {
+            if (turn.receipt) this.store!.save(turn.receipt);
+            // Rien n'a eu lieu : la demande quitte le transcript, le prochain essai la remettra.
+            if (turn.receipt?.unanswered) messages.length = before;
+          } catch {
+            // La publication réessaie de lier le reçu à sa génération. Sans preuve enregistrée ici, pas d'autre essai.
+            if (turn.receipt) turn.receipt.unanswered = undefined;
+          }
           this.resumeSaving = this.saveResume(save).then(() => {});
           await this.resumeSaving;
           this.settlingForSave = undefined;

@@ -11,7 +11,7 @@ import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@eare
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
-import { depositEvent, eventFile, eventRequestId } from "../src/event-inbox.ts";
+import { depositEvent, eventFile, EventInbox, eventRequestId } from "../src/event-inbox.ts";
 import type { InboxEvent } from "../src/event-inbox.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
 import type { Receipt } from "../src/execution-store.ts";
@@ -473,7 +473,7 @@ for (const ifIdle of ["wake", "hold"] as const) test(`un avis qui fait déborder
   events.begin();
   depositEvent(directory, row);
   assert.match(events.notice()!, /Contenu de lourd/);
-  events.settleNotice("overflow");
+  events.settleNotice("refused");
   assert.equal(events.notice(), undefined);
   assert.equal(events.deliverable(), false);
   events.end();
@@ -849,16 +849,21 @@ test("un moteur tué pendant le premier appel ne rejoue pas l'événement", limi
 test("sans preuve sur disque que le modèle n'a rien répondu, pas de second essai", limit, async t => {
   const { clock, start } = setup(t);
   const engine = await start([down]), save = ExecutionStore.prototype.save;
-  t.mock.method(ExecutionStore.prototype, "save", function (this: ExecutionStore, row: Receipt) {
+  const full = t.mock.method(ExecutionStore.prototype, "save", function (this: ExecutionStore, row: Receipt) {
     if (row.result) throw new Error("Disque plein.");
     return save.call(this, row);
   });
   depositEvent(engine.log.directory, event("incertain"));
   assert.equal((await engine.turn(1)).ok, false);
+  full.mock.restore();
   clock.now += DAY;
   await settle();
   assert.equal(engine.inputs.length, 1);
   assert.deepEqual(inbox(engine.log.directory), []);
+  assert.ok(!engine.traces.some(row => row.type === "event_deferred"), "aucun essai n'est annoncé");
+  say(engine, "Et cet événement ?");
+  await engine.turn(2);
+  assert.match(engine.inputs[1]!, /Contenu de incertain.*Et cet événement/, "la conversation en garde la trace");
 });
 
 for (const during of [false, true]) test(`une échéance annulée ${during ? "pendant l'appel sans réponse" : "pendant l'attente"} ne repart pas`, limit, async t => {
@@ -937,6 +942,97 @@ test("un événement que le fournisseur refuse toujours ne bloque pas les autres
   clock.now += 60_000;
   await engine.turn(5);
   assert.equal(seen[4], "refus");
+});
+
+for (const ifIdle of ["wake", "hold"] as const) test(`un événement toujours refusé ne gêne ni les autres ni la personne, même à remettre à leurs tours (ifIdle ${ifIdle})`, limit, async t => {
+  const { clock, start } = setup(t), seen: string[] = [];
+  const engine = await start([], { stream: async (model, context) => {
+    const refused = JSON.stringify(context.messages).includes("Contenu de refus"), text = last(JSON.stringify(context.messages));
+    seen.push((refused ? "refus " : "lu ") + (/Bonjour \d|Contenu de b/.exec(text)?.[0] ?? "seul"));
+    return response(model, refused ? { error: "400 contenu refusé" } : "lu");
+  } });
+  depositEvent(engine.log.directory, event("refus", { ifActive: "deliver", ifIdle }));
+  // En `hold`, il attend un tour : celui de la personne échoue avec lui, une seule fois.
+  if (ifIdle === "hold") say(engine, "Bonjour 1");
+  await engine.turn(1);
+  if (ifIdle === "hold") { clock.now += 60_000; await engine.turn(2); }
+  const tried = seen.length;
+  say(engine, "Bonjour 2");
+  await engine.turn(tried + 1);
+  depositEvent(engine.log.directory, event("b", { at: "2026-12-23T09:30:00Z" }));
+  await engine.turn(tried + 2);
+  assert.deepEqual(seen, [...(ifIdle === "hold" ? ["refus Bonjour 1"] : []), "refus seul", "lu Bonjour 2", "lu Contenu de b"]);
+});
+
+test("un événement qui échoue seul n'allonge que son propre délai", limit, async t => {
+  const { directory, clock, events } = await bare(t);
+  const fail = () => { events.begin(events.next(), { unanswered: true } as Receipt); events.end("failed"); };
+  depositEvent(directory, event("a"));
+  fail();
+  for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+    clock.now += minutes * 60_000 - 1;
+    assert.equal(events.next(), undefined, `${minutes} min`);
+    clock.now += 1;
+    assert.equal(events.next()?.id, "a");
+    fail();
+  }
+  depositEvent(directory, event("b", { at: "2026-12-23T09:30:00Z" }));
+  assert.equal(events.next(), undefined);
+  clock.now += 60_000;
+  assert.equal(events.next()?.id, "b", "une minute suffit aux autres");
+});
+
+test("un arrêt demandé pendant la sauvegarde d'un échec vaut arrêt", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down]), inner = engine.session as unknown as { saveResume(...args: unknown[]): Promise<string> }, save = inner.saveResume.bind(engine.session);
+  let saving = false, release!: () => void;
+  const gate = new Promise<void>(done => { release = done; });
+  t.mock.method(inner, "saveResume", async (...args: unknown[]) => { saving = true; await gate; return save(...args); });
+  depositEvent(engine.log.directory, event("arrêté"));
+  await until(() => saving, "sauvegarde");
+  engine.hub.handle(engine.peer, JSON.stringify({ type: "interrupt", id: "stop" }));
+  await settle();
+  release();
+  await engine.turn(1);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("un événement remis dont le classement échoue n'ouvre pas de second tour", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([]), { settle: file } = EventInbox.prototype;
+  let failed = 0;
+  t.mock.method(EventInbox.prototype, "settle", function (this: EventInbox, id: string) {
+    if (!failed++) throw new Error("Disque plein.");
+    return file.call(this, id);
+  });
+  depositEvent(engine.log.directory, event("remis", { ifActive: "deliver", ifIdle: "hold" }));
+  say(engine, "Bonjour");
+  await engine.turn(1);
+  say(engine, "Encore");
+  await engine.turn(2);
+  clock.now += DAY;
+  await settle();
+  assert.equal(failed, 2);
+  assert.match(last(engine.inputs[0]!), /Contenu de remis/);
+  assert.doesNotMatch(last(engine.inputs[1]!), /Contenu de remis/);
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("une coupure pendant le second essai ne le rejoue pas", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down]), row = event("second");
+  depositEvent(engine.log.directory, row);
+  await engine.turn(1);
+  await settle();
+  // État laissé par un moteur tué pendant le second essai : admis, sans résultat.
+  assert.equal(engine.session.admit(eventRequestId(row.id, 1), eventPrompt(row), false, "event")?.duplicate, false);
+  clock.now += DAY;
+  await until(() => !inbox(engine.log.directory).length, "sortie de la boîte");
+  await settle();
+  assert.equal(engine.inputs.length, 1);
 });
 
 test("l'événement qui ouvre un tour n'est ni remis à ce tour, ni montré en attente, ni mêlé à l'occurrence suivante", async t => {
@@ -1020,6 +1116,26 @@ test("la pause d'un arrêt et celle d'une panne ne se mélangent pas", async t =
   end("failed");
   end("done");
   assert.equal(events.next(), undefined);
+  clock.now += 60_000;
+  assert.equal(events.next()?.id, "a");
+  // Une panne pendant cette minute ne la prolonge pas.
+  events.pause();
+  clock.now += 30_000;
+  end("failed");
+  end("done");
+  clock.now += 30_000;
+  assert.equal(events.next()?.id, "a");
+});
+
+for (const seen of [true, false]) test(`une horloge corrigée ne prolonge pas la pause d'un arrêt${seen ? "" : ", même entre deux passages"}`, async t => {
+  const { directory, clock, events } = await bare(t);
+  depositEvent(directory, event("a"));
+  assert.equal(events.next()?.id, "a");
+  clock.now += DAY;
+  events.pause();
+  if (seen) assert.equal(events.next(), undefined);
+  clock.now = START + 1000;
+  assert.equal(events.next(), undefined, "une minute pleine à partir de la correction");
   clock.now += 60_000;
   assert.equal(events.next()?.id, "a");
 });
