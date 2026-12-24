@@ -884,6 +884,7 @@ export class AgentSession {
     const started = Date.now();
     const abort = () => this.abort();
     const { messages } = this.agent.state, before = messages.length;
+    let withdrawn: typeof messages = [];
     let done = false;
     try {
       signal?.addEventListener("abort", abort, { once: true });
@@ -941,13 +942,15 @@ export class AgentSession {
           try {
             if (turn.receipt) this.store!.save(turn.receipt);
             // Rien n'a eu lieu : la demande quitte le transcript, le prochain essai la remettra.
-            if (turn.receipt?.unanswered) messages.length = before;
+            if (turn.receipt?.unanswered) withdrawn = messages.splice(before);
           } catch {
             // La publication réessaie de lier le reçu à sa génération. Sans preuve enregistrée ici, pas d'autre essai.
             if (turn.receipt) turn.receipt.unanswered = undefined;
           }
           this.resumeSaving = this.saveResume(save).then(() => {});
           await this.resumeSaving;
+          // Arrêté pendant cette sauvegarde, il n'y aura pas d'autre essai : la conversation garde la demande.
+          if (turn.interrupted) messages.push(...withdrawn);
           this.settlingForSave = undefined;
           settle?.();
           if (this.closed) void this.close().catch(() => { /* close() garde la promesse de fermeture. */ });
