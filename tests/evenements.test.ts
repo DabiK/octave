@@ -944,11 +944,12 @@ test("un événement que le fournisseur refuse toujours ne bloque pas les autres
   assert.equal(seen[4], "refus");
 });
 
-for (const ifIdle of ["wake", "hold"] as const) test(`un événement toujours refusé ne gêne ni les autres ni la personne, même à remettre à leurs tours (ifIdle ${ifIdle})`, limit, async t => {
+for (const [ifIdle, status] of [["wake", 400], ["hold", 400], ["hold", undefined]] as const) test(`un événement toujours refusé ne gêne ni les autres ni la personne, même à remettre à leurs tours (ifIdle ${ifIdle}, statut ${status ?? "inconnu"})`, limit, async t => {
   const { clock, start } = setup(t), seen: string[] = [];
-  const engine = await start([], { stream: async (model, context) => {
+  const engine = await start([], { stream: async (model, context, options) => {
     const refused = JSON.stringify(context.messages).includes("Contenu de refus"), text = last(JSON.stringify(context.messages));
     seen.push((refused ? "refus " : "lu ") + (/Bonjour \d|Contenu de b/.exec(text)?.[0] ?? "seul"));
+    if (refused && status) await options?.onResponse?.({ status, headers: {} }, model);
     return response(model, refused ? { error: "400 contenu refusé" } : "lu");
   } });
   depositEvent(engine.log.directory, event("refus", { ifActive: "deliver", ifIdle }));
@@ -962,6 +963,20 @@ for (const ifIdle of ["wake", "hold"] as const) test(`un événement toujours re
   depositEvent(engine.log.directory, event("b", { at: "2026-12-23T09:30:00Z" }));
   await engine.turn(tried + 2);
   assert.deepEqual(seen, [...(ifIdle === "hold" ? ["refus Bonjour 1"] : []), "refus seul", "lu Bonjour 2", "lu Contenu de b"]);
+});
+
+test("une panne ordinaire laisse un événement `hold` attendre le tour suivant, sans lui en ouvrir un", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down]);
+  depositEvent(engine.log.directory, event("info", { ifActive: "deliver", ifIdle: "hold" }));
+  say(engine, "Bonjour");
+  await engine.turn(1);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  say(engine, "Encore");
+  await engine.turn(2);
+  assert.match(last(engine.inputs[1]!), /Contenu de info/);
 });
 
 test("un événement qui échoue seul n'allonge que son propre délai", limit, async t => {
@@ -998,6 +1013,9 @@ test("un arrêt demandé pendant la sauvegarde d'un échec vaut arrêt", limit, 
   await settle();
   assert.equal(engine.inputs.length, 1);
   assert.deepEqual(inbox(engine.log.directory), []);
+  say(engine, "Et cet événement ?");
+  await engine.turn(2);
+  assert.equal(engine.inputs[1]!.match(/Contenu de arrêté/g)?.length, 1, "la conversation en garde la trace");
 });
 
 test("un événement remis dont le classement échoue n'ouvre pas de second tour", limit, async t => {
@@ -1138,4 +1156,28 @@ for (const seen of [true, false]) test(`une horloge corrigée ne prolonge pas la
   assert.equal(events.next(), undefined, "une minute pleine à partir de la correction");
   clock.now += 60_000;
   assert.equal(events.next()?.id, "a");
+});
+
+test("une horloge reculée juste avant un arrêt ne prolonge pas le délai d'une panne", async t => {
+  const { directory, clock, events } = await bare(t);
+  depositEvent(directory, event("a"));
+  events.begin();
+  events.end("failed");
+  clock.now -= DAY;
+  events.pause();
+  clock.now += 60_000;
+  assert.equal(events.next(), undefined, "une minute pleine à partir de la correction");
+  clock.now += 60_000;
+  assert.equal(events.next()?.id, "a");
+});
+
+test("un cron créé sous une horloge fausse, corrigée avant le passage suivant, suit la vraie heure", async t => {
+  const { clock, events } = await bare(t);
+  events.next();
+  clock.now += 30 * DAY;
+  events.handle({ type: "schedule.cron", cron: "*/5 * * * *", tz: "UTC", message: "Relève", if_active: "hold", if_idle: "wake" });
+  clock.now = START + 1000;
+  assert.equal(events.next(), undefined);
+  clock.now += 5 * 60_000;
+  assert.equal(events.next()?.text, "Relève");
 });

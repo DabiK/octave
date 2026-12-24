@@ -226,7 +226,7 @@ export class SessionEvents {
     // Une échéance créée ici ne réveillerait personne.
     if (!this.connected) throw new AgentRunError("Schedules need the Octave engine. This session cannot wake itself.");
     const when = data.type === "schedule.at" ? { at: data.at } : { cron: data.cron ?? "", tz: data.tz };
-    const row = this.written(() => book.add(when, data.message, parsePolicy(data.if_active, data.if_idle), this.now()));
+    const row = this.written(() => book.add(when, data.message, parsePolicy(data.if_active, data.if_idle), this.after(0)));
     this.emit({ type: "schedule_created", scheduleId: row.id, kind: "cron" in row ? "cron" : "at" });
     return row.id;
   }
