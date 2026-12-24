@@ -28,9 +28,9 @@ export interface InboxEvent extends EventPolicy {
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Nom du fichier d'un événement : son identifiant peut contenir n'importe quel caractère. */
 export const eventFile = (id: string) => sha256(id) + ".json";
-/** Identifiant de demande dérivé de celui de l'événement : `ExecutionStore` ne partage que les UUID entre les reprises. */
-export function eventRequestId(id: string): string {
-  const hex = sha256("octave-event\0" + id);
+/** Identifiant de demande dérivé de celui de l'événement et du rang de l'essai : `ExecutionStore` ne partage que les UUID entre les reprises. */
+export function eventRequestId(id: string, attempt = 0): string {
+  const hex = sha256((attempt ? `octave-event-retry\0${attempt}\0` : "octave-event\0") + id);
   // Version 8 (RFC 9562) : contenu propre à l'application.
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }

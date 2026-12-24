@@ -29,7 +29,8 @@ const limit = { timeout: 30_000 };
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Mercredi 23 décembre 2026, 11 h à Paris. */
 const START = Date.parse("2026-12-23T10:00:00Z");
-type Reply = string | { code: string } | { error: string };
+/** `cut` : le flux casse après un début de texte, de réflexion ou d'appel d'outil. */
+type Reply = string | { code: string } | { error: string; cut?: AssistantMessage["content"][number] };
 /** Une fonction s'exécute au moment de l'appel : elle dépose un événement ou avance l'horloge pendant le tour. */
 type Step = Reply | (() => Reply | Promise<Reply>);
 
@@ -39,7 +40,15 @@ function response(model: Parameters<StreamFn>[0], step: Reply) {
     content: failed ? [] : typeof step === "string" ? [{ type: "text", text: step }] : [{ type: "toolCall", id: `c${Math.random()}`, name: "python_repl", arguments: { code: (step as { code: string }).code } }],
     ...(failed ? { errorMessage: step.error } : {}),
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
-  const stream = createAssistantMessageEventStream();
+  const stream = createAssistantMessageEventStream(), cut = failed ? step.cut : undefined;
+  if (cut) {
+    // Comme le vrai transport : le message final d'un flux cassé peut être vide, seul le direct a montré le début.
+    const partial = { ...message, content: [cut] };
+    stream.push({ type: "start", partial: { ...message, content: [] } });
+    if (cut.type === "text") stream.push({ type: "text_delta", contentIndex: 0, delta: cut.text, partial });
+    if (cut.type === "thinking") stream.push({ type: "thinking_delta", contentIndex: 0, delta: cut.thinking, partial });
+    if (cut.type === "toolCall") stream.push({ type: "toolcall_start", contentIndex: 0, partial });
+  }
   if (stopReason === "error") stream.push({ type: "error", reason: "error", error: message });
   else stream.push({ type: "done", reason: stopReason, message });
   stream.end();
@@ -100,6 +109,9 @@ function setup(t: TestContext) {
   }
   return { root, clock, start, load: (id: string) => loadResume(root, process.cwd(), id) };
 }
+const down = { error: "503 panne" };
+/** Modèle joint, qui ne répond jamais. */
+const silent = () => new Promise<never>(() => {});
 const inbox = (directory: string) => existsSync(join(directory, "inbox")) ? readdirSync(join(directory, "inbox")).filter(name => name.endsWith(".json")) : [];
 /** Dernier message envoyé au modèle, avis de l'hôte compris. */
 const last = (input: string) => JSON.stringify(JSON.parse(input).at(-1));
@@ -295,7 +307,7 @@ test("if_idle='hold' attend le prochain tour, qui le reçoit dès son premier ap
 
 test("un modèle indisponible garde l'événement et espace les essais ; un tour commencé puis échoué n'est pas rejoué", limit, async t => {
   const { clock, start } = setup(t);
-  const engine = await start(["ouvert", { error: "401 clé refusée" }]);
+  const engine = await start(["ouvert", { error: "503 panne", cut: { type: "text", text: "Je lis" } }]);
   const resolveModel = t.mock.method(access, "resolve", () => { throw new Error("Aucun accès."); });
   // La session a copié `access` au démarrage : la panne se simule sur sa propre copie.
   (engine.session as unknown as { access: { resolve: unknown } }).access.resolve = access.resolve;
@@ -689,21 +701,230 @@ test("la liste des échéances tient sous le seuil d'un client lent, même avec 
   assert.match(frame.events[0]!.text, /…$/);
 });
 
-test("une panne du fournisseur pendant un tour espace les suivants au lieu de vider la boîte", limit, async t => {
+test("une panne du fournisseur espace les tours et ne perd aucun événement", limit, async t => {
   const { clock, start } = setup(t);
-  const down = { error: "503 panne" }, engine = await start([down, down, "ouvert", "suivant"]);
+  const engine = await start([down, down, "un", "deux", "trois", "quatre"]);
   for (const id of ["a", "b", "c", "d"]) depositEvent(engine.log.directory, event(id));
   await engine.turn(1);
   await settle();
-  assert.equal(inbox(engine.log.directory).length, 3, "les autres attendent");
+  assert.equal(engine.inputs.length, 1, "les autres attendent");
   clock.now += 60_000;
   await engine.turn(2);
   clock.now += 60_000;
   await settle();
-  assert.equal(inbox(engine.log.directory).length, 2, "le délai double");
+  assert.equal(engine.inputs.length, 2, "le délai double");
+  assert.equal(inbox(engine.log.directory).length, 4);
+  clock.now += 60_000;
+  await engine.turn(6);
+  await settle();
+  assert.deepEqual(engine.peer.results.map(result => result.ok), [false, false, true, true, true, true], "un tour réussi lève la pause");
+  const opened = engine.inputs.map(input => /Contenu de (\w)/.exec(last(input))![1]);
+  assert.deepEqual([opened.slice(0, 4).join(""), opened.slice(4).sort().join("")], ["abcd", "ab"], "un essai manqué passe après les autres");
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("un réveil resté sans réponse du modèle revient en attente, sans empiler sa demande", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down, down, "fait"]);
+  await engine.python("await schedule.at('2026-12-23T11:00:00Z', message='Relever le courrier', if_active='deliver')");
+  clock.now += 2 * HOUR;
+  assert.equal((await engine.turn(1)).ok, false);
+  clock.now += 59_000;
+  await settle();
+  assert.equal(engine.inputs.length, 1, "une minute d'attente");
+  clock.now += 1000;
+  assert.equal((await engine.turn(2)).ok, false);
+  clock.now += 119_000;
+  await settle();
+  assert.equal(engine.inputs.length, 2, "puis le double");
+  clock.now += 1000;
+  assert.equal((await engine.turn(3)).ok, true);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 3, "répondu, il ne recommence pas");
+  for (const input of engine.inputs) assert.equal(input.match(/Relever le courrier/g)?.length, 1);
+  assert.deepEqual(engine.session.agent.state.messages.filter(message => message.role !== "system").map(message => message.role), ["user", "assistant"]);
+  assert.deepEqual(engine.traces.filter(row => row.type === "event_deferred").map(row => row.delayMs), [60_000, 120_000]);
+  assert.deepEqual(inbox(engine.log.directory), []);
+  const journal = engine.journal();
+  assert.deepEqual(["turn_started", "event_wake", "turn_failed"].map(type => journal.filter(row => row.type === type).length), [3, 3, 2], "chaque essai se lit dans le journal");
+  assert.doesNotMatch(JSON.stringify(journal), /Relever le courrier/);
+});
+
+for (const [name, steps, retried] of [
+  ["un début de texte", [{ ...down, cut: { type: "text", text: "Je lis" } }], false],
+  ["un début d'appel d'outil", [{ ...down, cut: { type: "toolCall", id: "c", name: "python_repl", arguments: {} } }], false],
+  ["une cellule lancée", [{ code: "1" }, down], false],
+  ["une réflexion seule", [{ ...down, cut: { type: "thinking", thinking: "Voyons" } }], true],
+] as [string, Step[], boolean][]) test(`${name} avant la panne : l'événement ${retried ? "est retenté" : "n'est pas rejoué"}`, limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([...steps]);
+  depositEvent(engine.log.directory, event("coupé"));
+  assert.equal((await engine.turn(1)).ok, false);
+  clock.now += DAY;
+  if (retried) await engine.turn(2);
+  await settle();
+  assert.equal(engine.inputs.length, steps.length + Number(retried));
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("un tour arrêté par la personne avant toute réponse n'est pas rejoué", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([silent]);
+  depositEvent(engine.log.directory, event("arrêté"));
+  await until(() => engine.inputs.length === 1, "appel du modèle");
+  engine.hub.handle(engine.peer, JSON.stringify({ type: "interrupt", id: "stop" }));
+  await engine.turn(1);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("un moteur relancé entre l'échec et le nouvel essai n'ouvre qu'un tour de plus", limit, async t => {
+  const { start, load } = setup(t);
+  const first = await start([down]), directory = first.log.directory;
+  depositEvent(directory, event("repris"));
+  await first.turn(1);
+  await first.close();
+  const second = await start([down], { resume: await load(first.id) });
+  assert.equal((await second.turn(1)).ok, false, "essayé dès l'ouverture");
+  await second.close();
+  const third = await start(["fait"], { resume: await load(second.id) });
+  assert.equal((await third.turn(1)).ok, true);
+  assert.equal(third.inputs[0]!.match(/Contenu de repris/g)?.length, 1);
+  await third.close();
+  const resume = await load(third.id);
+  assert.deepEqual(resume.transcript.messages.filter(message => message.role === "user").length, 1);
+  const fourth = await start([], { resume });
+  await settle();
+  assert.equal(fourth.inputs.length, 0);
+  assert.deepEqual(inbox(directory), []);
+});
+
+for (const saved of [true, false]) test(`une coupure juste après l'échec garde l'essai suivant et n'invente pas de demande interrompue, ${saved ? "conversation sauvée" : "rien de sauvé"}`, limit, async t => {
+  const { start, load } = setup(t);
+  const first = await start(["bonjour", down]);
+  const cut = () => t.mock.method(first.session as unknown as { saveResume(): Promise<string> }, "saveResume", async () => "failed");
+  if (!saved) cut();
+  say(first, "Salut");
+  await first.turn(1);
+  if (saved) cut();
+  depositEvent(first.log.directory, event("coupure"));
+  assert.equal((await first.turn(2)).ok, false);
+  await first.close();
+  const resume = await load(first.id);
+  assert.deepEqual([resume.pending?.prompt, resume.interrupted?.length], saved ? [undefined, undefined] : ["Salut", 0], "seule la demande de la personne reste à vérifier");
+  if (saved) assert.equal(resume.warning, undefined);
+  const second = await start(["fait"], { resume });
+  await second.turn(1);
+  assert.equal(second.inputs[0]!.match(/Contenu de coupure/g)?.length, 1);
+  assert.match(second.inputs[0]!, /Salut/);
+});
+
+test("un moteur fermé pendant un appel resté sans réponse retente l'événement à sa prochaine ouverture", limit, async t => {
+  const { start, load } = setup(t);
+  const first = await start([silent]);
+  depositEvent(first.log.directory, event("fermé"));
+  await until(() => first.inputs.length === 1, "appel du modèle");
+  await first.close();
+  const second = await start(["fait"], { resume: await load(first.id) });
+  assert.equal((await second.turn(1)).ok, true);
+  assert.equal(second.inputs[0]!.match(/Contenu de fermé/g)?.length, 1);
+});
+
+test("un moteur tué pendant le premier appel ne rejoue pas l'événement", limit, async t => {
+  const { root, start } = setup(t);
+  const child = spawnSync(process.execPath, [resolve("tests/fixtures/interruption-evenement.ts"), root, "appel"], { timeout: 15_000, encoding: "utf8" });
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  const resume = await loadResume(root, process.cwd());
+  assert.equal(resume.pending?.source, "event");
+  const next = await start([], { resume });
+  await settle();
+  assert.equal(next.inputs.length, 0);
+  assert.equal(inbox(join(root, resume.transcript.sessionId)).length, 1, "seul l'événement jamais envoyé attend encore");
+});
+
+test("sans preuve sur disque que le modèle n'a rien répondu, pas de second essai", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down]), save = ExecutionStore.prototype.save;
+  t.mock.method(ExecutionStore.prototype, "save", function (this: ExecutionStore, row: Receipt) {
+    if (row.result) throw new Error("Disque plein.");
+    return save.call(this, row);
+  });
+  depositEvent(engine.log.directory, event("incertain"));
+  assert.equal((await engine.turn(1)).ok, false);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+for (const during of [false, true]) test(`une échéance annulée ${during ? "pendant l'appel sans réponse" : "pendant l'attente"} ne repart pas`, limit, async t => {
+  const { clock, start } = setup(t);
+  const cancel = () => { engine.hub.handle(engine.peer, JSON.stringify({ type: "schedule_cancel", id: "q", schedule: id })); };
+  const engine = await start([() => { if (during) cancel(); return down; }]);
+  const id = await engine.python("print(await schedule.at('2026-12-23T11:00:00Z', message='Annulée'))");
+  clock.now += 2 * HOUR;
+  await engine.turn(1);
+  if (!during) cancel();
+  assert.deepEqual(engine.peer.frames.filter(frame => frame.type === "ack"), [{ type: "ack", id: "q", ok: true }]);
+  clock.now += DAY;
+  await settle();
+  assert.equal(engine.inputs.length, 1);
+  assert.deepEqual(inbox(engine.log.directory), []);
+});
+
+test("une occurrence sans réponse absorbe celles manquées pendant l'attente", limit, async t => {
+  const { clock, start } = setup(t);
+  const engine = await start([down]);
+  await engine.python("await schedule.cron('0 * * * *', tz='UTC', message='Relève')");
+  clock.now += HOUR;
+  await engine.turn(1);
+  clock.now += 2 * HOUR;
+  assert.equal((await engine.turn(2)).ok, true);
+  await settle();
+  assert.equal(engine.inputs.length, 2);
+  assert.match(last(engine.inputs[1]!), /3 planned occurrences were missed, from 2026-12-23T11:00/);
+});
+
+test("un événement que le fournisseur refuse toujours ne bloque pas les autres", limit, async t => {
+  const { clock, start } = setup(t), seen: string[] = [];
+  const engine = await start([], { stream: async (model, context) => {
+    const id = /Contenu de (\w+)/.exec(JSON.stringify(context.messages.at(-1)))![1]!;
+    seen.push(id);
+    return response(model, id === "refus" ? { error: "400 contenu refusé" } : "lu");
+  } });
+  depositEvent(engine.log.directory, event("refus"));
+  depositEvent(engine.log.directory, event("b", { at: "2026-12-23T09:30:00Z" }));
+  await engine.turn(1);
+  clock.now += 60_000;
+  await engine.turn(3);
+  assert.deepEqual(seen, ["refus", "b", "refus"]);
+  depositEvent(engine.log.directory, event("c", { at: "2026-12-23T09:40:00Z" }));
   clock.now += 60_000;
   await engine.turn(4);
-  assert.deepEqual(engine.peer.results.map(result => result.ok), [false, false, true, true], "un tour réussi lève la pause");
+  await settle();
+  assert.deepEqual(seen.slice(3), ["c"], "la réussite des autres ne raccourcit pas son propre délai");
+  clock.now += 60_000;
+  await engine.turn(5);
+  assert.equal(seen[4], "refus");
+});
+
+test("l'événement qui ouvre un tour n'est ni remis à ce tour, ni montré en attente, ni mêlé à l'occurrence suivante", async t => {
+  const { directory, clock, events } = await bare(t);
+  events.handle({ type: "schedule.cron", cron: "0 11 * * *", tz: "UTC", message: "Relève", if_active: "deliver", if_idle: "wake" });
+  clock.now += 2 * HOUR;
+  const opener = events.next()!;
+  events.begin(opener);
+  assert.equal(inbox(directory).length, 1, "il reste sur disque tant que le modèle n'a rien répondu");
+  assert.equal(events.overview().eventCount, 0);
+  clock.now += DAY;
+  assert.equal(events.notice(), undefined);
+  assert.equal(inbox(directory).length, 1, "l'occurrence suivante reste due");
+  events.answered();
+  assert.match(events.notice()!, /New events: .*2026-12-24T11:00.*Relève/);
+  assert.equal(inbox(directory).length, 1);
 });
 
 test("un événement remis à un tour arrêté reste connu du tour suivant et de la reprise", limit, async t => {

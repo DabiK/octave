@@ -25,6 +25,8 @@ export interface Receipt {
   /** Événements remis à ce tour en plus de sa demande : un tour coupé garde leur trace. */
   events?: Pick<InboxEvent, "source" | "at" | "text">[];
   result?: { ok: true; text: string; task?: TaskResult } | { ok: false; reason: string };
+  /** Tour d'un événement échoué avant toute réponse du modèle : rien n'a eu lieu, un autre essai est permis sous un autre reçu. */
+  unanswered?: true;
   generation?: string;
   prepared?: true;
   origin?: { sessionId: string; version: string; textOnly?: true };
@@ -195,6 +197,12 @@ export class ExecutionStore {
   admitted(id: string): boolean {
     const key = digest(id);
     return privateEntry(join(this.path, key + ".json"), false, true) && !receipt(this.path, key).prepared;
+  }
+
+  /** Vrai si le registre prouve que cette demande a échoué avant toute réponse du modèle. Un tour coupé n'a pas cette preuve. */
+  unanswered(id: string): boolean {
+    const key = digest(id);
+    return privateEntry(join(this.path, key + ".json"), false, true) && receipt(this.path, key).unanswered === true;
   }
 
   /** Refuse toute écriture dans la lignée dès qu'un autre moteur en est propriétaire. */

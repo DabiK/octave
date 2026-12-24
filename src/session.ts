@@ -49,7 +49,6 @@ import { WorkerAttempt } from "./routing/learning.ts";
 import type { WorkerRouter, Route } from "./routing/router.ts";
 import { DecisionService } from "./decisions.ts";
 import type { TaskResult } from "./task-result.ts";
-import { eventRequestId } from "./event-inbox.ts";
 import type { InboxEvent } from "./event-inbox.ts";
 import { SessionEvents } from "./session-events.ts";
 import { TeamMailbox, teamBrief } from "./team-mailbox.ts";
@@ -410,6 +409,13 @@ export class AgentSession {
       if (event.type === "message_end" && event.message.role === "assistant" && ["stop", "toolUse"].includes(event.message.stopReason)) {
         this.resumeNotice = undefined;
       }
+    });
+    this.agent.subscribe(event => {
+      if (event.type !== "message_update" && event.type !== "message_end" || event.message.role !== "assistant" || !this.events?.unanswered) return;
+      const { content, stopReason } = event.message;
+      // Une réflexion seule n'a rien produit. Elle compte si la réponse s'achève sur elle.
+      if (content.some(block => block.type === "toolCall" || block.type === "text" && block.text)
+        || event.type === "message_end" && stopReason !== "error" && stopReason !== "aborted") this.events.answered();
     });
     options.onAgent?.(this.agent, "main", runtime);
   }
@@ -857,8 +863,8 @@ export class AgentSession {
       signal?.throwIfAborted();
       this.access.resolve(`${this.model.provider}/${this.model.id}`);
       if (event && !this.events?.waiting(event.id)) throw new AgentRunError("This event is no longer pending.");
-      // L'identifiant vient de l'événement : même après une coupure, il n'ouvre qu'un tour. Admis d'abord, retiré de la boîte ensuite.
-      const admission = admitted ? { row: admitted, duplicate: false } : this.admit(event ? eventRequestId(event.id) : randomUUID(), prompt, false, event ? "event" : source as "btw" | undefined);
+      // L'identifiant vient de l'événement et du rang de l'essai : même après une coupure, un essai n'ouvre qu'un tour. Admis d'abord, retiré de la boîte à la première réponse.
+      const admission = admitted ? { row: admitted, duplicate: false } : this.admit(event ? this.events!.requestId(event.id) : randomUUID(), prompt, false, event ? "event" : source as "btw" | undefined);
       if (event && admission?.duplicate) throw new AgentRunError("This event has already opened a turn.");
       const receipt = admission?.row;
       if (this.turn.closed) this.turn = new Turn(new TeamMailbox(this.options.teamReminderEvery, this.options.onTrace), this.remindersFor("main"));
@@ -877,6 +883,7 @@ export class AgentSession {
     if (save) this.settlingForSave = new Promise<void>(resolve => { settle = resolve; });
     const started = Date.now();
     const abort = () => this.abort();
+    const { messages } = this.agent.state, before = messages.length;
     let done = false;
     try {
       signal?.addEventListener("abort", abort, { once: true });
@@ -912,6 +919,11 @@ export class AgentSession {
       return answer;
     } catch (error) {
       if (turn.receipt) turn.receipt.result = { ok: false, reason: error instanceof AgentRunError ? error.message : "Turn interrupted or failed." };
+      if (turn.receipt && this.events?.unanswered && !turn.interrupted) {
+        turn.receipt.unanswered = true;
+        // Rien n'a eu lieu : la demande quitte le transcript, le prochain essai la remettra.
+        messages.length = before;
+      }
       const received = this.events?.received();
       if (received) this.agent.state.messages.push({ role: "user", timestamp: 0, content: received });
       const pythonLost = !this.stopped && !this.runtime.usable;
