@@ -36,7 +36,7 @@ export function hasModelAuth(directory: string): boolean {
 
 const credentialMetadata = new Set(["type", "expires", "scopes", "clientId"]);
 export async function createModelAuth(directory = modelAuthDirectory(), onSecrets?: (values: readonly string[]) => void, { oauthOnly = false } = {}):
-Promise<{ credentials: CredentialStore; login: LoginOptions; oauthOnly: boolean }> {
+Promise<{ credentials: CredentialStore; account(provider: string): string | undefined; login: LoginOptions; oauthOnly: boolean }> {
   const root = authRoot(directory);
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -127,7 +127,12 @@ Promise<{ credentials: CredentialStore; login: LoginOptions; oauthOnly: boolean 
       delete(provider, options) { return locked(async () => { const data = read(); if (!visible(data[provider])) return; delete data[provider]; write(data); }, options); },
     };
     await credentials.list();
-    return { credentials, oauthOnly, login: { agentName: "Harness", getDeviceId() {
+    /** Compte ou clé en place, relu sur disque : une autre session a pu le changer. Un jeton renouvelé garde le même compte. */
+    const account = (provider: string) => {
+      try { const stored = visible(read()[provider]); return stored?.type === "oauth" ? String(stored.accountId ?? "") : stored?.key; }
+      catch { return undefined; }
+    };
+    return { credentials, account, oauthOnly, login: { agentName: "Harness", getDeviceId() {
       const path = join(root, "device-id");
       try {
         createPrivateFile(path, randomUUID());
