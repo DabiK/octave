@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,7 +183,11 @@ test("un arrêt demandé pendant qu'une lecture de variables retient le tour l'e
   await stopped("widget", () => hub.handle(peer, JSON.stringify({ type: "widget_event", id: "clic", widget: id, name: "analyser", value: 1, gesture: true })));
   assert.match(session.widgets!.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(1\\)`), "le clic s'annoncera au tour suivant");
 
-  await stopped("message", () => hub.handle(peer, JSON.stringify({ type: "send", id: "m1", text: "travaille" })));
+  const typed = randomUUID();
+  await stopped("message", () => hub.handle(peer, JSON.stringify({ type: "send", id: typed, text: "travaille" })));
+  // Sans ce résultat, un renvoi répondrait « issue inconnue » et une reprise ferait vérifier des effets qui n'existent pas.
+  const { row } = session.admit(typed, "travaille", true)!;
+  assert.deepEqual([row.result, row.unanswered], [{ ok: false, reason: "Turn interrupted." }, true]);
   assert.equal(results().length, 3);
   assert.ok(!peer.frames.some(frame => frame.type === "event" && frame.event.type === "turn_started"), "aucun tour n'a commencé");
   hub.handle(peer, JSON.stringify({ type: "send", id: "m2", text: "reprends" }));

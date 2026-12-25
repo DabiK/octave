@@ -688,6 +688,9 @@ export class AgentSession {
       this.events?.begin(event, receipt);
     } catch (error) {
       if (event) this.events?.defer(event.id);
+      // Rien n'a commencé : le noter évite une « issue inconnue » si la demande est renvoyée ou la session reprise.
+      const reason = error instanceof AgentRunError ? error.message : "Turn interrupted or failed.";
+      if (admitted) try { this.store?.save(Object.assign(admitted, { result: { ok: false, reason }, unanswered: true })); } catch { /* La demande garde une issue inconnue. */ }
       this.saver?.schedule();
       throw error;
     }
