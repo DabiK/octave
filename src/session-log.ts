@@ -557,9 +557,10 @@ export async function inspectSession(root: string, id: string, options: { worker
   }
   incompleteTail ||= lastByte !== undefined && lastByte !== 10;
   let status: SessionInspection["status"] = "stale";
-  const same = sameProcess(identity.pid, identity.processStarted);
   const loggingError = existsSync(join(directory, "failure.json"));
   const finished = presence.status === finalStatus && !incompleteTail ? finalStatus : undefined;
+  // Lister des centaines de sessions finies ne doit pas lancer autant de `ps`.
+  const same = !finished && sameProcess(identity.pid, identity.processStarted);
   // La reprise exige une preuve de fermeture si le PID peut encore être celui du journal.
   if (options.protectLiveProcess && !finished && same !== false) status = "active";
   else if (loggingError) status = "log_error";
