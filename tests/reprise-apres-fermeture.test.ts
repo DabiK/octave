@@ -931,7 +931,7 @@ test("les réglages du modèle et de l'effort republient le point de reprise san
   for (const [path, bytes] of content) assert.deepEqual(readFileSync(join(configured.versionDirectory, path)), bytes);
 });
 
-test("les synchronisations précèdent le nettoyage et une erreur conserve l'ancienne version", limit, async t => {
+test("tout le point est vidé sur disque avant son pointeur et une erreur conserve l'ancienne version", limit, async t => {
   const { start } = setup(t);
   const old = await start(model => reply(model, "OK"));
   await old.session.runTurn("Ancre");
@@ -944,9 +944,9 @@ test("les synchronisations précèdent le nettoyage et une erreur conserve l'anc
     if (path === resume || path.startsWith(resume + "/")) {
       const sync = handle.sync.bind(handle);
       handle.sync = async () => {
-        operations.push("sync " + path);
-        if (path === resume && operations.includes("rename " + pointer)) throw new Error("Synchronisation du pointeur refusée");
-        return sync();
+        if (path === resume && operations.includes("rename")) throw new Error("Synchronisation du pointeur refusée");
+        await sync();
+        operations.push(path);
       };
     }
     return handle;
@@ -954,14 +954,17 @@ test("les synchronisations précèdent le nettoyage et une erreur conserve l'anc
   t.mock.method(fs, "writeFile", async (...args: Parameters<typeof writeFile>) => {
     const [path, , options] = args;
     if (typeof path === "string" && path.startsWith(resume + "/")) {
-      assert.equal(typeof options === "object" && options?.flush, true, path);
-      operations.push("write " + (path.endsWith(".tmp") ? "pointer" : path));
+      const flushed = typeof options === "object" && options?.flush === true;
+      if (path.endsWith(".tmp")) assert.ok(flushed, path);
+      await writeFile(...args);
+      if (flushed) operations.push(path.endsWith(".tmp") ? "pointeur" : path);
+      return;
     }
     return writeFile(...args);
   });
   t.mock.method(fs, "rename", async (source: string, path: string) => {
-    if (path === pointer) operations.push("rename " + path);
     await rename(source, path);
+    if (path === pointer) operations.push("rename");
   });
   t.mock.method(fs, "rm", async (...args: Parameters<typeof rm>) => {
     if (args[0] === previous) operations.push("remove " + previous);
@@ -972,21 +975,11 @@ test("les synchronisations précèdent le nettoyage et une erreur conserve l'anc
     await old.session.runTurn("Publication suivante");
     await old.session.waitForResumeSave();
     const next = join(resume, "2");
-    assert.deepEqual(operations, [
-      "sync " + resume,
-      "sync " + join(next, "python/state.bin"),
-      "sync " + join(next, "python/manifest.json"),
-      "sync " + join(next, "python"),
-      "write " + join(next, "history.json"),
-      "write " + join(next, "transcript.json"),
-      "write " + join(next, "integrity.json"),
-      "sync " + next,
-      "write pointer",
-      "sync " + resume,
-      "write pointer",
-      "rename " + pointer,
-      "sync " + resume,
-    ]);
+    const published = operations.indexOf("rename");
+    assert.deepEqual(operations.slice(0, published).filter(path => path.startsWith(next)).sort(), ["", "/history.json", "/integrity.json", "/python",
+      "/python/manifest.json", "/python/state.bin", "/transcript.json"].map(name => next + name));
+    // Un vidage coûte plusieurs millisecondes et chaque lot de cellules attend cette sauvegarde : aucun de trop.
+    assert.deepEqual(operations.filter(path => !path.startsWith(next)), ["pointeur", "pointeur", "rename"]);
     assert.ok(existsSync(previous));
     assert.equal(old.events().filter(event => event.type === "resume_save_failed").length, 1);
   } finally {
