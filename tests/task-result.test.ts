@@ -59,6 +59,17 @@ test('enveloppe invalide visible comme erreur outil, sans juge métier ni retry 
   assert.equal(calls, 2);
 });
 
+test('un entier que l’hôte arrondirait est refusé où qu’il soit, sans empêcher la remise corrigée', async () => {
+  const session = await AgentSession.start({ ...catalog, stream: model => response(model, [`grand = 1790000000000000123
+for champs in (dict(artifact=grand), dict(artifact=-2**53 - 1), dict(artifact=10**400), dict(artifact=10**21), dict(artifact=-10**23), dict(artifact={'lignes': [{'id': (1, grand)}]}), dict(checks=[2**70]), dict(remaining=[grand])):
+    try: await task.finish(dict(status='done', **{'artifact': None, 'checks': [], 'remaining': [], **champs}))
+    except ValueError as erreur: assert '53 bits' in str(erreur), erreur
+    else: raise AssertionError(champs)
+await task.finish(dict(status='done', artifact=[2**53 - 1, 1 - 2**53, 10**18, str(grand), {grand: 1e300}], checks=[], remaining=[]))`]) }, selector);
+  await session.run('identifiants sur 64 bits');
+  assert.deepEqual(session.result?.artifact, [9007199254740991, -9007199254740991, 1e18, '1790000000000000123', { '1790000000000000123': 1e300 }]);
+});
+
 test('contrat naturel au spawn, collecte structurée et attente sans tour modèle running', async () => {
   const calls = new Map<string, number>();
   const traces: any[] = [];
