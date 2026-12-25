@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { performance } from "node:perf_hooks";
+import { maskCredentialPatterns } from "../../src/secrets.ts";
 
 export interface ProcessSpec { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin?: string }
 export interface ProcessResult {
@@ -61,8 +62,6 @@ export function redactor(environment: NodeJS.ProcessEnv): (text: string) => stri
       const encoded = encodeURIComponent(secret);
       if (encoded !== secret) text = text.split(encoded).join("[REDACTED]");
     }
-    return text.replace(/\bBearer\s+[^\s"'\\]+/gi, "Bearer [REDACTED]")
-      .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, "[REDACTED]")
-      .replace(/((?:api[_-]?key|auth[_-]?token|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, "$1[REDACTED]");
+    return maskCredentialPatterns(text);
   };
 }
