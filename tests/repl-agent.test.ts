@@ -322,6 +322,24 @@ test("fermer pendant repl.wait termine toutes les cellules sans tuer le noyau", 
   assert.equal(runtime.process.exitCode, 0);
 });
 
+for (const [label, code] of [
+  ["une attente d'agent", "from harness_wait import wait_request\nawait wait_request('task.wait', {})"],
+  ["un bloc shared ouvert", "from rlm import host_request\nfrom harness_shared import shared\nasync with shared('board'):\n    await host_request('task.list')"],
+] as const) test(`fermer pendant ${label} répond au nettoyage de la cellule sans tuer le noyau`, { timeout: 10_000 }, async () => {
+  let requested!: () => void;
+  const request = new Promise<void>(resolve => { requested = resolve; });
+  const runtime = await PythonRuntime.start(undefined, (data, signal) => {
+    if (data.type === "shared.begin") return Promise.resolve({ ok: true, transaction: "t1", values: {} });
+    requested();
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  });
+  const execution = runtime.execute(code);
+  await request;
+  await runtime.close();
+  assert.equal((await execution).error?.ename, "KeyboardInterrupt");
+  assert.equal(runtime.process.exitCode, 0);
+});
+
 test("un historique adopté reste relisible sans créer une attente entre noyaux", async t => {
   const runtime = await PythonRuntime.start();
   t.after(() => runtime.close());

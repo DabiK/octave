@@ -390,7 +390,8 @@ export class PythonRuntime {
       } catch (error) {
         data = { status: "error", error: error instanceof Error ? error.message : "Host request failed." };
       }
-      if (!this.failure && (!this.closing || event.data.type === "repl.cancel_wait" || event.data.type === "repl.wait")) {
+      // Même pendant la fermeture, tant que Python peut lire : le nettoyage d'une cellule attend cette réponse.
+      if (!this.failure && this.process.stdin.writable) {
         try { this.send({ type: "host_reply", id: event.id, data }); }
         catch (error) { this.fail(error instanceof Error ? error : new Error("host_reply failed.")); }
       }
