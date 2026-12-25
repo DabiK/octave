@@ -118,7 +118,7 @@ La trame `trace` relaie `model_retry` avec les mêmes champs, le statut sous `st
 
 Les trames `result`, avec leur éventuel champ `task`, restent en mémoire pendant la vie du moteur. À la relecture, chaque résultat suit immédiatement l’événement qui était le dernier au moment où il a été produit. Il est rejoué si cet événement a un `seq` supérieur ou égal à `since`. Le client dédoublonne les `result` par `turnId`.
 
-Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`kill` du `pid` d’`engine.json`). Le moteur termine le journal, ferme la session et supprime le fichier de connexion. Il quitte avec le code 130 ou 143 respectivement.
+Pour arrêter le moteur, envoyez SIGINT (Ctrl+C dans son terminal) ou SIGTERM (`kill` du `pid` d’`engine.json`). Le moteur termine le journal, ferme la session et supprime le fichier de connexion. Il quitte avec le code 130 ou 143 respectivement. Fermer son terminal l’arrête de même, avec le code 129. Un moteur dont les deux sorties vont dans un fichier, comme avec `nohup`, continue.
 
 ### Variables Python (extension additive)
 
