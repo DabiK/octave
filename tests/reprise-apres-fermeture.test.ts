@@ -21,9 +21,12 @@ import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
+import type { PythonRuntime } from "../src/python-runtime.ts";
+import { ResumeSaver } from "../src/resume-saver.ts";
 import { SESSION_EXCERPT_CHARS, SessionLog, inspectSession } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
 import { loadResume } from "../src/session-resume.ts";
+import type { ResumeSettings } from "../src/session-resume.ts";
 import { parseSubagentsArgs } from "../src/cli-options.ts";
 
 const catalog = createModelAccess({ OPENAI_API_KEY: "test-seulement", OPENCODE_GO_API_KEY: "test-seulement" });
@@ -1199,6 +1202,71 @@ test("si le dernier point n'a pas Python, @python rend la copie la plus récente
   await next.close();
   // Une copie saine publiée ensuite ne garde plus de secours intermédiaire.
   assert.equal((await load(next.id + "@python")).versionDirectory, (await load(next.id)).versionDirectory);
+});
+
+for (const [title, interrupted] of [["après une question sans outil", false], ["après un arrêt pendant la lecture qui précède l'appel", true]] as const)
+test(`une fermeture ${title} attend un Python retenu et sauve ses variables`, limit, async t => {
+  const { start, load, root } = setup(t), held = join(root, "pris");
+  const codes = [`import asyncio, time\nvaleur = 42\nasync def bloquer():\n    await asyncio.sleep(0.3)\n    open(${JSON.stringify(held)}, "w").close()\n    time.sleep(2)\ntache = asyncio.create_task(bloquer())`];
+  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"));
+  await old.session.runTurn("Lance la tâche");
+  while (!existsSync(held)) await delay(5);
+  const turn = old.session.runTurn("Une question");
+  if (interrupted) { await delay(50); old.session.interrupt(); await assert.rejects(turn); } else await turn;
+  await old.close();
+  const last = await load(old.id);
+  assert.ok(last.snapshot, last.warning);
+  assert.deepEqual(last.skipped, ["tache"]);
+});
+
+/** Sauvegarde réelle dont seule la copie de Python est simulée : chaque copie prend la prochaine issue, une erreur ou rien. */
+function simulatedSaver(root: string) {
+  const log = new SessionLog({ cwd: process.cwd(), root, model: selector, mode: "chat", environment: {} });
+  const saved: unknown[] = [], outcomes: string[] = [];
+  const settings: ResumeSettings = { schemaVersion: 1, sessionId: log.identity.sessionId, providerSessionId: "p", model: selector, effort: "low", subagents: "enabled", maxDepth: 2, compaction: "off" };
+  const host = { stopped: false, copies: 0 };
+  const saver = new ResumeSaver({ directory: log.directory, sessionId: settings.sessionId, widgetDelayMs: 5, widgetMaxWaitMs: 5, widgetSpacingMs: 5 }, {
+    active: false, get stopped() { return host.stopped; }, requestKey: undefined, settings: () => settings, messages: () => [{ role: "user", content: "x", timestamp: 1 }], published() {},
+    async copyPython(directory) {
+      host.copies++;
+      const failure = outcomes.shift();
+      if (failure) throw new Error(failure);
+      writeFileSync(join(directory, "state.bin"), "s", { mode: 0o600 });
+      writeFileSync(join(directory, "manifest.json"), '{"version":1,"savedNames":["a"],"skipped":[]}', { mode: 0o600 });
+    },
+    trace(event) { if (event.type === "resume_saved") saved.push(event.python); },
+  }, { usable: true, hasBackground: false, hasBackgroundCode: false, captureHistory: () => ({ sequence: 0, outputs: [] }) } as unknown as PythonRuntime);
+  const turn = async (...copies: string[]) => { outcomes.push(...copies); saver.beginTurn(); saver.turns++; await saver.saveTurn(); saver.endTurn(); saver.schedule(); };
+  return { saver, host, outcomes, saved, turn, finish: () => log.finish("finished") };
+}
+
+for (const [title, failure, stopped, copies] of [
+  ["n'attend pas Python deux fois si la sauvegarde du tour arrêté l'a déjà attendu", "Python is held by a background task.", true, 1],
+  ["attend Python si seule une sauvegarde antérieure à l'arrêt l'a attendu", "Python is held by a background task.", false, 2],
+  ["retente une copie refusée sans attente", "A Python cell is already running. Run cells sequentially.", true, 3],
+] as const) test(`la fermeture ${title}`, limit, async t => {
+  const { saver, host, outcomes, turn, finish } = simulatedSaver(setup(t).root);
+  host.stopped = stopped;
+  await turn(failure);
+  host.stopped = true;
+  outcomes.push(failure, failure);
+  await saver.close();
+  finish();
+  assert.equal(host.copies, copies);
+});
+
+test("une copie au repos en échec n'empêche pas de compléter un point publié plus tard sans Python", limit, async t => {
+  const { saver, outcomes, saved, turn, finish } = simulatedSaver(setup(t).root);
+  await turn("Python is held by a background task.", "disque plein");
+  while (outcomes.length) await delay(5);
+  await saver.pending;
+  await turn();
+  await turn("Python is held by a background task.");
+  assert.equal(saved.at(-1), null);
+  for (let i = 0; i < 200 && saved.at(-1) === null; i++) await delay(5);
+  await saver.pending;
+  finish();
+  assert.equal(saved.at(-1), "python");
 });
 
 test("une demande acceptée reste consultable si la publication du tour échoue", limit, async t => {
