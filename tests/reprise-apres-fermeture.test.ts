@@ -1171,7 +1171,34 @@ test("le retour à une ancienne copie complète n'est proposé que si Python man
   await lost.close();
   const missing = await load(lost.id);
   assert.equal(missing.snapshot, null);
-  assert.match(missing.warning ?? "", new RegExp(`--resume ${lost.id}@complete`));
+  assert.match(missing.warning ?? "", new RegExp(`--resume ${lost.id}@python`));
+  assert.equal((await load(lost.id + "@python")).versionDirectory, (await load(lost.id + "@complete")).versionDirectory);
+});
+
+test("si le dernier point n'a pas Python, @python rend la copie la plus récente qui le contient, omissions comprises", limit, async t => {
+  const { start, load } = setup(t);
+  const scripts = [["valeur = 1"], ["valeur = 2\nflux = (i for i in range(3))"], ["valeur = 3"], ["import os; os._exit(1)"]];
+  let codes: string[] = [];
+  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "fin"));
+  for (codes of scripts) await old.session.runTurn("suite").catch(() => {});
+  await old.close();
+  const last = await load(old.id);
+  assert.equal(last.snapshot, null);
+  assert.match(last.warning ?? "", new RegExp(`--resume ${old.id}@python`));
+  const complete = await load(old.id + "@complete");
+  assert.deepEqual([complete.skipped, JSON.stringify(complete.transcript.messages).includes("valeur = 2")], [[], false], "la dernière copie sans omission reste disponible");
+  const recent = await load(old.id + "@python");
+  assert.deepEqual(recent.skipped, ["flux"]);
+  assert.match(recent.warning ?? "", /Resuming from an earlier generation\. Check the effects/);
+  let seen = "";
+  const next = await start((model, context) => { seen ||= JSON.stringify(context.messages); return context.messages.at(-1)?.role === "toolResult" ? reply(model, "fin") : cell(model, "print('valeur', valeur)"); }, { resume: recent });
+  await next.session.runTurn("continue");
+  assert.match(JSON.stringify(next.session.agent.state.messages), /valeur 3/);
+  assert.match(seen, /not restored: flux/);
+  assert.deepEqual(readdirSync(old.resumeDir).filter(name => /^\d+$/.test(name)).length, 3, "la dernière, la dernière avec Python et la dernière complète");
+  await next.close();
+  // Une copie saine publiée ensuite ne garde plus de secours intermédiaire.
+  assert.equal((await load(next.id + "@python")).versionDirectory, (await load(next.id)).versionDirectory);
 });
 
 test("une demande acceptée reste consultable si la publication du tour échoue", limit, async t => {

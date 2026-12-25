@@ -2,7 +2,7 @@ import { privateEntry, UnsafeEntry } from "./private-entry.ts";
 import { latestReceipt, priorRequests } from "./execution-store.ts";
 import type { Receipt } from "./execution-store.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, openSync, readSync, constants, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, openSync, readSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -325,8 +325,24 @@ function completeCopy(base: ResumeBase) {
   return base.snapshot !== null && base.skipped.length === 0;
 }
 
-function generation(resume: string, id: string, subagents: unknown, complete: boolean, receipt?: Receipt): ResumeBase {
+/** Générations présentes, de la plus récente à la plus ancienne. */
+const versions = (resume: string) => readdirSync(resume).filter(name => versionName.test(name)).sort((a, b) => Number(b) - Number(a));
+/** Celles qui contiennent Python : une copie refusée ne laisse pas de dossier `python`. */
+const pythonVersions = (resume: string) => versions(resume).filter(version => existsSync(join(resume, version, "python")));
+
+/** `--resume ID@complete` veut une copie sans omission, `--resume ID@python` la plus récente qui contient Python. */
+type Wanted = "complete" | "python" | undefined;
+
+function generation(resume: string, id: string, subagents: unknown, wanted: Wanted, receipt?: Receipt): ResumeBase {
   let error: unknown, text: ResumeBase | undefined;
+  if (wanted === "python") {
+    for (const version of pythonVersions(resume)) try {
+      const base = readGeneration(resume, version, id, subagents);
+      if (version !== versions(resume)[0]) base.warning = [base.warning, "Resuming from an earlier generation. Check the effects of more recent actions before retrying."].filter(Boolean).join(" ");
+      return base;
+    } catch (cause) { if (cause instanceof UnsafeEntry) throw cause; error ??= cause; }
+    throw error ?? new AgentRunError("No saved generation of this session contains Python variables.");
+  }
   const seen = new Set<string>();
   for (const pointer of [pointerName, "receipt", "previous.json"]) {
     let version: string | undefined;
@@ -337,16 +353,16 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
       seen.add(version);
       const base = readGeneration(resume, version, id, subagents);
       if (pointer === "receipt" && base.transcript.requestKey !== receipt?.key) continue;
-      if (complete && !completeCopy(base)) continue;
+      if (wanted && !completeCopy(base)) continue;
       const addWarning = (message: string) => { base.warning = base.warning ? `${base.warning} ${message}` : message; };
       if (pointer === "receipt") addWarning("Pointer unavailable. Recovered the verified generation from the receipt.");
       else if (pointer !== pointerName) addWarning("Resuming from the previous complete generation. Check the effects of more recent actions before retrying.");
-      else if (!base.snapshot && privateEntry(join(resume, "previous.json"), false, true)) addWarning("Latest Python snapshot missing. To access an earlier generation, use --resume " + id + "@complete.");
+      else if (!base.snapshot && pythonVersions(resume).length) addWarning("Latest Python snapshot missing. To access an earlier generation, use --resume " + id + "@python.");
       return base;
     } catch (cause) {
       if (cause instanceof UnsafeEntry) throw cause;
       error ??= cause;
-      if (version && seen.has(version) && !complete && !text) {
+      if (version && seen.has(version) && !wanted && !text) {
         try {
           const candidate = readGeneration(resume, version, id, subagents, true);
           if (pointer !== "receipt" || candidate.transcript.requestKey === receipt?.key) text = candidate;
@@ -360,8 +376,8 @@ function generation(resume: string, id: string, subagents: unknown, complete: bo
 
 export async function loadResume(root: string, cwd: string, prefix?: string, onSkipped?: (id: string, reason: string) => void): Promise<ResumeBase> {
   cwd = resolve(cwd);
-  const complete = !!prefix?.endsWith("@complete");
-  const id = prefix?.replace(/@complete$/, "").toLowerCase();
+  const wanted = /@(complete|python)$/.exec(prefix ?? "")?.[1] as Wanted;
+  const id = prefix?.replace(/@(complete|python)$/, "").toLowerCase();
   const ids = privateEntry(root, true, true) ? readdirSync(root).filter(name => SESSION_ID_PATTERN.test(name)) : [];
   const matches = id === undefined ? ids : ids.filter(name => name.startsWith(id));
   if (id !== undefined && (!id || matches.length === 0)) throw new AgentRunError("Unknown session ID.");
@@ -398,10 +414,10 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
       if (entry) privateEntry(resume, true);
       let base: ResumeBase;
       if (entry && (row?.generation || privateEntry(join(resume, pointerName), false, true) || privateEntry(join(resume, "previous.json"), false, true))) {
-        base = generation(resume, match, identity.subagents, complete, row);
+        base = generation(resume, match, identity.subagents, wanted, row);
         if (unreadableReceipt) Object.assign(base, { unreadableReceipt, warning: [base.warning, "Latest receipt unreadable. Check recent actions before continuing."].filter(Boolean).join(" ") });
       } else {
-        if (!row || complete) continue;
+        if (!row || wanted) continue;
         // Crash après l'accusé, avant la première publication. La session source demeure immuable.
         let prior: ResumeBase | undefined;
         if (row.origin) {
@@ -471,9 +487,10 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
   return selected;
 }
 
-async function cleanVersions(directory: string, keep: string, backup?: string): Promise<void> {
-  const entries = await readdir(directory);
-  await Promise.all(entries.filter(name => name !== keep && name !== backup && (versionName.test(name) || /^current-[a-f0-9-]+\.tmp$/.test(name)))
+/** Garde la génération publiée, le secours complet et la dernière qui contient Python. */
+async function cleanVersions(directory: string, version: string, backup?: string): Promise<void> {
+  const entries = await readdir(directory), kept = [version, backup, pythonVersions(directory)[0]];
+  await Promise.all(entries.filter(name => !kept.includes(name) && (versionName.test(name) || /^current-[a-f0-9-]+\.tmp$/.test(name)))
     .map(name => rm(join(directory, name), { recursive: true, force: true })));
 }
 
