@@ -9,6 +9,7 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
 import { ChatUI, type ChatAgentEvent } from "../src/chat-ui.ts";
 import { runChat } from "../src/chat.ts";
+import type { PythonRuntime } from "../src/python-runtime.ts";
 import { AgentSession } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 
@@ -422,6 +423,44 @@ test("workspace réel : principal/worker, clic cellules, /vars navigable, erreur
     assert.equal(total, beforeInspection);
   } catch (error) { throw new Error(`${error instanceof Error ? error.message : String(error)}\nDernier écran :\n${screen(ui)}`); }
   finally { releaseDetail(); controller.abort(); input.end(); await chat.catch(() => {}); ui.close(); }
+});
+
+test("une vue terminée ou archivée garde son instantané, plus son agent ni son Python", async t => {
+  const terminal = new TestTerminal(); terminal.columns = 116; terminal.rows = 30;
+  const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {} });
+  t.after(() => ui.close());
+  const agent = () => ({ prompt() {}, state: { model: { provider: "p", id: "m" }, isStreaming: false }, subscribe: () => () => {} }) as unknown as Agent;
+  const python = { usable: true, execute: async () => ({ status: "ok", truncated: false,
+    stdout: JSON.stringify({ variables: [{ name: "worker_value", type: "int", preview: "7" }], omitted: 0 }) }) };
+  const runtime = python as unknown as PythonRuntime;
+  const command = (text: string) => { terminal.input!(text); terminal.input!("\r"); };
+  ui.attach(agent(), "main", { usable: true } as PythonRuntime);
+  ui.start(selector); ui.beginTurn("déléguer");
+  for (const [agentId, name] of [["child:1", "lecture"], ["child:2", "attente"]]) ui.trace({ type: "child_admitted", agentId, name, model: "m", objective: "lire" });
+  const worker = agent();
+  ui.attach(worker, "child:1", runtime);
+  command("/agent attente"); command("/vars");
+  await until(() => screen(ui).includes("Agent busy")); // son Python démarre encore
+  command("/agent lecture");
+  assert.equal(ui.variableTarget()?.agent, worker);
+
+  await ui.captureWorkerVariables(worker, "child:1", runtime, AbortSignal.timeout(5000));
+  python.usable = false;
+  ui.trace({ type: "agent_settled", agentId: "child:1", status: "done" });
+  assert.equal(ui.variableTarget(), undefined, "worker terminé");
+  command("/vars");
+  await until(() => screen(ui).includes("Snapshot saved · kernel closed.") && screen(ui).includes("worker_value"));
+
+  ui.finishTurn("fin"); ui.resetSession();
+  // Avant la nouvelle session, /vars attend son Python au lieu d'annoncer un kernel fermé.
+  command("/vars");
+  assert.equal((await ui.messages().next()).value, "/vars");
+  terminal.input!("\x1b[B");
+  for (const name of ["attente", "lecture", "Main"]) {
+    terminal.input!("\x1b[D");
+    await until(() => new RegExp(`› .*${name} · archive`).test(screen(ui)));
+    assert.equal(ui.variableTarget(), undefined, `${name} archivé`);
+  }
 });
 
 test("le retour au direct préserve le brouillon pendant une réponse", async t => {

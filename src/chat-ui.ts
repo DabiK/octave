@@ -32,7 +32,7 @@ const selectionTheme = { selectedPrefix: bold, selectedText: bold, description: 
 const theme: MarkdownTheme = { heading: bold, link: bold, linkUrl: muted, code: s => s, codeBlock: s => s, codeBlockBorder: muted,
   quote: muted, quoteBorder: muted, hr: muted, listBullet: muted, bold, italic: style(3), strikethrough: style(9), underline: style(4) };
 interface AgentView extends WorkspaceAgent {
-  toolCell?: number;
+  toolCell?: number; closed?: boolean;
   unsubscribe?: () => void; agent?: Agent; runtime?: PythonRuntime; bubble?: Markdown; lastText?: string; result?: TaskResult;
 }
 type ModelChoice = { provider: string; id: string; name: string };
@@ -247,7 +247,7 @@ export class ChatUI {
         if (result.status !== 0) throw new Error("Clipboard unavailable.");
         this.note("Selected channel copied.");
       } catch (error) { this.showView("Copy", error instanceof Error ? error.message : "Copy failed."); }
-    } else if (/^\/vars(?:\s|$)/.test(command) && (this.agents.get(this.workspace.current.key)?.runtime?.usable === false || this.workspace.current.archived)) {
+    } else if (/^\/vars(?:\s|$)/.test(command) && (this.agents.get(this.workspace.current.key)?.closed || this.agents.get(this.workspace.current.key)?.runtime?.usable === false)) {
       const a = this.workspace.current;
       a.panel = { kind: "vars" }; a.variableFilter = command.slice(5).trim(); a.selectedVariable = a.variableFilter || undefined;
       a.variableDetail = undefined; a.inspectorScroll = 0;
@@ -503,8 +503,13 @@ export class ChatUI {
     catch { view.variableNote = "Pre-shutdown snapshot unavailable."; }
     this.render();
   }
+  /** Le fil et l'instantané suffisent à la vue. L'agent garderait tout son transcript, et son Python le retient aussi. */
+  private release(view: AgentView): void {
+    view.unsubscribe?.(); view.unsubscribe = undefined;
+    view.agent = undefined; view.runtime = undefined; view.closed = true;
+  }
   resetSession(): void {
-    for (const a of this.agents.values()) { a.unsubscribe?.(); a.unsubscribe = undefined; a.archived = true; this.status(a, "Session closed", false); }
+    for (const a of this.agents.values()) { this.release(a); a.archived = true; this.status(a, "Session closed", false); }
     this.usage.reset();
     this.cells.resetSession(); this.generation++; this.mainFinalText = undefined; this.readyStatus = "Ready"; this.savedStatus = ""; this.resumeSaveFailed = false;
     this.workspace?.select(this.view("main").key);
@@ -643,7 +648,7 @@ export class ChatUI {
         if (result.remaining.length) this.noteFor(view, `Remaining (${view.name}): ${result.remaining.join(", ")}`);
       }
       this.status(view, event.status === "done" ? "Finished" : event.status === "cancelled" ? "Cancelled" : "Error", false);
-      view.unsubscribe?.(); view.unsubscribe = undefined;
+      this.release(view);
     }
     if (event.type === "turn_settled" || (event.type === "agent_settled" && id === "main")) this.status(view, this.readyStatus, false);
     this.render();
