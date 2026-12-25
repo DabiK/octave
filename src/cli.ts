@@ -2,6 +2,8 @@ import { childSandbox, sandboxAtStartup } from "./child-sandbox.ts";
 import { renderUserEvent } from "./user-channel.ts";
 import { terminalText } from "./chat-cells.ts";
 import { once } from "node:events";
+import { fstatSync } from "node:fs";
+import { isatty } from "node:tty";
 import { childLimits, interactiveCompaction, modelRetrySettings, parseServeArgs, parseSubagentsArgs, widgetsEnabled } from "./cli-options.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
 import { AgentRunError } from "./agent-run.ts";
@@ -172,6 +174,19 @@ async function main(): Promise<void> {
   let outcome: "finished" | "error" | "cancelled" = "finished";
   const cancel = (exitCode = 130) => { signalExitCode = exitCode; log?.cancel("SIGINT"); controller.abort(); };
   const terminate = () => { signalExitCode = 143; log?.cancel("SIGTERM"); controller.abort(); };
+  // Node rétablit l'action par défaut de SIGHUP à son démarrage : un nohup ne se reconnaît plus qu'à ses sorties, toutes vers un
+  // fichier. Cette commande ne dépend pas de la fenêtre et continue ; un chat, ou une commande lue par un tube, finit avec elle.
+  // Un moteur qui s'arrête avec son entrée a un propriétaire : lui seul en décide.
+  const detached = !chat && (!!serve?.stopWithStdin || [1, 2].every(fd => { const out = fstatSync(fd); return !isatty(fd) && !out.isFIFO() && !out.isSocket(); }));
+  let gone = false;
+  const hangup = () => {
+    if (detached || gone) return;
+    gone = true;
+    // Plus personne ne lit : une écriture refusée ne doit pas interrompre la sauvegarde.
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+    if (controller.signal.aborted) return;
+    signalExitCode = 129; log?.cancel("SIGHUP"); controller.abort();
+  };
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel,
@@ -183,6 +198,9 @@ async function main(): Promise<void> {
   const interrupt = () => { if (!ui?.handleInterrupt()) cancel(); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
+  process.on("SIGHUP", hangup);
+  // Le shell transmet SIGHUP après la fermeture du terminal : une lecture ou une écriture refusée (EIO) l'annonce souvent avant lui.
+  for (const stream of [process.stdin, process.stdout, process.stderr]) if (stream.isTTY) stream.on("error", hangup);
   // Le propriétaire du moteur a disparu : même arrêt que SIGTERM. Ses sorties sont coupées aussi, elles ne doivent pas interrompre la sauvegarde.
   if (serve?.stopWithStdin) {
     for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
@@ -323,6 +341,6 @@ async function main(): Promise<void> {
 
 try { await main(); }
 catch (error) {
-  if (!(process.argv.includes("--chat") && [130, 143].includes(Number(process.exitCode)))) process.stderr.write(`[error] ${(error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Run failed. Check your configuration and network."}\n`);
+  if (!(process.argv.includes("--chat") && [129, 130, 143].includes(Number(process.exitCode)))) process.stderr.write(`[error] ${(error instanceof AgentRunError || error instanceof SessionLogError) ? error.message : "Run failed. Check your configuration and network."}\n`);
   process.exitCode ||= 1;
 }
