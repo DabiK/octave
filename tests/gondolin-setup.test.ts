@@ -141,7 +141,8 @@ test("une cellule en échec sans message garde son type et ferme le kernel", asy
 test("un test bloqué s’interrompt à son délai et une annulation se dit annulée, l’enfant fermé", async () => {
   let closed = 0;
   const stuck = () => setup({ testTimeoutMs: 50, start: async () => ({ startup: { launchMs: 1, readyMs: 1 }, async close() { closed++; },
-    execute: (_code, cell) => new Promise((_resolve, reject) => cell.addEventListener("abort", () => reject(new Error("interrompue")))) }) });
+    // Comme le vrai : sur une machine chargée, le délai peut expirer avant la cellule.
+    execute: (_code, cell) => new Promise((_resolve, reject) => { cell.throwIfAborted(); cell.addEventListener("abort", () => reject(new Error("interrompue"))); }) }) });
   assert.deepEqual(await (await stuck()).test("gondolin", signal), { ok: false, error: "Test timed out after 0.05 s." });
   const controller = new AbortController();
   const cancelled = (await stuck()).test("gondolin", controller.signal);
