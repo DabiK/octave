@@ -311,7 +311,7 @@ async function liveTurn(t: TestContext, options: { watch?: string[]; unwatch?: b
   const spy = (runtime: AgentSession["runtime"]) => {
     const execute = runtime.execute.bind(runtime);
     runtime.execute = async (code, signal, cell) => {
-      if (code.startsWith("# Local TUI inspection")) { inspections++; if (options.breakInspection) throw new Error("inspection cassée"); if (options.delayInspection) await new Promise(resolve => setTimeout(resolve, options.delayInspection)); }
+      if (code.includes("# Local TUI inspection")) { inspections++; if (options.breakInspection) throw new Error("inspection cassée"); if (options.delayInspection) await new Promise(resolve => setTimeout(resolve, options.delayInspection)); }
       return execute(code, signal, cell);
     };
   };

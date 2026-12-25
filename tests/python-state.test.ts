@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { currentDirectory } from "../src/agent-environment.ts";
+import { inspectPython } from "../src/chat-python.ts";
 import { PythonRuntime } from "../src/python-runtime.ts";
 import { inspectPythonNames } from "../src/python-state.ts";
 
@@ -157,13 +158,22 @@ test("snapshot de noms : un Python retenu refuse la lecture sans être interromp
   assert.ok((await inspectPythonNames(runtime)).names.includes("garde"));
 });
 
-test("snapshot de noms : un arrêt pendant l'attente interrompt encore la lecture", { timeout: 20_000 }, async t => {
-  const { runtime, interrupted, free } = await heldPython(t);
-  const stop = new AbortController(), reading = inspectPythonNames(runtime, stop.signal);
-  stop.abort(new Error("ARRÊT-RÉEL"));
-  assert.equal(interrupted(), true);
-  await Promise.all([assert.rejects(reading, /ARRÊT-RÉEL/), free()]);
-  assert.equal((await runtime.execute("await tache\nfond")).result, "'fini'", "la tâche de fond n'est pas touchée");
+test("un arrêt pendant qu'une lecture attend un Python retenu l'abandonne sans tuer Python", { timeout: 20_000 }, async t => {
+  const session = (runtime: PythonRuntime) => ({ runtime, agent: { state: { isStreaming: false } } }) as unknown as Parameters<typeof inspectPython>[0];
+  for (const [read, ends] of [
+    [(runtime: PythonRuntime, signal: AbortSignal) => inspectPythonNames(runtime, signal), /ARRÊT-RÉEL/],
+    [(runtime: PythonRuntime, signal: AbortSignal) => inspectPython(session(runtime), signal), /busy/],
+    [(runtime: PythonRuntime, signal: AbortSignal) => currentDirectory(runtime, false, signal), undefined],
+  ] as const) {
+    const { runtime, interrupted, free } = await heldPython(t), stop = new AbortController();
+    const reading: Promise<unknown> = read(runtime, stop.signal), before = performance.now();
+    stop.abort(new Error("ARRÊT-RÉEL"));
+    if (ends) await assert.rejects(reading, ends); else assert.equal(await reading, null);
+    assert.ok(performance.now() - before < 200, "l'arrêt n'attend pas Python");
+    assert.equal(interrupted(), false, "une lecture pas encore commencée ne peut pas répondre à une interruption");
+    await free();
+    assert.equal((await runtime.execute("await tache\n(garde, fond)")).result, "(42, 'fini')");
+  }
 });
 
 test("dossier courant : un Python retenu ne bloque pas l'appel au modèle", { timeout: 20_000 }, async t => {
