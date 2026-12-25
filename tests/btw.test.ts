@@ -140,6 +140,23 @@ while not pathlib.Path("release").exists():
   assert.doesNotMatch(calls[1]!, /side-question/);
 });
 
+test("fermer la session ferme le Python d'un aparté encore ouvert", { timeout: 20000 }, async t => {
+  let pid = 0;
+  const session = await AgentSession.start({ ...createModelAccess({ OPENCODE_GO_API_KEY: "test" }), stream(model, context) {
+    const seen = /pid=(\d+)/.exec(JSON.stringify(context.messages.at(-1)));
+    if (!seen) return reply(model, "import os\nprint(f'pid={os.getpid()}')", true);
+    pid = Number(seen[1]);
+    return reply(model, "prêt");
+  } }, selector);
+  const fork = session.openBtw("parent", "chat", text => text);
+  t.after(async () => { await session.close(); await fork.close(); });
+  assert.equal(await fork.ask("quel processus ?"), "prêt");
+  assert.notEqual(pid, session.runtime.process.pid);
+  process.kill(pid, 0); // vivant avant la fermeture
+  await session.close();
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
 test("BTW refuse les envois concurrents et les identifiants périmés, puis ignore les réponses après fermeture", async t => {
   const root = mkdtempSync(join(tmpdir(), "octave-btw-"));
   const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
