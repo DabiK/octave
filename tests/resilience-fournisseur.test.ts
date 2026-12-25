@@ -494,7 +494,7 @@ test("une clé changée depuis une autre session lève aussi la suspension", tim
   const open = async () => { const own = createModelAccess({}, await createModelAuth(directory)); await own.initialize(); return own; };
   const other = await open();
   await other.setKey("opencode-go", "premiere-cle-de-test");
-  assert.doesNotMatch(other.credentialVersion!("opencode-go"), /cle-de-test/, "la clé ne sort pas de l'accès aux modèles");
+  assert.match(other.credentialVersion!("opencode-go"), /^[0-9a-f]{64}$/, "la clé ne sort pas de l'accès aux modèles");
   let calls = 0;
   const { session: main } = await session(t, (model, _, options) => {
     if (++calls > 1) return reply(model, text("nouvelle clé"));
@@ -506,6 +506,24 @@ test("une clé changée depuis une autre session lève aussi la suspension", tim
   assert.equal(calls, 1);
   await other.setKey("opencode-go", "seconde-cle-de-test");
   assert.equal(await main.runTurn("nouvelle clé"), "nouvelle clé");
+});
+
+test("un autre compte ChatGPT connecté depuis une autre session se distingue, un jeton renouvelé non", timeout, async t => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "octave-compte-partage-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const own = createModelAccess({}, await createModelAuth(directory)), other = await createModelAuth(directory);
+  const version = () => own.credentialVersion!("openai");
+  // Ce que Pi garde d'une connexion ChatGPT : pas de compte, mais un client émis à chaque connexion et repris au renouvellement.
+  const signIn = (clientId: string, token: string) => other.credentials.modify("openai", async () =>
+    ({ type: "oauth", access: `acces-${token}`, refresh: `renouvellement-${token}`, expires: Date.now() + 3_600_000, clientId, scopes: [] }));
+  const signedOut = version();
+  await signIn("client-du-premier-compte", "un");
+  const first = version();
+  assert.notEqual(first, signedOut);
+  await signIn("client-du-premier-compte", "deux");
+  assert.equal(version(), first);
+  await signIn("client-du-second-compte", "trois");
+  assert.notEqual(version(), first);
 });
 
 test("un refus tardif de l'ancien compte ne suspend pas le nouveau", timeout, async t => {
