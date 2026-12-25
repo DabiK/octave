@@ -27,6 +27,12 @@ export const localKernel: KernelLauncher = {
     // Même si spawn échoue de façon asynchrone, attendre close avant de libérer l’environnement.
     let failure: Error | undefined;
     child.on("error", error => { failure ??= error; });
+    // Un enfant os.fork() garde une copie des tubes : sans borne, close attendrait sa fin et la mort de Python passerait
+    // inaperçue. setImmediate laisse la boucle lire une dernière fois ce que Python avait écrit, même après un blocage.
+    child.once("exit", () => {
+      const bound = setTimeout(() => setImmediate(() => { child.stdout.destroy(); child.stderr.destroy(); }), 1_000);
+      child.once("close", () => clearTimeout(bound));
+    });
     const closed = new Promise<void>(resolve => child.once("close", () => resolve())).then(async () => {
       try {
         // Le daemon de la CLI est détaché de Bash. Fermer uniquement la session de ce Python.

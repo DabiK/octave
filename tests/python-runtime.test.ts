@@ -214,6 +214,19 @@ test("un crash rejette l'exécution en cours et se nettoie", { timeout: 10_000 }
   assertGone(runtime);
 });
 
+test("un noyau mort est constaté même si un enfant os.fork() garde ses tubes ouverts, sans perdre la sortie reçue", { timeout: 20_000, skip: process.platform === "win32" }, async t => {
+  let received = 0;
+  const runtime = await PythonRuntime.start(event => { if (event.event === "stdout" && event.id === "cell-2") received += event.text.length; });
+  const forked = await runtime.execute("import os, signal, time\npid = os.fork()\nif pid == 0:\n    time.sleep(60)\n    os._exit(0)\npid");
+  const child = Number(forked.result);
+  t.after(() => process.kill(child, "SIGKILL"));
+  await assert.rejects(runtime.execute("print('x' * 5_000_000, end='')\nos.kill(os.getpid(), signal.SIGKILL)"), /Python exited \(code=null, signal=SIGKILL\)/);
+  assert.equal(received, 5_000_000);
+  await runtime.close();
+  assertGone(runtime);
+  assert.doesNotThrow(() => process.kill(child, 0), "la fermeture n'a pas attendu l'enfant");
+});
+
 test("sorties fd sans propriétaire séparées et repr tronqué annoncé par le runtime upstream", { timeout: 10_000 }, async () => {
   const events: RuntimeEvent[] = [];
   const runtime = await PythonRuntime.start(event => events.push(event));
