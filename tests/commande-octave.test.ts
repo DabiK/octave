@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
@@ -1142,6 +1142,9 @@ test("setup:python compile les sources d'Octave, et une source modifiée ensuite
   // Faux uv : son .venv mène au vrai Python du dépôt.
   writeFileSync(join(tools, "uv"), `#!/bin/sh\n[ "$1" = venv ] && mkdir -p .venv/bin && ln -sf ${shellQuote(join(repo, ".venv/bin/python"))} .venv/bin/python\nexit 0\n`, { mode: 0o755 });
   writeFileSync(source, "valeur = 1\n");
+  // compileall compare les dates à la seconde : la modification plus bas doit tomber dans une autre, même sur une machine rapide.
+  const before = new Date(Date.now() - 60_000);
+  utimesSync(source, before, before);
   const setup = spawnSync(process.execPath, [join(root, "scripts/setup-python.ts")], { cwd: root, encoding: "utf8", env: { PATH: [tools, "/usr/bin", "/bin"].join(delimiter) } });
   assert.equal(setup.status, 0, setup.stderr);
   // Comme un kernel : le cache se lit et ne s'écrit jamais. `-v` dit d'où vient le module.
