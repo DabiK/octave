@@ -526,10 +526,20 @@ export class AgentSession {
     } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 
-  /** Pendant de `restorePython`, pour un point de reprise. */
-  private async copyPython(directory: string, signal: AbortSignal): Promise<void> {
-    const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
-    const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, signal, resumeCell);
+  /**
+   * Pendant de `restorePython`, pour un point de reprise. Trop longue, la copie est interrompue. Si une tâche de fond retient
+   * encore Python au bout du délai, l'interrompre le ferait tuer : l'hôte renonce, et la copie s'annule quand vient son tour.
+   */
+  private async copyPython(directory: string, timeoutMs: number): Promise<void> {
+    const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False", path = JSON.stringify(directory);
+    const stop = new AbortController();
+    let started = false;
+    const cell = await this.runtime.execute(`${forkImport}\ntry:\n    if __import__("os").path.isdir(${path}):\n        __import__("rlm").emit({"application/vnd.octave.copy+json": True})\n        _harness_fork.snapshot_for_resume(${path}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`,
+      stop.signal, { ...resumeCell, yieldMs: timeoutMs, onDisplay() { started = true; } });
+    if (cell.status === "running") {
+      if (started) stop.abort();
+      throw new Error(started ? "Python state took too long to copy." : "Python is held by a background task.");
+    }
     if (cell.status !== "ok") throw new Error("Failed to copy Python state.");
   }
 
@@ -545,7 +555,7 @@ export class AgentSession {
         return (this.compaction?.resumeMessages(source) ?? source)
           .filter(m => m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted"));
       },
-      copyPython: (directory, signal) => this.copyPython(directory, signal),
+      copyPython: (directory, timeoutMs) => this.copyPython(directory, timeoutMs),
       published: generation => {
         const { receipt } = this.turn;
         if (receipt) store.save(Object.assign(receipt, { generation }));

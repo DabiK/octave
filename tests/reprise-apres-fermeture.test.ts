@@ -51,7 +51,7 @@ function setup(t: TestContext) {
     finally { rmSync(root, { recursive: true, force: true }); }
   });
   const load = (id?: string, cwd = process.cwd()) => loadResume(root, cwd, id);
-  async function start(stream: StreamFn, options: SessionOptions = {}, mode: "chat" | "one-shot" = "chat") {
+  async function start(stream: StreamFn, options: SessionOptions = {}, mode: "chat" | "one-shot" = "chat", timeoutMs?: number) {
     const from = options.resume?.transcript;
     const model = from?.model ?? selector;
     const log = new SessionLog({ cwd: options.cwd, root, model, mode, resumedFrom: from?.sessionId, subagents: options.subagents ?? from?.subagents,
@@ -60,7 +60,7 @@ function setup(t: TestContext) {
     const close = async () => { try { await session?.close(); } finally { log.finish("finished"); } };
     cleanup.push(close);
     session = await AgentSession.start({ ...catalog, stream }, model, undefined, { resourceDiscovery: "none", onAgent: log.onAgent,
-      ...(mode === "chat" ? { resumeSave: { directory: log.directory, sessionId: log.identity.sessionId } } : {}), ...options,
+      ...(mode === "chat" ? { resumeSave: { directory: log.directory, sessionId: log.identity.sessionId, timeoutMs } } : {}), ...options,
       onTrace(event) { log.onTrace(event); options.onTrace?.(event); } });
     const events = (): SessionEvent[] => readFileSync(log.path, "utf8").trim().split("\n").map(line => JSON.parse(line));
     return { session, log, close, events, id: log.identity.sessionId, resumeDir: join(log.directory, "resume") };
@@ -1244,6 +1244,23 @@ test("une demande entre deux sauvegardes manquées reste récupérable", limit, 
   const base = await load(old.id);
   assert.match(JSON.stringify(base.transcript.messages), /message intermédiaire/);
   assert.equal(base.pending?.prompt, "dernier message");
+});
+
+test("une sauvegarde renonce sans tuer Python retenu par une tâche de fond", { timeout: 25_000 }, async t => {
+  const { start } = setup(t);
+  const codes = [`import asyncio, time
+trace = []
+async def bloquer():
+    await asyncio.sleep(0)
+    time.sleep(6)
+    trace.append("finie")
+tache = asyncio.create_task(bloquer())`, "await tache\nprint(trace)"];
+  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), {}, "chat", 300);
+  assert.equal(await old.session.runTurn("Lance la tâche"), "FIN");
+  assert.deepEqual(old.events().filter(event => event.type === "resume_save_failed").map(event => event.data.transcriptSaved), [true]);
+  const last = old.events().findLast(event => event.type === "resume_saved")!;
+  assert.deepEqual([last.data.python, last.data.skipped], ["python", ["tache"]], "libre de nouveau, Python est copié");
+  assert.match(JSON.stringify(old.session.agent.state.messages), /finie/);
 });
 
 test("un réglage changé avant de poursuivre une demande interrompue ne la fait pas oublier", limit, async t => {

@@ -20,7 +20,7 @@ export interface ResumeHost {
   settings(): ResumeSettings;
   /** Transcript à reprendre, compaction appliquée. */
   messages(): AgentMessage[];
-  copyPython(directory: string, signal: AbortSignal): Promise<void>;
+  copyPython(directory: string, timeoutMs: number): Promise<void>;
   published(generation: string): void;
   trace(event: TraceEvent): void;
 }
@@ -177,7 +177,7 @@ export class ResumeSaver {
         this.changes = undefined;
         const release = kind === "idle" ? widgets?.holdDeliveries() : undefined;
         try {
-          await host.copyPython(directory, AbortSignal.timeout(this.options.timeoutMs ?? 30_000));
+          await host.copyPython(directory, this.options.timeoutMs ?? 30_000);
           // Sans tableau actif, les widgets d'une reprise sont réécrits tels quels.
           const saved = widgets ? widgets.saved() : this.base?.widgets;
           captured = true;
