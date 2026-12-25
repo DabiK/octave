@@ -102,6 +102,9 @@ export class WidgetBoard {
   private emit?: (frame: WidgetFrame) => void;
   private wake?: () => void;
   private deliveryHolds = 0;
+  /** Dernier avis donné : widgets annoncés et autres lignes, puis celles à redire. */
+  private given: { pending: string[]; lines: string[] } = { pending: [], lines: [] };
+  private readonly returned: string[] = [];
   /** Dernier rappel du modèle dû à un clic, au repos ou pendant un tour. */
   private lastWake = -Infinity;
   private readonly onShown?: (event: WidgetShown) => void;
@@ -256,7 +259,7 @@ export class WidgetBoard {
   }
 
   notice(): string | undefined {
-    const notices: string[] = [];
+    const notices: string[] = this.returned.splice(0), pending = [...this.unread];
     if (this.unread.size) {
       const parts = [...this.unread].map(id => {
         const entry = this.entries.get(id);
@@ -264,7 +267,7 @@ export class WidgetBoard {
       });
       this.unread.clear();
       this.woken.clear();
-      notices.push(`[Widget event pending · ${parts.join(", ")} · use w.events() or await w.next_event() on the handle. w.on(name, f) handles events independently, even after your turn]`);
+      notices.unshift(`[Widget event pending · ${parts.join(", ")} · use w.events() or await w.next_event() on the handle. w.on(name, f) handles events independently, even after your turn]`);
     }
     for (const entry of this.entries.values()) {
       if (entry.faults.size) {
@@ -280,7 +283,14 @@ export class WidgetBoard {
         entry.overflow = 0;
       }
     }
+    this.given = { pending, lines: pending.length ? notices.slice(1) : notices };
     return notices.length ? notices.join("\n") : undefined;
+  }
+
+  /** L'appel qui portait le dernier avis a échoué : le suivant le redit, avec le compte d'événements du moment. */
+  returnNotice() {
+    this.announce(this.given.pending);
+    this.returned.push(...this.given.lines);
   }
 
   /**

@@ -112,6 +112,29 @@ test("Un événement de widget non lu s'annonce au prochain appel du modèle", t
   assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
 });
 
+test("Un clic annoncé à un appel en échec s'annonce de nouveau à l'appel suivant", timeout, async t => {
+  const contexts: string[] = [];
+  const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, undefined, undefined, `assert [e["name"] for e in w.events()] == ["clic", "clic"]`, undefined];
+  const session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
+    contexts.push(JSON.stringify(context.messages));
+    const script = scripts.shift();
+    if (contexts.length !== 3) return reply(model, script);
+    void options?.onResponse?.({ status: 401, headers: {} }, model);
+    throw new Error("Unauthorized");
+  } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  let id = "";
+  session.widgets!.connect(frame => { if (frame.op === "open") id = frame.widget.id; });
+  await session.runTurn("montrer");
+  session.widgets!.deliver(id, "clic", null);
+  await assert.rejects(session.runTurn("échoue"));
+  // Un second clic entre-temps : un seul avis, avec le compte du moment.
+  session.widgets!.deliver(id, "clic", null);
+  await session.runTurn("réessaie");
+  assert.deepEqual(contexts.map(context => context.match(/Widget event pending · [\w-]+ \(\d\)/g)), [null, null, [`Widget event pending · ${id} (1)`], [`Widget event pending · ${id} (2)`], null]);
+  assert.equal(session.runtime.captureHistory().outputs.at(-1)?.[1].status, "ok");
+});
+
 test("Un clic sans gestionnaire reçu entre deux tours s'annonce au premier appel du tour suivant", timeout, async t => {
   const contexts: string[] = [];
   const scripts = [`w = await ui.show("<button>ok</button>", title="Choix")`, undefined, `assert [e["name"] for e in w.events()] == ["clic"]`, undefined];
