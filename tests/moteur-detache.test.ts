@@ -304,10 +304,34 @@ test("une relecture dépasse la borne et les pairs lents ou fermés quittent le 
   assert.equal(slow.closed, undefined);
   broken.bytes = fast.bytes = 0;
   broken.broken = true;
+  log.error("d".repeat(1024));
+  assert.equal(slow.closed, undefined, "la relecture encore en file n'est pas un retard");
+  fast.bytes = 0;
   log.error("direct");
   assert.deepEqual(slow.closed, { code: 1008, reason: "Client too slow." });
   assert.deepEqual(broken.closed, { code: 1011, reason: "Could not send message." });
   assert.deepEqual(fast.events(), events());
+});
+
+test("un client sain n'est pas coupé parce que sa relecture est encore en file", async t => {
+  const { log } = journal(t);
+  for (let i = 0; i < 10; i++) log.error("journal à rejouer");
+  const question = { type: "question", id: "q1", text: "On continue ?", options: ["oui", "non"] };
+  const user = { connect() {}, pending: () => [question] };
+  const hub = new EngineHub({ closed: false, async runTurn() { return ""; }, interrupt() {}, user } as never, log, { maxBufferedBytes: 1024 });
+  t.after(() => hub.close("Fin de l’essai."));
+  hub.bindControl({ async settings() { return { available: true }; } } as never);
+  const peer = new Peer();
+  hub.attach(peer);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(peer.bytes > 1024);
+  assert.deepEqual(peer.frames.slice(-3).map(frame => frame.type), ["live", "user", "settings"]);
+  // Ce qui a quitté la file ne revient pas en franchise : une fois la relecture lue, seul le direct remplit la file.
+  peer.bytes = 0;
+  log.error("d".repeat(1024));
+  assert.equal(peer.closed, undefined);
+  log.error("direct");
+  assert.deepEqual(peer.closed, { code: 1008, reason: "Client too slow." });
 });
 
 test("un refus de modèle et un échec avant le premier message gardent leur portée", async t => {
