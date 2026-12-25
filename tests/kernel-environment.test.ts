@@ -144,6 +144,30 @@ test("hôte tué par SIGKILL : le lancement suivant efface ses dossiers, jamais 
   assert.deepEqual([...alive.directories, ...next.directories].filter(existsSync), []);
 });
 
+for (const end of ["SIGHUP au groupe du terminal", "SIGQUIT au groupe du terminal", "process.exit", "exception non rattrapée"]) {
+  test(`hôte disparu sans fermer (${end}) : son Python et ses commandes disparaissent aussi`, posix, async t => {
+    const home = await mkdtemp(join(tmpdir(), "harness-hote-disparu-"));
+    const code = `import { PythonRuntime } from ${JSON.stringify(resolve("src/python-runtime.ts"))};
+const runtime = await PythonRuntime.start();
+const cell = await runtime.execute("import os, subprocess\\nfrom harness_process import process\\njob = await process.start('sleep 60')\\nchild = subprocess.Popen(['sleep', '60'])\\nready, told = os.pipe()\\nforked = os.fork()\\nif not forked:\\n    os.write(told, b'1')\\n    import time; time.sleep(60); os._exit(0)\\nos.read(ready, 1)\\nprint(os.getpid(), job.pid, child.pid, forked)");
+console.log(cell.stdout);
+process.stdin.once("data", () => { if (${end === "process.exit"}) process.exit(); throw new Error("panne voulue"); });`;
+    // Comme un shell : Octave a son propre groupe, que le terminal signale en entier.
+    const host = spawn(process.execPath, ["--input-type=module", "-e", code], { detached: true, env: { ...process.env, HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
+    const [line] = await once(host.stdout, "data");
+    const [python, command, child, forked] = String(line).trim().split(" ").map(Number) as [number, number, number, number];
+    t.after(async () => {
+      for (const pid of [host.pid!, python, -command, child, forked]) try { process.kill(pid, "SIGKILL"); } catch { /* Déjà fini. */ }
+      await rm(home, { recursive: true, force: true });
+    });
+    if (end.startsWith("SIG")) process.kill(-host.pid!, end.split(" ")[0] as NodeJS.Signals);
+    else host.stdin.write("fin");
+    await once(host, "exit");
+    // Un programme lancé sans bash() ne répond qu'au signal du terminal, qu'il reçoit comme avant.
+    await until(() => gone(python) && gone(command) && (!end.startsWith("SIG") || gone(child) && gone(forked)));
+  });
+}
+
 test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part avec ce processus", posix, async t => {
   const home = await mkdtemp(join(tmpdir(), "harness-pid-reutilise-"));
   t.after(() => rm(home, { recursive: true, force: true }));

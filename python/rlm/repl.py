@@ -1764,6 +1764,14 @@ def main() -> None:
     if hasattr(signal, "pthread_sigmask"):
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
     signal.signal(signal.SIGINT, _sigint_handler)
+    # A closed terminal (or Ctrl+\) signals its whole process group. Dying with the host
+    # would orphan the commands the kernel started: outlive it, so that the host closes
+    # the kernel or the owner watchdog ends it. A handler, unlike SIG_IGN, is not
+    # inherited by the programs a cell runs; a bare fork gets the default back.
+    for name in ("SIGHUP", "SIGQUIT"):
+        if hangup := getattr(signal, name, None):
+            signal.signal(hangup, lambda *_: None)
+            os.register_at_fork(after_in_child=functools.partial(signal.signal, hangup, signal.SIG_DFL))
     file_guard.install()
     threading.Thread(target=_read_requests, args=(stdin_fd, queue, user_module.__dict__), daemon=True).start()
 
