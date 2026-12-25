@@ -17,6 +17,7 @@ import type { EngineMessage } from "../src/engine/protocol.ts";
 import { EnginePythons } from "../src/engine/pythons.ts";
 import { depositEvent } from "../src/event-inbox.ts";
 import { createModelAccess } from "../src/models.ts";
+import { PythonRuntime } from "../src/python-runtime.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
 
@@ -200,6 +201,31 @@ test("un worker fermé garde l'aperçu de ses variables", timeout, async t => {
   await assert.rejects(pythons.detail("child:1", { name: "notes", path: [], offset: 0 }, AbortSignal.timeout(5000)), /Python kernel closed\. Only the preview saved at shutdown/);
   // Un nouvel agent du même nom (reprise) repart d'un Python vivant.
   pythons.attach("child:1", session.agent, session.runtime);
+  assert.equal((await pythons.list("child:1", AbortSignal.timeout(5000))).closed, false);
+});
+
+test("un worker arrêté ou en échec est libéré à la fin de son Python, sans toucher à l'aperçu d'un worker fermé normalement", timeout, async t => {
+  const { session } = await python(t);
+  const started = await Promise.all([PythonRuntime.start(), PythonRuntime.start()]);
+  t.after(() => Promise.all(started.map(runtime => runtime.close())));
+  const [stopped, finished] = started as [PythonRuntime, PythonRuntime];
+  const pythons = new EnginePythons();
+  pythons.attach("child:1", session.agent, stopped);
+  pythons.attach("child:2", session.agent, finished);
+  assert.equal((await finished.execute("trouvaille = 42")).status, "ok");
+  // Seul un worker qui aboutit passe par `capture` avant la fermeture de son Python.
+  await pythons.capture("child:2", session.agent, finished, AbortSignal.timeout(5000));
+  await Promise.all(started.map(runtime => runtime.close()));
+  assert.deepEqual([...pythons["live"].keys()], [], "ni l'agent ni son fil ne restent en mémoire");
+  await assert.rejects(pythons.list("child:1", AbortSignal.timeout(5000)), /No known Python kernel for this agent\./);
+  const saved = await pythons.list("child:2", AbortSignal.timeout(5000));
+  assert.deepEqual([saved.closed, saved.variables.find(row => row.name === "trouvaille")?.preview], [true, "42"]);
+  // Un nom repris par un autre Python avant la fin de l'ancien garde le nouveau.
+  const old = await PythonRuntime.start();
+  t.after(() => old.close());
+  pythons.attach("child:1", session.agent, old);
+  pythons.attach("child:1", session.agent, session.runtime);
+  await old.close();
   assert.equal((await pythons.list("child:1", AbortSignal.timeout(5000))).closed, false);
 });
 
