@@ -227,6 +227,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               pending.delete(id);
               entry.resolve({ ok: true });
             }
+            // Le texte est arrivé : envoyé de nouveau, il est une autre demande.
+            const { items, save } = draftsFor(lineageId ?? sessionId!);
+            for (const [text, kept] of items) if (kept === id) {
+              items.delete(text);
+              save();
+              // Remis en file faute de confirmation, il vient de l'avoir : le laisser partir lancerait un second tour.
+              if (!match && queued?.text === text) { queued.resolve({ ok: true }); queued = undefined; }
+            }
           }
         }
         break;

@@ -700,13 +700,95 @@ test("le renvoi explicite du brouillon incertain conserve son identifiant", asyn
   h.client.close();
 });
 
-test("deux reprises web et un autre envoi préservent la clé incertaine", async t => {
+/** `sessionStorage` d'un onglet, commun aux clients successifs du test. */
+function tabStorage(t: TestContext): void {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const items = new Map<string, string>();
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => items.set(key, value), removeItem: (key: string) => items.delete(key),
   } });
   t.after(() => { if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor); else Reflect.deleteProperty(globalThis, "sessionStorage"); });
+}
+
+test("un texte dont la confirmation arrive en retard repart comme une nouvelle demande", async () => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const late = h.client.send("continue");
+  const id = h.last().sent[0]!.id;
+  h.advance(10000);
+  assert.deepEqual(await late, { ok: false, reason: UNCONFIRMED, uncertain: true });
+  h.last().frame(event(1, "request_accepted", { requestId: id }));
+  void h.client.send("continue");
+  assert.notEqual(h.last().sent[1]!.id, id, "sous l'ancien identifiant, le moteur y verrait un doublon et ne lancerait rien");
+  h.client.close();
+});
+
+test("un texte confirmé par la relecture d'une page rechargée est neuf, même après une reprise de la session", async t => {
+  tabStorage(t);
+  const left = harness();
+  left.client.start();
+  goLive(left.last());
+  void left.client.send("continue");
+  const id = left.last().sent[0]!.id;
+  left.client.close();
+  const reloaded = harness();
+  reloaded.client.start();
+  reloaded.last().open();
+  reloaded.last().frame(hello());
+  reloaded.last().frame(event(1, "request_accepted", { requestId: id }));
+  reloaded.last().frame({ type: "live", seq: 1 });
+  reloaded.client.close();
+  // Le journal de la reprise ne répète pas la confirmation : le stockage de l'onglet doit l'avoir retenue.
+  const resumed = harness();
+  resumed.client.start();
+  resumed.last().open();
+  resumed.last().frame(hello({ sessionId: "s2" }));
+  resumed.last().frame(event(1, "session_resumed", { from: "s1", lineageId: "s1" }, { sessionId: "s2" }));
+  resumed.last().frame({ type: "live", seq: 1 });
+  void resumed.client.send("continue");
+  assert.notEqual(resumed.last().sent[0]!.id, id);
+  resumed.client.close();
+});
+
+test("un renvoi en file est confirmé par la relecture sans lancer un second tour", async () => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const first = h.client.send("continue");
+  const id = h.last().sent[0]!.id;
+  h.advance(10000);
+  assert.equal((await first).ok, false);
+  h.last().close();
+  const retry = h.client.send("continue");
+  h.advance(500);
+  h.last().open();
+  h.last().frame(hello({ activity: "turn" }));
+  h.last().frame(event(1, "request_accepted", { requestId: id }));
+  h.last().frame({ type: "live", seq: 1 });
+  assert.deepEqual(h.last().sent, [], "la demande est déjà arrivée : un nouvel identifiant la lancerait une seconde fois");
+  assert.deepEqual(await retry, { ok: true });
+  assert.equal(h.client.queued, false);
+
+  // Écrit alors que le premier attend encore son issue, le même texte est une seconde demande.
+  const waiting = h.client.send("encore"), known = h.last().sent[0]!.id;
+  h.last().close();
+  const other = h.client.send("encore");
+  h.advance(500);
+  h.last().open();
+  h.last().frame(hello({ activity: "turn" }));
+  h.last().frame(event(2, "request_accepted", { requestId: known }));
+  h.last().frame({ type: "live", seq: 2 });
+  assert.deepEqual(await waiting, { ok: true });
+  assert.equal(h.last().sent.length, 1);
+  assert.notEqual(h.last().sent[0]!.id, known);
+  h.last().frame({ type: "ack", id: h.last().sent[0]!.id, ok: true });
+  assert.deepEqual(await other, { ok: true });
+  h.client.close();
+});
+
+test("deux reprises web et un autre envoi préservent la clé incertaine", async t => {
+  tabStorage(t);
   const a = harness();
   a.client.start();
   goLive(a.last());
