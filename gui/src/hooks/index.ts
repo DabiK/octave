@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { parseSlash } from "../lib/commands.ts";
 import { restoredDraft } from "../lib/format.ts";
 import type { Launcher } from "../protocol/launcher.ts";
 import { historySegments, lineageTitle, loadLineage } from "../store/lineage.ts";
-import type { HistorySegment, Lineage } from "../store/lineage.ts";
+import type { HistorySegment } from "../store/lineage.ts";
 import type { Store, Subscription } from "../store/store.ts";
 
 /** Redessine le composant à chaque notification du store. Les vues lisent ensuite `store.state`. */
@@ -101,8 +101,8 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
  * `title` : le premier message de la conversation. Un fil incomplet est relu quand `retry` change (retour du direct).
  */
 export function useLineage(launcher: Launcher | undefined, from: string | undefined, self?: string, retry?: unknown): { history: HistorySegment[]; note?: string; title?: string } {
-  const [read, setRead] = useState<{ from: string; lineage: Lineage }>();
-  const incomplete = read?.from === from && read?.lineage.missing !== undefined;
+  const [read, setRead] = useState<{ from: string; history: HistorySegment[]; note?: string; title?: string }>();
+  const incomplete = read?.from === from && read?.note !== undefined;
   // Une nouvelle lecture seulement quand `retry` change pendant que le fil est incomplet.
   const [attempt, setAttempt] = useState(0);
   const lastRetry = useRef(retry);
@@ -113,12 +113,12 @@ export function useLineage(launcher: Launcher | undefined, from: string | undefi
   useEffect(() => {
     if (!launcher || !from) return;
     let current = true;
-    void loadLineage(id => launcher.journal(id), from, undefined, self).then(lineage => { if (current) setRead({ from, lineage }); });
+    // Seuls les fils relus restent en mémoire : les journaux bruts (jusqu'à 8 Mio par session) ne servent plus.
+    void loadLineage(id => launcher.journal(id), from, undefined, self).then(lineage => {
+      if (current) setRead({ from, history: historySegments(lineage), note: lineage.missing, title: lineageTitle(lineage) });
+    });
     return () => { current = false; };
   }, [launcher, from, self, attempt]);
-  const lineage = launcher && from && read?.from === from ? read.lineage : undefined;
-  const history = useMemo(() => lineage ? historySegments(lineage) : [], [lineage]);
   if (!launcher || !from) return { history: [] };
-  if (!lineage) return { history: [], note: "Loading thread before resuming…" };
-  return { history, ...(lineage.missing ? { note: lineage.missing } : {}), ...(lineageTitle(lineage) ? { title: lineageTitle(lineage) } : {}) };
+  return read?.from === from ? read : { history: [], note: "Loading thread before resuming…" };
 }
