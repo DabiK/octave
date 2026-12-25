@@ -388,6 +388,22 @@ for _ in range(3): assert (await wait_any(b, fini)).source is fini
 assert [e["value"] for e in b.events()] == ["B"]`);
 });
 
+test("Un délai nul rend l'événement de widget déjà reçu", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  session.widgets!.connect(frame => { if (frame.op === "open") for (const n of [1, 2]) session.widgets!.deliver(frame.widget.id, "clic", n); });
+  const cell = await session.runtime.execute(`import asyncio
+a, b = await ui.show("<p>a</p>"), await ui.show("<p>b</p>")
+fini = asyncio.get_running_loop().create_future()
+fini.set_result("prêt")
+lus = [await a.next_event(timeout=0) for _ in range(3)]
+assert [e and e["value"] for e in lus] == [1, 2, None], lus
+courses = [await wait_any(a, b, fini, timeout=0) for _ in range(3)]
+assert [(e.source, e.result if e.source is fini else e.result["value"]) for e in courses] == [(b, 1), (b, 2), (fini, "prêt")], courses
+assert await wait_any(a, b, timeout=0) is None`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+});
+
 // La page répond à w.pin par un clic, et l'appel synchrone bloque la boucle Python : l'hôte a remis l'événement, mais la
 // cellule ne l'a pas encore vu quand le délai expire ou que l'annulation tombe.
 test("Un événement qui croise l'expiration ou l'annulation d'une attente est rendu ou reste à lire", timeout, async t => {
