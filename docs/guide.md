@@ -563,6 +563,7 @@ Les tests utilisent des transports modèle contrôlés avec la boucle Pi et de v
 | :--- | :--- |
 | [`src/cli.ts`](../src/cli.ts) · [`src/chat.ts`](../src/chat.ts) | Lancement, conversation et commandes |
 | [`src/session.ts`](../src/session.ts) · [`python/harness_task.py`](../python/harness_task.py) | Agents, délégation, forks et remises |
+| [`src/resume-saver.ts`](../src/resume-saver.ts) · [`src/session-resume.ts`](../src/session-resume.ts) | Points de reprise : quand les publier, puis leurs fichiers et leur relecture |
 | [`src/repl-tool.ts`](../src/repl-tool.ts) · [`src/python-runtime.ts`](../src/python-runtime.ts) | Outil Pi et transport vers le Python persistant |
 | [`src/agent-resources.ts`](../src/agent-resources.ts) | Découverte des consignes et skills |
 | [`tools/bench/`](../tools/bench/) · [`tools/bench-code/`](../tools/bench-code/) | Comparateurs documentaires et de code, séparés du lancement ordinaire |
