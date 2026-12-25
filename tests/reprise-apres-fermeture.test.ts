@@ -393,8 +393,8 @@ test("le budget total garde les variables qui y tiennent", limit, () => {
   const script = [
     "import json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
     "cfg = {'k': 1}", "ns = {'cfg': cfg, **{f't{i}': {'cfg': cfg, 'blob': bytes([i]) * 10_000} for i in range(10)}}",
-    "folder = tempfile.mkdtemp()",
-    "result = repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'), max_bytes=64 * 1024, max_variable_bytes=16 * 1024)",
+    "with tempfile.TemporaryDirectory() as folder:",
+    "    result = repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'), max_bytes=64 * 1024, max_variable_bytes=16 * 1024)",
     "print(json.dumps(result))",
   ].join("\n");
   const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
@@ -411,11 +411,11 @@ test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", 
     "import json, os, sys, tempfile, tracemalloc, types", "sys.path.insert(0, 'python')", "from rlm import repl",
     "def peak(count):",
     "    ns = {f't{k}': [{'id': i, 'nom': f'ligne {i}'} for i in range(5000)] for k in range(count)}",
-    "    folder = tempfile.mkdtemp()",
-    "    tracemalloc.start()",
-    "    repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'))",
-    "    top = tracemalloc.get_traced_memory()[1]",
-    "    tracemalloc.stop()",
+    "    with tempfile.TemporaryDirectory() as folder:",
+    "        tracemalloc.start()",
+    "        repl._snapshot_state(ns, os.path.join(folder, 'state.bin'), os.path.join(folder, 'manifest.json'))",
+    "        top = tracemalloc.get_traced_memory()[1]",
+    "        tracemalloc.stop()",
     "    return top",
     "print(json.dumps([peak(1), peak(10)]))",
   ].join("\n");
@@ -430,10 +430,11 @@ test("une donnée de la bibliothèque standard ne reçoit pas de copie de secour
   const script = [
     "import datetime, json, os, sys, tempfile", "sys.path.insert(0, 'python')", "from rlm import repl",
     "rows = [{'id': i, 'quand': datetime.datetime(2026, 1, 1) + datetime.timedelta(days=i)} for i in range(100)]",
-    "ns = {'rows': rows, 'evens': rows[::2]}", "folder = tempfile.mkdtemp()", "path = os.path.join(folder, 'state.bin')",
-    "repl._snapshot_state(ns, path, os.path.join(folder, 'manifest.json'))",
-    "with open(path, 'rb') as fh:", "    fh.read(len(repl._SNAPSHOT_MAGIC))",
-    "    keys = [key for key, _ in repl._read_snapshot_records(fh, repl.DEFAULT_SNAPSHOT_MAX_BYTES, repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)]",
+    "ns = {'rows': rows, 'evens': rows[::2]}",
+    "with tempfile.TemporaryDirectory() as folder:", "    path = os.path.join(folder, 'state.bin')",
+    "    repl._snapshot_state(ns, path, os.path.join(folder, 'manifest.json'))",
+    "    with open(path, 'rb') as fh:", "        fh.read(len(repl._SNAPSHOT_MAGIC))",
+    "        keys = [key for key, _ in repl._read_snapshot_records(fh, repl.DEFAULT_SNAPSHOT_MAX_BYTES, repl.DEFAULT_SNAPSHOT_MAX_VARIABLE_BYTES)]",
     "print(json.dumps(keys))",
   ].join("\n");
   const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
