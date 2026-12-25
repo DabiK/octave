@@ -127,9 +127,10 @@ Promise<{ credentials: CredentialStore; account(provider: string): string | unde
       delete(provider, options) { return locked(async () => { const data = read(); if (!visible(data[provider])) return; delete data[provider]; write(data); }, options); },
     };
     await credentials.list();
-    /** Compte ou clé en place, relu sur disque : une autre session a pu le changer. Un jeton renouvelé garde le même compte. */
+    /** Compte ou clé en place, relu sur disque : une autre session a pu le changer. Un jeton renouvelé garde le même compte.
+     *  La connexion ChatGPT d'`openai` ne nomme pas le compte : le client émis à chaque connexion en tient lieu. */
     const account = (provider: string) => {
-      try { const stored = visible(read()[provider]); return stored?.type === "oauth" ? String(stored.accountId ?? "") : stored?.key; }
+      try { const stored = visible(read()[provider]); return stored?.type === "oauth" ? String(stored.accountId ?? stored.clientId ?? "") : stored?.key; }
       catch { return undefined; }
     };
     return { credentials, account, oauthOnly, login: { agentName: "Harness", getDeviceId() {
