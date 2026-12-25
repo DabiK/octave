@@ -10,7 +10,7 @@ import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
 import { modelRetrySettings, parseSubagentsArgs } from "../src/cli-options.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
-import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY, withModelRetry } from "../src/model-retry.ts";
+import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY, providerFailure, RetryCoordinator, withModelRetry } from "../src/model-retry.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
 import { readPreferences, writePreferences } from "../src/preferences.ts";
 import { PythonRuntime } from "../src/python-runtime.ts";
@@ -318,8 +318,8 @@ test("les appels simultanés partagent les essais supplémentaires du fournisseu
 });
 
 /** Appels directs au transport surveillé, tous dans la même session. La fin du test libère ceux qui restent. */
-function issuing(t: TestContext, stream: StreamFn, policy: Parameters<typeof withModelRetry>[1] = fast) {
-  const send = withModelRetry(stream, policy), context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+function issuing(t: TestContext, stream: StreamFn, policy: Parameters<typeof withModelRetry>[1] = fast, coordinator?: RetryCoordinator) {
+  const send = withModelRetry(stream, policy, undefined, coordinator), context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
   const end = new AbortController();
   t.after(() => end.abort());
   return async (signal = end.signal) => (await send(access.resolve(selector), context, { signal })).result();
@@ -365,19 +365,103 @@ test("une limite de quota structurée arrête les essais au premier refus", time
   assert.equal(calls, 1);
 });
 
-test("après des pannes répétées un seul appel vérifie le retour du fournisseur", timeout, async () => {
-  const { withModelRetry } = await import("../src/model-retry.ts");
+/** Réponse que le test fait avancer. */
+function gated() {
+  const model = access.resolve(selector), events = createAssistantMessageEventStream(), final = message(model, text("ok"), "stop");
+  return { events,
+    begin() { events.push({ type: "start", partial: { ...final, content: [] } }); events.push({ type: "text_start", contentIndex: 0, partial: final }); },
+    finish() { events.push({ type: "done", reason: "stop", message: final }); events.end(); },
+    fail(errorMessage: string) { events.push({ type: "error", reason: "error", error: { ...message(model, [], "error"), errorMessage } }); events.end(); } };
+}
+/** Laisse à tout ce qui peut avancer sans horloge l'occasion de le faire. */
+const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+const until = async (reached: () => boolean) => {
+  for (const limit = Date.now() + 10_000; !reached(); await new Promise(resolve => setImmediate(resolve))) assert.ok(Date.now() < limit, `jamais atteint : ${reached}`);
+};
+
+/** Un fournisseur tombé, donc suspendu, puis revenu : ses réponses suivantes sont pilotées par le test, dans l'ordre des requêtes. */
+async function afterOutage(t: TestContext, baseDelayMs = 5) {
+  const answers: ReturnType<typeof gated>[] = [];
   let calls = 0;
-  const send = withModelRetry((model, _, options) => {
+  const coordinator = new RetryCoordinator(), policy = { ...fast, baseDelayMs };
+  const stream: StreamFn = (model, _, options) => {
     if (++calls <= 4) return failure(model, options, 503, "occupé");
-    return reply(model, text("ok"));
-  }, { ...fast, baseDelayMs: 5 });
-  const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
-  const issue = async () => (await send(access.resolve(selector), context, {})).result();
-  await issue();
-  assert.equal(calls, 4);
-  const responses = await Promise.all([issue(), issue(), issue()]);
-  assert.equal(calls, 5);
-  assert.equal(responses.filter(r => r.stopReason === "stop").length, 1);
-  assert.equal((await issue()).stopReason, "stop");
+    answers.push(gated());
+    return answers.at(-1)!.events;
+  };
+  const issue = issuing(t, stream, policy, coordinator);
+  assert.equal(providerFailure(await issue())?.retries, 3);
+  return { answers, issue, hurried: issuing(t, stream, { ...policy, timeoutMs: 100 }, coordinator) };
+}
+
+test("après des pannes répétées un seul appel vérifie le retour du fournisseur", timeout, async t => {
+  const { answers, issue } = await afterOutage(t);
+  const responses = Promise.all([issue(), issue(), issue()]);
+  await until(() => answers.length > 0);
+  await settle();
+  assert.equal(answers.length, 1, "une seule requête avant le verdict");
+  answers[0]!.finish();
+  await until(() => answers.length === 3);
+  for (const answer of answers.slice(1)) answer.finish();
+  assert.deepEqual((await responses).map(response => response.stopReason), ["stop", "stop", "stop"]);
+  const next = issue();
+  await until(() => answers.length === 4);
+  answers[3]!.finish();
+  assert.equal((await next).stopReason, "stop");
+});
+
+test("le premier fragment du contrôle libère les autres appels, puis ce contrôle redevient un appel ordinaire", timeout, async t => {
+  const { answers, issue } = await afterOutage(t);
+  const probe = issue(), others = Promise.all([issue(), issue()]);
+  await until(() => answers.length > 0);
+  answers[0]!.begin();
+  await until(() => answers.length === 3);
+  for (const answer of answers.slice(1)) answer.finish();
+  assert.deepEqual((await others).map(response => response.stopReason), ["stop", "stop"], "la génération du contrôle dure encore");
+  answers[0]!.fail("terminated");
+  await until(() => answers.length === 4);
+  answers[3]!.finish();
+  assert.equal((await probe).stopReason, "stop");
+});
+
+test("un contrôle interrompu passe la main à un seul appel en attente", timeout, async t => {
+  for (const sent of [false, true]) {
+    const { answers, issue } = await afterOutage(t), stop = new AbortController();
+    const probe = issue(stop.signal), others = Promise.all([issue(), issue()]);
+    if (sent) await until(() => answers.length > 0);
+    const taken = answers.length;
+    stop.abort();
+    assert.equal((await probe).stopReason, "aborted");
+    await until(() => answers.length > taken);
+    await settle();
+    assert.equal(answers.length, taken + 1, "une seule relève à la fois");
+    answers.at(-1)!.finish();
+    await until(() => answers.length === taken + 2);
+    answers.at(-1)!.finish();
+    assert.deepEqual((await others).map(response => response.stopReason), ["stop", "stop"]);
+  }
+});
+
+test("un contrôle raté fait échouer les appels en attente sans rien envoyer", timeout, async t => {
+  const { answers, issue } = await afterOutage(t, 50);
+  const responses = Promise.all([issue(), issue(), issue()]);
+  await until(() => answers.length > 0);
+  const failed = Date.now();
+  answers[0]!.fail("terminated");
+  const failures = (await responses).map(providerFailure);
+  assert.deepEqual(failures.map(failure => failure?.category), ["network", "network", "network"]);
+  for (const waiting of failures.slice(1)) assert.ok(waiting!.retryAt! >= failed + 200, "la date annoncée est celle du prochain contrôle");
+  assert.equal(answers.length, 1);
+});
+
+test("un appel en attente du contrôle garde son propre arrêt et son propre délai", timeout, async t => {
+  const { answers, issue, hurried } = await afterOutage(t), stop = new AbortController();
+  const probe = issue(), stopped = issue(stop.signal), late = hurried();
+  await until(() => answers.length > 0);
+  stop.abort();
+  assert.equal((await stopped).stopReason, "aborted");
+  assert.equal(providerFailure(await late)?.category, "timeout");
+  assert.equal(answers.length, 1);
+  answers[0]!.finish();
+  assert.equal((await probe).stopReason, "stop");
 });
