@@ -351,7 +351,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const current = socket;
       socket = undefined;
       try { current?.close(); } catch { /* Déjà fermé. */ }
-      for (const entry of pending.values()) { clearTimer(entry.timer); entry.resolve({ ok: false, reason: OFFLINE }); }
+      for (const entry of pending.values()) { clearTimer(entry.timer); entry.resolve({ ok: false, reason: LOST, uncertain: true }); }
       pending.clear();
       for (const entry of unconfirmed) entry.resolve({ ok: false, reason: UNCONFIRMED, uncertain: true });
       unconfirmed = [];
