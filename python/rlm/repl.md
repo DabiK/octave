@@ -69,7 +69,7 @@ Both paths end with an `error` event (`ename` `KeyboardInterrupt`) and `done` wi
 
 Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_restore_state` depuis une cellule.
 
-`_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Chaque nom a son propre pickle, dans l'ordre du namespace.
+`_snapshot_state` sérialise avec `dill` les noms publics du namespace, sauf `_ALWAYS_SKIP` et les noms exclus par l'appelant. Chaque nom a son propre pickle, dans l'ordre du namespace. Un nom fait seulement de données simples passe par le pickler C, plusieurs fois plus rapide, qui écrit la même chose ; au premier autre objet, `dill` reprend ce nom depuis le début.
 
 - **Liens :** un objet déjà sérialisé par un nom précédent n'est pas recopié. Le pickle porte une référence persistante vers lui (`persistent_id`), si bien qu'une instance reste instance de sa classe, que deux noms gardent leur alias et qu'une fonction rangée dans une liste reste la même.
 - **Objets enregistrés pour le partage :** un nom suivant ne peut désigner que trois sortes d'objets :
