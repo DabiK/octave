@@ -78,7 +78,7 @@ export function createEngineControl(options: {
   const setup = options.setup ?? createGondolinSetup();
   const sandbox = options.sandbox ?? { session: "local" };
   let check = options.check;
-  // Chaque changement d'accès périme les vérifications en cours : une réponse lente ne doit pas réécrire l'état d'après.
+  // Chaque changement d'accès ou de sandbox périme les lectures en cours : une réponse lente ne doit pas réécrire l'état d'après.
   let generation = 0;
   const stale = () => { generation++; check = undefined; };
   const session = (): AgentSession => {
@@ -101,7 +101,7 @@ export function createEngineControl(options: {
     } catch { return undefined; }
   };
   return {
-    setup,
+    setup: { prepare: (stop, onProgress) => setup.prepare(stop, onProgress).finally(() => { generation++; }), test: (profile, stop) => setup.test(profile, stop) },
     async settings() {
       const started = generation;
       const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;

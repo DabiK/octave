@@ -142,6 +142,8 @@ test("des réglages lus lentement n'écrasent jamais de plus récents", timeout,
   const real = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" });
   /** Lectures suspendues : chacune attend que le test la libère. */
   const slow = { denied: undefined as (() => void) | undefined, workers: undefined as (() => void) | undefined };
+  let ready = false;
+  const setup = { async status() { return [{ profile: "gondolin", ok: ready }]; }, async prepare() { ready = true; } };
   let holdWorkers = false;
   const access = { ...real,
     async verifyAccess(model: { provider: string }) {
@@ -157,7 +159,7 @@ test("des réglages lus lentement n'écrasent jamais de plus récents", timeout,
     configure({ model }: { model?: string }) { if (model) session.agent.state.model = real.resolve(model); } };
   const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return "fini"; } }, log);
   hub.bindControl(createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), routingHome: root,
-    signal: new AbortController().signal, setup: { async status() { return []; } } as never }));
+    signal: new AbortController().signal, setup: setup as never }));
   const peer = new Peer();
   hub.attach(peer);
   await until(() => slow.denied !== undefined);
@@ -179,6 +181,18 @@ test("des réglages lus lentement n'écrasent jamais de plus récents", timeout,
   slow.workers!();
   await until(() => peer.ack("b") !== undefined);
   assert.deepEqual(peer.of("settings").slice(-2).map(({ settings }) => settings.favoriteModels), [["openai/gpt-4.1-mini"], ["openai/gpt-4.1-mini"]]);
+
+  // Une préparation de la sandbox finie pendant l'attente : la lecture d'avant ne la dit plus absente.
+  holdWorkers = true;
+  slow.workers = undefined;
+  hub.handle(peer, JSON.stringify({ type: "settings", id: "e" }));
+  await until(() => slow.workers !== undefined);
+  hub.handle(peer, JSON.stringify({ type: "sandbox_prepare", id: "f" }));
+  const count = peer.of("settings").length;
+  await until(() => peer.of("settings").length > count);
+  slow.workers!();
+  await until(() => peer.ack("e") !== undefined);
+  assert.deepEqual(peer.of("settings").slice(-2).map(({ settings }) => settings.sandbox?.checks[0]?.ok), [true, true]);
 });
 
 test("une clé enregistrée débloque les envois sans entrer dans le journal", timeout, async t => {
