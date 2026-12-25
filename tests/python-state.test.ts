@@ -5,6 +5,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { currentDirectory } from "../src/agent-environment.ts";
 import { PythonRuntime } from "../src/python-runtime.ts";
 import { inspectPythonNames } from "../src/python-state.ts";
 
@@ -163,4 +164,19 @@ test("snapshot de noms : un arrêt pendant l'attente interrompt encore la lectur
   assert.equal(interrupted(), true);
   await Promise.all([assert.rejects(reading, /ARRÊT-RÉEL/), free()]);
   assert.equal((await runtime.execute("await tache\nfond")).result, "'fini'", "la tâche de fond n'est pas touchée");
+});
+
+test("dossier courant : un Python retenu ne bloque pas l'appel au modèle", { timeout: 20_000 }, async t => {
+  const { runtime, interrupted, seen, free } = await heldPython(t);
+  const stop = new AbortController();
+  let freed = false;
+  const fallback = setTimeout(() => { freed = true; void free(); }, 5_000);
+  t.after(() => clearTimeout(fallback));
+  assert.equal(await currentDirectory(runtime, false, stop.signal), null);
+  assert.equal(freed, false, "la réponse arrive pendant que Python est encore retenu");
+  stop.abort();
+  assert.equal(interrupted(), false);
+  await free();
+  assert.deepEqual(seen(), []);
+  assert.equal(await currentDirectory(runtime, false), runtime.cwd, "le dossier revient dès que Python est libre");
 });
