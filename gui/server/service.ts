@@ -194,6 +194,7 @@ export async function runService(options: ServiceOptions = {}): Promise<number> 
     else done();
   });
   process.on("disconnect", () => { /* Le lanceur est parti : le service reste. */ });
+  process.stderr.on("error", () => { /* service.log refuse une ligne (disque plein) : elle est perdue, pas les sessions. */ });
   try {
     const service = await startService(options);
     if (!service) { note("already running"); await tell({ ready: true }); return 0; }
