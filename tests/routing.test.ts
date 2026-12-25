@@ -59,6 +59,42 @@ test("Arena synchronise une seule fois, réutilise le cache et conserve le derni
   );
 });
 
+test("un instantané Arena de la veille sert aussitôt pendant un seul rafraîchissement en arrière-plan", { timeout: 5000 }, async (t) => {
+  const root = dir(t);
+  const file = join(root, "cache.json");
+  const old = { ...sample(), fetched: Date.now() - 25 * 3600_000 };
+  const loads: { resolve(data: Snapshot): void; reject(error: Error): void }[] = [];
+  const load = () => new Promise<Snapshot>((resolve, reject) => loads.push({ resolve, reject }));
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  writeFileSync(file, JSON.stringify(old));
+  const cache = new ArenaCache(file, load);
+  const views = await Promise.all([cache.get(), cache.get(), new ArenaCache(file, load).get()]);
+  for (const view of views) assert.deepEqual(view, { data: old, status: "stale" });
+  assert.equal(loads.length, 1);
+
+  // Un rejet tardif laisse l'instantané en place et n'est pas retenté avant le délai.
+  loads[0]!.reject(Error("timeout"));
+  await turn();
+  assert.deepEqual(await cache.get(), { data: old, status: "stale" });
+  assert.equal(loads.length, 1);
+
+  const next = new ArenaCache(file, load);
+  assert.equal((await next.get()).status, "stale");
+  assert.equal(loads.length, 2);
+  const data = { ...sample(), revision: "b".repeat(40) };
+  loads[1]!.resolve(data);
+  while ((await next.get()).status === "stale") await turn();
+  assert.deepEqual(await next.get(), { data, status: "fresh" });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), data);
+  assert.equal(loads.length, 2);
+
+  // Sans aucun instantané, la première décision attend toujours le chargement.
+  const first = new ArenaCache(join(root, "vide.json"), load).get();
+  assert.equal(await Promise.race([first, turn().then(() => "en attente")]), "en attente");
+  loads[2]!.resolve(data);
+  assert.deepEqual(await first, { data, status: "fresh" });
+});
+
 test("Arena refuse une page incomplète et les révisions mélangées, sans transmettre de mission", async () => {
   for (const mode of ["ok", "missing", "revision", "duplicate", "total"]) {
     const fake: typeof fetch = async (url) => {

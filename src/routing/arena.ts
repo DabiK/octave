@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -113,7 +114,7 @@ export async function fetchArena(request = fetch): Promise<Snapshot> {
 }
 
 /** One refresh per process and cache file. A failed fetch never replaces a valid snapshot. */
-const pending = new Map<string, Promise<ArenaView>>();
+const pending = new Map<string, Promise<Snapshot | undefined>>();
 export class ArenaCache {
   private file: string;
   private load: () => Promise<Snapshot>;
@@ -125,26 +126,34 @@ export class ArenaCache {
   }
   async get(): Promise<ArenaView> {
     if (this.last && Date.now() < this.retryAt) return this.last;
+    let old: Snapshot | undefined;
+    try {
+      // Lecture synchrone : deux appels simultanés trouvent le même chargement en cours.
+      old = validate(JSON.parse(readFileSync(this.file, "utf8")));
+    } catch {
+      /* cold or damaged cache */
+    }
+    if (old && Date.now() - old.fetched < 86400_000) return this.keep({ data: old, status: "fresh" });
     const running = pending.get(this.file) ?? this.refresh().finally(() => pending.delete(this.file));
     pending.set(this.file, running);
-    const view = await running;
+    const view = running.then((data) =>
+      this.keep(data ? { data, status: "fresh" } : old ? { data: old, status: "stale" } : { status: "offline" }),
+    );
+    // Un serveur muet ne retient pas la délégation : le dernier classement connu suffit, le nouveau sert dès son arrivée.
+    return old ? { data: old, status: "stale" } : view;
+  }
+  private keep(view: ArenaView): ArenaView {
     this.last = view;
     this.retryAt = view.status === "fresh" ? view.data!.fetched + 86400_000 : Date.now() + 300_000;
     return view;
   }
-  private async refresh(): Promise<ArenaView> {
-    let old: Snapshot | undefined;
-    try {
-      old = validate(JSON.parse(await readFile(this.file, "utf8")));
-    } catch {
-      /* cold or damaged cache */
-    }
-    if (old && Date.now() - old.fetched < 86400_000) return { data: old, status: "fresh" };
+  /** Never rejects: a caller already served by the old snapshot no longer awaits it. */
+  private async refresh(): Promise<Snapshot | undefined> {
     let data: Snapshot;
     try {
       data = validate(await this.load());
     } catch {
-      return old ? { data: old, status: "stale" } : { status: "offline" };
+      return undefined;
     }
     const tmp = this.file + "." + randomUUID();
     try {
@@ -154,6 +163,6 @@ export class ArenaCache {
     } catch {
       await rm(tmp, { force: true }).catch(() => {});
     }
-    return { data, status: "fresh" };
+    return data;
   }
 }
