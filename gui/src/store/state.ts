@@ -118,6 +118,8 @@ export interface AppState {
   conversations: Record<string, ThreadItem[]>;
   cells: Record<string, Cell>;
   cellOrder: string[];
+  /** Cellules en cours : les clore à la fin d'un tour ne relit pas toutes celles de la session. */
+  running: Set<Cell>;
   /** Nombre de cellules écrites par les agents, hors cellules de l'hôte. */
   cellCount: number;
   /** Texte en cours d'écriture par agent, éphémère. */
@@ -177,7 +179,7 @@ export interface AppState {
 export interface AuthProgress { state: AuthStep["state"]; url?: string; code?: string; message?: string; reason?: string; options?: { id: string; label: string }[] }
 
 export function initialState(): AppState {
-  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], cellCount: 0,
+  return { session: undefined, replaying: false, lastSeq: 0, title: "", agents: {}, agentOrder: [], thread: [], conversations: {}, cells: {}, cellOrder: [], running: new Set(), cellCount: 0,
     streaming: {}, thinking: {}, results: {}, dropped: 0, byTool: {}, byCell: {}, failures: {}, interrupted: {}, settings: undefined, auth: {}, variables: {}, liveVariables: {}, variable: undefined, coordination: undefined, context: undefined, providerUsage: undefined, branches: undefined, diff: undefined, pendingSteers: [], returnedSteers: [], widgets: {}, drafts: [], nextKey: 0 };
 }
 
