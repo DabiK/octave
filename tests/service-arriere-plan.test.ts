@@ -1,6 +1,7 @@
 // Vie du service d'arrière-plan : il possède les moteurs, les fenêtres vont et viennent, et lui seul les arrête.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
@@ -197,4 +198,22 @@ test("des fenêtres parties avant la réponse du service ne restent pas comptée
   const status = (await serviceStatus(service))!;
   assert.equal(status.windows, 1);
   assert.ok(status.sessions.length <= 2, `une session lancée trop tard sert à la fenêtre suivante : ${status.sessions.length}`);
+});
+
+test("un journal du service qui refuse les écritures n'arrête ni le service ni ses sessions", timeout, async t => {
+  const box = sandbox(t), log = join(box.root, "journal-refuse.log");
+  writeFileSync(log, "");
+  // Ouvert en lecture seule : chaque ligne est refusée, comme sur un disque plein.
+  const refused = openSync(log, "r"), service = spawn(process.execPath, [join(box.root, "service.mjs")],
+    { cwd: box.root, env: serviceEnvironment(box.environment), stdio: ["ignore", "ignore", refused] });
+  closeSync(refused);
+  box.opened.push(service);
+  await until(() => readService(box.directory) || service.exitCode !== null, "service publié");
+  const window = box.open(), page = await openPage(await window.link());
+  assert.equal(await page.turn("retiens la valeur"), "variable posée");
+  await window.close();
+  await until(async () => (await serviceStatus(readService(box.directory)))?.windows === 0, "fenêtre fermée");
+  assert.equal(service.exitCode, null);
+  assert.equal((await serviceStatus(readService(box.directory)))!.pid, service.pid);
+  assert.equal(readFileSync(log, "utf8"), "");
 });
