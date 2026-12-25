@@ -266,8 +266,8 @@ export function defaultPrepareSteps(home: string, node: string, environment: Nod
         for (const { file, content } of kept) if (!readFileSync(join(home, file)).equals(content)) writeFileSync(join(home, file), content);
       }
     },
-    // -I : ni le dossier courant ni PYTHON* ne décident de quel dill est importé.
-    pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import dill"], { cwd: home, stdio: "ignore" }).status === 0,
+    // -I : ni le dossier courant ni PYTHON* ne décident de quel dill est importé. Au passage, les sources qu'une mise à jour a changées sont recompilées.
+    pythonReady: () => spawnSync(join(home, ".venv/bin/python"), ["-I", "-c", "import compileall; compileall.compile_dir('python', quiet=2); import dill"], { cwd: home, stdio: "ignore" }).status === 0,
     python: () => {
       // setup:python passe par uv : son absence se dit ici plutôt que par un « spawnSync uv ENOENT ».
       if (!findInPath("uv", env.PATH)) throw new Error("uv not found in PATH. Install it (https://docs.astral.sh/uv/) or add its directory to PATH and try again");

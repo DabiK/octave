@@ -1038,7 +1038,7 @@ test("les étapes de préparation lancent npm sans toucher au verrou, et interro
   const cwd = process.cwd();
   process.chdir(elsewhere);
   try { assert.equal(steps.pythonReady(), true); } finally { process.chdir(cwd); }
-  assert.deepEqual(readFileSync(join(home, ".venv/bin/appel"), "utf8").trim().split("\n"), [home, "-I", "-c", "import dill"]);
+  assert.deepEqual(readFileSync(join(home, ".venv/bin/appel"), "utf8").trim().split("\n").slice(0, 3), [home, "-I", "-c"]);
   // Sans uv dans le PATH, la préparation de Python dit quoi faire au lieu de laisser setup:python échouer sur ENOENT.
   assert.throws(() => defaultPrepareSteps(home, node, { PATH: elsewhere }).python(), /uv not found in PATH\. Install it/);
 });
@@ -1133,4 +1133,25 @@ exit 0
   const killed = setup();
   assert.equal(killed.signal, "SIGTERM");
   assert.equal(guest(), "invité", "gardé en place quand setup:python est tué pendant uv");
+});
+
+test("setup:python compile les sources d'Octave, et une source modifiée ensuite est relue", { timeout: 30_000 }, t => {
+  const root = temporary(t), tools = join(root, "outils"), source = join(root, "python/rlm/module.py");
+  for (const file of ["scripts/setup-python.ts", "bin/update.ts"]) { mkdirSync(dirname(join(root, file)), { recursive: true }); copyFileSync(join(repo, file), join(root, file)); }
+  for (const path of [tools, dirname(source)]) mkdirSync(path, { recursive: true });
+  // Faux uv : son .venv mène au vrai Python du dépôt.
+  writeFileSync(join(tools, "uv"), `#!/bin/sh\n[ "$1" = venv ] && mkdir -p .venv/bin && ln -sf ${shellQuote(join(repo, ".venv/bin/python"))} .venv/bin/python\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(source, "valeur = 1\n");
+  const setup = spawnSync(process.execPath, [join(root, "scripts/setup-python.ts")], { cwd: root, encoding: "utf8", env: { PATH: [tools, "/usr/bin", "/bin"].join(delimiter) } });
+  assert.equal(setup.status, 0, setup.stderr);
+  // Comme un kernel : le cache se lit et ne s'écrit jamais. `-v` dit d'où vient le module.
+  const load = () => spawnSync(join(root, ".venv/bin/python"), ["-v", "-P", "-s", "-c", "from rlm import module; print(module.valeur)"],
+    { encoding: "utf8", env: { PYTHONPATH: join(root, "python"), PYTHONDONTWRITEBYTECODE: "1" } });
+  const cached = load();
+  assert.equal(cached.stdout.trim(), "1", cached.stderr);
+  assert.match(cached.stderr, /code object from '[^']*__pycache__\/module\.[^']*\.pyc'/, "le module vient du cache");
+  writeFileSync(source, "valeur = 1234\n");
+  assert.equal(load().stdout.trim(), "1234");
+  defaultPrepareSteps(root, process.execPath, {}).pythonReady();
+  assert.match(load().stderr, /code object from '[^']*__pycache__\/module\.[^']*\.pyc'/, "octave update remet le cache à jour");
 });
