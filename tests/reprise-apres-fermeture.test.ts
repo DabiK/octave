@@ -76,7 +76,7 @@ function setup(t: TestContext) {
 test("fermer, relancer, retrouver un fait ancien et une variable Python", limit, async t => {
   const { start, load, cli } = setup(t);
   let calls = 0;
-  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\nprint('SORTIE-ANCIENNE')") : reply(model, "Le code de la porte est turquoise."));
+  const old = await start(model => ++calls === 1 ? cell(model, "valeur = 42\n__import__ = 'nom repris par l’agent'\nprint('SORTIE-ANCIENNE')") : reply(model, "Le code de la porte est turquoise."));
   const providerId = old.session.agent.sessionId;
   assert.equal(await old.session.runTurn("Mémorise le code de la porte."), "Le code de la porte est turquoise.");
   const original = JSON.parse(JSON.stringify(old.session.agent.state.messages));
@@ -1356,15 +1356,40 @@ test("une sauvegarde renonce sans tuer Python retenu par une tâche de fond", { 
 trace = []
 async def bloquer():
     await asyncio.sleep(0)
-    time.sleep(6)
+    time.sleep(7)
     trace.append("finie")
 tache = asyncio.create_task(bloquer())`, "await tache\nprint(trace)"];
-  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), {}, "chat", 300);
+  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), {}, "chat", 1_000);
   assert.equal(await old.session.runTurn("Lance la tâche"), "FIN");
   assert.deepEqual(old.events().filter(event => event.type === "resume_save_failed").map(event => event.data.transcriptSaved), [true]);
   const last = old.events().findLast(event => event.type === "resume_saved")!;
   assert.deepEqual([last.data.python, last.data.skipped], ["python", ["tache"]], "libre de nouveau, Python est copié");
   assert.match(JSON.stringify(old.session.agent.state.messages), /finie/);
+});
+
+test("un réglage changé pendant qu'une tâche de fond retient Python ne retarde pas l'appel au modèle", limit, async t => {
+  const { start, root } = setup(t), held = join(root, "pris");
+  // Python se bloque une fois le tour fini : rien ne le signale à l'hôte.
+  const codes = [`import asyncio, time\nasync def bloquer():\n    await asyncio.sleep(0.5)\n    open(${JSON.stringify(held)}, "w").close()\n    time.sleep(3)\n    globals()['fini'] = True\ntache = asyncio.create_task(bloquer())`];
+  let called = 0;
+  const old = await start(model => { called = performance.now(); return codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"); }, {}, "one-shot");
+  await old.session.runTurn("Lance la tâche");
+  const sent: string[] = [], stdin = old.session.runtime.process.stdin, write = stdin.write.bind(stdin);
+  stdin.write = ((line: string) => { sent.push(JSON.parse(line).type); return write(line); }) as typeof write;
+  while (!existsSync(held)) await delay(5);
+  assert.equal(old.session.runtime.hasBackground, false);
+  // Ce modèle ne lit pas les images : Python doit l'apprendre avant l'appel.
+  old.session.configure({ model: otherModel });
+  const before = performance.now(), turn = old.session.runTurn("Continue");
+  await delay(50);
+  old.session.interrupt();
+  await assert.rejects(turn);
+  assert.ok(!sent.includes("interrupt"), "un arrêt n'interrompt pas un Python qui ne peut pas répondre");
+  assert.equal(await old.session.runTurn("Reprends"), "FIN");
+  assert.ok(called - before < 2_000, `appel au modèle après ${Math.round(called - before)} ms`);
+  codes.push("await tache\nprint(fini)");
+  await old.session.runTurn("Attends la tâche");
+  assert.match(JSON.stringify(old.session.agent.state.messages), /True\\n/);
 });
 
 test("un point publié sans Python est complété dès que Python se libère, ou à la fermeture", { timeout: 25_000 }, async t => {
@@ -1373,10 +1398,10 @@ test("un point publié sans Python est complété dès que Python se libère, ou
 valeur = 42
 async def bloquer():
     await asyncio.sleep(0)
-    time.sleep(1.5)
+    time.sleep(2.5)
 tache = asyncio.create_task(bloquer())`;
   for (const [moment, widgetSaveDelayMs] of [["au repos", 20], ["à la fermeture", 60_000]] as const) {
-    const codes = [code], old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), { widgetSaveDelayMs }, "chat", 200);
+    const codes = [code], old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), { widgetSaveDelayMs }, "chat", 1_000);
     assert.equal(await old.session.runTurn("Lance la tâche"), "FIN");
     const saves = () => old.events().filter(event => event.type === "resume_saved").map(event => event.data.python);
     assert.deepEqual(saves(), [null], "Python est encore retenu à la fin du tour");

@@ -4,20 +4,27 @@ import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 export interface PythonNames { names: string[]; omitted: number }
 export const MAX_PYTHON_STATE_NOTICE_CHARS = 4608;
 export const MAX_WORKER_VARIABLE_NAMES = 200;
+const STARTED = "application/vnd.octave.started+json";
+/** Ligne par laquelle une cellule interne annonce à l'hôte que son tour est venu. L'agent peut avoir redéfini `__import__`. */
+export const announceStart = `import rlm as _harness_rlm; _harness_rlm.emit({"${STARTED}": True}); del _harness_rlm`;
 
 /**
  * Cellule par laquelle l'hôte lit Python. `internal` : ni numérotée, ni tracée, sans sortie gardée. Son attente est bornée,
  * jamais son exécution : interrompre un Python sain qu'une tâche de fond retient le ferait tuer (INTERRUPT_GRACE_MS).
- * Passé `waitMs`, elle rend la main avec le statut `running` et finit seule quand Python se libère.
+ * Passé `waitMs`, elle rend la main avec le statut `running` et finit seule quand Python se libère. Un arrêt fait de même,
+ * sauf si elle a commencé : il l'interrompt alors.
  */
 export async function readPython(runtime: PythonRuntime, code: string, signal: AbortSignal | undefined,
   { waitMs, internal = true, onDisplay }: { waitMs: number; internal?: boolean; onDisplay?: (data: Record<string, unknown>) => void }): Promise<CellResult> {
   signal?.throwIfAborted();
-  // Un arrêt interrompt la lecture tant qu'elle est attendue. Abandonnée, elle n'écoute plus : il tuerait Python pour rien.
-  const stop = new AbortController(), abort = () => stop.abort(signal?.reason);
+  // Abandonnée, la lecture n'écoute plus l'arrêt.
+  const stop = new AbortController();
+  let started = false;
+  const reading = runtime.execute(`${announceStart}\n${code}`, stop.signal, { internal, numbered: !internal, yieldMs: waitMs,
+    onDisplay(data) { if (data[STARTED]) started = true; else onDisplay?.(data); } });
+  const id = runtime.activeCellId!, abort = () => { if (started) stop.abort(signal?.reason); else runtime.background(id); };
   signal?.addEventListener("abort", abort, { once: true });
-  try { return await runtime.execute(code, stop.signal, { internal, numbered: !internal, yieldMs: waitMs, onDisplay }); }
-  finally { signal?.removeEventListener("abort", abort); }
+  try { return await reading; } finally { signal?.removeEventListener("abort", abort); }
 }
 
 /** One names-only cell at idle; never called from a host request. */

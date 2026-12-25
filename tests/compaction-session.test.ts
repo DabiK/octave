@@ -66,7 +66,7 @@ for (const subagents of ["enabled", "disabled"] as const) test(`hook réellement
     directory, objective: "Continuer après compaction", thresholdTokens: 6600, keepRecentTokens: 150, summaryTokens: 1000, maxSummaryChars: 1000,
   }, maxModelCalls: 11, onTrace(event) {
     if (event.type === "model_input") purposes.push(event.purpose);
-    if (event.type === "cell_start" && String(event.code).startsWith("import harness_python_state as ")) inspections.push(event);
+    if (event.type === "cell_start" && String(event.code).includes("import harness_python_state as ")) inspections.push(event);
   } });
   const pid = session.runtime.process.pid;
   const system = session.agent.state.systemPrompt;

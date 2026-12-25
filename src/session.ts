@@ -35,7 +35,7 @@ import { DEFAULT_ADVISOR_MODEL, EFFORT_LEVELS, REQUESTED_THINKING_LEVEL, thinkin
 import { ADVISOR_OFF, sessionEntries, shareSession } from "./advisor.ts";
 import type { AdvisedSession } from "./advisor.ts";
 import { PythonRuntime, PythonStartError, MAX_CELL_CHARS } from "./python-runtime.ts";
-import { inspectPythonNames, MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
+import { announceStart, inspectPythonNames, MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 import type { PythonNames } from "./python-state.ts";
 import { configureAdvisor, createPythonAgent } from "./repl-tool.ts";
 import type { ReplObserver } from "./repl-tool.ts";
@@ -520,7 +520,7 @@ export class AgentSession {
     const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False", path = JSON.stringify(directory);
     const stop = new AbortController();
     let started = false;
-    const cell = await this.runtime.execute(`${forkImport}\ntry:\n    if __import__("os").path.isdir(${path}):\n        __import__("rlm").emit({"application/vnd.octave.copy+json": True})\n        _harness_fork.snapshot_for_resume(${path}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`,
+    const cell = await this.runtime.execute(`${forkImport}\ntry:\n    if _harness_fork.os.path.isdir(${path}):\n        ${announceStart}\n        _harness_fork.snapshot_for_resume(${path}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`,
       stop.signal, { ...resumeCell, yieldMs: timeoutMs, onDisplay() { started = true; } });
     if (cell.status === "running") {
       if (started) stop.abort();

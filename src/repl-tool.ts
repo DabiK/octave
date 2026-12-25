@@ -17,6 +17,7 @@ import { cellChannels, clip, DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS, TRUNCATION_N
 import type { CellResult, PythonRuntime } from "./python-runtime.ts";
 import type { TeamNotice } from "./team-mailbox.ts";
 import { currentDirectory, withEnvironment } from "./agent-environment.ts";
+import { readPython } from "./python-state.ts";
 
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
@@ -267,7 +268,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const wanted = reminders(mode, images, widgets, advisor);
       if (options.user && wanted !== reminded) {
         reminded = undefined;
-        const update = await runtime.execute(
+        const update = await readPython(runtime,
           [
             `__import__('harness_user').user._configure('${mode ?? "off"}')`,
             `__import__('harness_repl').repl._configure(${images ? "True" : "False"})`,
@@ -276,7 +277,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
             options.widgets && `__import__('harness_ui').ui._configure('${widgets}')`,
           ].filter(Boolean).join("\n"),
           // Un calcul synchrone en arrière-plan ne doit pas retenir l’agent : au-delà de ce délai, nouvel essai au prochain appel.
-          streamOptions?.signal, { internal: true, numbered: false, ...(runtime.hasBackground ? { yieldMs: 250 } : {}) });
+          streamOptions?.signal, { waitMs: 250 });
         const ordered = settled;
         settled = update.status === "ok";
         if (settled && ordered) reminded = wanted;
