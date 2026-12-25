@@ -137,6 +137,50 @@ test("la page change l'advisor d'une vraie session et reçoit le nouveau réglag
   assert.equal(peer.ack("d")?.ok, false, "le défaut se règle dans preferences.json");
 });
 
+test("des réglages lus lentement n'écrasent jamais de plus récents", timeout, async t => {
+  const { root, log } = journal(t);
+  const real = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only-go" });
+  /** Lectures suspendues : chacune attend que le test la libère. */
+  const slow = { denied: undefined as (() => void) | undefined, workers: undefined as (() => void) | undefined };
+  let holdWorkers = false;
+  const access = { ...real,
+    async verifyAccess(model: { provider: string }) {
+      if (model.provider !== "opencode-go") return { state: "verified" as const };
+      await new Promise<void>(resolve => { slow.denied = resolve; });
+      return { state: "denied" as const, note: "Access denied for opencode-go." };
+    },
+    async availableWorkers() {
+      if (holdWorkers) { holdWorkers = false; await new Promise<void>(resolve => { slow.workers = resolve; }); }
+      return real.list({ configuredOnly: true });
+    } };
+  const session = { closed: false, agent: { state: { model: real.resolve("opencode-go/deepseek-v4.1-flash") } }, thinking: {}, async waitForResumeSave() {},
+    configure({ model }: { model?: string }) { if (model) session.agent.state.model = real.resolve(model); } };
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return "fini"; } }, log);
+  hub.bindControl(createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "reglages"), routingHome: root,
+    signal: new AbortController().signal, setup: { async status() { return []; } } as never }));
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(() => slow.denied !== undefined);
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "a", model: "openai/gpt-4.1-mini" }));
+  await until(() => peer.ack("a") !== undefined);
+  slow.denied!();
+  await until(() => peer.of("settings").length === 2);
+  assert.deepEqual(peer.of("settings").map(({ settings }) => [settings.model, settings.available]), [["openai/gpt-4.1-mini", true], ["openai/gpt-4.1-mini", true]]);
+  hub.handle(peer, JSON.stringify({ type: "send", id: "s", text: "bonjour" }));
+  assert.deepEqual(peer.ack("s"), { type: "ack", id: "s", ok: true }, "le refus de l'ancien modèle ne ferme pas les envois");
+  await hub.waitForTurn();
+
+  // Même règle pour ce qui ne passe pas par l'accès : la lecture lente rend les préférences du moment où elle finit.
+  holdWorkers = true;
+  hub.handle(peer, JSON.stringify({ type: "settings", id: "b" }));
+  await until(() => slow.workers !== undefined);
+  hub.handle(peer, JSON.stringify({ type: "set_favorite", id: "c", model: "openai/gpt-4.1-mini", favorite: true }));
+  await until(() => peer.ack("c") !== undefined);
+  slow.workers!();
+  await until(() => peer.ack("b") !== undefined);
+  assert.deepEqual(peer.of("settings").slice(-2).map(({ settings }) => settings.favoriteModels), [["openai/gpt-4.1-mini"], ["openai/gpt-4.1-mini"]]);
+});
+
 test("une clé enregistrée débloque les envois sans entrer dans le journal", timeout, async t => {
   const { root, log } = journal(t);
   const authDirectory = join(root, "reglages");

@@ -103,26 +103,28 @@ export function createEngineControl(options: {
   return {
     setup,
     async settings() {
+      const started = generation;
       const current = session(), model = current.agent.state.model, policy = current.thinking, thresholds = current.compaction?.thresholds;
       let verified = check;
       if (!verified) {
-        const started = generation;
         verified = await access.verifyAccess(model, signal);
         if (started === generation) check = verified;
       }
       const [providers, checks] = await Promise.all([access.providers(signal), setup.status()]);
+      const workers = access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true });
+      const decisions = await decisionModel();
+      // Modèle ou accès changé pendant ces attentes : elles décrivent l'état d'avant.
+      if (started !== generation) return this.settings();
+      // Les fichiers se lisent après la dernière attente : une lecture lente n'écrase pas un choix publié entre-temps.
       const { favoriteModels = [], ...defaults } = readPreferences(options.authDirectory);
       const personal = options.routingHome ? personalRouting(options.routingHome) : undefined;
       const workerFilter = personal && {
         allow: personal.allow ?? null, crossProvider: personal.crossProvider === true,
-        available: (access.availableWorkers ? await access.availableWorkers(undefined, signal) : access.list({ configuredOnly: true }))
-          .filter(canPriceWorker)
-          .map(m => m.provider + "/" + m.id),
+        available: workers.filter(canPriceWorker).map(m => m.provider + "/" + m.id),
       };
       const connected = new Set(access.list({ configuredOnly: true }).map(item => `${item.provider}/${item.id}`));
       const offered = new Set<string>(PROVIDERS.map(provider => provider.id));
       const suggested = new Set<string>(Object.values(SUGGESTED_MODELS));
-      const decisions = await decisionModel();
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
         model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, effectiveEffort: policy.effectiveThinkingLevel,
