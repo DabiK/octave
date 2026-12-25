@@ -61,7 +61,8 @@ export function providerFailure(message: { stopReason?: string; diagnostics?: { 
 
 interface Window {
   active: number; remaining: number; until: number;
-  recovery?: { at: number; category: FailureCategory; probing: boolean };
+  /** Panne constatée. `probe` se résout au verdict de l'appel qui vérifie le retour du service, ou à son abandon. */
+  recovery?: { at: number; category: FailureCategory; probe?: Promise<void> };
 }
 export class RetryCoordinator {
   private windows = new Map<string, Window>();
@@ -84,6 +85,14 @@ function retryAfter(headers: Record<string, string>) {
   return Math.max(valid(date), valid(now + Number(ms ?? 0)));
 }
 
+function settled(probe: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    void probe.then(() => { signal.removeEventListener("abort", abort); resolve(); });
+  });
+}
+
 /** Le transport reçoit zéro essai interne. Une seule horloge couvre les requêtes et les attentes.
  * Même si le flux ignore le signal, le consommateur est libéré et les événements tardifs sont écartés. */
 export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRetry?: (retry: ModelRetry) => void,
@@ -101,8 +110,16 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
     const signal = options?.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
     let started = false, streamed = false, retries = 0, status: number | undefined, hint = 0;
     let category: FailureCategory = "unknown";
-    let probe = false, attempted = false;
-    const recovery = window.recovery;
+    let attempted = false;
+    /** Pendant les essais, la panne dont cet appel vérifie la fin ; il est alors le seul à envoyer une requête. */
+    let recovery: Window["recovery"], verdict = () => {};
+    /** Le service répond : cet appel redevient ordinaire et les autres partent sans attendre la fin de sa génération. */
+    const recovered = () => {
+      if (!recovery) return;
+      window.recovery = recovery = undefined;
+      window.remaining = max;
+      verdict();
+    };
     const failure = (text: string, aborted = false): AssistantMessage => ({
       role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
@@ -136,7 +153,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
           reset();
           if (event.type === "done" || event.type === "error") continue;
           if (event.type === "start") { if (started) continue; started = true; }
-          else streamed = true;
+          else { streamed = true; recovered(); }
           events.push(event);
         }
         return await response.result();
@@ -158,14 +175,22 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
     }
 
     async function run(): Promise<AssistantMessage> {
-      if (recovery) {
+      for (let awaited: Window["recovery"]; (recovery = window.recovery); awaited = recovery) {
+        signal.throwIfAborted();
         const wait = Math.max(0, recovery.at - Date.now());
-        if (recovery.probing || wait > cap || recovery.at >= deadline) {
+        // Une autre panne que celle dont on attendait la fin : le contrôle a échoué.
+        if (awaited && awaited !== recovery || wait > cap || recovery.at >= deadline) {
           category = recovery.category;
           return failure("Provider temporarily suspended.");
         }
-        recovery.probing = probe = true;
-        if (wait) await sleep(wait, undefined, { signal });
+        if (!recovery.probe) {
+          // Aucune suspension entre ce test et la prise du contrôle : si le précédent est abandonné, un seul appel le reprend.
+          const checked = recovery;
+          checked.probe = new Promise(resolve => { verdict = () => { checked.probe = undefined; resolve(); }; });
+          if (wait) await sleep(wait, undefined, { signal });
+          break;
+        }
+        await settled(recovery.probe, signal);
       }
       for (;;) {
         signal.throwIfAborted();
@@ -185,7 +210,7 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
         if (!status && /timed? out|timeout|ETIMEDOUT/i.test(message.errorMessage ?? "") && category === "network") category = "timeout";
         if (!["network", "timeout", "server", "rate_limit"].includes(category)) return message;
         if (hint) window.until = Math.max(window.until, hint);
-        if (probe || retries >= max || window.remaining <= 0 || signal.aborted) return message;
+        if (recovery || retries >= max || window.remaining <= 0 || signal.aborted) return message;
         const base = Math.min(cap, policy.baseDelayMs * 2 ** retries);
         const delayMs = Math.max(Math.ceil(base * (0.8 + Math.random() * 0.2)), window.until - Date.now());
         if (delayMs > cap || Date.now() + delayMs >= deadline) return message;
@@ -202,17 +227,17 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
     }).then(async final => {
       clearTimeout(timer);
       window.active--;
-      if (probe && recovery) recovery.probing = false;
       // Sans cela, des agents qui se relaient sans répit épuiseraient en quelques heures un budget prévu pour une panne.
       if (final.stopReason !== "error" && final.stopReason !== "aborted") window.remaining = max;
       if (attempted && final.stopReason !== "aborted") {
-        if (final.stopReason !== "error" || !["network", "timeout", "server", "rate_limit"].includes(category)) {
-          if (window.recovery === recovery) window.recovery = undefined;
-        } else if (probe || retries >= 2) {
+        if (final.stopReason !== "error" || !["network", "timeout", "server", "rate_limit"].includes(category)) recovered();
+        // Une panne déjà constatée garde son contrôle en cours : seul celui-ci peut la prolonger.
+        else if (recovery || retries >= 2 && !window.recovery) {
           const at = Date.now() + Math.min(cap, policy.baseDelayMs * 4);
-          window.recovery = { at: Math.max(at, window.until), category, probing: false };
+          window.recovery = { at: Math.max(at, window.until), category };
         }
       }
+      verdict();
       if (final.stopReason === "error") {
         const retryAt = Math.max(window.until, attempted ? 0 : recovery?.at ?? 0);
         appendAssistantMessageDiagnostic(final, { type: DIAGNOSTIC, timestamp: Date.now(),
