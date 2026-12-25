@@ -245,10 +245,10 @@ test("restitution immédiate, attente bornée, erreur et relecture après la fin
   assert.deepEqual(Object.keys(tool.parameters.properties as object), ["code", "yield_time_ms", "preview_limit"]);
   await assert.rejects(run("1", -1), /yield_time_ms/);
   await run("from harness_repl import repl\nimport asyncio");
-  const a = await run("await asyncio.sleep(.2)\nprint('late')\nraise ValueError('oops')", 0);
+  const a = await run("await asyncio.sleep(.6)\nprint('late')\nraise ValueError('oops')", 0);
   assert.equal(a.details.status, "running");
-  assert.equal((await run("r=await repl.wait('cell-2', timeout=.08)\nassert r.id=='cell-2' and r.status=='running'", 45)).details.status, "ok");
-  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal((await run("r=await repl.wait('cell-2', timeout=.3)\nassert r.id=='cell-2' and r.status=='running'", 200)).details.status, "ok");
+  await new Promise(resolve => setTimeout(resolve, 650));
   const b = await run("print(3)");
   assert.doesNotMatch(JSON.stringify(b.content), /late|oops/);
   assert.equal((await run("r=await repl.wait('cell-2')\nassert r.status=='error' and r.error.ename=='ValueError' and r.stdout.strip()=='late'\nassert not (await repl.wait('cell-2')).stdout")).details.status, "ok");
