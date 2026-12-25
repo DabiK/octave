@@ -157,6 +157,29 @@ test("annulation ciblée pendant await et boucle synchrone, puis cellule valide"
   assertGone(runtime);
 });
 
+test("interrompre une attente hôte rend KeyboardInterrupt, même entourée d'un except Exception, et garde les variables", { timeout: 15_000 }, async () => {
+  let waiting!: () => void;
+  const runtime = await PythonRuntime.start(undefined, (_data, signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    waiting();
+  }));
+  try {
+    await runtime.execute("import asyncio\nfrom harness_wait import wait_request\nkept = 41");
+    for (const code of ["await wait_request('task.wait', {})",
+      "try:\n    await wait_request('task.wait', {})\nexcept Exception:\n    pass\nawait asyncio.sleep(60)"]) {
+      const controller = new AbortController();
+      const suspended = new Promise<void>(resolve => { waiting = resolve; });
+      const execution = runtime.execute(code, controller.signal);
+      await suspended;
+      controller.abort();
+      const interrupted = await execution;
+      assert.equal(interrupted.error?.ename, "KeyboardInterrupt", JSON.stringify(interrupted.error));
+      assert.equal((await runtime.execute("kept + 1")).result, "42");
+    }
+  } finally { await runtime.close(); }
+  assertGone(runtime);
+});
+
 test("fermer une cellule active interrompt et nettoie le processus", { timeout: 10_000 }, async () => {
   const runtime = await PythonRuntime.start();
   const execution = runtime.execute("while True:\n    pass");

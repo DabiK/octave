@@ -353,7 +353,8 @@ export class PythonRuntime {
     try {
       let data: object;
       try {
-        if (event.data.type !== "repl.cancel_wait") signal.throwIfAborted();
+        // Une cellule interrompue retire son attente : un refus remplacerait son KeyboardInterrupt par une erreur ordinaire.
+        if (event.data.type !== "repl.cancel_wait" && event.data.type !== "wait.cancel") signal.throwIfAborted();
         if (event.data.type === "repl.wait") data = { status: "ok", result: await this.waitForCell(owner, event.data, signal) };
         else if (event.data.type === "repl.cancel_wait") {
           owner?.wait?.release(new Error("Wait cancelled."));

@@ -302,6 +302,8 @@ test("Interrompre une attente ferme la question et laisse le Python réutilisabl
   }, true);
   await assert.rejects(session.runTurn("demander"), /interrupted/);
   assert.deepEqual(seen, ["question", "expired"]);
+  const interrupted = session.agent.state.messages.findLast(message => message.role === "toolResult");
+  assert.match(JSON.stringify(interrupted?.content), /\[error\.ename\]\\nKeyboardInterrupt/);
   assert.equal(session.runtime.hasActiveHostRequest, false);
   assert.throws(() => session.user.answer("q1", "tardive"), /expired/);
   assert.equal(await session.runTurn("suivant"), "fini");
