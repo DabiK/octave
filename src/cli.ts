@@ -240,9 +240,8 @@ async function main(): Promise<void> {
       // Widgets : la façade `ui` et sa consigne ne vont qu'à un moteur qui les demande ; le lanceur de la GUI le fait.
       ...(widgets ? { widgets: true } : {}),
       teamReminderEvery: process.env.HARNESS_TEAM_REMINDER_EVERY?.trim() ? Number(process.env.HARNESS_TEAM_REMINDER_EVERY) : undefined,
-      ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime,
-        AbortSignal.any([signal, AbortSignal.timeout(5000)])) }
-        : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, AbortSignal.any([signal, AbortSignal.timeout(5000)])) } : {}),
+      ...(terminal && ui ? { onWorkerClosing: (agent, agentId, runtime) => ui.captureWorkerVariables(agent, agentId, runtime, signal) }
+        : pythons ? { onWorkerClosing: (agent, agentId, runtime) => pythons!.capture(agentId, agent, runtime, signal) } : {}),
       onTrace(event) {
         currentLog.onTrace(event); ui?.trace(event); hub?.onTrace(event);
         if (event.type === "agent_created" && ((!chat && !serve) || debug)) diagnostic(`[reasoning] agent=${event.agentId} model=${event.model} requested=${event.requestedThinkingLevel} effective=${event.effectiveThinkingLevel}${event.thinkingLimitation ? ` limitation=${event.thinkingLimitation}` : ""}`);

@@ -53,16 +53,14 @@ export class EnginePythons {
   /**
    * Appelé par `python_repl` à la fin de chaque cellule de l'agent, avant qu'il ne rende son résultat : le Python est libre
    * et le reste tant que cette promesse court. Un instantané au plus par cellule ; un échec ne rend rien.
-   * Pas de délai propre : il ne s'imposerait qu'en interrompant la cellule interne, et l'interruption lève KeyboardInterrupt
-   * dans une tâche de fond de l'agent qui retient le Python. La lecture est bornée par construction ; si le Python est
-   * retenu, elle attend ce que l'appel suivant au modèle aurait attendu de toute façon (lecture du dossier courant).
+   * Si une tâche de fond de l'agent retient le Python, la lecture est abandonnée après son délai, sans rien interrompre.
    */
   private async snapshotAfterCell(agentId: string, agent: Agent, runtime: PythonRuntime, signal?: AbortSignal): Promise<void> {
     const watching = this.watching;
     if (!watching?.wanted(agentId) || signal?.aborted || this.live.get(agentId)?.runtime !== runtime) return;
     try {
       // Seul l'arrêt du tour (signal de l'outil) interrompt la lecture.
-      const snapshot = await this.queue(runtime, () => inspectPython({ agent, runtime }, signal ?? new AbortController().signal, { internal: true, betweenCells: true }), false);
+      const snapshot = await this.queue(runtime, () => inspectPython({ agent, runtime }, signal, true), false);
       watching.push(agentId, { ...snapshot, closed: false, at: this.now().toISOString() });
     } catch { /* La page garde l'instantané précédent. */ }
   }
@@ -71,25 +69,25 @@ export class EnginePythons {
   async capture(agentId: string, agent: Agent, runtime: PythonRuntime, signal: AbortSignal): Promise<void> {
     try {
       // Le Python d'un worker n'a que ses propres cellules : rien à attendre ici.
-      const snapshot = await inspectPython({ agent, runtime }, signal, { internal: true });
+      const snapshot = await inspectPython({ agent, runtime }, signal);
       this.closed.set(agentId, { ...snapshot, closed: true, at: this.now().toISOString() });
     } finally { this.live.delete(agentId); }
   }
 
-  async list(agentId: string, signal: AbortSignal): Promise<VariablesSnapshot> {
+  async list(agentId: string, signal?: AbortSignal): Promise<VariablesSnapshot> {
     const target = this.target(agentId);
     if (!target) {
       const saved = this.closed.get(agentId);
       if (saved) return saved;
       throw new AgentRunError("No known Python kernel for this agent.");
     }
-    return this.queue(target.runtime, async () => ({ ...await inspectPython(target, signal, { internal: true }), closed: false, at: this.now().toISOString() }));
+    return this.queue(target.runtime, async () => ({ ...await inspectPython(target, signal), closed: false, at: this.now().toISOString() }));
   }
 
-  async detail(agentId: string, request: PythonValueRequest, signal: AbortSignal): Promise<PythonValue> {
+  async detail(agentId: string, request: PythonValueRequest, signal?: AbortSignal): Promise<PythonValue> {
     const target = this.target(agentId);
     if (!target) throw new AgentRunError(this.closed.has(agentId) ? "Python kernel closed. Only the preview saved at shutdown is available." : "No known Python kernel for this agent.");
-    return this.queue(target.runtime, () => inspectPythonValue(target, request, signal, { internal: true }));
+    return this.queue(target.runtime, () => inspectPythonValue(target, request, signal));
   }
 
   private target(agentId: string) {

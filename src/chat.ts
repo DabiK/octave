@@ -94,7 +94,7 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         const { target, request } = line;
         options.ui?.beginInspection(target.key);
         try {
-          const value = await inspectPythonValue(target, request, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+          const value = await inspectPythonValue(target, request, options.signal);
           options.ui?.showVariableValue(value, target.key);
         } catch (error) {
           options.signal.throwIfAborted();
@@ -223,14 +223,14 @@ export async function runChat(session: AgentSession, options: ChatOptions): Prom
         note("/vars · local inspection of the idle Python namespace using one inspection cell and no model call.");
         options.ui?.beginInspection(target.key);
         try {
-          const snapshot = await inspectPython(target, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+          const snapshot = await inspectPython(target, options.signal);
           if (options.ui) options.ui.showVariables(snapshot, target.key, undefined, command.slice(5).trim());
           else view("Python variables · local snapshot", ["Public names only. Custom objects and shell environment variables are excluded.",
             ...snapshot.variables.map(row => `${row.name} · ${row.type} · ${row.preview}`),
             `${snapshot.omitted} names omitted (limit of 64 rows / 20,000 JSON characters).`].join("\n"));
           const name = command.slice(5).trim();
           if (options.ui && name && snapshot.variables.some(v => v.name === name)) {
-            const value = await inspectPythonValue(target, { name, path: [], offset: 0 }, AbortSignal.any([options.signal, AbortSignal.timeout(5000)]));
+            const value = await inspectPythonValue(target, { name, path: [], offset: 0 }, options.signal);
             options.ui.showVariableValue(value, target.key);
           }
         } catch (error) {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import test from "node:test";
-import { resolve } from "node:path";
+import type { TestContext } from "node:test";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { PythonRuntime } from "../src/python-runtime.ts";
 import { inspectPythonNames } from "../src/python-state.ts";
 
@@ -110,4 +114,53 @@ test("snapshot de noms : annulation réelle pendant la cellule d'inspection, pui
     assert.equal(runtime.activeCellId, undefined);
     assert.equal((await runtime.execute("assert keep is keep_alias\nprint('STILL_ALIVE')")).stdout, "STILL_ALIVE\n");
   } finally { await runtime.close(); }
+});
+
+/** Un Python sans cellule active, mais dont une tâche asyncio retient la boucle par un appel synchrone jusqu'à `free()`. Ses tours de boucle à vide laissent finir la cellule qui la lance. */
+async function heldPython(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "octave-python-retenu-")), gate = join(root, "libre"), held = join(root, "pris");
+  const events: string[] = [], runtime = await PythonRuntime.start(event => { events.push(event.event); }, undefined, undefined, event => { events.push(event.type); });
+  t.after(async () => { writeFileSync(gate, ""); await runtime.close(); rmSync(root, { recursive: true, force: true }); });
+  const sent: { type: string }[] = [], write = runtime.process.stdin.write.bind(runtime.process.stdin);
+  runtime.process.stdin.write = ((line: string) => { sent.push(JSON.parse(line)); return write(line); }) as typeof write;
+  await runtime.execute(`${boot}
+import asyncio, os, time
+garde = 42
+async def retenir():
+    for _ in range(50): await asyncio.sleep(0)
+    open(${JSON.stringify(held)}, 'w').close()
+    while not os.path.exists(${JSON.stringify(gate)}): time.sleep(0.02)
+    globals()['fond'] = 'fini'
+tache = asyncio.create_task(retenir())`);
+  while (!existsSync(held)) await delay(5);
+  assert.deepEqual([runtime.activeCellId, runtime.hasBackground], [undefined, false], "rien ne signale l'occupation");
+  const seen = events.length;
+  return { runtime, interrupted: () => sent.some(request => request.type === "interrupt"), seen: () => events.slice(seen),
+    free: async () => { writeFileSync(gate, ""); while (runtime.hasBackground) await delay(5); } };
+}
+
+test("snapshot de noms : un Python retenu refuse la lecture sans être interrompu, même par un arrêt ultérieur", { timeout: 20_000 }, async t => {
+  const { runtime, interrupted, seen, free } = await heldPython(t);
+  const stop = new AbortController();
+  await assert.rejects(inspectPythonNames(runtime, stop.signal, { internal: true, waitMs: 100 }), /unavailable/);
+  assert.equal(runtime.usable, true);
+  // La lecture abandonnée attend encore son tour. Plus personne ne l'attend : un arrêt du tour ne doit pas tuer Python pour elle.
+  assert.equal(runtime.hasBackground, true);
+  stop.abort(new Error("ARRÊT"));
+  assert.equal(interrupted(), false, "aucune interruption, donc aucun délai avant SIGKILL");
+  await free();
+  assert.deepEqual(seen(), [], "ni cellule visible, ni sortie");
+  assert.equal(runtime.captureHistory().outputs.length, 1, "seule la cellule de l'agent garde sa sortie");
+  const after = await runtime.execute("await tache\n(garde, fond)");
+  assert.deepEqual([after.id, after.result], ["cell-2", "(42, 'fini')"], "la numérotation des cellules reste continue");
+  assert.ok((await inspectPythonNames(runtime)).names.includes("garde"));
+});
+
+test("snapshot de noms : un arrêt pendant l'attente interrompt encore la lecture", { timeout: 20_000 }, async t => {
+  const { runtime, interrupted, free } = await heldPython(t);
+  const stop = new AbortController(), reading = inspectPythonNames(runtime, stop.signal);
+  stop.abort(new Error("ARRÊT-RÉEL"));
+  assert.equal(interrupted(), true);
+  await Promise.all([assert.rejects(reading, /ARRÊT-RÉEL/), free()]);
+  assert.equal((await runtime.execute("await tache\nfond")).result, "'fini'", "la tâche de fond n'est pas touchée");
 });
