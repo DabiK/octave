@@ -124,7 +124,9 @@ combinent l’identifiant d’archive et un digest vérifié à la lecture.
 
 Le moteur écrit chaque enregistrement sur disque et n’en garde en mémoire que la
 référence. Une lecture rouvre le fichier et vérifie son digest. L’archive peut
-donc grossir pendant des jours sans occuper la mémoire du moteur. Celle d’un
+donc grossir pendant des jours sans occuper la mémoire du moteur. Les messages
+hérités d’une session reprise n’y entrent qu’à leur lecture ou à la première
+synthèse. Celle d’un
 worker ou d’un fork n’a pas de dossier : la mémoire en est l’unique copie.
 
 Un fork ou un checkpoint capture la vue en cours, y compris l’appel de la
