@@ -146,6 +146,16 @@ test("le serveur HTTP refuse les requêtes ordinaires et les upgrades non autori
   }
 });
 
+test("un journal impossible à relire ferme la connexion avec sa raison", timeout, async t => {
+  const { log, info } = await serverFixture(t);
+  rmSync(log.path);
+  const client = new Client(t, info);
+  // Le serveur attend ses clients pour se fermer : en cas d'échec, celui-ci doit partir avant.
+  t.signal.addEventListener("abort", () => client.ws.close());
+  const [event] = await once(client.ws, "close", { signal: t.signal }) as [CloseEvent];
+  assert.deepEqual([event.code, event.reason], [1011, "Could not replay the log."]);
+});
+
 test("--attach affiche la réponse complète après la fin de l’entrée", timeout, async t => {
   const { log, text } = await serverFixture(t);
   const child = spawn(process.execPath, ["src/cli.ts", "--attach", log.directory], { signal: t.signal });
