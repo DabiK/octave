@@ -169,6 +169,8 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   const instanceId = randomUUID();
   const callScope = options.fork?.callScope ?? (options.resume ? instanceId : undefined);
   let gaugeCallId: string | undefined;
+  /** Avis partis avec l'appel en cours, rendus s'il échoue : le modèle ne les a pas lus. */
+  let announced: string[] = [], widgetsAnnounced = false;
   type Extras = { notices: string[]; images?: (context: TranscriptContext) => TranscriptContext };
   const callStream = (purpose: "agent" | "compaction", args: Parameters<StreamFn>, extras?: Extras, cwd?: string | null): ReturnType<StreamFn> => {
     const [currentModel, originalContext, streamOptions] = args;
@@ -193,7 +195,9 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
       const widgetNotice = options.widgets?.notice();
       if (widgetNotice) notices.push(widgetNotice);
       runtime.images.enabled = currentModel.input.includes("image");
-      if (runtime.processNotices.length) notices.push(runtime.processNotices.splice(0).join("\n"));
+      announced = runtime.processNotices.splice(0);
+      if (announced.length) notices.push(announced.join("\n"));
+      widgetsAnnounced = !!widgetNotice;
     }
     const images = initial ? runtime.images.take() : extras?.images;
     let context = notices.reduce(withNotice, originalContext);
@@ -284,7 +288,15 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
   runtime.hasCorrection = () => agent.hasQueuedMessages();
   agent.subscribe(event => {
     if (event.type === "agent_end") runtime.images.clear(true);
-    if (event.type === "message_end" && event.message.role === "assistant") runtime.forgetCalls();
+    if (event.type === "message_end" && event.message.role === "assistant") {
+      runtime.forgetCalls();
+      if (event.message.stopReason === "error" || event.message.stopReason === "aborted") {
+        runtime.processNotices.unshift(...announced);
+        if (widgetsAnnounced) options.widgets!.returnNotice();
+      }
+      announced = [];
+      widgetsAnnounced = false;
+    }
     if (event.type === "message_end" && event.message.role === "assistant" && (options.btwInbox || options.events)) {
       const { btwInbox, events } = options, message = event.message, category = providerFailure(message)?.category;
       if (message.stopReason === "stop" || message.stopReason === "toolUse") { btwInbox?.settle("delivered"); events?.settleNotice("delivered"); }

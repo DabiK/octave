@@ -78,6 +78,30 @@ assert not (await autre.status())['running']`,
   assert.deepEqual(notices, [false, false, true, false]);
 });
 
+test("Un avis de fin de processus parti avec un appel en échec ou interrompu revient à l'appel suivant", async t => {
+  for (const reason of ["error", "aborted"] as const) {
+    const notices: string[] = [];
+    const session = await AgentSession.start({ ...catalog, stream: (model, context, options) => {
+      notices.push(/(?:\[Process exited[^\]]*\](?:\\n)?)+/.exec(JSON.stringify(context.messages))?.[0] ?? "");
+      if (notices.length !== 2) return reply(model);
+      if (reason === "error") void options?.onResponse?.({ status: 401, headers: {} }, model);
+      else session.interrupt();
+      const stream = createAssistantMessageEventStream(), failed = { ...session.agent.state.messages.findLast(message => message.role === "assistant")!, content: [] };
+      stream.push({ type: "error", reason, error: { ...failed, stopReason: reason } });
+      stream.end();
+      return stream;
+    } }, selector, undefined, { cwd: folder(t) });
+    await session.runTurn("premier");
+    const exits = ["[Process exited · pid 1 · code 0]", "[Process exited · pid 2 · code 7]"];
+    session.runtime.processNotices.push(...exits);
+    await assert.rejects(session.runTurn("échoue"));
+    await session.runTurn("réessaie");
+    await session.runTurn("continue");
+    await session.close();
+    assert.deepEqual(notices, ["", exits.join("\\n"), exits.join("\\n"), ""], reason);
+  }
+});
+
 test("Un parent réoriente et arrête ses workers dans des dossiers distincts", async t => {
   const dir = folder(t), other = folder(t);
   writeFileSync(join(other, "AGENTS.md"), "InstructionDuWorker");
