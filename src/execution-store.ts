@@ -3,7 +3,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, wr
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { AgentRunError } from "./agent-run.ts";
-import { SESSION_ID_PATTERN, processStarted } from "./session-log.ts";
+import { SESSION_ID_PATTERN, processStarted, sameProcess } from "./session-log.ts";
 import { privateEntry } from "./private-entry.ts";
 import type { InboxEvent } from "./event-inbox.ts";
 import type { ResumeBase, ResumeSettings } from "./session-resume.ts";
@@ -136,6 +136,8 @@ export class ExecutionStore {
 
   static async open(directory: string) {
     const store = new ExecutionStore(directory);
+    // Avant le verrou : chaque `ps` bloque la boucle, qui doit le rafraîchir.
+    const start = processStarted(process.pid);
     try {
       // La fraîcheur du verrou protège seulement cette courte section. Un gros snapshot peut
       // bloquer la boucle de Node sans que le moteur vivant perde la propriété de la lignée.
@@ -145,13 +147,9 @@ export class ExecutionStore {
         if (privateEntry(store.owner, false, true)) {
           const owner = read(store.owner);
           if (!Number.isSafeInteger(owner.pid) || owner.pid < 1) throw new Error();
-          let alive = true;
-          try { process.kill(owner.pid, 0); }
-          catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-          const start = alive && processStarted(owner.pid);
-          if (alive && (!start || !owner.start || owner.start === start)) throw new Error();
+          if (sameProcess(owner.pid, owner.start) !== false) throw new Error();
         }
-        publish(store.owner, { pid: process.pid, start: processStarted(process.pid), token: store.token });
+        publish(store.owner, { pid: process.pid, start, token: store.token });
       } finally { await release(); }
     } catch { throw new AgentRunError("Session lineage already in use or resume registry inaccessible."); }
     return store;
