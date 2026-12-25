@@ -102,7 +102,6 @@ export class CompactionService {
   private pending?: { trigger: "agent" | "user"; instructions?: string };
   private sequence = 0;
   private publication: Publication = { status: "idle" };
-  private archiveFailed = false;
   private lastAttempt?: string;
 
   private readonly snapshotNames?: SnapshotNames;
@@ -225,11 +224,11 @@ export class CompactionService {
     // En chat, chaque message suffit pour relire les sources. Recopier le contexte
     // entier à chaque appel coûterait un espace quadratique et dupliquerait les sorties.
     if (!(this.configuration.percentages ? interactiveEvents : archivedEvents).has(event.type)) return;
-    // Archive failures disable further publication; never turn a passive observer into transcript loss.
+    // Never turn a passive observer into transcript loss. Un message manquant est réécrit avant la synthèse suivante, ou la fait refuser.
     try {
       if (event.type === "message" && event.message && typeof event.message === "object") this.reference(event.message as AgentMessage);
       else this.archive.append(event.type, event);
-    } catch { this.archiveFailed = true; this.publication = { status: "refused", reason: "archive_failed" }; }
+    } catch { /* `transform` décide. */ }
   };
   private report(event: Parameters<ReplObserver>[0]): void {
     this.observe(event);
@@ -419,10 +418,7 @@ export class CompactionService {
     }
     try {
       this.archive.append("python_state", { compaction: candidate.id, summary: candidate.ref, status, notice: candidate.pythonState });
-    } catch {
-      this.archiveFailed = true;
-      candidate.pythonState = unavailableNames(candidate.id);
-    }
+    } catch { candidate.pythonState = unavailableNames(candidate.id); }
     return this.view(messages, refs);
   }
 
@@ -462,14 +458,13 @@ export class CompactionService {
       if (!recovery && !pending && (before.tokens < this.ceiling || remainingCalls < 2 || (refusal
         && before.tokens - refusal.tokens < this.options.contextWindow * 0.05 && this.agentCalls - refusal.calls < 3))) return view;
       if (reserveLastCall || remainingCalls < 2) throw new Error("review_reserved");
-      if (this.archiveFailed) throw new Error("archive_failed");
       if (signal?.aborted) throw new Error("aborted");
       const attempt = digest(view);
       if (!recovery && !pending && attempt === this.lastAttempt) return view;
       // Une session reprise ou un fork n'a encore rien écrit de son historique : le moteur respire entre deux écritures sur disque.
       for (const message of original) {
         if (refs.has(message)) continue;
-        refs.set(message, this.reference(message));
+        try { refs.set(message, this.reference(message)); } catch { throw new Error("archive_failed"); }
         await new Promise(resolve => setImmediate(resolve));
         if (signal?.aborted) throw new Error("aborted");
       }
@@ -579,7 +574,6 @@ export class CompactionService {
         if (conversation.length < candidates.length || sizeAfter.estimatedTokens <= this.ceiling) break;
       }
       if (sizeAfter.utf16 >= sizeBefore.utf16) throw new Error("projection_over_budget_or_not_smaller");
-      if (this.archiveFailed) throw new Error("archive_failed");
       if (this.snapshotNames) candidate.pythonState = unavailableNames(id);
       this.archive.append("compaction_prepared", { id, ref, hidden: [...hidden], before: sizeBefore, after: sizeAfter });
       this.archive.publish({ schemaVersion: 1, mode: "standard", id, ref, hidden: [...hidden] });

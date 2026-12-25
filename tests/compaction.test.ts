@@ -565,6 +565,34 @@ test("une reprise n'archive son historique que si une synthèse part, sans bloqu
   assert.equal(stopped.summaries.length, 0);
 });
 
+test("une écriture d'archive refusée ne suspend la synthèse que tant qu'il manque un message", async t => {
+  const f = fixture(); t.after(f.close);
+  const messages = [...base(), ...batch("old", "X".repeat(21000)), ...batch("recent", "tail")];
+  const write = f.service.archive.immutable;
+  const full = () => { f.service.archive.immutable = () => { throw new Error("ENOSPC"); }; };
+  let summaries = 0;
+  const compact = async () => {
+    f.service.request("user");
+    await f.service.transform(messages, undefined, async request => { summaries++; return summary(request); });
+    return [f.service.status().status, f.service.status().reason];
+  };
+  full();
+  for (const message of messages) f.service.observe({ type: "message", message });
+  assert.deepEqual(await compact(), ["refused", "archive_failed"]);
+  assert.equal(summaries, 0, "aucune synthèse payée sans ses sources");
+  f.service.archive.immutable = write;
+  assert.deepEqual(await compact(), ["published", undefined]);
+  // L'instantané des noms Python n'est qu'un complément : le perdre ne condamne pas la synthèse suivante.
+  const named = new CompactionService({ ...f.service.options, directory: join(f.directory, "noms") }, [], async () => {
+    named.archive.immutable = () => { throw new Error("ENOSPC"); };
+    return { names: [], omitted: 0 };
+  });
+  const run = async () => { named.request("user"); await named.transform(messages, undefined, summary); named.archive.immutable = write; return named.status().status; };
+  assert.equal(await run(), "published");
+  messages.push(...batch("new", "Y".repeat(21000)), ...batch("last", "tail"));
+  assert.equal(await run(), "published");
+});
+
 test("les compteurs vides de Pi après erreur ou interruption ne valent pas une sortie de zéro jeton", async t => {
   const f = fixture();
   t.after(f.close);
