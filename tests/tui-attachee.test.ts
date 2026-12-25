@@ -47,12 +47,13 @@ function response(model: Parameters<StreamFn>[0], content: AssistantMessage["con
 class Screen implements Terminal {
   columns = 130; rows = 140; kittyProtocolActive = false;
   output = "";
+  raw = "";
   input?: (data: string) => void;
   stopped = false;
   start(input: (data: string) => void) { this.input = input; }
   stop() { this.stopped = true; }
   async drainInput() {}
-  write(data: string) { this.output += stripTerminalSequences(data); }
+  write(data: string) { this.raw += data; this.output += stripTerminalSequences(data); }
   type(line: string) { this.input!(line); this.input!("\r"); }
   ctrlC() { this.input!("\x03"); }
   moveBy() {} hideCursor() {} showCursor() {} clearLine() {} clearFromCursor() {} clearScreen() {} setTitle() {} setProgress() {} setProgramStatus() {}
@@ -727,6 +728,30 @@ choix = await q.wait()`)], "toolUse")
   assert.ok(!connect().frames.some(f => f.type === "user"));
   assert.doesNotMatch(readFileSync(log.path, "utf8"), /valeur-confidentielle/);
   assert.doesNotMatch(JSON.stringify(sender.frames), /valeur-confidentielle/);
+});
+
+test("la perte du moteur rend le terminal après trois essais, avec la raison et le brouillon", { timeout: 20000 }, async t => {
+  const { hub, tui } = await engine(t, model => response(model, [text("inattendu")]));
+  let lost = false;
+  const client = tui({ attach: (peer: EnginePeer, since?: number) => lost ? peer.close(1006, "") : hub.attach(peer, since),
+    detach: (peer: EnginePeer) => hub.detach(peer) } as EngineHub);
+  // Sans moteur, seul un signal ferme une TUI restée en attente ; le nettoyage l'attendrait sans fin.
+  t.signal.addEventListener("abort", () => client.signals.emit("SIGTERM"));
+  await client.ready();
+  client.screen.input!("brouillon non envoyé");
+  await until(() => client.screen.output.includes("brouillon non envoyé"), "brouillon affiché");
+  lost = true;
+  client.sockets[0]!.socket.close();
+  assert.equal(await client.done, 1);
+  assert.equal(client.sockets.length, 4);
+  assert.equal(client.screen.stopped, true);
+  assert.deepEqual(client.signals.eventNames(), []);
+  // Ce qui reste à l'écran une fois l'écran secondaire quitté.
+  const left = client.screen.raw.lastIndexOf("\x1b[?1049l");
+  assert.ok(left >= 0);
+  const remaining = stripTerminalSequences(client.screen.raw.slice(left));
+  assert.match(remaining, /Could not reconnect to the engine after three attempts\./);
+  assert.match(remaining, /brouillon non envoyé/);
 });
 
 test("la TUI garde la clé du message non confirmé après déconnexion", timeout, async t => {
