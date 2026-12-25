@@ -15,6 +15,7 @@ import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import { SESSION_EXCERPT_CHARS, SESSION_STALE_MS, SessionLog, inspectSession, listSessions } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
+import { environmentSecrets } from "../src/secrets.ts";
 import { parseFrame } from "../gui/src/protocol/frames.ts";
 import { initialState, reduce } from "../gui/src/store/reducer.ts";
 
@@ -208,6 +209,11 @@ test("extraits bornés, redaction avant découpe et sérialisation, protocole et
     assert.equal(events.filter(e => e.type === "python_activity").length, 2);
     assert.ok(events.every(e => e.sessionId === log.identity.sessionId));
   } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("un réglage vrai ou faux n'est pas un secret, même sous un nom qui y ressemble", () => {
+  assert.deepEqual(environmentSecrets({ TOKENIZERS_PARALLELISM: "false", USE_TOKEN_CACHE: " True ", OPENAI_KEY: "abcd", NUMERIC_PASSWORD: "1234", OTHER_SECRET: "falsehood" }),
+    ["abcd", "abcd", "1234", "1234", "falsehood", "falsehood"]);
 });
 
 test("présence honnête : heartbeat périmé, PID réutilisé/disparu, footer absent et ligne partielle", async () => {

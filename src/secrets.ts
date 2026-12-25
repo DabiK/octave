@@ -18,6 +18,7 @@ export function addSecretVariants(current: readonly string[], values: Iterable<s
 }
 
 export function environmentSecrets(environment: NodeJS.ProcessEnv): string[] {
-  return Object.entries(environment).flatMap(([name, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(name) && value && value.length >= 4
+  // `TOKENIZERS_PARALLELISM=false` est un réglage : masquer chaque « false » abîmerait le journal et ce que lit un modèle.
+  return Object.entries(environment).flatMap(([name, value]) => /KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(name) && value && value.length >= 4 && !/^\s*(true|false)\s*$/i.test(value)
     ? [value, ...(value.trim().length >= 4 ? [value.trim()] : [])] : []);
 }
