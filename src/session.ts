@@ -1,6 +1,7 @@
 import { BtwInbox } from "./btw-inbox.ts";
 import { createBtwFork, type BtwFork } from "./btw.ts";
 import type { KernelLauncher } from "./ports/kernel.ts";
+import { localKernelRoot } from "./infra/local-kernel.ts";
 import { startAuthorizer } from "./infra/python-authorizer.ts";
 import { ForkWorkspace } from "./fork-workspace.ts";
 import { UserChannel } from "./user-channel.ts";
@@ -429,12 +430,15 @@ export class AgentSession {
       options.onTrace?.(event);
     } } : options, "main");
     const resumeStarted = options.resume ? performance.now() : 0;
+    // Charger Pi prend plus longtemps que démarrer Python : les deux avancent ensemble.
+    const loading = loadAgentResources(options.cwd ?? localKernelRoot, options.resourceDiscovery ?? "project", options.subagents === "enabled");
+    loading.catch(() => { /* Attendu après le démarrage de Python, qui sera alors fermé. */ });
     const runtime = await PythonRuntime.start(hooks.onEvent, (data, requestSignal, cell) => session!.handle(data, requestSignal, undefined, cell), options.cwd, hooks.observe, {
       displayChars: options.replDisplayChars,
       ...(options.resumeSave ? { sessionId: options.resumeSave.sessionId } : {}),
     });
     try {
-      const resources = await loadAgentResources(runtime.cwd, options.resourceDiscovery ?? "project", options.subagents === "enabled");
+      const resources = await loading;
       signal?.throwIfAborted();
       session = new AgentSession(runtime, access, model, options, resources, mailbox, hooks.observe, compaction);
       if (options.resumeSave) {
