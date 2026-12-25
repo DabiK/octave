@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
@@ -275,6 +276,27 @@ assert not Path(a.session_dir).exists() and not Path("prêt").exists()
 assert await task.list() == []`, `import asyncio
 Path("prêt").touch()
 await asyncio.sleep(60)`);
+});
+
+test("un arrêt pendant la copie d’une branche isolée n’attend pas la fin de Git", { timeout: 15_000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-test-copie-")), bin = join(root, "bin"), project = join(root, "projet"), marker = join(root, "copie");
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; rmSync(root, { recursive: true, force: true }); });
+  mkdirSync(bin);
+  execFileSync("git", ["init", "-q", project]);
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *checkout-index*) printf %s "$GIT_WORK_TREE" > "${marker}.tmp"; mv "${marker}.tmp" "${marker}"; exec sleep 60;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${path}`;
+  const session = await AgentSession.start({ ...catalog, stream: model => response(model, [cell("travail", "a = await task.fork('branche', workspace='isolated')")]) },
+    selector, undefined, { cwd: project, resourceDiscovery: "none" });
+  try {
+    const turn = session.runTurn("parent").catch(error => error as Error);
+    while (!existsSync(marker)) await delay(10);
+    session.interrupt();
+    assert.match(String(await turn), /Turn interrupted/);
+    assert.ok(!existsSync(join(readFileSync(marker, "utf8"), "..")), "copie partielle effacée");
+    assert.equal(session.closed, false);
+  } finally { await session.close(); }
 });
 
 test("la fermeture de session attend le nettoyage de la branche isolée en cours", { timeout: 15000 }, async t => {

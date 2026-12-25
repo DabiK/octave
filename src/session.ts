@@ -1296,7 +1296,7 @@ export class AgentSession {
         if (data.workspace !== "isolated") throw new AgentRunError("workspace must be shared or isolated.");
         return this.turn.launch(signal, signal => this.workspaceOperation(async () => {
           signal.throwIfAborted();
-          const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel);
+          const workspace = await ForkWorkspace.create(this.runtime.cwd, !!this.options.childKernel, signal);
           try {
             signal.throwIfAborted();
             return this.fork(data, filter, workspace);

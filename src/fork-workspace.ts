@@ -6,17 +6,22 @@ import { AgentRunError } from "./agent-run.ts";
 
 // Ne pas transmettre l'environnement fournisseur, ni les GIT_* du processus appelant.
 // Les objets créés, même ceux des fichiers non suivis, restent dans le dépôt temporaire.
-function git(cwd: string, args: string[], input?: Buffer, env: NodeJS.ProcessEnv = {}): Promise<Buffer> {
+function git(cwd: string, args: string[], input?: Buffer, env: NodeJS.ProcessEnv = {}, signal?: AbortSignal): Promise<Buffer> {
   return new Promise((done, fail) => {
+    signal?.throwIfAborted();
+    const stop = () => child.kill();
     const child = execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], {
       cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, SYSTEMROOT: process.env.SYSTEMROOT,
         GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...env },
     }, (error, stdout) => {
+      signal?.removeEventListener("abort", stop);
       // Les diagnostics de Git peuvent contenir des extraits du patch.
       if (error) fail(new AgentRunError(`Git operation failed (${args[0]}) in the isolated branch.`));
       else done(stdout);
     });
+    // Le rappel attend la fin du processus : la copie peut être effacée dès le rejet.
+    signal?.addEventListener("abort", stop, { once: true });
     child.stdin?.on("error", () => { /* Le code de sortie de Git fait foi. */ });
     child.stdin?.end(input);
   });
@@ -48,15 +53,15 @@ export class ForkWorkspace {
     this.cwd = join(this.root, relative(parent, cwd));
   }
 
-  private run(root: string, args: string[], input?: Buffer, index?: string) {
+  private run(root: string, args: string[], { input, index, signal }: { input?: Buffer; index?: string; signal?: AbortSignal } = {}) {
     return git(root, args, input, {
       GIT_DIR: this.metadata, GIT_WORK_TREE: root,
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
       ...(index ? { GIT_INDEX_FILE: join(this.directory, index) } : {}),
-    });
+    }, signal);
   }
 
-  static async create(cwd: string, independent = false): Promise<ForkWorkspace> {
+  static async create(cwd: string, independent = false, signal?: AbortSignal): Promise<ForkWorkspace> {
     const source = await realpath(cwd);
     const top = await git(source, ["rev-parse", "--show-toplevel"]).catch(() => {
       throw new AgentRunError("workspace='isolated' requires a local Git project.");
@@ -66,7 +71,7 @@ export class ForkWorkspace {
     const workspace = new ForkWorkspace(directory, parent, source);
     try {
       if (!inside(parent, source) || inside(parent, directory)) throw new AgentRunError("Temporary directory incompatible with the project.");
-      const paths = await git(parent, files);
+      const paths = await git(parent, files, undefined, {}, signal);
       await git(directory, ["init", "-q", "--template=", "reference"]);
       await mkdir(workspace.root);
       const metadata = join(workspace.metadata, "info");
@@ -74,9 +79,9 @@ export class ForkWorkspace {
       // Conserver les octets réels (y compris CRLF) indépendamment des filtres du projet.
       await writeFile(join(metadata, "attributes"), "* -text -crlf -filter -ident -working-tree-encoding -eol\n");
       await writeFile(join(metadata, "exclude"), "/.harness-state/\n");
-      await workspace.run(parent, update, paths);
-      workspace.base = (await workspace.run(workspace.root, ["write-tree"])).toString().trim();
-      await workspace.run(workspace.root, ["checkout-index", "--all"]);
+      await workspace.run(parent, update, { input: paths, signal });
+      workspace.base = (await workspace.run(workspace.root, ["write-tree"], { signal })).toString().trim();
+      await workspace.run(workspace.root, ["checkout-index", "--all"], { signal });
       await workspace.validateLinks();
       await mkdir(workspace.cwd, { recursive: true });
       const commit = await workspace.run(workspace.root, ["-c", "user.name=Octave", "-c", "user.email=octave@localhost",
@@ -99,7 +104,7 @@ export class ForkWorkspace {
   }
 
   private async validateLinks(index?: string) {
-    const entries = await this.run(this.root, ["ls-files", "--stage", "-z"], undefined, index);
+    const entries = await this.run(this.root, ["ls-files", "--stage", "-z"], { index });
     for (const entry of entries.toString().split("\0")) {
       if (entry.startsWith("160000 ")) throw new AgentRunError("Isolated branches do not support submodules.");
       if (!entry.startsWith("120000 ")) continue;
@@ -120,7 +125,7 @@ export class ForkWorkspace {
       throw new AgentRunError("Isolated branch repository unavailable.");
     }
     // Repartir du même arbre même après un commit dans la branche. Ne pas modifier son index.
-    const branch = (args: string[], input?: Buffer) => this.run(this.root, args, input, "branche.index");
+    const branch = (args: string[], input?: Buffer) => this.run(this.root, args, { input, index: "branche.index" });
     await branch(["read-tree", this.base]);
     await branch(["add", "-A", "--", ".", ":(exclude).harness-state"]);
     await this.validateLinks("branche.index");
@@ -132,7 +137,7 @@ export class ForkWorkspace {
     // Comparer uniquement les chemins modifiés à leur état de départ, même si le patch
     // s'appliquerait encore après une édition concurrente d'une autre ligne.
     const paths = await branch([...diff, "--name-only", "-z", this.base, "--"]);
-    const parent = (args: string[], input?: Buffer) => this.run(this.parent, args, input, "parent.index");
+    const parent = (args: string[], input?: Buffer) => this.run(this.parent, args, { input, index: "parent.index" });
     try {
       await parent(["read-tree", this.base]);
       await parent(update, paths);
