@@ -1,7 +1,7 @@
 // Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
 // Les dossiers déjà ouverts et les noms choisis restent dans le dossier privé des réglages, hors des journaux.
 import { SESSION_ID } from "../session-id.ts";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -9,7 +9,7 @@ import { parseEnv } from "node:util";
 import { DEFAULT_MODEL, EFFORT_LEVELS, createModelAccess } from "../../src/models.ts";
 import type { ModelAccess } from "../../src/models.ts";
 import { readPreferences } from "../../src/preferences.ts";
-import { inspectSession, listSessions, sessionLogRoot } from "../../src/session-log.ts";
+import { inspectSession, sessionLogRoot } from "../../src/session-log.ts";
 
 /** `resumedFrom` : la session reprise par celle-ci, dont elle continue la conversation. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string }
@@ -103,15 +103,53 @@ export function sessionTitle(root: string, id: string): string | undefined {
   return undefined;
 }
 
-/** Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles lancées dans ce dossier. */
-export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env): Promise<{ root: string; sessions: RecentSession[] }> {
-  const root = sessionLogRoot(folder, environment);
-  const listed = await listSessions(root).catch(() => []);
-  return { root, sessions: listed.filter(item => resolve(item.identity.cwd) === folder).map(item => {
-    const title = sessionTitle(root, item.identity.sessionId);
-    return { id: item.identity.sessionId, folder, startedAt: item.identity.startedAt, status: item.status, model: item.identity.model, ...(title ? { title } : {}),
-      ...origin(item.identity) };
-  }) };
+/** Sessions finies, par dossier de session : relire tout leur journal à chaque fin de tour donnerait la même ligne. Au-delà de la borne, les suivantes sont relues. */
+const finished = new Map<string, { stamp: string; session: RecentSession }>(), MAX_FINISHED = 5000;
+
+/** Une session lue dans son journal. Son dossier est celui où elle a été lancée. Lève si ce n'est pas une session. */
+async function readSession(root: string, id: string): Promise<RecentSession> {
+  const directory = join(root, id), { size, mtimeMs } = statSync(join(directory, "events.jsonl"));
+  const stamp = `${size} ${mtimeMs} ${existsSync(join(directory, "failure.json"))}`, kept = finished.get(directory);
+  if (kept?.stamp === stamp) return { ...kept.session };
+  const { identity, status } = await inspectSession(root, id, { tail: 0 }), title = sessionTitle(root, id);
+  const session: RecentSession = { id, folder: resolve(identity.cwd), startedAt: identity.startedAt, status, model: identity.model, ...(title ? { title } : {}), ...origin(identity) };
+  if (["finished", "error", "cancelled"].includes(status) && (kept || finished.size < MAX_FINISHED)) finished.set(directory, { stamp, session: { ...session } });
+  return session;
+}
+
+/** Sessions d'un dossier de journaux, la plus récente en tête. */
+async function readSessions(root: string): Promise<RecentSession[]> {
+  const sessions: RecentSession[] = [];
+  if (existsSync(root)) for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory()) try { sessions.push(await readSession(root, entry.name)); } catch { /* Dossier étranger ou incomplet : pas une session. */ }
+  }
+  return sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/**
+ * Sessions d'un dossier, lues dans son journal. Avec HARNESS_SESSION_LOG_DIR commun, seules celles lancées dans ce dossier.
+ * `roots` : les dossiers de journaux déjà lus, pour ne lire qu'une fois celui que plusieurs dossiers partagent.
+ */
+export async function folderSessions(folder: string, environment: NodeJS.ProcessEnv = process.env, roots = new Map<string, RecentSession[]>()): Promise<{ root: string; sessions: RecentSession[] }> {
+  const root = sessionLogRoot(folder, environment), listed = roots.get(root) ?? await readSessions(root).catch(() => []);
+  roots.set(root, listed);
+  return { root, sessions: listed.filter(item => item.folder === folder) };
+}
+
+/** Une session de ce dossier, sans lire les autres, ou `undefined`. */
+export async function folderSession(folder: string, id: string, environment: NodeJS.ProcessEnv = process.env): Promise<RecentSession | undefined> {
+  if (!SESSION_ID.test(id)) return undefined;
+  const session = await readSession(sessionLogRoot(folder, environment), id).catch(() => undefined);
+  return session?.folder === folder ? session : undefined;
+}
+
+/** Une session retrouvée parmi les dossiers connus. */
+export async function knownSession(directory: string, id: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<RecentSession> {
+  if (typeof id === "string") for (const { path } of readFolders(directory)) {
+    const session = await folderSession(path, id, environment);
+    if (session) return session;
+  }
+  throw new Error("Unknown session.");
 }
 
 /** Reprises remontées au plus pour titrer une conversation, comme la page relit au plus 32 journaux. */
@@ -164,11 +202,11 @@ function sessionName(directory: string, id: string): string | undefined {
 }
 
 export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string): Promise<Home> {
-  const folders: RecentFolder[] = [], sessions: RecentSession[] = [];
+  const folders: RecentFolder[] = [], sessions: RecentSession[] = [], roots = new Map<string, RecentSession[]>();
   for (const entry of readFolders(directory)) {
     try { if (!statSync(entry.path).isDirectory()) continue; } catch { continue; }
     // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
-    const { sessions: rows } = await folderSessions(entry.path, environment);
+    const { sessions: rows } = await folderSessions(entry.path, environment, roots);
     for (const row of rows) {
       const name = sessionName(directory, row.id);
       if (name) row.name = name;
@@ -188,43 +226,30 @@ export async function readHome(directory: string, environment: NodeJS.ProcessEnv
 export const JOURNAL_BYTES = 8 * 1024 * 1024;
 
 /**
- * Événements d'une session passée, retrouvée parmi les dossiers connus : l'identifiant ne sert jamais de chemin.
+ * Événements d'une session passée, retrouvée parmi les dossiers connus : l'identifiant ne sert de chemin qu'une fois sa forme vérifiée.
  * Le journal ne garde que des extraits bornés et masqués ; rien d'autre n'en sort.
  */
 export async function readJournal(directory: string, sessionId: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<{ session: RecentSession; events: unknown[]; truncated: boolean }> {
-  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) throw new Error("Unknown session.");
-  for (const entry of readFolders(directory)) {
-    // Seule la session demandée est inspectée, et seulement dans un dossier où elle existe : pas de parcours de toutes les sessions.
-    const root = sessionLogRoot(entry.path, environment);
-    if (!existsSync(join(root, sessionId, "session.json"))) continue;
-    let inspection: Awaited<ReturnType<typeof inspectSession>>;
-    try { inspection = await inspectSession(root, sessionId, { tail: 0 }); } catch { continue; }
-    if (resolve(inspection.identity.cwd) !== entry.path) continue;
-    const title = sessionTitle(root, sessionId);
-    const session: RecentSession = { id: sessionId, folder: entry.path, startedAt: inspection.identity.startedAt, status: inspection.status,
-      model: inspection.identity.model, ...(title ? { title } : {}), ...origin(inspection.identity) };
-    const path = join(root, sessionId, "events.jsonl");
-    let text: string, start: number;
+  const session = await knownSession(directory, sessionId, environment), path = join(sessionLogRoot(session.folder, environment), session.id, "events.jsonl");
+  let text: string, start: number;
+  try {
+    const size = statSync(path).size;
+    start = Math.max(0, size - JOURNAL_BYTES);
+    const descriptor = openSync(path, "r");
     try {
-      const size = statSync(path).size;
-      start = Math.max(0, size - JOURNAL_BYTES);
-      const descriptor = openSync(path, "r");
-      try {
-        const buffer = Buffer.alloc(size - start);
-        let filled = 0;
-        while (filled < buffer.length) {
-          const read = readSync(descriptor, buffer, filled, buffer.length - filled, start + filled);
-          if (read === 0) break;
-          filled += read;
-        }
-        text = buffer.subarray(0, filled).toString("utf8");
-      } finally { closeSync(descriptor); }
-    } catch { throw new Error("Could not read the session log."); }
-    const lines = text.split("\n");
-    if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
-    const events: unknown[] = [];
-    for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
-    return { session, events, truncated: start > 0 };
-  }
-  throw new Error("Unknown session.");
+      const buffer = Buffer.alloc(size - start);
+      let filled = 0;
+      while (filled < buffer.length) {
+        const read = readSync(descriptor, buffer, filled, buffer.length - filled, start + filled);
+        if (read === 0) break;
+        filled += read;
+      }
+      text = buffer.subarray(0, filled).toString("utf8");
+    } finally { closeSync(descriptor); }
+  } catch { throw new Error("Could not read the session log."); }
+  const lines = text.split("\n");
+  if (start > 0) lines.shift(); // Première ligne coupée par la fenêtre de lecture.
+  const events: unknown[] = [];
+  for (const line of lines) { if (!line.trim()) continue; try { events.push(JSON.parse(line)); } catch { /* Ligne incomplète : ignorée. */ } }
+  return { session, events, truncated: start > 0 };
 }
