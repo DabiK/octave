@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
+import type { TestContext } from "node:test";
 import { Engines } from "../gui/server/launch.ts";
 import { conversations, folderSessions, readHome, readJournal, rememberFolder } from "../gui/server/home.ts";
 import { parseHome } from "../gui/src/protocol/launcher.ts";
@@ -296,4 +298,54 @@ test("la barre latérale ne garde que la dernière reprise d'une conversation, s
     ["Session resumed · 2 turns and 4 messages recovered, 3 widgets reopened · Python restarted, 1 variable restored."]);
   assert.deepEqual(note({ restored: 0, failed: [], python: "python", widgets: 0 }),
     ["Session resumed · 2 turns and 4 messages recovered · Python restarted, 0 variables restored."], "sans widget rouvert, la note garde son texte");
+});
+
+/** Rend les sessions dont le journal a été relu en entier depuis l'appel précédent. */
+function inspected(t: TestContext): () => string[] {
+  let ids: string[] = [];
+  const open = fs.createReadStream;
+  t.mock.method(fs, "createReadStream", (...args: Parameters<typeof open>) => { ids.push(basename(dirname(String(args[0])))); return open(...args); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return () => { const seen = ids; ids = []; return seen.sort(); };
+}
+
+test("l'accueil lit une fois un dossier de journaux commun, et ne relit une session finie que si son journal change", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-commun-")));
+  const settings = join(root, "reglages"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  const folders = ["a", "b", "c"].map(name => join(root, name));
+  for (const folder of folders) { mkdirSync(folder); rememberFolder(settings, folder); }
+  const [done, live] = folders.slice(0, 2).map(cwd => new SessionLog({ cwd, mode: "chat", model: "openai/gpt-essai", environment })) as [SessionLog, SessionLog];
+  t.after(() => { try { live.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  done.finish("error");
+  const first = done.identity.sessionId, second = live.identity.sessionId, read = inspected(t);
+  const statuses = async () => { const { sessions } = await readHome(settings, environment); return [first, second].map(id => sessions.find(row => row.id === id)?.status); };
+
+  assert.deepEqual(await statuses(), ["error", "active"]);
+  assert.deepEqual(read(), [first, second].sort(), "trois dossiers, une seule lecture de chaque journal");
+  assert.deepEqual(await statuses(), ["error", "active"]);
+  assert.deepEqual(read(), [second], "la session finie n'est pas relue");
+  writeFileSync(join(done.directory, "failure.json"), "{}");
+  assert.deepEqual(await statuses(), ["log_error", "active"], "un échec d'écriture signalé ensuite se voit");
+  rmSync(join(done.directory, "failure.json"));
+  appendFileSync(done.path, "{");
+  assert.deepEqual(await statuses(), ["stale", "active"], "un journal modifié est relu");
+});
+
+test("reprendre ou renommer une session ne lit que son journal", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-une-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const settings = join(root, "reglages"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  rememberFolder(settings, root);
+  const [, resumed, renamed] = [1, 2, 3].map(() => {
+    const log = new SessionLog({ cwd: root, mode: "chat", model: "openai/gpt-essai", environment });
+    log.finish("finished");
+    return log.identity.sessionId;
+  }) as [string, string, string];
+  const launcher = new Engines({ origins: [], settings, environment }), read = inspected(t);
+  launcher.launch = () => { throw new Error("moteur lancé"); };
+  await assert.rejects(launcher.start({ folder: root, resume: resumed }), /moteur lancé/);
+  assert.deepEqual(read(), [resumed]);
+  await launcher.rename(renamed, "Renommée");
+  assert.deepEqual(read(), [renamed]);
 });

@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionDefaults } from "./home.ts";
+import { SESSION_ID, folderSession, knownSession, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { DISPLAY_VARIABLES } from "./service-client.ts";
@@ -363,9 +363,7 @@ export class Engines implements Supervisor {
 
   async rename(sessionId: string, name: string, window?: string): Promise<void> {
     const { settings } = this.options, { environment } = this.context(window);
-    if (!this.serving(sessionId) && !(await readHome(settings, environment)).sessions.some(row => row.id === sessionId)) {
-      throw new Error("Unknown session.");
-    }
+    if (!this.serving(sessionId)) await knownSession(settings, sessionId, environment);
     saveSessionName(settings, sessionId, name);
   }
 
@@ -376,9 +374,8 @@ export class Engines implements Supervisor {
     // Les nouvelles sessions d'une fenêtre reprennent ses options de délégation et de compaction, pas sa reprise.
     const flags = choiceFlags(withoutResume(context.flags), request);
     if (request.resume !== undefined) {
-      // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert jamais de chemin.
-      if (!SESSION_ID.test(request.resume) || !(await folderSessions(folder, context.environment)).sessions.some(item => item.id === request.resume))
-        throw new Error("Unknown session in this folder.");
+      // La reprise ne vise qu'une session connue de ce dossier : l'identifiant ne sert de chemin qu'une fois sa forme vérifiée.
+      if (!await folderSession(folder, request.resume, context.environment)) throw new Error("Unknown session in this folder.");
       // Une session servie ou reprise par un moteur vivant de ce lanceur, même encore en démarrage, s'ouvre telle quelle :
       // deux moteurs ne reprennent jamais la même. La recherche et le lancement se suivent sans attente entre eux.
       // Celle qui se ferme finit d'abord sa sauvegarde.
