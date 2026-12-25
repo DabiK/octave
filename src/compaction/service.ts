@@ -224,7 +224,7 @@ export class CompactionService {
     // En chat, chaque message suffit pour relire les sources. Recopier le contexte
     // entier à chaque appel coûterait un espace quadratique et dupliquerait les sorties.
     if (!(this.configuration.percentages ? interactiveEvents : archivedEvents).has(event.type)) return;
-    // Never turn a passive observer into transcript loss. Un message manquant est réécrit avant la synthèse suivante, ou la fait refuser.
+    // Observer ne casse jamais le tour. Un message manquant est réécrit avant la synthèse suivante, ou la fait refuser.
     try {
       if (event.type === "message" && event.message && typeof event.message === "object") this.reference(event.message as AgentMessage);
       else this.archive.append(event.type, event);
