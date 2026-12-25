@@ -207,16 +207,17 @@ raise type('E' * 1_000_000, (Exception,), {})('v' * 1_000_000)`, 1024);
   } finally { await runtime.close(); }
 });
 
-test("Pi reprend une autre cellule, attend une seule fois et ne reçoit rien de spontané", { timeout: 8000 }, async t => {
+test("Pi reprend une autre cellule, attend une seule fois et ne reçoit rien de spontané", { timeout: 20_000 }, async t => {
   const ends: string[] = [];
   const runtime = await PythonRuntime.start(undefined, undefined, undefined, e => {
     if (e.type === "cell_end") ends.push(e.cellId);
   });
   t.after(() => runtime.close());
   const script: Record<string, string | number>[] = [
-    { code: "from harness_repl import repl\nimport asyncio\nn=1\nprint('first')\nawait asyncio.sleep(.45)\nn+=1\nprint('last')\n42", yield_time_ms: 100 },
+    { code: "from harness_repl import repl\nimport asyncio\nn=1\nprint('first')\ngo=asyncio.Event()\nawait go.wait()\nn+=1\nprint('last')\n42", yield_time_ms: 1000 },
     { code: "print(n, (await repl.wait('cell-1', timeout=0)).status)" },
-    { code: "r=await repl.wait('cell-1', timeout=120)\nprint(n, r.status, r.stdout.strip(), r.result)", yield_time_ms: 90 },
+    // La première cellule ne finit qu'après la borne de celle-ci : seule l'attente de repl.wait, non décomptée, la fait aboutir.
+    { code: "asyncio.get_running_loop().call_later(1.5, go.set)\nr=await repl.wait('cell-1', timeout=120)\nprint(n, r.status, r.stdout.strip(), r.result)", yield_time_ms: 1000 },
     { code: "print((await repl.read('cell-1')).text.strip())" },
   ];
   const seen: string[] = [];

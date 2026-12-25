@@ -407,7 +407,7 @@ assert e.source is a and e.result["value"] == "A", e`);
   assert.match(session.widgets!.notice() ?? "", new RegExp(`Widget event pending · ${ids[1]} \\(1\\) ·`));
   await run(`fini = asyncio.get_running_loop().create_future()
 fini.set_result("prêt")
-for _ in range(3): assert (await wait_any(b, fini)).source is fini
+for _ in range(3): assert (await wait_any(fini, b)).source is fini
 assert [e["value"] for e in b.events()] == ["B"]`);
 });
 

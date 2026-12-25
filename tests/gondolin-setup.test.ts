@@ -138,7 +138,7 @@ test("une cellule en échec sans message garde son type et ferme le kernel", asy
   assert.ok(closed && !existsSync(directory));
 });
 
-test("un test bloqué s’interrompt à son délai et une annulation se dit annulée, l’enfant fermé", async () => {
+test("un test bloqué s’interrompt à son délai et une annulation se dit annulée, l’enfant fermé", { timeout: 10_000 }, async () => {
   let closed = 0;
   const stuck = () => setup({ testTimeoutMs: 50, start: async () => ({ startup: { launchMs: 1, readyMs: 1 }, async close() { closed++; },
     // Comme le vrai : sur une machine chargée, le délai peut expirer avant la cellule.
