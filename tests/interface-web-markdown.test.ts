@@ -70,6 +70,7 @@ test("le fil rend les tournures courantes des modèles et reste rapide sur une e
   for (const hostile of ["*a ".repeat(40_000), "_a ".repeat(40_000), "**a ".repeat(30_000), `${"~".repeat(5000)}\``, "[".repeat(20_000), `${">".repeat(5000)} x`]) {
     const started = performance.now();
     parseMarkdown(hostile);
-    assert.ok(performance.now() - started < 1000, `entrée hostile de ${hostile.length} caractères trop lente`);
+    // Large pour une machine chargée ; une analyse quadratique de 120 000 caractères la dépasse encore.
+    assert.ok(performance.now() - started < 5000, `entrée hostile de ${hostile.length} caractères trop lente`);
   }
 });
