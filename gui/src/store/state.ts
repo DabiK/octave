@@ -134,7 +134,8 @@ export interface AppState {
   /** Index internes : appel d'outil ou cellule du runtime → clé de cellule. */
   byTool: Record<string, string>;
   byCell: Record<string, string>;
-  failures: Record<string, number>;
+  /** Échec affiché de chaque tour, que son résultat complète. */
+  failures: Record<string, Extract<ThreadItem, { kind: "failure" }>>;
   /** Tours arrêtés à la demande : leur échec n'est pas affiché comme une panne. */
   /** Tours arrêtés à la demande, avec la raison d'échec retenue tant que la session y survit. */
   interrupted: Record<string, string>;

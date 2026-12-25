@@ -74,8 +74,6 @@ function thinkingFrame(state: AppState, agentId: string, type: string, message: 
       const section: ThreadItem = { kind: "thinking", key: key(state, "t"), text, live: true };
       const at = Math.min(current?.at ?? line.length, line.length);
       line.splice(at, 0, section);
-      // Les échecs du principal sont rangés par index dans son fil : ceux d'après la section reculent d'un rang.
-      if (line === state.thread) for (const [turn, index] of Object.entries(state.failures)) if (index >= at) state.failures[turn] = index + 1;
       state.thinking[agentId] = { at, item: section };
     }
   }
@@ -432,11 +430,9 @@ function failure(state: AppState, turnId: string, reason: string, complete: bool
   // Un arrêt demandé n'est pas une panne : le moteur le signale aussi comme échec du tour, la ligne d'interruption suffit.
   // La raison est retenue : elle ne s'affiche que si la session n'y survit pas (voir `turn_settled`).
   if (state.interrupted[turnId] !== undefined) { state.interrupted[turnId] = reason; return; }
-  const index = state.failures[turnId];
-  const existing = index === undefined ? undefined : state.thread[index];
-  if (existing?.kind === "failure") { if (complete) existing.reason = reason; return; }
-  state.failures[turnId] = state.thread.length;
-  state.thread.push({ kind: "failure", key: key(state, "t"), turnId, reason });
+  const existing = state.failures[turnId];
+  if (existing) { if (complete) existing.reason = reason; return; }
+  state.thread.push(state.failures[turnId] = { kind: "failure", key: key(state, "t"), turnId, reason });
 }
 
 function result(state: AppState, frame: Extract<Frame, { type: "result" }>): void {

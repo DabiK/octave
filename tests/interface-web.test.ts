@@ -481,6 +481,17 @@ test("un tour en échec s'affiche une seule fois", () => {
   assert.ok(shown.kind === "failure" && shown.reason === "Python is unavailable. The conversation has ended.");
 });
 
+test("un widget rangé plus haut ne dédouble pas l'échec du tour", () => {
+  const state = feed(initialState(), [hello(), { type: "live", seq: 0 }, event(1, "turn_started"), event(2, "user_message", { excerpt: excerpt("Bonjour") }),
+    event(3, "tool_started", { toolCallId: "a", toolName: "python_repl" }), event(4, "cell_started", { toolCallId: "a", cellId: "cell-1" }),
+    event(5, "turn_failed", { reason: excerpt("Accès") }),
+    event(6, "widget_shown", { widgetId: "w1", cellId: "cell-1", title: excerpt("Suivi") }),
+    { type: "result", turnId: "s1:1", ok: false, reason: "Accès au modèle refusé." }]);
+  assert.deepEqual(kinds(state), ["user", "cell", "widget", "failure"]);
+  const shown = state.thread.at(-1)!;
+  assert.ok(shown.kind === "failure" && shown.reason === "Accès au modèle refusé.");
+});
+
 test("la barre latérale suit les agents de la session et leur état", () => {
   const worker = { agentId: "child:1" }, branch = { agentId: "child:2" };
   const state = feed(initialState(), [hello({ activity: "turn" }), { type: "live", seq: 0 },

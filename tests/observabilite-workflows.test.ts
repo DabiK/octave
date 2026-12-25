@@ -606,7 +606,7 @@ test("Le compte rendu du tour reste distinct des résultats d’une exécution",
   assert.equal(turnReport(state, 1.1)?.message.text, "Bilan");
   assert.equal(turnReport(state, 1.5)?.cell, 5);
   assert.equal(turnReport(state, 2.2), undefined);
-  state.failures.t = 0;
+  state.failures.t = { kind:"failure", key:"e", turnId:"t", reason:"" };
   assert.equal(turnReport(state, 1.1), undefined);
   delete state.failures.t;
   state.interrupted.t = "";
