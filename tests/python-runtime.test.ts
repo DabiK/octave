@@ -189,6 +189,23 @@ test("fermer une cellule active interrompt et nettoie le processus", { timeout: 
   await assert.rejects(runtime.execute("0"), /shutting down/);
 });
 
+test("SystemExit dans une cellule, une tâche ou un fil est une erreur de cellule : le noyau et ses variables restent", { timeout: 10_000 }, async () => {
+  const runtime = await PythonRuntime.start();
+  try {
+    await runtime.execute("import asyncio, sys\nkept = 41\nasync def leave(): sys.exit(3)");
+    for (const [code, evalue] of [["print('avant')\nsys.exit('arrêt voulu')", "arrêt voulu"], ["print('avant')\nexit()", "None"],
+      ["print('avant')\nawait asyncio.create_task(leave())", "3"], ["print('avant')\nawait asyncio.to_thread(sys.exit, 4)", "4"]]) {
+      const left = await runtime.execute(code!);
+      assert.deepEqual([left.status, left.error?.ename, left.error?.evalue, left.stdout], ["error", "SystemExit", evalue, "avant\n"]);
+      assert.equal((await runtime.execute("kept + 1")).result, "42");
+    }
+    // Personne n'attend cette tâche : la cellule qui l'a lancée continue.
+    assert.equal((await runtime.execute("task = asyncio.create_task(leave())\nawait asyncio.wait([task])\nkept + 1")).result, "42");
+  } finally { await runtime.close(); }
+  assert.equal(runtime.process.exitCode, 0);
+  assertGone(runtime);
+});
+
 test("un crash rejette l'exécution en cours et se nettoie", { timeout: 10_000 }, async () => {
   const runtime = await PythonRuntime.start();
   try {

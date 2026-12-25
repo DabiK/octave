@@ -32,6 +32,8 @@ Modifié dans `bash.py` le 21 décembre 2026 : une interruption reçue entre le 
 
 Le 22 décembre 2026, `rlm.collect` passe par `harness_wait` pour annuler une attente et acquitter seulement les remises reçues dans la cellule active.
 
+Le 25 décembre 2026, la boucle de `main()` dans `repl.py` reprend aussi après `SystemExit`. Avant, `sys.exit()` dans une cellule, une tâche ou un fil attendu arrêtait le kernel. C'est maintenant une erreur de la cellule.
+
 Les classes `RLM*` gardent leurs noms et leurs champs, `factory_task_busy` compris : les instantanés `dill` des sessions sauvegardées les référencent par chemin de module. Une variable sauvegardée qui contenait un objet factory ou harness ne se relit plus. Elle est signalée parmi les noms perdus, sans bloquer le reste de la reprise. « mcp » reste dans les noms jamais sauvegardés.
 
 Les enveloppes upstream que l’hôte ne sert pas (`create_session`, `rename`, `progress_note`, `end_turn`, `rlm.inbox`, `rlm.session`) restent en place : elles reçoivent une erreur explicite de l’hôte.
