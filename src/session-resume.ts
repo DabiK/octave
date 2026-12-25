@@ -482,10 +482,18 @@ async function syncEntry(path: string): Promise<void> {
   finally { await file.close(); }
 }
 
-async function writeJson(path: string, data: unknown): Promise<number> {
+async function writeJson(path: string, data: unknown, flush = false): Promise<number> {
   const json = JSON.stringify(data) + "\n";
-  await writeFile(path, json, { mode: 0o600, flag: "wx", flush: true });
+  await writeFile(path, json, { mode: 0o600, flag: "wx", flush });
   return Buffer.byteLength(json);
+}
+
+/** Pointeur complet sur disque avant de prendre son nom. Le renommage n'est durable qu'après la synchronisation du dossier. */
+async function writePointer(resume: string, name: string, version: string): Promise<number> {
+  const pending = join(resume, `current-${randomUUID()}.tmp`);
+  const bytes = await writeJson(pending, { version }, true);
+  await rename(pending, join(resume, name));
+  return bytes;
 }
 
 export type ResumeContent =
@@ -504,19 +512,22 @@ function widgetsFromSnapshot(value: unknown, fallback: unknown): unknown[] | und
 async function writeWidgets(path: string, widgets: unknown[]): Promise<{ bytes: number; sha256: string }> {
   const json = JSON.stringify({ schemaVersion: 1, widgets }) + "\n";
   const bytes = Buffer.from(json, "utf8");
-  await writeFile(path, bytes, { mode: 0o600, flag: "wx", flush: true });
+  await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
   return { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
+/**
+ * Écrit une génération entière, la vide sur disque d'un bloc, puis seulement déplace le pointeur. L'ancienne génération et le
+ * secours restent en place jusqu'à ce que le pointeur soit durable : une coupure laisse toujours un point complet.
+ */
 export async function writeResume(directory: string, metadata: Omit<ResumeTranscript, "savedAt" | "python" | "widgets">, content: ResumeContent) {
   privateEntry(directory, true);
   const resume = join(directory, "resume");
   try { await mkdir(resume, { mode: 0o700 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   privateEntry(resume, true);
-  await syncEntry(directory);
   const previous = currentVersion(resume);
-  await syncEntry(resume);
+  if (previous === undefined) await syncEntry(directory);
   let backup = currentVersion(resume, "previous.json");
   if (previous) {
     try {
@@ -548,9 +559,6 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
       checkPython(python);
       const statePath = join(python, stateName), manifestPath = join(python, manifestName);
       const counts = manifest(python);
-      await syncEntry(statePath);
-      await syncEntry(manifestPath);
-      await syncEntry(python);
       bytes += (await stat(statePath)).size + (await stat(manifestPath)).size;
       ({ saved, skipped } = counts);
       snapshot = python;
@@ -567,7 +575,6 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
   if ("history" in content) bytes += await writeJson(history, content.history);
   else {
     await copyFile(join(content.reuse.versionDirectory, "history.json"), history, constants.COPYFILE_EXCL);
-    await syncEntry(history);
     bytes += (await stat(history)).size;
   }
   let widgetMarker: ResumeTranscript["widgets"];
@@ -580,7 +587,6 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
           const measured = fingerprint(source);
           if (measured.bytes === marker.bytes && measured.sha256 === marker.sha256) {
             await copyFile(source, join(next, widgetsName), constants.COPYFILE_EXCL);
-            await syncEntry(join(next, widgetsName));
             widgetMarker = marker;
             bytes += measured.bytes;
           }
@@ -596,16 +602,11 @@ export async function writeResume(directory: string, metadata: Omit<ResumeTransc
   bytes += await writeJson(join(next, "transcript.json"), transcript);
   bytes += await writeJson(join(next, "integrity.json"), { schemaVersion: 1, generation: version,
     runtime: process.version, files: integrityFiles(next, snapshot) });
-  await syncEntry(next);
-  if (backup) {
-    const pending = join(resume, `current-${randomUUID()}.tmp`);
-    await writeJson(pending, { version: backup });
-    await rename(pending, join(resume, "previous.json"));
-    await syncEntry(resume);
-  }
-  const pointer = join(resume, `current-${randomUUID()}.tmp`);
-  const pointerBytes = await writeJson(pointer, { version });
-  await rename(pointer, join(resume, pointerName));
+  const files = [history, join(next, "transcript.json"), join(next, "integrity.json"), ...(widgetMarker ? [join(next, widgetsName)] : []),
+    ...(snapshot ? [join(python, stateName), join(python, manifestName), python] : []), next];
+  await Promise.all(files.map(syncEntry));
+  if (backup) await writePointer(resume, "previous.json", backup);
+  const pointerBytes = await writePointer(resume, pointerName, version);
   await syncEntry(resume);
   await cleanVersions(resume, version, backup).catch(() => { /* Retenter à la prochaine sauvegarde. */ });
   return { versionDirectory: next, snapshot, transcript, saved, skipped, pythonFailure, bytes: bytes + pointerBytes };
