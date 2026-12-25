@@ -11,7 +11,7 @@ import type { InboxEvent } from "../event-inbox.ts";
 import { eventPrompt } from "../session-events.ts";
 import type { AgentSession } from "../session.ts";
 import { SESSION_ID_PATTERN } from "../session-log.ts";
-import type { SessionEvent, SessionLog } from "../session-log.ts";
+import type { SessionLog } from "../session-log.ts";
 import { EngineLiveRelay, wireCopy } from "./live-relay.ts";
 import { ENGINE_PROTOCOL, parseCommand } from "./protocol.ts";
 import type { Coordination, EngineActivity, EngineBranches, EngineMessage, EngineResult } from "./protocol.ts";
@@ -528,11 +528,11 @@ export class EngineHub {
     if (!replayBtw()) return;
     // Un client qui reprend au seq d'ancrage a pu perdre le result qui le suivait : il le reçoit de nouveau et le dédoublonne par turnId.
     if (since) for (const result of this.results.get(since) ?? []) if (!this.send(peer, result)) return;
-    for (const line of readFileSync(this.log.path, "utf8").split("\n").slice(0, -1)) {
-      const event = JSON.parse(line) as SessionEvent;
-      if (event.seq <= since) continue;
-      if (!this.send(peer, { type: "event", event })) return;
-      seq = event.seq;
+    // La ligne N du journal est l'événement de seq N, déjà masqué : elle part telle quelle. Un client à jour ne fait rien relire.
+    const { lastSeq } = this.log;
+    for (const line of seq < lastSeq ? readFileSync(this.log.path, "utf8").split("\n").slice(seq, lastSeq) : []) {
+      if (!this.send(peer, `{"type":"event","event":${line}}`)) return;
+      seq++;
       for (const result of this.results.get(seq) ?? []) if (!this.send(peer, result)) return;
       if (!replayBtw()) return;
     }

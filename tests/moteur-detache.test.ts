@@ -334,6 +334,25 @@ test("un client sain n'est pas coupé parce que sa relecture est encore en file"
   assert.deepEqual(peer.closed, { code: 1008, reason: "Client too slow." });
 });
 
+test("la relecture envoie les lignes du journal telles quelles, et un client à jour ne le relit pas", t => {
+  const { log, events } = journal(t);
+  log.error("guillemets \" et retour\nligne, é \u2028 \ud800");
+  log.onTrace({ type: "checkpoint_created", agentId: "main", name: "point", messages: 1, skipped: [] });
+  const hub = new EngineHub({ closed: false, async runTurn() { return ""; }, interrupt() {} }, log);
+  t.after(() => hub.close("Fin de l’essai."));
+  const raw: string[] = [];
+  const direct = new class extends Peer { override send(json: string): void { raw.push(json); super.send(json); } }();
+  hub.attach(direct, 1);
+  assert.deepEqual(raw.slice(1, -1), events().slice(1).map(event => JSON.stringify({ type: "event", event })));
+  assert.ok(raw.length > 3);
+  // Sans fichier, toute lecture échouerait.
+  rmSync(log.path);
+  const current = new Peer();
+  hub.attach(current, log.lastSeq);
+  assert.deepEqual(current.frames.map(frame => frame.type), ["hello", "live"]);
+  assert.deepEqual(current.frames.at(-1), { type: "live", seq: log.lastSeq });
+});
+
 test("un refus de modèle et un échec avant le premier message gardent leur portée", async t => {
   const { log, events } = journal(t);
   log.addSecrets([token]);
