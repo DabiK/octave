@@ -21,6 +21,12 @@ Fonctionnalité: Ouvrir Octave sans projet
     Et je saisis le chemin du dossier « projet-b »
     Alors l'accueil propose de créer dans le dossier « projet-b »
 
+  Scénario: la question du dossier occupe seule la page
+    Étant donné Octave ouvert sans projet
+    Quand j'ouvre l'interface sans projet
+    Alors la page demande un dossier
+    Et aucun encart n'accompagne la question du dossier
+
   Scénario: choisir le dossier dans la fenêtre du système
     Étant donné Octave ouvert sans projet
     Et la fenêtre de choix de dossier du système, où l'on choisira le dossier « projet-c »

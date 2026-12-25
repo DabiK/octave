@@ -15,7 +15,7 @@ export function FolderChoice({ folders, picking, failure, unread, onRetry, onPic
   useEffect(() => { if (shown) input.current?.focus(); }, [shown]);
   return (
     <section class="onboarding folder-choice" aria-label="Home">
-      <div class="wizard">
+      <div class="wizard alone">
         <div class="wizard-pane">
           <div class="wizard-body">
             <div>
@@ -51,14 +51,6 @@ export function FolderChoice({ folders, picking, failure, unread, onRetry, onPic
             )}
           </div>
         </div>
-        <section class="wizard-aside" aria-labelledby="dossier-role">
-          <h2 id="dossier-role">What the folder is for</h2>
-          <ul class="facts">
-            <li><h3>Python starts there</h3><p>The session, its files and its Bash commands use this folder.</p></li>
-            <li><h3>The agent reads its instructions</h3><p>If the project has an <code>AGENTS.md</code> or skills, the agent finds them.</p></li>
-            <li><h3>It is not a wall</h3><p>Python and Bash run with your account’s permissions. Use Octave on projects you trust, or run workers in a VM.</p></li>
-          </ul>
-        </section>
       </div>
     </section>
   );

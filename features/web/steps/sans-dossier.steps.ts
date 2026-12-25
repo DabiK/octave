@@ -15,6 +15,10 @@ Then("la page demande un dossier", async function (this: OctaveWorld) {
   await expect(home(this).folderQuestion).toBeVisible();
 });
 
+Then("aucun encart n'accompagne la question du dossier", async function (this: OctaveWorld) {
+  await expect(home(this).asides).toHaveCount(0);
+});
+
 Then("la page demande un dossier, avec ces dossiers récents :", async function (this: OctaveWorld, table: DataTable) {
   await expect(home(this).folderQuestion).toBeVisible();
   await expect(home(this).offeredFolders).toHaveCount(table.raw().length);
