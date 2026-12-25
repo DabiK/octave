@@ -9,7 +9,7 @@ import { WebSocket as WsClient } from "ws";
 import { parseGuiArgs } from "../gui/server/launch.ts";
 import { startGuiServer } from "../gui/server/static.ts";
 import { restoredDraft } from "../gui/src/lib/format.ts";
-import { OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
+import { LOST, OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
 import type { Frame } from "../gui/src/protocol/frames.ts";
 import { pendingQuestions } from "../gui/src/store/state.ts";
@@ -681,6 +681,22 @@ test("le dernier tour sauvegardé reste visible en cas de panne du disque", () =
   assert.match(state.session?.save ?? "", /partial.*3/);
   feed(state, [event(3, "resume_save_failed", { state: "failed", turns: 3 })]);
   assert.match(state.session?.save ?? "", /failed.*3/);
+});
+
+test("fermer le client ne dit pas « non envoyée » une commande déjà partie", async () => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const sent = h.client.send("lance les tests"), steer = h.client.steer("corrige");
+  assert.equal(h.last().sent.length, 2);
+  h.client.close();
+  assert.deepEqual(await sent, { ok: false, reason: LOST, uncertain: true });
+  assert.deepEqual(await steer, { ok: false, reason: LOST, uncertain: true });
+  const offline = harness();
+  offline.client.start();
+  const queued = offline.client.send("jamais parti");
+  offline.client.close();
+  assert.deepEqual(await queued, { ok: false, reason: OFFLINE });
 });
 
 test("le renvoi explicite du brouillon incertain conserve son identifiant", async () => {
