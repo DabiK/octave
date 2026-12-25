@@ -222,7 +222,7 @@ test("présence honnête : heartbeat périmé, PID réutilisé/disparu, footer a
   try {
     assert.equal((await inspectSession(root, log.identity.sessionId, { now: Date.now() + SESSION_STALE_MS + 1000 })).status, "stale");
     const metadata = join(log.directory, "session.json");
-    writeFileSync(metadata, JSON.stringify({ ...log.identity, processStarted: "another-process-start" }));
+    writeFileSync(metadata, JSON.stringify({ ...log.identity, processStarted: "another-process-start", processStartedUtc: "another-process-start" }));
     assert.equal((await inspectSession(root, log.identity.sessionId)).status, "crashed");
     writeFileSync(metadata, JSON.stringify({ ...log.identity, pid: 2147483647 }));
     assert.equal((await inspectSession(root, log.identity.sessionId)).status, "crashed");
