@@ -368,6 +368,51 @@ test("panne d'écriture : observateur ne lance pas, fermeture échoue et inspect
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+/** Journal dont les écritures de `presence.json` échouent sur commande, fichier déjà créé comme sur un disque plein. */
+function fullDisk(t: TestContext) {
+  const root = directory(), write = fs.writeFileSync;
+  let full = false;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.method(fs, "writeFileSync", (path: fs.PathOrFileDescriptor, data: string, options: fs.WriteFileOptions) => {
+    write(path, full && String(path).includes("presence-") ? "" : data, options);
+    if (full && String(path).includes("presence-")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); });
+  return { root, fill: (value: boolean) => { full = value; }, beat: () => t.mock.timers.tick(2000) };
+}
+
+test("un battement de présence raté ne coupe ni le journal ni ses abonnés", async t => {
+  const { root, fill, beat } = fullDisk(t);
+  let failures = 0;
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {}, onFailure: () => failures++ });
+  const seen: string[] = [];
+  log.subscribe(event => seen.push(event.type));
+  const presence = () => readFileSync(join(log.directory, "presence.json"), "utf8");
+  const before = presence();
+  fill(true);
+  beat(); beat();
+  assert.equal(presence(), before);
+  fill(false);
+  log.onTrace({ type: "turn_settled", agentId: "main", reusable: true, durationMs: 1 });
+  assert.equal(JSON.parse(presence()).activity, "idle");
+  log.finish("finished");
+  assert.equal(failures, 0);
+  assert.deepEqual(seen, ["turn_settled", "session_finished"]);
+  assert.deepEqual(readdirSync(log.directory).sort(), ["events.jsonl", "presence.json", "session.json"]);
+  const inspected = await inspectSession(root, log.identity.sessionId);
+  assert.equal(inspected.status, "finished");
+  assert.deepEqual(inspected.events.map(event => event.type), ["session_started", "turn_settled", "session_finished"]);
+});
+
+test("la première et la dernière présence restent obligatoires", t => {
+  const { root, fill } = fullDisk(t);
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {} });
+  fill(true);
+  assert.throws(() => log.finish("finished"), /Incomplete session log/);
+  assert.throws(() => new SessionLog({ root, mode: "chat", model: modelName, environment: {} }), /Could not initialize the session log/);
+});
+
 test("écriture courte du journal : la suite de la ligne est écrite, sans événement perdu ni coupé", t => {
   const root = directory(), write = fs.writeSync;
   const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {} });
