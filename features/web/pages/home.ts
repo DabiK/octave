@@ -55,6 +55,8 @@ export class HomePanel {
 
   /** Sans projet ouvert, l'accueil demande d'abord un dossier. */
   get folderQuestion(): Locator { return this.root.getByRole("heading", { level: 1, name: "Choose a folder to work in", exact: true }); }
+  /** Encarts posés à côté de la question du dossier. */
+  get asides(): Locator { return this.root.getByRole("region"); }
   get offeredFolders(): Locator { return this.root.getByRole("list", { name: "Recent folders", exact: true }).getByRole("button"); }
   offeredFolder(name: string): Locator { return this.offeredFolders.filter({ has: this.page.getByText(name, { exact: true }) }); }
   /** Champ du chemin, sur l'accueil comme sur la question du dossier. */
