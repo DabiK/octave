@@ -5,7 +5,8 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, createModels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, AssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { AgentRunError, runPrompt } from "../src/agent-run.ts";
+import { AgentRunError, ProviderFailureError, runPrompt } from "../src/agent-run.ts";
+import { DEFAULT_MODEL_RETRY, withModelRetry } from "../src/model-retry.ts";
 
 // Lookup local du catalogue : aucun appel fournisseur, aucune clé nécessaire.
 const models = createModels();
@@ -90,6 +91,24 @@ test("une interruption annule le flux et rend l'agent inactif", async () => {
   });
   await assert.rejects(runPrompt(agent, "Bonjour"), /Execution interrupted/);
   assert.equal(agent.state.isStreaming, false);
+});
+
+test("une correction en attente ne cache pas la vraie panne du fournisseur", async () => {
+  const correction = { role: "user" as const, content: "plutôt en Rust", timestamp: 0 };
+  const failing = testAgent(model, withModelRetry((_model, _context, options) => {
+    failing.steer(correction);
+    void options?.onResponse?.({ status: 401, headers: {} }, model);
+    return stream({ ...message([], "error"), errorMessage: "401 clé refusée" });
+  }, DEFAULT_MODEL_RETRY));
+  await assert.rejects(runPrompt(failing, "Bonjour"), error => {
+    assert.ok(error instanceof ProviderFailureError, String(error));
+    assert.equal(error.message, "Provider error: access denied (401). Your correction was not read. Please send it again.");
+    return true;
+  });
+  // Un tour qui finit normalement sans lire la correction garde son propre message.
+  const finished = testAgent(model, () => stream(message([{ type: "text", text: "Fini" }], "stop")));
+  finished.subscribe(event => { if (event.type === "agent_end") finished.steer(correction); });
+  await assert.rejects(runPrompt(finished, "Bonjour"), { message: "Your correction did not reach the agent before the turn ended. Please send it again." });
 });
 
 test("runPrompt distingue crédits API épuisés, quota insuffisant et erreurs de débit sans exposer le diagnostic", async () => {
