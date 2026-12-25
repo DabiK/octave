@@ -350,8 +350,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
   try {
     process.exitCode = await runPrepare(process.argv.slice(2), home, {
-      // Après une installation --offline sans dépendances : le bilan ne peut pas charger Gondolin.
-      missing: () => existsSync(join(home, "node_modules")) ? undefined
+      // Après une installation --offline sans dépendances, ou un npm ci interrompu (npm écrit ce fichier en finissant) : le bilan ne peut pas charger Gondolin.
+      missing: () => existsSync(join(home, "node_modules/.package-lock.json")) ? undefined
         : `Missing dependencies (${join(home, "node_modules")}). Rerun ${shellQuote(home)}/scripts/install.sh.`,
       probe: () => defaultProbe(home, process.execPath, process.env),
       steps: () => defaultPrepareSteps(home, process.execPath, process.env),
