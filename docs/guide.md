@@ -84,7 +84,7 @@ Octave coordonne les essais du principal, des workers, des branches et de la com
 
 | Réglage | Comportement par défaut |
 | --- | --- |
-| `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` | 3 nouveaux essais pour les erreurs passagères. Les appels simultanés se partagent ce budget supplémentaire. Valeurs de 0 à 10. |
+| `--model-retries N`, `OCTAVE_MODEL_RETRIES`, préférence `modelRetries` | 3 nouveaux essais pour les erreurs passagères. Les appels simultanés se partagent ce budget supplémentaire. Un appel réussi le rétablit. Valeurs de 0 à 10. |
 | `--model-retry-max-wait S`, `OCTAVE_MODEL_RETRY_MAX_WAIT`, préférence `modelRetryMaxWait` | 60 s au maximum entre deux essais. Attentes progressives de 2, 4 et 8 s, réduites aléatoirement de 0 à 20 %. |
 | `OCTAVE_MODEL_TIMEOUT` | 1 800 s au total par appel logique, attentes comprises. |
 | `OCTAVE_MODEL_IDLE_TIMEOUT` | 900 s sans événement pendant une tentative. |

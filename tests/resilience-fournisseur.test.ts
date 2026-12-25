@@ -10,7 +10,7 @@ import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
 import { modelRetrySettings, parseSubagentsArgs } from "../src/cli-options.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
-import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY } from "../src/model-retry.ts";
+import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY, withModelRetry } from "../src/model-retry.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
 import { readPreferences, writePreferences } from "../src/preferences.ts";
 import { PythonRuntime } from "../src/python-runtime.ts";
@@ -315,6 +315,30 @@ test("les appels simultanés partagent les essais supplémentaires du fournisseu
   const context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
   await Promise.all(Array.from({ length: 5 }, async () => (await send(access.resolve(selector), context, {})).result()));
   assert.equal(calls, 8);
+});
+
+/** Appels directs au transport surveillé, tous dans la même session. La fin du test libère ceux qui restent. */
+function issuing(t: TestContext, stream: StreamFn, policy: Parameters<typeof withModelRetry>[1] = fast) {
+  const send = withModelRetry(stream, policy), context = normalizeContext({ messages: [{ role: "user", content: "essai", timestamp: 0 }] });
+  const end = new AbortController();
+  t.after(() => end.abort());
+  return async (signal = end.signal) => (await send(access.resolve(selector), context, { signal })).result();
+}
+
+test("un succès rend le budget commun aux appels qui se chevauchent sans répit", timeout, async t => {
+  const long = createAssistantMessageEventStream();
+  let calls = 0;
+  const issue = issuing(t, (model, _, options) => {
+    if (++calls === 1) return long;
+    return calls % 2 === 0 ? failure(model, options, 503, "occupé") : reply(model, text("ok"));
+  });
+  // Un agent génère pendant tout ce temps : le fournisseur n'est jamais sans appel en cours.
+  const held = issue();
+  for (let outage = 1; outage <= 5; outage++) assert.equal((await issue()).stopReason, "stop", `panne isolée ${outage}`);
+  assert.equal(calls, 11);
+  long.push({ type: "done", reason: "stop", message: message(access.resolve(selector), text("fin"), "stop") });
+  long.end();
+  assert.equal((await held).stopReason, "stop");
 });
 
 test("le délai fournisseur est partagé dès la réception des en-têtes", timeout, async () => {
