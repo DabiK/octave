@@ -22,10 +22,10 @@ function batch(id: string, text: string, count = 1): AgentMessage[] {
     ...Array.from({ length: count }, (_, n): AgentMessage => ({ role: "toolResult", toolCallId: `${id}-${n}`, toolName: "python_repl", content: [{ type: "text", text }], isError: false, timestamp: 0 }))];
 }
 const base = (): AgentMessage[] => [{ role: "system", content: "INSTRUCTIONS STABLES", timestamp: 0 }, { role: "user", content: "OBJECTIF EXACT", timestamp: 0 }];
-function fixture(extra: Partial<CompactionOptions> = {}, secrets: readonly string[] = []) {
+function fixture(extra: Partial<CompactionOptions> = {}, secrets: readonly string[] = [], transcript?: () => AgentMessage[]) {
   const directory = mkdtempSync(join(tmpdir(), "standard-compaction-"));
   const service = new CompactionService({ directory, objective: "Continuer et citer", contextWindow: 16000, thresholdTokens: 5000,
-    reserveTokens: 2000, keepRecentTokens: 80, summaryTokens: 1000, maxSummaryChars: 1000, ...extra }, secrets);
+    reserveTokens: 2000, keepRecentTokens: 80, summaryTokens: 1000, maxSummaryChars: 1000, ...extra }, secrets, undefined, undefined, transcript);
   return { service, directory, close: () => rmSync(directory, { recursive: true, force: true }) };
 }
 const summary: Summarize = async () => assistant([{ type: "text", text: "Passation : continuer ; données dans les sources archivées." }]);
@@ -484,6 +484,27 @@ test("l'usage mesuré évite une synthèse prématurée et une seule invitation 
   assert.equal(f.service.notice(), undefined);
   update(4000);
   assert.equal(f.service.notice()?.percent, 25);
+});
+
+test("un appel interrompu ou en erreur ne fait pas perdre la mesure du contexte", async t => {
+  for (const reason of ["aborted", "error"] as const) for (const input of [0, 4100]) {
+    const measured = assistant([{ type: "text", text: "suite" }]);
+    measured.usage.input = 4000 - measured.usage.output;
+    const messages = [...base(), ...batch("old", "A".repeat(22000)), measured];
+    const f = fixture({ useProviderUsage: true, percentages: { invite: 20, net: 30 } }, [], () => messages);
+    t.after(f.close);
+    const before = f.service.agentCallEnded(measured);
+    assert.deepEqual([before.tokens, before.source], [4000, "usage"]);
+    const cut = assistant([{ type: "text", text: "B".repeat(8000) }], reason);
+    Object.assign(cut.usage, { input, output: 0 });
+    messages.push(cut);
+    // Pi ne rejoue pas ce texte partiel : ni la jauge ni la décision ne le comptent.
+    assert.deepEqual(f.service.agentCallEnded(cut), before, `${reason}, ${input} jetons annoncés`);
+    messages.push({ role: "user", content: "continue", timestamp: 1 });
+    let summaries = 0;
+    await f.service.transform(messages, undefined, async request => { summaries++; return summary(request); });
+    assert.equal(summaries, 0, `${reason}, ${input} jetons annoncés`);
+  }
 });
 
 test("les compteurs vides de Pi après erreur ou interruption ne valent pas une sortie de zéro jeton", async t => {
