@@ -57,14 +57,14 @@ async function rig(t: TestContext, steps: Step[], options: SessionOptions = {}) 
   return { session, seen, settled };
 }
 
-test("Le nettoyage préserve les fichiers étrangers au runtime", { skip: process.platform === "win32" }, t => {
+test("Le nettoyage préserve les fichiers étrangers au runtime", { skip: process.platform === "win32" }, async t => {
   const home = temporary(t), independent = join(home, "personal");
   mkdirSync(independent);
   mkdirSync(join(home, ".octave"));
   symlinkSync(independent, join(home, ".octave/runtime"));
   const file = join(independent, "20261221-notes.md");
   writeFileSync(file, "example");
-  try { kernelEnvironment("/python", "/bin", { HOME: home }).dispose(); }
+  try { await kernelEnvironment("/python", "/bin", { HOME: home }).dispose(); }
   finally { assert.ok(existsSync(file), "le fichier témoin a disparu"); }
 });
 

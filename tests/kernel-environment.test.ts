@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as immediate, setTimeout as delay } from "node:timers/promises";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
 import { PythonRuntime } from "../src/python-runtime.ts";
@@ -180,13 +180,30 @@ test("PID réutilisé : un dossier dont le numéro est vivant reste, puis part a
   const unrelated = join(home, `.octave/runtime/${stranger.pid}-ghijkl`);
   mkdirSync(unrelated);
   const start = () => kernelEnvironment("/python", "/bin", { HOME: home }).dispose();
-  start();
+  await start();
   assert.ok(existsSync(stale));
   stranger.kill("SIGKILL");
   await once(stranger, "exit");
-  start();
+  await start();
   assert.equal(existsSync(stale), false);
   assert.ok(existsSync(unrelated));
+});
+
+test("fermeture : effacer un gros cache laisse tourner le moteur, et le marqueur part en dernier", posix, async t => {
+  const home = await mkdtemp(join(tmpdir(), "harness-gros-cache-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { env, dispose } = kernelEnvironment("/python", "/bin", { HOME: home });
+  const directory = dirname(env.TMPDIR!);
+  await Promise.all(Array.from({ length: 500 }, (_, i) => writeFile(join(env.XDG_CACHE_HOME!, String(i)), "")));
+  const seen: string[][] = [];
+  const disposed = dispose().then(() => { assert.ok(!existsSync(directory), "rendu avant la fin de l'effacement"); });
+  const left = () => { try { return readdirSync(directory); } catch { return undefined; } };
+  for (let names = left(); names; names = left()) { seen.push(names); await immediate(); }
+  await disposed;
+  assert.ok(seen.length > 1, "le moteur n'a pas tourné pendant l'effacement");
+  // Un hôte tué ici laisse un dossier que le lancement suivant ne reconnaît qu'à son marqueur.
+  assert.deepEqual(seen.filter(names => names.length && !names.includes(".octave-runtime")), []);
+  assert.equal(existsSync(dirname(env.OCTAVE_PLAYWRIGHT_HOME!)), false);
 });
 
 test("fermeture : un journal de processus illisible n'empêche pas d'effacer les dossiers", posix, async t => {
@@ -194,7 +211,7 @@ test("fermeture : un journal de processus illisible n'empêche pas d'effacer les
   t.after(() => rm(home, { recursive: true, force: true }));
   const { env, dispose } = kernelEnvironment("/python", "/bin", { HOME: home });
   mkdirSync(env.PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL!);
-  assert.throws(() => dispose(process.pid), { code: "EISDIR" });
+  await assert.rejects(dispose(process.pid), { code: "EISDIR" });
   assert.deepEqual([dirname(env.TMPDIR!), dirname(env.OCTAVE_PLAYWRIGHT_HOME!)].filter(existsSync), []);
 });
 
@@ -216,7 +233,7 @@ console.log("prêt");`;
   nested.stdout.on("data", chunk => { output += chunk; });
   nested.stderr.on("data", chunk => { errors += chunk; });
   await until(() => output.includes("prêt"));
-  dispose();
+  await dispose();
   nested.stdin.end();
   const [status] = await once(nested, "close");
   assert.equal(status, 0, errors);
