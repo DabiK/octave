@@ -91,9 +91,9 @@ export class ResumeSaver {
 
   saveTurn(): Promise<void> { return this.enqueue(() => this.save("turn")); }
 
-  /** Après un changement de modèle, d'effort ou d'advisor. Une demande interrompue ne tient qu'au point d'origine : le premier tour enregistrera le réglage. */
+  /** Après un changement de modèle, d'effort ou d'advisor. Une demande interrompue, ou un reçu illisible, ne tient qu'au point d'origine : le premier tour enregistrera le réglage. */
   settingsChanged(): void {
-    if (this.turns > 0 && !(this.awaitingFirstTurn && this.base?.pending)) void this.enqueue(() => this.save("settings"));
+    if (this.turns > 0 && !(this.awaitingFirstTurn && (this.base?.pending || this.base?.unreadableReceipt))) void this.enqueue(() => this.save("settings"));
   }
 
   /** Arme la prochaine sauvegarde au repos, s'il reste quelque chose à copier. */

@@ -51,6 +51,8 @@ export interface ResumeBase extends ResumeFiles {
   /** Widgets sauvegardés, relus et vérifiés ; absents si la copie manque ou ne correspond pas. */
   widgets?: unknown[];
   warning?: string;
+  /** Le dernier reçu est illisible : une demande a pu être coupée sans laisser de preuve. */
+  unreadableReceipt?: boolean;
   pending?: Receipt;
   interrupted?: Receipt[];
 }
@@ -397,7 +399,7 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
       let base: ResumeBase;
       if (entry && (row?.generation || privateEntry(join(resume, pointerName), false, true) || privateEntry(join(resume, "previous.json"), false, true))) {
         base = generation(resume, match, identity.subagents, complete, row);
-        if (unreadableReceipt) base.warning = [base.warning, "Latest receipt unreadable. Check recent actions before continuing."].filter(Boolean).join(" ");
+        if (unreadableReceipt) Object.assign(base, { unreadableReceipt, warning: [base.warning, "Latest receipt unreadable. Check recent actions before continuing."].filter(Boolean).join(" ") });
       } else {
         if (!row || complete) continue;
         // Crash après l'accusé, avant la première publication. La session source demeure immuable.
