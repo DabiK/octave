@@ -20,7 +20,7 @@ import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 import { failureLabel } from "./model-retry.ts";
 import type { FailureCategory } from "./model-retry.ts";
-import { PYTHON_RESUME_MISSING } from "./session-resume.ts";
+import { PYTHON_RESUME_MISSING } from "./resume-notice.ts";
 
 const clean = terminalText;
 const short = (s: string, n = 160) => { const t = clean(s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
