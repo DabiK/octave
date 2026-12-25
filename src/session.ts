@@ -909,12 +909,11 @@ export class AgentSession {
         turn.settle();
         for (const child of turn.workers.values()) this.cancel(child);
         const children = await Promise.allSettled([...turn.workers.values()].map(child => child.done));
-        const cleanup = await this.disposeWorkspaces();
+        await this.disposeWorkspaces();
         turn.releaseTeam();
         clearWorkerNotices(this.runtime.processNotices);
         const failed = children.find(child => child.status === "rejected");
         if (failed) throw failed.reason;
-        if (cleanup.some(result => result.status === "rejected")) throw new AgentRunError("Failed to clean up isolated branches.");
       }
       signal?.throwIfAborted();
       if (this.closed || turn.interrupted) throw new AgentRunError("Execution interrupted.");
@@ -1041,7 +1040,7 @@ export class AgentSession {
       closeCopies++;
     }
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.btwForks, fork => fork.close()), ...Array.from(this.turn.workers.values(), child => child.done)]);
-    cleanup.push(...await this.disposeWorkspaces());
+    await this.disposeWorkspaces();
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });
     this.checkpoints.clear();
     this.shared.close();
@@ -1117,10 +1116,9 @@ export class AgentSession {
       if (!child.workspace) throw new AgentRunError("Isolated branch unavailable.");
       if (!this.turn.accepting || this.stopped || working()) throw new AgentRunError("The turn stopped or the branch restarted. The branch remains unresolved.");
       if (action === "merge") await child.workspace.changes(true, signal);
-      await child.workspace.dispose();
-      child.workspace = undefined;
       child.settledBy = action;
       child.markRead();
+      await this.disposeWorkspace(child);
       this.options.onTrace?.({ type: "branch_settled", agentId: child.id, action, source: "interface" });
     });
   }
@@ -1141,10 +1139,15 @@ export class AgentSession {
   }
 
   private disposeWorkspaces() {
-    return this.workspaceOperation(() => Promise.allSettled([...this.turn.workers.values()].map(async child => {
-      await child.workspace?.dispose();
-      child.workspace = undefined;
-    })));
+    return this.workspaceOperation(() => Promise.all([...this.turn.workers.values()].map(child => this.disposeWorkspace(child))));
+  }
+
+  /** Une copie que le disque refuse d'effacer se signale au journal, sans remettre en cause la fusion ni la réponse acquises. */
+  private async disposeWorkspace(child: Worker): Promise<void> {
+    const workspace = child.workspace;
+    child.workspace = undefined;
+    try { await workspace?.dispose(); }
+    catch { this.options.onTrace?.({ type: "branch_cleanup_failed", agentId: child.id }); }
   }
 
   private async handle(data: Record<string, unknown>, signal: AbortSignal, owner?: Worker, sourceCell?: string): Promise<unknown> {
@@ -1232,10 +1235,7 @@ export class AgentSession {
         await child.done;
         if (data.detached !== true) child.markRead();
         if (data.type !== "task.cancel") {
-          if (child.workspace) await this.workspaceOperation(async () => {
-            await child.workspace?.dispose();
-            child.workspace = undefined;
-          });
+          if (child.workspace) await this.workspaceOperation(() => this.disposeWorkspace(child));
           this.turn.workers.delete(child.id);
         }
         return data.type === "rlm.delete_subagent" ? { subagent: child.roster() } : child.snapshot();
@@ -1316,9 +1316,8 @@ export class AgentSession {
           if (!this.turn.accepting || !child.workspace) throw new AgentRunError("Isolated branch unavailable.");
           if (data.type === "task.diff") return child.workspace.changes(false, signal);
           if (data.type === "task.merge") await child.workspace.changes(true, signal);
-          await child.workspace.dispose();
-          child.workspace = undefined;
           if (data.detached !== true) child.markRead();
+          await this.disposeWorkspace(child);
           return true;
         });
       }

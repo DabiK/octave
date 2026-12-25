@@ -10,6 +10,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { AgentSession, FORK_NOTICE } from "../src/session.ts";
+import type { SessionOptions } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 import { ForkWorkspace } from "../src/fork-workspace.ts";
 import { localKernel } from "../src/infra/local-kernel.ts";
@@ -169,7 +170,7 @@ ${finish("found")}`)]);
   } finally { await session.close(); }
 });
 
-async function isolatedSession(t: TestContext, parent: string, branch: string) {
+async function isolatedSession(t: TestContext, parent: string, branch: string, { onTrace, copiesKept = false }: Pick<SessionOptions, "onTrace"> & { copiesKept?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "octave-test-projet-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
@@ -207,14 +208,14 @@ assert not Path('../ignore.txt').exists() and not Path('../supprimé').exists()
 p = Path('base.txt')
 ${branch}
 ${finish("str(Path.cwd())")}`)]);
-  } }, selector, undefined, { cwd: join(root, "src"), resourceDiscovery: "none", onAgent(_agent, id, runtime) {
+  } }, selector, undefined, { cwd: join(root, "src"), resourceDiscovery: "none", onTrace, onAgent(_agent, id, runtime) {
     if (id !== "main") copies.push(runtime.cwd);
   } });
   try {
     const answer = await session.runTurn("parent");
     assert.equal(session.result?.status, "done", answer);
     assert.equal(git("ls-files", "--stage"), index);
-    assert.ok(copies.length > 0 && copies.every(path => !existsSync(path)));
+    assert.ok(copies.length > 0 && copies.every(path => existsSync(path) === copiesKept));
     assert.equal(new Set(copies).size, copies.length);
     return root;
   } finally { await session.close(); }
@@ -276,6 +277,31 @@ assert not Path(a.session_dir).exists() and not Path("prêt").exists()
 assert await task.list() == []`, `import asyncio
 Path("prêt").touch()
 await asyncio.sleep(60)`);
+});
+
+test("une copie isolée qui contient un dossier en lecture seule est fusionnée puis effacée", async t => {
+  const root = await isolatedSession(t, `a = await task.fork("a", workspace="isolated")
+b = await task.fork("b", workspace="isolated")
+assert all(r.status == "done" for r in await task.wait([a, b]))
+await task.merge(a)`, `p.write_text("version a")
+Path("cache/mod").mkdir(parents=True)
+Path("cache/mod/f").write_text("x")
+Path("cache/mod").chmod(0o555)`);
+  assert.equal(readFileSync(join(root, "src/base.txt"), "utf8"), "version a");
+});
+
+test("une copie isolée impossible à effacer ne change ni la fusion faite ni la réponse du tour", async t => {
+  const traces: Record<string, unknown>[] = [];
+  const dispose = ForkWorkspace.prototype.dispose;
+  const kept: ForkWorkspace[] = [];
+  t.mock.method(ForkWorkspace.prototype, "dispose", async function (this: ForkWorkspace) { kept.push(this); throw new Error("EBUSY"); });
+  t.after(async () => { for (const workspace of kept) await dispose.call(workspace); });
+  const root = await isolatedSession(t, `a = await task.fork("a", workspace="isolated")
+b = await task.fork("b", workspace="isolated")
+await task.wait([a, b])
+await task.merge(a)`, `p.write_text("version a")`, { onTrace: event => traces.push(event), copiesKept: true });
+  assert.equal(readFileSync(join(root, "src/base.txt"), "utf8"), "version a");
+  assert.deepEqual(traces.filter(event => event.type === "branch_cleanup_failed").map(event => event.agentId), ["child:1", "child:2"]);
 });
 
 test("un arrêt pendant la copie d’une branche isolée n’attend pas la fin de Git", { timeout: 15_000 }, async t => {

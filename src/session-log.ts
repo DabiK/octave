@@ -437,6 +437,7 @@ export class SessionLog {
         case "checkpoint_created": this.record("checkpoint_created", { name: event.name, messages: event.messages, skipped: names(event.skipped) }, agentId); break;
         case "branch_settled": if (event.action === "merge" || event.action === "discard")
           this.record("branch_settled", { action: event.action, source: "interface" }, agentId); break;
+        case "branch_cleanup_failed": this.record("branch_cleanup_failed", {}, agentId); break;
         // Un appel à un modèle de décision : modèle, nombres et durée. Jamais l'état, les instructions, les critères ni les réponses.
         case "decision_finished": this.record("decision_finished", { model: event.model, questions: count(event.questions),
           stateChars: count(event.stateChars), durationMs: count(event.durationMs), status: event.status === "done" ? "done" : "error", usage: usageOf(event.usage),

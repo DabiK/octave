@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, lstat, mkdir, mkdtemp, readlink, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AgentRunError } from "./agent-run.ts";
@@ -152,6 +152,16 @@ export class ForkWorkspace {
   }
 
   async dispose() {
-    await rm(this.directory, { recursive: true, force: true, maxRetries: 3 });
+    const remove = () => rm(this.directory, { recursive: true, force: true, maxRetries: 3 });
+    // Un cache d'outil peut être en lecture seule (modules Go, magasin de paquets) : rendre les dossiers au propriétaire.
+    await remove().catch(async () => { await makeWritable(this.directory); await remove(); });
+  }
+}
+
+/** Un premier `rm` rejeté efface encore : un dossier disparu entre-temps ne compte pas, le second `rm` tranche. */
+async function makeWritable(directory: string): Promise<void> {
+  await chmod(directory, 0o700).catch(() => {});
+  for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+    if (entry.isDirectory()) await makeWritable(join(directory, entry.name));
   }
 }
