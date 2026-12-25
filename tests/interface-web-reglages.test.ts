@@ -513,6 +513,24 @@ test("la préférence de sandbox persiste et écarte les profils inconnus", t =>
   assert.deepEqual(readPreferences(root), { effort: "low" });
 });
 
+test("enregistrer une préférence garde les clés inconnues et refuse d'écraser un fichier illisible", async t => {
+  const { root } = journal(t), path = join(root, "preferences.json"), stored = () => JSON.parse(readFileSync(path, "utf8")) as unknown;
+  // Un moteur gardé des semaines par le service ne connaît ni les clés ni les valeurs ajoutées depuis.
+  writeFileSync(path, JSON.stringify({ reglageFutur: { a: 1 }, childSandbox: "profil-futur", model: "openai/gpt-4.1", effort: "low" }));
+  assert.deepEqual(writePreferences(root, { effort: "", advisor: "off" }), { model: "openai/gpt-4.1", advisor: "off" });
+  assert.deepEqual(stored(), { reglageFutur: { a: 1 }, childSandbox: "profil-futur", model: "openai/gpt-4.1", advisor: "off" });
+
+  const control = createEngineControl({ access: createModelAccess({}), session: () => undefined, authDirectory: root, signal: new AbortController().signal });
+  for (const text of ['{ "favoriteModels": ["a/b"], "compactAt": 100000, }', "[]", "null"]) {
+    writeFileSync(path, text);
+    assert.deepEqual(readPreferences(root), {}, "un fichier illisible n'empêche pas un lancement");
+    await assert.rejects(control.setDefault({ effort: "low" }), /Could not save settings\. Check that preferences\.json/);
+    assert.equal(readFileSync(path, "utf8"), text, "le fichier de la personne reste tel quel");
+  }
+  writeFileSync(path, "");
+  assert.deepEqual(writePreferences(root, { effort: "low" }), { effort: "low" }, "un fichier vide n'a rien à perdre");
+});
+
 test("l’ancien profil gondolin-rw, enregistré ou imposé, devient la VM unique", async t => {
   const { sandboxAtStartup } = await import("../src/child-sandbox.ts");
   const { root } = journal(t);

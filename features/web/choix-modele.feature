@@ -52,7 +52,7 @@ Fonctionnalité: Choisir un modèle parmi ceux de plusieurs fournisseurs
     Et l'interface ouverte sur la session
     Quand j'ouvre le choix du modèle de la session
     Et j'ajoute « gpt-essai-pro » aux modèles favoris
-    Alors le choix du modèle affiche le refus « Could not save settings. Check the settings directory. »
+    Alors le choix du modèle affiche le refus « Could not save settings. Check that preferences.json in the settings directory is valid and writable. »
     Et le choix du modèle propose :
       | ChatGPT     | gpt-essai, gpt-essai-pro |
       | OpenCode Go | deepseek-v4.1-flash      |

@@ -89,7 +89,7 @@ export function createEngineControl(options: {
   const storage = () => { if (options.authStorageNotice) throw new AgentRunError(options.authStorageNotice); };
   const save = (change: Preferences) => {
     try { writePreferences(options.authDirectory, change); }
-    catch { throw new AgentRunError("Could not save settings. Check the settings directory."); }
+    catch { throw new AgentRunError("Could not save settings. Check that preferences.json in the settings directory is valid and writable."); }
   };
   const home = homedir();
   /** Le modèle par défaut de `decide`. Un catalogue qui ne le connaît plus n'empêche pas de lire les autres réglages. */
