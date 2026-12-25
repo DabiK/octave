@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
@@ -388,6 +388,26 @@ test("--attach refuse un moteur dont le pid est mort", t => {
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /stale engine\.json file/);
   assert.doesNotMatch(result.stderr, /reconnect|afafafaf/);
+});
+
+test("--attach choisit le plus récent des moteurs vivants, malgré un fichier périmé ou abîmé", t => {
+  const { root } = journal(t), ended = spawnSync(process.execPath, ["-e", ""], { timeout: 5000 });
+  const directory = (name: string) => { const path = join(root, name); mkdirSync(path); return path; };
+  const publish = (name: string, pid: number, startedAt: string) => { const info = { pid, sessionId: name, url, token, startedAt }; publishEngine(directory(name), info); return info; };
+  publish("mort", ended.pid, "2026-12-03T00:00:00.000Z");
+  assert.throws(() => findEngine(root), /stale engine\.json file/);
+  writeFileSync(join(directory("abime"), "engine.json"), "");
+  assert.throws(() => findEngine(root), /Invalid engine\.json file|stale engine\.json file/);
+  publish("ancien", process.pid, "2026-12-01T00:00:00.000Z");
+  const recent = publish("vivant", process.pid, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual(findEngine(root), recent);
+  // Le numéro d'un moteur mort peut être celui d'un autre programme.
+  publish("reutilise", process.pid, "2026-12-04T00:00:00.000Z");
+  writeFileSync(join(root, "reutilise/session.json"), JSON.stringify({ processStarted: "Thu Jan  1 00:00:00 1970", processStartedUtc: "Thu Jan  1 00:00:00 1970" }));
+  assert.deepEqual(findEngine(root), recent);
+  // Un dossier demandé n'est jamais remplacé par un autre.
+  assert.throws(() => findEngine(root, join(root, "mort")), /stale engine\.json file/);
+  assert.throws(() => findEngine(root, join(root, "abime")), /Invalid engine\.json file/);
 });
 
 test("Une correction du moteur précède la remise sans ouvrir un deuxième tour", async t => {

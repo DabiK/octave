@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRunError } from "../agent-run.ts";
+import { sameProcess } from "../session-log.ts";
 
 export interface EngineInfo { pid: number; sessionId: string; url: string; token: string; startedAt: string }
 const filename = "engine.json";
@@ -29,25 +30,26 @@ function readEngine(directory: string): EngineInfo {
   throw new AgentRunError("Invalid engine.json file.");
 }
 
-export function findEngine(root: string, directory?: string): EngineInfo {
-  let info: EngineInfo | undefined;
-  try {
-    if (directory !== undefined) info = readEngine(directory);
-    else for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      let candidate: EngineInfo;
-      try { candidate = readEngine(join(root, entry.name)); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
-      if (!info || Date.parse(candidate.startedAt) > Date.parse(info.startedAt)) info = candidate;
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (!info) throw new AgentRunError(directory === undefined ? "No session has an engine.json file." : "No engine.json file in this directory.");
-  try { process.kill(info.pid, 0); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") throw new AgentRunError("The engine is no longer running (stale engine.json file).");
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw new AgentRunError("Could not check the engine process.");
-  }
+/** Le moteur publié dans ce dossier de session, si son processus vit encore. */
+function liveEngine(directory: string): EngineInfo {
+  const info = readEngine(directory);
+  let started: { processStarted?: string | null; processStartedUtc?: string | null } | undefined;
+  try { started = JSON.parse(readFileSync(join(directory, "session.json"), "utf8")); } catch { /* Sans départ connu, seul le PID compte. */ }
+  if (sameProcess(info.pid, started?.processStarted ?? null, started?.processStartedUtc) === false) throw new AgentRunError("The engine is no longer running (stale engine.json file).");
   return info;
+}
+
+/** Le moteur du dossier demandé, sinon le plus récent des moteurs vivants : un moteur tué laisse son fichier, qui ne doit pas cacher les autres. */
+export function findEngine(root: string, directory?: string): EngineInfo {
+  let info: EngineInfo | undefined, problem: unknown;
+  const consider = (path: string) => {
+    try {
+      const candidate = liveEngine(path);
+      if (!info || Date.parse(candidate.startedAt) > Date.parse(info.startedAt)) info = candidate;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") problem ??= error; }
+  };
+  if (directory !== undefined) consider(directory);
+  else if (existsSync(root)) for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isDirectory()) consider(join(root, entry.name));
+  if (info) return info;
+  throw problem ?? new AgentRunError(directory === undefined ? "No session has an engine.json file." : "No engine.json file in this directory.");
 }
