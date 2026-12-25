@@ -115,6 +115,14 @@ test("le lanceur refuse un dossier ou une session invalide", timeout, async t =>
   assert.equal(engines.first, undefined, "aucun moteur lancé");
 });
 
+test("un Node retiré depuis le lancement du service est dit à la personne, avec quoi faire", timeout, async t => {
+  const root = temporary(t), node = process.execPath;
+  const engines = new Engines({ origins: ["http://127.0.0.1:1"], settings: join(root, "reglages"), environment: {}, envFile: join(root, "absent.env") });
+  t.after(() => { process.execPath = node; });
+  process.execPath = join(root, "node-retire");
+  await assert.rejects(engines.start({ folder: root }), /Node\.js was removed.*octave service restart/);
+});
+
 test("l'accueil liste les dossiers et les sessions récents tirés des journaux", timeout, async t => {
   const root = temporary(t), settings = join(root, "reglages"), a = join(root, "projet-a"), b = join(root, "projet-b");
   mkdirSync(a); mkdirSync(b);

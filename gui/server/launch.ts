@@ -6,7 +6,7 @@ import { readWorkflows } from "./workflows.ts";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -208,7 +208,11 @@ export class Engines implements Supervisor {
       if (error) reason = error.slice(0, 300);
     });
     const exited = new Promise<number>(done => {
-      child.once("error", () => done(1));
+      child.once("error", error => {
+        // Le service vit des semaines : une mise à jour de Node peut effacer le binaire qui le fait tourner.
+        reason = existsSync(process.execPath) ? error.message : "Node.js was removed or moved since Octave started. Run octave service restart, then open Octave again.";
+        done(1);
+      });
       child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 143)));
     });
     let resolveReady!: (access: EngineAccess) => void, rejectReady!: (error: Error) => void;
