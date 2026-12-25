@@ -2,7 +2,7 @@ import { isSandboxProfile, type SandboxProfile } from "../child-sandbox.ts";
 import { createGondolinSetup, type GondolinSetup, type SandboxCheck } from "../infra/gondolin-setup.ts";
 import { homedir } from "node:os";
 import { canPriceWorker } from "../routing/router.ts";
-import { personalRouting, saveWorkerFilter, type WorkerFilter } from "../routing/config.ts";
+import { personalRouting, saveWorkerFilter, type RoutingConfig, type WorkerFilter } from "../routing/config.ts";
 import { discoveryEnabled } from "../discovery-config.ts";
 import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
@@ -117,7 +117,9 @@ export function createEngineControl(options: {
       if (started !== generation) return this.settings();
       // Les fichiers se lisent après la dernière attente : une lecture lente n'écrase pas un choix publié entre-temps.
       const { favoriteModels = [], ...defaults } = readPreferences(options.authDirectory);
-      const personal = options.routingHome ? personalRouting(options.routingHome) : undefined;
+      // Un fichier illisible refuse les délégations avec sa raison, pas la lecture des autres réglages.
+      let personal: RoutingConfig | undefined;
+      try { if (options.routingHome) personal = personalRouting(options.routingHome); } catch { /* La trame part sans `workerFilter`. */ }
       const workerFilter = personal && {
         allow: personal.allow ?? null, crossProvider: personal.crossProvider === true,
         available: workers.filter(canPriceWorker).map(m => m.provider + "/" + m.id),

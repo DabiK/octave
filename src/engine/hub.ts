@@ -371,7 +371,8 @@ export class EngineHub {
     const accept = () => { if (this.peers.has(peer)) this.send(peer, { type: "ack", id, ok: true }); };
     if (!control) { refuse("Settings are unavailable on this engine."); return; }
     const settle = (work: Promise<void>, fallback: string, publish = true) => {
-      void work.then(async () => { if (publish) await this.publishSettings(); accept(); })
+      // Le changement est fait : une publication en échec ne le transforme pas en refus.
+      void work.then(async () => { if (publish) await this.publishSettings().catch(() => {}); accept(); })
         .catch(error => {
           if (this.peers.has(peer)) refuse(error instanceof AgentRunError ? this.log.mask(error.message) : fallback);
           // Un refus peut avoir changé l'état quand même : les clients le relisent.

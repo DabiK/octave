@@ -681,3 +681,45 @@ test("le filtre global des workers traverse le moteur, persiste et refuse un sé
   assert.equal(statSync(join(root,".octave","routing.json")).mode & 0o777,0o600);
   hub.detach(peer);
 });
+
+test("un routing.json illisible ne cache pas les réglages et ne refuse pas un changement appliqué", timeout, async t => {
+  const { root, log } = journal(t);
+  const real = createModelAccess({ OPENCODE_GO_API_KEY: "fixture" });
+  const access = { ...real, async verifyAccess() { return { state: "verified" as const }; } };
+  const model = real.resolve("opencode-go/deepseek-v4.1-flash");
+  const session = { closed: false, agent: { state: { model } }, thinking: thinkingPolicy(model, "max"), async waitForResumeSave() {},
+    configure({ effort }: { effort?: string }) { if (effort) session.thinking = thinkingPolicy(model, effort as "low"); } };
+  mkdirSync(join(root, ".octave"), { mode: 0o700 });
+  writeFileSync(join(root, ".octave", "routing.json"), '{ "crossProvider": true, }');
+  const control = createEngineControl({ access, session: () => session as unknown as AgentSession, authDirectory: join(root, "settings"), routingHome: root, signal: new AbortController().signal });
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  hub.bindControl(control);
+  const peer = new Peer();
+  hub.attach(peer);
+  await until(() => peer.of("settings").length === 1);
+  assert.equal(peer.of("settings")[0]!.settings.workerFilter, undefined);
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "a", effort: "low" }));
+  await until(() => peer.ack("a") !== undefined);
+  assert.deepEqual([peer.ack("a"), peer.of("settings").at(-1)!.settings.effort], [{ type: "ack", id: "a", ok: true }, "low"]);
+  // Le fichier reste à réparer : l'enregistrer d'ici l'écraserait.
+  hub.handle(peer, JSON.stringify({ type: "set_worker_filter", id: "b", allow: null, crossProvider: false, expected: { allow: null, crossProvider: false } }));
+  await until(() => peer.ack("b") !== undefined);
+  assert.match(JSON.stringify(peer.ack("b")), /Invalid or unreadable worker routing config/);
+});
+
+test("une publication en échec ne transforme pas un changement appliqué en refus", timeout, async t => {
+  const { log } = journal(t);
+  const control = fakeControl({ async settings() { throw new Error("lecture impossible"); } });
+  const hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log);
+  hub.bindControl(control);
+  const peer = new Peer();
+  hub.attach(peer);
+  hub.handle(peer, JSON.stringify({ type: "configure", id: "a", effort: "low" }));
+  await until(() => peer.ack("a") !== undefined);
+  assert.equal(control.state.effort, "low");
+  assert.deepEqual(peer.ack("a"), { type: "ack", id: "a", ok: true });
+  // Demander les réglages, en revanche, échoue bien.
+  hub.handle(peer, JSON.stringify({ type: "settings", id: "b" }));
+  await until(() => peer.ack("b") !== undefined);
+  assert.deepEqual(peer.ack("b"), { type: "ack", id: "b", ok: false, reason: "Could not read settings." });
+});
