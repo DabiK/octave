@@ -110,6 +110,25 @@ test("une clé expirée est signalée avant le premier message", async t => {
   assert.equal(new URLSearchParams(await requests[1]!.text()).get("grant_type"), "refresh_token");
 });
 
+// verifyAccess lit le statut dans le message d'erreur de Pi : une mise à jour qui le change doit échouer ici.
+test("une connexion refusée par le fournisseur demande de se reconnecter, une panne ne le demande pas", async t => {
+  let status = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "fixture" }, { status }));
+  for (const provider of ["openai", "openai-codex"]) {
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(provider, async () => oauth(0));
+    const connected = createModelAccess({}, { credentials });
+    const model = connected.list().find(model => model.provider === provider)!;
+    for (status of [400, 401, 403]) {
+      assert.deepEqual(await connected.verifyAccess(model, signal()), {
+        state: "denied", note: `Access denied for ${provider}. Run /login ${provider} again.`,
+      }, `${provider} ${status}`);
+    }
+    status = 503;
+    assert.deepEqual(await connected.verifyAccess(model, signal()), { state: "unverified" }, `${provider} ${status}`);
+  }
+});
+
 test("un accès valide affiche Prêt sans appel d'inférence", async t => {
   const requests: Request[] = [];
   t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
