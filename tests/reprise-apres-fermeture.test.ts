@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
@@ -1367,6 +1367,26 @@ tache = asyncio.create_task(bloquer())`, "await tache\nprint(trace)"];
   assert.match(JSON.stringify(old.session.agent.state.messages), /finie/);
 });
 
+test("un point publié sans Python est complété dès que Python se libère, ou à la fermeture", { timeout: 25_000 }, async t => {
+  const { start, load } = setup(t);
+  const code = `import asyncio, time
+valeur = 42
+async def bloquer():
+    await asyncio.sleep(0)
+    time.sleep(1.5)
+tache = asyncio.create_task(bloquer())`;
+  for (const [moment, widgetSaveDelayMs] of [["au repos", 20], ["à la fermeture", 60_000]] as const) {
+    const codes = [code], old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "FIN"), { widgetSaveDelayMs }, "chat", 200);
+    assert.equal(await old.session.runTurn("Lance la tâche"), "FIN");
+    const saves = () => old.events().filter(event => event.type === "resume_saved").map(event => event.data.python);
+    assert.deepEqual(saves(), [null], "Python est encore retenu à la fin du tour");
+    while (moment === "au repos" ? saves().length < 2 : old.session.runtime.hasBackground) await delay(20);
+    await old.close();
+    assert.deepEqual(saves(), [null, "python"], moment);
+    assert.ok((await load(old.id)).snapshot, moment);
+  }
+});
+
 test("un réglage changé avant de poursuivre une demande interrompue ne la fait pas oublier", limit, async t => {
   const { start, load } = setup(t);
   const old = await start(model => reply(model, "réponse durable"));
@@ -1383,6 +1403,10 @@ test("un réglage changé avant de poursuivre une demande interrompue ne la fait
   await last.session.runTurn("continuer");
   await last.close();
   assert.equal((await load(last.id)).transcript.effort, "low");
+});
+  cautious.session.configure({ effort: "high" });
+  await cautious.close();
+  assert.match((await load()).warning ?? "", /Latest receipt unreadable/);
 });
 
 test("le reçu retrouve la seule génération publiée si son pointeur est illisible", limit, async t => {

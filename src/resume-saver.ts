@@ -32,9 +32,13 @@ export interface ResumeSaverOptions extends ResumeSaveOptions {
   widgetSpacingMs?: number;
 }
 
+/** Python travaille ou une tâche le retient : la copie n'a pas échoué, elle attend qu'il se libère. */
+const HELD = /already running|held by a background task/;
+
 /**
  * Décide quand publier un point de reprise ; `session-resume.ts` en écrit les fichiers. Les sauvegardes passent une par une.
- * Au repos, seul un widget changé en déclenche une, qui cède à Python occupé et reste silencieuse si elle échoue.
+ * Au repos, un widget changé ou un point publié sans Python, alors occupé, en déclenche une. Elle cède à Python occupé et
+ * reste silencieuse si elle échoue.
  */
 export class ResumeSaver {
   /** Tours enregistrés, ceux d'avant la reprise compris. */
@@ -50,10 +54,11 @@ export class ResumeSaver {
   private turn?: Promise<void>;
   /** À appeler quand le tour ne touche plus au transcript : la fermeture l'attend avant sa propre copie. */
   endTurn: () => void = () => {};
-  /** Après une reprise, rien ne se publie avant le premier tour : un point plus récent cacherait celui d'origine. */
+  /** Après une reprise, Python n'est pas recopié avant le premier tour. */
   private awaitingFirstTurn: boolean;
 
-  private widgetsDirty = false;
+  /** Python a changé depuis la dernière copie : un widget, ou un point publié sans lui. */
+  private unsaved = false;
   /** Premier et dernier changement que la copie en cours ou à venir doit reprendre. */
   private changes?: { first: number; last: number };
   private timer?: ReturnType<typeof setTimeout>;
@@ -91,15 +96,15 @@ export class ResumeSaver {
     if (this.turns > 0 && !(this.awaitingFirstTurn && this.base?.pending)) void this.enqueue(() => this.save("settings"));
   }
 
-  /** Arme la prochaine sauvegarde au repos, si un widget a changé. */
+  /** Arme la prochaine sauvegarde au repos, s'il reste quelque chose à copier. */
   schedule(): void {
-    if (!this.widgetsDirty || this.paused || this.awaitingFirstTurn || this.host.stopped || this.host.active || !this.runtime.usable) return;
+    if (!this.unsaved || this.paused || this.awaitingFirstTurn || this.host.stopped || this.host.active || !this.runtime.usable) return;
     const { widgetDelayMs: delay = 3000, widgetMaxWaitMs: maxWait = 30_000 } = this.options;
     const now = Date.now(), { first, last } = this.changes ?? { first: now, last: now };
     this.cancelTimer();
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.saveWidgets("idle");
+      void this.saveQuietly("idle");
     }, Math.max(0, Math.min(last + delay, first + maxWait) - now, this.nextIdleAt - now));
   }
 
@@ -111,8 +116,8 @@ export class ResumeSaver {
     this.cancelTimer();
     await this.turn;
     await this.saving;
-    for (let copies = 0; copies < 2 && this.widgetsDirty && !(copies > 0 && this.paused) && this.runtime.usable; copies++) {
-      await this.saveWidgets("closing");
+    for (let copies = 0; copies < 2 && this.unsaved && !(copies > 0 && this.paused) && this.runtime.usable; copies++) {
+      await this.saveQuietly("closing");
     }
   }
 
@@ -128,22 +133,22 @@ export class ResumeSaver {
   private widgetChanged(): void {
     const now = Date.now();
     this.paused = false;
-    this.widgetsDirty = true;
+    this.unsaved = true;
     this.changes = { first: this.changes?.first ?? now, last: now };
     this.schedule();
   }
 
-  private saveWidgets(kind: "idle" | "closing"): Promise<void> {
+  private saveQuietly(kind: "idle" | "closing"): Promise<void> {
     return this.enqueue(async () => {
-      if (!this.widgetsDirty || this.awaitingFirstTurn || this.host.active || !this.runtime.usable) return;
+      if (!this.unsaved || this.awaitingFirstTurn || this.host.active || !this.runtime.usable) return;
       if (kind === "idle") {
         if (this.host.stopped || this.paused) return;
         // Minuteur armé pendant une copie plus longue que l'espacement : il attend son tour.
         if (Date.now() < this.nextIdleAt) { this.schedule(); return; }
       }
-      // Un gestionnaire travaille : même issue qu'une copie refusée, sans toucher au disque. La fermeture ne lui cède pas :
+      // Un gestionnaire ou une cellule travaille : même issue qu'une copie refusée, sans toucher au disque. La fermeture ne lui cède pas :
       // sa copie passe dès que Python est libre, au prochain await d'un gestionnaire async ou après un gestionnaire synchrone.
-      const outcome = kind === "idle" && this.widgets?.handlerBusy ? "busy" : await this.save(kind);
+      const outcome = kind === "idle" && (this.widgets?.handlerBusy || this.runtime.hasBackground) ? "busy" : await this.save(kind);
       const now = Date.now();
       // Un refus immédiat n'est pas une copie tentée : il repart d'une fenêtre neuve, sans espacement.
       if (outcome === "busy") this.changes = { first: now, last: now };
@@ -170,10 +175,10 @@ export class ResumeSaver {
         if (!runtime.usable) throw new Error("Python is unavailable.");
         // Un gestionnaire travaille : même issue qu'une exécution en cours, sans événement.
         if (runtime.hasBackground || (kind === "idle" && widgets?.handlerBusy)) throw new Error("A Python cell is already running. Run cells sequentially.");
-        dirty = this.widgetsDirty;
+        dirty = this.unsaved;
         // Une copie de fin de tour ou un point de reprise pendant un gestionnaire laisse la marque : ce qu'il changera dans
         // Python après la copie part avec la sauvegarde suivante, au plus tard à la fermeture.
-        this.widgetsDirty = !quiet && widgets?.handlerBusy === true;
+        this.unsaved = !quiet && widgets?.handlerBusy === true;
         this.changes = undefined;
         const release = kind === "idle" ? widgets?.holdDeliveries() : undefined;
         try {
@@ -183,7 +188,7 @@ export class ResumeSaver {
           captured = true;
           return saved;
         } catch (error) {
-          this.widgetsDirty ||= dirty;
+          this.unsaved ||= dirty;
           throw error;
         } finally { release?.(); }
       } });
@@ -193,11 +198,12 @@ export class ResumeSaver {
       this.last = { state: result.snapshot && !result.skipped.length ? "complete" : "partial", turns: result.transcript.turns, generation };
       events.push({ type: checkpoint ? "resume_checkpoint" : "resume_saved", ...this.last, messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
         python: result.transcript.python, bytes: result.bytes, ms: Math.round(performance.now() - started) });
+      if (result.pythonFailure !== undefined && HELD.test(result.pythonFailure)) this.unsaved = true;
       if (result.pythonFailure !== undefined) events.push({ type: "resume_save_failed", reason: result.pythonFailure, transcriptSaved: true });
     } catch (error) {
-      if (dirty) this.widgetsDirty = true;
+      if (dirty) this.unsaved = true;
       const reason = error instanceof Error ? error.message : "Save failed.";
-      outcome = runtime.usable && /already running/.test(reason) ? "busy" : "failed";
+      outcome = runtime.usable && HELD.test(reason) ? "busy" : "failed";
       // Un changement arrivé depuis le début de la copie a rouvert la fenêtre : il mérite un nouvel essai.
       if (outcome === "failed" && (quiet || captured) && !(dirty !== undefined && this.changes)) {
         this.paused = true;
