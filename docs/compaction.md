@@ -50,8 +50,10 @@ avec `compaction.read_json`.
 ## Jauge et demandes de synthèse
 
 L’occupation additionne les jetons d’entrée, de cache lu, de cache écrit et de
-sortie rapportés par le fournisseur pour le dernier appel du principal. Elle y
-ajoute l’estimation des messages arrivés depuis. Après publication ou en l’absence
+sortie rapportés par le fournisseur pour le dernier appel abouti du principal. Elle y
+ajoute l’estimation des messages arrivés depuis. Un fork part de la mesure de son
+parent, une session reprise de celle de son dernier appel si elle n’a encore aucune
+synthèse. Après publication ou en l’absence
 d’usage exploitable, la jauge estime la vue courante. `await compaction.status()`
 renvoie notamment `tokens`, `window`, `percent` et `source`.
 

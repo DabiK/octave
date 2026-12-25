@@ -55,8 +55,8 @@ const archivedEvents = new Set(["agent_created", "model_input", "model_payload",
 interface Active { id: string; summary: string; shown: string; hidden: Set<string>; ref: SourceRef; pythonState?: string }
 // Pi ne rejoue pas les flux interrompus. Un appel partiel n'a jamais été
 // exécuté et n'aura donc pas de résultat à apparier dans le prochain tour.
+const interrupted = (m: AgentMessage) => m.role === "assistant" && (m.stopReason === "aborted" || m.stopReason === "error");
 function replayable(messages: AgentMessage[]): AgentMessage[] {
-  const interrupted = (m: AgentMessage) => m.role === "assistant" && (m.stopReason === "aborted" || m.stopReason === "error");
   return messages.some(interrupted) ? messages.filter(m => !interrupted(m)) : messages;
 }
 /** Garde les lignes entières du début et de la fin. Sans saut de ligne où couper, il ne reste rien et la synthèse est refusée. */
@@ -245,18 +245,27 @@ export class CompactionService {
     return { tokens, window, percent: Math.round(tokens / window * 100), source: measurable ? "usage" : "estimate" };
   }
   occupation(): ContextGauge {
-    const messages = this.transcript?.() ?? this.lastContext;
+    const messages = replayable(this.transcript?.() ?? this.lastContext);
     return this.measure(messages, () => contextSize(this.resumeMessages(messages)).estimatedTokens);
   }
 
   agentCallEnded(message: AssistantMessage): ContextGauge {
     this.agentCalls++;
+    // Pi ne rejoue pas un appel interrompu : la mesure du précédent décrit toujours l'historique envoyé.
+    if (!interrupted(message)) this.setBaseline(message);
+    return this.occupation();
+  }
+  /** Mesure du dernier appel fini normalement d'un historique repris tel quel. */
+  inherit(messages: AgentMessage[]): void {
+    const last = messages.findLast(message => message.role === "assistant" && !interrupted(message));
+    if (last) this.setBaseline(last as AssistantMessage);
+  }
+  private setBaseline(message: AssistantMessage): void {
     const usage = message.usage;
     const parts = [usage?.input, usage?.cacheRead, usage?.cacheWrite, usage?.output];
     const tokens = parts.reduce<number>((total, value) => total + (value ?? 0), 0);
     this.baseline = this.configuration.useProviderUsage && parts.every(value => Number.isSafeInteger(value) && value! >= 0)
       && Number.isSafeInteger(tokens) && tokens > 0 ? { message, tokens } : undefined;
-    return this.occupation();
   }
 
   notice(): { text: string; percent: number } | undefined {
@@ -348,7 +357,8 @@ export class CompactionService {
     // Historical sessions used a French heading. The archive reference has the same format.
     const heading = /^\[(?:Current handoff summary|Synthèse courante de passation) (compact-(\d+)); archive (\{.*?\})\]\n([\s\S]+)$/;
     const entry = source.find(m => isNotice(m) && heading.test(String(m.content)));
-    if (!entry) return source;
+    // Avec une synthèse, rien ne dit si la dernière mesure la précède.
+    if (!entry) { this.inherit(source); return source; }
     const match = heading.exec(String(entry.content))!;
     let ref: SourceRef;
     try { ref = JSON.parse(match[3]!); } catch { return source; }

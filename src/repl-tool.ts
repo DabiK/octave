@@ -295,6 +295,7 @@ export function createPythonAgent(runtime: PythonRuntime, model: Model<Api>, str
     }
   });
   if (options.resume) agent.sessionId = options.resume.sessionId;
+  if (options.fork) options.compaction?.inherit(options.fork.messages);
   if (observe || options.compaction) {
     observe?.({ type: "agent_created", sessionId: agent.sessionId, model: `${model.provider}/${model.id}`, subagents,
       ...(options.compaction ? { compaction: "on" } : {}), ...policy });

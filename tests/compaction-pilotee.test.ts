@@ -341,6 +341,42 @@ test("un fork part de l'historique compacté", limits, async t => {
   assert.deepEqual([...new Set(gauges)], ["main", "child:1", "child:2", "child:3"], "chaque branche tient sa propre jauge");
 });
 
+test("un fork et une reprise partent de la dernière mesure, sans synthèse inutile", limits, async t => {
+  const f = fixture(t);
+  const order: string[] = [];
+  let main = 0;
+  const h = await f.start((model, context, options) => {
+    if (isSummary(options)) { order.push("synthèse"); return reply(model, "Synthèse inutile."); }
+    const user = context.messages.findLast(message => message.role === "user");
+    if (user && contentText(user.content, "") === "mission mesurée") { order.push("branche"); return reply(model, "Branche finie", 5100); }
+    order.push("principal");
+    // Le fournisseur compte 5 000 jetons là où l'estimation en voit plus que le filet.
+    if (++main === 1) return cell(model, "gros", "print('x'*32000)", 1300);
+    if (main === 2) return cell(model, "fork", "print((await task.wait(await task.fork('mission mesurée'))).answer_text)", 5000);
+    return reply(model, "Terminé", 5200);
+  });
+  assert.equal(await h.session.runTurn("Mesure puis délègue."), "Terminé");
+  assert.ok(contextSize(h.session.agent.state.messages).estimatedTokens > h.session.compaction!.ceiling);
+  assert.deepEqual(order, ["principal", "principal", "branche", "principal"]);
+  await h.close();
+
+  order.length = 0;
+  const next = await f.start((model, _context, options) => {
+    order.push(isSummary(options) ? "synthèse" : "principal");
+    return reply(model, isSummary(options) ? "Synthèse demandée." : "Repris", 5300);
+  }, { resume: await f.load(h.log.identity.sessionId) });
+  assert.deepEqual([next.session.compaction!.occupation().source, next.session.compaction!.occupation().tokens], ["usage", 5200]);
+  assert.equal(await next.session.runTurn("Continue."), "Repris");
+  assert.deepEqual(order, ["principal"]);
+  // Une vue déjà résumée ne dit pas si la dernière mesure précède la synthèse : elle reste estimée.
+  next.session.compaction!.request("user");
+  await next.session.runTurn("Encore.");
+  assert.deepEqual(order, ["principal", "synthèse", "principal"]);
+  await next.close();
+  const compacted = await f.start(model => reply(model, "Prêt"), { resume: await f.load(next.log.identity.sessionId) });
+  assert.equal(compacted.session.compaction!.occupation().source, "estimate");
+});
+
 test("la reprise retrouve l'archive des synthèses", limits, async t => {
   const f = fixture(t);
   let calls = 0;
