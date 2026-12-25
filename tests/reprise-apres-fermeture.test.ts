@@ -1403,7 +1403,11 @@ test("un réglage changé avant de poursuivre une demande interrompue ne la fait
   await last.session.runTurn("continuer");
   await last.close();
   assert.equal((await load(last.id)).transcript.effort, "low");
-});
+  // Même règle pour un dernier reçu illisible : son avertissement ne tient qu'au point d'origine.
+  writeFileSync(join(last.log.directory, "request.json"), "{");
+  const warned = await load();
+  assert.match(warned.warning!, /Latest receipt unreadable/);
+  const cautious = await start(model => reply(model, "suite"), { resume: warned });
   cautious.session.configure({ effort: "high" });
   await cautious.close();
   assert.match((await load()).warning ?? "", /Latest receipt unreadable/);
