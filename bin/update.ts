@@ -70,14 +70,19 @@ export function findInPath(name: string, path: string | undefined): string | und
   return undefined;
 }
 
-function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
+/** Le npm livré avec ce Node, sinon celui du PATH. */
+export function npmFor(node: string): string {
+  const beside = join(dirname(node), "npm");
+  return existsSync(beside) ? beside : "npm";
+}
+
+export function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
   const result = spawnSync(command, args, { ...options, stdio: "inherit" });
   if (result.error || result.status !== 0) throw new Error(`${failure} (${result.error?.message ?? `code ${result.status ?? result.signal}`}).`);
 }
 
 export function defaultSteps(home: string, node: string, environment: NodeJS.ProcessEnv): UpdateSteps {
-  const env = withNode(node, environment);
-  const npm = existsSync(join(dirname(node), "npm")) ? join(dirname(node), "npm") : "npm";
+  const env = withNode(node, environment), npm = npmFor(node);
   return {
     // --include=optional : un omit=optional d'un npmrc sauterait le moteur de VM de Gondolin.
     dependencies: () => run(npm, ["ci", "--no-audit", "--no-fund", "--include=optional"], { cwd: home, env }, "npm ci failed"),

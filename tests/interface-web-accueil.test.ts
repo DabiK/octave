@@ -112,7 +112,7 @@ test("le lanceur refuse un dossier ou une session invalide", timeout, async t =>
     [{ folder: root, resume: "../../etc" }, /Unknown session/], [{ folder: root, resume: "00000000-0000-4000-8000-000000000000" }, /Unknown session/],
   ];
   for (const [request, reason] of cases) await assert.rejects(engines.start(request), reason, JSON.stringify(request));
-  assert.equal(engines.first, undefined, "aucun moteur lancé");
+  assert.deepEqual(engines.sessions(), [], "aucun moteur lancé");
 });
 
 test("un Node retiré depuis le lancement du service est dit à la personne, avec quoi faire", timeout, async t => {
@@ -216,9 +216,10 @@ test("le lanceur lance un moteur dans un autre dossier et les arrête tous avec 
   assert.equal(new Set(pids).size, 3);
   principal.process.kill("SIGKILL");
   await principal.exited;
-  assert.notEqual(engines.first?.id, "principal");
-  assert.ok(engines.first && alive(engines.first.process.pid));
-  assert.deepEqual(engines.access(), engines.first.access);
+  const [next] = children.keys();
+  assert.notEqual(next, "principal");
+  assert.ok(next && alive(children.get(next)?.process.pid));
+  assert.deepEqual(engines.access(), engines.access(next));
   pids.push(first.process.pid);
   await engines.stop();
   assert.ok(pids.length === 5 && pids.every(pid => !alive(pid)), "aucun moteur ne survit au lanceur");

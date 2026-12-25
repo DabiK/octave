@@ -11,7 +11,7 @@ import type { PackagedState } from "../desktop/state.mjs";
 import { pageState } from "./page.ts";
 import { discoveryEnabled } from "../src/discovery-config.ts";
 import type { PageState } from "./page.ts";
-import { PYTHON_STAMP, findInPath, pythonRecipe, shellQuote, withNode } from "./update.ts";
+import { PYTHON_STAMP, findInPath, npmFor, pythonRecipe, run, shellQuote, withNode } from "./update.ts";
 // Type seulement : le module importe des paquets de node_modules, chargé plus bas une fois les dépendances vérifiées.
 import type { SandboxCheck } from "../src/infra/gondolin-setup.ts";
 
@@ -226,11 +226,6 @@ export async function prepareOctave(home: string, wanted: Wanted, steps: Prepare
   return readiness(home, wanted, probe, true);
 }
 
-function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }, failure: string): void {
-  const result = spawnSync(command, args, { ...options, stdio: "inherit" });
-  if (result.error || result.status !== 0) throw new Error(`${failure} (${result.error?.message ?? `code ${result.status ?? result.signal}`}).`);
-}
-
 /** Version du moteur de VM que Gondolin attend : dans son manifeste installé, sinon dans le verrou npm. */
 export function runnerVersion(home: string): string {
   const read = (file: string): unknown => { try { return JSON.parse(readFileSync(join(home, file), "utf8")); } catch { return undefined; } };
@@ -257,8 +252,7 @@ export function chromiumReady(home: string, node: string, environment: NodeJS.Pr
 }
 
 export function defaultPrepareSteps(home: string, node: string, environment: NodeJS.ProcessEnv): PrepareSteps {
-  const env = withNode(node, environment);
-  const npm = existsSync(join(dirname(node), "npm")) ? join(dirname(node), "npm") : "npm";
+  const env = withNode(node, environment), npm = npmFor(node);
   const options = { cwd: home, env };
   return {
     reinstallRunner: () => {
