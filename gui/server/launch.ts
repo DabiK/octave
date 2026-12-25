@@ -188,7 +188,6 @@ export class Engines implements Supervisor {
   engineForSession(sessionId: string): string | undefined {
     return this.serving(sessionId)?.access?.id;
   }
-  get first(): Engine | undefined { return this.engines.values().next().value; }
 
   /** Lance un moteur : `principal` pour le premier. Un identifiant ne sert qu'une fois : une page restée ouverte sur un moteur arrêté ne doit pas en atteindre un autre. */
   launch(folder: string, flags: readonly string[] = [], context = this.base): Engine {
