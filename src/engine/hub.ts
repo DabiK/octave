@@ -47,7 +47,8 @@ export class EngineHub {
   /** Seuls les messages explicitement transmis survivent dans le fil principal, en mémoire. */
   private readonly btwDeliveries = new Map<string, { seq: number; reply: boolean; frame: Extract<EngineMessage, { type: "btw_delivery" }> }>();
   private btw?: { chat: string; fork: BtwFork; busy: boolean; items: BtwItem[] };
-  private readonly peers = new Map<EnginePeer, number>();
+  /** `replay` : part de la file due à la relecture. Un client sain finit de la lire ; seul ce qui s'y ajoute est un retard. */
+  private readonly peers = new Map<EnginePeer, { generation: number; replay: number }>();
   private peerGeneration = 0;
   private readonly results = new Map<number, EngineResult[]>();
   private readonly unsubscribe: () => void;
@@ -519,7 +520,7 @@ export class EngineHub {
     let next = receipts.next();
     const replayBtw = () => {
       while (!next.done && next.value.seq <= seq) {
-        if (!this.send(peer, next.value.frame, false)) return false;
+        if (!this.send(peer, next.value.frame)) return false;
         next = receipts.next();
       }
       return true;
@@ -536,20 +537,20 @@ export class EngineHub {
       if (!replayBtw()) return;
     }
     if (!this.send(peer, { type: "live", seq })) return;
-    this.peers.set(peer, ++this.peerGeneration);
     if (this.btw) {
       const { chat, busy, items } = this.btw;
       if (!this.send(peer, { type: "btw", chat, busy })) return;
-      for (const item of items) if (!this.send(peer, { type: "btw", chat, busy, item }, false)) return;
+      for (const item of items) if (!this.send(peer, { type: "btw", chat, busy, item })) return;
     }
     for (const question of this.session?.user?.pending() ?? []) if (!this.send(peer, this.userFrame(question))) return;
-    // Rejoués comme le journal, hors plafond du client lent : jusqu'à 32 widgets ouverts dépassent vite 1 Mio.
-    for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }), false)) return;
-    void this.publishSettings(peer).catch(() => {});
-    if (this.preparation?.progress) this.send(peer, this.preparation.progress);
+    for (const widget of this.session?.widgets?.list() ?? []) if (!this.send(peer, this.widgetFrame({ op: "open", widget }))) return;
+    if (this.preparation?.progress && !this.send(peer, this.preparation.progress)) return;
     // Une connexion par navigateur en cours reste visible et annulable pour un client qui arrive ou revient.
     for (const message of this.login?.shown.values() ?? []) if (!this.send(peer, message)) return;
-    if (this.login && !this.login.shown.size) this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Signing in." });
+    if (this.login && !this.login.shown.size && !this.send(peer, { type: "auth", provider: this.login.provider, state: "info", message: "Signing in." })) return;
+    // Le direct commence ici : tout ce qui précède est rejoué d'un bloc, hors plafond du client lent.
+    this.peers.set(peer, { generation: ++this.peerGeneration, replay: peer.buffered() });
+    void this.publishSettings(peer).catch(() => {});
   }
 
   detach(peer: EnginePeer): void { this.peers.delete(peer); this.watchers.delete(peer); }
@@ -607,7 +608,7 @@ export class EngineHub {
       return;
     }
     // Les compteurs des anciens clients ne sont uniques que sur leur propre connexion.
-    const requestId = SESSION_ID_PATTERN.test(id) ? id : `${this.peers.get(peer)}/${id}`;
+    const requestId = SESSION_ID_PATTERN.test(id) ? id : `${this.peers.get(peer)?.generation}/${id}`;
     if (this.pending && this.command?.id === requestId && this.command.text === command.text) {
       this.send(peer, { type: "ack", id, ok: true });
       return;
@@ -693,8 +694,9 @@ export class EngineHub {
     this.diagnostics.abort();
     this.login?.abort.abort();
     for (const peer of this.peers.keys()) {
-      this.send(peer, { type: "closing", reason }, false);
-      if (this.peers.has(peer)) this.closePeer(peer, 1001, reason);
+      // Détaché d'abord : la raison de l'arrêt part même à un client en retard.
+      this.detach(peer);
+      if (this.send(peer, { type: "closing", reason })) this.closePeer(peer, 1001, reason);
     }
   }
 
@@ -736,14 +738,19 @@ export class EngineHub {
 
   private broadcast(message: EngineMessage, generation = this.peerGeneration): void {
     const json = JSON.stringify(message);
-    for (const [peer, attached] of this.peers) if (attached <= generation) this.send(peer, json);
+    for (const [peer, attached] of this.peers) if (attached.generation <= generation) this.send(peer, json);
   }
 
-  private send(peer: EnginePeer, message: EngineMessage | string, enforceLimit = this.peers.has(peer)): boolean {
+  private send(peer: EnginePeer, message: EngineMessage | string): boolean {
+    const attached = this.peers.get(peer);
     try {
-      if (enforceLimit && peer.buffered() > this.maxBufferedBytes) {
-        this.closePeer(peer, 1008, "Client too slow.");
-        return false;
+      if (attached) {
+        const queued = peer.buffered();
+        attached.replay = Math.min(attached.replay, queued);
+        if (queued - attached.replay > this.maxBufferedBytes) {
+          this.closePeer(peer, 1008, "Client too slow.");
+          return false;
+        }
       }
       peer.send(typeof message === "string" ? message : JSON.stringify(message));
       return true;
