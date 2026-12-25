@@ -425,6 +425,40 @@ test("la mémoire de la sauvegarde ne grandit pas avec le nombre de variables", 
   assert.ok(ten < 2 * one, `pic pour une variable : ${one} octets ; pour dix : ${ten}`);
 });
 
+test("les données simples passent par le pickler C, avec les octets et les partages de dill", limit, () => {
+  // Le premier passage refuse le pickler C : dill copie alors tous les noms, comme référence.
+  const script = [
+    "import json, os, sys, tempfile, types", "sys.path.insert(0, 'python')", "import dill", "from rlm import repl",
+    "class Reglage:", "    def __init__(self, lignes): self.lignes = lignes",
+    "lignes = [{'id': i, 'nom': f'ligne {i}', 'ref': (i, [i / 3])} for i in range(3000)]", "boucle = {'soi': []}", "boucle['soi'].append(boucle)",
+    "ns = {'lignes': lignes, 'paires': lignes[::2], 'reglage': Reglage(lignes), 'boucle': boucle, 'apres': [lignes[1], boucle, None, {1.5, b'x'}], 'gros': 'x' * 400_000,",
+    "  'texte': ['é' * 5000], 'livre': 'é' * 400_000}", "weigh = lambda: [sys.getsizeof(ns['texte'][0]), sys.getsizeof(ns['livre'])]", "before = weigh()",
+    "current, slow, dump = None, [], dill.Pickler.dump",
+    "def name(value):", "    global current", "    current = value",
+    "def traced(self, value):", "    if current is not None: slow.append(current)", "    return dump(self, value)",
+    "dill.Pickler.dump = traced",
+    "def copy():",
+    "    tables, back = [], {}", "    slow.clear()", "    name(None)",
+    "    with tempfile.TemporaryDirectory() as folder:", "        path = os.path.join(folder, 'state.bin')",
+    "        result = repl._snapshot_state(ns, path, os.path.join(folder, 'manifest.json'), max_variable_bytes=300_000, on_shared=tables.append, on_name=name)",
+    "        with open(path, 'rb') as fh: data = fh.read()", "        repl._restore_state(back, path)",
+    "    linked = back['paires'][1] is back['lignes'][2] and back['reglage'].lignes is back['lignes'] and back['apres'][1] is back['boucle'] is back['boucle']['soi'][0]",
+    "    return data, len(tables[0]), list(slow), result['skipped'], linked",
+    "class Refused:", "    def __init__(self, *args, **options): self.memo = {}", "    def dump(self, value): raise RuntimeError('refused')", "    def clear_memo(self): pass",
+    "real = repl.pickle", "repl.pickle = types.SimpleNamespace(**{**vars(real), 'Pickler': Refused})", "reference = copy()", "repl.pickle = real", "fast = copy()",
+    "print(json.dumps({'fast': fast[1:], 'reference': reference[1:], 'same': fast[0] == reference[0], 'heavier': weigh() != before}))",
+  ].join("\n");
+  const run = spawnSync(resolve(".venv/bin/python"), ["-c", script], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const { fast, reference, same, heavier } = JSON.parse(run.stdout.trim().split("\n").at(-1)!);
+  assert.deepEqual(fast[1], ["reglage", "texte", "livre"], "seuls un objet du code de l'agent et un long texte accentué passent par dill");
+  assert.deepEqual(reference[1], ["lignes", "paires", "reglage", "boucle", "apres", "gros", "texte", "livre"]);
+  assert.equal(heavier, false, "le pickler C laisserait dans chaque texte accentué une copie UTF-8 pour toute sa vie");
+  assert.ok(same, "le fichier est celui que dill écrit");
+  assert.equal(fast[0], reference[0], "les mêmes objets sont partageables");
+  assert.deepEqual([fast[2], fast[3]], [["gros", "livre"].map(name => ({ name, reason: "exceeds per-variable snapshot size cap" })), true]);
+});
+
 test("une donnée de la bibliothèque standard ne reçoit pas de copie de secours", limit, () => {
   // Des lignes avec une date et une vue sur la moitié : rien ne peut y échouer à la relecture, donc aucune copie de secours.
   const script = [

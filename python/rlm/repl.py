@@ -930,6 +930,10 @@ class _SnapshotSizeLimitExceeded(Exception):
     pass
 
 
+class _NotPlainData(Exception):
+    pass
+
+
 class _CappedWriter:
     def __init__(self, sink: Any, limit: int) -> None:
         self._sink = sink
@@ -1121,6 +1125,21 @@ def _snapshot_state(
                 seen[hit] = obj
             return hit
 
+    class PlainPickler(pickle.Pickler):
+        """The C pickler, several times faster: for plain data, the memo of dill and its bytes, but for the
+        opcodes that close a batch of 1000 items. It stops at any other object, before its code runs, and
+        at a long non-ASCII text: it would leave a UTF-8 copy in it for the rest of its life."""
+        def persistent_id(self, obj: Any, lookup: Any = shared.get, identity: Any = id, seen: Any = hits) -> Any:
+            if type(obj) is str and len(obj) > 4096 and not obj.isascii():
+                raise _NotPlainData
+            hit = lookup(identity(obj))
+            if hit is not None:
+                seen[hit] = obj
+            return hit
+
+        def reducer_override(self, obj: Any) -> Any:
+            raise _NotPlainData
+
     class RescuePickler(dill.Pickler):
         owner = 0
 
@@ -1141,14 +1160,28 @@ def _snapshot_state(
         value = ns[name]
         key = json.dumps(name).encode("utf-8")
         cap = min(max_variable_bytes, budget - 12 - len(key))
+        failed: Exception | None = None
+        memo = pickler = None  # scan() counts references: no other memo may hold the same objects
         buffer = io.BytesIO()
-        pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+        plain = PlainPickler(_CappedWriter(buffer, cap), protocol=5)
         hits.clear()
         try:
-            pickler.dump(value)
-            failed: Exception | None = None
-        except Exception as err:  # noqa: BLE001 - skip this name, keep the others
+            plain.dump(value)
+            memo = plain.memo.copy()
+        except _SnapshotSizeLimitExceeded as err:
             failed = err
+        except Exception:  # noqa: BLE001 - dill copies this name, or says why it cannot
+            pass
+        plain = None  # and its buffer, before dill fills another one
+        if memo is None and failed is None:
+            buffer = io.BytesIO()
+            pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
+            hits.clear()
+            try:
+                pickler.dump(value)
+                memo = pickler.memo
+            except Exception as err:  # noqa: BLE001 - skip this name, keep the others
+                failed = err
         if failed is not None and retry is not None and retry(name):
             # Seconde copie du même nom avec un pickler neuf, sous un mode allégé préparé par le rappel.
             try:
@@ -1156,7 +1189,7 @@ def _snapshot_state(
                 pickler = Pickler(_CappedWriter(buffer, cap), protocol=5, recurse=False)
                 hits.clear()
                 pickler.dump(value)
-                failed = None
+                failed, memo = None, pickler.memo
             except Exception as err:  # noqa: BLE001 - la raison retenue est celle de la seconde copie
                 failed = err
             finally:
@@ -1178,9 +1211,9 @@ def _snapshot_state(
                 if index != roots[owner]:
                     rescue.setdefault((owner, position), {})[index] = obj
         # An object held by its parent alone is reached by no other name: it is never shared.
-        if scan(pickler.memo, value, position, single)[0]:
+        if scan(memo, value, position, single)[0]:
             risk = True
-        roots.append(pickler.memo.get(id(value), (-1,))[0])
+        roots.append(memo.get(id(value), (-1,))[0])
         risky.append(risk)
         blob = buffer.getvalue()
         records.append((key, blob))
