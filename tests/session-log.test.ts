@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import fs from "node:fs";
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -349,6 +351,19 @@ test("panne d'écriture : observateur ne lance pas, fermeture échoue et inspect
     assert.equal(snapshot.loggingError, true);
     assert.ok(!snapshot.events.some(e => e.type === "session_finished"));
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("écriture courte du journal : la suite de la ligne est écrite, sans événement perdu ni coupé", t => {
+  const root = directory(), write = fs.writeSync;
+  const log = new SessionLog({ root, mode: "chat", model: modelName, environment: {} });
+  t.after(() => { log.finish("finished"); rmSync(root, { recursive: true, force: true }); });
+  t.mock.method(fs, "writeSync", (fd: number, buffer: Buffer, offset: number, length: number) => write(fd, buffer, offset, Math.min(length, 50)));
+  syncBuiltinESMExports();
+  try { for (const text of ["première panne", "é".repeat(100)]) log.error(text); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  const events = readFileSync(log.path, "utf8").trimEnd().split("\n").map(line => JSON.parse(line) as SessionEvent);
+  assert.deepEqual(events.map(event => event.seq), [1, 2, 3]);
+  assert.deepEqual(events.slice(1).map(event => (event.data.error as { text: string }).text), ["première panne", "é".repeat(100)]);
 });
 
 test("sortie Python détachée : le tour d'origine reste exact après le message suivant", { timeout: 10000 }, async () => {
