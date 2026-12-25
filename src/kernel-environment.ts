@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { SESSION_ID_PATTERN } from "./session-log.ts";
@@ -95,7 +96,7 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
       PRIME_AGENT_KERNEL_OWNER_PID: String(process.pid),
       ...(sessionId && SESSION_ID_PATTERN.test(sessionId) ? { OCTAVE_SESSION_ID: sessionId } : {}),
     };
-    return { env, dispose(kernelPid?: number) {
+    return { env, async dispose(kernelPid?: number) {
       try {
         // The vendor journals each new process group before releasing its launch gate.
         // Reap only this kernel's still-active groups, after the kernel has exited.
@@ -117,7 +118,12 @@ export function kernelEnvironment(pythonPath: string, binDir: string, source: No
         }
       } finally {
         // Windows containment is the vendor's kill-on-close Job Object.
-        removeDirectories();
+        // Asynchrone : un gros cache figeait tout le moteur. Le marqueur part en dernier, sinon le lancement suivant
+        // ne reconnaîtrait plus un dossier dont l'hôte a été tué pendant l'effacement.
+        for (const path of [shortDirectory, directory]) if (path) {
+          for (const name of await readdir(path).catch(() => [])) if (name !== marker) await rm(join(path, name), { recursive: true, force: true });
+          await rm(path, { recursive: true, force: true });
+        }
       }
     } };
   } catch (error) {

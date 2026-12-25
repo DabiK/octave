@@ -20,7 +20,7 @@ export const localKernel: KernelLauncher = {
       child = spawn(join(localKernelRoot, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
         ["-P", "-s", "-m", "rlm.repl"], { cwd, env: environment.env, stdio: ["pipe", "pipe", "pipe"] });
     } catch (error) {
-      environment.dispose();
+      await environment.dispose();
       throw error;
     }
 
@@ -41,7 +41,7 @@ export const localKernel: KernelLauncher = {
             { cwd, env: environment.env, timeout: 3000 }, () => done()));
         }
       } finally {
-        environment.dispose(child.pid);
+        await environment.dispose(child.pid);
       }
       if (failure) throw failure;
     });
