@@ -802,7 +802,9 @@ export class AgentSession {
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
     const save = this.options.resumeSave;
-    if (save && changed && this.turns > 0) {
+    // Un point publié ici, plus récent, cacherait la demande interrompue que seul le point d'origine relie encore. Le premier tour enregistre le réglage.
+    const interrupted = this.awaitingFirstTurn && this.options.resume?.pending;
+    if (save && changed && this.turns > 0 && !interrupted) {
       const persist = async () => { await this.saveResume(save, { model: `${model.provider}/${model.id}`, effort }); };
       this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(persist);
     }

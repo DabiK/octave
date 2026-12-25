@@ -1253,6 +1253,24 @@ test("une demande entre deux sauvegardes manquées reste récupérable", limit, 
   assert.equal(base.pending?.prompt, "dernier message");
 });
 
+test("un réglage changé avant de poursuivre une demande interrompue ne la fait pas oublier", limit, async t => {
+  const { start, load } = setup(t);
+  const old = await start(model => reply(model, "réponse durable"));
+  await old.session.runTurn("début");
+  old.session.admit("suite", "demande interrompue");
+  await old.close();
+  const next = await start(model => reply(model, "suite"), { resume: await load() });
+  next.session.configure({ effort: "low" });
+  await next.close();
+  const again = await load();
+  assert.equal(again.pending?.prompt, "demande interrompue");
+  const last = await start(model => reply(model, "fin"), { resume: again });
+  last.session.configure({ effort: "low" });
+  await last.session.runTurn("continuer");
+  await last.close();
+  assert.equal((await load(last.id)).transcript.effort, "low");
+});
+
 test("le reçu retrouve la seule génération publiée si son pointeur est illisible", limit, async t => {
   const { start, load } = setup(t);
   const old = await start(model => reply(model, "conversation conservée"));
