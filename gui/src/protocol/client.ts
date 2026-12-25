@@ -278,7 +278,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       current.send(JSON.stringify(command));
     } catch { resolve({ ok: false, reason: OFFLINE }); return; }
     // Installing the optional embedding model may take up to 25 minutes on the host.
-    const timeout = command.type === "set_discovery" && command.enabled ? 30 * 60_000 : ackMs;
+    // Une branche a 60 s dans le moteur, qui accuse à la fin : son refus doit arriver avant ce délai.
+    const timeout = command.type === "set_discovery" && command.enabled ? 30 * 60_000
+      : command.type === "branch_settle" || command.type === "branch_diff" ? 65_000 : ackMs;
     const entry: Pending = { command, resolve, timer: setTimer(() => {
       if (pending.get(command.id) !== entry) return;
       pending.delete(command.id);

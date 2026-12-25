@@ -186,6 +186,20 @@ test("un envoi sans accusé n'est jamais renvoyé d'office", async () => {
   assert.equal(h.last().sent.length, 1);
 });
 
+test("la page laisse à une branche le délai que le moteur lui donne", async () => {
+  const h = harness();
+  h.client.start();
+  goLive(h.last());
+  const merge = h.client.request({ type: "branch_settle", agentId: "a", action: "merge" }), diff = h.client.request({ type: "branch_diff", agentId: "b" });
+  h.advance(60_000);
+  for (const { id } of h.last().sent) h.last().frame({ type: "ack", id, ok: true });
+  assert.deepEqual(await Promise.all([merge, diff]), [{ ok: true }, { ok: true }]);
+  // Un moteur muet reste signalé.
+  const silent = h.client.request({ type: "branch_diff", agentId: "b" });
+  h.advance(70_000);
+  assert.deepEqual(await silent, { ok: false, reason: UNCONFIRMED, uncertain: true });
+});
+
 test("une trame inconnue ou illisible est ignorée sans casser le client", () => {
   let fail = false;
   const seen: Frame[] = [];
