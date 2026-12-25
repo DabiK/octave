@@ -106,8 +106,8 @@ d’agents sont sous la saisie. Chaque agent garde son éditeur natif Pi, son br
 son curseur et son inspecteur. Le fil du principal signale la fin de chaque worker avec son état et la commande
 qui ouvre sa vue. Les workers terminés restent consultables.
 
-Le fond est celui du terminal, sans fond vert imposé. L’interface utilise Pi TUI
-1.8.0, `TuiAltScreen`, `Editor`, `Markdown` et une composition de panneaux locale.
+Le fond est celui du terminal, sans fond vert imposé. L’interface utilise Pi TUI,
+`TuiAltScreen`, `Editor`, `Markdown` et une composition de panneaux locale.
 Le titre indique « OCTAVE · modèle ».
 Le plein écran donne des coordonnées stables pour le clic et restaure le terminal
 à la fermeture. Le fil défile dans l’application ; ce n’est plus le scrollback du
