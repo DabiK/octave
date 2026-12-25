@@ -338,11 +338,13 @@ function generation(resume: string, id: string, subagents: unknown, wanted: Want
   if (wanted === "python") {
     for (const version of pythonVersions(resume)) try {
       const base = readGeneration(resume, version, id, subagents);
+      if (!base.snapshot) continue;
       if (version !== versions(resume)[0]) base.warning = [base.warning, "Resuming from an earlier generation. Check the effects of more recent actions before retrying."].filter(Boolean).join(" ");
       return base;
     } catch (cause) { if (cause instanceof UnsafeEntry) throw cause; error ??= cause; }
     throw error ?? new AgentRunError("No saved generation of this session contains Python variables.");
   }
+  const older = `To access an earlier generation, use --resume ${id}@python.`;
   const seen = new Set<string>();
   for (const pointer of [pointerName, "receipt", "previous.json"]) {
     let version: string | undefined;
@@ -357,7 +359,7 @@ function generation(resume: string, id: string, subagents: unknown, wanted: Want
       const addWarning = (message: string) => { base.warning = base.warning ? `${base.warning} ${message}` : message; };
       if (pointer === "receipt") addWarning("Pointer unavailable. Recovered the verified generation from the receipt.");
       else if (pointer !== pointerName) addWarning("Resuming from the previous complete generation. Check the effects of more recent actions before retrying.");
-      else if (!base.snapshot && pythonVersions(resume).length) addWarning("Latest Python snapshot missing. To access an earlier generation, use --resume " + id + "@python.");
+      else if (!base.snapshot && pythonVersions(resume).length) addWarning(`Latest Python snapshot missing. ${older}`);
       return base;
     } catch (cause) {
       if (cause instanceof UnsafeEntry) throw cause;
@@ -370,7 +372,9 @@ function generation(resume: string, id: string, subagents: unknown, wanted: Want
       }
     }
   }
-  if (text) return text;
+  const hint = !wanted && pythonVersions(resume).some(version => !seen.has(version)) ? ` ${older}` : "";
+  if (text) return { ...text, warning: text.warning + hint };
+  if (hint && error instanceof Error) throw new AgentRunError(error.message + hint, { cause: error });
   throw error ?? new AgentRunError("No saved session found to resume.");
 }
 
