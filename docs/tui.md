@@ -188,7 +188,7 @@ Chaque cellule a un numéro global au lancement et une identité
 confondus. Le fil affiche un en-tête par cellule avec son état et sa durée.
 Le code peut être déplié pendant l’exécution. Le libellé reprend le premier commentaire sur sa propre
 ligne, ou la première ligne d’instruction, avec une ellipse après un mot entier
-si la place manque. Les cellules de préparation et les inspections locales restent consultables dans `/cells` sans encombrer le fil.
+si la place manque. Les cellules de préparation restent consultables dans `/cells` sans encombrer le fil.
 
 À la fin de l’exécution, le fil affiche jusqu’à trois lignes sous la cellule.
 **Sortie** correspond à `print()`, **stderr** aux diagnostics et **Résultat** à la
@@ -224,10 +224,11 @@ vue évacuée restent accessibles par leur numéro comme archive textuelle.
 
 ## Variables et contenu
 
-Une inspection exécute une cellule locale identifiable, sans appel fournisseur et
-sans ajout à la conversation modèle. Le runtime doit être utilisable, sans cellule
-active ni flux modèle. La lecture a un signal d’interruption locale de 5 s ; elle ne
-redémarre pas un kernel mort.
+Une inspection exécute une cellule interne, sans appel fournisseur, sans ajout à la
+conversation modèle et sans ligne dans `/cells`. Le runtime doit être utilisable, sans
+cellule active ni flux modèle. La lecture attend Python 3 s au plus. Si une tâche de
+fond le retient, elle est refusée sans rien interrompre. Elle ne redémarre pas un
+kernel mort.
 
 L’inventaire retient au plus 64 noms publics et 20000 caractères JSON de lignes. Les
 noms commençant par `_` sont exclus. Primitifs intégrés exacts et tailles des conteneurs
@@ -250,8 +251,8 @@ une identité immuable. Il ne s’agit pas d’un gel du kernel, ni d’une vue 
 modèle connaît. L’environnement shell n’est jamais inventorié.
 
 Dans le chat TTY seulement, un worker dont le modèle a terminé bénéficie d’un petit
-inventaire local avant fermeture de son Python. Cette cellule occupe une entrée de
-capture et apparaît dans l’historique ; aucun appel modèle supplémentaire n’est fait.
+inventaire local avant fermeture de son Python, par la même cellule interne ; aucun
+appel modèle supplémentaire n’est fait.
 Un échec de cette inspection ne transforme pas la remise du worker en échec. La
 fermeture et l’annulation restent prioritaires. Le callback n’est configuré ni en
 one-shot ni par les benchmarks. Une fois fermé, seuls les aperçus et détails déjà

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -105,6 +105,32 @@ test("le moteur rend les variables d'un agent au seul client qui les demande", t
   bare.attach(old);
   bare.handle(old, JSON.stringify({ type: "variables", id: "x", agentId: "main" }));
   assert.deepEqual(old.ack("x"), { type: "ack", id: "x", ok: false, reason: "Variable inspection is unavailable on this engine." });
+});
+
+test("lire les variables ne tue pas un Python retenu par une tâche de fond et ne laisse rien derrière", timeout, async t => {
+  const { log, session, traces } = await python(t);
+  const runtime = session.runtime, root = mkdtempSync(join(tmpdir(), "octave-variables-occupe-")), free = join(root, "libre"), held = join(root, "pris");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // La tâche retient la boucle de Python par un appel synchrone, sans cellule active, jusqu'à ce que le test la libère. Ses tours à vide laissent finir la cellule qui la lance.
+  await runtime.execute(`import asyncio, os, time\nasync def retenir():\n    for _ in range(50): await asyncio.sleep(0)\n    open(${JSON.stringify(held)}, "w").close()\n    while not os.path.exists(${JSON.stringify(free)}): time.sleep(0.02)\n    globals()["fond"] = "fini"\ntache = asyncio.create_task(retenir())`);
+  await until(() => existsSync(held));
+  assert.deepEqual([runtime.activeCellId, runtime.hasBackground], [undefined, false], "rien ne signale l'occupation");
+  const pythons = new EnginePythons(), hub = new EngineHub({ closed: false, interrupt() {}, async runTurn() { return ""; } }, log), peer = new Peer();
+  pythons.attach("main", session.agent, runtime);
+  hub.bindPythons(pythons);
+  hub.attach(peer);
+  const seen = traces.length;
+  hub.handle(peer, JSON.stringify({ type: "variables", id: "v", agentId: "main" }));
+  await until(() => peer.ack("v") !== undefined);
+  assert.deepEqual(peer.ack("v"), { type: "ack", id: "v", ok: false, reason: "Python is busy with background work. Try again later." });
+  assert.equal(runtime.usable, true, "le Python travaille encore");
+  writeFileSync(free, "");
+  await until(() => !runtime.hasBackground);
+  assert.equal(traces.length, seen, "la lecture abandonnée ne montre aucune cellule");
+  assert.equal((await runtime.execute("await tache\nfond")).result, "'fini'", "la tâche de fond a fini normalement");
+  hub.handle(peer, JSON.stringify({ type: "variables", id: "w", agentId: "main" }));
+  await until(() => peer.ack("w") !== undefined);
+  assert.equal(peer.ack("w")?.ok, true, "la lecture suivante aboutit");
 });
 
 test("une lecture de variables attend la sauvegarde de reprise et retient le tour suivant", timeout, async t => {

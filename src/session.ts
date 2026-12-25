@@ -7,7 +7,6 @@ import { ForkWorkspace } from "./fork-workspace.ts";
 import { UserChannel } from "./user-channel.ts";
 import { WidgetBoard } from "./widgets.ts";
 import { Reminders } from "./reminders.ts";
-import { once } from "node:events";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -872,13 +871,8 @@ export class AgentSession {
   private async inspectWorkerVariables(child: Worker): Promise<void> {
     let snapshot: PythonNames | undefined;
     if (child.runtime && child.status !== "cancelled") {
-      const signal = AbortSignal.timeout(2000);
-      try {
-        snapshot = await Promise.race([
-          inspectPythonNames(child.runtime, signal, { limit: MAX_WORKER_VARIABLE_NAMES, internal: true }),
-          once(signal, "abort").then(() => undefined),
-        ]);
-      } catch { /* Le kernel peut être occupé ou indisponible. */ }
+      try { snapshot = await inspectPythonNames(child.runtime, undefined, { limit: MAX_WORKER_VARIABLE_NAMES, internal: true, waitMs: 2_000 }); }
+      catch { /* Le kernel peut être occupé ou indisponible. */ }
     }
     this.traceWorkerVariables(child, snapshot);
   }

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -228,6 +231,28 @@ test("chat commandes locales : /new sans factory, /compact absent, /vars sans ap
   assert.match(streams.stdout(), /answer · int · 42/);
   assert.match(streams.stdout(), /Compaction disabled/);
   assert.match(streams.stdout(), /réponse-1/);
+  closed(session);
+});
+
+test("chat /vars : un Python retenu par une tâche de fond garde la conversation et ses variables", { timeout: 30_000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-chat-vars-")), free = join(root, "libre"), held = join(root, "pris");
+  const traces: { type: string; cellId?: unknown }[] = [];
+  const session = await AgentSession.start({ ...access, stream: textStream() }, selector, undefined, { onTrace: event => { traces.push(event); } });
+  t.after(async () => { writeFileSync(free, ""); await session.close(); rmSync(root, { recursive: true, force: true }); });
+  // Aucune cellule n'est active : seule une tâche asyncio, dans un appel synchrone, retient la boucle de Python. Ses tours à vide laissent finir la cellule qui la lance.
+  await session.runtime.execute(`import asyncio, os, time\nanswer = 42\nasync def retenir():\n    for _ in range(50): await asyncio.sleep(0)\n    open(${JSON.stringify(held)}, "w").close()\n    while not os.path.exists(${JSON.stringify(free)}): time.sleep(0.02)\ntache = asyncio.create_task(retenir())`);
+  while (!existsSync(held)) await delay(5);
+  const streams = io(), cells = () => traces.filter(event => event.cellId !== undefined).length, before = cells();
+  const chat = runChat(session, streams);
+  streams.input.write("/vars\nbonjour\n");
+  while (!/réponse-1/.test(streams.stdout())) { assert.equal(session.runtime.usable, true, "Python est vivant"); await delay(5); }
+  assert.match(streams.stdout(), /Python is busy with background work\. Try again later\./);
+  writeFileSync(free, "");
+  while (session.runtime.hasBackground) await delay(5);
+  assert.equal(cells(), before, "la lecture ne montre aucune cellule");
+  streams.input.end("/vars\n/exit\n");
+  await chat;
+  assert.match(streams.stdout(), /answer · int · 42/);
   closed(session);
 });
 

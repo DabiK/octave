@@ -200,8 +200,7 @@ export class EngineHub {
     if (!pythons) { refuse("Variable inspection is unavailable on this engine."); return; }
     // Une inspection exécute une cellule : pendant un tour, elle se mettrait en travers des agents.
     if (this.pending) { refuse("Wait for the response to finish before inspecting variables."); return; }
-    const signal = AbortSignal.any([AbortSignal.timeout(5000), ...(this.options.signal ? [this.options.signal] : [])]);
-    const mask = (text: string) => this.log.mask(text);
+    const { signal } = this.options, mask = (text: string) => this.log.mask(text);
     const work = command.type === "variables"
       ? pythons.list(command.agentId, signal).then(snapshot => ({ type: "variables", request: id, agentId: command.agentId, snapshot }))
       : pythons.detail(command.agentId, { name: command.name, path: command.path, offset: command.offset }, signal)
