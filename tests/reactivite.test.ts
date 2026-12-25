@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -319,6 +322,63 @@ with patch.dict(os.environ, {"HARNESS_NETWORK_MODE":"disabled"}):
         try: await op
         except RuntimeError as e: assert "disabled" in str(e)
         else: assert False`);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+});
+
+test("web.read refuse une page coupée ou illisible, et décode ce que le serveur a compressé ou encodé autrement", { timeout: 30_000 }, async t => {
+  const html = (head: string) => `<html><head>${head}<title>Été à Orléans</title></head><p>déjà prêt</p></html>`;
+  const page = html(""), gzip = gzipSync(page);
+  const pages: Record<string, { body: Buffer; type?: string; encoding?: string; length?: number }> = {
+    "/simple": { body: Buffer.from(page), encoding: "identity" },
+    "/gzip": { body: gzip, encoding: "GZIP" },
+    "/deflate": { body: deflateSync(page), encoding: "deflate" },
+    "/meta": { body: Buffer.from(html('<meta charset="iso-8859-1">'), "latin1") },
+    "/meta-ancienne": { body: Buffer.from(html('<META http-equiv="Content-Type" content="text/html; charset=windows-1252">'), "latin1") },
+    "/entete-prioritaire": { body: Buffer.from(html("<meta charset=latin1>")), type: "text/html; charset=utf-8" },
+    "/entete-inconnu": { body: Buffer.from(page), type: "text/html; charset=utf8mb4" },
+    "/encodage-errone": { body: Buffer.from(page), encoding: "utf-8" },
+    "/identite-repetee": { body: Buffer.from(page), encoding: "identity, identity" },
+    "/x-gzip": { body: gzip, encoding: "x-gzip" },
+    "/vide": { body: Buffer.alloc(0), encoding: "br" },
+    "/meta-texte": { body: Buffer.from(html('<meta name="description" content="set charset=latin1 in">')) },
+    "/meta-inversee": { body: Buffer.from(html('<meta content="text/html; charset=windows-1252" http-equiv="Content-Type">'), "latin1") },
+    "/meta-idna": { body: Buffer.from(html("<meta charset=idna>")) },
+    "/meta-inconnue": { body: Buffer.from(html("<meta charset=utf8mb4>")) },
+    "/meta-utf16": { body: Buffer.from(html("<meta charset=utf-16>")) },
+    "/coupee": { body: Buffer.from(page), length: 100_000 },
+    "/gzip-coupe": { body: gzip.subarray(0, -12), encoding: "gzip" },
+    "/deflate-coupe": { body: deflateSync(page).subarray(0, -12), encoding: "deflate" },
+    "/faux-gzip": { body: Buffer.from(page), encoding: "gzip" },
+    "/brotli": { body: brotliCompressSync(page), encoding: "br" },
+    "/bombe": { body: gzipSync(Buffer.alloc(5 * 1024 * 1024, "a")), encoding: "gzip" },
+    "/bombe-deflate": { body: deflateSync(Buffer.alloc(5 * 1024 * 1024, "a")), encoding: "deflate" },
+  };
+  const server = createServer((request, response) => {
+    const { body, type = "text/html", encoding, length = body.length } = pages[request.url!]!;
+    response.writeHead(200, { "content-type": type, "content-length": length, ...(encoding ? { "content-encoding": encoding } : {}) });
+    response.write(body, () => response.socket!.end());
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const session = await AgentSession.start(catalog, selector, undefined, { cwd: folder(t), subagents: "disabled" });
+  t.after(() => session.close());
+  const result = await session.runtime.execute(`import os
+from unittest.mock import patch
+obtenu = {}
+with patch.dict(os.environ, {"HARNESS_NETWORK_MODE": "enabled", "HARNESS_NETWORK_GUARD": "host"}):
+    for chemin in ${JSON.stringify(Object.keys(pages))}:
+        try:
+            page = await web.read("http://127.0.0.1:${(server.address() as AddressInfo).port}" + chemin)
+            obtenu[chemin] = f"{page.title} | {page.text}"[:80]
+        except (RuntimeError, ValueError) as erreur: obtenu[chemin] = str(erreur)
+lisible = "Été à Orléans | déjà prêt"
+attendu = {chemin: lisible for chemin in obtenu} | {
+    "/coupee": "Web access failed (IncompleteRead)",
+    "/gzip-coupe": "Unreadable compressed web content", "/deflate-coupe": "Unreadable compressed web content",
+    "/faux-gzip": "Unreadable compressed web content", "/vide": " | ", "/brotli": "Unsupported web content encoding: 'br'",
+    "/bombe": "Page exceeds 4 MiB", "/bombe-deflate": "Page exceeds 4 MiB"}
+ecarts = {chemin: texte for chemin, texte in obtenu.items() if texte != attendu[chemin]}
+assert not ecarts, ecarts`);
   assert.equal(result.status, "ok", JSON.stringify(result.error));
 });
 

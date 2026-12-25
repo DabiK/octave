@@ -1,17 +1,24 @@
 """Search and read over HTTP without cookies, scripts, authentication or API keys."""
 import asyncio
 from base64 import urlsafe_b64decode
+from gzip import GzipFile
 from html.parser import HTMLParser
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, IncompleteRead
+from io import BytesIO
 from ipaddress import ip_address
 import os
+import re
 import socket
 import ssl
 from time import monotonic
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
+import zlib
 from harness_record import Record
 
 _MAX_BYTES = 4 * 1024 * 1024
+_HTML = ("text/html", "application/xhtml+xml")
+# Seulement l'attribut charset ou un http-equiv, pas le texte d'une description. Une balise lisible en ASCII ne peut pas être en UTF-16.
+_META_CHARSET = re.compile(rb"""<meta(?=\s+charset|[^>]*\shttp-equiv)[^>]*?charset\s*=\s*["']?\s*(?!utf-?16)([\w.:-]+)""", re.IGNORECASE)
 
 
 def _network():
@@ -56,6 +63,39 @@ def _socket(host, port, deadline):
     raise failure or OSError("Could not resolve the address")
 
 
+def _decompress(data, encoding):
+    # La requête demande « identity », mais certains serveurs compressent quand même. La limite vaut pour la page décodée.
+    if encoding in ("br", "zstd", "compress"):
+        raise ValueError(f"Unsupported web content encoding: {encoding!r}")
+    if encoding not in ("gzip", "x-gzip", "deflate"):  # un en-tête erroné, comme « utf-8 », ne compresse rien
+        return data
+    try:
+        if encoding == "deflate":
+            stream = zlib.decompressobj()
+            page = stream.decompress(data, _MAX_BYTES + 1)
+            if not stream.eof and len(page) <= _MAX_BYTES:
+                raise EOFError
+        else:
+            page = GzipFile(fileobj=BytesIO(data)).read(_MAX_BYTES + 1)
+    except (EOFError, OSError, zlib.error):
+        raise ValueError("Unreadable compressed web content") from None
+    if len(page) > _MAX_BYTES:
+        raise ValueError("Page exceeds 4 MiB")
+    return page
+
+
+def _decode(data, kind, charset):
+    """Decode with the header charset, else the one declared by the page, else UTF-8. Skip names unknown to Python."""
+    declared = _META_CHARSET.search(data, 0, 1024) if kind in _HTML else None
+    for name in (charset, declared and declared[1].decode("ascii")):
+        try:
+            if name:
+                return data.decode(name, errors="replace")
+        except (LookupError, UnicodeError):  # « idna » refuse errors="replace"
+            pass
+    return data.decode("utf-8", errors="replace")
+
+
 def _fetch(url):
     deadline = monotonic() + 25
     for _ in range(6):
@@ -93,8 +133,11 @@ def _fetch(url):
                     data.extend(chunk)
                     if len(data) > _MAX_BYTES:
                         raise ValueError("Page exceeds 4 MiB")
-                charset = response.headers.get_content_charset() or "utf-8"
-                return url, kind, data.decode(charset, errors="replace")
+                if response.length:  # coupée avant la taille annoncée
+                    raise IncompleteRead(b"", response.length)
+                for encoding in reversed((response.getheader("Content-Encoding") or "").lower().split(",") if data else ()):
+                    data = _decompress(data, encoding.strip())
+                return url, kind, _decode(data, kind, response.headers.get_content_charset())
         finally:
             conn.close()
     raise RuntimeError("Too many web redirects")
@@ -230,7 +273,7 @@ class Web:
     async def read(self, url):
         """Read a public page. Returns the final url, title, text and links without running JavaScript."""
         final, kind, source = await _request(_fetch, url)
-        if kind not in ("text/html", "application/xhtml+xml"):
+        if kind not in _HTML:
             return Record(url=final, title="", text=source, links=[])
         page = _Page(final)
         page.feed(source)
