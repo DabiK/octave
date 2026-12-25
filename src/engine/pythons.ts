@@ -45,6 +45,8 @@ export class EnginePythons {
   attach(agentId: string, agent: Agent, runtime: PythonRuntime): void {
     this.live.set(agentId, { agent, runtime });
     this.closed.delete(agentId);
+    // Seul un worker qui aboutit passe par `capture` : arrêté ou en échec, son fil resterait en mémoire toute la vie du moteur.
+    void runtime.exited.then(() => { if (this.live.get(agentId)?.runtime === runtime) this.live.delete(agentId); });
     runtime.afterCell = signal => this.snapshotAfterCell(agentId, agent, runtime, signal);
   }
 
