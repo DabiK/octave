@@ -1,5 +1,5 @@
 import { publicValue } from "./public-value.ts";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -173,12 +173,15 @@ export class SessionLog {
   }
   private pulse(): void {
     if (this.closed || this.failed) return;
+    const pending = join(this.directory, `presence-${randomUUID()}.tmp`);
     try {
-      const target = join(this.directory, "presence.json");
-      const pending = join(this.directory, `presence-${randomUUID()}.tmp`);
       writeFileSync(pending, JSON.stringify({ at: new Date().toISOString(), activity: this.activity, status: this.finalStatus ?? null }) + "\n", { flag: "wx", mode: 0o600 });
-      renameSync(pending, target);
-    } catch { this.fail(); }
+      renameSync(pending, join(this.directory, "presence.json"));
+    } catch {
+      try { rmSync(pending, { force: true }); } catch { /* Le dossier entier peut être refusé. */ }
+      // Aucun événement n'est perdu : le battement suivant réessaie. La première présence valide le dossier, la dernière n'a pas de suivante.
+      if (!this.heartbeat || this.finalStatus) this.fail();
+    }
   }
   private excerpt(value: string): { text: string; truncated: boolean; redactedChars: number } {
     // Redact before slicing, so a secret crossing the excerpt boundary cannot leak.
