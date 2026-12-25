@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import childProcess, { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -226,6 +226,21 @@ test("présence honnête : heartbeat périmé, PID réutilisé/disparu, footer a
     assert.equal(partial.incompleteTail, true);
     assert.equal(partial.status, "stale");
   } finally { log.finish("finished"); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("lister les sessions ne lance ps que pour une session ouverte au PID vivant", async t => {
+  const root = directory();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [finished, gone, open] = [1, 2, 3].map(() => new SessionLog({ root, mode: "chat", model: modelName, environment: {} }));
+  finished!.finish("finished");
+  writeFileSync(join(gone!.directory, "session.json"), JSON.stringify({ ...gone!.identity, pid: 2147483647 }));
+  const probe = t.mock.method(childProcess, "execFileSync");
+  syncBuiltinESMExports();
+  try {
+    const status = Object.fromEntries((await listSessions(root)).map(session => [session.identity.sessionId, session.status]));
+    assert.deepEqual([finished, gone, open].map(log => status[log!.identity.sessionId]), ["finished", "crashed", "active"]);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); gone!.finish("finished"); open!.finish("finished"); }
+  assert.equal(probe.mock.callCount(), 1);
 });
 
 test("erreur fournisseur réelle Pi : pas de diagnostic brut, fin erreur après nettoyage", async () => {
