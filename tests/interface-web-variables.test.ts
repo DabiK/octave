@@ -15,6 +15,7 @@ import type { EnginePeer } from "../src/engine/hub.ts";
 import { parseCommand } from "../src/engine/protocol.ts";
 import type { EngineMessage } from "../src/engine/protocol.ts";
 import { EnginePythons } from "../src/engine/pythons.ts";
+import { depositEvent } from "../src/event-inbox.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -127,6 +128,65 @@ test("une lecture de variables attend la sauvegarde de reprise et retient le tou
   assert.deepEqual([peer.ack("a")?.ok, peer.ack("b")?.ok], [true, true], "les deux lectures aboutissent");
   assert.equal(order.at(-1), "tour", "le tour démarre après les lectures");
   assert.ok(peer.frames.findIndex(frame => frame.type === "ack" && frame.id === "b") < peer.frames.findIndex(frame => frame.type === "result"));
+});
+
+test("un arrêt demandé pendant qu'une lecture de variables retient le tour l'empêche de partir", timeout, async t => {
+  const root = mkdtempSync(join(tmpdir(), "octave-variables-arret-"));
+  const log = new SessionLog({ root, mode: "chat", model: "openai/gpt-4.1-mini", environment: {} });
+  const traces: { type: string; delayMs?: number }[] = [];
+  let calls = 0;
+  const stream: StreamFn = model => {
+    calls++;
+    const events = createAssistantMessageEventStream();
+    events.push({ type: "done", reason: "stop", message: { role: "assistant", content: [{ type: "text", text: "réponse" }], api: model.api, provider: model.provider, model: model.id, stopReason: "stop", timestamp: Date.now(),
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } });
+    events.end();
+    return events;
+  };
+  const session = await AgentSession.start({ ...access, stream }, "openai/gpt-4.1-mini", undefined, { resourceDiscovery: "none", discovery: false, widgets: true,
+    resumeSave: { directory: log.directory, sessionId: log.identity.sessionId }, onAgent: log.onAgent, onTrace(event) { traces.push(event as { type: string }); log.onTrace(event); } });
+  t.after(async () => { try { await session.close(); log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
+  let release = () => {}, held = Promise.resolve();
+  const pythons = new EnginePythons(undefined, () => held);
+  pythons.attach("main", session.agent, session.runtime);
+  const hub = new EngineHub(session, log, { eventPollMs: 5, wakeSettleMs: 0, wakeIntervalMs: 0 });
+  t.after(() => hub.close("Fin de l’essai."));
+  hub.bindPythons(pythons);
+  const peer = new Peer();
+  hub.attach(peer);
+  const results = () => peer.frames.filter((frame): frame is Extract<EngineMessage, { type: "result" }> => frame.type === "result");
+  const inTurn = () => { const late = new Peer(); hub.attach(late); hub.detach(late); return late.frames[0]?.type === "hello" && late.frames[0].activity === "turn"; };
+  /** Le tour ouvert par `open` attend la lecture ; la personne l'arrête avant qu'elle ne finisse. */
+  const stopped = async (id: string, open: () => void) => {
+    held = new Promise<void>(resolve => { release = resolve; });
+    hub.handle(peer, JSON.stringify({ type: "variables", id: `lecture-${id}`, agentId: "main" }));
+    open();
+    await until(inTurn);
+    hub.handle(peer, JSON.stringify({ type: "interrupt", id: `arret-${id}` }));
+    assert.deepEqual(peer.ack(`arret-${id}`), { type: "ack", id: `arret-${id}`, ok: true });
+    await tick();
+    release();
+    await hub.waitForTurn();
+    const result = results().at(-1)!;
+    assert.deepEqual([calls, result.ok, !result.ok && result.reason], [0, false, "Turn interrupted."], id);
+    assert.equal(peer.ack(`lecture-${id}`)?.ok, true, "la lecture en cours aboutit");
+  };
+
+  // L'événement d'abord : un arrêt suspend ensuite les réveils.
+  await stopped("événement", () => { depositEvent(log.directory, { schemaVersion: 1, id: "e1", source: "test", at: "2026-12-23T09:00:00.000Z", text: "Relire", ifActive: "hold", ifIdle: "wake" }); });
+  assert.deepEqual(traces.filter(row => row.type.startsWith("event_")).map(row => [row.type, row.delayMs]), [["event_deferred", 60_000]]);
+  assert.equal(session.events?.overview().eventCount, 1, "l'événement attend un autre essai");
+
+  const { id } = session.widgets!.handle({ type: "ui.show", html: "<p>x</p>", title: "Analyse", wake: ["analyser"] }, new AbortController().signal) as { id: string };
+  await stopped("widget", () => hub.handle(peer, JSON.stringify({ type: "widget_event", id: "clic", widget: id, name: "analyser", value: 1, gesture: true })));
+  assert.match(session.widgets!.notice() ?? "", new RegExp(`Widget event pending · ${id} \\(1\\)`), "le clic s'annoncera au tour suivant");
+
+  await stopped("message", () => hub.handle(peer, JSON.stringify({ type: "send", id: "m1", text: "travaille" })));
+  assert.equal(results().length, 3);
+  assert.ok(!peer.frames.some(frame => frame.type === "event" && frame.event.type === "turn_started"), "aucun tour n'a commencé");
+  hub.handle(peer, JSON.stringify({ type: "send", id: "m2", text: "reprends" }));
+  await hub.waitForTurn();
+  assert.deepEqual([calls, results().at(-1)?.ok], [1, true], "l'arrêt ne vaut que pour le tour qu'il visait");
 });
 
 test("un worker fermé garde l'aperçu de ses variables", timeout, async t => {

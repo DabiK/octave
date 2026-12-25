@@ -61,6 +61,8 @@ export class EngineHub {
   private pending?: Promise<void>;
   private command?: { id: string; text: string; receipt?: Receipt };
   private turnId?: string;
+  /** Présent tant qu'un tour demandé attend la fin d'une inspection : la session ne le connaît pas encore, l'arrêt passe par ici. */
+  private waiting?: AbortController;
   private closing?: string;
   private control?: EngineControl;
   private preparation?: { abort: AbortController; progress?: EngineMessage };
@@ -582,7 +584,10 @@ export class EngineHub {
       // La personne arrête le travail : un clic en attente de réveil n'en relance pas un autre, il s'annoncera au tour suivant.
       // Les événements, eux, gardent leur droit à un tour : ils attendent seulement un peu.
       if (pending) { this.session?.events?.pause(); this.session?.btwInbox?.takeWake(); this.session?.widgets?.cancelWake(); clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
-      if (pending) queueMicrotask(() => { if (this.pending === pending) this.session?.interrupt(); });
+      if (pending) queueMicrotask(() => {
+        if (this.pending !== pending) return;
+        if (this.waiting) this.waiting.abort(new AgentRunError("Turn interrupted.")); else this.session?.interrupt();
+      });
       this.send(peer, { type: "ack", id, ok: true });
       return;
     }
@@ -657,8 +662,13 @@ export class EngineHub {
 
   private startTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: TurnWake): void {
     this.turnId = undefined;
+    const { signal } = this.waiting = new AbortController();
     // Une inspection de variables déjà partie finit d'abord : sinon la première cellule du tour se heurterait à la sienne.
-    this.pending = Promise.resolve(this.pythons?.idle()).then(() => this.runTurn(session, text, receipt, wake));
+    this.pending = Promise.resolve(this.pythons?.idle()).then(() => {
+      this.waiting = undefined;
+      // Déjà arrêté, le tour passe quand même par la session : elle le refuse avant tout appel et reporte l'événement qui l'ouvrait.
+      return this.runTurn(session, text, signal.aborted ? signal : this.options.signal, receipt, wake);
+    });
   }
 
   /**
@@ -700,7 +710,7 @@ export class EngineHub {
     }
   }
 
-  private async runTurn(session: EngineSession, text: string, receipt?: Receipt, wake?: TurnWake): Promise<void> {
+  private async runTurn(session: EngineSession, text: string, signal?: AbortSignal, receipt?: Receipt, wake?: TurnWake): Promise<void> {
     let result: EngineResult;
     // Le journal distingue les réveils des messages saisis par la personne.
     const widgets = typeof wake === "object" && "widgets" in wake ? wake.widgets : undefined;
@@ -708,7 +718,7 @@ export class EngineHub {
     const mark = event ? { events: [{ id: event.id, source: event.source }] } : wake === "btw" ? wake : widgets;
     if (mark) this.log.markWake(mark);
     try {
-      const answer = await session.runTurn(text, this.options.signal, receipt, wake === "btw" || typeof wake === "object" && "event" in wake ? wake : undefined);
+      const answer = await session.runTurn(text, signal, receipt, wake === "btw" || typeof wake === "object" && "event" in wake ? wake : undefined);
       const task = session.result && wireCopy(session.result, value => this.log.mask(value)) as TaskResult;
       result = { type: "result", turnId: this.turnId ?? this.fallbackTurnId(), ok: true, text: this.log.mask(answer), ...(task ? { task } : {}) };
     } catch (error) {
