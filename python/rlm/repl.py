@@ -1772,12 +1772,12 @@ def main() -> None:
     _serve_task = _loop.create_task(_serve(queue, user_module.__dict__))
     # On the loop, so re-attached shells can deliver their completion notices.
     _loop.call_soon(_rehydrate_persistent_shells)
-    # A KeyboardInterrupt escaping a cell or background task stops
-    # run_until_complete; the interrupt is already recorded, so resume serving.
+    # A KeyboardInterrupt or SystemExit escaping a cell or background task stops
+    # run_until_complete; the task that raised already holds it, so resume serving.
     while not _serve_task.done():
         try:
             _loop.run_until_complete(_serve_task)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, SystemExit):
             continue
     _loop.close()
 
