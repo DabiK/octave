@@ -96,7 +96,8 @@ export class CompactionService {
 
   private netRefusal?: { tokens: number; calls: number };
   private readonly references = new WeakMap<object, SourceRef>();
-  private readonly sources: { ref: SourceRef; role: string }[] = [];
+  /** Messages vus, dans l'ordre de `compaction.sources` ; écrits dans l'archive quand on les lit ou les résume. */
+  private readonly sources = new Set<AgentMessage>();
   private active?: Active;
   private pending?: { trigger: "agent" | "user"; instructions?: string };
   private sequence = 0;
@@ -212,11 +213,11 @@ export class CompactionService {
   get ceiling(): number { return Math.min(this.options.thresholdTokens, this.options.contextWindow - this.options.reserveTokens); }
 
   private reference = (message: AgentMessage): SourceRef => {
+    this.sources.add(message);
     let ref = this.references.get(message);
     if (!ref) {
       ref = this.archive.append("message", { message });
       this.references.set(message, ref);
-      this.sources.push({ ref, role: message.role });
     }
     return ref;
   };
@@ -304,8 +305,8 @@ export class CompactionService {
       case "compaction.sources": {
         const cursor = data.cursor ?? 0, limit = data.limit ?? 8;
         if (!Number.isSafeInteger(cursor) || Number(cursor) < 0 || !Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > 16) throw new Error("Invalid source page.");
-        const end = Math.min(this.sources.length, Number(cursor) + Number(limit));
-        return { sources: this.sources.slice(Number(cursor), end), next: end < this.sources.length ? end : null };
+        const all = [...this.sources], end = Math.min(all.length, Number(cursor) + Number(limit));
+        return { sources: all.slice(Number(cursor), end).map(message => ({ ref: this.reference(message), role: message.role })), next: end < all.length ? end : null };
       }
       case "compaction.read": {
         const ref = data.ref as SourceRef;
@@ -442,18 +443,18 @@ export class CompactionService {
     if (!this.transcript) this.lastContext = messages;
     const refs = new Map<AgentMessage, SourceRef>();
     // Reading previous refs must stay possible even if a new archive write fails.
-    for (const message of messages) {
+    for (const message of original) {
+      this.sources.add(message);
       const ref = this.references.get(message);
       if (ref) refs.set(message, ref);
     }
     const previous = () => this.view(messages, refs);
-    const pending = this.pending;
-    const trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
+    let pending = this.pending;
+    let trigger: CompactionTrigger = recovery ? "overflow" : pending?.trigger ?? "net";
     const real = (value: unknown) => Math.ceil(contextSize(value).estimatedTokens * (density ?? 1));
     let before: ContextGauge | undefined;
     let metrics: { durationMs: number; usage: Usage | null; requestedOutputTokens: number } | undefined;
     try {
-      for (const message of original) refs.set(message, this.reference(message));
       const view = previous();
       before = this.measure(messages, () => real(view));
       const refusal = this.netRefusal;
@@ -465,6 +466,16 @@ export class CompactionService {
       if (signal?.aborted) throw new Error("aborted");
       const attempt = digest(view);
       if (!recovery && !pending && attempt === this.lastAttempt) return view;
+      // Une session reprise ou un fork n'a encore rien écrit de son historique : le moteur respire entre deux écritures sur disque.
+      for (const message of original) {
+        if (refs.has(message)) continue;
+        refs.set(message, this.reference(message));
+        await new Promise(resolve => setImmediate(resolve));
+        if (signal?.aborted) throw new Error("aborted");
+      }
+      // Une demande arrivée entre-temps remplace celle du départ avant tout appel payé.
+      pending = this.pending;
+      trigger = recovery ? "overflow" : pending?.trigger ?? "net";
       const sizeBefore = contextSize(view);
       const { contextWindow, keepRecentTokens } = this.options;
       const baseline = this.baseline;

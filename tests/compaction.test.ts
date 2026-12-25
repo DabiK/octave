@@ -9,6 +9,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { CompactionService } from "../src/compaction/service.ts";
 import type { CompactionOptions, Summarize } from "../src/compaction/service.ts";
 import { contextSize, messageGroups } from "../src/compaction/context.ts";
+import type { SourceRef } from "../src/compaction/archive.ts";
 import { createModelAccess } from "../src/models.ts";
 import { DEFAULT_DISPLAY_CHARS, MAX_CELL_CHARS } from "../src/python-runtime.ts";
 
@@ -505,6 +506,63 @@ test("un appel interrompu ou en erreur ne fait pas perdre la mesure du contexte"
     await f.service.transform(messages, undefined, async request => { summaries++; return summary(request); });
     assert.equal(summaries, 0, `${reason}, ${input} jetons annoncés`);
   }
+});
+
+test("une reprise n'archive son historique que si une synthèse part, sans bloquer le moteur", async t => {
+  const saved = () => [...base(), ...Array.from({ length: 12 }, (_, i) => batch(`lot-${i}`, "x".repeat(1500))).flat()];
+  const resumed = async () => {
+    const f = fixture({ percentages: { invite: 20, net: 60 }, thresholdTokens: undefined }, [], () => messages);
+    t.after(f.close);
+    const messages = await f.service.restore(saved());
+    messages.push({ role: "user", content: "suite", timestamp: 1 });
+    f.service.observe({ type: "message", message: messages.at(-1) });
+    const archived = () => f.service.archive.list().filter(row => row.kind === "message").length;
+    const summaries: string[] = [];
+    const run = (signal?: AbortSignal) => f.service.transform(messages, signal, async request => {
+      summaries.push(JSON.stringify(request.context));
+      return assistant([{ type: "text", text: "Passation courte." }]);
+    });
+    await run();
+    assert.equal(archived(), 1, "seule la nouvelle demande est écrite pour un premier appel sous le filet");
+    // Le reste du moteur passe entre deux écritures ; `during` y agit après `after` messages archivés.
+    const append = f.service.archive.append.bind(f.service.archive);
+    let since = 0, longest = 0, written = 0;
+    f.service.archive.append = (kind, value) => {
+      if (kind === "message") { written++; longest = Math.max(longest, ++since); }
+      return append(kind, value);
+    };
+    return { ...f, run, messages, summaries, archived, longest: () => longest, written: () => written,
+      async during(after: number, act: () => void) {
+        for (let acted = false, idle = 0; idle < 200; idle++) {
+          await new Promise(resolve => setImmediate(resolve));
+          if (since) idle = 0;
+          since = 0;
+          if (!acted && written >= after) { acted = true; act(); }
+        }
+      } };
+  };
+
+  const read = await resumed();
+  const page = await read.service.handle({ type: "compaction.sources", cursor: 0, limit: 3 }) as { sources: { ref: SourceRef; role: string }[]; next: number };
+  assert.deepEqual([page.sources.map(source => source.role), page.next], [["user", "system", "user"], 3]);
+  const [asking, system, first] = page.sources.map(source => (read.service.archive.read(source.ref).payload as { message: AgentMessage }).message);
+  assert.deepEqual([asking, system, first], [read.messages.at(-1), ...read.messages.slice(0, 2)], "l'ordre de la liste ne change pas");
+  assert.equal(read.archived(), 3, "seule la page lue est écrite");
+
+  const asked = await resumed();
+  asked.service.request("user", "ANCIENNE CONSIGNE");
+  await Promise.all([asked.run(), asked.during(3, () => asked.service.request("user", "NOUVELLE CONSIGNE"))]);
+  assert.equal(asked.archived(), asked.messages.length);
+  assert.ok(asked.longest() <= 8, `${asked.longest()} écritures d'affilée`);
+  assert.equal(asked.service.status().status, "published");
+  assert.equal(asked.summaries.length, 1, "aucune synthèse payée pour la consigne remplacée");
+  assert.match(asked.summaries[0]!, /NOUVELLE CONSIGNE/);
+
+  const stopped = await resumed(), controller = new AbortController();
+  stopped.service.request("user");
+  await Promise.all([assert.rejects(stopped.run(controller.signal)), stopped.during(3, () => controller.abort())]);
+  assert.ok(stopped.written() < stopped.messages.length, "l'arrêt n'attend pas la fin de l'archivage");
+  assert.equal(stopped.summaries.length, 0);
 });
 
 test("les compteurs vides de Pi après erreur ou interruption ne valent pas une sortie de zéro jeton", async t => {
