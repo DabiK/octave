@@ -196,7 +196,7 @@ Tant que le modèle courant n’a pas d’accès, les envois sont refusés et la
 - Après une coupure, le client se reconnecte seul, d’abord après 0,5 s puis jusqu’à 15 s entre deux essais, sans limite. Il reprend au dernier `seq` reçu et ignore les événements et les résultats déjà vus.
 - Un message envoyé hors ligne attend la reconnexion. Une réorientation, une réponse ou un arrêt demandés hors ligne sont refusés tout de suite : ils n’ont de sens que sur l’instant.
 - Un envoi dont l’accusé s’est perdu n’est jamais renvoyé d’office. La relecture le confirme par son UUID. Sinon le texte revient dans la zone de saisie.
-- Le brouillon est gardé par session dans l’application. La fenêtre conserve aussi les envois incertains et leurs UUID dans `sessionStorage` si le navigateur l’autorise. Un renvoi explicite inchangé utilise le même UUID dans la session ou ses reprises successives.
+- Le brouillon est gardé par session dans l’application. La fenêtre conserve aussi les envois incertains et leurs UUID dans `sessionStorage` si le navigateur l’autorise. Tant que l’envoi n’est pas confirmé, un renvoi explicite inchangé utilise le même UUID dans la session ou ses reprises successives. Une fois confirmé, même en retard, le même texte est une nouvelle demande.
 - Une trame illisible, inconnue ou mal formée est comptée et ignorée. Une trace réduite par le moteur (`omitted`) est signalée sur sa cellule.
 - Chaque vue a sa barrière d’erreur : une vue en panne affiche « Recharger la vue », le reste continue.
 - Un moteur d’une autre version de protocole et l’arrêt normal du moteur mettent fin aux essais automatiques.
