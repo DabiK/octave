@@ -1219,6 +1219,20 @@ test(`une fermeture ${title} attend un Python retenu et sauve ses variables`, li
   assert.deepEqual(last.skipped, ["tache"]);
 });
 
+test("une reprise impossible propose @python si une copie antérieure de Python reste lisible", limit, async t => {
+  const { start, load } = setup(t);
+  const codes = ["valeur = 1\nflux = (i for i in range(3))", "import os; os._exit(1)"];
+  const old = await start(model => codes.length ? cell(model, codes.shift()!) : reply(model, "fin"));
+  for (let i = 0; i < 2; i++) await old.session.runTurn("suite").catch(() => {});
+  await old.close();
+  const last = await load(old.id);
+  assert.equal(last.snapshot, null);
+  writeFileSync(join(last.versionDirectory, "transcript.json"), "{");
+  await assert.rejects(load(old.id), new RegExp(`--resume ${old.id}@python`));
+  const recent = await load(old.id + "@python");
+  assert.deepEqual([recent.transcript.turns, recent.skipped], [1, ["flux"]]);
+});
+
 /** Sauvegarde réelle dont seule la copie de Python est simulée : chaque copie prend la prochaine issue, une erreur ou rien. */
 function simulatedSaver(root: string) {
   const log = new SessionLog({ cwd: process.cwd(), root, model: selector, mode: "chat", environment: {} });
