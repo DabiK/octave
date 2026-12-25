@@ -13,6 +13,7 @@ import type { SourceRef } from "./compaction/archive.ts";
 import type { CompactMode } from "./compaction/service.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 import type { RuntimeHistory } from "./python-runtime.ts";
+import { COMPACTION_ARCHIVE_MISSING } from "./resume-notice.ts";
 import { inspectSession, SESSION_ID_PATTERN } from "./session-log.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 
@@ -55,8 +56,6 @@ export interface ResumeBase extends ResumeFiles {
 }
 export interface ResumeSaveOptions { directory: string; sessionId: string; timeoutMs?: number; checkpointEvery?: number }
 
-export const PYTHON_RESUME_MISSING = "Python variables were not restored (the last save could not copy them)";
-export const COMPACTION_ARCHIVE_MISSING = "previous compaction archive unavailable";
 export const WIDGETS_RESUME_MISSING = "Widgets were not restored because the snapshot is missing or has changed.";
 
 export function resumeCompaction(saved: ResumeTranscript | undefined, requested?: CompactMode): CompactMode {
