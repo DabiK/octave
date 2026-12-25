@@ -21,7 +21,7 @@ import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
 import { ExecutionStore } from "../src/execution-store.ts";
-import { SESSION_EXCERPT_CHARS, SessionLog } from "../src/session-log.ts";
+import { SESSION_EXCERPT_CHARS, SessionLog, inspectSession } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
 import { loadResume } from "../src/session-resume.ts";
 import { parseSubagentsArgs } from "../src/cli-options.ts";
@@ -1219,6 +1219,38 @@ test("un PID réutilisé ne bloque pas une lignée, un propriétaire non identif
   const store = await ExecutionStore.open(log.directory);
   store.guard();
   await store.close();
+});
+
+test("un moteur vivant reste reconnu depuis une autre langue et un autre fuseau", limit, async t => {
+  const { root } = setup(t);
+  const ambient = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL };
+  const use = (values: Record<string, string | undefined>) => {
+    for (const [name, value] of Object.entries(values)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  };
+  t.after(() => use(ambient));
+  const started = () => spawnSync("ps", ["-p", String(process.pid), "-o", "lstart="], { encoding: "utf8" }).stdout.trim();
+  use({ TZ: "CET-1", LC_ALL: "C" });
+  const log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
+  const store = await ExecutionStore.open(log.directory), id = log.identity.sessionId;
+  const owner = join(log.directory, "requests/owner.json"), identity = join(log.directory, "session.json");
+  const alive = async (where: string) => {
+    assert.equal((await inspectSession(root, id)).status, "active", where);
+    await assert.rejects(loadResume(root, process.cwd(), id), /still active/, where);
+    await assert.rejects(ExecutionStore.open(log.directory), /already in use/, where);
+  };
+  use({ TZ: "EST5", LC_ALL: "fr_FR.UTF-8" });
+  await alive("autre langue et autre fuseau");
+  // Un moteur d'une version antérieure a noté la date telle que `ps` l'affichait chez lui.
+  for (const [locale, here] of [["fr_FR.UTF-8", "même environnement"], ["C", "lancé sans langue"]] as const) {
+    use({ LC_ALL: locale });
+    const recorded = started();
+    use({ LC_ALL: "fr_FR.UTF-8" });
+    writeFileSync(identity, JSON.stringify({ ...log.identity, processStarted: recorded }));
+    writeFileSync(owner, JSON.stringify({ ...JSON.parse(readFileSync(owner, "utf8")), start: recorded }));
+    await alive(here);
+  }
+  await store.close();
+  log.finish("finished");
 });
 
 test("une cellule dont le reçu ne peut pas s'écrire est refusée avant tout effet", limit, async t => {

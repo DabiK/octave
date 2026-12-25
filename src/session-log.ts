@@ -50,9 +50,20 @@ export function sessionLogRoot(cwd = process.cwd(), environment = process.env): 
 }
 
 // A PID alone is not an identity. A failed/unsupported probe never proves activity.
-export function processStarted(pid: number): string | null {
-  try { return execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim() || null; }
+/** Départ du processus en UTC et sans langue : par défaut `ps` suit celles de l'appelant, et deux moteurs ne se reconnaîtraient pas. */
+export function processStarted(pid: number, environment: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C", TZ: "UTC0" }): string | null {
+  try { return execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim() || null; }
   catch { return null; }
+}
+/** Le processus qui a noté ce départ vit-il encore sous ce PID ? `null` si rien ne le prouve ni ne l'exclut. */
+export function sameProcess(pid: number, recorded: string | null): boolean | null {
+  try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
+  const start = recorded && processStarted(pid);
+  if (!start) return null;
+  if (start === recorded) return true;
+  // Une version antérieure notait le départ dans la langue et le fuseau du moteur : ceux d'ici, ou sans langue s'il venait du Finder.
+  const former = [process.env, { ...process.env, LC_ALL: "C" }].map(environment => processStarted(pid, environment));
+  return former.includes(recorded) || (former.includes(null) ? null : false);
 }
 function privateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -546,18 +557,15 @@ export async function inspectSession(root: string, id: string, options: { worker
   }
   incompleteTail ||= lastByte !== undefined && lastByte !== 10;
   let status: SessionInspection["status"] = "stale";
-  const currentStart = processStarted(identity.pid);
-  let alive = false;
-  try { process.kill(identity.pid, 0); alive = true; } catch (error) { alive = (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  const same = sameProcess(identity.pid, identity.processStarted);
   const loggingError = existsSync(join(directory, "failure.json"));
   const finished = presence.status === finalStatus && !incompleteTail ? finalStatus : undefined;
-  const gone = !alive || identity.processStarted && currentStart && identity.processStarted !== currentStart;
   // La reprise exige une preuve de fermeture si le PID peut encore être celui du journal.
-  if (options.protectLiveProcess && !finished && !gone) status = "active";
+  if (options.protectLiveProcess && !finished && same !== false) status = "active";
   else if (loggingError) status = "log_error";
   else if (finished) status = finished;
-  else if (gone) status = "crashed";
-  else if (!incompleteTail && identity.processStarted && currentStart === identity.processStarted && presence.at
+  else if (same === false) status = "crashed";
+  else if (!incompleteTail && same && presence.at
     && (options.now ?? Date.now()) - Date.parse(presence.at) <= SESSION_STALE_MS && (options.now ?? Date.now()) >= Date.parse(presence.at)) status = "active";
   for (const [agentId, worker] of Object.entries(workers)) {
     if (["done", "error", "cancelled"].includes(String(worker.status))) continue;
