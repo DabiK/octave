@@ -94,6 +94,7 @@ function newCell(state: AppState, event: JournalEvent, agentId: string, host = f
     status: "running", startedAt: event.at, output: "unseen", outputs: {}, outputTruncated: false, received: {} };
   state.cells[cell.key] = cell;
   state.cellOrder.push(cell.key);
+  state.running.add(cell);
   // Le compteur d'un agent suit le même décompte que l'onglet Cellules : sans les cellules d'amorçage.
   if (!host) agent(state, agentId).cells++;
   if (!host) lineOf(state, agentId).push({ kind: "cell", key: key(state, "t"), cell: cell.key });
@@ -142,10 +143,11 @@ function widgetFrame(state: AppState, frame: WidgetFrame): void {
   else { widget.phase = "closed"; widget.html = ""; widget.data = null; widget.pinned = false; }
 }
 
-function endCell(cell: Cell | undefined, status: Cell["status"], at: string): void {
+function endCell(state: AppState, cell: Cell | undefined, status: Cell["status"], at: string): void {
   if (!cell || cell.status !== "running") return;
   cell.status = status;
   cell.endedAt = at;
+  state.running.delete(cell);
 }
 
 function readHandoff(info: AgentInfo, result: unknown) {
@@ -261,7 +263,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     case "agent_settled": {
-      for (const id of state.cellOrder) if (state.cells[id]!.agentId === agentId) endCell(state.cells[id], "interrupted", event.at);
+      for (const cell of state.running) if (cell.agentId === agentId) endCell(state, cell, "interrupted", event.at);
       delete state.streaming[agentId];
       endThinking(state, agentId);
       if (state.agents[agentId]) delete state.agents[agentId]!.retry;
@@ -284,7 +286,7 @@ function journal(state: AppState, event: JournalEvent): void {
       if (!main) break;
       endThinking(state, "main");
       if (state.agents.main) delete state.agents.main.retry;
-      for (const id of state.cellOrder) if (state.cells[id]!.agentId === "main" && (!state.cells[id]!.background || data.reusable === false)) endCell(state.cells[id], "interrupted", event.at);
+      for (const cell of state.running) if (cell.agentId === "main" && (!cell.background || data.reusable === false)) endCell(state, cell, "interrupted", event.at);
       if (session && !state.replaying && data.reusable === false) session.activity = "closed";
       // Un arrêt qui a coûté la session (Python tué) n'est plus une simple interruption : la raison retenue s'affiche.
       if (data.reusable === false && turnId !== null && state.interrupted[turnId] !== undefined) {
@@ -305,7 +307,7 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     case "session_finished":
       if (session) session.activity = "closed";
-      for (const id of state.cellOrder) endCell(state.cells[id], "interrupted", event.at);
+      for (const cell of state.running) endCell(state, cell, "interrupted", event.at);
       break;
     // Tour réveillé par des widgets : l'hôte l'a ouvert, la personne n'a rien écrit. Il ne titre pas la session.
     case "widget_wake": {
@@ -335,7 +337,7 @@ function journal(state: AppState, event: JournalEvent): void {
         break;
       }
       // Un second message sous le même tour est une réorientation (`steer`), comme un message pendant un tour réveillé.
-      const steer = turnId !== null && state.thread.some(item => (item.kind === "user" || item.kind === "wake") && item.turnId === turnId);
+      const steer = turnId !== null && state.thread.findLast(item => item.kind === "user" || item.kind === "wake")?.turnId === turnId;
       // Le journal publie les réorientations dans l'ordre de leur lecture : la plus ancienne en attente est celle-ci.
       if (steer) settleSteer(state, message.text, message.truncated);
       state.thread.push({ kind: "user", key: key(state, "t"), turnId, text: message.text, truncated: message.truncated, steer });
@@ -403,17 +405,17 @@ function journal(state: AppState, event: JournalEvent): void {
       break;
     }
     case "cell_finished":
-      endCell(byCell(state, agentId, data.cellId),
+      endCell(state, byCell(state, agentId, data.cellId),
         data.status === "error" || data.status === "wait_interrupted" ? data.status : "ok", event.at);
       break;
-    case "cell_error": case "python_error": endCell(byCell(state, agentId, data.cellId), "error", event.at); break;
-    case "tool_error": endCell(byTool(state, agentId, data), "error", event.at); break;
+    case "cell_error": case "python_error": endCell(state, byCell(state, agentId, data.cellId), "error", event.at); break;
+    case "tool_error": endCell(state, byTool(state, agentId, data), "error", event.at); break;
     case "tool_finished": {
       const cell = byTool(state, agentId, data);
       if (!cell) break;
       setCode(cell, data.code);
       if (cell.background) break;
-      endCell(cell, data.isError === true ? "error" : "ok", event.at);
+      endCell(state, cell, data.isError === true ? "error" : "ok", event.at);
       if (data.isError === true && cell.status === "ok") cell.status = "error";
       break;
     }
