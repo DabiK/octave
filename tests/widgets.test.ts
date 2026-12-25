@@ -336,6 +336,123 @@ test("Le tableau des widgets route vers le gestionnaire les seuls noms qu'il pre
   await assert.rejects(pending, /closed/, "la fermeture libère le gestionnaire");
 });
 
+test("Attendre un widget ne prend pas son événement : il reste en file et annoncé tant que personne ne le lit", timeout, async () => {
+  const board = new WidgetBoard();
+  board.connect(() => {});
+  const signal = new AbortController().signal;
+  const { id } = board.handle({ type: "ui.show", html: "<p>x</p>" }, signal) as { id: string };
+  const take = () => (board.handle({ type: "ui.take", id }, signal) as { value: unknown } | null)?.value;
+  const waiting = [1, 2].map(() => board.handle({ type: "ui.wait", id }, signal));
+  board.deliver(id, "clic", 1);
+  assert.match(board.notice() ?? "", new RegExp(`${id} \\(1\\)`), "une attente n'éteint pas l'avis");
+  await Promise.all(waiting);
+  board.deliver(id, "clic", 2);
+  assert.equal(take(), 1);
+  assert.match(board.notice() ?? "", new RegExp(`${id} \\(1\\)`), "en lire un laisse l'annonce de l'autre");
+  board.deliver(id, "clic", 3);
+  await board.handle({ type: "ui.wait", id }, signal);
+  assert.deepEqual([take(), take(), take()], [2, 3, undefined]);
+  assert.equal(board.notice(), undefined, "tout est lu");
+  const abandon = new AbortController();
+  const abandoned = board.handle({ type: "ui.wait", id }, abandon.signal) as Promise<unknown>;
+  abandon.abort();
+  await assert.rejects(abandoned, /interrupted or widget closed/);
+  // Un événement en file chez le gestionnaire revient à l'agent quand il s'arrête : la cellule qui attend l'apprend.
+  board.handle({ type: "ui.listen", id, names: ["*"] }, signal);
+  board.deliver(id, "clic", 4);
+  const returned = board.handle({ type: "ui.wait", id }, signal) as Promise<unknown>;
+  board.handle({ type: "ui.listen", id, names: [] }, signal);
+  assert.equal(await Promise.race([returned, new Promise(resolve => setImmediate(resolve, "oubliée"))]), true);
+  assert.equal(take(), 4);
+  const closed = board.handle({ type: "ui.wait", id }, signal) as Promise<unknown>;
+  board.handle({ type: "ui.close", id }, signal);
+  await assert.rejects(closed, /interrupted or widget closed/);
+});
+
+test("wait_any laisse aux autres widgets leur événement et leur avis", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  const ids: string[] = [];
+  session.widgets!.connect(frame => { if (frame.op === "open") ids.push(frame.widget.id); });
+  const run = async (code: string) => { const cell = await session.runtime.execute(code); assert.equal(cell.status, "ok", cell.error?.traceback.join("")); };
+  await run(`import asyncio
+a, b = await ui.show("<p>a</p>"), await ui.show("<p>b</p>")`);
+  session.widgets!.deliver(ids[0]!, "clic", "A");
+  session.widgets!.deliver(ids[1]!, "clic", "B");
+  await run(`e = await wait_any(a, b)
+assert e.source is a and e.result["value"] == "A", e`);
+  assert.match(session.widgets!.notice() ?? "", new RegExp(`Widget event pending · ${ids[1]} \\(1\\) ·`));
+  await run(`fini = asyncio.get_running_loop().create_future()
+fini.set_result("prêt")
+for _ in range(3): assert (await wait_any(b, fini)).source is fini
+assert [e["value"] for e in b.events()] == ["B"]`);
+});
+
+// La page répond à w.pin par un clic, et l'appel synchrone bloque la boucle Python : l'hôte a remis l'événement, mais la
+// cellule ne l'a pas encore vu quand le délai expire ou que l'annulation tombe.
+test("Un événement qui croise l'expiration ou l'annulation d'une attente est rendu ou reste à lire", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  let clicks = 0;
+  session.widgets!.connect(frame => { if (frame.op === "pin") session.widgets!.deliver(frame.id, "clic", ++clicks); });
+  const cell = await session.runtime.execute(`import asyncio, time
+from rlm import host_request_sync
+w = await ui.show("<p>x</p>")
+clics = 0
+async def croiser(attente, rompre):
+    global clics
+    tache = asyncio.create_task(attente)
+    for _ in range(5): await asyncio.sleep(0)
+    host_request_sync("ui.pin", {"id": w.id, "on": True})
+    clics += 1
+    await rompre(tache)
+    rendu, = await asyncio.gather(tache, return_exceptions=True)
+    rendu = getattr(rendu, "result", rendu)
+    lus = ([rendu] if isinstance(rendu, dict) else []) + w.events()
+    assert [e["value"] for e in lus] == [clics], (attente, rendu, lus, clics)
+async def expirer(tache):
+    time.sleep(0.1)
+for attente in (w.next_event(timeout=0.05), wait_any(w, timeout=0.05), asyncio.wait_for(w.next_event(), 0.05), asyncio.wait_for(wait_any(w), 0.05)):
+    await croiser(attente, expirer)
+for tours in range(12):
+    async def annuler(tache):
+        for _ in range(tours): await asyncio.sleep(0)
+        tache.cancel()
+    for attente in (w.next_event, w.wait, lambda: wait_any(w)):
+        await croiser(attente(), annuler)`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+  assert.equal(clicks, 40);
+});
+
+test("Plusieurs attentes sur un widget se partagent ses événements sans dépasser leur délai", timeout, async t => {
+  const session = await AgentSession.start({ ...catalog, stream: () => { throw new Error("aucun appel"); } }, selector, undefined, { cwd: folder(t), resourceDiscovery: "none", widgets: true });
+  t.after(() => session.close());
+  let clicks = 0;
+  session.widgets!.connect(frame => { if (frame.op === "pin") session.widgets!.deliver(frame.id, "clic", ++clicks); });
+  const cell = await session.runtime.execute(`import asyncio
+w = await ui.show("<p>x</p>")
+attentes = [asyncio.create_task(a) for a in (wait_any(w), w.next_event(), wait_any(w), w.next_event())]
+for n in range(1, 5):
+    await w.pin()
+    finies, _ = await asyncio.wait(attentes, return_when=asyncio.FIRST_COMPLETED)
+    tache, = finies
+    rendu = tache.result()
+    assert getattr(rendu, "result", rendu)["value"] == n, rendu
+    attentes.remove(tache)
+perdant = asyncio.create_task(wait_any(w, timeout=0.3))
+gagnant = asyncio.create_task(w.next_event())
+for _ in range(5): await asyncio.sleep(0)
+await w.pin()
+rendus = [getattr(r, "result", r) for r in await asyncio.gather(perdant, asyncio.wait_for(gagnant, 5), return_exceptions=True)]
+assert [r["value"] for r in rendus if isinstance(r, dict)] == [5], rendus
+ferme = [asyncio.create_task(a) for a in (w.next_event(), wait_any(w), w.next_event(timeout=30))]
+for _ in range(5): await asyncio.sleep(0)
+await w.close()
+for erreur in await asyncio.gather(*ferme, return_exceptions=True):
+    assert isinstance(erreur, RuntimeError) and "closed" in str(erreur), erreur`);
+  assert.equal(cell.status, "ok", cell.error?.traceback.join(""));
+});
+
 test("L'avis d'échec d'un gestionnaire tient sur une ligne bornée, la file pleine s'annonce et une écoute abandonnée rend sa file", async () => {
   const board = new WidgetBoard();
   board.connect(() => {});
@@ -558,9 +675,10 @@ test("Le tableau des widgets ne demande le réveil que pour un nom choisi, aprè
   board.handle({ type: "ui.listen", id, names: [] }, signal);
   assert.deepEqual([wakes, board.wakePending], [0, false], "pris par un gestionnaire, puis rendu à son arrêt, l'événement ne réveille pas");
   board.handle({ type: "ui.read", id }, signal);
-  const waiting = board.handle({ type: "ui.wait", id }, signal) as Promise<{ value: unknown }>;
+  const waiting = board.handle({ type: "ui.wait", id }, signal);
   board.deliver(id, "analyser", 3, true);
-  assert.equal((await waiting).value, 3);
+  await waiting;
+  assert.equal((board.handle({ type: "ui.take", id }, signal) as { value: unknown }).value, 3);
   assert.deepEqual([wakes, board.wakePending], [0, false], "une cellule qui attend le prend");
   for (const value of ["VALEUR-SECRETE", 5, 6]) board.deliver(id, "analyser", value, true);
   assert.ok(wakes >= 1 && board.wakePending);

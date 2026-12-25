@@ -58,7 +58,8 @@ interface Entry {
   state: WidgetState;
   events: WidgetEvent[];
   dropped: number;
-  waiters: Set<(event?: WidgetEvent) => void>;
+  /** Cellules prévenues dès qu'un événement est en file. Aucune ne le prend par là : voir `ui.take`. */
+  waiters: Set<(ready?: true) => void>;
   listener?: Listener;
   /** Noms qui réveillent l'agent (`*` : tous), choisis par lui. Vide : aucun clic ne le réveille. */
   wake: Set<string>;
@@ -306,11 +307,10 @@ export class WidgetBoard {
       this.changed();
       return;
     }
-    const waiter = entry.waiters.values().next().value;
-    if (waiter) { waiter(event); return; }
-    entry.events.push(event);
-    if (entry.events.length > MAX_WIDGET_EVENTS) { entry.events.shift(); entry.dropped++; }
-    this.unread.add(id);
+    // Une cellule qui attend le lira : pas de réveil. L'avis reste dû, au cas où elle rendrait une autre source.
+    const awaited = entry.waiters.size > 0;
+    this.queue(entry, [event]);
+    if (awaited) return;
     // Une minuterie (`emit` sans geste) ne réveille jamais l'agent : chaque tour réveillé suit un geste de la personne.
     if (gesture && (entry.wake.has(event.name) || entry.wake.has("*"))) {
       const names = this.woken.get(id) ?? new Set<string>();
@@ -342,6 +342,7 @@ export class WidgetBoard {
     entry.events.push(...events);
     while (entry.events.length > MAX_WIDGET_EVENTS) { entry.events.shift(); entry.dropped++; }
     this.unread.add(entry.state.id);
+    for (const finish of entry.waiters) finish(true);
   }
 
   /** Arrête le gestionnaire : son attente échoue, et les événements qu'il n'a pas pris reviennent à l'agent. */
@@ -496,22 +497,26 @@ export class WidgetBoard {
         return { events, dropped };
       }
       case "ui.wait": {
+        // Ne prend rien : la réponse peut croiser l'annulation ou le délai de l'attente, l'événement serait perdu.
         const entry = this.get(data.id);
-        this.unread.delete(entry.state.id);
-        this.woken.delete(entry.state.id);
-        const first = entry.events.shift();
-        if (first) return first;
-        return new Promise<WidgetEvent>((resolve, reject) => {
+        if (entry.events.length) return true;
+        return new Promise<true>((resolve, reject) => {
           const abort = () => finish();
-          const finish = (event?: WidgetEvent) => {
+          const finish = (ready?: true) => {
             signal.removeEventListener("abort", abort);
             entry.waiters.delete(finish);
-            if (event) resolve(event);
+            if (ready) resolve(ready);
             else reject(new AgentRunError("Widget wait interrupted or widget closed."));
           };
           entry.waiters.add(finish);
           signal.addEventListener("abort", abort, { once: true });
         });
+      }
+      case "ui.take": {
+        const entry = this.get(data.id);
+        const event = entry.events.shift();
+        if (!entry.events.length) { this.unread.delete(entry.state.id); this.woken.delete(entry.state.id); }
+        return event ?? null;
       }
     }
     throw new AgentRunError("Unknown widget operation.");

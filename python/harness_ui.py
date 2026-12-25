@@ -357,12 +357,21 @@ class Widget:
 
     async def next_event(self, timeout=None):
         """Read the next octave.emit event as {'name', 'value', 'at'}. A timeout in seconds returns None on expiry."""
-        if timeout is None:
-            return await wait_request("ui.wait", {"id": self.id})
         try:
-            return await asyncio.wait_for(wait_request("ui.wait", {"id": self.id}), timeout)
+            async with asyncio.timeout(timeout):
+                while (event := self._take()) is None:
+                    await self._ready()
+                return event
         except TimeoutError:
             return None
+
+    async def _ready(self):
+        # Attend qu'un événement soit en file, sans le prendre : une attente annulée ou perdante ne coûte rien.
+        await wait_request("ui.wait", {"id": self.id})
+
+    def _take(self):
+        # L'événement en tête de file, ou None. Synchrone et suivi du seul return : aucune annulation asyncio ne le perd. Un Ctrl+C reçu pendant cet appel le peut.
+        return host_request_sync("ui.take", {"id": self.id})
 
     async def wait(self):
         """For wait_any, equivalent to next_event() without a timeout."""
