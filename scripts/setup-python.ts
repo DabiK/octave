@@ -14,8 +14,10 @@ const result = spawnSync("uv", ["venv", "--no-project", "--no-config", "--allow-
   cwd: root, stdio: "inherit",
 });
 if (result.error) console.error(result.error.message);
-const dill = result.status === 0 ? spawnSync("uv", ["pip", "install", "--no-config", "--python", ".venv", "dill==0.4.1"], { cwd: root, stdio: "inherit" }) : result;
+const dill = result.status === 0 ? spawnSync("uv", ["pip", "install", "--no-config", "--python", ".venv", "--compile-bytecode", "dill==0.4.1"], { cwd: root, stdio: "inherit" }) : result;
 if (dill.error) console.error(dill.error.message);
+// Un kernel n'écrit jamais de cache (PYTHONDONTWRITEBYTECODE) : sans celui-ci, chacun recompile python/ à son démarrage. Une source modifiée depuis est relue.
+if (dill.status === 0) spawnSync(join(venv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python"), ["-m", "compileall", "-q", "python"], { cwd: root, stdio: "inherit" });
 // Tampon de la recette qui a fait ce .venv : octave update le refait quand ce fichier change.
 if (dill.status === 0) writeFileSync(join(root, PYTHON_STAMP), `${pythonRecipe(root)}\n`);
 process.exitCode = dill.status ?? 1;
