@@ -4,7 +4,7 @@ import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 
-/** Budget par appel, partagé par les essais simultanés du même fournisseur dans une session. */
+/** Budget par appel, partagé par les essais simultanés du même fournisseur dans une session. Un succès le rend. */
 export interface ModelRetryPolicy extends RetryPolicy { timeoutMs?: number; idleMs?: number }
 export const DEFAULT_MODEL_RETRY: RetryPolicy = { enabled: true, maxRetries: 3, baseDelayMs: 2000, maxAgentDelayMs: DEFAULT_MAX_AGENT_RETRY_DELAY_MS };
 /** Uniquement pour les appels directs au transport, hors boucle agent. */
@@ -203,6 +203,8 @@ export function withModelRetry(stream: StreamFn, policy: ModelRetryPolicy, onRet
       clearTimeout(timer);
       window.active--;
       if (probe && recovery) recovery.probing = false;
+      // Sans cela, des agents qui se relaient sans répit épuiseraient en quelques heures un budget prévu pour une panne.
+      if (final.stopReason !== "error" && final.stopReason !== "aborted") window.remaining = max;
       if (attempted && final.stopReason !== "aborted") {
         if (final.stopReason !== "error" || !["network", "timeout", "server", "rate_limit"].includes(category)) {
           if (window.recovery === recovery) window.recovery = undefined;
