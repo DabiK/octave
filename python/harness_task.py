@@ -4,6 +4,7 @@ import math
 import re
 import reprlib
 import unicodedata
+from decimal import Decimal
 from pathlib import Path
 from rlm import host_request, RLMSpawnHandle
 from rlm.repl import current_cell_id
@@ -141,6 +142,16 @@ def _task_handle(solo):
     return solo_task if solo else task
 
 
+def _exact_int(digits):
+    # L'hôte lit un nombre en flottant et le rend, comme repr, par son écriture la plus courte : au-delà de 53 bits, le
+    # parent recevrait un autre entier, sans erreur. 10**18, forme sous laquelle revient un flottant relayé, reste intact.
+    # À partir de 10**21, l'hôte écrit un exposant : le parent lirait un flottant.
+    value = int(digits)
+    if abs(value) >= 10**21 or Decimal(repr(float(digits))) != value:
+        raise ValueError('task.finish requires integers to be exact in 53 bits. Send larger ones as strings.')
+    return value
+
+
 class TaskLifecycle:
     """Read the request with await task.request() and submit your work with await task.finish(dict(status=…, artifact=…, checks=[…], remaining=[…]))."""
 
@@ -158,7 +169,7 @@ class TaskLifecycle:
         The object is copied immediately. The submission exposes r.status, r.artifact… and r.pending.
         The handoff is sent if the whole batch succeeds. Make this the last call in the cell.
         """
-        copied = json.loads(json.dumps(result, allow_nan=False))
+        copied = json.loads(json.dumps(result, allow_nan=False), parse_int=_exact_int)
         reply = await host_request('task.finish', {'cell': current_cell_id(), 'result': copied})
         fields = {'pending': reply['pending'], **{key: copied[key] for key in ('status', 'artifact', 'checks', 'remaining')}}
         fields.update((key, value) for key, value in reply.items() if key != 'pending')
