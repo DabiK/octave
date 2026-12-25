@@ -11,6 +11,13 @@ export function maskSecrets(text: string, variants: readonly string[], replaceme
   return text;
 }
 
+/** Formes usuelles d'identifiants, masquées même quand leur valeur n'est pas connue. */
+export function maskCredentialPatterns(text: string): string {
+  return text.replace(/\bBearer\s+[^\s"'\\]+/gi, "Bearer [REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}/g, "[REDACTED]")
+    .replace(/((?:api[_-]?key|auth[_-]?token|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, "$1[REDACTED]");
+}
+
 export function addSecretVariants(current: readonly string[], values: Iterable<string>): string[] {
   const variants = new Set(current);
   for (const value of values) for (const variant of secretVariants(value)) variants.add(variant);

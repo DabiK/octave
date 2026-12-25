@@ -9,8 +9,7 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import { subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import type { ReplObserver } from "./repl-tool.ts";
-import { redactor } from "../tools/bench/process.ts";
-import { addSecretVariants, environmentSecrets, maskSecrets } from "./secrets.ts";
+import { addSecretVariants, environmentSecrets, maskCredentialPatterns, maskSecrets } from "./secrets.ts";
 import { MAX_WORKER_VARIABLE_NAMES } from "./python-state.ts";
 import { withoutResumeNotice } from "./resume-notice.ts";
 import { FAILURE_LABELS, failureMessage, providerFailure } from "./model-retry.ts";
@@ -108,7 +107,6 @@ export class SessionLog {
   readonly path: string;
   private readonly fd: number;
   private secrets: string[] = [];
-  private readonly cleanPatterns = redactor({});
   private readonly unsubscribers = new Map<string, () => void>();
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private compactingPrincipal = false;
@@ -163,7 +161,7 @@ export class SessionLog {
 
   get lastSeq(): number { return this.sequence; }
 
-  private clean = (text: string): string => this.cleanPatterns(maskSecrets(text, this.secrets, "[REDACTED]"));
+  private clean = (text: string): string => maskCredentialPatterns(maskSecrets(text, this.secrets, "[REDACTED]"));
 
   private fail(): void {
     if (this.failed) return;
