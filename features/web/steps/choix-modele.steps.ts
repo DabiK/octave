@@ -21,7 +21,7 @@ async function open(world: OctaveWorld, next: ModelPicker): Promise<void> {
 }
 
 Given("un moteur qui ne peut pas enregistrer les modèles favoris", function (this: OctaveWorld) {
-  controlOf(this).favoriteRefusal = "Could not save settings. Check the settings directory.";
+  controlOf(this).favoriteRefusal = "Could not save settings. Check that preferences.json in the settings directory is valid and writable.";
 });
 
 When("j'ouvre le choix du modèle de la session", async function (this: OctaveWorld) {
