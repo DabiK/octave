@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { createAssistantMessageEventStream, normalizeContext } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, InMemoryCredentialStore, normalizeContext } from "@earendil-works/pi-ai";
 import type { AssistantMessage, RetryPolicy } from "@earendil-works/pi-ai";
 import { modelRetrySettings, parseSubagentsArgs } from "../src/cli-options.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
+import { createModelAuth } from "../src/model-auth.ts";
 import { DEFAULT_MODEL_RETRY, DEFAULT_PROVIDER_RETRY, providerFailure, RetryCoordinator, withModelRetry } from "../src/model-retry.ts";
 import { createModelAccess, DEFAULT_MODEL } from "../src/models.ts";
 import { readPreferences, writePreferences } from "../src/preferences.ts";
@@ -56,11 +57,11 @@ function failure(model: Call[0], options: Call[2], status: number | undefined, t
 const cell = (id: string, code: string): AssistantMessage["content"][number] => ({ type: "toolCall", id, name: "python_repl", arguments: { code } });
 const text = (value: string): AssistantMessage["content"] => [{ type: "text", text: value }];
 
-async function session(t: TestContext, stream: StreamFn, options: SessionOptions = {}) {
+async function session(t: TestContext, stream: StreamFn, options: SessionOptions = {}, from = access, name = selector) {
   const root = mkdtempSync(join(tmpdir(), "octave-resilience-"));
   const log = new SessionLog({ root, mode: "chat", model: selector, environment: {} });
   const traces: Record<string, unknown>[] = [];
-  const started = await AgentSession.start({ ...access, stream }, selector, undefined, { resourceDiscovery: "none", modelRetry: fast, ...options,
+  const started = await AgentSession.start({ ...from, stream }, name, undefined, { resourceDiscovery: "none", modelRetry: fast, ...options,
     onAgent(agent, id, runtime) { log.onAgent(agent, id); options.onAgent?.(agent, id, runtime); },
     onTrace(event) { traces.push(event); log.onTrace(event); options.onTrace?.(event); } });
   t.after(async () => { try { await started.close(); log.finish("finished"); } finally { rmSync(root, { recursive: true, force: true }); } });
@@ -464,4 +465,60 @@ test("un appel en attente du contrôle garde son propre arrêt et son propre dé
   assert.equal(answers.length, 1);
   answers[0]!.finish();
   assert.equal((await probe).stopReason, "stop");
+});
+
+test("changer de compte ou de clé lève la suspension du fournisseur", timeout, async t => {
+  for (const [name, change] of [
+    [DEFAULT_MODEL, own => own.setKey("opencode-go", "nouvelle-cle-de-test")],
+    [DEFAULT_MODEL, own => own.forget("opencode-go")],
+    [selector, own => own.logout("openai")],
+  ] as [string, (own: typeof access) => Promise<void>][]) {
+    const own = createModelAccess({ OPENAI_API_KEY: "test-only", OPENCODE_GO_API_KEY: "test-only" }, { credentials: new InMemoryCredentialStore() });
+    let calls = 0;
+    const { session: main } = await session(t, (model, _, options) => {
+      if (++calls > 1) return reply(model, text("autre compte"));
+      void options?.onResponse?.({ status: 429, headers: { "Retry-After": "10800" } }, model);
+      return failure(model, options, undefined, "limite de cinq heures");
+    }, {}, own, name);
+    await assert.rejects(main.runTurn("ancien compte"), /Next retry available at/);
+    await assert.rejects(main.runTurn("ancien compte encore"), /Next retry available at/);
+    assert.equal(calls, 1);
+    await change(own);
+    assert.equal(await main.runTurn("nouveau compte"), "autre compte");
+  }
+});
+
+test("une clé changée depuis une autre session lève aussi la suspension", timeout, async t => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "octave-cle-partagee-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const open = async () => { const own = createModelAccess({}, await createModelAuth(directory)); await own.initialize(); return own; };
+  const other = await open();
+  await other.setKey("opencode-go", "premiere-cle-de-test");
+  assert.doesNotMatch(other.credentialVersion!("opencode-go"), /cle-de-test/, "la clé ne sort pas de l'accès aux modèles");
+  let calls = 0;
+  const { session: main } = await session(t, (model, _, options) => {
+    if (++calls > 1) return reply(model, text("nouvelle clé"));
+    void options?.onResponse?.({ status: 429, headers: { "Retry-After": "10800" } }, model);
+    return failure(model, options, undefined, "limite de cinq heures");
+  }, {}, await open(), DEFAULT_MODEL);
+  await assert.rejects(main.runTurn("ancienne clé"), /Next retry available at/);
+  await assert.rejects(main.runTurn("ancienne clé encore"), /Next retry available at/);
+  assert.equal(calls, 1);
+  await other.setKey("opencode-go", "seconde-cle-de-test");
+  assert.equal(await main.runTurn("nouvelle clé"), "nouvelle clé");
+});
+
+test("un refus tardif de l'ancien compte ne suspend pas le nouveau", timeout, async t => {
+  let calls = 0, version = 1, refuse = () => {};
+  const issue = issuing(t, (model, _, options) => {
+    if (++calls > 1) return reply(model, text("ok"));
+    const answer = gated();
+    refuse = () => { void options?.onResponse?.({ status: 429, headers: { "Retry-After": "120" } }, model); answer.fail("limite"); };
+    return answer.events;
+  }, fast, new RetryCoordinator(() => String(version)));
+  const old = issue();
+  version++;
+  refuse();
+  assert.equal((await old).stopReason, "error");
+  assert.equal((await issue()).stopReason, "stop");
 });

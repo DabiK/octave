@@ -323,7 +323,7 @@ export class AgentSession {
   readonly btwInbox = new BtwInbox(() => this.turn.events.wake());
   private readonly btwForks = new Set<BtwFork>();
   private sequence = 0;
-  private readonly retries = new RetryCoordinator();
+  private readonly retries: RetryCoordinator;
   private stopped = false;
   private closing?: Promise<void>;
   /** Points de reprise et reçus d'opérations, absents d'une session sans sauvegarde. */
@@ -363,6 +363,7 @@ export class AgentSession {
     this.compaction = compaction;
     this.runtime = runtime;
     this.access = access;
+    this.retries = new RetryCoordinator(provider => access.credentialVersion?.(provider));
     this.model = model;
     this.effort = options.effort ?? options.resume?.transcript.effort ?? REQUESTED_THINKING_LEVEL;
     this.advisorChoice = options.advisor ?? options.resume?.transcript.advisor ?? DEFAULT_ADVISOR_MODEL;

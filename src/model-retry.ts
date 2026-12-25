@@ -60,18 +60,23 @@ export function providerFailure(message: { stopReason?: string; diagnostics?: { 
 }
 
 interface Window {
-  active: number; remaining: number; until: number;
+  version?: string; active: number; remaining: number; until: number;
   /** Panne constatée. `probe` se résout au verdict de l'appel qui vérifie le retour du service, ou à son abandon. */
   recovery?: { at: number; category: FailureCategory; probe?: Promise<void> };
 }
 export class RetryCoordinator {
   private windows = new Map<string, Window>();
+  private readonly version?: (provider: string) => string | undefined;
+  /** `version` : celle de la connexion au fournisseur, relue à chaque appel. */
+  constructor(version?: (provider: string) => string | undefined) { this.version = version; }
 
   enter(provider: string, budget: number): Window {
-    const current = this.windows.get(provider) ?? { active: 0, remaining: budget, until: 0 };
+    const version = this.version?.(provider);
+    let current = this.windows.get(provider);
+    // Un autre compte n'hérite pas de la suspension du précédent, et les appels encore en cours de celui-ci n'y touchent plus.
+    if (!current || current.version !== version) this.windows.set(provider, current = { version, active: 0, remaining: budget, until: 0 });
     if (!current.active) current.remaining = budget;
     current.active++;
-    this.windows.set(provider, current);
     return current;
   }
 }

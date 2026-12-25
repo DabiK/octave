@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { clampThinkingLevel, createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, LoginOptions,
   ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult } from "@earendil-works/pi-ai";
@@ -52,6 +53,8 @@ export interface ModelAccess {
   /** Un appel au modèle de décision, compté dans `providerUsage()` comme le chat. Ne rejette pas : une erreur arrive en `stopReason: "error"`. */
   classify(model: ClassifierModel<ClassifierApi>, context: ClassifierContext, options?: ClassifierOptions): Promise<ClassifierResult>;
   stream: StreamFn;
+  /** Change à chaque connexion, déconnexion ou clé enregistrée du fournisseur, y compris depuis une autre session. */
+  credentialVersion?(provider: string): string;
 }
 
 interface ModelEnvironment {
@@ -128,7 +131,7 @@ function savedKey(provider: string, key: string): string {
 }
 
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
-export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; login?: LoginOptions; oauthOnly?: boolean;
+export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; account?(provider: string): string | undefined; login?: LoginOptions; oauthOnly?: boolean;
   /** Essais du transport de Pi et attente maximale qu'il accepte d'un `retry-after` ; par défaut `DEFAULT_PROVIDER_RETRY`. */
   retry?: Partial<ProviderRetry>;
   /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
@@ -149,6 +152,9 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
   const meter = new ProviderUsageMeter();
+  const versions = new Map<string, number>();
+  const credentialVersion = (provider: string) => createHash("sha256").update(`${versions.get(provider) ?? 0} ${options.account?.(provider) ?? ""}`).digest("hex");
+  const renewed = (provider: string) => { meter.resetLimits(provider); versions.set(provider, (versions.get(provider) ?? 0) + 1); };
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
   const configured = new Set<string>([
@@ -218,14 +224,14 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "oauth", interaction, options.login);
-      meter.resetLimits(provider);
+      renewed(provider);
       configured.add(provider);
     },
     async logout(provider, signal) {
       if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /logout [openai|openai-codex]");
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
-      meter.resetLimits(provider);
+      renewed(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -234,7 +240,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const value = savedKey(provider, key);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.login(provider, "api_key", { signal, prompt: async () => value, notify() {} }, options.login);
-      meter.resetLimits(provider);
+      renewed(provider);
       goUsage.reset();
       configured.add(provider);
     },
@@ -248,7 +254,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (provider !== "openai-codex" && !PROVIDERS.some(item => item.id === provider)) throw new AgentRunError(`Unknown provider: ${provider}.`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
-      meter.resetLimits(provider);
+      renewed(provider);
       goUsage.reset();
       configured.delete(provider);
       if (await models.checkAuth(provider, { signal })) configured.add(provider);
@@ -315,6 +321,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       // Même câblage que `pi-coding-agent` : l'option de l'appel d'abord, puis le réglage.
       maxRetries: options?.maxRetries ?? retry().maxRetries, maxRetryDelayMs: options?.maxRetryDelayMs ?? retry().maxRetryDelayMs,
     }), meter),
+    credentialVersion,
     providerUsage: () => meter.snapshot(),
     async readProviderUsage() {
       const usage = meter.snapshot();
