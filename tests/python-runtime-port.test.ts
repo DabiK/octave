@@ -198,6 +198,28 @@ test("port Python : une fermeture sans réponse envoie SIGKILL et attend closed"
   await closing;
 });
 
+test("port Python : une cellule qui ignore l'interruption est tuée après le délai de grâce, pas avant", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const kernel = fakeKernel();
+  kernel.ready();
+  const runtime = await kernel.start();
+  const controller = new AbortController();
+  const execution = runtime.execute("sum(range(10**12))", controller.signal);
+  controller.abort();
+  await setImmediate();
+  assert.deepEqual(kernel.requests.at(-1), { type: "interrupt", id: "cell-1" });
+  t.mock.timers.tick(3_999);
+  assert.deepEqual(kernel.signals, []);
+  assert.equal(runtime.usable, true);
+  t.mock.timers.tick(1);
+  assert.deepEqual(kernel.signals, ["SIGKILL"]);
+  await assert.rejects(execution, /no response to interrupt for cell-1/);
+  assert.equal(runtime.usable, false);
+  kernel.finish();
+  await runtime.close();
+  assert.deepEqual(kernel.signals, ["SIGKILL"]);
+});
+
 test("le délai par défaut libère Pi à 30 s sans interrompre le calcul", async t => {
   const { pythonReplTool } = await import("../src/repl-tool.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
