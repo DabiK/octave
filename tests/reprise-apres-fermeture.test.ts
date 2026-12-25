@@ -486,7 +486,7 @@ test("une session encore ouverte ne se reprend pas", limit, async t => {
   await session.runTurn("Tour sauvegardé, session ouverte");
   await session.waitForResumeSave();
   // Simule explicitement une identité ps indisponible, même hors du bac à sable.
-  writeFileSync(join(log.directory, "session.json"), JSON.stringify({ ...log.identity, processStarted: null }));
+  writeFileSync(join(log.directory, "session.json"), JSON.stringify({ ...log.identity, processStarted: null, processStartedUtc: null }));
   for (const mode of ["--chat", "--serve"] as const) {
     const command = cli(mode, [id]);
     assert.equal(command.status, 1, command.stderr);
@@ -1234,6 +1234,10 @@ test("un moteur vivant reste reconnu depuis une autre langue et un autre fuseau"
   const log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
   const store = await ExecutionStore.open(log.directory), id = log.identity.sessionId;
   const owner = join(log.directory, "requests/owner.json"), identity = join(log.directory, "session.json");
+  const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+  // Un lanceur ou un service d'une version antérieure compare ces deux champs à son propre `ps`.
+  assert.equal(read(identity).processStarted, started(), "session.json lu par une version antérieure");
+  assert.equal(read(owner).start, started(), "owner.json lu par une version antérieure");
   const alive = async (where: string) => {
     assert.equal((await inspectSession(root, id)).status, "active", where);
     await assert.rejects(loadResume(root, process.cwd(), id), /still active/, where);
@@ -1241,13 +1245,14 @@ test("un moteur vivant reste reconnu depuis une autre langue et un autre fuseau"
   };
   use({ TZ: "EST5", LC_ALL: "fr_FR.UTF-8" });
   await alive("autre langue et autre fuseau");
-  // Un moteur d'une version antérieure a noté la date telle que `ps` l'affichait chez lui.
-  for (const [locale, here] of [["fr_FR.UTF-8", "même environnement"], ["C", "lancé sans langue"]] as const) {
+  // Un moteur d'une version antérieure n'a noté que la date telle que `ps` l'affichait chez lui.
+  for (const [locale, reader] of [["fr_FR.UTF-8", "fr_FR.UTF-8"], ["C", "fr_FR.UTF-8"], ["fr_FR.UTF-8", "C"], ["ja_JP.UTF-8", "en_US.UTF-8"]] as const) {
+    const here = `écrit en ${locale}, lu en ${reader}`;
     use({ LC_ALL: locale });
     const recorded = started();
-    use({ LC_ALL: "fr_FR.UTF-8" });
-    writeFileSync(identity, JSON.stringify({ ...log.identity, processStarted: recorded }));
-    writeFileSync(owner, JSON.stringify({ ...JSON.parse(readFileSync(owner, "utf8")), start: recorded }));
+    use({ LC_ALL: reader });
+    writeFileSync(identity, JSON.stringify({ ...log.identity, processStarted: recorded, processStartedUtc: undefined }));
+    writeFileSync(owner, JSON.stringify({ ...read(owner), start: recorded, processStartedUtc: undefined }));
     await alive(here);
   }
   await store.close();
