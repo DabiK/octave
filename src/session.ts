@@ -10,7 +10,7 @@ import { once } from "node:events";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ExecutionStore } from "./execution-store.ts";
 import type { Receipt, RequestSource } from "./execution-store.ts";
@@ -58,8 +58,9 @@ import type { WorkerPhase } from "./worker.ts";
 import { assertSubagentOperation, subagentPolicy } from "./subagents.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 import { environmentSecrets } from "./secrets.ts";
-import { checkResumeFiles, COMPACTION_ARCHIVE_MISSING, limitResumeNames, PYTHON_RESUME_MISSING, readPreviousArchives, resumeCompaction, resumeDelegation, writeResume } from "./session-resume.ts";
+import { checkResumeFiles, COMPACTION_ARCHIVE_MISSING, limitResumeNames, PYTHON_RESUME_MISSING, readPreviousArchives, resumeCompaction, resumeDelegation } from "./session-resume.ts";
 import type { ResumeBase, ResumeSaveOptions } from "./session-resume.ts";
+import { ResumeSaver, type ResumeHost } from "./resume-saver.ts";
 
 const taskModule = fileURLToPath(new URL(existsSync(new URL("../python/harness_task.py", import.meta.url))
   ? "../python/harness_task.py" : "../../python/harness_task.py", import.meta.url));
@@ -324,26 +325,14 @@ export class AgentSession {
   private readonly retries = new RetryCoordinator();
   private stopped = false;
   private closing?: Promise<void>;
-  private settlingForSave?: Promise<void>;
-  private resumeSaving?: Promise<void>;
-  private widgetSaveTimer?: ReturnType<typeof setTimeout>;
-  private widgetsDirty = false;
-  private widgetSaveFirstAt?: number;
-  private widgetSaveLastAt?: number;
-  private lastWidgetIdleSaveAt?: number;
-  private widgetSavePausedUntilChange = false;
-  private awaitingFirstTurn: boolean;
-  /** Widgets d'une reprise sans tableau actif, conservés tels quels et réécrits à chaque sauvegarde. */
-  private readonly keptWidgets?: unknown[];
+  /** Points de reprise et reçus d'opérations, absents d'une session sans sauvegarde. */
+  private saver?: ResumeSaver;
   private store?: ExecutionStore;
   private sessionEvents?: SessionEvents;
   /** Échéances et boîte d'événements de la lignée, absentes d'une session sans sauvegarde. */
   get events(): SessionEvents | undefined { return this.sessionEvents; }
-  private saved?: { state: "complete" | "partial" | "failed"; turns: number; generation?: string };
-  get lastSave() { return this.saved; }
+  get lastSave() { return this.saver?.last; }
   private resumeNotice?: string;
-  private resumeVersion?: Pick<ResumeBase, "transcript" | "versionDirectory" | "snapshot">;
-  private turns: number;
   private readonly options: SessionOptions;
   get result(): TaskResult | undefined { return this.turn.completion.result; }
   get closed(): boolean { return this.stopped || !this.runtime.usable; }
@@ -352,9 +341,6 @@ export class AgentSession {
     mailbox: TeamMailbox, observe?: ReplObserver, compaction?: CompactionService) {
     this.options = options;
     this.widgets = options.widgets === true ? new WidgetBoard(event => options.onTrace?.({ agentId: "main", ...event }), () => this.turn.events.wake()) : undefined;
-    this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
-    this.awaitingFirstTurn = options.resume !== undefined;
-    this.widgets?.watch(() => this.widgetChanged());
     // Sans Python, le modèle n'a plus rien à faire : chaque appel de plus serait payé puis perdu.
     void runtime.exited.then(() => { this.agent.abort(); this.turn.events.wake(); });
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
@@ -380,8 +366,6 @@ export class AgentSession {
     this.effort = options.effort ?? options.resume?.transcript.effort ?? REQUESTED_THINKING_LEVEL;
     this.advisorChoice = options.advisor ?? options.resume?.transcript.advisor ?? DEFAULT_ADVISOR_MODEL;
     this.profile.advisor = this.mainAdvisor();
-    this.turns = options.resume?.transcript.turns ?? 0;
-    this.resumeVersion = options.resume;
     const transcript = options.resume?.transcript;
     const session = this;
     this.agent = createPythonAgent(runtime, model, access.stream, {
@@ -393,17 +377,13 @@ export class AgentSession {
       discovery: this.profile.discovery, begin: this.beginOperation("main"),
       ...(this.subagents === "enabled" ? { advisor: () => this.mainAdvisor() } : {}),
       afterBatch: async () => {
-        const save = this.options.resumeSave;
-        if (save && this.turn.checkpointDue(save.checkpointEvery ?? 1)) await this.saveResume(save, undefined, true);
+        if (this.saver && this.turn.checkpointDue(options.resumeSave?.checkpointEvery ?? 1)) await this.saver.checkpoint();
       },
       ...(transcript ? { resume: { messages: transcript.messages, sessionId: transcript.providerSessionId } } : {}),
       btwInbox: this.btwInbox,
       get events() { return session.events; },
       user: this.user, widgets: this.widgets, teamNotice: () => this.turn.mailbox.notice("main"),
-      holdTurn: signal => {
-        const save = this.options.resumeSave;
-        return holdTurn(this.turn, this, signal, save && (() => this.saveResume(save, undefined, true)));
-      },
+      holdTurn: signal => holdTurn(this.turn, this, signal, this.saver && (() => this.saver!.checkpoint())),
       deferFinish: () => this.deferFinish("main", this.turn.budget.used, this.turn.reminders),
     });
     if (transcript) this.agent.subscribe(event => {
@@ -461,6 +441,8 @@ export class AgentSession {
         const opened = session, store = session.store = await ExecutionStore.open(options.resumeSave.directory);
         session.sessionEvents = new SessionEvents(store, { now: options.now, trace: options.onTrace, onDeliverable: () => opened.turn.events.wake() });
         session.profile.schedules = true;
+        session.saver = new ResumeSaver({ ...options.resumeSave, widgetDelayMs: options.widgetSaveDelayMs, widgetMaxWaitMs: options.widgetSaveMaxWaitMs, widgetSpacingMs: options.widgetSaveSpacingMs },
+          opened.resumeHost(store, options.resumeSave.sessionId), runtime, session.widgets, options.resume);
       }
       const widgetRestore = options.resume?.widgets !== undefined && session.widgets
         ? session.widgets.restore(options.resume.widgets) : undefined;
@@ -540,16 +522,44 @@ export class AgentSession {
     } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 
-  private settings(save: ResumeSaveOptions) {
-    return { schemaVersion: 1 as const, sessionId: save.sessionId, providerSessionId: this.agent.sessionId!,
+  /** Pendant de `restorePython`, pour un point de reprise. */
+  private async copyPython(directory: string, signal: AbortSignal): Promise<void> {
+    const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
+    const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, signal, resumeCell);
+    if (cell.status !== "ok") throw new Error("Failed to copy Python state.");
+  }
+
+  private resumeHost(store: ExecutionStore, sessionId: string): ResumeHost {
+    const session = this;
+    return {
+      get active() { return session.active; },
+      get stopped() { return session.stopped; },
+      get requestKey() { return session.turn.receipt?.key; },
+      settings: () => this.settings(sessionId),
+      messages: () => {
+        const source = this.agent.state.messages;
+        return (this.compaction?.resumeMessages(source) ?? source)
+          .filter(m => m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted"));
+      },
+      copyPython: (directory, signal) => this.copyPython(directory, signal),
+      published: generation => {
+        const { receipt } = this.turn;
+        if (receipt) store.save(Object.assign(receipt, { generation }));
+      },
+      trace: event => this.options.onTrace?.(event),
+    };
+  }
+
+  private settings(sessionId: string) {
+    return { schemaVersion: 1 as const, sessionId, providerSessionId: this.agent.sessionId!,
       model: `${this.model.provider}/${this.model.id}`, effort: this.effort, advisor: this.advisor, subagents: this.subagents,
       maxDepth: this.options.maxDepth ?? 2, compaction: this.compaction ? "on" as const : "off" as const };
   }
 
   admit(id: string, prompt: string, lookupOnly = false, source?: RequestSource) {
-    if (!this.options.resumeSave || !this.store) return;
+    if (!this.options.resumeSave || !this.store || !this.saver) return;
     try {
-      return this.store.admit(id, prompt, this.settings(this.options.resumeSave), this.turns + 1, this.options.resume, lookupOnly, source);
+      return this.store.admit(id, prompt, this.settings(this.options.resumeSave.sessionId), this.saver.turns + 1, this.options.resume, lookupOnly, source);
     } catch (error) {
       if (error instanceof AgentRunError) throw error;
       throw new AgentRunError("Could not save the request. Check disk space and permissions.");
@@ -569,199 +579,7 @@ export class AgentSession {
     };
   }
 
-  /**
-   * `idle` : sauvegarde des widgets hors tour, publiée seulement avec un état Python. `background` (au repos, pas à la
-   * fermeture) : elle cède à un gestionnaire qui travaille et retient la remise des événements pendant sa copie.
-   */
-  private async saveResume(save: ResumeSaveOptions, configuration?: { model: string; effort: ModelThinkingLevel }, checkpoint = false, idle = false, background = idle): Promise<"saved" | "busy" | "dead" | "failed" | "failed-after-copy"> {
-    const started = performance.now();
-    const events: Parameters<ReplObserver>[0][] = [];
-    let outcome: "saved" | "busy" | "dead" | "failed" | "failed-after-copy" = "failed";
-    let clearedWidgetsDirty: boolean | undefined;
-    let captured = false;
-    try {
-      const reuse = configuration ? this.resumeVersion : undefined;
-      if (configuration && !reuse) return "failed";
-      const source = this.agent.state.messages;
-      const messages = reuse?.transcript.messages ?? (this.compaction?.resumeMessages(source) ?? source)
-        .filter(m => m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted"));
-      const requestKey = this.turn.receipt?.key ?? this.resumeVersion?.transcript.requestKey;
-      const result = await writeResume(save.directory, { ...this.settings(save), ...configuration,
-        ...(requestKey ? { requestKey } : {}), ...(checkpoint ? { checkpoint: true } : {}),
-        turns: reuse?.transcript.turns ?? this.turns + Number(checkpoint), messages },
-      reuse ? { reuse } : { history: this.runtime.captureHistory(), ...(idle ? { requireSnapshot: true } : {}), snapshot: async directory => {
-        if (!this.runtime.usable) throw new Error("Python is unavailable.");
-        if (this.runtime.hasBackground || (background && this.widgets?.handlerBusy)) {
-          // Un gestionnaire travaille : même issue qu'une exécution en cours, sans événement.
-          throw new Error("A Python cell is already running. Run cells sequentially.");
-        }
-        clearedWidgetsDirty = this.widgetsDirty;
-        // Une copie de fin de tour ou un point de reprise pendant un gestionnaire laisse la marque : ce qu'il changera dans
-        // Python après la copie part avec la sauvegarde suivante, au plus tard à la fermeture.
-        this.widgetsDirty = !idle && this.widgets?.handlerBusy === true;
-        this.widgetSaveFirstAt = undefined;
-        this.widgetSaveLastAt = undefined;
-        const release = background ? this.widgets?.holdDeliveries() : undefined;
-        const team = this.subagents === "enabled" ? "True" : "False", compaction = this.compaction ? "True" : "False";
-        try {
-          try {
-            const cell = await this.runtime.execute(`${forkImport}\ntry:\n    _harness_fork.snapshot_for_resume(${JSON.stringify(directory)}, ${team}, ${compaction})\nfinally:\n    del _harness_fork`, AbortSignal.timeout(save.timeoutMs ?? 30_000), resumeCell);
-            if (cell.status !== "ok") throw new Error("Failed to copy Python state.");
-            const widgets = this.widgets ? this.widgets.saved() : this.keptWidgets;
-            captured = true;
-            return widgets;
-          } catch (error) {
-            this.widgetsDirty = this.widgetsDirty || clearedWidgetsDirty;
-            throw error;
-          }
-        } finally {
-          release?.();
-        }
-      } });
-      this.resumeVersion = result;
-      const generation = basename(result.versionDirectory);
-      if (this.turn.receipt) {
-        this.turn.receipt.generation = generation;
-        this.store!.save(this.turn.receipt);
-      }
-      this.saved = { state: result.snapshot && !result.skipped.length ? "complete" : "partial", turns: result.transcript.turns, generation };
-      events.push({ type: checkpoint ? "resume_checkpoint" : "resume_saved", ...this.saved, messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
-        python: result.transcript.python, bytes: result.bytes, ms: Math.round(performance.now() - started) });
-      if (result.pythonFailure !== undefined) events.push({ type: "resume_save_failed", reason: result.pythonFailure, transcriptSaved: true });
-      outcome = "saved";
-    } catch (error) {
-      if (clearedWidgetsDirty !== undefined) this.widgetsDirty = this.widgetsDirty || clearedWidgetsDirty;
-      const reason = error instanceof Error ? error.message : "Save failed.";
-      const failure = !this.runtime.usable ? "dead" : /already running|déjà en cours/.test(reason) ? "busy" : "failed";
-      if (idle) {
-        // Une sauvegarde au repos qui ne publie pas reste silencieuse : la génération courante reste valable.
-        outcome = captured && failure === "failed" ? "failed-after-copy" : failure;
-        if (failure === "failed") this.pauseWidgetSaveUnlessChanged(clearedWidgetsDirty !== undefined);
-      } else {
-        this.saved = { state: "failed", turns: this.resumeVersion?.transcript.turns ?? 0 };
-        events.push({ type: "resume_save_failed", ...this.saved, reason });
-        outcome = captured && failure === "failed" ? "failed-after-copy" : "failed";
-        if (outcome === "failed-after-copy") this.pauseWidgetSaveUnlessChanged();
-      }
-    }
-    for (const event of events) {
-      try { this.options.onTrace?.(event); } catch { /* La sauvegarde en arrière-plan ne dépend pas de ses observateurs. */ }
-    }
-    return outcome;
-  }
-
-  async waitForResumeSave(): Promise<void> { await this.resumeSaving; }
-
-  private cancelWidgetSaveTimer(): void {
-    if (!this.widgetSaveTimer) return;
-    clearTimeout(this.widgetSaveTimer);
-    this.widgetSaveTimer = undefined;
-  }
-
-  private widgetSaveBlocked(): boolean { return this.awaitingFirstTurn; }
-
-  /**
-   * Après une sauvegarde en échec, avant ou après sa copie, Python vivant : plus de tentative avant le prochain changement ou la fermeture, sauf si un
-   * changement est arrivé pendant la tentative (la copie remet à zéro sa fenêtre ; widgetChanged la rouvre). Une
-   * sauvegarde qui échoue avant de commencer sa copie n'a pas remis la fenêtre à zéro : elle se met toujours en pause.
-   */
-  private pauseWidgetSaveUnlessChanged(copyStarted = true): void {
-    if (copyStarted && this.widgetSaveLastAt !== undefined) return;
-    this.widgetSavePausedUntilChange = true;
-    this.widgetSaveFirstAt = undefined;
-    this.widgetSaveLastAt = undefined;
-  }
-
-  private abandonWidgetSave(): void {
-    this.cancelWidgetSaveTimer();
-    this.widgetsDirty = false;
-    this.widgetSaveFirstAt = undefined;
-    this.widgetSaveLastAt = undefined;
-  }
-
-  private widgetChanged(): void {
-    if (!this.options.resumeSave) return;
-    this.widgetSavePausedUntilChange = false;
-    this.widgetsDirty = true;
-    const now = Date.now();
-    this.widgetSaveFirstAt ??= now;
-    this.widgetSaveLastAt = now;
-    if (!this.active) this.scheduleWidgetSave();
-  }
-
-  private scheduleWidgetSave(): void {
-    if (!this.options.resumeSave || !this.widgetsDirty || this.stopped || this.active
-      || this.widgetSaveBlocked() || this.widgetSavePausedUntilChange || !this.runtime.usable) return;
-    const now = Date.now();
-    const delay = this.options.widgetSaveDelayMs ?? 3000;
-    const maxWait = this.options.widgetSaveMaxWaitMs ?? 30_000;
-    const spacing = this.options.widgetSaveSpacingMs ?? 30_000;
-    const first = this.widgetSaveFirstAt ?? now;
-    const last = this.widgetSaveLastAt ?? now;
-    let due = Math.min(last + delay, first + maxWait);
-    if (this.lastWidgetIdleSaveAt !== undefined) due = Math.max(due, this.lastWidgetIdleSaveAt + spacing);
-    const wait = Math.max(0, due - now);
-    this.cancelWidgetSaveTimer();
-    this.widgetSaveTimer = setTimeout(() => {
-      this.widgetSaveTimer = undefined;
-      void this.queueWidgetSave();
-    }, wait);
-  }
-
-  /** Enchaîne une sauvegarde complète normale au repos sur celle déjà en cours. */
-  private queueWidgetSave(force = false): Promise<void> {
-    const save = this.options.resumeSave;
-    if (!save) return Promise.resolve();
-    this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(async () => {
-      if (!this.widgetsDirty || this.active || this.widgetSaveBlocked()) return;
-      if (!force && (this.stopped || this.widgetSavePausedUntilChange)) return;
-      const spacing = this.options.widgetSaveSpacingMs ?? 30_000;
-      if (!force && this.lastWidgetIdleSaveAt !== undefined && Date.now() < this.lastWidgetIdleSaveAt + spacing) {
-        // Minuteur armé pendant une copie plus longue que l'espacement : il attend son tour.
-        this.scheduleWidgetSave();
-        return;
-      }
-      if (!this.runtime.usable) {
-        this.abandonWidgetSave();
-        return;
-      }
-      // Un gestionnaire travaille : même issue qu'une copie refusée, sans toucher au disque. La fermeture ne lui cède pas :
-      // sa copie passe dès que Python est libre, au prochain await d'un gestionnaire async ou après un gestionnaire synchrone.
-      const outcome = !force && this.widgets?.handlerBusy ? "busy" : await this.saveResume(save, undefined, false, true, !force);
-      // L'espacement sépare deux copies tentées ; un refus immédiat (Python occupé par une autre exécution) n'en est pas une.
-      if (outcome !== "busy") this.lastWidgetIdleSaveAt = Date.now();
-      if (outcome === "saved") {
-        this.widgetSavePausedUntilChange = false;
-        if (!this.stopped && this.widgetsDirty) this.scheduleWidgetSave();
-      } else if (outcome === "busy" && !this.stopped && this.widgetsDirty) {
-        // Une autre exécution occupait Python : repart d'une fenêtre neuve.
-        const now = Date.now();
-        this.widgetSaveFirstAt = now;
-        this.widgetSaveLastAt = now;
-        this.scheduleWidgetSave();
-      } else if (outcome === "busy") {
-        // Refus pendant la fermeture : les widgets restent marqués non sauvés pour la copie de fermeture.
-      } else if (outcome === "dead") {
-        // Python mort : plus rien à copier.
-        this.abandonWidgetSave();
-      } else {
-        // Copie en échec, Python vivant : les widgets restent marqués non sauvés pour la copie de fermeture ; sans
-        // changement pendant la tentative, plus d'essai avant le prochain (voir pauseWidgetSaveUnlessChanged).
-        if (this.widgetSavePausedUntilChange) this.cancelWidgetSaveTimer();
-        else if (!this.stopped) this.scheduleWidgetSave();
-      }
-    });
-    return this.resumeSaving;
-  }
-
-  /** Exécute tout de suite une sauvegarde au repos en attente (fermeture) ; rend vrai si elle a été lancée. */
-  private flushWidgetSave(): boolean {
-    if (!this.widgetSaveTimer) return false;
-    this.cancelWidgetSaveTimer();
-    if (!this.widgetsDirty || this.widgetSaveBlocked() || !this.runtime.usable) return false;
-    void this.queueWidgetSave(true);
-    return true;
-  }
+  async waitForResumeSave(): Promise<void> { await this.saver?.pending; }
 
   async run(prompt: string, signal?: AbortSignal): Promise<string> {
     if (this.active) throw new AgentRunError("A request is already running.");
@@ -801,13 +619,7 @@ export class AgentSession {
     this.advisorChoice = advisor;
     this.agent.state.model = model;
     this.agent.state.thinkingLevel = this.thinking.effectiveThinkingLevel;
-    const save = this.options.resumeSave;
-    // Un point publié ici, plus récent, cacherait la demande interrompue que seul le point d'origine relie encore. Le premier tour enregistre le réglage.
-    const interrupted = this.awaitingFirstTurn && this.options.resume?.pending;
-    if (save && changed && this.turns > 0 && !interrupted) {
-      const persist = async () => { await this.saveResume(save, { model: `${model.provider}/${model.id}`, effort }); };
-      this.resumeSaving = (this.resumeSaving ?? Promise.resolve()).then(persist);
-    }
+    if (changed) this.saver?.settingsChanged();
     this.options.onTrace?.({ type: "agent_configured", agentId: "main", model: `${model.provider}/${model.id}`, contextWindow: model.contextWindow, advisor, ...this.thinking });
   }
 
@@ -851,10 +663,10 @@ export class AgentSession {
     const event = typeof source === "object" ? source.event : undefined;
     try {
       if (this.active) throw new AgentRunError("A request is already running.");
-      if (this.resumeSaving) {
+      if (this.saver?.pending) {
         const preparing = this.preparing = new AbortController();
         try {
-          await this.resumeSaving;
+          await this.saver.pending;
           if (preparing.signal.aborted) throw new AgentRunError("Turn interrupted.");
         } finally { this.preparing = undefined; }
       }
@@ -875,15 +687,11 @@ export class AgentSession {
       this.events?.begin(event, receipt);
     } catch (error) {
       if (event) this.events?.defer(event.id);
-      if (this.widgetsDirty) this.scheduleWidgetSave();
+      this.saver?.schedule();
       throw error;
     }
-    this.cancelWidgetSaveTimer();
-    this.awaitingFirstTurn = false;
-    const turn = this.turn;
-    const save = this.options.resumeSave;
-    let settle: (() => void) | undefined;
-    if (save) this.settlingForSave = new Promise<void>(resolve => { settle = resolve; });
+    const { turn, saver } = this;
+    saver?.beginTurn();
     const started = Date.now();
     const abort = () => this.abort();
     const { messages } = this.agent.state, before = messages.length;
@@ -926,7 +734,7 @@ export class AgentSession {
       const received = this.events?.received();
       if (received) this.agent.state.messages.push({ role: "user", timestamp: 0, content: received });
       const pythonLost = !this.stopped && !this.runtime.usable;
-      if (this.closed && !save) await this.close();
+      if (this.closed && !saver) await this.close();
       if (pythonLost) throw new AgentRunError("Python is unavailable. The conversation has ended.");
       if (turn.interrupted && !this.stopped) throw new AgentRunError("Turn interrupted.");
       throw error;
@@ -938,8 +746,8 @@ export class AgentSession {
         this.options.onTrace?.({ type: "turn_settled", agentId: "main", durationMs: Date.now() - started, resultStatus: this.result?.status ?? null,
           reusable: !this.closed });
       } finally {
-        if (save) {
-          ++this.turns;
+        if (saver) {
+          ++saver.turns;
           // Le résultat est consultable même si la publication du snapshot échoue.
           try {
             if (turn.receipt) this.store!.save(turn.receipt);
@@ -949,17 +757,15 @@ export class AgentSession {
             // La publication réessaie de lier le reçu à sa génération. Sans preuve enregistrée ici, pas d'autre essai.
             if (turn.receipt) turn.receipt.unanswered = undefined;
           }
-          this.resumeSaving = this.saveResume(save).then(() => {});
-          await this.resumeSaving;
+          await saver.saveTurn();
           // Arrêté pendant cette sauvegarde, il n'y aura pas d'autre essai : la conversation garde la demande.
           if (turn.interrupted) messages.push(...withdrawn);
-          this.settlingForSave = undefined;
-          settle?.();
+          saver.endTurn();
           if (this.closed) void this.close().catch(() => { /* close() garde la promesse de fermeture. */ });
         }
         this.events?.end(turn.interrupted ? "interrupted" : done ? "done" : "failed");
         turn.close();
-        if (this.widgetsDirty) this.scheduleWidgetSave();
+        saver?.schedule();
       }
     }
   }
@@ -1026,19 +832,7 @@ export class AgentSession {
 
   private async shutdown(): Promise<void> {
     this.abort();
-    let closeCopies = this.flushWidgetSave() ? 1 : 0;
-    if (this.settlingForSave) await this.settlingForSave;
-    if (this.resumeSaving) await this.resumeSaving;
-    // Un changement après la capture de fin de tour ou au repos part avant la fermeture de Python. Au plus deux copies :
-    // la seconde reprend ce qu'un gestionnaire a changé pendant la première. Une copie de fermeture qui vient d'échouer,
-    // sans changement depuis, n'est pas retentée.
-    while (closeCopies < 2 && this.widgetsDirty && !(closeCopies > 0 && this.widgetSavePausedUntilChange)
-      && !this.widgetSaveBlocked() && this.runtime.usable) {
-      this.cancelWidgetSaveTimer();
-      void this.queueWidgetSave(true);
-      await this.resumeSaving;
-      closeCopies++;
-    }
+    await this.saver?.close();
     const cleanup = await Promise.allSettled([this.runtime.close(), ...Array.from(this.btwForks, fork => fork.close()), ...Array.from(this.turn.workers.values(), child => child.done)]);
     await this.disposeWorkspaces();
     for (const base of this.checkpoints.values()) rmSync(base.snapshot.directory, { recursive: true, force: true });

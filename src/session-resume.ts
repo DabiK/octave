@@ -37,6 +37,8 @@ export interface ResumeTranscript {
   /** Empreinte du fichier `widgets.json` de la génération, quand elle en a un. */
   widgets?: { bytes: number; sha256: string };
 }
+/** Identité et réglages d'une session, communs aux points de reprise et aux reçus. */
+export type ResumeSettings = Omit<ResumeTranscript, "messages" | "turns" | "python" | "savedAt">;
 interface ResumeFiles {
   versionDirectory: string;
   snapshot: string | null;
