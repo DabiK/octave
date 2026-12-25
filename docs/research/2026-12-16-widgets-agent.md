@@ -211,10 +211,10 @@ Un relecteur distinct a reçu le diff, le critère de validation et `AGENTS.md`.
 - **Pas de moyen d'arrêter un widget.** Un bouton « Masquer » démonte le cadre, et son script s'arrête.
 - **Poignée perdue.** `await ui.close(id)` ferme un widget sans sa poignée ; les ids viennent de `await ui.list()`.
 - **Cadre ouvert seul.** La politique du cadre commence par `sandbox allow-scripts`. Il reste isolé même ouvert directement, sans l'attribut de l'iframe.
+- **Événement perdu à l'expiration** (corrigé après la fusion). L'hôte retirait l'événement de la file dès l'attente : si `next_event(timeout=…)` expirait, ou si une autre source gagnait `wait_any`, il était perdu. Une attente (`ui.wait`) ne prend plus rien. Python prend l'événement (`ui.take`) juste avant de le rendre.
 
 **Non corrigés (POC) :**
 
-- **Événement perdu à l'expiration.** Si `next_event(timeout=…)` expire, ou si `wait_any` est gagné par une autre source, au moment où un clic arrive, l'événement peut être remis à l'attente annulée. Il est alors perdu. Correction proposée : gérer le délai côté hôte et n'effacer l'événement qu'à l'accusé de réception.
 - **Épinglage local.** L'épinglage fait dans la page reste local : le moteur ne le connaît pas, et `ui.list()` l'ignore.
 - **WebRTC non vérifié.** On n'a pas vérifié dans un navigateur si WebRTC (STUN) échappe à `connect-src 'none'`.
 - **Écarts à `AGENTS.md`.**

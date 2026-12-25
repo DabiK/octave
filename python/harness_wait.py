@@ -35,7 +35,7 @@ async def _wait(source):
         if not hasattr(task, 'wait'):
             raise RuntimeError("Waiting for workers is unavailable to this agent.")
         return await task._remises('task.wait', source, peek=True)
-    return await source.wait()
+    return await (source._ready() if hasattr(source, "_take") else source.wait())
 
 
 async def wait_any(*sources, timeout=None):
@@ -50,16 +50,25 @@ async def wait_any(*sources, timeout=None):
         raise ValueError("sources requires at least one worker, process or question handle, or a Future.")
     if timeout is not None and (type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout < 0):
         raise ValueError("timeout must be a nonnegative number of seconds or None.")
-    waits = [asyncio.create_task(_wait(source)) for source in sources]
-    try:
-        done, _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    clock = asyncio.get_running_loop().time
+    deadline = None if timeout is None else clock() + timeout
+    while True:
+        waits = [asyncio.create_task(_wait(source)) for source in sources]
+        try:
+            done, _ = await asyncio.wait(waits, timeout=None if deadline is None else max(0, deadline - clock()),
+                                         return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for future in waits:
+                future.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
         for source, future in zip(sources, waits):
-            if future in done:
-                result = future.result()
-                if hasattr(source, "rlm_child_id"):
-                    await acknowledge({result._worker_id: result._handoff_id})
-                return Event(source, result)
-    finally:
-        for future in waits:
-            future.cancel()
-        await asyncio.gather(*waits, return_exceptions=True)
+            if future not in done:
+                continue
+            result = future.result()
+            if hasattr(source, "rlm_child_id"):
+                await acknowledge({result._worker_id: result._handoff_id})
+            elif hasattr(source, "_take") and (result := source._take()) is None:
+                continue  # Une autre attente a pris l'événement entre-temps : la course reprend sur le temps restant.
+            return Event(source, result)
+        if not done:
+            return None
