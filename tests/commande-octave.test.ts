@@ -1092,6 +1092,11 @@ test("bin/prepare.ts refuse une option inconnue et dit de relancer l'installatio
   const bare = spawnSync(process.execPath, [join(root, "bin/prepare.ts"), "--bilan"], { encoding: "utf8" });
   assert.equal(bare.status, 1);
   assert.equal(bare.stderr.trim(), `Missing dependencies (${join(root, "node_modules")}). Rerun ${root}/scripts/install.sh.`);
+  // Un npm ci interrompu laisse le dossier sans le fichier que npm écrit en finissant.
+  mkdirSync(join(root, "node_modules/ws"), { recursive: true });
+  const interrupted = spawnSync(process.execPath, [join(root, "bin/prepare.ts"), "--bilan"], { encoding: "utf8" });
+  assert.equal(interrupted.status, 1);
+  assert.equal(interrupted.stderr, bare.stderr);
 });
 
 test("setup:python garde le Python invité de Gondolin, même interrompu, et tamponne le .venv", { timeout: 30_000 }, t => {
