@@ -249,9 +249,12 @@ export class PythonRuntime {
       child.kill("SIGKILL");
     };
     const abort = () => stop(signal?.reason instanceof Error ? signal.reason : new DOMException("Python startup canceled.", "AbortError"));
-    const deadline = setTimeout(() => stop(new PythonStartError(child.readyTimeoutMs === undefined
+    const late = () => stop(new PythonStartError(child.readyTimeoutMs === undefined
       ? "Python: timed out waiting for ready. Run npm run setup:python."
-      : `Python: not ready after ${seconds(timeout)} s, including sandbox startup.`, timeout, runtime.stderrChars)), timeout);
+      : `Python: not ready after ${seconds(timeout)} s, including sandbox startup.`, timeout, runtime.stderrChars));
+    // L'hôte a pu passer ce délai à charger ses propres modules : lire d'abord ce que Python a déjà répondu.
+    let expired: ReturnType<typeof setImmediate> | undefined;
+    const deadline = setTimeout(() => { expired = setImmediate(late); }, timeout);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     try {
@@ -269,6 +272,7 @@ export class PythonRuntime {
     } finally {
       signal?.removeEventListener("abort", abort);
       clearTimeout(deadline);
+      clearImmediate(expired);
     }
   }
 

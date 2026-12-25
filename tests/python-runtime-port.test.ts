@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { localKernel } from "../src/infra/local-kernel.ts";
 import type { KernelLaunch, KernelProcess } from "../src/ports/kernel.ts";
 import { PythonRuntime, PythonStartError } from "../src/python-runtime.ts";
 
@@ -103,6 +104,15 @@ test("port Python : le kernel fixe son délai de ready ; l’échec dit l’éta
   assert.match(error.message, /not ready after 30 s, including sandbox startup/);
   assert.deepEqual([error.stage, error.stderrChars], ["ready", "trace privée".length]);
   assert.doesNotMatch(error.message, /trace privée/);
+});
+
+test("port Python : un hôte occupé lit le ready déjà reçu avant de conclure au dépassement", { timeout: 20_000 }, async () => {
+  const launcher = { async start(launch: KernelLaunch) { return Object.assign(await localKernel.start(launch), { readyTimeoutMs: 700 }); } };
+  const started = PythonRuntime.start(undefined, undefined, undefined, undefined, { kernel: { launcher, launch: { agentId: "main", kind: "main" } } });
+  await setImmediate();
+  // Comme le chargement de Pi sur une machine lente : Python répond pendant que l'hôte ne lit rien.
+  for (const end = Date.now() + 1500; Date.now() < end;);
+  await (await started).close();
 });
 
 test("port Python : un kernel mort avant ready garde son erreur même si la fermeture échoue", async () => {

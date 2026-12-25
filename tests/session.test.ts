@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +11,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { loadAgentResources } from "../src/agent-resources.ts";
 import { createModelAccess } from "../src/models.ts";
 import { childLimits } from "../src/cli-options.ts";
+import { PythonRuntime } from "../src/python-runtime.ts";
 import { AgentSession, LIMITS } from "../src/session.ts";
 
 // Catalogue réel, transport contrôlé uniquement dans les tests. Aucun appel réseau.
@@ -46,6 +49,21 @@ test("a failed Python bootstrap reports an English error without leaking the ker
       runtime.execute = () => execute("raise RuntimeError('private bootstrap diagnostic')");
     },
   }), { message: "Python bootstrap failed." });
+});
+
+test("les ressources du projet se chargent sans attendre Python", { timeout: 15000 }, async t => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), "harness-resources-first-")));
+  await writeFile(join(cwd, "AGENTS.md"), "PROJECT_RULE");
+  let found!: () => void;
+  const read = new Promise<void>(resolve => { found = resolve; }), { realpathSync } = fs, start = PythonRuntime.start.bind(PythonRuntime);
+  t.mock.method(fs, "realpathSync", Object.assign((...args: Parameters<typeof realpathSync>) => { if (args[0] === cwd) found(); return realpathSync(...args); }, realpathSync));
+  syncBuiltinESMExports();
+  t.after(async () => { t.mock.restoreAll(); syncBuiltinESMExports(); await rm(cwd, { recursive: true, force: true }); });
+  // Python ne démarre qu'une fois le projet lu : un chargement qui l'attendrait ne commencerait jamais.
+  t.mock.method(PythonRuntime, "start", async (...args: Parameters<typeof start>) => { await read; return start(...args); });
+  const session = await AgentSession.start(catalog, parentModel, undefined, { cwd });
+  await session.close();
+  assert.match(session.agent.state.systemPrompt, /PROJECT_RULE/);
 });
 
 test("ressources hors ligne : consignes et catalogue transmis au parent, au worker et au fork", { timeout: 15000 }, async () => {
