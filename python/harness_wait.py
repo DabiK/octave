@@ -27,15 +27,31 @@ class Event(NamedTuple):
     result: object
 
 
+async def _worker(source, **options):
+    from harness_task import task
+    if not hasattr(task, 'wait'):
+        raise RuntimeError("Waiting for workers is unavailable to this agent.")
+    return await task._remises('task.wait', source, peek=True, **options)
+
+
 async def _wait(source):
     if isinstance(source, asyncio.Future):
         return await asyncio.shield(source)
     if hasattr(source, "rlm_child_id"):
-        from harness_task import task
-        if not hasattr(task, 'wait'):
-            raise RuntimeError("Waiting for workers is unavailable to this agent.")
-        return await task._remises('task.wait', source, peek=True)
+        return await _worker(source)
     return await (source._ready() if hasattr(source, "_take") else source.wait())
+
+
+async def _read(source):
+    """Return what the source already has, or None. Never wait for it."""
+    if hasattr(source, "rlm_child_id"):
+        result = await _worker(source, timeout_ms=0)
+        return None if result.status == "running" else result
+    if hasattr(source, "_take"):
+        return source._take()
+    if hasattr(source, "_handle"):
+        return source._handle.poll()
+    return getattr(source, "answer", None)
 
 
 async def wait_any(*sources, timeout=None):
@@ -61,14 +77,18 @@ async def wait_any(*sources, timeout=None):
             for future in waits:
                 future.cancel()
             await asyncio.gather(*waits, return_exceptions=True)
+        # Au terme du délai, une source peut être prête sans que sa réponse ait eu le temps d'arriver : la lire une fois.
+        expired = deadline is not None and clock() >= deadline
         for source, future in zip(sources, waits):
-            if future not in done:
+            if future not in done and not expired:
                 continue
-            result = future.result()
+            result = future.result() if future in done else None
+            if future not in done or hasattr(source, "_take"):
+                result = await _read(source)
+                if result is None:  # rien, ou un événement qu'une autre attente a pris entre-temps
+                    continue
             if hasattr(source, "rlm_child_id"):
                 await acknowledge({result._worker_id: result._handoff_id})
-            elif hasattr(source, "_take") and (result := source._take()) is None:
-                continue  # Une autre attente a pris l'événement entre-temps : la course reprend sur le temps restant.
             return Event(source, result)
-        if not done:
+        if expired:
             return None

@@ -246,6 +246,38 @@ assert (await asyncio.gather(q2.wait(), q2.wait())) == ["libre", "libre"]`,
   assert.throws(() => session.user.answer("q2", "autre"), /expired/);
 });
 
+test("wait_any avec un délai nul rend un résultat déjà là, dans l'ordre des sources, et rien sinon", async t => {
+  let mainId: string | undefined;
+  const scripts = [`import asyncio
+h = await task.spawn("vérifier")
+while (await task.list())[0].status == "running": await asyncio.sleep(0.02)
+job, dort = await process.start("printf terminé"), await process.start("sleep 60")
+await job.wait()
+q, libre = await user.ask("Quelle version ?"), await user.ask("Autre précision ?")
+while not q.answered: await asyncio.sleep(0.02)
+fini, futur = asyncio.get_running_loop().create_future(), asyncio.get_running_loop().create_future()
+fini.set_result(None)
+evenements = [await wait_any(source, timeout=0) for source in (h, job, q, fini)]
+assert all(evenements), [e and e.source for e in evenements]
+assert [evenements[0].result.artifact, evenements[1].result.output, evenements[2].result, evenements[3].result] == [42, "terminé", "V2", None]
+long = await task.spawn("attendre")
+try:
+    assert (await wait_any(long, h, fini, timeout=0)).source is h
+    assert await wait_any(long, dort, libre, futur, timeout=0) is None
+finally:
+    await task.cancel(long)
+    await dort.stop()`];
+  const session = await AgentSession.start({ ...catalog, stream(model, context, options) {
+    if (mainId === options?.sessionId) return reply(model, scripts.shift());
+    return reply(model, JSON.stringify(context.messages).includes("attendre") ? "import asyncio\nawait asyncio.sleep(60)"
+      : "await task.finish(dict(status='done', artifact=42, checks=[], remaining=[]))");
+  } }, selector, undefined, { cwd: folder(t), maxModelCalls: 4, onAgent(agent, id) { if (id === "main") mainId = agent.sessionId; } });
+  t.after(() => session.close());
+  session.user.connect(event => { if (event.type === "question" && event.id === "q1") setTimeout(() => session.user.answer("q1", "V2"), 10); }, true);
+  await session.runTurn("tester");
+  for (const m of session.agent.state.messages) if (m.role === "toolResult") assert.equal(m.isError, false, JSON.stringify(m.content));
+});
+
 test("La recherche web fournit des liens directs et la lecture extrait le texte visible", async t => {
   const session = await AgentSession.start(catalog, selector, undefined, { cwd: folder(t), subagents: "disabled" });
   t.after(() => session.close());
