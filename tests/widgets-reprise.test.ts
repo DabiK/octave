@@ -656,7 +656,7 @@ async def clic(e):
       board.deliver(id, "clic", null);
       await new Promise(resolve => setTimeout(resolve, 100));
       const result = await originalExecute(code, ...args);
-      timerAtClose = (old.session as unknown as { widgetSaveTimer?: unknown }).widgetSaveTimer !== undefined;
+      timerAtClose = (old.session as unknown as { saver: { timer?: unknown } }).saver.timer !== undefined;
       closing = old.close();
       return result;
     }
@@ -998,24 +998,24 @@ async def lent(e):
   const id = old.session.widgets!.list()[0]!.id;
   // Ordre forcé : la sauvegarde au repos a passé son premier test d'occupation, puis un clic occupe un gestionnaire
   // et la fermeture commence avant sa copie.
-  const session = old.session as unknown as { saveResume: (...args: unknown[]) => Promise<string> };
-  const original = session.saveResume.bind(old.session);
+  const { saver } = old.session as unknown as { saver: { save: (kind: string) => Promise<string> } };
+  const original = saver.save.bind(saver);
   let closing: Promise<void> | undefined;
   const outcomes: string[] = [];
-  session.saveResume = async (...args: unknown[]) => {
-    if (args[4] === true && !closing) {
+  saver.save = async kind => {
+    if (kind === "idle" && !closing) {
       old.session.widgets!.deliver(id, "lent", null);
       await until(() => frames.some(frame => frame.op === "data" && (frame.data as { n?: number }).n === 1));
       closing = old.close();
     }
-    const outcome = await original(...args);
-    outcomes.push(`${args[4] === true ? "repos" : "fermeture"}:${outcome}`);
+    const outcome = await original(kind);
+    outcomes.push(`${kind}:${outcome}`);
     return outcome;
   };
   old.session.widgets!.handle({ type: "ui.update", id, data: { n: 0 } }, new AbortController().signal);
   await until(() => closing !== undefined, 3000);
   await closing;
-  assert.deepEqual(outcomes, ["repos:busy", "fermeture:saved"]);
+  assert.deepEqual(outcomes, ["idle:busy", "closing:saved"]);
   const saved = await load(old.id);
   assert.deepEqual((saved.widgets?.[0] as WidgetState).data, { n: 1 }, "la copie de fermeture a sauvé le clic");
 });

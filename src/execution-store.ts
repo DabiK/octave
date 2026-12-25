@@ -6,10 +6,9 @@ import { AgentRunError } from "./agent-run.ts";
 import { SESSION_ID_PATTERN, processStarted } from "./session-log.ts";
 import { privateEntry } from "./private-entry.ts";
 import type { InboxEvent } from "./event-inbox.ts";
-import type { ResumeBase, ResumeTranscript } from "./session-resume.ts";
+import type { ResumeBase, ResumeSettings } from "./session-resume.ts";
 import type { TaskResult } from "./task-result.ts";
 
-type Settings = Omit<ResumeTranscript, "messages" | "turns" | "python" | "savedAt">;
 interface Operation {
   agent: string; call: string; codeHash: string;
   state: "unknown" | "completed" | "error";
@@ -17,7 +16,7 @@ interface Operation {
 }
 export type RequestSource = "btw" | "event";
 export interface Receipt {
-  key: string; prompt: string; acceptedAt: string; settings: Settings; turn: number;
+  key: string; prompt: string; acceptedAt: string; settings: ResumeSettings; turn: number;
   turnId?: string;
   /** Origine d'une demande venue de l'hôte et non de la personne. */
   source?: RequestSource;
@@ -162,7 +161,7 @@ export class ExecutionStore {
     if (privateEntry(this.owner, false, true) && read(this.owner).token === this.token) rmSync(this.owner);
   }
 
-  admit(id: string, prompt: string, settings: Settings, turn: number, base?: ResumeBase, lookupOnly = false, source?: RequestSource) {
+  admit(id: string, prompt: string, settings: ResumeSettings, turn: number, base?: ResumeBase, lookupOnly = false, source?: RequestSource) {
     // Les anciens clients utilisaient un compteur local. Seuls les UUID sont stables entre deux sessions.
     const key = digest(SESSION_ID_PATTERN.test(id) ? id : settings.sessionId + "/" + id);
     const path = join(this.path, key + ".json");

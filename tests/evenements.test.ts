@@ -806,7 +806,7 @@ test("un moteur relancé entre l'échec et le nouvel essai n'ouvre qu'un tour de
 for (const saved of [true, false]) test(`une coupure juste après l'échec garde l'essai suivant et n'invente pas de demande interrompue, ${saved ? "conversation sauvée" : "rien de sauvé"}`, limit, async t => {
   const { start, load } = setup(t);
   const first = await start(["bonjour", down]);
-  const cut = () => t.mock.method(first.session as unknown as { saveResume(): Promise<string> }, "saveResume", async () => "failed");
+  const cut = () => t.mock.method((first.session as unknown as { saver: { save(): Promise<string> } }).saver, "save", async () => "failed");
   if (!saved) cut();
   say(first, "Salut");
   await first.turn(1);
@@ -999,10 +999,10 @@ test("un événement qui échoue seul n'allonge que son propre délai", limit, a
 
 test("un arrêt demandé pendant la sauvegarde d'un échec vaut arrêt", limit, async t => {
   const { clock, start } = setup(t);
-  const engine = await start([down]), inner = engine.session as unknown as { saveResume(...args: unknown[]): Promise<string> }, save = inner.saveResume.bind(engine.session);
+  const engine = await start([down]), inner = (engine.session as unknown as { saver: { save(...args: unknown[]): Promise<string> } }).saver, save = inner.save.bind(inner);
   let saving = false, release!: () => void;
   const gate = new Promise<void>(done => { release = done; });
-  t.mock.method(inner, "saveResume", async (...args: unknown[]) => { saving = true; await gate; return save(...args); });
+  t.mock.method(inner, "save", async (...args: unknown[]) => { saving = true; await gate; return save(...args); });
   depositEvent(engine.log.directory, event("arrêté"));
   await until(() => saving, "sauvegarde");
   engine.hub.handle(engine.peer, JSON.stringify({ type: "interrupt", id: "stop" }));
