@@ -11,16 +11,19 @@ import { startGuiServer } from "../gui/server/static.ts";
 import { restoredDraft } from "../gui/src/lib/format.ts";
 import { LOST, OFFLINE, UNCONFIRMED, createEngineClient } from "../gui/src/protocol/client.ts";
 import type { ConnectionStatus, EngineClientOptions, SocketLike } from "../gui/src/protocol/client.ts";
-import type { Frame } from "../gui/src/protocol/frames.ts";
+import type { Command, Frame } from "../gui/src/protocol/frames.ts";
 import { pendingQuestions } from "../gui/src/store/state.ts";
 import { initialState, queueSteer, reduce, takeReturnedSteers } from "../gui/src/store/reducer.ts";
 import type { AppState } from "../gui/src/store/state.ts";
 import { createStore } from "../gui/src/store/store.ts";
 import { EngineHub } from "../src/engine/hub.ts";
+import type { EngineCommand } from "../src/engine/protocol.ts";
 import { startEngineServer } from "../src/engine/server.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 const timeout = { timeout: 10000 };
+/** Contrôle du typage seul : la page et le moteur décrivent chacun leurs commandes, `tsc` refuse ici celle que le moteur ne connaît pas. */
+const accepted = (command: Command): EngineCommand => command;
 type Listener = (event: { data?: unknown }) => void;
 
 class FakeSocket implements SocketLike {
