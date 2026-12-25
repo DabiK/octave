@@ -20,6 +20,7 @@ import type { EngineMessage } from "../src/engine/protocol.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import type { SessionOptions } from "../src/session.ts";
+import { ExecutionStore } from "../src/execution-store.ts";
 import { SESSION_EXCERPT_CHARS, SessionLog } from "../src/session-log.ts";
 import type { SessionEvent } from "../src/session-log.ts";
 import { loadResume } from "../src/session-resume.ts";
@@ -1203,6 +1204,37 @@ test("une lignée refuse deux moteurs même après une pause du premier", limit,
   await assert.rejects(start(model => reply(model, "autre"), { resume }), /already in use/);
   await next.close();
   await start(model => reply(model, "fin"), { resume });
+});
+
+test("un PID réutilisé ne bloque pas une lignée, un propriétaire non identifié la protège", limit, async t => {
+  const { root } = setup(t);
+  const log = new SessionLog({ root, model: selector, mode: "chat", environment: {} });
+  log.finish("finished");
+  const requests = join(log.directory, "requests");
+  mkdirSync(requests, { mode: 0o700 });
+  const claim = (start: string | null) => writeFileSync(join(requests, "owner.json"), JSON.stringify({ pid: process.pid, start, token: "ancien" }), { mode: 0o600 });
+  claim(null);
+  await assert.rejects(ExecutionStore.open(log.directory), /already in use/);
+  claim("Thu Jan  1 00:00:00 1970");
+  const store = await ExecutionStore.open(log.directory);
+  store.guard();
+  await store.close();
+});
+
+test("une cellule dont le reçu ne peut pas s'écrire est refusée avant tout effet", limit, async t => {
+  const { root, start } = setup(t);
+  const effect = join(root, "effet.txt");
+  let calls = 0;
+  const { session, log } = await start(model => {
+    if (++calls > 1) return reply(model, "suite");
+    // La demande est admise : son registre devient refusé juste avant la cellule.
+    chmodSync(join(log.directory, "requests"), 0o755);
+    return cell(model, `open(${JSON.stringify(effect)}, 'w').write('X')`);
+  });
+  await session.runTurn("Écrire une fois").catch(() => {});
+  chmodSync(join(log.directory, "requests"), 0o700);
+  assert.match(JSON.stringify(session.agent.state.messages), /Cell rejected before execution/);
+  assert.equal(existsSync(effect), false);
 });
 
 test("une écriture interrompue en pleine cellule reste incertaine sans rejeu", limit, async t => {
