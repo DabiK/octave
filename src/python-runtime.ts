@@ -182,6 +182,8 @@ export class PythonRuntime {
 
   get activeCellId(): string | undefined { return this.foreground?.value.id; }
   get hasBackground(): boolean { return this.cells.size > Number(!!this.foreground); }
+  /** Une cellule de l'agent travaille en arrière-plan. Une lecture de l'hôte, abandonnée, attend seulement son tour. */
+  get hasBackgroundCode(): boolean { return [...this.cells.values()].some(cell => cell !== this.foreground && !cell.internal); }
   get hasActiveHostRequest(): boolean { return this.hostRequests > 0; }
   get usable(): boolean { return !this.failure && !this.closing && this.process.exitCode === null && this.process.signalCode === null; }
 

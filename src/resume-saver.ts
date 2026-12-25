@@ -34,6 +34,8 @@ export interface ResumeSaverOptions extends ResumeSaveOptions {
 
 /** Python travaille ou une tâche le retient : la copie n'a pas échoué, elle attend qu'il se libère. */
 const HELD = /already running|held by a background task/;
+/** Celle qui a attendu Python jusqu'à son délai ; l'autre est refusée sans attendre. */
+const WAITED = /held by a background task/;
 
 /**
  * Décide quand publier un point de reprise ; `session-resume.ts` en écrit les fichiers. Les sauvegardes passent une par une.
@@ -65,6 +67,8 @@ export class ResumeSaver {
   private nextIdleAt = 0;
   /** Une copie a échoué : inutile de recommencer avant le prochain changement ou la fermeture. */
   private paused = false;
+  /** Session arrêtée, une copie a déjà attendu Python autant que permis : la fermeture ne recommence pas. */
+  private waited = false;
 
   constructor(options: ResumeSaverOptions, host: ResumeHost, runtime: PythonRuntime, widgets?: WidgetBoard, base?: ResumeBase) {
     this.options = options;
@@ -111,12 +115,13 @@ export class ResumeSaver {
   /**
    * Avant la fermeture de Python, session déjà arrêtée. Au plus deux copies : la seconde reprend ce qu'un gestionnaire a
    * changé pendant la première. Une copie de fermeture qui vient d'échouer, sans changement depuis, n'est pas retentée.
+   * Python n'est attendu qu'une fois.
    */
   async close(): Promise<void> {
     this.cancelTimer();
     await this.turn;
     await this.saving;
-    for (let copies = 0; copies < 2 && this.unsaved && !(copies > 0 && this.paused) && this.runtime.usable; copies++) {
+    for (let copies = 0; copies < 2 && this.unsaved && !this.waited && !(copies > 0 && this.paused) && this.runtime.usable; copies++) {
       await this.saveQuietly("closing");
     }
   }
@@ -174,7 +179,7 @@ export class ResumeSaver {
       reuse ? { reuse } : { history: runtime.captureHistory(), ...(quiet ? { requireSnapshot: true } : {}), snapshot: async directory => {
         if (!runtime.usable) throw new Error("Python is unavailable.");
         // Un gestionnaire travaille : même issue qu'une exécution en cours, sans événement.
-        if (runtime.hasBackground || (kind === "idle" && widgets?.handlerBusy)) throw new Error("A Python cell is already running. Run cells sequentially.");
+        if (runtime.hasBackgroundCode || (kind === "idle" && widgets?.handlerBusy)) throw new Error("A Python cell is already running. Run cells sequentially.");
         dirty = this.unsaved;
         // Une copie de fin de tour ou un point de reprise pendant un gestionnaire laisse la marque : ce qu'il changera dans
         // Python après la copie part avec la sauvegarde suivante, au plus tard à la fermeture.
@@ -189,6 +194,7 @@ export class ResumeSaver {
           return saved;
         } catch (error) {
           this.unsaved ||= dirty;
+          this.waited = host.stopped && WAITED.test(String(error));
           throw error;
         } finally { release?.(); }
       } });
@@ -198,7 +204,7 @@ export class ResumeSaver {
       this.last = { state: result.snapshot && !result.skipped.length ? "complete" : "partial", turns: result.transcript.turns, generation };
       events.push({ type: checkpoint ? "resume_checkpoint" : "resume_saved", ...this.last, messages: messages.length, saved: result.saved, skipped: limitResumeNames(result.skipped),
         python: result.transcript.python, bytes: result.bytes, ms: Math.round(performance.now() - started) });
-      if (result.pythonFailure !== undefined && HELD.test(result.pythonFailure)) this.unsaved = true;
+      if (result.pythonFailure !== undefined && HELD.test(result.pythonFailure)) { this.unsaved = true; this.paused = false; }
       if (result.pythonFailure !== undefined) events.push({ type: "resume_save_failed", reason: result.pythonFailure, transcriptSaved: true });
     } catch (error) {
       if (dirty) this.unsaved = true;
