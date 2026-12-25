@@ -355,7 +355,8 @@ export class AgentSession {
     this.keptWidgets = this.widgets ? undefined : options.resume?.widgets;
     this.awaitingFirstTurn = options.resume !== undefined;
     this.widgets?.watch(() => this.widgetChanged());
-    void runtime.exited.then(() => this.turn.events.wake());
+    // Sans Python, le modèle n'a plus rien à faire : chaque appel de plus serait payé puis perdu.
+    void runtime.exited.then(() => { this.agent.abort(); this.turn.events.wake(); });
     this.shared = new SharedSpaces(options.onTrace && (event => options.onTrace?.(event)));
     this.decisions = new DecisionService(access, LIMITS.decisions, event => {
       if (event.type === "decision_finished") {

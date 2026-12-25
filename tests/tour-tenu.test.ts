@@ -459,6 +459,12 @@ test("Python du principal mort pendant l'attente ferme le tour sans appel du mod
   assert.deepEqual([r.settled, r.seen.length], [["cancelled"], 2]);
 });
 
+test("Python du principal mort pendant une cellule arrête le tour sans nouvel appel du modèle", slow, async t => {
+  const r = await rig(t, [{ code: "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)" }, { code: "1" }, { code: "2" }, "explication perdue"]);
+  await assert.rejects(r.turn(), /Python is unavailable/);
+  assert.equal(r.seen.length, 1);
+});
+
 test("Les clics de widget rappellent le principal avec le même espacement qu'au repos", slow, async t => {
   const click = () => r.session.widgets!.deliver(r.session.widgets!.list()[0]!.id, "choix", null, true);
   const r: Awaited<ReturnType<typeof rig>> = await rig(t, [{ code: `${spawn.code}\nw = await ui.show("<b>ok</b>", title="Choix", wake=["choix"])` },
