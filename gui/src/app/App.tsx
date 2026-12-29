@@ -27,7 +27,7 @@ import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
 import { Questions } from "../components/thread/Questions.tsx";
 import { UpdateCapsule } from "../components/thread/UpdateCapsule.tsx";
-import { Thread } from "../pages/session/Thread.tsx";
+import { Thread, WakeNames } from "../pages/session/Thread.tsx";
 import { Variables } from "../pages/session/Variables.tsx";
 import { Lots } from "../pages/session/Lots.tsx";
 import type { FileDraft } from "../store/project.ts";
@@ -49,7 +49,7 @@ import { useOtherSession, usePageRoute } from "./session-route.ts";
 import type { BotPanel as Panel, Route, SessionRoute } from "./route.ts";
 import { doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
 import type { ComponentChildren } from "preact";
-import type { BotsStore } from "../store/bots.ts";
+import { wakeNamesOf, type BotsStore } from "../store/bots.ts";
 import type { BotPanelControl } from "../preferences/bot-panel.ts";
 import type { BotSummary } from "../protocol/bots.ts";
 import { BotPanel } from "../pages/bot/BotPanel.tsx";
@@ -177,6 +177,7 @@ export function App(props: Props) {
     panelShown.current = !!panel;
   }, [panel]);
   useEffect(() => bot ? bots.follow(bot.id) : undefined, [bots, bot?.id]);
+  const known = bot && bots.state.details[bot.id], wakeNames = useMemo(() => wakeNamesOf(known), [known]);
   const botTools = bot && <BotTitle bot={bot} bots={bots.state.bots} zone={bots.state.details[bot.id]?.settings.timezone} onOpen={id => openBot(id)} onNew={newBot} />;
   const botOpener = bot && !panel && <BotPanelButton refer={botButton} bot={bot} onOpen={() => openPanel({ view: botPanel.last() })} />;
   const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
@@ -200,10 +201,12 @@ export function App(props: Props) {
       </div>
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       <div class={`stage${bot && panel && !onboarding ? " with-panel" : ""}`}>
+      <WakeNames.Provider value={wakeNames}>
       <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} botPage={botPage} botTools={botTools} botOpener={botOpener} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
         offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
+      </WakeNames.Provider>
       {/* Au-dessus du moteur affiché : un bot qui redémarre garde son panneau ouvert. */}
       {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
         <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel}

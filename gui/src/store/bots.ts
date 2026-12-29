@@ -22,6 +22,14 @@ export interface BotsState {
 const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open"]);
 const RETRY_MS = 1000, MAX_RETRY_MS = 30_000;
 
+/** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation ou de son objectif. */
+export function wakeNamesOf(bot: Bot | undefined): (event: string) => string | undefined {
+  return event => {
+    const id = event.slice(0, Math.max(0, event.indexOf(":")));
+    return bot?.automations.find(item => item.id === id)?.name ?? bot?.goals.find(item => item.id === id)?.title;
+  };
+}
+
 export interface BotsStore extends Subscription {
   readonly state: BotsState;
   /** Client de la page en cours ; `undefined` sans lanceur. */

@@ -57,3 +57,8 @@ Fonctionnalité: Automatisations d'un bot
     Et je la règle chaque « weekday » à « 07:45 »
     Et j'enregistre l'automatisation
     Alors « Morning report » montre « Every weekday at 07:45 »
+
+  Scénario: le fil dit ce qui a réveillé le bot
+    Quand l'automatisation « Morning report » du bot « Nestor » se déclenche, et il répond « Tout va bien. »
+    Alors le fil dit que « Morning report » a lancé ce tour
+    Et le fil montre la réponse « Tout va bien. »

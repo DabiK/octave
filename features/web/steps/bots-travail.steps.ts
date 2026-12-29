@@ -56,6 +56,14 @@ Then("l'automatisation ne peut pas être enregistrée", async function (this: Oc
 When("j'enregistre l'automatisation", async function (this: OctaveWorld) { await save(this).click(); });
 When("je coupe {texte}", async function (this: OctaveWorld, name: string) { await panel(this).switch(`${name} is on`).click(); });
 
+When("l'automatisation {texte} du bot {texte} se déclenche, et il répond {texte}", function (this: OctaveWorld, name: string, bot: string, answer: string) {
+  const { automations } = fakeBots(this).named(bot).bot, { id, trigger } = automations.find(item => item.name === name)!;
+  fakeBots(this).engineOf(bot).event(`${id}:essai`, trigger.type === "hook" ? "hook" : "schedule", answer);
+});
+Then("le fil dit que {texte} a lancé ce tour", async function (this: OctaveWorld, name: string) {
+  await expect(this.app.thread.eventWakes).toHaveText([`Turn started by “${name}”, without a message from you`]);
+});
+
 const secrets = new WeakMap<OctaveWorld, string>();
 const secretOf = async (world: OctaveWorld) => (await panel(world).secret.innerText()).match(/Bearer ([\w-]{8,})/)![1]!;
 Then("le secret de {texte} est montré avec un exemple à copier", async function (this: OctaveWorld, name: string) {

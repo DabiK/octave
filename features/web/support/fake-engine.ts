@@ -96,6 +96,14 @@ export class FakeEngine {
     this.agentEvent({ type: "tool_execution_end", toolCallId, toolName: "python_repl", isError: Boolean(outcome.error) }, agentId);
   }
 
+  /** Tour ouvert par un horaire ou une source externe, comme la session réelle : l'hôte écrit la demande, le journal n'en dit que la source. */
+  event(id: string, source: string, answer: string): void {
+    this.log.markWake({ events: [{ id, source }] });
+    this.userMessage("[Scheduled event]");
+    this.assistantMessage(answer);
+    this.trace({ type: "turn_settled", agentId: "main", durationMs: 1, resultStatus: null, reusable: true } as never);
+  }
+
   /** Point d'attente nommé dans un script de tour ; une étape l'ouvre par `open(name)`. */
   wait(name: string): Promise<void> { return this.gate(name).promise; }
   open(name: string): void { this.gate(name).open(); }

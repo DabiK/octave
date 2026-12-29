@@ -22,6 +22,9 @@ export class ThreadPanel {
   /** Contenu du widget du fil, dans son cadre isolé : ce que la personne y voit et y clique. */
   widgetContent(title: string): FrameLocator { return this.widget(title).frameLocator("iframe"); }
 
+  /** Lignes des tours lancés par un horaire, un objectif ou un appel extérieur. */
+  get eventWakes(): Locator { return this.root.getByRole("note", { name: "Turn started by an event", exact: true }); }
+
   /** Notes des tours lancés par un widget, et non par un message de la personne. */
   get wakes(): Locator { return this.root.getByRole("note", { name: "Turn started by a widget", exact: true }); }
 
