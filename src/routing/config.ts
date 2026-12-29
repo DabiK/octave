@@ -52,7 +52,8 @@ export const defaults: Record<string, Skill> = {
 };
 
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
-export const selector = (x: unknown) => typeof x === "string" && /^[\w.-]+\/[\w.\/-]+$/.test(x);
+/** `fournisseur/modèle`. OpenRouter ajoute des variantes (`…:free`) et des alias (`~anthropic/…`). */
+export const selector = (x: unknown) => typeof x === "string" && /^[\w.-]+\/[\w.:~\/-]+$/.test(x);
 const score = (x: unknown): x is number => typeof x === "number" && x >= 0 && x <= 100;
 const safeKey = (k: string) => /^[a-z][a-z0-9_-]{0,39}$/.test(k) && !Object.hasOwn(Object.prototype, k);
 function check(ok: unknown): asserts ok {

@@ -7,6 +7,8 @@ import type { TestContext } from "node:test";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { createEngineControl } from "../src/engine/control.ts";
 import { createModelAuth } from "../src/model-auth.ts";
+import { parseCommand } from "../src/engine/protocol.ts";
+import { choiceFlags } from "../gui/server/launch.ts";
 import { createModelAccess, DEFAULT_DECISION_MODEL, SUGGESTED_MODELS } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 
@@ -133,6 +135,21 @@ test("OpenRouter : un identifiant à deux barres tient dans les réglages et les
     assert.ok(settings.models.some(model => model.id === selector && model.provider === "openrouter" && model.connected));
     assert.deepEqual(settings.models.filter(model => model.suggested && model.connected).map(model => model.id), [SUGGESTED_MODELS.openrouter]);
   } finally { await session.close(); }
+});
+
+test("chaque modèle proposé passe les contrôles de la page : filtre des enfants, favori et nouvelle session", () => {
+  const models = createModelAccess({}).list().map(model => `${model.provider}/${model.id}`);
+  // OpenRouter nomme des variantes (`:free`) et des alias (`~anthropic/…-latest`).
+  assert.ok(models.some(id => id.endsWith(":free")) && models.some(id => id.startsWith("openrouter/~")));
+  const command = (value: object) => parseCommand(JSON.stringify({ id: "a", ...value })) as { type: string };
+  const starts = (id: string) => { try { return choiceFlags([], { model: id }).includes(id); } catch { return false; } };
+  assert.deepEqual(models.filter(id => command({ type: "set_favorite", model: id, favorite: true }).type !== "set_favorite"), []);
+  assert.deepEqual(models.filter(id => !starts(id)), []);
+  assert.equal(command({ type: "set_worker_filter", allow: models, crossProvider: true, expected: { allow: models, crossProvider: false } }).type, "set_worker_filter");
+  for (const id of ["sans-fournisseur", "openrouter/", "openrouter/a b", "openrouter/a\nb"]) {
+    assert.notEqual(command({ type: "set_favorite", model: id, favorite: true }).type, "set_favorite", id);
+    assert.equal(starts(id), false, id);
+  }
 });
 
 test("OpenRouter : un modèle de décision nommé répond avec la clé OpenRouter, sans changer le défaut", async t => {
