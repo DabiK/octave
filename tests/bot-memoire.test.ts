@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { AgentRunError } from "../src/agent-run.ts";
 import { Consolidation } from "../src/bot/consolidation.ts";
 import type { Ask } from "../src/bot/consolidation.ts";
 import { Memory } from "../src/bot/memory.ts";
@@ -243,7 +244,8 @@ test("un passage s'annule d'un bloc, sauf ce qui a changé depuis", async t => {
 test("une réponse illisible est redemandée une fois, puis le passage échoue sans rien changer", async t => {
   const { memory, exchange, consolidation, ops, calls, store } = setup(t);
   exchange("Je bois du thé.");
-  const service = consolidation("Voici mon analyse.", "Toujours pas du JSON", "```json\n" + JSON.stringify(ops({ op: "add", text: "Boit du thé", about: "personne", sources: ["e1"] })) + "\n```");
+  exchange("Il pleut.");
+  const service = consolidation(...Array.from({ length: 6 }, () => "Voici mon analyse."), "```json\n" + JSON.stringify(ops({ op: "add", text: "Boit du thé", about: "personne", sources: ["e1"] })) + "\n```");
   const failed = (await service.run("night"))!;
   assert.deepEqual([failed.status, failed.summary], ["failed", "Nothing was changed. the reply is not valid JSON"]);
   assert.match(calls[1]!.instructions, /previous reply was refused/);
@@ -251,6 +253,85 @@ test("une réponse illisible est redemandée une fois, puis le passage échoue s
   // Les mêmes échanges sont relus la fois suivante.
   assert.equal((await service.run("night"))!.status, "done");
   assert.equal(memory.search("thé").length, 1);
+});
+
+test("un échange que le modèle ne sait pas lire n'arrête pas les autres, et finit laissé, en le disant", async t => {
+  const { memory, exchange, consolidation, ops, store, clock } = setup(t);
+  for (let index = 1; index < 6; index++) exchange(`Tâche ${"abcdef"[index]} faite.`);
+  exchange("Réponds seulement NON.");
+  exchange("Je suis allergique aux noix.");
+  const model = (input: { exchanges?: { id: string; request: string }[] }) => {
+    if (input.exchanges!.some(item => item.request.includes("NON"))) return "NON";
+    const found = input.exchanges!.find(item => item.request.includes("noix"));
+    return ops(...found ? [{ op: "add", text: "Allergique aux noix", about: "personne", sources: [found.id] }] : []);
+  };
+  const night = async () => { clock.now += DAY; return consolidation(...Array.from({ length: 40 }, () => model)).run("night"); };
+  const first = (await night())!;
+  assert.deepEqual([first.status, memory.search("noix").length, first.rejected], ["done", 1, [{ op: "read", reason: "The model could not read 1 exchange (Conversation, 2026-12-01). The next pass will try again." }]]);
+  // Seul à relire, il est encore isolé, puis abandonné à la troisième nuit.
+  assert.deepEqual([(await night())!.status, (await night())!.rejected], ["nothing", [{ op: "read", reason: "The model could not read 1 exchange (Conversation, 2026-12-01) after 3 passes. The memory does without." }]]);
+  assert.equal(await night(), undefined, "rien ne reste à lire");
+  assert.deepEqual(store.all<{ title: string }>("SELECT title FROM notifications WHERE kind = 'error'").map(row => row.title), ["Part of a conversation was not memorized"]);
+});
+
+test("un modèle en panne ne fait laisser aucun échange", async t => {
+  const { memory, exchange, consolidation, ops, store, clock } = setup(t);
+  for (let index = 0; index < 60; index++) exchange(index === 50 ? "Je suis allergique aux noix." : "Rien.");
+  let calls = 0;
+  const down = () => { calls++; throw new AgentRunError("The model refused or failed the call."); };
+  for (let night = 0; night < 4; night++) { clock.now += DAY; assert.equal((await consolidation(...Array.from({ length: 400 }, () => down)).run("night"))!.status, "failed"); }
+  assert.ok(calls <= 4 * 2 * 8, `${calls} appels`);
+  assert.equal(store.meta("unread"), undefined);
+  clock.now += DAY;
+  const back = consolidation(ops(), ops({ op: "add", text: "Allergique aux noix", about: "personne", sources: ["e51"] }));
+  assert.equal((await back.run("night"))!.status, "done");
+  assert.equal(memory.search("noix").length, 1);
+});
+
+test("un afflux de textes extérieurs ne retarde pas ce que la personne a dit", async t => {
+  const { exchange, consolidation, ops, calls } = setup(t);
+  for (let index = 0; index < 1000; index++) exchange("Alerte.", "Vu.", "external");
+  const said = exchange("Je suis allergique aux noix.");
+  const service = consolidation(...Array.from({ length: 60 }, () => ops())), first = (await service.run("night"))!;
+  assert.deepEqual(calls[0]!.input.exchanges!.map(item => item.id), [said]);
+  assert.equal(first.summary, "Nothing to change. 200 older exchanges will be read by the next pass.");
+  assert.equal((await service.run("night"))!.summary, "Nothing to change.");
+  assert.equal(await service.run("night"), undefined);
+});
+
+test("un doublon retiré garde son jumeau, et la source la plus récente fait foi", async t => {
+  const { memory, exchange, consolidation, ops, clock } = setup(t);
+  const [a, b] = ["Déployer le jeudi", "Les déploiements ont lieu le jeudi"].map(text => memory.note({ text, subject: "p" }, agent));
+  const pass = (await consolidation(ops({ op: "retire", id: a!.id, reason: "doublon", duplicate_of: b!.id }, { op: "retire", id: b!.id, reason: "obsolète" })).run("week", { manual: true }))!;
+  assert.deepEqual([pass.rejected.map(item => item.reason), memory.fact(b!.id).status], [["this fact is already in another operation"], "active"]);
+  const before = exchange("La réunion est à 9h");
+  clock.now += 60_000;
+  const old = memory.note({ text: "Réunion à 9h", subject: "r" }, agent);
+  clock.now += 60_000;
+  const after = exchange("Finalement la réunion passe à 10h");
+  assert.deepEqual((await consolidation(ops({ op: "replace", id: old.id, text: "Réunion à 10h", sources: [before, after] })).run("night"))!.rejected, []);
+});
+
+test("une page ne garde ni titre inventé, ni nombre coupé, et son échec laisse les faits", async t => {
+  const { memory, consolidation, ops } = setup(t), long = "x".repeat(140);
+  const facts = Array.from({ length: 5 }, (_, index) => memory.note({ text: `Le budget du lot ${index} est de 150000 euros`, subject: "projet" }, agent));
+  const line = `- ${long} budget 150000 [${facts[0]!.id}]`, body = ["## Budget total : 999999 euros, livraison le 2031-05-05", "## Budget de 150000 euros", ...Array.from({ length: 60 }, () => line)].join("\n");
+  await consolidation(ops(), body).run("week");
+  const page = memory.page("projet").body;
+  assert.equal(page.split("\n")[0], "## Budget de 150000 euros");
+  assert.ok(page.length > 5500 && page.endsWith(line), page.slice(-60));
+  memory.note({ text: "Lot 7 abandonné", subject: "projet" }, agent);
+  const failed = (await consolidation(ops({ op: "retire", id: facts[4]!.id, reason: "Obsolète" }), () => { throw new AgentRunError("The model did not answer in time."); }).run("week"))!;
+  assert.deepEqual([failed.status, failed.rejected, memory.fact(facts[4]!.id).status], ["done", [{ op: "page", reason: "The page on projet could not be written. The model did not answer in time." }], "archived"]);
+});
+
+test("des faits extérieurs illisibles ne privent pas la semaine du reste", async t => {
+  const { memory, consolidation, ops, calls } = setup(t);
+  for (const origin of [agent, external]) for (const text of ["Alpha", "Bravo"]) memory.note({ text: `${text} ${origin.trust}`, subject: "s" }, origin);
+  const pass = (await consolidation(ops(), "NON", "NON").run("week"))!;
+  assert.deepEqual([pass.status, pass.rejected], ["nothing", [{ op: "review", reason: "2 memories from outside could not be reviewed. the reply is not valid JSON" }]]);
+  assert.equal((await consolidation(ops(), ops()).run("week"))!.status, "nothing", "la revue incomplète se refait");
+  assert.equal(calls.length, 5);
 });
 
 test("un fait changé pendant l'appel du modèle n'est pas écrasé", async t => {
@@ -288,11 +369,11 @@ test("une revue automatique n'appelle le modèle que si la mémoire a changé de
   assert.equal(calls.length, 3);
 });
 
-test("un échec pendant les pages annule aussi les faits, et un arrêt en plein passage se rattrape", async t => {
+test("un arrêt pendant les pages annule aussi les faits, et un arrêt en plein passage se rattrape", async t => {
   const { memory, consolidation, ops, store } = setup(t);
   const facts = ["Un", "Deux", "Trois", "Quatre", "Cinq"].map(text => memory.note({ text: `${text} sujet utile`, subject: "projet" }, agent));
   const retire = ops({ op: "retire", id: facts[4]!.id, reason: "Inutile" });
-  const failed = (await consolidation(retire).run("week"))!;
+  const cut = new AbortController(), failed = (await consolidation(retire, () => { cut.abort(); throw new Error("Arrêt."); }).run("week", { signal: cut.signal }))!;
   assert.deepEqual([failed.status, failed.operations, memory.fact(facts[4]!.id).status], ["failed", [], "active"]);
   let stopped: Consolidation | undefined;
   const service = consolidation(retire, () => { stopped = consolidation(); stopped.recover(); throw new Error("Arrêt."); });
@@ -339,7 +420,8 @@ test("un souvenir effacé pendant ou après un passage n'y revient pas, et le re
   // Un échec après l'effacement rend quand même les autres faits.
   memory.note({ text: "Kappa", subject: "s" }, agent);
   const f = memory.note({ text: "Zeta orchidée", subject: "s" }, agent), g = memory.note({ text: "Êta", subject: "s" }, agent);
-  const failed = await consolidation(ops({ op: "retire", id: f.id, reason: "vieux" }, { op: "retire", id: g.id, reason: "vieux" }), () => { memory.erase(f.id); throw new Error("coupé"); }).run("week");
+  const cut = new AbortController();
+  const failed = await consolidation(ops({ op: "retire", id: f.id, reason: "vieux" }, { op: "retire", id: g.id, reason: "vieux" }), () => { memory.erase(f.id); cut.abort(); throw new Error("coupé"); }).run("week", { signal: cut.signal });
   assert.deepEqual([failed!.status, memory.fact(g.id).status, says("orchidée")], ["failed", "active", false]);
   // Effacé pendant l'appel de nuit : sa source n'existe plus.
   const source = exchange("Le code du portail est jonquille"), note = memory.note({ text: "Portail : jonquille", subject: "portail" }, { ...agent, exchange: Number(source.slice(1)) });

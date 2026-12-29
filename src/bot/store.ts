@@ -45,7 +45,7 @@ CREATE TABLE notifications (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT N
   text TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, view TEXT, ref TEXT) STRICT;
 CREATE TABLE passes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL,
   finished_at TEXT, summary TEXT NOT NULL DEFAULT '', operations TEXT NOT NULL DEFAULT '[]', rejected TEXT NOT NULL DEFAULT '[]', cost REAL,
-  cursor INTEGER, undo TEXT) STRICT;
+  cursor INTEGER, outside INTEGER, undo TEXT) STRICT;
 `;
 
 export type Row = Record<string, SQLInputValue>;
