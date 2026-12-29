@@ -135,7 +135,7 @@ export class Memory {
       const essential = input.essential ?? old.essential === "yes";
       if (text === old.text && subject === old.subject && kind === old.kind) {
         if (origin.trust === "owner" && old.trust !== "owner") this.patch(old, { trust: "owner" });
-        if (essential) this.setEssential(this.fact(old.id), origin.trust === "owner" ? "yes" : "proposed");
+        if (essential && (origin.trust !== "external" || old.trust === "external")) this.setEssential(this.fact(old.id), origin.trust === "owner" ? "yes" : "proposed");
         return this.fact(old.id);
       }
       // Une correction de casse ou d'accent est une nouvelle valeur, pas le même fait redit.
