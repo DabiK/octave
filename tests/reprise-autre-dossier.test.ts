@@ -201,7 +201,7 @@ test("après deux déplacements puis un retour, chaque trajet est annoncé une f
 
 test("l'avis de reprise signale un autre système, et se tait quand rien n'a changé", () => {
   const notice = (here: { cwd: string; platform: string }, place?: { cwd: string; platform?: string }) =>
-    resumeNotice({ snapshot: null, transcript: { place } } as unknown as ResumeBase, { restored: 0, failed: [] }, false, "", here);
+    resumeNotice({ snapshot: null, running: [], transcript: { place } } as unknown as ResumeBase, { restored: 0, failed: [] }, false, "", here);
   const mac = { cwd: "/avant", platform: "darwin arm64" };
   assert.match(notice({ cwd: "/apres", platform: "linux x64" }, mac), /"\/avant" \(darwin arm64\) to "\/apres" \(linux x64\)/);
   assert.match(notice({ cwd: "/avant", platform: "linux x64" }, mac), /darwin arm64.*linux x64/);

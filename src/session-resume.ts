@@ -14,6 +14,7 @@ import type { CompactMode } from "./compaction/service.ts";
 import { EFFORT_LEVELS } from "./models.ts";
 import type { RuntimeHistory } from "./python-runtime.ts";
 import { COMPACTION_ARCHIVE_MISSING } from "./resume-notice.ts";
+import { movedWarning } from "./move/mark.ts";
 import { inspectSession, SESSION_ID_PATTERN, sourceFolder } from "./session-log.ts";
 import type { SubagentPolicy } from "./subagents.ts";
 
@@ -57,6 +58,8 @@ export interface ResumeBase extends ResumeFiles {
   savedIn: string;
   history: RuntimeHistory;
   skipped: string[];
+  /** Commandes qui tournaient lors de la copie de Python. Elles se sont arrêtées avec la session. `null` : la sauvegarde ne le dit pas. */
+  running: string[] | null;
   /** Widgets sauvegardés, relus et vérifiés ; absents si la copie manque ou ne correspond pas. */
   widgets?: unknown[];
   warning?: string;
@@ -210,7 +213,7 @@ function readTranscript(row: Record<string, unknown> | null, id: string, subagen
     ...(widgets ? { widgets } : {}) } as ResumeTranscript;
 }
 
-function manifest(directory: string): { saved: number; skipped: string[] } {
+function manifest(directory: string): { saved: number; skipped: string[]; running: string[] | null } {
   const path = join(directory, manifestName);
   privateEntry(path, false);
   const row = readJson(path, manifestName);
@@ -218,7 +221,15 @@ function manifest(directory: string): { saved: number; skipped: string[] } {
     || !row.skipped.every((entry: { name?: unknown } | null) => typeof entry?.name === "string")) {
     throw new AgentRunError("Cannot resume. Invalid Python manifest.");
   }
-  return { saved: row.savedNames.length, skipped: row.skipped.map((entry: { name: string }) => entry.name) };
+  // Absent des sauvegardes plus anciennes.
+  const running = Array.isArray(row.running) ? row.running.filter(command => typeof command === "string") : null;
+  return { saved: row.savedNames.length, skipped: row.skipped.map((entry: { name: string }) => entry.name), running };
+}
+
+/** La session tourne encore dans un autre moteur. */
+export class SessionOpen extends AgentRunError {
+  readonly id: string;
+  constructor(id: string) { super(`Session ${id} is still active. Close it before resuming.`); this.id = id; }
 }
 
 async function checkInactive(root: string, directory: string, id: string): Promise<void> {
@@ -227,7 +238,7 @@ async function checkInactive(root: string, directory: string, id: string): Promi
   let status: Awaited<ReturnType<typeof inspectSession>>["status"];
   try { ({ status } = await inspectSession(root, id, { tail: 0, protectLiveProcess: true })); }
   catch { throw new AgentRunError("Cannot resume. The session log is unreadable."); }
-  if (status === "active") throw new AgentRunError(`Session ${id} is still active. Close it before resuming.`);
+  if (status === "active") throw new SessionOpen(id);
 }
 
 function readHistory(path: string): RuntimeHistory {
@@ -301,18 +312,18 @@ function readGeneration(resume: string, version: string, id: string, subagents: 
   const snapshot = transcript.python === null ? null : join(versionDirectory, "python");
   if (textOnly && snapshot) {
     verify(versionDirectory, null, true);
-    return { transcript: { ...transcript, python: null }, history, versionDirectory, snapshot: null, skipped: [],
+    return { transcript: { ...transcript, python: null }, history, versionDirectory, snapshot: null, skipped: [], running: null,
       warning: "Python snapshot damaged. Only the verified conversation and history were restored." };
   }
   const widgets = snapshot ? readWidgets(versionDirectory, transcript.widgets) : {};
   const widgetFields = { ...(widgets.widgets ? { widgets: widgets.widgets } : {}), ...(widgets.warning ? { warning: widgets.warning } : {}) };
-  let skipped: string[] = [];
+  let skipped: string[] = [], running: string[] | null = null;
   if (snapshot) {
     checkPython(snapshot);
-    ({ skipped } = manifest(snapshot));
+    ({ skipped, running } = manifest(snapshot));
   }
   if (transcript.integrity || privateEntry(join(versionDirectory, "integrity.json"), false, true)) verify(versionDirectory, snapshot);
-  return { transcript, history, versionDirectory, snapshot, skipped, ...widgetFields };
+  return { transcript, history, versionDirectory, snapshot, skipped, running, ...widgetFields };
 }
 
 function readWidgets(directory: string, marker: ResumeTranscript["widgets"]): { widgets?: unknown[]; warning?: string } {
@@ -468,7 +479,7 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
         const transcript = readTranscript({ ...row.settings, turns: row.turn, savedAt: row.acceptedAt,
           ...(prior?.snapshot && prior.widgets && prior.transcript.widgets ? { widgets: prior.transcript.widgets } : {}),
           ...(prior ? { place: prior.transcript.place } : {}), requestKey: prior?.transcript.requestKey, checkpoint: prior?.transcript.checkpoint, messages, python: prior?.snapshot ? "python" : null }, match, identity.subagents);
-        base = { transcript, snapshot: prior?.snapshot ?? null, skipped: prior?.skipped ?? [],
+        base = { transcript, snapshot: prior?.snapshot ?? null, skipped: prior?.skipped ?? [], running: prior?.running ?? null,
           ...(prior?.snapshot && prior?.widgets ? { widgets: prior.widgets } : {}),
           history: prior?.history ?? { sequence: 0, outputs: [] }, versionDirectory: prior?.versionDirectory ?? join(resume, "0") };
       }
@@ -513,6 +524,8 @@ export async function loadResume(root: string, cwd: string, prefix?: string, onS
     }
     throw new AgentRunError("No saved session found to resume.");
   }
+  const moved = movedWarning(join(root, selected.transcript.sessionId));
+  if (moved) selected.warning = [moved, selected.warning].filter(Boolean).join(" ");
   if (id === undefined) {
     const { sessionId, savedAt } = selected.transcript;
     await checkInactive(root, join(root, sessionId), sessionId);
