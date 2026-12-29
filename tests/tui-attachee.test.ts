@@ -12,8 +12,12 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { Terminal } from "@earendil-works/pi-tui";
+import "./fixtures/terminal.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
+import type { EngineControl, EngineSettings } from "../src/engine/control.ts";
+import { EnginePythons } from "../src/engine/pythons.ts";
+import { AgentRunError } from "../src/agent-run.ts";
 import { EngineLiveRelay } from "../src/engine/live-relay.ts";
 import type { EngineCommand, EngineLiveMessage, EngineMessage } from "../src/engine/protocol.ts";
 import { runEngineTui } from "../src/engine/tui-client.ts";
@@ -97,7 +101,9 @@ class Socket extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
   }
   send(json: string): void {
-    this.commands.push(JSON.parse(json) as EngineCommand);
+    const command = JSON.parse(json) as EngineCommand;
+    // Lu à chaque attache pour dire si un compte manque ; les essais comptent les gestes de la personne.
+    if (command.type !== "settings") this.commands.push(command);
     this.hub.handle(this.peer, json);
   }
   close(): void {
@@ -129,6 +135,10 @@ async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTr
     onTrace(event) { log.onTrace(event); hub.onTrace(event); trace?.(event); } });
   hub.bindSession(current);
   const connect = (since?: number) => { const peer = new Peer(); hub.attach(peer, since); return peer; };
+  // Comme `octave --serve` : l'état de la session se lit par le protocole, même pendant un tour.
+  hub.bindContext(() => current.context());
+  hub.bindCoordination(() => current.coordination());
+  hub.bindBranches(current);
   function tui(target = hub, signals = new EventEmitter()) {
     const screen = new Screen(), input = new PassThrough();
     const sockets: { socket: Socket; url: URL }[] = [];
@@ -138,6 +148,8 @@ async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTr
         sockets.push({ socket, url });
         return socket;
       } });
+    // Un essai qui expire ferme sa TUI : le nettoyage ne l'attend pas sans fin.
+    t.signal.addEventListener("abort", () => signals.emit("SIGTERM"));
     t.after(async () => { input.end(); await done; });
     return { screen, sockets, done, signals, ready: () => until(() => sockets.at(-1)?.socket.frames.some(f => f.type === "live"), "TUI raccordée") };
   }
@@ -166,13 +178,16 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   await until(() => client.screen.output.includes("fin intégrale"), "réponse au-delà de l’extrait");
   assert.match(client.screen.output, /question ancienne/);
   assert.match(client.screen.output, /Log excerpt/);
-  assert.match(client.screen.output, /Delegation → lecture/);
+  assert.match(client.screen.output, /Delegated to lecture/);
+  assert.match(client.screen.output, /lecture finished/, "la fin du worker se relit aussi");
   send(hub, sender, "nouvelle question");
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse directe"), "direct après historique");
   assert.match(client.screen.output, /nouvelle question/);
+  client.screen.type("/context");
   await until(() => client.screen.output.includes("Session · 72 tokens"), "historique et direct comptés une fois");
-  assert.match(client.screen.output, /Turn · 54 tokens · including 18 for subagents/);
+  assert.match(client.screen.output, /Turn · 54 tokens · /);
+  assert.match(client.screen.output, /Session · 72 tokens · including 18 for subagents/, "la part des workers se lit dans /context");
   assert.match(client.screen.output, /Turn · 18 tokens/);
 
   const restarted = new EngineHub(session, log);
@@ -182,6 +197,9 @@ test("la TUI rejoint un moteur et affiche l'historique puis le direct", timeout,
   await until(() => resumed.screen.output.includes("réponse ancienne"), "secours du journal sans résultat en mémoire");
   assert.ok((resumed.screen.output.match(/Log excerpt/g) ?? []).length >= 3);
   assert.doesNotMatch(resumed.screen.output, /fin intégrale/);
+  restarted.bindContext(() => session.context());
+  resumed.screen.type("/context");
+  await until(() => resumed.screen.output.includes("Used so far"), "cumul relu");
   assert.match(resumed.screen.output, /Session · 72 tokens · including 18 for subagents/);
 });
 
@@ -199,13 +217,17 @@ test("la TUI attachée compte les synthèses des enfants, en direct comme à la 
   await client.ready();
   send(hub, connect(), "délègue");
   await hub.waitForTurn();
-  await until(() => client.screen.output.includes("Session · "), "bilan en direct");
+  await until(() => client.screen.output.includes("Turn · "), "bilan en direct");
+  client.screen.type("/context");
+  await until(() => client.screen.output.includes("Session · "), "cumul en direct");
   assert.match(client.screen.output, /Session · 154 tokens · including 118 for subagents/);
   assert.doesNotMatch(client.screen.output, /Compaction ·/);
   const restarted = new EngineHub(session, log);
   t.after(() => restarted.close("Fin de l’essai."));
+  restarted.bindContext(() => session.context());
   const resumed = tui(restarted);
   await resumed.ready();
+  resumed.screen.type("/context");
   await until(() => resumed.screen.output.includes("Session · "), "bilan relu");
   assert.match(resumed.screen.output, /Session · 154 tokens · including 118 for subagents/);
 });
@@ -220,13 +242,13 @@ test("la TUI rejoint un moteur pendant un tour", timeout, async t => {
   await client.ready();
   const socket = client.sockets[0]!.socket;
   assert.equal(socket.frames[0]?.type === "hello" && socket.frames[0].activity, "turn");
-  await until(() => client.screen.output.includes("Ctrl+C stop turn"), "affichage du tour retrouvé");
+  await until(() => client.screen.output.includes("Ctrl+C stop"), "affichage du tour retrouvé");
   assert.match(client.screen.output, /cellule longue déjà en cours/);
   const observed = socket.frames.findLast(frame => frame.type === "event")!.event;
   socket.deliver({ type: "event", event: { ...observed, seq: observed.seq + 1, type: "user_message",
     data: { excerpt: { text: "consigne ajoutée au tour", truncated: false } } } });
   await until(() => client.screen.output.includes("consigne ajoutée au tour"), "consigne affichée pendant le tour");
-  assert.equal((client.screen.output.match(/request in progress/g) ?? []).length, 1);
+  assert.match(client.screen.output, /Turn in progress/);
   socket.deliver({ type: "agent", agentId: "child:orphelin", event: { type: "message_update",
     message: { role: "assistant", content: [text("texte orphelin")], stopReason: "stop", usage } } });
   socket.deliver({ type: "trace", event: { type: "cell_end", agentId: "child:orphelin", cellId: "cell-absente", result: { stdout: "orpheline" } } });
@@ -293,7 +315,7 @@ test("le texte en cours et les cellules arrivent en direct", timeout, async t =>
   // La TUI reçoit la réflexion avec le texte en cours mais ne l'affiche pas.
   assert.doesNotMatch(client.screen.output, /PENSÉE/);
   client.screen.type("/cells 1");
-  await until(() => client.screen.output.includes("[stdout]"), "copie de la cellule consultable");
+  await until(() => client.screen.output.includes("[Output]"), "copie de la cellule consultable");
 
   const cycle: Record<string, unknown> = { error: new Error(secret), process: session.runtime.process, fn: () => {}, [secret]: secret };
   cycle.self = cycle;
@@ -314,7 +336,7 @@ test("un message envoyé par un autre client s'affiche dans la TUI", timeout, as
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("remise structurée"), "remise structurée affichée");
   assert.match(client.screen.output, /demande de l'autre client/);
-  assert.match(client.screen.output, /request in progress/);
+  assert.match(client.screen.output, /Turn · \d+ tokens/);
   assert.match(client.screen.output, /suite visible/);
   assert.match(client.screen.output, /\[REDACTED\]/);
   assert.equal(calls, 1);
@@ -334,7 +356,7 @@ test("un tour lancé par un widget s'affiche dans la TUI sans passer pour un mes
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse au widget"), "réponse affichée");
   assert.match(client.screen.output, /A widget started this turn without a message from you\./);
-  assert.match(client.screen.output, /request in progress/);
+  assert.match(client.screen.output, /Turn · \d+ tokens/);
   assert.doesNotMatch(client.screen.output, /Widget wake-up/);
 });
 
@@ -347,7 +369,7 @@ test("un tour lancé par un événement s'affiche dans la TUI sans son texte", t
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse à l'événement"), "réponse affichée");
   assert.match(client.screen.output, /A scheduled or external event started this turn without a message from you\./);
-  assert.match(client.screen.output, /request in progress/);
+  assert.match(client.screen.output, /Turn · \d+ tokens/);
   assert.equal(client.screen.output.match(/réponse à l'événement/g)?.length, 1, "la réponse n'est affichée qu'une fois");
   assert.doesNotMatch(client.screen.output, /TEXTE-ÉVÉNEMENT|A widget started/);
 });
@@ -379,6 +401,7 @@ test("fermer la TUI ne ferme pas la session", timeout, async t => {
   first.screen.type("/exit");
   assert.equal(await first.done, 0);
   assert.equal(first.screen.stopped, true);
+  assert.match(first.screen.output, /Session still running\. Come back with: octave --attach\r\n$/, "la dernière ligne du terminal dit comment revenir");
   assert.equal(session.closed, false);
   const pid = session.runtime.process.pid;
   const second = tui(), sender = connect();
@@ -394,22 +417,172 @@ test("fermer la TUI ne ferme pas la session", timeout, async t => {
   assert.equal(session.runtime.process.pid, pid);
 });
 
+/** Réglages d'un moteur, sans réseau : ce que chaque commande demande est noté dans `calls`. */
+function controlled(hub: EngineHub, options: { login?: EngineControl["login"] } = {}) {
+  const calls: string[] = [];
+  const settings: EngineSettings = { model: "openai/gpt-4.1-mini", effort: "medium", effectiveEffort: "medium", efforts: ["low", "medium", "high"], advisor: "off", available: true,
+    providers: [{ id: "openai", name: "ChatGPT", method: "oauth", connection: "none" }, { id: "anthropic", name: "Claude", method: "key", connection: "none" }],
+    models: [["openai/gpt-4.1-mini", "GPT 4.1 mini"], ["openai/gpt-6.2-astra", "GPT 6.2 Astra"], ["anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6"]]
+      .map(([id, name]) => ({ id: id!, name: name!, provider: id!.split("/")[0]!, connected: id!.startsWith("openai"), contextWindow: 200_000 })),
+    defaults: {}, storage: "~/.octave" };
+  const link = (id: string, connection: "oauth" | "key" | "none") => {
+    settings.providers.find(provider => provider.id === id)!.connection = connection;
+    for (const model of settings.models) if (model.provider === id) model.connected = connection !== "none";
+  };
+  hub.bindControl({
+    settings: async () => structuredClone(settings),
+    async configure({ model, effort, advisor }) {
+      calls.push(`configure ${JSON.stringify({ model, effort, advisor })}`);
+      if (model && !settings.models.some(item => item.id === model)) throw new AgentRunError(`Unknown model: ${model}`);
+      if (model) { settings.model = model; settings.available = true; }
+      if (effort) settings.effort = settings.effectiveEffort = effort;
+      if (advisor) settings.advisor = advisor;
+    },
+    setDefault: async () => {},
+    async login(provider, interaction) { calls.push(`login ${provider}`); await options.login?.(provider, interaction); link(provider, "oauth"); },
+    async logout(provider) { calls.push(`logout ${provider}`); link(provider, "none"); },
+    async setKey(provider, key) {
+      if (key !== "cle-valide") throw new AgentRunError("The provider rejected the key. It was not saved.");
+      calls.push(`set_key ${provider}`); link(provider, "key");
+    },
+  });
+  return { calls, settings };
+}
+
+test("les réglages du moteur se changent depuis la TUI attachée", timeout, async t => {
+  const { hub, tui } = await engine(t, () => assert.fail("aucun appel modèle"));
+  const { calls } = controlled(hub);
+  const client = tui();
+  await client.ready();
+  const { screen } = client;
+  screen.type("/model openai/gpt-6.2-astra");
+  await until(() => screen.output.includes("Model: openai/gpt-6.2-astra · effort medium"), "modèle changé et affiché");
+  screen.type("/effort high");
+  await until(() => screen.output.includes("effort high"), "effort changé et affiché");
+  // Sans argument, la liste vient des réglages du moteur : flèche et Entrée suffisent.
+  screen.type("/effort");
+  await until(() => screen.output.includes("Choose the reasoning effort"), "liste des efforts");
+  screen.input!("\x1b[A"); screen.input!("\r");
+  await until(() => calls.length === 3, "choix envoyé");
+  screen.type("/advisor openai/gpt-4.1-mini");
+  await until(() => screen.output.includes("Advisor: openai/gpt-4.1-mini"), "conseiller choisi");
+  screen.type("/advisor off");
+  await until(() => screen.output.includes("Advisor off"), "conseiller coupé");
+  assert.deepEqual(calls.map(call => call.replace("configure ", "")), ['{"model":"openai/gpt-6.2-astra"}', '{"effort":"high"}', '{"effort":"medium"}',
+    '{"advisor":"openai/gpt-4.1-mini"}', '{"advisor":"off"}']);
+  screen.type("/model openai/inconnu");
+  await until(() => screen.output.includes("Unknown model: openai/inconnu"), "raison du moteur affichée");
+});
+
+test("un compte se connecte depuis la TUI attachée, sans navigateur sur le serveur", timeout, async t => {
+  const { hub, log, tui } = await engine(t, () => assert.fail("aucun appel modèle"));
+  let answer = "";
+  const address = `https://example.invalid/connexion?state=${"b".repeat(200)}`;
+  const { calls, settings } = controlled(hub, { async login(_provider, { notify, prompt }) {
+    notify({ state: "url", url: address });
+    answer = await prompt("Paste the final redirect URL here:");
+  } });
+  settings.available = false;
+  const client = tui();
+  await client.ready();
+  const { screen } = client, { socket } = client.sockets[0]!;
+  screen.type("/login openai");
+  await until(() => screen.raw.includes(address), "adresse entière à l'écran");
+  screen.input!("http://localhost:1455/RETOUR-PRIVE"); screen.input!("\r");
+  await until(() => screen.output.includes("Connected to ChatGPT"), "connexion confirmée");
+  assert.equal(answer, "http://localhost:1455/RETOUR-PRIVE");
+  // Le modèle courant n'a pas d'accès : la liste des modèles s'ouvre sans commande à deviner.
+  await until(() => screen.output.includes("Choose a model"), "choix du modèle proposé");
+  screen.input!("\r");
+  await until(() => calls.at(-1)?.startsWith("configure"), "modèle choisi");
+  screen.type("/logout openai");
+  await until(() => screen.output.includes("Disconnected (openai)."), "déconnexion confirmée");
+  assert.doesNotMatch(readFileSync(log.path, "utf8"), /RETOUR-PRIVE|connexion\?state/);
+  assert.equal(socket.commands.filter(({ type }) => type === "send").length, 0);
+});
+
+test("un moteur sans compte connecté le dit dès l'attache et rend le message refusé", timeout, async t => {
+  const { hub, session, tui } = await engine(t, model => response(model, [text("premier résultat")]));
+  const { settings } = controlled(hub);
+  // Comme `octave --serve` sur un serveur neuf : le moteur démarre, sans accès au modèle.
+  Object.assign(settings, { available: false, reason: "Access not configured for openai. Check OPENAI_API_KEY or use /login openai." });
+  hub.bindSession(session, "Model access unavailable. Use /login to connect a provider.");
+  const client = tui();
+  await client.ready();
+  const { screen } = client;
+  await until(() => /⠿ access not configured/.test(screen.output), "accès manquant dans l'en-tête");
+  assert.match(screen.output, /Connect a provider to start/);
+  screen.type("Corrige la reprise");
+  await until(() => screen.output.includes("Use /login to connect a provider."), "refus expliqué");
+  await until(() => /│ +Corrige la reprise/.test(screen.output), "message rendu à la saisie");
+  Object.assign(settings, { available: true, reason: undefined });
+  screen.input!("\x15");
+  const before = screen.output.length;
+  screen.type("/model openai/gpt-6.2-astra");
+  await until(() => /⠶ ready/.test(screen.output.slice(before)), "accès retrouvé");
+  screen.type("Corrige la reprise");
+  await until(() => screen.output.includes("premier résultat"), "message accepté");
+  await hub.waitForTurn();
+});
+
+test("une clé API collée dans la TUI ne paraît ni à l'écran ni dans l'historique", timeout, async t => {
+  const { hub, log, tui } = await engine(t, () => assert.fail("aucun appel modèle"));
+  const { calls } = controlled(hub);
+  const client = tui();
+  await client.ready();
+  const { screen } = client;
+  // Sans argument, la liste donne les fournisseurs et leur état.
+  screen.type("/login");
+  await until(() => screen.output.includes("Connect a provider"), "liste des fournisseurs");
+  screen.input!("\x1b[B"); screen.input!("\r");
+  await until(() => screen.output.includes("Paste your Claude API key"), "saisie de la clé");
+  screen.input!("CLE-REFUSEE");
+  await until(() => screen.output.includes("11 characters"), "longueur affichée");
+  screen.input!("\r");
+  await until(() => screen.output.includes("The provider rejected the key. It was not saved."), "refus affiché");
+  screen.type("/login anthropic");
+  await until(() => screen.output.split("Paste your Claude API key").length > 2, "seconde saisie");
+  screen.input!("cle-valide"); screen.input!("\r");
+  await until(() => screen.output.includes("Connected to Claude (anthropic)"), "clé acceptée");
+  assert.deepEqual(calls, ["set_key anthropic"]);
+  for (let i = 0; i < 4; i++) { screen.input!("\x1b[A"); await delay(20); }
+  assert.doesNotMatch(screen.raw, /CLE-REFUSEE|cle-valide/);
+  assert.doesNotMatch(readFileSync(log.path, "utf8"), /CLE-REFUSEE|cle-valide/);
+});
+
+test("les variables d'un agent se lisent depuis la TUI attachée", timeout, async t => {
+  const pythons = new EnginePythons();
+  const { hub, session, tui } = await engine(t, model => response(model, [text("prêt")]));
+  pythons.attach("main", session.agent, session.runtime);
+  hub.bindPythons(pythons);
+  await session.runtime.execute("rapport = {'lignes': [1, 2, 3], 'titre': 'essai'}");
+  const client = tui();
+  await client.ready();
+  client.screen.type("/vars");
+  await until(() => /rapport · dict/.test(client.screen.output), "variables listées");
+  // Le panneau ouvert a les touches, et les données passent avant les modules : Entrée ouvre la variable de l'agent.
+  client.screen.input!("\r");
+  await until(() => /titre/.test(client.screen.output) && client.sockets[0]!.socket.commands.some(({ type }) => type === "variable"), "contenu lu dans le moteur");
+});
+
 test("les commandes qui demandent le moteur local sont expliquées", timeout, async t => {
   let calls = 0;
   const { hub, session, tui } = await engine(t, model => { calls++; return response(model, [text("appel inattendu")]); });
   const client = tui();
   await client.ready();
-  for (const command of ["/vars nom", "/model openai/gpt-4.1-mini", "/effort low", "/login", "/logout", "/new", "/compact status", "/skills"]) {
-    client.screen.type(command);
-    const name = command.split(" ")[0]!;
-    await until(() => client.screen.output.includes(`${name} is unavailable in attached mode`), `explication pour ${name}`);
-  }
+  client.screen.type("/new");
+  await until(() => /This engine keeps one conversation/.test(client.screen.output), "marche à suivre pour une autre conversation");
+  client.screen.type("/skills");
+  await until(() => /skill list is shown in a local chat only/.test(client.screen.output), "explication pour /skills");
   client.screen.type("/cancel");
   await until(() => client.screen.output.includes("Unknown command"), "commande inconnue");
   client.screen.type("/help");
-  await until(() => client.screen.output.includes("Octave help · attached mode"), "aide attachée");
-  assert.match(client.screen.output, /npm run chat/);
+  await until(() => client.screen.output.includes("Octave help"), "aide attachée");
+  assert.match(client.screen.output, /octave --serve/);
   assert.deepEqual(client.sockets[0]!.socket.commands, []);
+  // Un moteur sans réglages le dit au lieu de laisser la commande sans réponse.
+  client.screen.type("/model openai/gpt-4.1-mini");
+  await until(() => client.screen.output.includes("Settings are unavailable on this engine."), "refus du moteur affiché");
   hub.bindSession(session, "Message refusé pour l’essai.");
   client.screen.type("/chat");
   client.screen.type("essai de commande refusée");
@@ -481,6 +654,8 @@ test("la reprise par since dédoublonne les résultats et ne rejoue que le journ
   client.screen.ctrlC();
   await hub.waitForTurn();
   assert.deepEqual(socket.commands.map(c => c.type), ["interrupt"]);
+  await until(() => client.screen.output.includes("Turn interrupted"), "fin du tour affichée");
+  client.screen.type("/context");
   await until(() => client.screen.output.includes("Session · 36 tokens"), "tour interrompu inclus après reconnexion");
   assert.doesNotMatch(client.screen.output, /Session · 54 tokens/);
 });
@@ -684,7 +859,7 @@ test("la TUI attachée affiche le bilan d’une session reprise", timeout, async
   await until(() => client.screen.output.includes("Session resumed"), "bilan affiché");
   assert.match(client.screen.output, /turns 2 · variables restored 3/);
   assert.match(client.screen.output, /Variables not restored · gen/);
-  assert.match(client.screen.output, /Last message · dernière question/);
+  assert.match(client.screen.output, /› dernière question/, "le dernier échange reprend sa place dans le fil");
 });
 
 test("La TUI attachée transmet une correction au moteur actif", timeout, async t => {
@@ -704,6 +879,44 @@ test("La TUI attachée transmet une correction au moteur actif", timeout, async 
   assert.deepEqual(client.sockets[0]!.socket.commands.map(c => c.type), ["send", "steer"]);
 });
 
+test("Entrée oriente le tour en cours, et une consigne refusée revient dans la saisie", timeout, async t => {
+  let calls = 0, sent = () => {};
+  const { hub, session, tui } = await engine(t, (model, context) => {
+    if (++calls % 2) return response(model, [cell("valeur = 5")], "toolUse");
+    if (calls > 2) return response(model, [text("tour fini")]);
+    assert.match(JSON.stringify(context.messages.at(-1)), /garder cinq/);
+    return response(model, [text("correction respectée")]);
+  }, event => { if (event.type === "repl_start") sent(); });
+  const client = tui();
+  await client.ready();
+  sent = () => client.screen.type("garder cinq");
+  client.screen.type("total");
+  await until(() => client.screen.output.includes("correction respectée"), "consigne prise en compte");
+  await hub.waitForTurn();
+  const { socket } = client.sockets[0]!;
+  assert.deepEqual(socket.commands.map(({ type }) => type), ["send", "steer"]);
+  assert.equal(socket.frames.filter(frame => frame.type === "event" && frame.event.type === "user_message").length, 2);
+
+  // Le tour peut finir pendant l'envoi : la consigne refusée ne doit ni se perdre ni passer pour envoyée.
+  t.mock.method(session, "steer", () => { throw new AgentRunError("No active turn to steer. Send a new message."); });
+  // Le réseau laisse le temps de commencer un autre message avant le refus.
+  const deliver = socket.deliver.bind(socket);
+  socket.deliver = frame => { if (frame.type === "ack") setTimeout(() => deliver(frame), 30); else deliver(frame); };
+  sent = () => { client.screen.type("trop tard"); client.screen.input!("suite déjà commencée"); };
+  const before = client.screen.output.length;
+  client.screen.type("encore");
+  await until(() => client.screen.output.slice(before).includes("Not sent: trop tard"), "consigne refusée lisible, car un autre message est commencé");
+  await until(() => client.screen.output.slice(before).includes("suite déjà commencée"), "message en cours gardé");
+  await hub.waitForTurn();
+  client.screen.input!("\x15");
+  sent = () => client.screen.type("bien trop tard");
+  const again = client.screen.output.length;
+  client.screen.type("encore une fois");
+  await hub.waitForTurn();
+  await until(() => /│ +bien trop tard/.test(client.screen.output.slice(again)), "consigne rendue à la saisie");
+  assert.doesNotMatch(client.screen.output.slice(again), /Not sent: bien trop tard/);
+});
+
 test("Le moteur redonne la question en attente à la reconnexion et accepte une seule réponse", timeout, async t => {
   let calls = 0;
   const { hub, log, session, connect, tui } = await engine(t, model => ++calls === 1
@@ -717,7 +930,7 @@ choix = await q.wait()`)], "toolUse")
   assert.ok(sender.frames.some(f => f.type === "user" && f.event.type === "notification"));
   const client = tui();
   await client.ready();
-  await until(() => client.screen.output.includes("/answer q1"), "question en attente à l’attache");
+  await until(() => client.screen.output.includes("Choix de version"), "question en attente à l’attache");
   assert.ok(!client.sockets[0]!.socket.frames.some(f => f.type === "user" && f.event.type === "notification"));
   client.screen.type("/answer q1 valeur-confidentielle");
   hub.handle(sender, JSON.stringify({ type: "answer", id: "double", question: "q1", text: "B" }));
@@ -735,8 +948,6 @@ test("la perte du moteur rend le terminal après trois essais, avec la raison et
   let lost = false;
   const client = tui({ attach: (peer: EnginePeer, since?: number) => lost ? peer.close(1006, "") : hub.attach(peer, since),
     detach: (peer: EnginePeer) => hub.detach(peer) } as EngineHub);
-  // Sans moteur, seul un signal ferme une TUI restée en attente ; le nettoyage l'attendrait sans fin.
-  t.signal.addEventListener("abort", () => client.signals.emit("SIGTERM"));
   await client.ready();
   client.screen.input!("brouillon non envoyé");
   await until(() => client.screen.output.includes("brouillon non envoyé"), "brouillon affiché");
@@ -764,10 +975,41 @@ test("la TUI garde la clé du message non confirmé après déconnexion", timeou
   await until(() => client.sockets.length === 2, "reconnexion");
   await client.ready();
   const again = client.sockets[1]!.socket;
+  // Le message revient dans la saisie, et rien ne part sans la personne.
+  await until(() => /│ +message incertain/.test(client.screen.output) && client.screen.output.includes("it will not run twice"), "message rendu");
   assert.equal(again.commands.length, 0);
-  client.screen.type("message incertain");
+  client.screen.input!("\r");
   await until(() => again.commands.length > 0, "renvoi explicite");
   assert.equal(again.commands[0]!.id, first.commands[0]!.id);
+});
+
+test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
+  let end = () => {};
+  const working = new Promise<void>(resolve => { end = resolve; });
+  t.after(() => end());
+  const { hub, connect, tui } = await engine(t, async model => { await working; return response(model, [text("fin")]); });
+  const client = tui();
+  await client.ready();
+  const { screen } = client, first = client.sockets[0]!.socket;
+  first.send = () => { setTimeout(() => first.close(), 10); };
+  screen.type("message incertain");
+  // Un autre client ouvre un tour pendant la coupure : Entrée oriente alors ce tour.
+  const sender = connect();
+  send(hub, sender, "tour d'un autre");
+  await until(() => client.sockets.length === 2 && screen.output.includes("it will not run twice"), "message rendu");
+  screen.input!("\r");
+  await until(() => client.sockets[1]!.socket.frames.some(frame => frame.type === "ack" && frame.id.startsWith("steer")), "consigne reçue");
+  const before = screen.output.length;
+  client.sockets[1]!.socket.close();
+  await until(() => client.sockets.length === 3 && screen.output.slice(before).includes("Engine connection restored."), "seconde reprise");
+  await delay(100);
+  // L'avis d'avant reste dans le fil ; la saisie, elle, est vide, et Entrée n'envoie rien.
+  assert.doesNotMatch(screen.output.slice(before), /│ +message incertain/);
+  screen.input!("\r");
+  await delay(50);
+  assert.deepEqual(client.sockets[2]!.socket.commands, []);
+  end();
+  await hub.waitForTurn();
 });
 
 test("la TUI attachée ouvre un tour BTW sans afficher de fausse saisie", timeout, async t => {
@@ -777,7 +1019,122 @@ test("la TUI attachée ouvre un tour BTW sans afficher de fausse saisie", timeou
   session.btwInbox.send("chat", "demande de réponse", { reply: true });
   await hub.waitForTurn();
   await until(() => client.screen.output.includes("réponse depuis BTW"), "réponse affichée");
-  assert.match(client.screen.output, /request in progress/);
+  assert.match(client.screen.output, /Turn · \d+ tokens/);
   assert.match(client.screen.output, /Reply requested via BTW/);
   assert.doesNotMatch(client.screen.output, /Reply to the request forwarded/);
+});
+
+/** Un tour arrêté sur une question ouverte, et la page d'un autre client. */
+async function asking(t: TestContext) {
+  let calls = 0;
+  const { hub, connect, tui } = await engine(t, model => ++calls === 1
+    ? response(model, [cell(`q = await user.ask("Choix de version", options=["A","B"])
+choix = await q.wait()`)], "toolUse")
+    : response(model, [text("terminé")]));
+  const sender = connect();
+  send(hub, sender, "tester le dialogue");
+  await until(() => sender.frames.some(f => f.type === "user" && f.event.type === "question"), "question ouverte");
+  // `refusals` : essais de reconnexion que le réseau fait échouer.
+  const network = { refusals: 0 };
+  const client = tui({ attach: (peer: EnginePeer, since?: number) => network.refusals-- > 0 ? peer.close(1006, "") : hub.attach(peer, since),
+    detach: (peer: EnginePeer) => hub.detach(peer), handle: (peer: EnginePeer, json: string) => hub.handle(peer, json) } as EngineHub);
+  await client.ready();
+  await until(() => /⠿ needs your answer/.test(client.screen.output), "question à l'écran");
+  return { hub, sender, client, network, screen: client.screen };
+}
+
+test("une réponse que le moteur refuse revient dans la saisie, ou se lit comme non envoyée", timeout, async t => {
+  const { hub, sender, client, screen } = await asking(t);
+  screen.type(`DEBUT ${"mot ".repeat(1100)}FINALE`);
+  await until(() => screen.output.includes("Expected nonempty text of up to 4096 characters."), "raison du refus");
+  const before = screen.output.length;
+  screen.input!("!");
+  await until(() => screen.output.slice(before).includes("FINALE!"), "réponse trop longue rendue à la saisie");
+    for (let i = 0; i < 60; i++) screen.input!("\x15");
+  // Un autre client répond pendant que la nôtre est en route.
+  const { socket } = client.sockets[0]!, forward = socket.send.bind(socket);
+  socket.send = json => { hub.handle(sender, JSON.stringify({ type: "answer", id: "autre", question: "q1", text: "B" })); forward(json); };
+  const again = screen.output.length;
+  screen.type("ma réponse");
+  await until(() => screen.output.slice(again).includes("Not sent: ma réponse"), "réponse arrivée trop tard");
+  await until(() => screen.output.slice(again).includes("Answered from another window."), "réponse retenue ailleurs");
+  await hub.waitForTurn();
+});
+
+test("une coupure ne perd ni consigne, ni réponse, et n'en garde aucune comme envoyée", timeout, async t => {
+  const { hub, sender, client, network, screen } = await asking(t);
+  // La liaison tombe au moment de l'envoi : rien n'atteint le moteur.
+  const cut = () => { const { socket } = client.sockets.at(-1)!; socket.send = () => { setTimeout(() => socket.close(), 10); }; };
+  cut();
+  network.refusals = 1;
+  let before = screen.output.length;
+  screen.type("réponse perdue");
+  await until(() => screen.output.slice(before).includes("The connection dropped before this answer arrived."), "réponse signalée");
+  await until(() => /│ +réponse perdue/.test(screen.output.slice(before)), "réponse rendue");
+  screen.input!("\x15");
+  cut();
+  before = screen.output.length;
+  screen.type("/steer consigne perdue");
+  await until(() => screen.output.slice(before).includes("The connection dropped before the engine confirmed this message."), "consigne signalée");
+  await until(() => /│ +consigne perdue/.test(screen.output.slice(before)), "consigne rendue");
+  await until(() => client.sockets.length === 4, "seconde reconnexion");
+  await client.ready();
+  screen.input!("\x15");
+  // La question se ferme pendant la coupure suivante : elle ne doit plus prendre ce que la personne écrit.
+  before = screen.output.length;
+  client.sockets.at(-1)!.socket.close();
+  hub.handle(sender, JSON.stringify({ type: "answer", id: "autre", question: "q1", text: "B" }));
+  await hub.waitForTurn();
+  await until(() => screen.output.slice(before).includes("Question closed while disconnected."), "question fermée");
+  await client.ready();
+  screen.type("et maintenant");
+  await until(() => client.sockets.at(-1)!.socket.commands.some(({ type }) => type === "send"), "message, et non réponse");
+  assert.ok(client.sockets.every(({ socket }) => socket.commands.every(({ type }) => type !== "answer")));
+  await hub.waitForTurn();
+});
+
+test("un message écrit pendant une coupure revient dans la saisie", timeout, async t => {
+  const { hub, tui } = await engine(t, model => response(model, [text("reçu")]));
+  let away = false;
+  const client = tui({ attach: (peer: EnginePeer, since?: number) => { if (!away) hub.attach(peer, since); }, detach: (peer: EnginePeer) => hub.detach(peer),
+    handle: (peer: EnginePeer, json: string) => hub.handle(peer, json) } as EngineHub);
+  await client.ready();
+  const { screen } = client;
+  away = true;
+  client.sockets[0]!.socket.close();
+  await until(() => screen.output.includes("reconnecting"), "coupure affichée");
+  const before = screen.output.length;
+  screen.type("message hors ligne");
+  await until(() => screen.output.slice(before).includes("Engine connection unavailable."), "refus expliqué");
+  screen.input!("!");
+  await until(() => screen.output.slice(before).includes("message hors ligne!"), "message rendu");
+  away = false;
+  client.sockets.at(-1)!.socket.close();
+  await until(() => client.sockets.length > 1 && client.sockets.at(-1)!.socket.frames.some(f => f.type === "live"), "liaison revenue");
+  screen.input!("\r");
+  await until(() => screen.output.includes("reçu"), "message envoyé après le retour");
+  await hub.waitForTurn();
+});
+
+test("une connexion annulée puis relancée aussitôt repart de zéro", timeout, async t => {
+  const { hub, tui } = await engine(t, () => assert.fail("aucun appel modèle"));
+  let attempt = 0;
+  const { calls } = controlled(hub, { async login(_provider, { notify, signal }) {
+    notify({ state: "url", url: `https://example.invalid/essai-${++attempt}` });
+    if (attempt > 1) return;
+    // Le fournisseur met un moment à refermer la première.
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => { setTimeout(resolve, 80); }, { once: true }));
+    throw new AgentRunError("Sign-in canceled.");
+  } });
+  const client = tui();
+  await client.ready();
+  const { screen } = client;
+  screen.type("/login openai");
+  await until(() => screen.output.includes("essai-1"), "première adresse");
+  screen.input!("\x1b");
+  await until(() => screen.output.includes("Login cancelled."), "annulation affichée");
+  screen.type("/login openai");
+  await until(() => screen.output.includes("Connected to ChatGPT (openai)."), "seconde connexion aboutie");
+  assert.deepEqual(calls, ["login openai", "login openai"]);
+  assert.doesNotMatch(screen.output, /Sign-in is already in progress|Sign-in canceled/);
 });

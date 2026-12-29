@@ -1,25 +1,39 @@
 import { randomUUID } from "node:crypto";
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
-import { parseAnswer, renderUserEvent } from "../user-channel.ts";
+import { parseAnswer } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat.ts";
-import { CHAT_COMMANDS, CHAT_KEYS } from "../chat-commands.ts";
+import { CHAT_COMMANDS, chatHelp } from "../chat-commands.ts";
 import { ChatUsage } from "../chat-usage.ts";
 import { ChatUI } from "../chat-ui.ts";
 import type { ChatAgent, ChatAgentEvent } from "../chat-ui.ts";
+import type { PythonValueRequest } from "../chat-python.ts";
 import type { SessionEvent } from "../session-log.ts";
 import { openEngineConnection } from "./connection.ts";
 import type { EngineSocketFactory } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
-import type { EngineActivity, EngineMessage } from "./protocol.ts";
+import type { EngineActivity, EngineControlCommand, EngineMessage } from "./protocol.ts";
+import type { EngineSettings } from "./control.ts";
+import { AgentRunError } from "../agent-run.ts";
+import { ADVISOR_OFF } from "../advisor.ts";
+import { connectProvider, disconnectProvider } from "../chat-connect.ts";
+import type { ConnectAccess } from "../chat-connect.ts";
+import type { ChatSource } from "../chat-source.ts";
+import { LOGIN_PROVIDERS, PROVIDERS } from "../models.ts";
 
-const localCommands = new Set(["/vars", "/model", "/effort", "/advisor", "/login", "/logout", "/new", "/compact", "/skills", "/session"]);
-const alternative = "Use npm run chat or restart the engine to change its configuration.";
-const commands = CHAT_COMMANDS.filter(({ name }) => !localCommands.has(`/${name}`)).map(command =>
-  command.name === "exit" ? { ...command, description: "Exit the TUI and leave the engine running" } : command);
-const help = [...CHAT_KEYS, "Exiting the TUI leaves the engine running.", "",
-  ...commands.map(({ name, description }) => `/${name} — ${description}`),
-  `${[...localCommands].join(", ")} are unavailable in attached mode. ${alternative}`].join("\n");
+/** Ce que seul le processus du moteur peut faire, avec la marche à suivre. */
+const engineOnly: Record<string, string> = {
+  "/new": "This engine keeps one conversation. To start another, run octave --serve in a second terminal, then octave --attach.",
+  "/skills": "The skill list is shown in a local chat only. Ask the agent which skills it can load.",
+};
+const commands = CHAT_COMMANDS.filter(({ name }) => !(`/${name}` in engineOnly)).map(command =>
+  command.name === "exit" ? { ...command, description: "Leave the TUI. The session keeps running" } : command);
+const help = chatHelp(commands, `Leaving keeps the session running. Come back with octave --attach, from the same folder.\n${engineOnly["/new"]}`);
+
+/** Une commande sans son identifiant, que `request` attribue. */
+type Request = EngineControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
+type Frame<T extends EngineMessage["type"]> = Extract<EngineMessage, { type: T }>;
+type AuthFrame = Frame<"auth">;
 
 type AgentListener = (event: ChatAgentEvent) => void;
 interface SignalSource {
@@ -50,43 +64,231 @@ export async function runEngineTui(info: EngineInfo, options: {
   const agents = new Map<string, ReturnType<typeof fakeAgent>>();
   const models = new Map<string, string>();
   const shown = new Set<string>();
-  let turn: { id: string | null; begun?: boolean; assistant?: string; failure?: string } | undefined;
+  let turn: { id: string | null; startedAt?: number; begun?: boolean; assistant?: string; failure?: string } | undefined;
   let activity: EngineActivity = "idle", initialActivity: EngineActivity = "idle";
-  let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0;
+  let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0, closed = false;
+  /** Consignes envoyées dont le moteur n'a pas encore accusé réception. */
+  const steers = new Map<string, string>();
+  /** Réponses parties sans accusé, puis celles qu'une coupure a laissées sans suite. */
+  const answers = new Map<string, { question: string; text: string }>();
+  let unanswered: { question: string; text: string }[] = [];
+  /** Questions redonnées par le moteur depuis la dernière attache. */
+  let reopened = new Set<string>();
   let connection: ReturnType<typeof openEngineConnection> | undefined;
   let unconfirmed: { id: string; text: string } | undefined;
+  /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
+  const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
+  let nextRequest = 0;
+  let settings: EngineSettings | undefined;
+  const stop = new AbortController();
+  /** Connexion ouverte par cette TUI, et ce que le moteur a montré de la connexion en cours, la nôtre ou celle d'un autre client. */
+  let login: { provider: string; receive(frame: AuthFrame): void; lost(): void } | undefined;
+  let shownLogin: { provider: string; frames: Map<string, AuthFrame> } | undefined;
+  /** Connexion annulée que le moteur n'a pas fini de fermer : la suivante attend, au lieu de rejoindre celle qui s'arrête. */
+  let ending: { provider: string; done: Promise<void>; finish(): void } | undefined;
 
   // Le journal couvre aussi le rattrapage après coupure. Les messages Pi en
   // direct servent uniquement à afficher le texte, jamais à recompter un appel.
   const journalUsage = new ChatUsage();
-  const ui = new ChatUI({ journalUsage, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
-    commands, onInterrupt: finish, interruptPendingTurn() {
+  const source: ChatSource = {
+    async context() {
+      const [{ context }, limits] = await Promise.all([read("context", { type: "context" }),
+        // Une limite illisible, ou un moteur plus ancien, ne cache pas le contexte.
+        read("provider_usage", { type: "provider_usage" }).catch(() => undefined)]);
+      return { context, ...(limits ? { usage: limits.usage } : {}) };
+    },
+    async lots() {
+      const [{ coordination }, planned] = await Promise.all([read("coordination", { type: "coordination" }), read("schedules", { type: "schedules" }).catch(() => undefined)]);
+      return { coordination, ...(planned ? { events: planned } : {}) };
+    },
+    async branches() { return (await read("branches", { type: "branches" })).branches; },
+    async diff(agentId) { const { patch, truncated } = await read("branch_diff", { type: "branch_diff", agentId }); return { patch, truncated }; },
+    async settle(agentId, action) { await request({ type: "branch_settle", agentId, action }); },
+  };
+  const ui = new ChatUI({ journalUsage, source, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
+    commands, models: () => settings ? connectedModels() : [], logins: [...LOGIN_PROVIDERS, ...PROVIDERS.map(({ id }) => id).filter(id => !LOGIN_PROVIDERS.includes(id))],
+    inspectVariable: (agentId, key, request) => run(readVariable(agentId, key, request)), onInterrupt: finish, interruptPendingTurn() {
       if (activity !== "turn") return false;
       interrupt();
       return true;
     }, onCommand(command) {
       if (command === "/exit" || command === "/quit") finish(0);
       else if (/^\/answer(?:\s|$)/.test(command)) {
-        const answer = parseAnswer(command);
-        if (!live || !connection?.send({ type: "answer", id: "answer-" + ++nextId, ...answer })) throw new Error("Engine connection unavailable.");
+        const answer = parseAnswer(command), id = "answer-" + ++nextId;
+        answers.set(id, answer);
+        if (!live || !connection?.send({ type: "answer", id, ...answer })) { answers.delete(id); throw new Error("Engine connection unavailable."); }
       }
       else if (/^\/steer(?:\s|$)/.test(command)) {
-        if (!live || !connection?.send({ type: "steer", id: "steer-" + ++nextId, text: command.slice(6).trim() })) ui.note("Engine connection unavailable.");
+        const id = "steer-" + ++nextId, text = command.slice(6).trim();
+        steers.set(id, text);
+        // Rendu après une coupure puis renvoyé comme consigne, le message est parti : il ne doit pas revenir une seconde fois.
+        if (unconfirmed?.text.trim() === text) unconfirmed = undefined;
+        if (!live || !connection?.send({ type: "steer", id, text })) { steers.delete(id); throw new Error("Engine connection unavailable."); }
       }
-      else if (command === "/help") ui.showView("Octave help · attached mode", help);
+      else if (command === "/help") ui.showView("Octave help", help);
       else {
-        const name = command.split(/\s+/, 1)[0]!;
-        if (!localCommands.has(name)) return false;
-        ui.note(`${name} is unavailable in attached mode. ${alternative}`);
+        const name = command.split(/\s+/, 1)[0]!, handler = handlers[name];
+        if (handler) run(handler(command.slice(name.length).trim()));
+        else if (name in engineOnly) ui.note(engineOnly[name]!);
+        else return false;
       }
       return true;
     } });
 
+  function run(work: Promise<unknown>): void {
+    void work.catch(error => { if (!finished) ui.note(error instanceof Error ? error.message : "Command failed.", "failed"); });
+  }
+  /** Envoie une commande et rend la trame qui y répond. Un refus du moteur devient une erreur portant sa raison. */
+  function request(command: Request): Promise<EngineMessage | undefined> {
+    const id = `tui-${++nextRequest}`;
+    return new Promise((resolve, reject) => {
+      requests.set(id, { resolve, reject });
+      if (live && connection?.send({ ...command, id } as EngineControlCommand)) return;
+      requests.delete(id); reject(new AgentRunError("Engine connection unavailable."));
+    });
+  }
+  const read = async <T extends EngineMessage["type"]>(type: T, command: Request): Promise<Frame<T>> => {
+    const frame = await request(command);
+    if (frame?.type !== type) throw new AgentRunError("The engine did not send the expected data.");
+    return frame as Frame<T>;
+  };
+  async function currentSettings(): Promise<EngineSettings> {
+    // Les réglages arrivent à toutes les pages, sans identifiant : l'accusé garantit qu'ils sont là.
+    if (!settings) await request({ type: "settings" });
+    if (!settings) throw new AgentRunError("Settings are unavailable on this engine.");
+    return settings;
+  }
+  /** Modèles utilisables, favoris puis suggérés d'abord : la liste complète en compte des centaines. */
+  function connectedModels() {
+    const favorites = new Set(settings?.favoriteModels), rank = (id: string, suggested?: true) => favorites.has(id) ? 0 : suggested ? 1 : 2;
+    return (settings?.models ?? []).filter(model => model.connected)
+      .map(({ id, name, provider, suggested }) => ({ rank: rank(id, suggested), provider, id: id.slice(provider.length + 1),
+        name: favorites.has(id) ? `Favorite · ${name}` : suggested ? `Suggested · ${name}` : name }))
+      .sort((a, b) => a.rank - b.rank);
+  }
+  async function configure(change: { model?: string; effort?: string; advisor?: string }): Promise<void> {
+    await request({ type: "configure", ...change });
+    const now = await currentSettings();
+    ui.note("advisor" in change ? now.advisor === ADVISOR_OFF ? "Advisor off. Workers inherit this setting." : `Advisor: ${now.advisor}. Workers inherit it.`
+      : `Model: ${now.model} · effort ${now.effectiveEffort}${now.effort === now.effectiveEffort ? "" : ` (requested ${now.effort})`}`);
+    if (!now.available && now.reason) ui.note(now.reason);
+  }
+  async function chooseModel(selected?: string): Promise<void> {
+    const { model } = await currentSettings(), models = connectedModels();
+    if (!models.length) { ui.note("No provider connected. Use /login to connect one."); return; }
+    const chosen = await ui.chooseModel(models, model, undefined, selected);
+    if (chosen) await configure({ model: chosen });
+  }
+  async function readVariables(filter: string): Promise<void> {
+    const { id, key } = ui.viewed();
+    try {
+      const { snapshot } = await read("variables", { type: "variables", agentId: id });
+      ui.showVariables(snapshot, key, snapshot.closed ? "Snapshot saved · kernel closed." : undefined, filter);
+      if (!snapshot.closed && filter && snapshot.variables.some(({ name }) => name === filter)) await readVariable(id, key, { name: filter, path: [], offset: 0 });
+    } catch (error) { ui.showVariables(undefined, key, error instanceof Error ? error.message : "Inspection failed.", filter); }
+  }
+  async function readVariable(agentId: string, key: string, wanted: PythonValueRequest): Promise<void> {
+    try { ui.showVariableValue((await read("variable", { type: "variable", agentId, ...wanted })).value, key); }
+    catch (error) { ui.showVariables(undefined, key, error instanceof Error ? error.message : "Inspection failed."); }
+  }
+  const access: ConnectAccess = {
+    logins: LOGIN_PROVIDERS,
+    async providers() { return (await currentSettings()).providers; },
+    async saveKey(provider, key) { await request({ type: "set_key", provider, key }); },
+    async forget(provider) { await request({ type: "logout", provider }); },
+    async login(provider, interaction) {
+      await ending?.done;
+      if (interaction.signal.aborted) throw new AgentRunError("Login cancelled.");
+      return new Promise<void>((resolve, reject) => {
+        const { signal } = interaction;
+        const settle = (work: () => void) => { signal.removeEventListener("abort", cancel); login = undefined; work(); };
+        const cancel = () => { endLogin(provider); void request({ type: "login_cancel" }).catch(() => ending?.finish()); settle(() => reject(new AgentRunError("Login cancelled."))); };
+        let asking: string | undefined;
+        login = { provider, lost() { settle(() => reject(new AgentRunError(`Connection lost during sign-in. Type /login ${provider} to continue.`))); }, receive(frame) {
+          if (frame.state === "url") interaction.notify({ type: "auth_url", url: frame.url });
+          else if (frame.state === "code") interaction.notify({ type: "device_code", verificationUri: frame.url, userCode: frame.code });
+          else if (frame.state === "info") interaction.notify({ type: "progress", message: frame.message });
+          else if (frame.state === "done") settle(resolve);
+          else if (frame.state === "failed") settle(() => reject(new AgentRunError(frame.reason)));
+          else if (asking !== frame.message) {
+            // Une reconnexion redonne la même question : la saisie déjà ouverte y répond.
+            asking = frame.message;
+            const { message, options } = frame;
+            void interaction.prompt(options ? { type: "select", message, options } : { type: "manual_code", message })
+              .then(async text => { asking = undefined; await request({ type: "login_input", text }); }).catch(error => { if (login && error instanceof AgentRunError) ui.note(error.message); });
+          }
+        } };
+        signal.addEventListener("abort", cancel, { once: true });
+        const earlier = shownLogin?.provider === provider ? [...shownLogin.frames.values()] : undefined;
+        // Connexion déjà ouverte, par cette TUI avant une coupure ou par un autre client : la rejoindre au lieu de la refuser.
+        if (earlier) for (const frame of earlier) login?.receive(frame);
+        else request({ type: "login", provider }).catch((error: Error) => settle(() => reject(error)));
+      });
+    },
+  };
+  /** Les questions après une coupure. Encore ouverte, une question n'a pas reçu la réponse partie juste avant : elle revient à la personne. */
+  function reconcile(open: ReadonlySet<string>): void {
+    const pending = unanswered;
+    unanswered = [];
+    ui.closeMissedQuestions(open);
+    for (const { question, text } of pending) if (open.has(question)) ui.answerRefused(question, text, "The connection dropped before this answer arrived.");
+    // Le journal relu aurait confirmé le message. Le renvoyer garde sa clé : le moteur ne le traite jamais deux fois.
+    if (unconfirmed) ui.refused(unconfirmed.text, "The connection dropped before the engine confirmed this message. Press Enter to send it again, it will not run twice.");
+  }
+  function endLogin(provider: string): void {
+    let finish!: () => void;
+    // Trois secondes au plus : un moteur muet ne bloque pas la connexion suivante.
+    const done = new Promise<void>(resolve => { const timer = setTimeout(resolve, 3000); finish = () => { clearTimeout(timer); setTimeout(resolve, 0); }; });
+    const current = ending = { provider, done, finish };
+    shownLogin = undefined;
+    void done.then(() => { if (ending === current) ending = undefined; });
+  }
+  const handlers: Record<string, (args: string) => Promise<unknown>> = {
+    "/model": args => args ? configure({ model: args }) : chooseModel(),
+    async "/effort"(args) {
+      const { efforts, effectiveEffort } = await currentSettings();
+      const effort = args || await ui.choose({ title: "Choose the reasoning effort", current: effectiveEffort, items: efforts.map(value => ({ value })) });
+      if (effort) await configure({ effort });
+    },
+    async "/advisor"(args) {
+      const current = await currentSettings();
+      const advisor = args || await ui.chooseModel(connectedModels(), current.advisor ?? ADVISOR_OFF, "No advisor");
+      if (advisor) await configure({ advisor });
+    },
+    async "/compact"(args) {
+      if (args === "status") {
+        const { context } = await read("context", { type: "context" });
+        ui.note(`Context · ${context.percent}% · ${context.tokens} / ${context.window} tokens (${context.source === "usage" ? "provider usage" : "estimate"})`);
+        return;
+      }
+      await request({ type: "compact", ...(args ? { instructions: args } : {}) });
+      ui.note("Compaction requested for the next request.");
+    },
+    "/vars": readVariables,
+    async "/login"(args) {
+      const provider = await connectProvider(ui, access, args, stop.signal);
+      if (!provider) return;
+      // Le moteur republie ses réglages après la connexion ; les demander attend ce nouvel état.
+      await request({ type: "settings" });
+      if (settings && !settings.available) await chooseModel(settings.models.find(model => model.provider === provider && model.suggested)?.id);
+    },
+    "/logout": args => disconnectProvider(ui, access, args),
+    async "/session"() {
+      ui.showView("Session", [`Session ${info.sessionId}`, `Model ${settings?.model ?? models.get("main") ?? "unknown"}`, `Engine process ${info.pid}, started ${new Date(info.startedAt).toLocaleString("en-US")}`,
+        "", "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
+    },
+  };
+
   function finish(code: number): void {
     if (finished) return;
-    exitCode = code; finished = true; connection?.close(); ui.endInput();
+    exitCode = code; finished = true; stop.abort(); connection?.close(); ui.endInput();
   }
   function endInput(): void { ui.endInput(); }
+  /** L'état au repos : la session finie, un accès au modèle qui manque, ou prête. */
+  function ready(): void {
+    ui.setReadyStatus(activity === "closed" ? "Session closed" : settings?.available !== false ? "Ready"
+      : settings.reason?.startsWith("Access denied") ? "Access denied" : "Access not configured");
+  }
   function interrupt(): void {
     if (!live || !connection?.send({ type: "interrupt", id: String(++nextId) })) ui.note("Engine connection unavailable.");
   }
@@ -97,7 +299,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     turn ??= { id: null };
     if (turn.begun) return;
     turn.begun = true;
-    ui.beginTurn(prompt, interrupt);
+    ui.beginTurn(prompt, interrupt, turn.startedAt);
   }
   function finishFromJournal(): void {
     if (!turn) return;
@@ -122,10 +324,11 @@ export async function runEngineTui(info: EngineInfo, options: {
       models.set(id, data.model);
       if (!live && id === "main" && type === "agent_configured") ui.trace({ ...data, type, agentId: id });
     }
-    if (type === "worker_created" && !live) {
-      ui.note(`Delegation → ${data.name ?? id} · ${data.model ?? ""}\n${journalText(data.objective) ?? ""}`);
-    }
-    if (type === "agent_settled" && id && id !== "main" && !live) { agents.delete(id); models.delete(id); }
+    // Relu, un worker garde son fil, son temps et sa fin : ceux qui travaillent encore se voient dès l'arrivée.
+    const replayed = !live && id && id !== "main", at = Date.parse(event.at);
+    if (type === "worker_created" && replayed)
+      ui.trace({ type: "child_admitted", agentId: id, name: data.name ?? id, model: data.model ?? "", objective: journalText(data.objective) ?? "", at });
+    if (type === "agent_settled" && replayed) { ui.trace({ type, agentId: id, status: data.status, at }); agents.delete(id); models.delete(id); }
     if (type === "resume_saved" || type === "resume_checkpoint" || type === "resume_save_failed") {
       ui.trace({ ...data, type });
       return;
@@ -147,6 +350,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     if (type === "turn_started") {
       if (turn?.begun && (live || turn.id === null)) turn.id ??= turnId;
       else if (turn?.id !== turnId) { finishFromJournal(); turn = { id: turnId }; }
+      if (turn) turn.startedAt ??= Date.parse(event.at);
       journalUsage.begin();
       if (live) activity = "turn";
       if (data.origin === "btw") {
@@ -179,7 +383,10 @@ export async function runEngineTui(info: EngineInfo, options: {
   }
   function receive(message: EngineMessage): void {
     switch (message.type) {
-      case "user": ui.note(renderUserEvent(message.event)); break;
+      case "user":
+        if (message.event.type === "question") reopened.add(message.event.id);
+        ui.userEvent(message.event);
+        break;
       case "hello":
         initialActivity = message.activity;
         models.set("main", message.model);
@@ -188,11 +395,18 @@ export async function runEngineTui(info: EngineInfo, options: {
       case "event": eventReceived(message.event); break;
       case "live":
         live = true;
+        ui.setOffline(false);
         activity = initialActivity;
         if (activity === "turn") begin();
         else {
           finishFromJournal();
-          ui.setReadyStatus(activity === "closed" ? "Session closed" : "Ready");
+          ready();
+        }
+        // Sur un serveur neuf, le premier écran doit dire qu'il manque un compte. Un moteur sans réglages garde « ready ».
+        // Au retour d'une coupure, l'accusé arrive après tout ce que le moteur redonne : ce qui manque alors s'est fermé entre-temps.
+        if (!settings || rejoining) {
+          const open = reopened;
+          void Promise.resolve().then(() => request({ type: "settings" })).catch(() => {}).then(() => { if (live && open === reopened) reconcile(open); });
         }
         if (rejoining) { ui.note("Engine connection restored."); rejoining = false; }
         break;
@@ -213,15 +427,49 @@ export async function runEngineTui(info: EngineInfo, options: {
         else ui.failTurn(message.reason);
         turn = undefined;
         if (live && activity !== "closed") activity = "idle";
-        if (live && activity === "closed") ui.setReadyStatus("Session closed");
+        if (live) ready();
         break;
-      case "ack":
-        if (unconfirmed?.id === message.id) unconfirmed = undefined;
-        if (!message.ok) ui.note(message.reason);
-        else if (message.id.startsWith("steer-")) ui.note("Steering queued for the next decision.");
+      case "settings":
+        settings = message.settings;
+        models.set("main", settings.model);
+        ui.setModel(settings.model, settings.effectiveEffort);
+        if (live && activity !== "turn") ready();
         break;
+      case "auth": {
+        const over = message.state === "done" || message.state === "failed";
+        if (ending?.provider === message.provider) { if (over) ending.finish(); break; }
+        if (over) shownLogin = undefined;
+        else {
+          if (shownLogin?.provider !== message.provider) {
+            shownLogin = { provider: message.provider, frames: new Map() };
+            if (login?.provider !== message.provider) ui.note(`Sign-in to ${PROVIDERS.find(({ id }) => id === message.provider)?.name ?? message.provider} in progress. Type /login ${message.provider} to continue it here.`);
+          }
+          if (message.state !== "info") shownLogin.frames.set(message.state === "prompt" ? "prompt" : "page", message);
+        }
+        if (login?.provider === message.provider) login.receive(message);
+        break;
+      }
+      case "variables": case "variable": case "context": case "provider_usage": case "coordination": case "schedules": case "branches": case "branch_diff": {
+        const pending = requests.get(message.request);
+        if (pending) pending.frame = message;
+        break;
+      }
+      case "ack": {
+        const pending = requests.get(message.id);
+        if (pending) {
+          requests.delete(message.id);
+          if (message.ok) pending.resolve(pending.frame); else pending.reject(new AgentRunError(message.reason));
+          break;
+        }
+        const sent = unconfirmed?.id === message.id ? unconfirmed.text : undefined;
+        if (sent !== undefined) unconfirmed = undefined;
+        const steer = steers.get(message.id), answer = answers.get(message.id);
+        steers.delete(message.id); answers.delete(message.id);
+        if (!message.ok) { if (answer) ui.answerRefused(answer.question, answer.text, message.reason); else if (steer !== undefined) ui.steerRefused(steer, message.reason); else if (sent !== undefined) ui.refused(sent, message.reason); else ui.note(message.reason, "failed"); }
+        break;
+      }
       case "error": ui.note(message.reason); break;
-      case "closing": ui.note(message.reason); finish(0); break;
+      case "closing": closed = true; ui.note(message.reason); finish(0); break;
     }
   }
 
@@ -237,18 +485,33 @@ export async function runEngineTui(info: EngineInfo, options: {
     connection = openEngineConnection(info, { receive, note: text => ui.note(text), createSocket: options.createSocket,
       disconnected() {
         live = false;
+        ui.setOffline(true);
         rejoining = true;
-        if (unconfirmed) ui.note(`Send unconfirmed · ${unconfirmed.id}. Resending the same message will reuse this key.`);
+        for (const { reject } of requests.values()) reject(new AgentRunError("Connection lost before the engine replied."));
+        requests.clear();
+        // Le moteur redonne la page et la question d'une connexion encore ouverte ; celle finie entre-temps ne reviendrait jamais.
+        shownLogin = undefined;
+        login?.lost();
+        ending?.finish();
+        // Rien ne dit si la consigne est arrivée : elle revient à la personne, et le journal montrera celle que l'agent a lue.
+        for (const text of steers.values()) ui.steerRefused(text, "The connection dropped before the engine confirmed this message. Check the thread before sending it again.");
+        steers.clear();
+        // Chaque essai de reconnexion manqué repasse ici : ce qui attendait déjà reste.
+        unanswered.push(...answers.values()); answers.clear(); reopened = new Set();
         ui.resetAgentStreams();
-      }, failed: () => finish(1) });
+      }, failed() {
+        // Le terminal rendu garde la saisie et les derniers avis : ce qui n'est pas parti s'y lit.
+        for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
+        finish(1);
+      } });
     for await (const line of ui.messages()) {
       if (finished) break;
       if (typeof line !== "string" || !line.trim()) continue;
       if (line.trimStart().startsWith("/")) ui.note("Unknown command. Type /help for help.");
-      else if (!live) ui.note("Engine connection unavailable.");
+      else if (!live) ui.refused(line, "Engine connection unavailable.");
       else {
         if (unconfirmed?.text !== line) unconfirmed = { id: randomUUID(), text: line };
-        if (!connection.send({ type: "send", ...unconfirmed })) ui.note("Engine connection unavailable.");
+        if (!connection.send({ type: "send", ...unconfirmed })) ui.refused(line, "Engine connection unavailable.");
       }
     }
   } finally {
@@ -259,5 +522,7 @@ export async function runEngineTui(info: EngineInfo, options: {
     input.off("end", endInput); input.off("close", endInput); input.pause();
     ui.close();
   }
+  // Partir d'un moteur vivant : dire dans le terminal rendu que le travail continue, et comment y revenir.
+  if (live && !closed) (options.terminalAdapter ?? process.stdout).write("Session still running. Come back with: octave --attach\r\n");
   return exitCode;
 }

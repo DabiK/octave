@@ -195,7 +195,7 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     // Les réglages publiés après `live` peuvent précéder l'accusé.
     const ack = (await client.through("ack", t.signal)).find(frame => frame.type === "ack");
     assert.ok(ack?.type === "ack" && !ack.ok);
-    assert.match(ack.reason, /npm run chat.*\/login/);
+    assert.match(ack.reason, /\/login or in the web settings/);
     assert.equal(child.kill(signal), true);
     const frames = await client.through("closing", t.signal);
     assert.ok(frames.some(frame => frame.type === "event" && frame.event.type === "session_finished" && frame.event.data.status === "cancelled"));

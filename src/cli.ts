@@ -191,7 +191,8 @@ async function main(): Promise<void> {
   let unsubscribe: (() => void) | undefined;
   const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const ui = chat ? new ChatUI({ output: process.stdout, terminal, onInterrupt: cancel,
-    maskCellText: text => log?.mask(text) ?? text, models: () => access.list({ configuredOnly: true }), logins: access.logins }) : undefined;
+    maskCellText: text => log?.mask(text) ?? text, models: () => access.list({ configuredOnly: true }), logins: access.logins,
+    providerUsage: () => access.readProviderUsage() }) : undefined;
   for (const note of skippedResumes) {
     if (ui) ui.note(note);
     else process.stderr.write(`${note}\n`);
@@ -283,7 +284,7 @@ async function main(): Promise<void> {
       diagnostic({ verified: "Ready", unverified: "Ready (access unverified)", denied: "Access denied", missing: "Access not configured" }[check.state]);
       if (check.note) diagnostic(engineLog.mask(check.note));
       const unavailableReason = check.state === "missing" || check.state === "denied"
-        ? "Model access unavailable. Run npm run chat and use /login." : undefined;
+        ? "Model access unavailable. Connect a provider with /login or in the web settings." : undefined;
       const { startEngineServer } = await import("./engine/server.ts");
       controller.signal.throwIfAborted();
       hub!.bindSession(session, unavailableReason);
