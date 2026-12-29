@@ -52,7 +52,9 @@ const interactiveEvents = new Set(["message", "compaction_usage", "compaction_re
 const archivedEvents = new Set(["agent_created", "model_input", "model_payload", "runtime_event", "cell_start", "cell_end", "cell_failure",
   "message", "repl_start", "repl_end", "repl_failure", "tool_execution_end", "compaction_usage", "compaction_refused"]);
 /** `summary` est complète et sert de base à la synthèse suivante ; `shown`, raccourcie au besoin, va dans la vue. */
-interface Active { id: string; summary: string; shown: string; hidden: Set<string>; ref: SourceRef; pythonState?: string }
+interface Active { id: string; summary: string; shown: string; hidden: Set<string>; ref: SourceRef; pythonState?: string;
+  /** Dernière demande à la publication. La notice Python reste derrière elle : la déplacer invaliderait le cache du fournisseur. */
+  anchor?: AgentMessage }
 // Pi ne rejoue pas les flux interrompus. Un appel partiel n'a jamais été
 // exécuté et n'aura donc pas de résultat à apparier dans le prochain tour.
 const interrupted = (m: AgentMessage) => m.role === "assistant" && (m.stopReason === "aborted" || m.stopReason === "error");
@@ -340,8 +342,8 @@ export class CompactionService {
     const projection = [...visible.slice(0, prefix), summary, ...visible.slice(prefix)];
     added?.push(summary);
     if (active.pythonState) {
-      // Follow even the latest protected request; never split a call/result pair.
-      const position = projection.findLastIndex(message => message.role === "user") + 1;
+      // Follow the latest request at publication, or the summary; never split a call/result pair.
+      const position = Math.max(prefix, active.anchor ? projection.indexOf(active.anchor) : -1) + 1;
       const state: AgentMessage = { role: "user", content: active.pythonState, timestamp: 0 };
       projection.splice(position, 0, state);
       added?.push(state);
@@ -353,7 +355,8 @@ export class CompactionService {
    * les notices synthétiques de l’hôte et réinspecter le kernel déjà restauré. */
   async restore(messages: AgentMessage[], signal?: AbortSignal): Promise<AgentMessage[]> {
     const isNotice = (m: AgentMessage) => m.role === "user" && m.timestamp === 0 && typeof m.content === "string";
-    const source = messages.filter(m => !(isNotice(m) && String(m.content).startsWith("[python-state snapshot ")));
+    const isNames = (m: AgentMessage) => isNotice(m) && String(m.content).startsWith("[python-state snapshot ");
+    const source = messages.filter(m => !isNames(m));
     // Historical sessions used a French heading. The archive reference has the same format.
     const heading = /^\[(?:Current handoff summary|Synthèse courante de passation) (compact-(\d+)); archive (\{.*?\})\]\n([\s\S]+)$/;
     const entry = source.find(m => isNotice(m) && heading.test(String(m.content)));
@@ -374,6 +377,9 @@ export class CompactionService {
     if (this.snapshotNames) active.pythonState = unavailableNames(active.id);
     this.active = active;
     const original = source.filter(m => m !== entry);
+    // La notice reprend sa place sauvegardée : d'autres demandes ont pu suivre la synthèse.
+    const names = messages.findIndex(isNames);
+    active.anchor = names > 0 ? messages[names - 1] : original.findLast(m => m.role === "user");
     await this.afterPublication(active, original, new Map(), Infinity, signal);
     return original;
   }
@@ -562,7 +568,7 @@ export class CompactionService {
       const id = `compact-${++this.sequence}`;
       const ref = this.archive.append("summary", { id, summary: full, previous: this.active?.ref ?? null, sources: selectedRefs,
         ...(pending?.instructions !== undefined ? { agentInstructions: pending.instructions } : {}) });
-      const candidate: Active = { id, summary: full, shown: "", hidden, ref,
+      const candidate: Active = { id, summary: full, shown: "", hidden, ref, anchor: messages.findLast(m => m.role === "user"),
         // En mode interactif, un inventaire trop grand cède la place à l'avis court.
         ...(this.snapshotNames ? { pythonState: this.configuration.percentages ? unavailableNames(id) : "\\".repeat(MAX_PYTHON_STATE_NOTICE_CHARS) } : {}) };
       // Une synthèse qui ne tient pas sous le filet est raccourcie davantage : le texte complet est déjà archivé.
