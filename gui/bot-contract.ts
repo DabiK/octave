@@ -51,8 +51,8 @@ export interface BotSettings {
     desktop: boolean;
     /** Types coupés : ils restent dans la liste, déjà lus. */
     muted: NotificationKind[];
-    /** `HH:MM`. Pendant ce temps, aucune notification du système. */
-    quiet?: { from: string; to: string };
+    /** `HH:MM`. Pendant ce temps, aucune notification du système. Dans un changement, `null` les retire : JSON perd un champ `undefined`. */
+    quiet?: { from: string; to: string } | null;
   };
   /** `ask` : tout envoi vers l'extérieur attend un accord. `allow` : il part seul. */
   outbox: "ask" | "allow";
@@ -209,6 +209,8 @@ export interface BotDetail extends BotSummary {
   passes: BotPass[];
   /** Souvenirs que le bot propose pour l'essentiel. */
   proposals: BotFact[];
+  /** Tous les envois qui attendent un accord, du plus récent au plus ancien. */
+  outbox: Extract<BotActivity, { type: "out" }>[];
 }
 
 export type BotRequest =
@@ -220,12 +222,17 @@ export type BotRequest =
   /** Démarre le bot au besoin et rend le lien de sa conversation, à suivre comme celui de `/api/start`. */
   | { action: "open"; bot: string }
   | { action: "update"; bot: string; change: Partial<BotSettings> }
-  | { action: "memory"; bot: string; query?: string; subject?: string; status?: FactStatus; kind?: FactKind; offset?: number }
+  | { action: "memory"; bot: string; query?: string; subject?: string; status?: FactStatus; kind?: FactKind; /** Seulement l'essentiel. */ essential?: true; offset?: number }
+  /** L'histoire d'un fait, quel que soit son état. */
+  | { action: "trace"; bot: string; id: string }
   | { action: "page"; bot: string; subject: string }
   /** Avec `id`, l'ancien fait est remplacé et garde sa valeur. Un fait écrit ici a la confiance `owner`. */
   | { action: "remember"; bot: string; id?: string; text: string; subject: string; kind: FactKind; essential?: boolean }
-  /** `accept` et `decline` répondent à une proposition pour l'essentiel. `erase` est définitif. */
-  | { action: "fact"; bot: string; id: string; do: "accept" | "decline" | "demote" | "forget" | "restore" | "erase" }
+  /**
+   * `accept` et `decline` répondent à une proposition pour l'essentiel. `promote` y met un fait que personne n'a proposé. Un fait
+   * entré dans l'essentiel prend la confiance `owner` et la garde s'il en sort. `erase` est définitif.
+   */
+  | { action: "fact"; bot: string; id: string; do: "accept" | "decline" | "promote" | "demote" | "forget" | "restore" | "erase" }
   | { action: "consolidate"; bot: string; kind: PassKind }
   | { action: "undo"; bot: string; pass: string }
   | { action: "goal"; bot: string; id?: string; definition: GoalDefinition }
@@ -251,10 +258,13 @@ interface BotReplies {
   start: { bot: BotDetail };
   stop: { bot: BotDetail };
   remove: Record<string, never>;
-  open: { link: string };
+  /** `engine` : comme `/api/start`, pour ouvrir la conversation sans recharger la page. */
+  open: { engine: string; link: string };
   update: { bot: BotDetail };
   memory: MemoryView;
   page: BotPage;
+  /** `before` : les valeurs remplacées, de la plus récente à la plus ancienne. `merged` : les faits réunis ou retirés comme doublons de celui-ci. */
+  trace: { fact: BotFact; before: BotFact[]; merged: BotFact[] };
   remember: { fact: BotFact };
   fact: { fact?: BotFact };
   consolidate: { pass: BotPass };
