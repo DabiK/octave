@@ -10,11 +10,17 @@ import { homeLauncher, settledTurn } from "./home-launcher.ts";
 import type { FakeEngine } from "./fake-engine.ts";
 import type { OctaveWorld } from "./world.ts";
 
-const LIMIT = 1200, PAGE = 100;
+const LIMIT = 1200, PAGE = 100, LINES = 50;
 const tokens = (text: string) => Math.ceil(text.length / 4);
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 class Refused extends Error { readonly status: number; constructor(text: string, status = 422) { super(text); this.status = status; } }
 const refuse = (text: string): never => { throw new Refused(text); };
+/** Une page de lignes, de la plus récente à la plus ancienne, après celle que nomme `before` : le tri, la taille et le refus du vrai service. */
+function paged<T extends { id: string; at: string }>(rows: T[], before: string | undefined, missing: string): { items: T[]; more: boolean } {
+  const sorted = [...rows].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1);
+  const from = before === undefined ? 0 : sorted.findIndex(row => row.id === before) + 1 || refuse(missing);
+  return { items: sorted.slice(from, from + LINES), more: sorted.length > from + LINES };
+}
 
 interface Kept extends Seed { engine?: string; /** Pourquoi il ne démarre pas, tant que son modèle n'a pas changé. */ broken?: string; /** Échanges déjà dans la conversation à sa première ouverture. */ past: [asked: string, answered: string][] }
 
@@ -29,8 +35,12 @@ export class FakeBots {
   /** Service d'une version sans bots. */
   unknown = false;
   private revision = 1;
-  private fresh: FreshNotification[] = [];
-  private waiters = new Set<() => void>();
+  private fresh: { revision: number; item: FreshNotification }[] = [];
+  private waiters = new Map<() => void, Route>();
+  /** Le service ne répond plus à personne, jusqu'à `recover`. */
+  private down = false;
+  /** Lectures de la page qui n'ont rien attendu. */
+  passing = 0;
   private ended = false;
   private made = 0;
   private readonly world: OctaveWorld;
@@ -69,9 +79,41 @@ export class FakeBots {
   notify(name: string, notification: Omit<BotNotification, "id" | "at" | "read">): void {
     const kept = this.named(name), entry: BotNotification = { id: `n_${++this.made}`, at: BOT_NOW, read: false, ...notification };
     kept.notifications.unshift(entry);
-    this.fresh.push({ ...entry, bot: kept.bot.id, desktop: kept.bot.settings.notifications.desktop });
+    this.touch();
+    this.fresh.push({ revision: this.revision, item: { ...entry, bot: kept.bot.id, desktop: kept.bot.settings.notifications.desktop } });
+  }
+  /** Notifications déjà lues et demandes déjà traitées, toutes de la même minute : seul leur identifiant les range. */
+  bury(name: string, count: number): void {
+    const { notifications, activity } = this.named(name), at = "2026-12-01T08:00:00.000Z";
+    for (let i = 1; i <= count; i++) {
+      const row = String(i).padStart(3, "0");
+      notifications.push({ id: `vieille${row}`, at, kind: "message", title: `Ancienne nouvelle ${row}`, text: "", read: true });
+      activity.push({ type: "in", id: `ancienne${row}`, at, source: "Conversation", text: `Ancienne demande ${row}`, status: "answered" });
+    }
     this.touch();
   }
+  /** Le bot note des faits de lui-même, pendant que la page est ouverte. */
+  learn(name: string, texts: string[]): void {
+    const kept = this.named(name);
+    for (const text of texts) this.fact(kept, { text, subject: "projet", kind: "fact", trust: "agent", source: { label: "Conversation", at: BOT_NOW } });
+    this.touch();
+  }
+  /** Le bot a lu un message extérieur, puis propose cet objectif et crée cette automatisation. */
+  readOutside(name: string, goal: string, automation: string): void {
+    const { bot } = this.named(name);
+    bot.goals.unshift({ id: "dehors", status: "proposed", title: goal, why: "", doneWhen: "C’est en ligne.", review: "weekly", budget: 5, used: 0, stalled: 0, createdAt: BOT_NOW, fromOutside: true, log: [] });
+    bot.automations.unshift({ id: "dehors", name: automation, instruction: "Relance la personne.", enabled: true, trigger: { type: "cron", expression: "0 9 * * 1", timezone: BOT_ZONE }, createdBy: "agent", fromOutside: true });
+    this.touch();
+  }
+  /** Un passage qui n'a rien changé, et ce que le modèle n'a pas su lire. */
+  misread(name: string, rejected: BotPass["rejected"]): void {
+    this.named(name).bot.passes.unshift({ id: `c_${++this.made}`, kind: "week", status: "nothing", startedAt: BOT_NOW, finishedAt: BOT_NOW, summary: "", operations: [], rejected, undoable: false });
+    this.touch();
+  }
+  fail(): void { this.down = true; this.wake(); }
+  recover(): void { this.down = false; }
+  /** Demandes que la page laisse en attente. Celles qu'elle a abandonnées ne comptent pas. */
+  get waiting(): number { return [...this.waiters.values()].filter(route => !route.request().failure()).length; }
   hold(action: BotCall["action"]): void {
     let answer!: () => void;
     const answered = new Promise<void>(resolve => { answer = resolve; });
@@ -94,10 +136,11 @@ export class FakeBots {
     try {
       if (this.unknown) throw new Refused("Not found.", 404);
       if (!body.launcher) throw new Refused("Unknown page.", 403);
+      if (this.down) throw new Refused("The service is restarting.", 503);
       await this.held.get(body.action)?.answered;
       const refusal = this.refusals.get(body.action);
       if (refusal) throw new Refused(refusal);
-      const reply = await this.handle(body);
+      const reply = await this.handle(body, route);
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(reply) });
     } catch (cause) {
       if (this.ended || route.request().failure()) return;
@@ -107,7 +150,7 @@ export class FakeBots {
   }
   close(): void { this.ended = true; for (const action of [...this.held.keys()]) this.release(action); this.wake(); }
 
-  private wake(): void { for (const waiter of this.waiters) waiter(); this.waiters.clear(); }
+  private wake(): void { for (const waiter of this.waiters.keys()) waiter(); this.waiters.clear(); }
   private touch(): void { this.revision++; for (const kept of this.bots.values()) this.count(kept); this.wake(); }
   private count({ bot, facts, activity, notifications }: Kept): void {
     bot.proposals = facts.filter(fact => fact.essential === "proposed" && fact.status === "active");
@@ -130,15 +173,23 @@ export class FakeBots {
     return added;
   }
 
-  private async handle(body: BotCall): Promise<unknown> {
+  /** Un nom à la fois, sans regarder la casse ni les espaces autour. */
+  private unique(name: string, self?: Kept): void {
+    const same = (other: string) => other.trim().toLowerCase() === name.trim().toLowerCase();
+    if ([...this.bots.values()].some(kept => kept !== self && same(kept.bot.name))) refuse(`A bot is already named ${name.trim()}.`);
+  }
+
+  private async handle(body: BotCall, route: Route): Promise<unknown> {
     if (body.action === "list") return { revision: this.revision, bots: this.list() } satisfies BotAnswer<"list">;
     if (body.action === "watch") {
-      if (body.revision >= this.revision && !this.ended) await new Promise<void>(resolve => { this.waiters.add(resolve); });
-      const fresh = this.fresh.splice(0);
+      if (body.wait === false) this.passing++;
+      else if (body.revision === this.revision && !this.ended) await new Promise<void>(resolve => { this.waiters.set(resolve, route); });
+      if (this.down) throw new Refused("The service is restarting.", 503);
+      const fresh = this.fresh.filter(({ revision, item }) => revision > body.revision && !this.bots.get(item.bot)?.notifications.find(({ id }) => id === item.id)?.read).map(({ item }) => item);
       return { revision: this.revision, bots: this.list(), fresh } satisfies BotAnswer<"watch">;
     }
     if (body.action === "create") {
-      if ([...this.bots.values()].some(kept => kept.bot.name === body.settings.name)) refuse(`A bot is already named ${body.settings.name}.`);
+      this.unique(body.settings.name);
       const kept = this.add(body.settings.name, "empty");
       kept.bot.settings = { ...defaults(body.settings.name), ...body.settings };
       if (body.settings.model) kept.bot.model = body.settings.model;
@@ -153,7 +204,7 @@ export class FakeBots {
         return {};
       }
       const items = chosen.flatMap(kept => kept.notifications.map(item => ({ ...item, bot: kept.bot.id })));
-      return { items: items.filter(item => !body.before || item.at < body.before), more: false } satisfies BotAnswer<"notifications">;
+      return paged(items, body.before, "This notification does not exist.") satisfies BotAnswer<"notifications">;
     }
     const kept = this.get(body.bot), before = this.revision;
     const reply = await this.about(kept, body);
@@ -177,6 +228,7 @@ export class FakeBots {
       case "open": return this.open(kept);
       case "update": {
         if (body.change.name !== undefined && !body.change.name.trim()) refuse("A bot needs a name.");
+        if (body.change.name !== undefined) this.unique(body.change.name, kept);
         // Des heures de silence absentes du changement restent en place : seul `null` les retire, comme dans le vrai service.
         const { notifications: wanted, ...change } = body.change, { quiet: silence, ...former } = bot.settings.notifications;
         Object.assign(bot.settings, change);
@@ -260,7 +312,7 @@ export class FakeBots {
         return { channel } satisfies BotAnswer<"channel">;
       }
       case "channel-remove": bot.channels = bot.channels.filter(item => item.id !== body.id); return {};
-      case "activity": return { items: kept.activity.filter(item => !body.before || item.at < body.before), more: false } satisfies BotAnswer<"activity">;
+      case "activity": return paged(kept.activity, body.before, "This line does not exist.") satisfies BotAnswer<"activity">;
       case "decide": {
         const item = kept.activity.find(entry => entry.id === body.id);
         if (item?.type !== "out" || item.status !== "waiting") return refuse("This message is no longer waiting.");

@@ -20,6 +20,14 @@ When("je crée l'objectif {texte} fini quand {texte}", async function (this: Oct
   await form.getByLabel("It is done when", { exact: true }).fill(doneWhen);
   await form.getByRole("button", { name: "Create goal" }).click();
 });
+When("je commence l'objectif {texte}", async function (this: OctaveWorld, title: string) {
+  await panel(this).button("New goal").click();
+  await panel(this).newGoal.fill(title);
+});
+Then("l'objectif en cours de saisie reste {texte}", async function (this: OctaveWorld, title: string) { await expect(panel(this).newGoal).toHaveValue(title); });
+Given("le bot {texte} a lu un message extérieur, puis proposé l'objectif {texte} et créé l'automatisation {texte}", function (this: OctaveWorld, name: string, goal: string, automation: string) {
+  fakeBots(this).readOutside(name, goal, automation);
+});
 When("je change son critère de fin en {texte}", async function (this: OctaveWorld, doneWhen: string) {
   await panel(this).button("Edit").click();
   const form = panel(this).form("Edit this goal");
@@ -88,6 +96,11 @@ When("je demande un nouveau secret pour {texte}", async function (this: OctaveWo
   await panel(this).cardButton(name, "New secret").click();
   await panel(this).confirm("Make a new secret");
 });
+Then("le même secret est encore montré", async function (this: OctaveWorld) {
+  await expect(panel(this).secret).toBeVisible();
+  expect(await secretOf(this)).toBe(secrets.get(this));
+});
+Then("l'automatisation en cours de saisie dit {texte}", async function (this: OctaveWorld, instruction: string) { await expect(sheet(this).getByLabel(/^What should/)).toHaveValue(instruction); });
 Then("un autre secret est montré", async function (this: OctaveWorld) {
   await expect(panel(this).secret).toBeVisible();
   expect(await secretOf(this)).not.toBe(secrets.get(this));
@@ -96,6 +109,15 @@ Then("un autre secret est montré", async function (this: OctaveWorld) {
 // ---------------------------------------------------------------- Activité
 
 When("j'ouvre la notification {texte}", async function (this: OctaveWorld, title: string) { await panel(this).notice(title).getByRole("button", { name: /^Open/ }).click(); });
+When("je remonte ses notifications et son trafic jusqu'au début", async function (this: OctaveWorld) {
+  await panel(this).toTheEnd("Older notifications");
+  await panel(this).toTheEnd("Older activity");
+});
+Then("le panneau liste {int} notifications et {int} lignes de trafic", async function (this: OctaveWorld, notices: number, flows: number) {
+  await expect(panel(this).alert).toHaveCount(0);
+  await expect(panel(this).notices).toHaveCount(notices);
+  await expect(panel(this).flows).toHaveCount(flows);
+});
 Then("la ligne {texte} du trafic dit {texte}", async function (this: OctaveWorld, text: string, status: string) { await expect(panel(this).flow(text)).toContainText(status); });
 
 Given("une fenêtre qui n'est pas regardée, avec les notifications du système permises", function (this: OctaveWorld) {
@@ -116,7 +138,7 @@ When("le bot {texte} annonce {texte}", function (this: OctaveWorld, name: string
 });
 type Shown = { notificationsShown: { title: string; onclick?: () => void }[] };
 Then("le système affiche la notification {texte}", async function (this: OctaveWorld, title: string) {
-  await expect.poll(() => this.app.page.evaluate(() => (globalThis as unknown as Shown).notificationsShown.map(item => item.title))).toEqual([title]);
+  await expect.poll(() => this.app.page.evaluate(() => (globalThis as unknown as Shown).notificationsShown.map(item => item.title)), { timeout: 10_000 }).toEqual([title]);
 });
 When("j'ouvre la notification du système", async function (this: OctaveWorld) { await this.app.page.evaluate(() => { (globalThis as unknown as Shown).notificationsShown[0]!.onclick?.(); }); });
 
@@ -127,6 +149,24 @@ When("j'écris {texte} dans le réglage {texte} et j'enregistre", async function
   await panel(this).field(label).fill(value);
   await panel(this).button("Save").click();
   await expect(panel(this).button("Save")).toHaveCount(0);
+});
+When("je tape {texte} dans le réglage {texte} sans l'enregistrer", async function (this: OctaveWorld, value: string, label: string) { await panel(this).field(label).fill(value); });
+When("je tape {texte} dans le réglage {texte} et je valide", async function (this: OctaveWorld, value: string, label: string) {
+  await panel(this).field(label).fill(value);
+  await panel(this).field(label).press("Enter");
+});
+When("je coupe le réglage {texte} au clavier", async function (this: OctaveWorld, label: string) {
+  await panel(this).switch(label).press("Space");
+  await expect(panel(this).switch(label)).not.toBeChecked();
+});
+Then("le réglage {texte} garde le focus", async function (this: OctaveWorld, label: string) {
+  await expect(panel(this).field(label)).toBeEnabled();
+  await expect(panel(this).field(label)).toBeFocused();
+});
+When("je passe au réglage {texte}, et la page enregistre", async function (this: OctaveWorld, label: string) {
+  const kept = this.app.page.waitForResponse(response => response.url().endsWith("/api/bots") && !!response.request().postData()?.includes('"action":"update"'));
+  await panel(this).field(label).focus();
+  await kept;
 });
 When("je règle {texte} sur {texte}", async function (this: OctaveWorld, label: string, value: string) { await panel(this).set(label, value); });
 Then("le réglage {texte} vaut {texte}", async function (this: OctaveWorld, label: string, value: string) { await expect(panel(this).field(label)).toHaveValue(value); });

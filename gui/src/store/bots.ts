@@ -21,6 +21,8 @@ export interface BotsState {
 /** Demandes qui ne changent rien : les autres font relire la fiche du bot. */
 const READS = new Set<BotCall["action"]>(["list", "watch", "get", "memory", "page", "trace", "activity", "notifications", "open"]);
 const RETRY_MS = 1000, MAX_RETRY_MS = 30_000;
+/** Entre deux lectures d'un onglet masqué, ou d'une page sans aucun bot. */
+const REST_MS = 5000;
 
 /** Nom de ce qui a réveillé un bot. L'identifiant d'un événement commence par celui de son automatisation ou de son objectif. */
 export function wakeNamesOf(bot: Bot | undefined): (event: string) => string | undefined {
@@ -57,6 +59,13 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
   const stopping = new Set<string>();
   const seen = <T extends BotSummary>(bot: T): T => stopping.has(bot.id) ? { ...bot, state: "stopped" } : bot;
   let version = 0, client: BotsClient | undefined, watching: AbortController | undefined;
+  /** Dernière révision reçue. Gardée après une panne et d'un client au suivant : la page retrouve ce qui est arrivé entre-temps. */
+  let revision: number | undefined;
+  /** Coupe la demande ou la pause en cours : ce qui réglait le rythme de la veille vient de changer. */
+  let stir = () => {};
+  // Un navigateur ne donne que quelques connexions par serveur, tous onglets compris : une page qu'on ne regarde pas n'en garde pas.
+  const resting = () => !!globalThis.document?.hidden || !state.bots.length;
+  globalThis.document?.addEventListener("visibilitychange", () => stir());
   const notify = () => {
     version++;
     for (const listener of [...listeners]) { try { listener(); } catch { /* Une vue en panne ne bloque pas les autres. */ } }
@@ -94,15 +103,23 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
     for (const bot of followed.keys()) void read(bot);
   }
 
-  /** Suit le service jusqu'à l'arrêt : une liste, puis des attentes longues. Une panne se réessaie de plus en plus lentement. */
+  /**
+   * Suit le service jusqu'à l'arrêt : une liste, puis des attentes longues, ou des lectures espacées quand la page se repose. Une panne se
+   * réessaie de plus en plus lentement ; la première lecture qui la suit n'attend rien, pour effacer l'erreur aussitôt.
+   */
   async function watch(source: BotsClient, stop: AbortSignal): Promise<void> {
-    let revision: number | undefined, delay = RETRY_MS;
+    let delay = RETRY_MS;
     while (!stop.aborted) {
+      const turn = new AbortController(), end = () => turn.abort();
+      const pause = (ms: number) => Promise.race([wait(ms), new Promise<void>(done => { if (turn.signal.aborted) done(); else turn.signal.addEventListener("abort", () => done(), { once: true }); })]);
+      stop.addEventListener("abort", end, { once: true });
+      stir = end;
       try {
         const reply: Omit<BotAnswer<"watch">, "fresh"> & { fresh?: FreshNotification[] } = revision === undefined
-          ? await source.call({ action: "list" }, stop) : await source.call({ action: "watch", revision }, stop);
+          ? await source.call({ action: "list" }, turn.signal)
+          : await source.call({ action: "watch", revision, ...(resting() || state.error !== undefined || state.phase !== "ready" ? { wait: false } : {}) }, turn.signal);
         if (stop.aborted) return;
-        const moved = revision !== reply.revision || state.error !== undefined;
+        const moved = revision !== reply.revision || state.error !== undefined || state.phase !== "ready";
         revision = reply.revision;
         delay = RETRY_MS;
         state.error = undefined;
@@ -110,16 +127,17 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
         listed(reply.bots);
         if (moved) changed();
         if (reply.fresh?.length) onFresh(reply.fresh);
+        if (resting()) await pause(REST_MS);
       } catch (cause) {
         if (stop.aborted) return;
+        if (turn.signal.aborted) continue;
         // Un service d'une version antérieure n'a pas cette adresse : ne pas insister.
         if (state.phase !== "ready" && (statusOf(cause) === 404 || statusOf(cause) === 405)) { state.phase = "absent"; notify(); return; }
         state.error = reason(cause);
-        revision = undefined;
         notify();
-        await wait(delay);
+        await pause(delay);
         delay = Math.min(delay * 2, MAX_RETRY_MS);
-      }
+      } finally { stop.removeEventListener("abort", end); }
     }
   }
 
@@ -157,7 +175,9 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
         const created = (answer as { bot?: Bot }).bot;
         if (created) {
           state.details = { ...state.details, [created.id]: created };
+          const first = !state.bots.length;
           if (!state.bots.some(item => item.id === created.id)) listed([...state.bots, created]);
+          if (first) stir();
         }
         notify();
       }

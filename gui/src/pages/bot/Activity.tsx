@@ -18,10 +18,10 @@ export function Activity({ desk }: { desk: Desk }) {
   const [notes, setNotes] = useState(1);
   const [flows, setFlows] = useState(1);
   /** Relit autant de pages que la vue en montre : une ligne qui change d'état change sur place. */
-  const read = async <T extends { at: string }>(pages: number, load: (before?: string) => Promise<{ items: T[]; more: boolean }>) => {
+  const read = async <T extends { id: string }>(pages: number, load: (before?: string) => Promise<{ items: T[]; more: boolean }>) => {
     const items: T[] = [];
     let more = true;
-    for (let page = 0; page < pages && more; page++) { const reply = await load(items.at(-1)?.at); items.push(...reply.items); more = reply.more && reply.items.length > 0; }
+    for (let page = 0; page < pages && more; page++) { const reply = await load(items.at(-1)?.id); items.push(...reply.items); more = reply.more && reply.items.length > 0; }
     return { items, more };
   };
   const notices = useBotData(bots, `${bot.id}/${notes}`, () => read(notes, before => bots.call({ action: "notifications", bot: bot.id, ...(before ? { before } : {}) })));

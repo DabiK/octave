@@ -28,6 +28,16 @@ export class BotPanelPage {
   /** Grand titre de la vue : ce qui compte, puis ce qu'il reste à faire. */
   get headline(): Locator { return this.root.getByRole("heading", { level: 2 }); }
   get alert(): Locator { return this.root.getByRole("alert"); }
+  /** Fait défiler une liste par pages, jusqu'à la dernière. */
+  async toTheEnd(more: string): Promise<void> {
+    const button = this.button(more), rows = this.root.getByRole("listitem");
+    await button.waitFor();
+    while (await button.count()) {
+      const before = await rows.count();
+      await button.click();
+      await expect.poll(() => rows.count()).toBeGreaterThan(before);
+    }
+  }
 
   // ---------------------------------------------------------------- Décisions
   get decisions(): Locator { return this.root.getByRole("region", { name: "Waiting for you" }); }
@@ -54,7 +64,10 @@ export class BotPanelPage {
   factButton(text: string, name: string): Locator { return this.fact(text).getByRole("button", { name, exact }); }
   get mind(): Locator { return this.root.getByRole("region", { name: "Always in mind" }); }
   get room(): Locator { return this.mind.getByRole("img", { name: /tokens used$/ }); }
-  form(name: string): Locator { return this.root.getByRole("form", { name, exact }); }
+  form(name: string | RegExp): Locator { return this.root.getByRole("form", typeof name === "string" ? { name, exact } : { name }); }
+  /** Texte d'un souvenir qu'on ajoute, tant qu'il n'est pas enregistré. */
+  get newFact(): Locator { return this.root.getByRole("textbox", { name: /^What should .* remember/ }); }
+  get correction(): Locator { return this.form("What is true now").getByRole("textbox", { name: "What is true now" }); }
   async confirm(name: string): Promise<void> { await this.root.getByRole("group", { name, exact }).getByRole("button", { name, exact }).click(); }
   confirmation(name: string): Locator { return this.root.getByRole("group", { name, exact }); }
 
@@ -72,10 +85,13 @@ export class BotPanelPage {
     if (await title.getAttribute("aria-expanded") !== "true") await title.click();
   }
   get secret(): Locator { return this.root.getByRole("region", { name: "Hook secret" }); }
+  get newGoal(): Locator { return this.form("New goal").getByLabel("Goal", { exact: true }); }
 
   // ---------------------------------------------------------------- Activité, réglages
-  notice(title: string): Locator { return this.root.getByRole("list", { name: "Notifications" }).getByRole("listitem").filter({ hasText: title }); }
-  flow(text: string): Locator { return this.root.getByRole("list", { name: "In and out" }).getByRole("listitem").filter({ hasText: text }); }
+  get notices(): Locator { return this.root.getByRole("list", { name: "Notifications" }).getByRole("listitem"); }
+  notice(title: string): Locator { return this.notices.filter({ hasText: title }); }
+  get flows(): Locator { return this.root.getByRole("list", { name: "In and out" }).getByRole("listitem"); }
+  flow(text: string): Locator { return this.flows.filter({ hasText: text }); }
   field(label: string): Locator { return this.root.getByLabel(label, { exact }); }
   /** Heure ou nombre, gardé en quittant le champ : attend la réponse du service, qu'un rechargement couperait. */
   async set(label: string, value: string): Promise<void> {

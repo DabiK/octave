@@ -1,5 +1,5 @@
 // Étapes de la mémoire d'un bot et de ses passages de consolidation.
-import { Then, When } from "@cucumber/cucumber";
+import { Given, Then, When } from "@cucumber/cucumber";
 import type { DataTable } from "@cucumber/cucumber";
 import { expect } from "playwright/test";
 import { fakeBots } from "../support/fake-bots.ts";
@@ -45,7 +45,47 @@ When("je le corrige en {texte}", async function (this: OctaveWorld, text: string
   await form.getByRole("button", { name: "Save" }).click();
   current.set(this, text);
 });
-Then("la correction saisie reste {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).form("What is true now").getByRole("textbox", { name: "What is true now" })).toHaveValue(text); });
+Then("la correction saisie reste {texte}", async function (this: OctaveWorld, text: string) { await expect(panel(this).correction).toHaveValue(text); });
+When("je commence à le corriger en {texte}", async function (this: OctaveWorld, text: string) {
+  await panel(this).factButton(subject(this), "Correct").click();
+  await panel(this).correction.fill(text);
+});
+Then("je peux continuer à écrire la correction", async function (this: OctaveWorld) { await expect(panel(this).correction).toBeFocused(); });
+When("je commence à ajouter le souvenir {texte}", async function (this: OctaveWorld, text: string) {
+  await panel(this).button("Add a memory").click();
+  await panel(this).newFact.fill(text);
+});
+Then("le souvenir en cours d'ajout reste {texte}", async function (this: OctaveWorld, text: string) {
+  await expect(panel(this).newFact).toHaveValue(text);
+  await expect(panel(this).newFact).toBeFocused();
+});
+When("le bot {texte} note {texte}", async function (this: OctaveWorld, name: string, text: string) {
+  const read = this.app.page.waitForResponse(response => response.url().endsWith("/api/bots") && !!response.request().postData()?.includes('"action":"memory"'));
+  fakeBots(this).learn(name, [text]);
+  await read;
+});
+When("le bot {texte} note {int} faits d'un coup", async function (this: OctaveWorld, name: string, count: number) {
+  fakeBots(this).learn(name, Array.from({ length: count }, (_, i) => `Fait noté ${i + 1}.`));
+  await expect(panel(this).fact(`Fait noté ${count}.`)).toBeVisible();
+});
+When("j'ouvre l'adresse du souvenir {texte} du bot {texte}", async function (this: OctaveWorld, text: string, name: string) {
+  const { bot, facts } = fakeBots(this).named(name);
+  current.set(this, text);
+  await this.app.visit(`/sessions/${bot.sessionId}/bot/memory/${facts.find(fact => fact.text === text)!.id}`);
+});
+When("j'ouvre {texte} depuis ce passage", async function (this: OctaveWorld, text: string) {
+  current.set(this, text);
+  await panel(this).change(text).getByRole("button", { name: "Open", exact: true }).click();
+});
+Then("ce souvenir est ouvert sous mes yeux", async function (this: OctaveWorld) {
+  await expect(panel(this).detail(subject(this), "From")).toBeVisible();
+  await expect(panel(this).detail(subject(this), "From")).toBeInViewport();
+});
+When("je demande tous ses souvenirs, jusqu'au dernier", async function (this: OctaveWorld) {
+  await panel(this).button(/^Show all/).click();
+  await panel(this).toTheEnd("Show more");
+});
+Then("sa mémoire liste {int} souvenirs", async function (this: OctaveWorld, count: number) { await expect(panel(this).facts).toHaveCount(count); });
 When("j'ajoute le souvenir {texte} sur {texte}", async function (this: OctaveWorld, text: string, about: string) {
   await panel(this).button("Add a memory").click();
   const form = panel(this).root.getByRole("form", { name: /^What should .* remember/ });
@@ -66,6 +106,9 @@ Then("l'essentiel occupe plus de place qu'avant", async function (this: OctaveWo
 
 Then("le passage a gardé ces changements :", async function (this: OctaveWorld, table: DataTable) {
   for (const [text, says] of table.raw()) await expect(panel(this).change(text!)).toContainText(says!);
+});
+Given("un passage du bot {texte} n'a pas su lire :", function (this: OctaveWorld, name: string, table: DataTable) {
+  fakeBots(this).misread(name, table.raw().map(([op, reason]) => ({ op: op!, reason: reason! })));
 });
 When("je choisis le passage {texte}", async function (this: OctaveWorld, name: string) { await panel(this).pass(name).click(); });
 When("le passage du bot {texte} se termine", function (this: OctaveWorld, name: string) { fakeBots(this).finishPass(name); });

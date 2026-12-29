@@ -34,6 +34,13 @@ export class BotsPage {
   get title(): Locator { return this.page.getByRole("main").getByRole("heading", { level: 1 }); }
   /** Dans une fenêtre étroite, le nom du bot ouvre la liste des autres. */
   get switcher(): Locator { return this.page.getByRole("main").getByRole("combobox", { name: "Switch bot" }); }
+  /** Dans une fenêtre étroite, sans barre latérale, l'en-tête d'une session ordinaire mène aux bots. */
+  get narrowMenu(): Locator { return this.page.getByRole("main").getByRole("combobox", { name: "Open a bot" }); }
+  /** Une option porte aussi le nombre de décisions qui attendent. */
+  async pickNarrow(name: string): Promise<void> {
+    const option = this.narrowMenu.locator("option", { hasText: name });
+    await this.narrowMenu.selectOption((await option.getAttribute("value"))!);
+  }
   get openPanel(): Locator { return this.page.getByRole("button", { name: /^Open bot panel/ }); }
   /** Zone qui remplace la conversation d'un bot arrêté, en panne ou qui se réveille. */
   get door(): Locator { return this.page.getByRole("region", { name: "Conversation" }); }

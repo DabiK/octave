@@ -48,7 +48,7 @@ const either = <T, K extends keyof T & string>(key: K, forms: Record<T[K] & stri
   const name = record(value)[key];
   return typeof name === "string" && Object.hasOwn(forms, name) ? forms[name as T[K] & string](value) : refuse();
 };
-const only = <T extends string>(value: T): Read<T> => found => found === value ? value : refuse();
+const only = <T extends string | true>(value: T): Read<T> => found => found === value ? value : refuse();
 
 const state = word<BotState>({ stopped: true, starting: true, idle: true, working: true, error: true });
 const kindOfFact = word<FactKind>({ preference: true, decision: true, fact: true, lesson: true, person: true });
@@ -90,7 +90,7 @@ const pass = shape<BotPass>({
 });
 
 const goal = shape<BotGoal>({
-  title: text, why: text, doneWhen: text, deadline: maybe(text), limits: maybe(text), review: word<GoalReview>({ daily: true, weekly: true, monthly: true }), budget: number,
+  title: text, why: text, doneWhen: text, deadline: maybe(text), limits: maybe(text), review: word<GoalReview>({ daily: true, weekly: true, monthly: true }), budget: number, fromOutside: maybe(only(true)),
   id: text, status: word<GoalStatus>({ proposed: true, active: true, waiting: true, paused: true, claimed: true, done: true, dropped: true }), createdAt: text,
   nextStep: maybe(shape<{ text: string; at?: string }>({ text, at: maybe(text) })), waitingFor: maybe(text), nextReviewAt: maybe(text), used: number, stalled: number,
   log: list(shape<BotGoal["log"][number]>({ at: text, kind: word<BotGoal["log"][number]["kind"]>({ evidence: true, step: true, review: true, status: true }), text, source: maybe(text) })),
@@ -102,7 +102,7 @@ const trigger = either<AutomationTrigger, "type">("type", {
   hook: shape<Extract<AutomationTrigger, { type: "hook" }>>({ type: only("hook"), url: text }),
 });
 const automation = shape<BotAutomation>({
-  id: text, name: text, instruction: text, trigger, enabled: flag, createdBy: word<BotAutomation["createdBy"]>({ owner: true, agent: true }),
+  id: text, name: text, instruction: text, trigger, enabled: flag, createdBy: word<BotAutomation["createdBy"]>({ owner: true, agent: true }), fromOutside: maybe(only(true)),
   nextAt: maybe(text), lastAt: maybe(text), lastResult: maybe(word<"delivered" | "failed">({ delivered: true, failed: true })),
 });
 

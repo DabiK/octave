@@ -48,3 +48,29 @@ Fonctionnalité: Activité d'un bot
     Alors le système affiche la notification « Migration finished »
     Quand j'ouvre la notification du système
     Alors la vue « Goals » du bot est affichée
+
+  Scénario: remonter jusqu'aux plus anciennes nouvelles
+    Étant donné le bot « Nestor » a gardé 120 vieilles nouvelles et autant de vieilles demandes
+    Et la vue « Activity » du bot « Nestor » ouverte
+    Quand je remonte ses notifications et son trafic jusqu'au début
+    Alors le panneau liste 124 notifications et 127 lignes de trafic
+
+  Scénario: un onglet masqué ne garde pas de connexion, et ses notifications arrivent quand même
+    Étant donné une fenêtre qui n'est pas regardée, avec les notifications du système permises
+    Et l'interface ouverte sur la session
+    Alors la page attend le prochain changement auprès du service des bots
+    Quand l'onglet est masqué
+    Alors la page interroge le service des bots sans rien laisser en attente
+    Quand le bot « Nestor » annonce « Migration finished »
+    Alors le système affiche la notification « Migration finished »
+    Quand l'onglet est de nouveau affiché
+    Alors la page attend le prochain changement auprès du service des bots
+
+  Scénario: une notification arrivée pendant une panne du service s'affiche à son retour
+    Étant donné une fenêtre qui n'est pas regardée, avec les notifications du système permises
+    Et l'interface ouverte sur la session
+    Alors la page attend le prochain changement auprès du service des bots
+    Quand le service des bots tombe
+    Et le bot « Nestor » annonce « Migration finished »
+    Et le service des bots revient
+    Alors le système affiche la notification « Migration finished »
