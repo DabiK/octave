@@ -202,10 +202,11 @@ function source(texts: readonly string[], near: readonly string[] = []): Source 
     const cased = digitsOf(raw.normalize("NFC")), text = cased.toLowerCase();
     // L'original aussi : une adresse ou un nom s'y lit tel quel.
     found.text += `${text}\n${raw.normalize("NFC").toLowerCase()}\n`;
-    const own = measures(cased, true);
+    const glued = [...raw.matchAll(GLUED)].map(([, count, letter]) => ({ count: digits(amount(count!)), units: LETTER[letter!]!, key: number(count!.replace(",", ".")) }));
+    const own = [...measures(cased, true), ...glued];
     for (const { count, units } of own) for (const unit of units) measured(count, unit);
     halves(text, found, measured);
-    for (const [, count, letter] of raw.matchAll(GLUED)) { keys.add(number(count!.replace(",", "."))); for (const unit of LETTER[letter!]!) measured(digits(amount(count!)), unit); }
+    for (const { key } of glued) keys.add(key);
     // Quinze jours, une quinzaine : deux semaines. Une semaine compte sept jours.
     const said = own.flatMap(({ count, units }) => units.includes("week") ? [count] : []);
     if (own.some(({ count, units }) => (count === "14" || count === "15") && units.includes("day"))) { keys.add("n:2"); measured("2", "week"); }
