@@ -48,7 +48,7 @@ import { NotFound } from "../pages/NotFound.tsx";
 import { navigate } from "./history.ts";
 import { useOtherSession, usePageRoute } from "./session-route.ts";
 import type { BotPanel as Panel, Route, SessionRoute } from "./route.ts";
-import { doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
+import { botOf, doorRoute, talkRoute, useBotDoor } from "./bot-door.ts";
 import type { ComponentChildren } from "preact";
 import { wakeNamesOf, type BotsStore } from "../store/bots.ts";
 import type { BotPanelControl } from "../preferences/bot-panel.ts";
@@ -165,7 +165,11 @@ export function App(props: Props) {
     navigate(target && target === sessionId && connection.phase === "live" ? talkRoute(target, next) : doorRoute(id, next));
   };
   const preferred = (): Panel | undefined => { const view = botPanel.get(); return view && { view }; };
+  // Une réponse tardive agit sur l'adresse du moment, pas sur celle du geste.
+  const latest = useRef({ route, bot });
+  latest.current = { route, bot };
   const openPanel = (next: Panel | undefined, replace = false) => {
+    const { route, bot } = latest.current;
     if (!bot) return;
     botPanel.set(next?.view);
     // Pendant que la conversation s'ouvre, changer de vue ne l'annule pas.
@@ -173,6 +177,10 @@ export function App(props: Props) {
     else navigate(doorRoute(bot.id, next), { replace, automatic: true });
   };
   const newBot = () => navigate({ page: "new-bot" });
+  // Bot de l'adresse, gardé après sa suppression : elle ramène à l'accueil, sauf si la personne est déjà partie ailleurs.
+  const place = useRef<{ route: Route; bot?: string }>({ route }), here = botOf(route, bots.state.sessions).id;
+  if (here || place.current.route !== route) place.current = { route, bot: here };
+  const leave = (id: string) => { if (place.current.bot === id) (launcher ? openHome : returnToSession)(); };
   const botButton = useRef<HTMLButtonElement>(null), panelShown = useRef(false);
   useLayoutEffect(() => {
     if (panelShown.current && !panel && bot && document.activeElement === document.body) botButton.current?.focus({ preventScroll: true });
@@ -188,7 +196,7 @@ export function App(props: Props) {
   const botPage = route.page === "new-bot" && launcher && bots.state.phase !== "absent"
     ? <NewBot bots={bots} store={store} client={client} defaults={home?.defaults} onCreated={id => openBot(id)} />
     : route.page === "bot" && launcher && bot ? <Door bot={bot} busy={door.busy} failure={door.failure} onOpen={door.open} onModel={() => openPanel({ view: "settings" })}
-      onRemove={async () => { await bots.call({ action: "remove", bot: bot.id }); openHome(); }}
+      onRemove={async () => { await bots.call({ action: "remove", bot: bot.id }); leave(bot.id); }}
       header={<header class="topbar session-bar"><div class="session-tools">{botTools}<div class="panel-actions">{botOpener}</div></div></header>} />
     : (route.page === "bot" || route.page === "new-bot") && bots.state.phase === "loading" ? <div class="empty" role="status">{bots.state.error ?? "Reading…"}</div> : undefined;
   return <div class="app">
@@ -206,7 +214,7 @@ export function App(props: Props) {
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       <div class={`stage${bot && panel && !onboarding ? " with-panel" : ""}`}>
       <WakeNames.Provider value={wakeNames}>
-      <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
+      <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} botMenu={botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
         offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
@@ -215,7 +223,7 @@ export function App(props: Props) {
       {bot && panel && launcher && !onboarding && <Boundary name="Bot panel" key={bot.id}>
         <BotPanel bots={bots} summary={bot} panel={panel} launcher={launcher} store={store} client={client} defaults={home?.defaults} onGo={openPanel}
           onTalk={() => { if (innerWidth < 1080) openPanel(undefined); requestAnimationFrame(() => document.getElementById("message")?.focus()); }}
-          onClose={() => openPanel(undefined)} onRemoved={launcher ? openHome : returnToSession} />
+          onClose={() => openPanel(undefined)} onRemoved={() => leave(bot.id)} />
       </Boundary>}
       </div>
   </div>;
@@ -223,11 +231,11 @@ export function App(props: Props) {
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener }: Props & {
+  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener, botMenu }: Props & {
   /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
   owner?: string;
   /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
-  bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren;
+  bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren; /** Accès aux bots quand la barre latérale n'a pas la place. */ botMenu?: ComponentChildren;
   fileDrafts: Map<string, FileDraft>;
   route: Route; home?: HomeData; homeError?: string; readHome(): void; onboarding?: OnboardingStep; setOnboarding(start: OnboardingStep | undefined): void; offered: { current: boolean }; justSetUp: boolean; onSetUp(): void;
   tip?: TipNumber; setTip(tip: TipNumber | undefined): void; onIntroduction(): void; onCloseIntroduction(): void;
@@ -349,6 +357,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       )}
       {page === "home" && launcher && (
         <main class="main">
+          {botMenu && <div class="home-bots">{botMenu}</div>}
           <Boundary name="Home">
             <Home launcher={launcher} client={client} home={home} settings={state.settings} error={homeError} onRefresh={readHome} justSetUp={justSetUp} />
           </Boundary>
@@ -426,7 +435,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   {tip === 1 && state.cellCount > 0 && <Tip number={1} onEnd={endTips} onNext={() => { setTip(2); openView("variables", "main"); }} />}
                   {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
-                  <Composer key={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                  <Composer key={sessionId} sessionId={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
                 </Boundary>
               )}

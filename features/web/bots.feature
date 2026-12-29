@@ -227,3 +227,9 @@ Fonctionnalité: Bots persistants
     Et je crée le bot « Iris »
     Alors la conversation du bot « Iris » est ouverte
     Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre
+
+  Scénario: sur un téléphone, les bots s'ouvrent même sans projet
+    Étant donné l'app ouverte sans projet, avec le bot « Nestor » qui travaille depuis deux semaines
+    Et la fenêtre passe à 420 pixels de large
+    Quand je choisis le bot « Nestor » dans l'en-tête de la session
+    Alors la conversation du bot « Nestor » est ouverte

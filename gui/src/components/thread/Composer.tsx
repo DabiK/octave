@@ -18,10 +18,10 @@ import { completeCommand, findCommand, parseSlash, suggestCommands } from "../..
 import type { SlashCommand } from "../../lib/commands.ts";
 
 /** Zone de saisie : envoie au repos, réoriente pendant un tour, met en attente hors ligne, arrête le tour et exécute les commandes « / ». */
-export function Composer({ engine, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
+export function Composer({ engine, sessionId, bot, state, connection, client, onBtw, onSteered, takeReturnedSteers, takeDrafts }: { engine: string; /** Connue par l'adresse avant la réponse du moteur. */ sessionId?: string; /** Bot dont c'est la conversation. */ bot?: string; state: AppState; connection: ConnectionStatus; client: EngineClient;
   onBtw(): void; onSteered?(text: string): void; takeReturnedSteers?(): string[]; takeDrafts?(): string[] }) {
   const session = state.session;
-  const draft = useDraft(session?.id, bot);
+  const draft = useDraft(session?.id ?? sessionId, bot);
   const [waiting, setWaiting] = useState<"send" | "steer" | "queued" | "command">();
   // `raw` : texte d'une commande inconnue, que l'avis offre d'envoyer tel quel (« /tmp est plein » est un message),
   // tant que la saisie n'a pas changé.

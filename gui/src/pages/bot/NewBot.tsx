@@ -32,7 +32,7 @@ export function NewBot({ bots, store, client, defaults, onCreated }: { bots: Bot
   const create = async () => {
     if (!ready) return;
     const reply = await act.run("create", { action: "create", settings: { name: name.trim(), ...(soul.trim() ? { soul: soul.trim() } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } });
-    if (reply) onCreated(reply.bot.id);
+    if (reply && act.here()) onCreated(reply.bot.id);
   };
   return (
     <section class="birth" aria-label="New bot">

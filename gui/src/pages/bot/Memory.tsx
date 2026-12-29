@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { arrive, Confirm, Heading, Pending, Refusal, Say } from "../../components/bots/parts.tsx";
+import { arrive, Confirm, Fields, Heading, Pending, Refusal, Say } from "../../components/bots/parts.tsx";
 import { Markdown } from "../../components/content/Markdown.tsx";
 import { Back, Search } from "../../components/content/icons.tsx";
 import { allFacts, useBotAct, useBotData } from "../../hooks/use-bots.ts";
@@ -87,7 +87,7 @@ export function Memory({ desk }: { desk: Desk }) {
   const words = (id: string) => { const fact = [...known ?? [], ...hits ?? []].find(value => value.id === id); return fact && { text: fact.text, sub: `${fact.subject} · ${trustOf(fact.trust, bot.name)}` }; };
   const forget = async (fact: BotFact) => {
     memoryMap.fall(fact.id);
-    if (await act.run("forget", { action: "fact", bot: bot.id, id: fact.id, do: "forget" })) { setForgotten(fact); open(undefined); }
+    if (await act.run("forget", { action: "fact", bot: bot.id, id: fact.id, do: "forget" })) { setForgotten(fact); if (act.here()) open(undefined); }
     else memoryMap.light(fact.id, true);
   };
 
@@ -101,6 +101,7 @@ export function Memory({ desk }: { desk: Desk }) {
       const from = button.getBoundingClientRect(), saved = await act.run("save", { action: "remember", bot: bot.id, ...fact });
       if (!saved) return;
       setAdding(undefined);
+      if (!act.here()) return;
       setAdded({ id: saved.fact.id, from });
       open(saved.fact.id);
     }} />;
@@ -225,7 +226,7 @@ function FactDetail({ fact, desk, trace, act, subjects, onOpen, onForget }: {
       const saved = await act.run("save", { action: "remember", bot: bot.id, id: fact.id, ...next });
       if (!saved) return;
       setTyped(undefined);
-      go({ view: "memory", item: saved.fact.id, ...(panel.subject ? { subject: panel.subject } : {}) }, true);
+      if (act.here()) go({ view: "memory", item: saved.fact.id, ...(panel.subject ? { subject: panel.subject } : {}) }, true);
       memoryMap.ring(saved.fact.id);
     }} /></div>
   );
@@ -242,7 +243,7 @@ function FactDetail({ fact, desk, trace, act, subjects, onOpen, onForget }: {
       <Refusal act={act} />
       {erasing ? <Confirm text="Erase this memory, its page and the conversation excerpt it came from? This cannot be undone." yes="Erase permanently" busy={act.busy !== undefined} onNo={() => setErasing(false)} onYes={async () => {
         memoryMap.fall(fact.id);
-        if (await change("erase", "erase")) go({ view: "memory", ...(panel.subject ? { subject: panel.subject } : {}) }, true);
+        if (await change("erase", "erase") && act.here()) go({ view: "memory", ...(panel.subject ? { subject: panel.subject } : {}) }, true);
       }} /> : <div class="fact-actions">
         {active && <button type="button" class="btn" onClick={() => { act.clear(); setTyped({ text: fact.text, subject: fact.subject, kind: fact.kind }); }}>Correct</button>}
         {active && <button type="button" class="btn" disabled={act.busy !== undefined} onClick={async () => { if (await change("essential", kept ? "demote" : fact.essential === "proposed" ? "accept" : "promote")) memoryMap.ring(fact.id); }}>{kept ? "No longer keep in mind" : "Keep always in mind"}</button>}
@@ -264,6 +265,7 @@ function FactForm({ title, typed, subjects, save, note, act, onTyped, onSave, on
   const ready = text.trim() !== "" && about.trim() !== "" && act.busy === undefined;
   return (
     <form class="sheet" aria-label={title} onSubmit={event => { event.preventDefault(); if (ready) void onSave({ text: text.trim(), subject: about.trim(), kind }, button.current!); }}>
+      <Fields busy={act.busy === "save"}>
       <label class="name">{title}<textarea ref={input} value={text} placeholder="One sentence, one fact." onInput={event => put({ text: event.currentTarget.value })} /></label>
       <div class="sentence">
         <select class="pick" aria-label="Kind of memory" value={kind} onChange={event => put({ kind: event.currentTarget.value as FactKind })}>{Object.entries(KINDS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
@@ -273,6 +275,7 @@ function FactForm({ title, typed, subjects, save, note, act, onTyped, onSave, on
       {note && <p class="upcoming">{note}</p>}
       <Refusal act={act} name="save" />
       <div class="sheet-foot"><button ref={button} type="submit" class="btn primary" disabled={!ready}>{act.busy === "save" ? "Saving…" : save}</button><button type="button" class="btn" onClick={() => { act.clear(); onCancel(); }}>Cancel</button></div>
+      </Fields>
     </form>
   );
 }

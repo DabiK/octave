@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { arrive, Confirm, Heading, Refusal, Say } from "../../components/bots/parts.tsx";
+import { arrive, Confirm, Fields, Heading, Refusal, Say, useRegain } from "../../components/bots/parts.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import { useKept } from "../../hooks/use-kept.ts";
 import type { BotAct } from "../../hooks/use-bots.ts";
@@ -25,14 +25,16 @@ export function Goals({ desk }: { desk: Desk }) {
   const order = [...open].sort((a, b) => Number(asks(b)) - Number(asks(a)));
   const save = async (definition: GoalDefinition, id?: string) => {
     const reply = await act.run("save", { action: "goal", bot: bot.id, ...(id ? { id } : {}), definition });
-    if (reply) go({ view: "goals", item: reply.goal.id }, true);
+    if (reply && act.here()) go({ view: "goals", item: reply.goal.id }, true);
     return !!reply;
   };
+  const root = useRef<HTMLDivElement>(null);
+  useRegain(draft ? 1 : 0, () => root.current?.querySelector<HTMLElement>(".goals [aria-expanded=true]") ?? root.current?.querySelector<HTMLElement>(".hero-actions .btn"));
   const form = draft && <GoalForm title="New goal" save="Create goal" draft={draft} onDraft={setDraft} act={act} onCancel={() => setDraft(undefined)} onSave={async definition => { if (await save(definition)) setDraft(undefined); }} />;
   const button = !draft && <button type="button" class="btn primary" onClick={() => { act.clear(); setDraft(written()); }}>New goal</button>;
   const card = (goal: BotGoal) => <Goal key={goal.id} goal={goal} desk={desk} act={act} open={goal.id === panel.item} onToggle={() => go({ view: "goals", ...(goal.id === panel.item ? {} : { item: goal.id }) }, true)} onSave={definition => save(definition, goal.id)} />;
   return (
-    <div class="bot-page single">
+    <div class="bot-page single" ref={root}>
       {open.length ? <Say first={`${plural(under, "goal")} under way.`} second={waiting ? `${waiting} for you to decide.` : "Nothing waits for you."}><div class="hero-actions">{button}</div></Say>
         : <Say first={ended.length ? "Nothing under way." : "No goal yet."} second="Give it something to move forward."><p class="lead">You say when it is done. {bot.name} works on it between your visits and shows its evidence.</p><div class="hero-actions">{button}</div></Say>}
       {form}
@@ -105,6 +107,7 @@ function GoalForm({ title, save, draft, act, onDraft, onSave, onCancel }: { titl
       const { deadline: until, limits, ...rest } = draft;
       void onSave({ ...rest, title: rest.title.trim(), why: rest.why.trim(), doneWhen: rest.doneWhen.trim(), ...(until ? { deadline: until } : {}), ...(limits?.trim() ? { limits: limits.trim() } : {}) });
     }}>
+      <Fields busy={act.busy === "save"}>
       <h3>{title}</h3>
       <label class="name">Goal<input class="field" ref={first} value={draft.title} placeholder="One sentence" onInput={event => set({ title: event.currentTarget.value })} /></label>
       <label class="name">Why it matters<input class="field" value={draft.why} placeholder="Optional. What it changes for you" onInput={event => set({ why: event.currentTarget.value })} /></label>
@@ -117,6 +120,7 @@ function GoalForm({ title, save, draft, act, onDraft, onSave, onCancel }: { titl
       </details>
       <Refusal act={act} name="save" />
       <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{act.busy === "save" ? "Saving…" : save}</button><button type="button" class="btn" onClick={() => { act.clear(); onCancel(); }}>Cancel</button></div>
+      </Fields>
     </form>
   );
 }

@@ -31,6 +31,8 @@ export function useBotAct(bots: BotsStore) {
   return {
     busy, error,
     clear: () => setError(undefined),
+    /** Faux quand la personne a quitté la vue pendant l'appel : la réponse ne l'y ramène pas. */
+    here: () => alive.current,
     async run<A extends BotCall["action"]>(name: string, request: CallOf<A>): Promise<BotAnswer<A> | undefined> {
       setBusy(name);
       setError(undefined);

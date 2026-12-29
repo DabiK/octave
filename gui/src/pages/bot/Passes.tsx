@@ -100,7 +100,7 @@ export function Passes({ desk }: { desk: Desk }) {
   const map = <MemoryMap bot={bot.id} lights={lights} topics={groups} says={words} onOpen={id => go({ view: "memory", item: id })} />;
   const start = async (kind: PassKind) => {
     const reply = await act.run("run", { action: "consolidate", bot: bot.id, kind });
-    if (reply) go({ view: "passes", item: reply.pass.id }, true);
+    if (reply && act.here()) go({ view: "passes", item: reply.pass.id }, true);
   };
   const launch = <RunPass busy={act.busy !== undefined || !!running} onRun={kind => void start(kind)} />;
   const next = <p class="sub">{upcoming(bot, now, zone)}</p>;
@@ -120,7 +120,7 @@ export function Passes({ desk }: { desk: Desk }) {
   return (
     <div class="bot-page">
       <div class="bot-hero">{map}<Say first={first} second={second}>
-        <p class="lead" role={status === "running" ? "status" : undefined}>{status === "undone" ? "The next pass starts from there." : pass.summary || (status === "running" ? "You can keep working. The result appears here." : "")}</p>
+        <p class="lead" role={status === "running" ? "status" : undefined}>{status === "undone" ? "The next pass starts from there." : (ops.length ? pass.summary : pass.summary.replace(/^Nothing to change\.\s*/, "")) || (status === "running" ? "You can keep working. The result appears here." : "")}</p>
         {status !== "running" && <p class="sub">{kind.name}, {inline(when)} at {time(pass.startedAt, zone)}{took !== undefined ? `. It took ${formatDuration(took)}` : ""}{pass.cost ? ` and $${pass.cost < 0.01 ? "0.01 at most" : pass.cost.toFixed(2)}` : ""}.</p>}
         <div class="hero-actions">
           {status === "done" && ops.length > 0 && <button type="button" class="btn primary" onClick={event => { event.currentTarget.closest(".bot-body")?.scrollTo({ top: 0, behavior: "smooth" }); replay(pass); }}>Replay it</button>}

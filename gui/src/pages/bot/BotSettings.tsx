@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { BotModel } from "../../components/bots/BotModel.tsx";
-import { Confirm, Refusal, Switch } from "../../components/bots/parts.tsx";
+import { arrive, Confirm, Fields, Refusal, Switch, useRegain } from "../../components/bots/parts.tsx";
 import { ModelPicker } from "../../components/providers/ModelPicker.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
 import { forgetKept, useKept } from "../../hooks/use-kept.ts";
@@ -103,7 +103,7 @@ function Draft({ kept, label, value, long, max, placeholder, act, name, onSave }
   const back = () => { if (document.activeElement === document.body || document.activeElement?.closest("form") === input.current?.form) input.current?.focus({ preventScroll: true }); };
   const field = { ref: input, "aria-label": label, value: shown, maxLength: max, placeholder, onInput: (event: { currentTarget: { value: string } }) => setDraft(event.currentTarget.value === value ? undefined : event.currentTarget.value) };
   return (
-    <form class={`draft ${long ? "long" : ""}`} onSubmit={async event => { event.preventDefault(); if (ready) { if (await onSave(long ? shown : shown.trim())) setDraft(undefined); back(); } }}>
+    <form class={`draft ${long ? "long" : ""}`} onSubmit={async event => { event.preventDefault(); if (ready) { const sent = shown; if (await onSave(long ? sent : sent.trim())) setDraft(now => now === sent ? undefined : now); back(); } }}>
       {long ? <textarea {...field} /> : <input class="field" autocomplete="off" {...field} />}
       {dirty && <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>Save</button><button type="button" class="btn" onClick={() => { setDraft(undefined); act.clear(); back(); }}>Cancel</button><span class="sub">{shown.length > max * 0.9 && long ? `${(max - shown.length).toLocaleString("en-US")} characters left` : "Not saved yet"}</span></div>}
       <Refusal act={act} name={name} />
@@ -158,11 +158,12 @@ function FolderRow({ kept, folder, act, pick, onSave }: { kept: string; folder: 
 function Channels({ desk, act }: { desk: Desk; act: BotAct }) {
   const { bot } = desk;
   const [form, setForm] = useKept<Address>(`${bot.id}/channel`);
-  const [removing, setRemoving] = useState<string>();
+  const [removing, setRemoving] = useState<string>(), root = useRef<HTMLDivElement>(null);
+  useRegain(form ? 1 : 0, () => root.current?.querySelector<HTMLElement>(".btn"));
   const save = async (channel: { id?: string; name: string; url: string; enabled: boolean }) => !!await act.run("channel", { action: "channel", bot: bot.id, ...channel });
   const sheet = (initial?: BotChannel) => form && <ChannelForm initial={initial} typed={form} onTyped={setForm} act={act} onCancel={() => setForm(undefined)} onSave={async channel => { if (await save(channel)) setForm(undefined); }} />;
   return (
-    <div class="channels">
+    <div class="channels" ref={root}>
       <Row name="Destinations" sub="Where its messages can go. A webhook receives a JSON POST.">{(!form || form.id) && <button type="button" class="btn" onClick={() => { act.clear(); setForm({ name: "", url: "" }); }}>Add a webhook</button>}</Row>
       {!form?.id && sheet()}
       <ul aria-label="Destinations">{bot.channels.map(channel => form?.id === channel.id ? <li key={channel.id}>{sheet(channel)}</li> : (
@@ -181,14 +182,17 @@ function Channels({ desk, act }: { desk: Desk; act: BotAct }) {
 /** Destination en cours de saisie. Sans `id`, une nouvelle. */
 interface Address { id?: string; name: string; url: string }
 function ChannelForm({ initial, typed, act, onTyped, onSave, onCancel }: { initial?: BotChannel; typed: Address; act: BotAct; onTyped(change: (now: Address) => Address): void; onSave(channel: { id?: string; name: string; url: string; enabled: boolean }): Promise<void>; onCancel(): void }) {
-  const { name, url } = typed;
+  const { name, url } = typed, first = useRef<HTMLInputElement>(null);
+  useEffect(() => arrive(first.current), []);
   const ready = !!name.trim() && !!url.trim() && act.busy === undefined;
   return (
     <form class="sheet" aria-label={initial ? `Edit ${initial.name}` : "New destination"} onSubmit={event => { event.preventDefault(); if (ready) void onSave({ ...(initial ? { id: initial.id } : {}), name: name.trim(), url: url.trim(), enabled: initial?.enabled ?? true }); }}>
-      <label class="name">Name<input class="field" value={name} placeholder="Support desk" onInput={event => { const { value } = event.currentTarget; onTyped(now => ({ ...now, name: value })); }} /></label>
+      <Fields busy={act.busy === "channel"}>
+      <label class="name">Name<input class="field" ref={first} value={name} placeholder="Support desk" onInput={event => { const { value } = event.currentTarget; onTyped(now => ({ ...now, name: value })); }} /></label>
       <label class="name">Address<input class="field" type="url" value={url} placeholder="https://" spellcheck={false} autocomplete="off" onInput={event => { const { value } = event.currentTarget; onTyped(now => ({ ...now, url: value })); }} /></label>
       <Refusal act={act} name="channel" />
       <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{initial ? "Save" : "Add"}</button><button type="button" class="btn" onClick={() => { act.clear(); onCancel(); }}>Cancel</button></div>
+      </Fields>
     </form>
   );
 }

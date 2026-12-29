@@ -60,3 +60,8 @@ Fonctionnalité: Consolidation de la mémoire d'un bot
     Et le passage a gardé ces changements :
       | An exchange was too long for the model.           | Part of a conversation |
       | 60 memories about “clients” got no usable answer. | Part of its memory     |
+
+  Scénario: un passage calme ne se répète pas
+    Étant donné un passage du bot « Nestor » qui n'a rien trouvé à changer
+    Et la vue « Consolidation » du bot « Nestor » ouverte
+    Alors le panneau dit une seule fois « Nothing to change. »

@@ -1,0 +1,74 @@
+# language: fr
+# Saisies d'un bot : une réponse lente, une panne ou un autre écran ne déplacent ni ne perdent ce que j'écris.
+Fonctionnalité: Saisies et réponses lentes d'un bot
+  Un enregistrement peut durer. Pendant ce temps je vais ailleurs ou je continue d'écrire, et la réponse ne me dérange pas.
+
+  Contexte:
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+
+  Scénario: une réponse tardive ne me ramène pas au bot que j'ai quitté
+    Étant donné le bot « Iris » qui vient d'être créé
+    Et le bot « Iris » est arrêté
+    Et la vue « Automations » du bot « Nestor » ouverte
+    Quand je prépare une automatisation « Relance » qui dit « Relance les hôtes. »
+    Et j'enregistre, et le service tarde à répondre à « automation »
+    Et j'ouvre le bot « Iris »
+    Alors la conversation est remplacée par « Iris is stopped. »
+    Quand le service répond enfin à « automation »
+    Alors la conversation reste remplacée par « Iris is stopped. »
+
+  Scénario: une réponse tardive ne change pas la vue que j'ai ouverte depuis
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »
+    Et j'ouvre la vue « Settings » du bot
+    Et le service répond enfin à « goal »
+    Alors la vue « Settings » du bot reste affichée
+    Quand j'ouvre la vue « Goals » du bot
+    Alors « Refaire les photos » montre « Les 64 lieux ont une photo. »
+
+  Scénario: ce que j'écris pendant un enregistrement reste dans le champ
+    Étant donné la vue « Settings » du bot « Nestor » ouverte
+    Quand j'écris « Première phrase. » dans « Identity »
+    Et j'enregistre, et le service tarde à répondre à « update »
+    Et j'ajoute « Seconde phrase. » dans « Identity »
+    Et le service répond enfin à « update »
+    Alors « Identity » contient encore « Première phrase. Seconde phrase. »
+
+  Scénario: un formulaire de création ne se modifie plus une fois envoyé
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand je crée l'objectif « Refaire les photos » fini quand « Les 64 lieux ont une photo. », et le service tarde à répondre à « goal »
+    Alors l'objectif en cours d'envoi ne se modifie plus
+
+  Scénario: deux adresses créées de suite montrent chacune leur secret
+    Étant donné la vue « Automations » du bot « Nestor » ouverte
+    Quand je crée une adresse à appeler « Premier »
+    Et je crée une adresse à appeler « Second »
+    Alors les secrets de « Premier, Second » sont montrés
+    Quand je dis avoir gardé le secret de « Premier »
+    Alors les secrets de « Second » sont montrés
+
+  Scénario: le clavier garde sa place dans les automatisations
+    Étant donné la vue « Automations » du bot « Nestor » ouverte
+    Quand je choisis « New automation » au clavier
+    Alors le focus est sur « Repeats »
+    Quand je choisis « Cancel » au clavier
+    Alors le focus est sur « New automation »
+    Quand je crée une adresse à appeler « Premier »
+    Alors le focus est dans l'encart du secret
+    Quand je choisis « I’ve saved the secret » au clavier
+    Alors le focus est sur « Premier »
+
+  Scénario: un message envoyé puis une panne ne répètent pas mon brouillon
+    Étant donné l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand le moteur du bot « Nestor » tombe entre mon message « Premier message » et le brouillon « Second texte »
+    Alors la conversation du bot « Nestor » se rouvre sur une nouvelle session
+    Et la zone de saisie contient exactement « Premier message » puis « Second texte »
+
+  Scénario: un vieux texte d'une autre session ne remplace pas mon brouillon
+    Étant donné l'interface ouverte sur la session
+    Et un vieux texte « Texte d'ailleurs » gardé sans session dans le navigateur
+    Quand je garde le brouillon « Brouillon de cette session » dans la session
+    Et je recharge la page du bot
+    Alors la zone de saisie contient « Brouillon de cette session »

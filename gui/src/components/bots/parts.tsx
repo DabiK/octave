@@ -1,5 +1,6 @@
 // Petites pièces communes aux vues d'un bot.
 import type { ComponentChildren } from "preact";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import { day, daysAway, inline, time } from "../../lib/when.ts";
 import type { BotSummary } from "../../protocol/bots.ts";
@@ -32,10 +33,28 @@ export function Switch({ on, label, disabled, onChange }: { on: boolean; label: 
 }
 
 /** Met le curseur dans un formulaire qu'on vient d'ouvrir, à la fin de son texte. Retrouvé en passant d'une vue à l'autre, il laisse le focus à l'onglet. */
-export function arrive(field: HTMLInputElement | HTMLTextAreaElement | null): void {
+export function arrive(field: HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement | null | undefined): void {
   if (!field || document.activeElement?.closest(".panel-tabs")) return;
   field.focus();
-  field.setSelectionRange(field.value.length, field.value.length);
+  if ("setSelectionRange" in field && field.type !== "url") field.setSelectionRange(field.value.length, field.value.length);
+}
+
+/** Un formulaire ou un encart se ferme sous le focus : il va à ce qui le remplace, pas au début de la page. `open` : combien sont ouverts. */
+export function useRegain(open: number, target: () => HTMLElement | null | undefined): void {
+  const before = useRef(open);
+  useEffect(() => { if (open < before.current && document.activeElement === document.body) target()?.focus({ preventScroll: true }); before.current = open; }, [open]);
+}
+
+/** Champs figés pendant l'enregistrement : ce qui serait tapé après l'envoi serait perdu. Un refus rend le focus où il était. */
+export function Fields({ busy, children }: { busy: boolean; children: ComponentChildren }) {
+  const root = useRef<HTMLFieldSetElement>(null), from = useRef<HTMLElement | undefined>(undefined);
+  if (busy && !from.current && root.current?.contains(document.activeElement)) from.current = document.activeElement as HTMLElement;
+  useLayoutEffect(() => {
+    if (busy) return;
+    if (document.activeElement === document.body) from.current?.focus({ preventScroll: true });
+    from.current = undefined;
+  }, [busy]);
+  return <fieldset class="fields" ref={root} disabled={busy}>{children}</fieldset>;
 }
 
 /** Question posée dans la page avant un geste qui ne s'annule pas, ou qui en défait plusieurs. */
