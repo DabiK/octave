@@ -94,7 +94,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   const recent = home?.folders ?? [];
   const name = folder.trim() ? folderName(folder.trim()) : "";
   // Une session sans titre n'a reçu aucun message : tant qu'il n'y en a pas d'autre, montrer par où commencer.
-  const newcomer = home !== undefined && !home.sessions.some(session => session.title);
+  const newcomer = home !== undefined && ![...home.sessions, ...(home.archived ?? []), ...(home.trashed ?? [])].some(session => session.title);
   return (
     <section class={`home ${newcomer ? "newcomer" : ""}`} aria-label="Home">
       <div class="home-hero">

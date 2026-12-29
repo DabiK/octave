@@ -9,7 +9,8 @@ import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { projectRequest } from "./project.ts";
 import { ENGINE_WORKER } from "./engine-worker.ts";
-import { SESSION_ID } from "../session-id.ts";
+import { MAX_SESSION_SELECTION, SESSION_ID } from "../session-id.ts";
+import type { SessionAction } from "../session-id.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string; /** Aucun projet choisi : la page n'a pas de session à montrer. */ waiting?: true }
@@ -20,6 +21,7 @@ export interface EngineAccess { url: string; token: string; id?: string; session
 export interface Supervisor {
   home(engine: string, window?: string): Promise<unknown>;
   rename?(sessionId: string, name: string, window?: string): Promise<void>;
+  manageSessions?(action: SessionAction, ids: string[], window?: string): Promise<void>;
   /** Une page vient de recevoir l'accès à ce moteur. */
   opened?(engine: string, window?: string): void;
   projectFolder?(engine: string): string | undefined;
@@ -177,8 +179,8 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
-    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" ? MAX_START_BODY : MAX_KEY_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
+    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
@@ -211,6 +213,17 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
           refuse(response, 400, "Invalid session or name."); return;
         }
         await supervisor.rename(fields.session, fields.name, page.window);
+        json(response, {});
+        return;
+      }
+      if (action === "manage-sessions") {
+        if (!supervisor.manageSessions) { refuse(response, 404, "Session management is unavailable."); return; }
+        const { operation, sessions } = fields;
+        if ((operation !== "archive" && operation !== "restore" && operation !== "delete") || !Array.isArray(sessions)
+          || !sessions.length || sessions.length > MAX_SESSION_SELECTION || !sessions.every(id => typeof id === "string" && SESSION_ID.test(id))) {
+          refuse(response, 400, "Invalid session selection."); return;
+        }
+        await supervisor.manageSessions(operation, sessions, page.window);
         json(response, {});
         return;
       }
@@ -308,6 +321,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/home") await supervise(request, response, "home");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/rename") await supervise(request, response, "rename");
+      else if (pathname === "/api/manage-sessions") await supervise(request, response, "manage-sessions");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/engine-worker.js") engineWorker(request, response, url);

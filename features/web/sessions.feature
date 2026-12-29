@@ -8,6 +8,42 @@ Fonctionnalité: Sessions dans la barre latérale
   reprendre. Reprendre une session continue sa conversation : la page montre le fil des sessions reprises
   au-dessus du sien, et la barre latérale n'en garde qu'une ligne.
 
+  Scénario: archiver, restaurer et supprimer des sessions depuis la barre latérale
+    Étant donné la session de la page « Projet en cours »
+    Et une session passée « Notes de réunion » du dossier « dossier de la page », qui a répondu « Notes prises. »
+    Et une session passée « Ancien brouillon » du dossier « dossier de la page », qui a répondu « Brouillon prêt. »
+    Et une session passée « Essai de mise en page » du dossier « dossier de la page », qui a répondu « Essai terminé. »
+    Et l'interface ouverte sur la session
+    Quand je sélectionne les sessions « Notes de réunion, Ancien brouillon, Essai de mise en page » dans la barre latérale
+    Alors la barre latérale indique 3 sessions sélectionnées
+    Quand j'archive les sessions sélectionnées
+    Alors la liste des sessions ne montre que « Projet en cours »
+    Quand je recharge l'onglet de la page
+    Alors la liste des sessions ne montre que « Projet en cours »
+    Quand j'affiche les sessions archivées dans la barre latérale
+    Alors la liste des sessions contient exactement « Notes de réunion, Ancien brouillon, Essai de mise en page »
+    Quand je sélectionne les sessions « Notes de réunion » dans la barre latérale
+    Et je restaure les sessions sélectionnées
+    Alors la liste des sessions contient exactement « Ancien brouillon, Essai de mise en page »
+    Quand je sélectionne les sessions « Ancien brouillon, Essai de mise en page » dans la barre latérale
+    Et je demande la suppression des sessions sélectionnées
+    Et j'annule la suppression des sessions sélectionnées
+    Alors la liste des sessions contient exactement « Ancien brouillon, Essai de mise en page »
+    Quand je sélectionne les sessions « Ancien brouillon, Essai de mise en page » dans la barre latérale
+    Et je demande la suppression des sessions sélectionnées
+    Et je confirme la mise à la corbeille des sessions sélectionnées
+    Alors la liste des sessions ne montre plus aucune session
+    Quand j'affiche les sessions non archivées dans la barre latérale
+    Alors la liste des sessions contient exactement « Projet en cours, Notes de réunion »
+    Quand je recharge l'onglet de la page
+    Et j'affiche la corbeille dans la barre latérale
+    Alors la liste des sessions contient exactement « Ancien brouillon, Essai de mise en page »
+    Quand je sélectionne les sessions « Ancien brouillon » dans la barre latérale
+    Et je restaure les sessions sélectionnées
+    Alors la liste des sessions ne montre que « Essai de mise en page »
+    Quand j'affiche les sessions non archivées dans la barre latérale
+    Alors la liste des sessions contient exactement « Projet en cours, Notes de réunion, Ancien brouillon »
+
   Scénario: renommer la session de la page et retrouver son nom après rechargement
     Étant donné la session de la page « Audit du dépôt »
     Et l'interface ouverte sur la session

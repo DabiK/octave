@@ -1,4 +1,5 @@
 // Les sessions de la barre latérale et les agents de la session ouverte.
+import type { SessionCollection } from "../../session-id.ts";
 import { folderName } from "../lib/format.ts";
 import type { Home, RecentSession } from "../protocol/launcher.ts";
 import type { AgentInfo, AppState } from "./state.ts";
@@ -57,17 +58,25 @@ export function continuesConversation(state: AppState): boolean {
   return Boolean(state.session?.resumedFrom) && (Boolean(state.title) || state.session?.activity !== "closed");
 }
 
+export function sessionCollection(home: Home | undefined, id: string | undefined): SessionCollection {
+  if (id && home?.currentSession === id && home.currentCollection) return home.currentCollection;
+  if (id && home?.archived?.some(row => row.id === id)) return "archived";
+  if (id && home?.trashed?.some(row => row.id === id)) return "trashed";
+  return "sessions";
+}
+
 /** Keep the launcher order. The current session replaces its row (or its origin while the launcher catches up). */
-export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS, query = ""): SessionEntry[] {
+export function sessionEntries(state: AppState, home: Home | undefined, limit = SIDEBAR_SESSIONS, query = "", collection: SessionCollection = "sessions"): SessionEntry[] {
   const currentId = home?.currentSession ?? state.session?.id;
   const words = searchWords(query);
   const matches = (entry: SessionEntry) => !words.length || containsAll(`${entry.title} ${folderName(entry.folder)}`, words);
   const out: SessionEntry[] = [];
-  const currentRow = home?.sessions.find(session => session.id === currentId);
+  const rows = home?.[collection] ?? [];
+  const currentRow = rows.find(session => session.id === currentId);
   let current: SessionEntry | undefined;
   const currentOrigin = continuesConversation(state) ? state.session?.resumedFrom : undefined;
   // Sans projet choisi, la session de la page n'est qu'une attente : elle ne se propose pas.
-  if (currentId && !home?.choosing) {
+  if (currentId && !home?.choosing && sessionCollection(home, currentId) === collection) {
     // `cwd` reste vide tant que le moteur n'a pas annoncé sa session : le dossier du lanceur sert en attendant.
     const folder = trimFolder(state.session?.cwd || home?.current || currentRow?.folder || "");
     const title = home?.currentName || currentRow?.name || (currentOrigin ? conversationTitle(home, currentOrigin) ?? currentRow?.title : undefined) || state.title || "New session";
@@ -76,10 +85,11 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
   }
   const seen = new Set<string>();
   const live = new Set(home?.live);
-  const replaces = currentRow?.id ?? currentOrigin;
-  for (const session of home?.sessions ?? []) {
+  const origin = collection === "sessions" && sessionCollection(home, currentId) === "sessions" ? currentOrigin : undefined;
+  const replaces = currentRow?.id ?? origin;
+  for (const session of rows) {
     if (session.id === replaces && current) { out.push(current); current = undefined; }
-    if (session.id === currentId || session.id === currentOrigin || seen.has(session.id) || seen.size >= limit) continue;
+    if (session.id === currentId || session.id === origin || seen.has(session.id) || seen.size >= limit) continue;
     const entry: SessionEntry = { id: session.id, kind: live.has(session.id) ? "live" : "past", title: session.name ?? session.title ?? "Session without messages", folder: trimFolder(session.folder), session };
     if (!matches(entry)) continue;
     out.push(entry);
@@ -95,7 +105,9 @@ export function sessionEntries(state: AppState, home: Home | undefined, limit = 
  * et de `keep`, la session relue, qui reste visible au-delà. Avec `query`, seuls restent les dossiers qui ont une session trouvée
  * ou dont le nom contient chacun des mots.
  */
-export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep }: { query?: string; limit?: number; keep?: string } = {}): FolderGroup[] {
+export function folderGroups(state: AppState, home: Home | undefined, { query = "", limit = SIDEBAR_SESSIONS, keep, collection = "sessions" }: {
+  query?: string; limit?: number; keep?: string; collection?: SessionCollection;
+} = {}): FolderGroup[] {
   const words = searchWords(query);
   const groups = new Map<string, FolderGroup & { at: string }>();
   const group = (path: string, at = "") => {
@@ -104,9 +116,11 @@ export function folderGroups(state: AppState, home: Home | undefined, { query = 
     if (at > found.at) found.at = at;
     return found;
   };
-  for (const folder of home?.folders ?? []) group(trimFolder(folder.path), folder.lastAt ?? folder.openedAt);
-  for (const session of home?.sessions ?? []) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
-  for (const entry of sessionEntries(state, home, Infinity, query)) {
+  if (collection === "sessions") {
+    for (const folder of home?.folders ?? []) group(trimFolder(folder.path), folder.lastAt ?? folder.openedAt);
+  }
+  for (const session of home?.[collection] ?? []) group(trimFolder(session.folder), session.lastActivityAt ?? session.startedAt);
+  for (const entry of sessionEntries(state, home, Infinity, query, collection)) {
     const target = group(entry.folder);
     if (entry.kind === "current") target.current = true;
     if (entry.kind === "current" || entry.id === keep || target.entries.length < limit + Number(target.current)) target.entries.push(entry);

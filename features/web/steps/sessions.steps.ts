@@ -136,6 +136,56 @@ When("je déplie le dossier {texte} dans la liste des sessions", async function 
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
+When("je sélectionne les sessions {texte} dans la barre latérale", async function (this: OctaveWorld, titles: string) {
+  await list(this).selectSessions(titles.split(", "));
+});
+
+Then("la barre latérale indique {int} sessions sélectionnées", async function (this: OctaveWorld, count: number) {
+  await expect(list(this).selectionCount(count)).toBeVisible();
+});
+
+When("j'archive les sessions sélectionnées", async function (this: OctaveWorld) {
+  await list(this).archiveSelection.click();
+});
+
+When("je restaure les sessions sélectionnées", async function (this: OctaveWorld) {
+  await list(this).restoreSelection.click();
+});
+
+When("je demande la suppression des sessions sélectionnées", async function (this: OctaveWorld) {
+  await list(this).deleteSelection.click();
+  await expect(list(this).confirmDeletion).toBeVisible();
+});
+
+When("j'annule la suppression des sessions sélectionnées", async function (this: OctaveWorld) {
+  await list(this).cancelDeletion.click();
+  await expect(list(this).confirmDeletion).toBeHidden();
+});
+
+When("je confirme la mise à la corbeille des sessions sélectionnées", async function (this: OctaveWorld) {
+  await list(this).confirmDeletion.click();
+});
+
+When("j'affiche les sessions archivées dans la barre latérale", async function (this: OctaveWorld) {
+  await list(this).showView("Archived");
+});
+
+When("j'affiche les sessions non archivées dans la barre latérale", async function (this: OctaveWorld) {
+  await list(this).showView("Sessions");
+});
+
+When("j'affiche la corbeille dans la barre latérale", async function (this: OctaveWorld) {
+  await list(this).showView("Trash");
+});
+
+Then("la liste des sessions contient exactement {texte}", async function (this: OctaveWorld, titles: string) {
+  await list(this).expectSessions(titles.split(", "));
+});
+
+Then("la liste des sessions ne montre plus aucune session", async function (this: OctaveWorld) {
+  await expect(list(this).sessionTitles()).toHaveCount(0);
+});
+
 When("je saisis {texte} comme nom de la session {texte} sans valider", async function (this: OctaveWorld, name: string, title: string) {
   await list(this).editName(title, name);
 });

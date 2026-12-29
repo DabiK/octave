@@ -4,6 +4,7 @@
 import type { PreparedAttachment } from "../../attachments.ts";
 import { parseSlash } from "../lib/commands.ts";
 import { SESSION_ID } from "../../session-id.ts";
+import type { SessionAction, SessionCollection } from "../../session-id.ts";
 import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
@@ -11,7 +12,7 @@ import type { Workflows } from "./workflows.ts";
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string; lastActivityAt?: string }
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
 /** `defaults` : modèle et effort d'une nouvelle session lancée sans choix, tels que le lanceur les calcule. */
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; archived?: RecentSession[]; trashed?: RecentSession[]; currentCollection?: Exclude<SessionCollection, "sessions">; currentName?: string; /** Page ouverte sans projet : il reste à choisir un dossier. */ choosing?: true; current?: string; currentSession?: string; live: string[]; defaults?: { model: string; effort: string } }
 
 const text = (value: unknown): value is string => typeof value === "string";
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -21,13 +22,18 @@ const sessionId = (value: unknown): value is string => text(value) && SESSION_ID
 /** Valide la réponse du lanceur ; une entrée mal formée est écartée, pas devinée. */
 export function parseHome(value: unknown): Home | undefined {
   if (!fields(value) || !Array.isArray(value.folders) || !Array.isArray(value.sessions)) return;
+  const sessions = (items: unknown[]): RecentSession[] => items.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder)
+    && text(item.startedAt) && text(item.status) && text(item.model) && (item.title === undefined || text(item.title)))
+    .map(({ id, folder, startedAt, status, model, title, name, resumedFrom, lastActivityAt }) => ({ id, folder, startedAt, status, model,
+      ...(text(lastActivityAt) && lastActivityAt ? { lastActivityAt } : {}),
+      ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) }));
   return {
     folders: value.folders.filter((item): item is RecentFolder => fields(item) && text(item.path) && text(item.openedAt) && count(item.sessions) && count(item.active)
       && (item.lastAt === undefined || text(item.lastAt))).map(({ path, openedAt, sessions, lastAt, active }) => ({ path, openedAt, sessions, active, ...(lastAt ? { lastAt } : {}) })),
-    sessions: value.sessions.filter((item): item is RecentSession => fields(item) && text(item.id) && text(item.folder) && text(item.startedAt) && text(item.status) && text(item.model)
-      && (item.title === undefined || text(item.title))).map(({ id, folder, startedAt, status, model, title, name, resumedFrom, lastActivityAt }) => ({ id, folder, startedAt, status, model,
-        ...(text(lastActivityAt) && lastActivityAt ? { lastActivityAt } : {}),
-        ...(title ? { title } : {}), ...(text(name) && name ? { name } : {}), ...(sessionId(resumedFrom) ? { resumedFrom } : {}) })),
+    sessions: sessions(value.sessions),
+    ...(Array.isArray(value.archived) ? { archived: sessions(value.archived) } : {}),
+    ...(Array.isArray(value.trashed) ? { trashed: sessions(value.trashed) } : {}),
+    ...(value.currentCollection === "archived" || value.currentCollection === "trashed" ? { currentCollection: value.currentCollection } : {}),
     ...(value.choosing === true ? { choosing: true as const } : {}),
     ...(text(value.current) ? { current: value.current } : {}),
     ...(text(value.currentName) ? { currentName: value.currentName } : {}),
@@ -76,6 +82,7 @@ export interface Launcher {
   project: Project;
   home(): Promise<Home>;
   rename(sessionId: string, name: string): Promise<void>;
+  manageSessions(action: SessionAction, ids: string[]): Promise<void>;
   workflows(): Promise<Workflows>;
   journal(sessionId: string): Promise<Journal>;
   /**
@@ -111,6 +118,7 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       return home;
     },
     async rename(sessionId, name) { await post("/api/rename", { session: sessionId, name }); },
+    async manageSessions(operation, sessions) { await post("/api/manage-sessions", { operation, sessions }); },
     async journal(sessionId) {
       const reply = await post("/api/journal", { session: sessionId });
       const session = fields(reply) ? parseHome({ folders: [], sessions: [reply.session] })?.sessions[0] : undefined;
