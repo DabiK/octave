@@ -142,11 +142,12 @@ Fonctionnalité: Sessions dans la barre latérale
 
   Scénario: une session ouverte garde sa place jusqu'à l'envoi d'un message
     Étant donné une autre session « Revue du parseur » servie par un second moteur du lanceur
-    Et la session de la page « Audit du dépôt »
     Et les journaux des sessions ouvertes sont listés par le lanceur
     Et la session « Revue du parseur » retient sa prochaine réponse
     Et l'interface ouverte sur la session
-    Alors la liste des sessions montre dans le dossier de la page :
+    Quand j'envoie le message « Audit du dépôt »
+    Alors le fil montre la réponse « Réponse à Audit du dépôt »
+    Et la liste des sessions montre dans le dossier de la page :
       | Audit du dépôt   |
       | Revue du parseur |
     Quand j'ouvre la session « Revue du parseur » dans la liste des sessions
@@ -161,10 +162,11 @@ Fonctionnalité: Sessions dans la barre latérale
 
   Scénario: ouvrir une session d'un autre dossier ne fait pas remonter son dossier
     Étant donné une session « Revue du parseur » ouverte dans le dossier « parseur »
-    Et la session de la page « Audit du dépôt »
     Et les journaux des sessions ouvertes sont listés par le lanceur
     Et l'interface ouverte sur la session
-    Alors la liste des sessions range les dossiers dans cet ordre :
+    Quand j'envoie le message « Audit du dépôt »
+    Alors le fil montre la réponse « Réponse à Audit du dépôt »
+    Et la liste des sessions range les dossiers dans cet ordre :
       | dossier de la page |
       | parseur           |
     Quand je déplie le dossier « parseur » dans la liste des sessions
