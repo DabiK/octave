@@ -1,4 +1,5 @@
-// Liste des sessions et dossiers, recherche et renommage.
+// Liste des sessions et dossiers, recherche, renommage et actions groupées.
+import { expect } from "playwright/test";
 import type { Locator, Page } from "playwright";
 import type { SidebarPanel } from "./sidebar.ts";
 
@@ -16,6 +17,34 @@ export class SessionList {
     this.page = sidebar.page;
     this.root = sidebar.root;
     this.search = sidebar.root.getByRole("searchbox", { name: "Search sessions" });
+  }
+
+  private button(name: string): Locator { return this.root.getByRole("button", { name, exact: true }); }
+
+  get archiveSelection(): Locator { return this.button("Archive"); }
+  get restoreSelection(): Locator { return this.button("Restore"); }
+  get deleteSelection(): Locator { return this.button("Delete"); }
+  get confirmDeletion(): Locator { return this.button("Move to Trash"); }
+  get cancelDeletion(): Locator { return this.button("Cancel"); }
+
+  selectionCount(count: number): Locator { return this.root.getByText(`${count} selected`, { exact: true }); }
+
+  async selectSessions(titles: string[]): Promise<void> {
+    const cancel = this.button("Cancel selection");
+    if (!await cancel.isVisible()) await this.button("Select sessions").click();
+    await expect(cancel).toBeVisible();
+    for (const title of titles) await this.root.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+  }
+
+  async showView(name: "Sessions" | "Archived" | "Trash"): Promise<void> {
+    const view = this.button(name);
+    await view.click();
+    await expect(view).toHaveAttribute("aria-pressed", "true");
+  }
+
+  /** Compare les lignes visibles sans dépendre de l'ordre de création des journaux. */
+  async expectSessions(titles: string[]): Promise<void> {
+    await expect.poll(async () => (await this.sessionTitles().allTextContents()).sort()).toEqual([...titles].sort());
   }
 
   /** Un remplacement du document ou de la barre ferait disparaître ce repère. */

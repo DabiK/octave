@@ -130,6 +130,24 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .nav-state { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
 /* Titres et listes de la barre : ils structurent la lecture à l'oreille sans rien changer à l'apparence. */
 h2.nav-title { margin: 0; font-weight: inherit; }
+.nav-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 10px 0 2px; }
+.nav-heading .nav-title { padding: 6px 4px; }
+.nav-collections { display: flex; gap: 2px; margin-bottom: 4px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.nav-collections > button { flex: 1; }
+.nav-control { padding: 4px 7px; min-height: 28px; border: 1px solid transparent; border-radius: 6px; color: var(--muted); background: transparent; font-size: 12px; cursor: pointer; }
+.nav-control:hover:not(:disabled), .nav-control[aria-pressed="true"] { color: var(--text); background: var(--raised); }
+.nav-control:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.nav-control:disabled, .nav-control[aria-disabled="true"] { opacity: .5; cursor: default; }
+.nav-control.danger:not(:disabled) { color: var(--red); }
+.nav-bulk { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; margin: 0 0 4px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.nav-bulk-count { padding-left: 4px; color: var(--muted); }
+.nav-bulk-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.nav-delete { display: grid; gap: 4px; width: 100%; padding: 4px; }
+.nav-delete ul { margin: 0; padding-left: 20px; max-height: 84px; overflow: auto; overflow-wrap: anywhere; }
+.nav-row.nav-select-row { gap: 6px; }
+.nav-select-row > input { flex: none; margin: 0 2px 0 4px; width: 14px; height: 14px; accent-color: var(--text); cursor: pointer; }
+.nav-select-row > .nav-open { padding-right: 2px; }
+.nav-select-row > input:disabled, .nav-select-row:has(input:disabled), .nav-select-row:has(input:disabled) > .nav-open { cursor: default; }
 .nav-folder-heading { display: flex; flex: 1; min-width: 0; margin: 0; font: inherit; }
 .nav-folders, .nav-sessions { display: flex; flex-direction: column; gap: 1px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--off); }

@@ -13,6 +13,7 @@ import { startGuiServer } from "../gui/server/static.ts";
 import { replayJournal } from "../gui/src/store/journal.ts";
 import { loadLineage } from "../gui/src/store/lineage.ts";
 import { agentRows, folderGroups, folderOpen, sessionEntries } from "../gui/src/store/sessions.ts";
+import { lineageRoot } from "../src/execution-store.ts";
 import { SessionLog } from "../src/session-log.ts";
 
 function http(port: number, path: string, headers: Record<string, string>, body: unknown) {
@@ -393,4 +394,111 @@ test("reprendre ou renommer une session ne lit que son journal", async t => {
   assert.deepEqual(read(), [resumed]);
   await launcher.rename(renamed, "Renommée");
   assert.deepEqual(read(), [renamed]);
+});
+
+test("l’archive et la corbeille persistent sans casser l’historique des reprises", async t => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "octave-classement-"))), settings = join(project, "reglages");
+  const environment = { HARNESS_SESSION_LOG_DIR: join(project, "journaux") };
+  rememberFolder(settings, project);
+  const opened: SessionLog[] = [];
+  t.after(() => {
+    try { for (const log of opened) log.finish("finished"); }
+    finally { rmSync(project, { recursive: true, force: true }); }
+  });
+  const thread = (title: string | undefined, resumedFrom?: string, live = false, cwd = project) => {
+    const log = new SessionLog({ cwd, mode: "chat", model: "m", environment, resumedFrom });
+    opened.push(log);
+    log.onAgent({ subscribe(next: (event: unknown) => void) {
+      if (title) next({ type: "message_start", message: { role: "user", content: [{ type: "text", text: title }] } });
+      return () => {};
+    } } as unknown as Parameters<SessionLog["onAgent"]>[0], "main");
+    if (!live) log.finish("finished");
+    return log;
+  };
+  const parent = thread("Démarrage"), left = thread("Reprise A", parent.identity.sessionId, true), right = thread("Reprise B", parent.identity.sessionId);
+  const first = left.identity.sessionId, second = right.identity.sessionId, logs = [parent, left, right].map(log => readFileSync(log.path));
+  const engines = new Engines({ origins: [], settings, environment });
+  const dist = join(project, "dist");
+  mkdirSync(dist);
+  writeFileSync(join(dist, "index.html"), "<!doctype html>");
+  const server = await startGuiServer({ root: dist, engine: () => ({ url: "ws://127.0.0.1:4999/", token: "a".repeat(64) }), supervisor: engines });
+  t.after(() => server.close());
+  const headers = { Origin: server.origins[0]!, "Content-Type": "application/json" };
+  const key = new URL(server.mintLink("principal")).hash.slice("#cle=".length);
+  const { launcher } = JSON.parse((await http(server.port, "/api/session", headers, { key })).body) as { launcher: string };
+  const post = (operation: string, sessions: string[], secret = launcher) => http(server.port, "/api/manage-sessions", headers, { launcher: secret, operation, sessions });
+  const home = () => readHome(settings, environment, first);
+  assert.equal((await post("archive", [first], "untrusted")).status, 403);
+  assert.equal((await post("archive", [first, "../elsewhere"])).status, 400);
+  assert.equal((await post("archive", [first, "00000000-0000-0000-0000-000000000000"])).status, 422);
+  assert.deepEqual((await home()).sessions.map(row => row.id).sort(), [first, second].sort(), "un lot invalide ne modifie aucune session");
+
+  assert.equal((await post("archive", [first])).status, 200);
+  const archived = await home();
+  assert.deepEqual(archived.sessions.map(row => row.id), [second], "la branche sœur reste visible sans faire réapparaître l’ancêtre");
+  assert.deepEqual(archived.archived?.map(row => [row.id, row.title]), [[first, "Démarrage"]]);
+  assert.equal(archived.currentCollection, "archived");
+  const active = replayJournal(first, "m", []);
+  const listing = { ...archived, live: [first], currentSession: first, current: project };
+  assert.deepEqual(sessionEntries(active, listing).map(row => row.id), [second], "la ligne synthétique de la session active ne réapparaît pas");
+  assert.deepEqual(sessionEntries(active, listing, Infinity, "", "archived").map(row => [row.id, row.kind]), [[first, "current"]]);
+
+  assert.equal((await post("delete", [first, second])).status, 200);
+  const trashed = await home();
+  assert.deepEqual(trashed.sessions, []);
+  assert.deepEqual(trashed.trashed?.map(row => row.id).sort(), [first, second].sort());
+  assert.equal(trashed.archived, undefined);
+  assert.equal(trashed.currentCollection, "trashed");
+  await assert.rejects(engines.start({ folder: project, resume: second }), /Restore this session/);
+  assert.equal(lineageRoot(right.directory), parent.directory);
+  assert.deepEqual([parent, left, right].map(log => readFileSync(log.path)), logs);
+  assert.equal((await post("restore", [first, second])).status, 200);
+  assert.deepEqual((await home()).sessions.map(row => row.id).sort(), [first, second].sort());
+
+  const origin = parent.identity.sessionId;
+  assert.equal((await post("archive", [origin])).status, 200, "une autre fenêtre a pu reprendre le fil après sa sélection");
+  const resumed = { ...active, session: { ...active.session!, resumedFrom: origin, activity: "idle" as const } };
+  const split = await home();
+  assert.deepEqual(sessionEntries(resumed, { ...split, live: [first], currentSession: first }, Infinity, "", "archived").map(row => row.id), [origin]);
+  assert.equal((await post("archive", [first, second])).status, 200);
+  assert.equal((await post("restore", [origin])).status, 200);
+  const ancestorOnly = await home();
+  assert.deepEqual(sessionEntries(resumed, { ...ancestorOnly, live: [first], currentSession: first }).map(row => row.id), [origin],
+    "une session restaurée reste visible si toutes ses reprises sont encore archivées");
+  assert.equal((await post("restore", [first])).status, 200);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const newer = Array.from({ length: 31 }, (_, i) => thread(`Session plus récente ${i}`).identity.sessionId);
+  const otherFolders = Array.from({ length: 24 }, (_, i) => {
+    const folder = join(project, `dossier-${i}`);
+    mkdirSync(folder);
+    rememberFolder(settings, folder);
+    return thread(`Session dossier ${i}`, undefined, false, folder).identity.sessionId;
+  });
+  const older = await home();
+  assert.equal(older.folders.some(row => row.path === project), false);
+  assert.deepEqual(older.archived?.map(row => [row.id, row.title]), [[second, "Démarrage"]], "un projet sorti des récents ne perd pas ses archives");
+  assert.equal((await readJournal(settings, origin, environment)).session.id, origin, "la session archivée garde accès à son ancien fil");
+  assert.equal((await post("archive", otherFolders)).status, 200);
+  assert.equal((await post("restore", [second])).status, 200);
+  const restored = await home();
+  assert.ok(!restored.archived?.some(row => row.id === second));
+  assert.equal(restored.folders.some(row => row.path === project), true);
+  assert.equal(restored.sessions[0]?.id, second, "le fil restauré reste visible malgré les trente sessions plus récentes");
+  const reopened = thread(undefined, second, true).identity.sessionId;
+  assert.equal((await home()).sessions[0]?.id, reopened, "une reprise sans message garde le rang du fil restauré");
+
+  const batch = [...newer, ...otherFolders];
+  // The new engine has no message yet and is not one of the independent threads in the batch.
+  assert.equal((await post("delete", batch)).status, 200);
+  assert.equal((await post("restore", batch)).status, 200);
+  const listed = new Set((await home()).sessions.map(row => row.id));
+  assert.ok(batch.every(id => listed.has(id)), "un lot au-delà des limites de récence reste accessible dans la recherche");
+
+  const a = thread("Conversation commune").identity.sessionId;
+  const b = thread("Suite", a).identity.sessionId;
+  const c = thread("Dernière reprise", b).identity.sessionId;
+  assert.equal((await post("archive", [a, b, c])).status, 200);
+  assert.equal((await post("restore", [a, b])).status, 200);
+  assert.deepEqual((await home()).sessions.filter(row => [a, b, c].includes(row.id)).map(row => row.id), [b],
+    "deux ancêtres restaurés d’une reprise archivée ne dupliquent pas le fil");
 });

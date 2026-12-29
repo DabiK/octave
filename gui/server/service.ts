@@ -67,6 +67,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     engineForSession: session => engines?.engineForSession(session), supervisor: {
       projectFolder: engine => engines!.projectFolder(engine), opened: (engine, window) => engines!.opened(engine, window),
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
+      manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
       workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
       journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window) } });
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.

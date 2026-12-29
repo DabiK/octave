@@ -1,7 +1,9 @@
 // Accueil de l'interface : dossiers récents et sessions récentes, lus dans les journaux de chaque projet.
 // Les dossiers déjà ouverts et les noms choisis restent dans le dossier privé des réglages, hors des journaux.
-import { SESSION_ID } from "../session-id.ts";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { MAX_SESSION_SELECTION, SESSION_ID } from "../session-id.ts";
+import type { SessionAction, SessionCollection } from "../session-id.ts";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -13,18 +15,19 @@ import { inspectSession, sessionLogRoot } from "../../src/session-log.ts";
 
 // Resolve equal timestamps without using the new engine's identity for an idle resumption.
 const activitySession = Symbol("activitySession");
+const restoredAt = Symbol("restoredAt");
 /** `lastActivityAt` is the last user message, or inherited recency for a continuation without a message. */
 export interface RecentSession { id: string; folder: string; startedAt: string; status: string; model: string; title?: string; name?: string; resumedFrom?: string;
-  lastActivityAt?: string; [activitySession]?: string }
+  lastActivityAt?: string; [activitySession]?: string; [restoredAt]?: string }
 const sessionRecency = (session: RecentSession) => session.lastActivityAt ?? session.startedAt;
 const newestFirst = (a: RecentSession, b: RecentSession) => sessionRecency(b).localeCompare(sessionRecency(a))
   || (a[activitySession] ?? a.id).localeCompare(b[activitySession] ?? b.id);
 export interface RecentFolder { path: string; openedAt: string; sessions: number; lastAt?: string; active: number }
-export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; currentName?: string }
+export interface Home { folders: RecentFolder[]; sessions: RecentSession[]; archived?: RecentSession[]; trashed?: RecentSession[]; currentCollection?: Exclude<SessionCollection, "sessions">; currentName?: string }
 /** Modèle et effort d'une nouvelle session lancée sans choix. */
 export interface SessionDefaults { model: string; effort: string }
 
-const FOLDERS_FILE = "dossiers.json", MAX_FOLDERS = 24, MAX_SESSIONS = 30, TITLE_SCAN_BYTES = 256 * 1024;
+const FOLDERS_FILE = "dossiers.json", COLLECTIONS_FILE = "session-collections.json", MAX_FOLDERS = 24, MAX_SESSIONS = 30, TITLE_SCAN_BYTES = 256 * 1024;
 export { SESSION_ID };
 
 /** Chemin saisi dans la page → dossier réel. Absolu ou commençant par `~`, existant, et un dossier. */
@@ -152,9 +155,19 @@ export async function folderSession(folder: string, id: string, environment: Nod
 
 /** Une session retrouvée parmi les dossiers connus. */
 export async function knownSession(directory: string, id: unknown, environment: NodeJS.ProcessEnv = process.env): Promise<RecentSession> {
-  if (typeof id === "string") for (const { path } of readFolders(directory)) {
-    const session = await folderSession(path, id, environment);
-    if (session) return session;
+  if (typeof id === "string" && SESSION_ID.test(id)) {
+    const recent = new Set(readFolders(directory).map(({ path }) => path));
+    for (const folder of recent) {
+      const session = await folderSession(folder, id, environment);
+      if (session) return session;
+    }
+    // A filed thread must remain readable with its full lineage, even outside recent folders.
+    const filed = new Set([...sessionCollections(directory).values()].map(({ folder }) => folder));
+    for (const folder of filed) {
+      if (recent.has(folder)) continue;
+      const session = await folderSession(folder, id, environment);
+      if (session) return session;
+    }
   }
   throw new Error("Unknown session.");
 }
@@ -162,34 +175,41 @@ export async function knownSession(directory: string, id: unknown, environment: 
 /** Reprises remontées au plus pour titrer une conversation, comme la page relit au plus 32 journaux. */
 const CONVERSATION_DEPTH = 32;
 
+const continues = (session: RecentSession) => session.resumedFrom !== undefined && session.resumedFrom !== session.id
+  && (session.lastActivityAt !== undefined || session.title !== undefined || session.status === "active");
+
+function conversationEntry(session: RecentSession, byId: Map<string, RecentSession>, restorations?: ReadonlyMap<string, string>): RecentSession {
+  let restored = restorations?.get(session.id);
+  if (!continues(session)) return restored ? { ...session, [restoredAt]: restored } : session;
+  let title = session.title, name = session.name, next = session.resumedFrom;
+  let activity = session.lastActivityAt ? session : undefined, oldest = session;
+  const seen = new Set([session.id]);
+  while (next !== undefined && !seen.has(next) && seen.size <= CONVERSATION_DEPTH) {
+    seen.add(next);
+    const origin = byId.get(next);
+    if (!origin) break;
+    name ??= origin.name;
+    if (origin.lastActivityAt) activity ??= origin;
+    const restoredOrigin = restorations?.get(origin.id);
+    if (restoredOrigin && (!restored || restoredOrigin > restored)) restored = restoredOrigin;
+    oldest = origin;
+    if (origin.title) title = origin.title;
+    next = origin.resumedFrom;
+  }
+  const source = activity ?? oldest;
+  return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source),
+    [activitySession]: source.id, ...(restored ? { [restoredAt]: restored } : {}) };
+}
+
 /**
  * Une ligne par conversation. Une reprise qui a reçu son premier message, ou dont le moteur tourne encore, continue la session
  * qu'elle a reprise : celle-ci s'efface, et la reprise prend le titre du premier message de la conversation. Une reprise
  * abandonnée avant tout message (rien à reprendre sur disque) ne masque rien : la session d'origine reste à reprendre.
  */
-export function conversations(sessions: RecentSession[]): RecentSession[] {
+export function conversations(sessions: RecentSession[], restorations?: ReadonlyMap<string, string>): RecentSession[] {
   const byId = new Map(sessions.map(session => [session.id, session]));
-  const continues = (session: RecentSession) => session.resumedFrom !== undefined && session.resumedFrom !== session.id
-    && (session.lastActivityAt !== undefined || session.title !== undefined || session.status === "active");
   const continued = new Set(sessions.filter(continues).map(session => session.resumedFrom));
-  return sessions.filter(session => !continued.has(session.id)).map(session => {
-    if (!continues(session)) return session;
-    let title = session.title, name = session.name, next = session.resumedFrom;
-    let activity = session.lastActivityAt ? session : undefined, oldest = session;
-    const seen = new Set([session.id]);
-    while (next !== undefined && !seen.has(next) && seen.size <= CONVERSATION_DEPTH) {
-      seen.add(next);
-      const origin = byId.get(next);
-      if (!origin) break;
-      name ??= origin.name;
-      if (origin.lastActivityAt) activity ??= origin;
-      oldest = origin;
-      if (origin.title) title = origin.title;
-      next = origin.resumedFrom;
-    }
-    const source = activity ?? oldest;
-    return { ...session, ...(title ? { title } : {}), ...(name ? { name } : {}), lastActivityAt: sessionRecency(source), [activitySession]: source.id };
-  });
+  return sessions.filter(session => !continued.has(session.id)).map(session => conversationEntry(session, byId, restorations));
 }
 
 /** Un fichier privé par identifiant : deux lanceurs peuvent renommer des sessions différentes sans conflit. */
@@ -212,25 +232,134 @@ function sessionName(directory: string, id: string): string | undefined {
   try { if (existsSync(path)) return readFileSync(path, "utf8"); } catch { /* Le titre automatique reste disponible. */ }
 }
 
-export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string): Promise<Home> {
-  const folders: RecentFolder[] = [], sessions: RecentSession[] = [], roots = new Map<string, RecentSession[]>();
-  for (const entry of readFolders(directory)) {
-    try { if (!statSync(entry.path).isDirectory()) continue; } catch { continue; }
-    // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
-    const { sessions: rows } = await folderSessions(entry.path, environment, roots);
-    for (const row of rows) {
-      const name = sessionName(directory, row.id);
-      if (name) row.name = name;
+type StoredCollection = Exclude<SessionCollection, "sessions">;
+type CollectionRecord = { collection: StoredCollection; folder: string } | { collection: "sessions"; folder: string; restoredAt: string };
+
+/** Archive and Trash are launcher labels. Do not touch the journals: branches may share their resume history. */
+function sessionCollections(directory: string): Map<string, CollectionRecord> {
+  let entries: unknown;
+  try { entries = JSON.parse(readFileSync(join(directory, COLLECTIONS_FILE), "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map(); throw error; }
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("Invalid session collections.");
+  const collections = new Map<string, CollectionRecord>();
+  for (const [id, entry] of Object.entries(entries)) {
+    if (!SESSION_ID.test(id) || !entry || typeof entry.folder !== "string" || !isAbsolute(entry.folder)) throw new Error("Invalid session collections.");
+    const { folder, collection, restoredAt } = entry;
+    if (collection === "archived" || collection === "trashed") collections.set(id, { folder, collection });
+    else if (collection === "sessions" && typeof restoredAt === "string" && Number.isFinite(Date.parse(restoredAt))) collections.set(id, { folder, collection, restoredAt });
+    else throw new Error("Invalid session collections.");
+  }
+  return collections;
+}
+
+export function sessionCollection(directory: string, id: string): StoredCollection | undefined {
+  const collection = sessionCollections(directory).get(id)?.collection;
+  return collection === "sessions" ? undefined : collection;
+}
+
+export async function manageSessions(directory: string, action: SessionAction, ids: string[], environment: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (!["archive", "restore", "delete"].includes(action) || !ids.length || ids.length > MAX_SESSION_SELECTION
+    || ids.some(id => typeof id !== "string" || !SESSION_ID.test(id))) throw new Error("Invalid session selection.");
+  const picked = await Promise.all([...new Set(ids)].map(id => knownSession(directory, id, environment)));
+  const collections = sessionCollections(directory);
+  if (action === "restore") {
+    const recent = new Set(readFolders(directory).map(({ path }) => path)), restoredAt = new Date().toISOString();
+    for (const { id, folder } of picked) {
+      const collection = collections.get(id)?.collection;
+      if (collection !== "archived" && collection !== "trashed") continue;
+      if (!recent.has(folder)) { rememberFolder(directory, folder); recent.add(folder); }
+      // A restored thread returns to the top of the normal list even if its journal is old.
+      collections.set(id, { folder, collection: "sessions", restoredAt });
     }
-    const listed = conversations(rows).sort(newestFirst);
-    folders.push({ path: entry.path, openedAt: entry.openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: sessionRecency(listed[0]) } : {}),
+  } else {
+    for (const { id, folder } of picked) collections.set(id, { folder, collection: action === "archive" ? "archived" : "trashed" });
+  }
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const target = join(directory, COLLECTIONS_FILE), temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(collections)), { mode: 0o600, flag: "wx" });
+    renameSync(temporary, target);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
+export async function readHome(directory: string, environment: NodeJS.ProcessEnv = process.env, currentId?: string): Promise<Home> {
+  const folders: RecentFolder[] = [], sessions: RecentSession[] = [], archived: RecentSession[] = [], trashed: RecentSession[] = [];
+  const roots = new Map<string, RecentSession[]>(), collections = sessionCollections(directory);
+  const recentAt = (row: RecentSession): string => {
+    const restored = row[restoredAt], at = sessionRecency(row);
+    return restored && restored > at ? restored : at;
+  };
+  const compareRecent = (a: RecentSession, b: RecentSession) => recentAt(b).localeCompare(recentAt(a)) || newestFirst(a, b);
+  const named = (row: RecentSession): RecentSession => {
+    const name = sessionName(directory, row.id);
+    return name ? { ...row, name } : row;
+  };
+  const recent = new Map<string, string | undefined>(readFolders(directory).map(({ path, openedAt }) => [path, openedAt]));
+  const restorations = new Map<string, string>();
+  for (const [id, record] of collections) if (record.collection === "sessions") {
+    restorations.set(id, record.restoredAt);
+    if (!recent.has(record.folder)) recent.set(record.folder, undefined);
+  }
+  const collect = (row: RecentSession, collection: StoredCollection) => (collection === "archived" ? archived : trashed).push(row);
+  for (const [path, openedAt] of recent) {
+    try { if (!statSync(path).isDirectory()) continue; } catch { continue; }
+    // Une reprise reste dans le dossier de la session qu'elle reprend : les conversations se regroupent par dossier.
+    const { sessions: rows } = await folderSessions(path, environment, roots);
+    const namedRows = rows.map(named);
+    const listed = conversations(namedRows, restorations).filter(row => {
+      const collection = collections.get(row.id)?.collection;
+      return (collection === undefined || collection === "sessions") && (openedAt !== undefined || row[restoredAt] !== undefined);
+    });
+    if (collections.size) {
+      const byId = new Map(namedRows.map(row => [row.id, row]));
+      // Keep an explicitly restored ancestor reachable if all its continuations are still filed.
+      const visible = new Set(listed.map(row => row.id));
+      const candidates = namedRows.filter(row => restorations.has(row.id) && !visible.has(row.id));
+      const continued = new Set<string>();
+      for (const row of [...listed.filter(row => row[restoredAt]), ...candidates]) {
+        let next = continues(row) ? row.resumedFrom : undefined;
+        for (let depth = 0; next && depth < CONVERSATION_DEPTH; depth++) {
+          continued.add(next);
+          next = byId.get(next)?.resumedFrom;
+        }
+      }
+      for (const row of candidates) if (!continued.has(row.id)) listed.push(conversationEntry(row, byId, restorations));
+      for (const row of namedRows) {
+        const stored = collections.get(row.id);
+        if (stored && stored.collection !== "sessions") collect(conversationEntry(row, byId), stored.collection);
+      }
+    }
+    listed.sort(compareRecent);
+    if (openedAt !== undefined) folders.push({ path, openedAt, sessions: listed.length, ...(listed[0] ? { lastAt: recentAt(listed[0]) } : {}),
       active: listed.filter(item => item.status === "active").length });
     sessions.push(...listed);
   }
-  sessions.sort(newestFirst);
+  // Explicitly filed threads outlive the recent-project list. Read just their journals and the ancestors used for titles.
+  for (const [id, { folder, collection }] of collections) {
+    if (collection === "sessions" || recent.has(folder)) continue;
+    const row = await folderSession(folder, id, environment);
+    if (!row) continue;
+    const byId = new Map([[id, named(row)]]);
+    let next = continues(row) ? row.resumedFrom : undefined;
+    while (next && !byId.has(next) && byId.size <= CONVERSATION_DEPTH) {
+      const parent = await folderSession(folder, next, environment);
+      if (!parent) break;
+      byId.set(next, named(parent));
+      next = parent.resumedFrom;
+    }
+    collect(conversationEntry(byId.get(id)!, byId), collection);
+  }
+  sessions.sort(compareRecent);
+  archived.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  trashed.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   // La session de la page peut être plus ancienne que les trente dernières.
-  const currentName = currentId && (sessions.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
-  return { folders, sessions: sessions.slice(0, MAX_SESSIONS), ...(currentName ? { currentName } : {}) };
+  const currentCollection = currentId ? collections.get(currentId)?.collection : undefined;
+  const currentRows = currentCollection === "archived" ? archived : currentCollection === "trashed" ? trashed : sessions;
+  const currentName = currentId && (currentRows.find(row => row.id === currentId)?.name ?? sessionName(directory, currentId));
+  // The ordinary recency window must not hide a restored conversation from sidebar search.
+  const visible = sessions.filter((row, index) => index < MAX_SESSIONS || row[restoredAt] !== undefined);
+  return { folders, sessions: visible, ...(archived.length ? { archived } : {}), ...(trashed.length ? { trashed } : {}),
+    ...(currentCollection && currentCollection !== "sessions" ? { currentCollection } : {}), ...(currentName ? { currentName } : {}) };
 }
 
 /** Au-delà, seuls les derniers événements d'un journal sont relus : la page reste rapide sur une longue session. */

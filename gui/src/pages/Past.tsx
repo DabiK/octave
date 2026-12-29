@@ -1,3 +1,4 @@
+import type { SessionCollection } from "../../session-id.ts";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { agentRows } from "../store/sessions.ts";
 import { Agents } from "./session/Agents.tsx";
@@ -9,8 +10,8 @@ import type { AppState } from "../store/state.ts";
 import { Thread } from "./session/Thread.tsx";
 
 /** Session passée, lue dans son journal sans lancer de moteur. « Reprendre » la relance comme `--resume`. */
-export function Past({ name, journal, state, launcher, agentId, agentsOpen, onAgents, onCloseAgents, onClose }: {
-  name?: string; journal: Journal; state: AppState; launcher: Launcher; agentId?: string; agentsOpen: boolean;
+export function Past({ name, collection, journal, state, launcher, agentId, agentsOpen, onAgents, onCloseAgents, onClose }: {
+  name?: string; collection: SessionCollection; journal: Journal; state: AppState; launcher: Launcher; agentId?: string; agentsOpen: boolean;
   onAgents(id?: string): void; onCloseAgents(): void; onClose(): void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -39,7 +40,8 @@ export function Past({ name, journal, state, launcher, agentId, agentsOpen, onAg
             <span class="grow-wide">Past session loaded from the log. Messages are excerpts and Python output is unavailable.{journal.truncated ? " Only the end of a long log is loaded." : ""}</span>
             {error && <span class="bad-text" role="alert">{error}</span>}
             <button class="btn" onClick={onClose}>Close</button>
-            <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+            {collection === "sessions" ? <button class="btn" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume this session"}</button>
+              : <span class="sub">Restore this session before resuming it.</span>}
           </div>
         </div>
       </div>

@@ -11,11 +11,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSession, knownSession, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionDefaults } from "./home.ts";
+import { SESSION_ID, folderSession, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { DISPLAY_VARIABLES } from "./service-client.ts";
 import type { ServiceSession } from "./service-client.ts";
+import type { SessionAction } from "../session-id.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
 const usage = `Usage: npm run gui -- [--cwd folder] [--choose-folder] [--port N] [engine options]
@@ -370,6 +371,10 @@ export class Engines implements Supervisor {
     saveSessionName(settings, sessionId, name);
   }
 
+  manageSessions(action: SessionAction, ids: string[], window?: string): Promise<void> {
+    return manageSessions(this.options.settings, action, ids, this.context(window).environment);
+  }
+
   journal(sessionId: string, window?: string): Promise<unknown> { return readJournal(this.options.settings, sessionId, this.context(window).environment); }
 
   async start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string> {
@@ -388,6 +393,7 @@ export class Engines implements Supervisor {
       }
       flags.push("--resume", request.resume);
     }
+    if (request.resume && sessionCollection(this.options.settings, request.resume)) throw new Error("Restore this session before resuming it.");
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal").length >= max)
       throw new Error(`Octave already has ${max} sessions open. Run octave service to list them and octave service stop SESSION to close one, or stop the background service from the app menu.`);

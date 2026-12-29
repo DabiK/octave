@@ -21,7 +21,7 @@ import { fallbackModel } from "../components/providers/models.ts";
 import { needsConnection } from "../store/reducer.ts";
 import { working } from "../store/state.ts";
 import { usePanelTabs, type PanelTab } from "./panel-tabs.ts";
-import { agentRows, continuesConversation } from "../store/sessions.ts";
+import { agentRows, continuesConversation, sessionCollection } from "../store/sessions.ts";
 import { Folder, PanelLeft, PanelRight } from "../components/content/icons.tsx";
 import { SessionPanel } from "../components/layout/SessionPanel.tsx";
 import { Sidebar } from "../components/layout/Sidebar.tsx";
@@ -100,8 +100,10 @@ export function App(props: Props) {
     // Avant toute réponse du lanceur, la page sait par son accès qu'elle n'a pas de projet : sa session d'attente ne se montre jamais.
     if (!listing) return withoutProject ? { folders: [], sessions: [], live: [], choosing: true } : undefined;
     if (listing.source === launcher) return listing.data;
-    const row = listing.data.sessions.find(item => item.id === sessionId);
-    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder };
+    const collection = sessionCollection(listing.data, sessionId);
+    const row = listing.data[collection]?.find(item => item.id === sessionId);
+    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: state.session?.cwd || row?.folder,
+      currentCollection: collection === "sessions" ? undefined : collection };
   }, [listing, launcher, sessionId, state.session?.cwd, withoutProject]);
   // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
   const drafts = useRef(new Map<string, Map<string, FileDraft>>());
@@ -149,7 +151,7 @@ export function App(props: Props) {
           aria-controls="conversations-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}><PanelLeft /></button>
         <Boundary name="Agents">
           <Sidebar state={state} connection={connection} selected={selected} settingsOpen={route.page === "settings"} collapsed={sidebarCollapsed}
-            homeOpen={route.page === "home"} recent={home} launcher={launcher} onRenamed={readHome} onHome={launcher ? openHome : undefined}
+            homeOpen={route.page === "home"} recent={home} launcher={launcher} refreshError={homeError} onChanged={readHome} onHome={launcher ? openHome : undefined}
             pastOpen={pastId} onPast={id => openThread(undefined, id)}
             onSelect={returnToSession} onSettings={openSettings} onIntroduction={openIntroduction} />
         </Boundary>
@@ -216,7 +218,8 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
   // Session reprise : le fil des sessions qu'elle continue, au-dessus du sien, et le titre de la conversation.
   const lineage = useLineage(launcher, state.session?.resumedFrom, state.session?.id, connection.phase === "live");
   const title = home?.currentName || (continuesConversation(state) ? lineage.title : undefined) || state.title;
-  const pastName = past && home?.sessions.find(session => session.id === past.id)?.name;
+  const pastCollection = sessionCollection(home, past?.id);
+  const pastName = past && home?.[pastCollection]?.find(session => session.id === past.id)?.name;
   const everLive = useRef(false);
   if (connection.phase === "live") everLive.current = true;
   const live = connection.phase === "live";
@@ -290,7 +293,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
       {page === "past" && launcher && past && (
         <main class="main" aria-label="Past session">
           <Boundary name="Past session">
-            {past.journal && pastState ? <Past name={pastName} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"}
+            {past.journal && pastState ? <Past name={pastName} collection={pastCollection} journal={past.journal} state={pastState} launcher={launcher} agentId={threadAgent} agentsOpen={route.page === "session" && route.view === "agents"}
               onAgents={openAgents} onCloseAgents={() => openThread(undefined, past.id)} onClose={returnToSession} />
               : <div class="empty"><div>{past.error ?? "Reading log…"}</div>
                 {past.error && <button class="btn" onClick={returnToSession}>Close</button>}</div>}
