@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -362,11 +363,23 @@ test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde s
   const fresh = await ask({ action: "automation-secret", bot: id, id: automation.id });
   assert.equal((await call())[0], 401);
   assert.equal((await call({ Authorization: `Bearer ${fresh.secret}` }))[0], 202);
-  for (let i = 0; i < 60; i++) await call({ Authorization: "Bearer faux" });
-  assert.equal((await call({ Authorization: `Bearer ${fresh.secret}` }))[0], 429);
+  for (let i = 0; i < 60; i++) assert.equal((await call({ Authorization: "Bearer faux" }))[0], 401);
+  // Deux appels sont déjà entrés. Ceux qui n'avaient pas le secret n'ont pris la place de personne.
+  const entered = async (count: number) => { for (let i = 0; i < count; i++) { assert.equal((await call({ Authorization: `Bearer ${fresh.secret}` }))[0], 202, `appel ${i}`); store.run("UPDATE inbound SET status = 'answered'"); } };
+  await entered(58);
+  assert.deepEqual(await call({ Authorization: `Bearer ${fresh.secret}` }), [429, { error: "Too many calls. Try again in a minute." }]);
   await close();
   const again = await open(), [row] = (await again.ask({ action: "get", bot: id })).bot.automations;
   assert.deepEqual(row!.trigger, { type: "hook", url });
+  await again.close();
+  // Le port est pris pendant l'arrêt : la personne apprend que l'adresse a changé.
+  const other = createServer((_, response) => { response.end(); });
+  t.after(() => { other.close(); other.closeAllConnections(); });
+  await new Promise<void>(done => { other.listen(Number(new URL(url).port), "127.0.0.1", done); });
+  const moved = await open(), { bot } = await moved.ask({ action: "get", bot: id });
+  assert.notDeepEqual(bot.automations[0]!.trigger, { type: "hook", url });
+  const [notice] = (await moved.ask({ action: "notifications", bot: id })).items;
+  assert.deepEqual([notice!.title, notice!.target, notice!.text.includes("CI")], ["Hook address changed", { view: "automations" }, true]);
 });
 
 test("un texte de hook étrange n'arrête ni les suivants ni les envois, et un secret n'est pas affiché", limit, async t => {
@@ -415,7 +428,7 @@ test("une demande mal formée est refusée clairement, et la limite tient quand 
   // JSON perd un champ `undefined` : seul `null` retire les heures calmes.
   const { bot } = await ask({ action: "update", bot: id, change: { notifications: { quiet: null } } as never });
   assert.equal(bot.settings.notifications.quiet, undefined);
-  const many = await Promise.allSettled(Array.from({ length: 12 }, () => ask({ action: "create", settings: { name: "Lot", folder: settings } })));
+  const many = await Promise.allSettled(Array.from({ length: 12 }, (_, index) => ask({ action: "create", settings: { name: `Lot ${index}`, folder: settings } })));
   assert.deepEqual([many.filter(item => item.status === "fulfilled").length, (await ask({ action: "list" })).bots.length], [7, 8]);
 });
 
@@ -534,6 +547,25 @@ test("la page suit les changements, reçoit chaque notification une fois, et les
   await ask({ action: "read", bot: id });
   assert.deepEqual([(await ask({ action: "list" })).bots[0]!.unread, (await ask({ action: "watch", revision: 0 })).fresh], [0, []]);
   assert.equal((await ask({ action: "notifications", bot: id })).items.length, 3);
+});
+
+test("une page en arrière-plan lit sans attendre", limit, async t => {
+  const { ask, create } = await setup(t, { watchMs: 60_000 });
+  await create();
+  const { revision } = await ask({ action: "list" });
+  assert.equal((await ask({ action: "watch", revision, wait: false })).revision, revision);
+});
+
+test("deux bots ne portent pas le même nom", limit, async t => {
+  const { ask, create } = await setup(t), { id } = await create(), taken = { message: "A bot is already named nova." };
+  await assert.rejects(ask({ action: "create", settings: { name: " nova " } }), taken);
+  const both = await Promise.allSettled([1, 2].map(() => ask({ action: "create", settings: { name: "Vega" } })));
+  assert.deepEqual(both.map(item => item.status).sort(), ["fulfilled", "rejected"]);
+  const vega = (await ask({ action: "list" })).bots.find(bot => bot.name === "Vega")!.id;
+  await assert.rejects(ask({ action: "update", bot: vega, change: { name: "nova" } }), taken);
+  assert.equal((await ask({ action: "update", bot: id, change: { name: "NOVA" } })).bot.name, "NOVA", "le sien, écrit autrement");
+  await ask({ action: "remove", bot: id });
+  assert.equal((await ask({ action: "update", bot: vega, change: { name: "nova" } })).bot.name, "nova");
 });
 
 test("la personne garde la main sur sa mémoire depuis la page", limit, async t => {

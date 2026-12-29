@@ -372,6 +372,11 @@ export class Bots {
       try { await bind(saved); }
       catch (error) { if (!saved || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error; await bind(0); this.trace("hook port changed"); }
       this.port = (server.address() as AddressInfo).port;
+      // L'autre logiciel appelle toujours l'ancienne adresse, avec son secret, chez un inconnu : seule la personne peut la changer.
+      if (saved && this.port !== saved) this.each("hooks", ({ store }) => {
+        const names = store.all<{ name: string }>("SELECT name FROM automations WHERE type = 'hook' ORDER BY created_at, id").map(row => row.name);
+        if (names.length) store.notify("error", "Hook address changed", `Another program uses port ${saved}. Copy the new address and a new secret of ${names.join(", ")} into the software that calls ${names.length === 1 ? "it" : "them"}.`, { view: "automations" });
+      });
       if (this.port !== saved) publish(path, { port: this.port });
     })();
   }
@@ -393,16 +398,17 @@ export class Bots {
     let bot: Bot | undefined;
     if (id) this.each("hooks", item => { if (item.store.get("SELECT 1 FROM automations WHERE id = ?", id)) bot = item; });
     if (!id || !secret) return reply(401, "Missing or invalid secret.");
-    const recent = (this.calls.get(id) ?? []).filter(at => at > this.now() - 60_000);
-    if (bot) this.calls.set(id, [...recent, this.now()]);
-    if (recent.length >= HOOKS_PER_MINUTE) return reply(429, "Too many calls. Try again in a minute.");
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const chunk of request as AsyncIterable<Buffer>) { if ((size += chunk.length) > HOOK_BYTES) return reply(413, "Body too large."); chunks.push(chunk); }
     if (!bot || bot.removed) return reply(401, "Missing or invalid secret.");
+    const recent = (this.calls.get(id) ?? []).filter(at => at > this.now() - 60_000);
+    if (recent.length >= HOOKS_PER_MINUTE) return reply(429, "Too many calls. Try again in a minute.");
     if (bot.store.get<{ n: number }>("SELECT count(*) AS n FROM inbound WHERE status = 'waiting' AND origin = 'hook'")!.n >= HOOKS_WAITING) return reply(429, "The bot already has many events waiting.");
     const key = request.headers["idempotency-key"], result = bot.inbound.hook(id, secret, Buffer.concat(chunks).toString("utf8"), typeof key === "string" ? key.slice(0, 200) : undefined);
     if (result === "denied") return reply(401, "Missing or invalid secret.");
+    // Un appel sans le bon secret ne prend pas la place des vrais.
+    if (result === "accepted") this.calls.set(id, [...recent, this.now()]);
     reply(202, result);
     this.tick();
   }
@@ -457,7 +463,7 @@ export class Bots {
     checkShape(request as unknown as Record<string, unknown>);
     switch (request.action) {
       case "list": this.changed(); return { revision: this.revision, bots: this.summaries() };
-      case "watch": return this.watch(Number(request.revision));
+      case "watch": return this.watch(Number(request.revision), request.wait !== false);
       case "notifications": return this.notifications(request.bot, request.before);
       case "read": {
         const read = ({ store }: Bot) => store.write(() => {
@@ -474,6 +480,7 @@ export class Bots {
         const settings = settingsChange({ name: "", ...DEFAULT_SETTINGS }, { ...request.settings, name: request.settings?.name ?? "" });
         settings.folder = request.settings.folder ? await resolveFolder(request.settings.folder) : "";
         full();
+        this.named(settings.name);
         const bot = this.load(`b_${randomBytes(6).toString("hex")}`, true);
         bot.store.saveSettings(settings);
         this.keep(bot);
@@ -506,6 +513,7 @@ export class Bots {
         // Le moteur écrit aussi ces réglages, quand le modèle change depuis la conversation.
         const { old, next } = store.write(() => {
           const old = store.settings, next = { ...settingsChange(old, request.change), folder: folder ?? old.folder };
+          if (next.name !== old.name) this.named(next.name, bot);
           store.saveSettings(next);
           return { old, next };
         });
@@ -565,6 +573,14 @@ export class Bots {
     }
   }
 
+  /** Deux bots du même nom ne se distinguent ni dans la liste ni dans une notification. */
+  private named(name: string, self?: Bot): void {
+    const same = (other: string) => other.localeCompare(name, undefined, { sensitivity: "accent" }) === 0;
+    let taken = false;
+    this.each("name", bot => { taken ||= bot !== self && !bot.removed && same(bot.store.settings.name); });
+    if (taken) refuse(`A bot is already named ${name}.`);
+  }
+
   private async remove(id: unknown): Promise<void> {
     if (typeof id !== "string" || !this.broken.delete(id)) {
       const bot = this.find(id);
@@ -599,9 +615,9 @@ export class Bots {
   }
 
   /** Attend qu'une base change. Une révision inconnue, d'un service redémarré par exemple, répond tout de suite. */
-  private async watch(since: number): Promise<BotReply<"watch">> {
+  private async watch(since: number, wait: boolean): Promise<BotReply<"watch">> {
     this.changed();
-    if (since === this.revision && !this.stop.signal.aborted) await new Promise<void>(done => {
+    if (wait && since === this.revision && !this.stop.signal.aborted) await new Promise<void>(done => {
       const wake = () => { clearTimeout(timeout); this.watchers.delete(wake); done(); }, timeout = setTimeout(wake, this.options.watchMs ?? WATCH_MS);
       this.watchers.add(wake);
     });
