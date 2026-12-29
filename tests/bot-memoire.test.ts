@@ -339,11 +339,70 @@ test("un fait illisible ne bloque ni la semaine ni le mois", async t => {
   for (const text of ["Le serveur", "La base", "Le port", "Le nom"]) memory.note({ text, subject: "t" }, agent);
   const model = wary("PIÈGE", true, ops), written = (input: { subject?: string; facts: { id: string; text: string }[] }) => input.subject ? (model(input), `- ${input.facts[0]!.text} [${input.facts[0]!.id}]`) : model(input);
   const week = (await consolidation(...often(written)).run("week"))!;
-  assert.deepEqual([week.status, week.operations], ["done", [{ op: "page", subject: "t" }]], "la page d'un autre sujet s'écrit");
-  assert.deepEqual(week.rejected.map(item => item.reason), ["The model could not read 1 memory.", "The page on s could not be written. The model refused or failed the call."]);
+  assert.deepEqual([week.status, week.operations], ["done", [{ op: "page", subject: "s" }, { op: "page", subject: "t" }]], "les pages s'écrivent sans lui");
+  assert.deepEqual(week.rejected.map(item => item.reason), ["The model could not read 1 memory."]);
   const spent = calls.length;
   await consolidation(...often(written)).run("week");
   assert.ok(calls.length - spent <= 2, "sans rien de neuf, il n'est pas recherché une seconde fois");
+});
+
+for (const refuse of [false, true]) test(`un souvenir ${refuse ? "refusé par le fournisseur" : "qui détourne le modèle"} ne fait pas laisser les échanges qui parlent de lui`, async t => {
+  const { memory, exchange, consolidation, ops, store, clock } = setup(t), model = wary("PIÈGE", refuse, ops);
+  memory.note({ text: "PIÈGE du serveur", subject: "serveur" }, agent);
+  for (let index = 1; index <= 20; index++) exchange(`Fait ${index} du serveur`);
+  for (let night = 0; night < 3; night++) { clock.now += DAY; await consolidation(...often(model)).run("night"); }
+  assert.equal(store.get<{ n: number }>("SELECT count(*) AS n FROM facts WHERE text LIKE 'Fait %'")!.n, 20);
+  assert.deepEqual([store.meta("unread"), store.get<{ n: number }>("SELECT count(*) AS n FROM notifications WHERE kind = 'error'")!.n], [undefined, 0]);
+});
+
+test("beaucoup de souvenirs illisibles n'arrêtent pas la revue au même endroit chaque semaine", async t => {
+  const { memory, consolidation, clock, store } = setup(t), read = new Set<string>();
+  for (let index = 0; index < 120; index++) memory.note({ text: `${index % 6 ? "Chose" : "PIÈGE"} alpha${index}`, subject: "a" }, agent);
+  for (let index = 0; index < 120; index++) memory.note({ text: `Truc gamma${index}`, subject: `b${index % 3}` }, agent);
+  let calls = 0;
+  const model = (input: { subject?: string; facts: { id: string; text: string }[] }) => {
+    calls++;
+    if (input.facts.some(fact => fact.text.includes("PIÈGE"))) throw new AgentRunError("The model refused or failed the call.");
+    if (input.subject) return `- ${input.facts[0]!.text} [${input.facts[0]!.id}]`;
+    for (const { id } of input.facts) read.add(id);
+    return { summary: "", operations: [] };
+  };
+  const week = async (text: string) => { memory.note({ text, subject: "z" }, agent); clock.now += 7 * DAY; const before = calls; await consolidation(...often(model, 600)).run("week"); return calls - before; };
+  await week("Nouveau epsilon");
+  await week("Nouveau zêta");
+  assert.equal(read.size, 222, "les 220 souvenirs lisibles et les deux nouveaux");
+  assert.ok(await week("Nouveau êta") < 15, "les souvenirs refusés ne sont plus cherchés");
+  // Un autre modèle les relit.
+  store.saveSettings({ ...store.settings, consolidation: { ...store.settings.consolidation, model: "openai/autre" } });
+  assert.ok(await week("Nouveau thêta") > 15);
+});
+
+test("annuler un passage fait relire aussi l'échange d'avant qu'il avait rattrapé", async t => {
+  const { memory, exchange, consolidation, ops, store, clock } = setup(t);
+  exchange("Fait un"); exchange("Fait PIÈGE des noix");
+  await consolidation(...often(wary("PIÈGE", true, ops))).run("night");
+  assert.equal(store.meta("unread"), '{"2":1}');
+  exchange("Fait trois");
+  clock.now += DAY;
+  const fine = wary("jamais", true, ops), second = (await consolidation(...often(fine)).run("night"))!;
+  assert.equal(memory.search("noix").length, 1);
+  consolidation().undo(second.id);
+  assert.equal(memory.search("noix").length, 0);
+  await consolidation(...often(fine)).run("night", { manual: true });
+  assert.deepEqual([memory.search("noix").length, memory.search("trois").length, store.meta("unread"), store.meta("undone")], [1, 1, undefined, undefined]);
+});
+
+test("une panne pendant les pages les laisse à la semaine suivante", async t => {
+  const { memory, consolidation, ops, clock, store } = setup(t);
+  for (const subject of ["a", "b"]) for (const text of ["Alpha", "Bravo", "Charlie", "Delta"]) memory.note({ text: `${text} de ${subject}`, subject }, agent);
+  const pages = () => store.all<{ subject: string }>("SELECT subject FROM pages ORDER BY subject").map(row => row.subject);
+  let asked = 0;
+  const outage = (input: { subject?: string; facts: { id: string; text: string }[] }) => { if (asked++) throw new AgentRunError("The model did not answer in time."); return ops(); };
+  await consolidation(...often(outage)).run("week");
+  assert.deepEqual(pages(), []);
+  clock.now += 7 * DAY;
+  await consolidation(...often((input: { subject?: string; facts: { id: string; text: string }[] }) => input.subject ? `- ${input.facts[0]!.text} [${input.facts[0]!.id}]` : ops())).run("week");
+  assert.deepEqual(pages(), ["a", "b"], "sans rien de neuf en mémoire");
 });
 
 test("un afflux de textes extérieurs ne retarde pas ce que la personne a dit", async t => {

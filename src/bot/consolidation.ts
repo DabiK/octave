@@ -17,7 +17,9 @@ import type { BotStore } from "./store.ts";
 export type Ask = (instructions: string, input: string, signal?: AbortSignal) => Promise<{ text: string; cost?: number }>;
 interface ExchangeRow { id: number; at: string; origin: Trust; label: string; session: string | null; request: string; reply: string | null; status: string }
 /** Retour arrière d'une opération : ce qu'elle a créé, et les lignes qu'elle a changées, avec leur version d'après. */
-export interface Undo { created?: { id: string; version: number }; before: FactRow[]; after: Record<string, number>; page?: { subject: string; row: PageRow | null; generatedAt: string } }
+export interface Undo { created?: { id: string; version: number }; before: FactRow[]; after: Record<string, number>; page?: { subject: string; row: PageRow | null; generatedAt: string };
+  /** Échanges mis de côté que ce passage a relus ou laissés, avec leurs essais d'avant. */
+  aside?: Record<string, number> }
 interface PageRow { subject: string; body: string; generated_at: string; facts: string }
 interface PassRow { seq: number; id: string; kind: PassKind; status: BotPass["status"]; started_at: string; finished_at: string | null; summary: string; operations: string; rejected: string; cost: number | null; cursor: number | null; undo: string | null }
 /** `again` : échange mis de côté une nuit précédente. */
@@ -139,7 +141,16 @@ export class Consolidation {
     return this.store.get<{ last: number | null }>(`SELECT max(${column}) AS last FROM passes WHERE status IN ${statuses}`)?.last ?? 0;
   }
   /** Échanges mis de côté, avec le nombre de nuits où le modèle n'a pas su les lire. */
-  private get unread(): Record<string, number> { return JSON.parse(this.store.meta("unread") ?? "{}") as Record<string, number>; }
+  private get unread(): Record<string, number> { return this.tries("unread"); }
+  /** Les mêmes, réglés par un passage annulé depuis : la personne qui le relance les fait relire aussi. */
+  private get undone(): Record<string, number> { return this.tries("undone"); }
+  private tries(key: "unread" | "undone"): Record<string, number> { return JSON.parse(this.store.meta(key) ?? "{}") as Record<string, number>; }
+
+  /** Faits que ce modèle a refusés un par un, avec leur version. Ils ne lui sont plus montrés : chaque passage buterait dessus. Un autre modèle, ou une correction, les fait relire. */
+  private get blind(): { model: string; facts: Record<string, number> } {
+    const { model, consolidation } = this.store.settings, current = consolidation.model || model, saved = this.store.meta("blind"), known = saved ? JSON.parse(saved) as { model: string; facts: Record<string, number> } : undefined;
+    return known?.model === current ? known : { model: current, facts: {} };
+  }
 
   /** `left` : échanges qui attendront le passage suivant. */
   private async night(manual: boolean): Promise<{ batches: Batch[]; cursor: number; outside: number; left: number }> {
@@ -167,7 +178,7 @@ export class Consolidation {
     };
     const cursor = read("cursor", "agent", "origin != 'external'"), outside = read("outside", "external", "origin = 'external'");
     // Après un passage annulé, un échange mis de côté peut déjà être dans les lots ci-dessus.
-    const [mine, others] = [this.last("cursor", manual), this.last("outside", manual)], aside = Object.keys(this.unread).flatMap(id => this.store.all<ExchangeRow>("SELECT * FROM exchanges WHERE id = ?", Number(id)));
+    const [mine, others] = [this.last("cursor", manual), this.last("outside", manual)], aside = Object.keys({ ...(manual ? this.undone : {}), ...this.unread }).flatMap(id => this.store.all<ExchangeRow>("SELECT * FROM exchanges WHERE id = ?", Number(id)));
     for (const row of aside.filter(({ id, origin }) => id <= (origin === "external" ? others : mine)).slice(0, ASIDE)) batches.push({ trust: row.origin === "external" ? "external" : "agent", exchanges: [row], facts: [], again: true });
     for (const batch of batches) {
       const near = new Map<string, FactRow>();
@@ -187,7 +198,10 @@ export class Consolidation {
   }
 
   /** Un appel qui lit des textes extérieurs ne voit que des faits extérieurs ; les autres appels n'en voient aucun. */
-  private visible(rows: FactRow[], trust: Trust): FactRow[] { return rows.filter(row => (row.trust === "external") === (trust === "external")); }
+  private visible(rows: FactRow[], trust: Trust): FactRow[] {
+    const { facts } = this.blind;
+    return rows.filter(row => (row.trust === "external") === (trust === "external") && facts[row.id] !== row.version);
+  }
 
   private review(kind: "week" | "month"): Batch[] {
     const order = kind === "week" ? "subject, seq" : "kind, seq", rows = this.store.all<FactRow>(`SELECT * FROM facts WHERE status = 'active' ORDER BY ${order}`), batches: Batch[] = [];
@@ -215,7 +229,8 @@ export class Consolidation {
       return reply.text;
     };
     try {
-      const { plans, summaries, unread, notes, rest } = await this.read(kind, batches, call, signal);
+      const { plans, summaries, unread, blind, notes, rest } = await this.read(kind, batches, call, signal);
+      if (blind.length) { const { model, facts } = this.blind; this.store.setMeta("blind", JSON.stringify({ model, facts: { ...facts, ...Object.fromEntries(blind.map(row => [row.id, row.version])) } })); }
       if (kind === "night") {
         // Ce qui n'a pas été lu le sera la prochaine fois : l'avance s'arrête juste avant.
         const later = (trust: Trust) => rest.flatMap(batch => batch.trust === trust && !batch.again ? batch.exchanges : []), [mine, others] = [later("agent"), later("external")];
@@ -226,7 +241,7 @@ export class Consolidation {
       const draft = this.apply(id, kind, plans);
       draft.rejected.push(...notes);
       // Les pages viennent des faits, une fois ceux-ci à jour.
-      const pages = kind === "night" ? [] : await this.pages(kind === "month" && !same, call, draft.rejected, signal);
+      const { pages, whole } = kind === "night" ? { pages: [], whole: true } : await this.pages(kind === "month" && !same, call, draft.rejected, signal);
       return this.store.write(() => {
         // Relus dans la base : un souvenir effacé pendant l'écriture des pages en est déjà parti.
         const saved = this.store.get<PassRow>("SELECT * FROM passes WHERE id = ?", id)!, scrubbed = saved.operations !== JSON.stringify(draft.operations);
@@ -241,13 +256,17 @@ export class Consolidation {
           draft.undo.push({ before: [], after: {}, page: { subject: page.subject, row, generatedAt: page.generated_at } });
           draft.operations.push({ op: "page", subject: page.subject });
         }
-        if (kind === "night") draft.rejected.push(...this.setAside(id, batches, rest, unread));
+        if (kind === "night") {
+          const { notes, settled } = this.setAside(id, batches, rest, unread);
+          draft.rejected.push(...notes);
+          if (Object.keys(settled).length) draft.undo.push({ before: [], after: {}, aside: settled });
+        }
         const changed = draft.operations.length > 0;
         const summary = `${changed ? !scrubbed && summaries.join(" ") || this.count(draft.operations) : "Nothing to change."}${left ? ` ${plural(left, "older exchange")} will be read by the next pass.` : ""}`;
         this.store.run("UPDATE passes SET status = ?, finished_at = ?, summary = ?, operations = ?, rejected = ?, cost = ?, cursor = ?, outside = ?, undo = ? WHERE id = ?", changed ? "done" : "nothing", this.store.iso(), summary,
           JSON.stringify(draft.operations), JSON.stringify(draft.rejected), cost ?? null, cursor, outside, changed ? JSON.stringify(draft.undo) : null, id);
         // Une revue incomplète se refait, même si rien n'a changé d'ici là.
-        if (kind !== "night" && !rest.length) this.store.setMeta(reviewed, mark());
+        if (kind !== "night" && !rest.length && whole) this.store.setMeta(reviewed, mark());
         if (changed) this.store.notify("memory", "Memory updated", [...new Set([this.count(draft.operations), summary])].join(" "), { view: "passes", id });
         return this.pass(id);
       });
@@ -261,9 +280,9 @@ export class Consolidation {
   }
 
   /** Question témoin après un échec : un modèle en panne ne lit pas non plus cet échange banal. S'il le lit, c'est le texte refusé qui est en cause. */
-  private async answers(call: Call): Promise<boolean> {
+  private async answers(call: Call, batch?: Batch): Promise<boolean> {
     const at = this.store.iso();
-    try { parseReply(await call(`${RULES}\n\n${TASKS.night}\n\n${OPERATIONS}`, JSON.stringify({ now: at, timezone: this.store.settings.timezone, exchanges: [{ id: "e0", at, opened_by: "Conversation", request: "Thanks!", reply: "You're welcome." }], facts: [] }))); return true; }
+    try { parseReply(await call(`${RULES}\n\n${TASKS.night}\n\n${OPERATIONS}`, batch ? this.input(batch) : JSON.stringify({ now: at, timezone: this.store.settings.timezone, exchanges: [{ id: "e0", at, opened_by: "Conversation", request: "Thanks!", reply: "You're welcome." }], facts: [] }))); return true; }
     catch { return false; }
   }
 
@@ -273,8 +292,8 @@ export class Consolidation {
    * panne, `rest` est ce qui reste à lire. S'il n'avait encore rien lu, le passage échoue et recommencera au même endroit.
    */
   private async read(kind: PassKind, batches: readonly Batch[], call: Call, signal?: AbortSignal) {
-    const plans: { batch: Batch; operations: Record<string, unknown>[] }[] = [], summaries: string[] = [], unread: ExchangeRow[] = [], notes: BotPass["rejected"] = [];
-    const instructions = `${RULES}\n\n${TASKS[kind]}\n\n${OPERATIONS}`, rest = [...batches], blind = { agent: 0, external: 0, owner: 0 };
+    const plans: { batch: Batch; operations: Record<string, unknown>[] }[] = [], summaries: string[] = [], unread: ExchangeRow[] = [], blind: FactRow[] = [], notes: BotPass["rejected"] = [];
+    const instructions = `${RULES}\n\n${TASKS[kind]}\n\n${OPERATIONS}`, rest = [...batches];
     for (let splits = 0; rest.length;) {
       const batch = rest[0]!, { exchanges, facts, trust } = batch, input = this.input(batch), size = exchanges.length || facts.length, half = Math.ceil(size / 2);
       let reply: ReturnType<typeof parseReply>;
@@ -289,10 +308,12 @@ export class Consolidation {
         const alive = !signal?.aborted && await this.answers(call);
         if (signal?.aborted || !alive && (kind !== "night" || !plans.length && !unread.length)) throw error;
         if (!alive || size > 1 && splits === SPLITS) { if (!alive) notes.push({ op: "read", reason: `The model stopped answering before the end. ${cause(error)}` }); break; }
+        // Les faits voisins peuvent être en cause plutôt que les échanges : si le modèle les refuse seuls, les échanges se lisent sans eux.
+        if (exchanges.length && facts.length && batches.includes(batch) && !await this.answers(call, { ...batch, exchanges: [] })) { rest[0] = { ...batch, facts: [] }; continue; }
         rest.shift();
         if (size > 1) { splits++; rest.unshift(...[[0, half], [half, size]].map(([from, to]) => exchanges.length ? { ...batch, exchanges: exchanges.slice(from, to) } : { ...batch, facts: facts.slice(from, to) })); }
         else if (exchanges.length) unread.push(...exchanges);
-        else blind[trust]++;
+        else blind.push(...facts);
         continue;
       }
       rest.shift();
@@ -300,19 +321,20 @@ export class Consolidation {
       // Un appel qui a lu des textes extérieurs n'écrit pas à la personne.
       if (reply.operations.length && reply.summary && trust !== "external") summaries.push(reply.summary);
     }
-    for (const [count, from] of [[blind.agent, ""], [blind.external, " from outside"]] as const) if (count) notes.push({ op: "review", reason: `The model could not read ${memories(count)}${from}.` });
+    const outside = blind.filter(row => row.trust === "external").length;
+    for (const [count, from] of [[blind.length - outside, ""], [outside, " from outside"]] as const) if (count) notes.push({ op: "review", reason: `The model could not read ${memories(count)}${from}.` });
     const waiting = kind === "night" ? 0 : rest.reduce((sum, batch) => sum + batch.facts.length, 0);
     if (waiting) notes.push({ op: "review", reason: `${memories(waiting)} will be reviewed by the next pass.` });
-    return { plans, summaries, unread, notes, rest };
+    return { plans, summaries, unread, blind, notes, rest };
   }
 
   /** Garde de côté ce que le modèle n'a pas lu cette nuit. Après trois nuits, l'échange est laissé et la personne le sait. */
-  private setAside(pass: string, batches: readonly Batch[], rest: readonly Batch[], unread: readonly ExchangeRow[]): BotPass["rejected"] {
-    const tries = this.unread, missed = new Set([...unread, ...rest.flatMap(batch => batch.exchanges)].map(row => row.id)), notes: BotPass["rejected"] = [];
+  private setAside(pass: string, batches: readonly Batch[], rest: readonly Batch[], unread: readonly ExchangeRow[]): { notes: BotPass["rejected"]; settled: Record<string, number> } {
+    const tries = this.unread, before = { ...this.undone, ...tries }, missed = new Set([...unread, ...rest.flatMap(batch => batch.exchanges)].map(row => row.id)), notes: BotPass["rejected"] = [];
     for (const { id } of batches.flatMap(batch => batch.exchanges)) if (!missed.has(id)) delete tries[id];
     for (const id of Object.keys(tries)) if (!this.store.get("SELECT 1 FROM exchanges WHERE id = ?", Number(id))) delete tries[id];
     const names = (rows: readonly ExchangeRow[]) => `${plural(rows.length, "exchange")} (${rows.slice(0, 3).map(row => `${row.label}, ${row.at.slice(0, 10)}`).join("; ")}${rows.length > 3 ? "; …" : ""})`;
-    for (const { id } of unread) tries[id] = (tries[id] ?? 0) + 1;
+    for (const { id } of unread) tries[id] = (before[id] ?? 0) + 1;
     const lost = unread.filter(({ id }) => tries[id]! >= TRIES), later = unread.filter(({ id }) => tries[id]! < TRIES);
     for (const { id } of lost) delete tries[id];
     if (later.length) notes.push({ op: "read", reason: `The model could not read ${names(later)}. The next pass will try again.` });
@@ -322,7 +344,9 @@ export class Consolidation {
       this.store.notify("error", "Part of a conversation was not memorized", reason, { view: "passes", id: pass });
     }
     this.store.setMeta("unread", Object.keys(tries).length ? JSON.stringify(tries) : undefined);
-    return notes;
+    this.store.setMeta("undone", undefined);
+    const reread = new Set(batches.flatMap(batch => batch.again ? batch.exchanges.map(row => String(row.id)) : []));
+    return { notes, settled: Object.fromEntries(Object.entries(before).filter(([id]) => reread.has(id) && !(id in tries))) };
   }
 
   private count(operations: readonly PassOperation[]): string {
@@ -451,11 +475,11 @@ export class Consolidation {
   private names(subject: string): string { return JSON.stringify(this.memory.bySubject(subject).filter(row => row.trust !== "external").map(row => row.id)); }
 
   /** Une page par sujet dont les faits ont changé. Chaque ligne cite ses faits ; celle qui n'en cite aucun, ou en invente, est retirée. */
-  private async pages(all: boolean, call: Call, rejected: BotPass["rejected"], signal?: AbortSignal): Promise<PageRow[]> {
+  private async pages(all: boolean, call: Call, rejected: BotPass["rejected"], signal?: AbortSignal): Promise<{ pages: PageRow[]; /** Faux si le modèle est tombé en panne avant la fin. */ whole: boolean }> {
     const pages: PageRow[] = [];
     for (const { subject, facts: count } of this.memory.subjects()) {
       if (pages.length >= PAGES || count < PAGE_FACTS) continue;
-      const facts = this.memory.bySubject(subject).filter(row => row.trust !== "external"), names = this.names(subject);
+      const facts = this.visible(this.memory.bySubject(subject), "agent"), names = this.names(subject);
       const known = this.store.get<PageRow>("SELECT * FROM pages WHERE subject = ?", subject);
       if (facts.length < PAGE_FACTS || !all && known?.facts === names) continue;
       const byId = new Map(facts.map(row => [row.id, row]));
@@ -465,7 +489,7 @@ export class Consolidation {
         if (signal?.aborted) throw error;
         // L'ancienne page reste, et la semaine suivante réessaie : une page n'est qu'une vue des faits.
         rejected.push({ op: "page", reason: `The page on ${subject} could not be written. ${cause(error)}` });
-        if (!await this.answers(call)) break;
+        if (!await this.answers(call)) return { pages, whole: false };
         continue;
       }
       const lines = reply.replace(/^```\w*\n|\n```\s*$/g, "").split("\n").filter(line => {
@@ -483,7 +507,7 @@ export class Consolidation {
       const body = full.length > PAGE_CHARS ? full.slice(0, Math.max(0, full.lastIndexOf("\n", PAGE_CHARS))).trim() : full;
       if (/f_[0-9a-f]+/.test(body)) pages.push({ subject, body, generated_at: this.store.iso(), facts: names });
     }
-    return pages;
+    return { pages, whole: true };
   }
 
   /** Rend chaque fait à son état d'avant. Ce que la personne ou l'agent a changé depuis reste tel quel. */
@@ -511,7 +535,9 @@ export class Consolidation {
     return this.store.write(() => {
       const pass = this.pass(id);
       if (!pass.undoable) refuse("Only the most recent pass can be undone.");
-      const left = this.revert(JSON.parse(this.store.get<PassRow>("SELECT * FROM passes WHERE id = ?", id)!.undo!) as Undo[], this.store.iso());
+      const undo = JSON.parse(this.store.get<PassRow>("SELECT * FROM passes WHERE id = ?", id)!.undo!) as Undo[], aside = Object.assign({}, ...undo.map(item => item.aside)) as Record<string, number>;
+      if (Object.keys(aside).length) this.store.setMeta("undone", JSON.stringify(aside));
+      const left = this.revert(undo, this.store.iso());
       this.store.run("UPDATE passes SET status = 'undone', undo = NULL, summary = ? WHERE id = ?", left ? `Undone, except ${left} change${left > 1 ? "s" : ""} modified since.` : "Undone.", id);
       return this.pass(id);
     });
