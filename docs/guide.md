@@ -78,6 +78,7 @@ PI_MODEL=openai/gpt-4.1-mini npm --silent start -- "Explique ce projet en quelqu
 - Ces trois commandes chargent `.env.local`. Une variable déjà exportée garde priorité pour le même nom ; la clé Go spécifique reste prioritaire sur son alias.
 - Les connexions sont conservées dans `~/.harness/` par défaut. Pour changer le dossier, donnez un chemin absolu dans `HARNESS_AUTH_DIR`. Le dossier doit être privé (`0700`) et les fichiers en `0600`. Une connexion enregistrée prime sur la clé d'environnement du même fournisseur.
 - Si le dossier de connexion est trop permissif, le lancement général peut utiliser les clés de l’environnement. Le mode `npm run chatgpt` les ignore toujours. `/login` et `/logout` restent indisponibles pendant ce lancement.
+- `OPENAI_CUSTOM_HEADERS`, `OPENAI_ORG_ID` et `OPENAI_PROJECT_ID` ne s’ajoutent qu’aux appels des modèles `openai/…`, et `ANTHROPIC_CUSTOM_HEADERS` qu’à ceux des modèles `anthropic/…`. `GOOGLE_GENAI_USE_VERTEXAI` et `GOOGLE_GENAI_USE_ENTERPRISE` sont ignorées : `google/…` appelle toujours l’API Gemini.
 - Aucun repli automatique vers un autre fournisseur ou vers une clé payante n'est effectué en cas d'échec de connexion.
 - Le raisonnement demandé est `max` par défaut. Pi l'adapte aux capacités du modèle. `/effort` permet de le modifier dans le chat. Les prochains workers héritent du réglage. Un spawn peut demander un autre niveau, par exemple `thinking='low'`, que Pi adapte de la même façon au modèle du worker.
 
