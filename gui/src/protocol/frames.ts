@@ -1,3 +1,4 @@
+import type { Attachment } from "../../attachments.ts";
 // Trames du protocole moteur v1 (docs/protocole-moteur.md), vues du client web.
 // Tout ce qui arrive du socket est validé ici : une trame inconnue ou mal formée rend `undefined` et le client l'ignore.
 
@@ -145,6 +146,7 @@ export type Frame =
 
 export type Command =
   | { type: "send" | "steer"; id: string; text: string }
+  | { type: "send_files"; id: string; text: string; attachments: Attachment[] }
   | { type: "background"; id: string; agentId: string; cellId: string }
   | { type: "interrupt"; id: string }
   | { type: "answer"; id: string; question: string; text: string }

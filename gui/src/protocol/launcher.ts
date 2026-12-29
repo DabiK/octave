@@ -1,6 +1,7 @@
 // Accueil et lancement de sessions : demandes au lanceur local (gui/server), authentifiées par le secret de cette page.
 // Chaque moteur reçoit un nouveau droit d'accès, même quand la barre des sessions reste montée.
 
+import type { PreparedAttachment } from "../../attachments.ts";
 import { parseSlash } from "../lib/commands.ts";
 import { SESSION_ID } from "../../session-id.ts";
 import { parseWorkflows } from "./workflows.ts";
@@ -37,15 +38,17 @@ export function parseHome(value: unknown): Home | undefined {
 
 /** Message saisi sur l'accueil, à envoyer une fois la nouvelle page connectée à son moteur. */
 export const PENDING = "octave:premier-message";
-let sideQuestion: { engine: string; session: string; text: string } | undefined;
+export interface DraftAttachment extends PreparedAttachment { size: number; type: string }
+export type FirstMessage = string | { text: string; attachments: DraftAttachment[] };
+const inMemory = new Map<string, { engine: string; message: FirstMessage }>();
 
 /** Le nom du moteur peut resservir après un redémarrage du lanceur. Vérifier aussi le journal quand le lien le nommait.
  * Le message attend le direct, puis quitte le stockage avant l'envoi pour qu'un rechargement ne le double pas. */
-export function takePending(engine: string, session: string): string | undefined {
-  if (sideQuestion?.engine === engine && sideQuestion.session === session) {
-    const question = sideQuestion.text;
-    sideQuestion = undefined;
-    return question;
+export function takePending(engine: string, session: string): FirstMessage | undefined {
+  const pending = inMemory.get(session);
+  if (pending?.engine === engine) {
+    inMemory.delete(session);
+    return pending.message;
   }
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
@@ -78,7 +81,7 @@ export interface Launcher {
    * Lance (ou rouvre) une session, puis ouvre sa page. Rejette avec la raison du lanceur.
    * `model` et `effort` ne valent que pour une nouvelle session : absents, le moteur prend ses réglages par défaut.
    */
-  open(folder: string | { live: string }, options?: { resume?: string; restoreView?: boolean; message?: string; model?: string; effort?: string }): Promise<void>;
+  open(folder: string | { live: string }, options?: { resume?: string; restoreView?: boolean; message?: string; attachments?: DraftAttachment[]; model?: string; effort?: string }): Promise<void>;
   /** Fenêtre de choix de dossier du système, ouverte par le lanceur. `undefined` : fenêtre annulée. `signal` abandonne la demande et ferme la fenêtre. */
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
@@ -132,12 +135,18 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
       if (!engine) throw new Error("Invalid launcher response.");
       const remember = () => {
-        sideQuestion = undefined;
-        if (!options.message?.trim()) return;
         const session = target.pathname.split("/")[2];
-        if (parseSlash(options.message)?.name === "btw") {
+        const { message = "", attachments } = options;
+        // Ni les fichiers ni les apartés ne transitent par le lanceur ou le stockage du navigateur.
+        if (attachments?.length) {
+          if (!session) throw new Error("Open this session first, then attach files.");
+          inMemory.set(session, { engine, message: { text: message.trim(), attachments } });
+          return;
+        }
+        if (!message.trim()) return;
+        if (parseSlash(message)?.name === "btw") {
           if (!session) throw new Error("Open this session first, then use /btw.");
-          sideQuestion = { engine, session, text: options.message };
+          inMemory.set(session, { engine, message });
           return;
         }
         try { sessionStorage.setItem(PENDING, JSON.stringify({ engine, session, text: options.message })); } catch { /* Sans stockage, le message reste à renvoyer. */ }

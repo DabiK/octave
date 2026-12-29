@@ -13,7 +13,8 @@ export async function startEngineServer(hub: EngineHub, log: SessionLog, options
   const token = randomBytes(32).toString("hex");
   log.addSecrets([token]);
   const server = createServer((_request, response) => { response.writeHead(404).end(); });
-  const wsOptions = { noServer: true, closeTimeout: 1000 };
+  // 12 MiB of files encode to 16 MiB, plus the message and JSON envelope.
+  const wsOptions = { noServer: true, closeTimeout: 1000, maxPayload: 20 * 1024 * 1024 };
   const sockets = new WebSocketServer(wsOptions);
   let closing: Promise<void> | undefined;
   let path: string | undefined;
