@@ -31,6 +31,7 @@ const usage = `Usage: npm --silent start -- "request"
   --serve [--port N] [--allow-origin URL]… [--widgets on|off]   Start the engine on 127.0.0.1. Use --widgets on to give the agent web widgets (enabled by the GUI, otherwise off by default).
              Add --stop-with-stdin to stop the engine cleanly when its standard input closes.
   --resume [id]   Resume a closed session with --chat or --serve
+  --resume id --here   Continue it in this folder when it was saved in another one, for example after moving the project
   --compaction on|off   Compact context in chat and the engine (default on)
   --model provider/model, --effort level   Set the model and effort for --chat or --serve, overriding PI_MODEL and preferences
   --attach [session directory]   Connect to the engine (TUI in a terminal, line client otherwise)
@@ -114,7 +115,7 @@ async function main(): Promise<void> {
   const skippedResumes: string[] = [];
   let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
     skippedResumes.push(`Skipped snapshot ${id}. ${reason}`);
-  }) : undefined;
+  }, resume.here) : undefined;
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
   const compactionMode = resumeCompaction(resumeBase?.transcript, parsed.compaction);
   const authDirectory = modelAuthDirectory();
@@ -220,7 +221,7 @@ async function main(): Promise<void> {
     resumeBase = undefined;
     try {
       log = new SessionLog({ mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
-        resumedFrom: previous?.transcript.sessionId,
+        resumedFrom: previous?.transcript.sessionId, savedIn: previous?.savedIn,
         onFailure: () => diagnostic("[log] Write failed. Some events may be missing.") });
     } catch { throw new AgentRunError("Could not create the private session log. Check the HARNESS_SESSION_LOG_DIR directory (0700)."); }
     const currentLog = log;

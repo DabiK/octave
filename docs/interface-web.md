@@ -48,7 +48,7 @@ Les vues Cellules et Variables acceptent le filtre `?agent=…`. Le paramètre `
 | --- | --- |
 | `--port N` | Port local de la page. Par défaut, un port libre. |
 | `--cwd dossier` | Dossier de travail de la fenêtre Electron. |
-| `--resume [id]`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au moteur. `--model` et `--effort` valent aussi pour les nouvelles sessions sans choix. |
+| `--resume [id]`, `--resume id --here`, `--compaction on\|off`, `--subagents on\|off`, `--max-depth 1\|2`, `--model fournisseur/modèle`, `--effort niveau` | Transmises au moteur. `--model` et `--effort` valent aussi pour les nouvelles sessions sans choix. |
 
 Pour reprendre une session, utilisez `npm run gui -- --resume` ou `octave --gui --resume`. Le modèle se choisit comme pour `npm run serve` (`PI_MODEL`, connexions de `~/.harness`). Les moteurs du lanceur donnent à l’agent ses widgets, qu’il affiche dans le fil par `ui.show` ; `OCTAVE_WIDGETS=off` les coupe. Un widget peut répondre seul à vos clics, même après la fin du tour et sans appel au modèle, quand l’agent lui a installé un gestionnaire Python (`w.on`). Sans gestionnaire, un clic hors tour n’est lu qu’à votre prochain message, sauf si l’agent a demandé que ce widget le réveille (`wake`) : votre clic lui ouvre alors un tour, au plus un toutes les 10 secondes. Le fil le marque « Tour lancé par le widget « … » », sans message de votre part. Un événement que le widget émet seul, sans clic ni touche de votre part, ne réveille jamais l’agent.
 
