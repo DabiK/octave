@@ -7,7 +7,8 @@ import { discoveryEnabled } from "../discovery-config.ts";
 import { updateDiscovery } from "./discovery-setup.ts";
 import { AgentRunError } from "../agent-run.ts";
 import { COMPACT_AT_INVALID, MIN_COMPACT_AT } from "../compaction/service.ts";
-import { DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS } from "../models.ts";
+import { ADVISOR_OFF } from "../advisor.ts";
+import { DEFAULT_ADVISOR_MODEL, DEFAULT_DECISION_MODEL, EFFORT_LEVELS, PROVIDERS, SUGGESTED_MODELS } from "../models.ts";
 import type { ManagedModelAccess, ModelAccessCheck, ProviderAccess } from "../models.ts";
 import { readPreferences, writePreferences } from "../preferences.ts";
 import type { Preferences } from "../preferences.ts";
@@ -19,6 +20,8 @@ export interface EngineSettings {
   effort: string;
   /** Modèle interrogé par `advise`, ou « off ». */
   advisor?: string;
+  /** Advisor des sessions quand `defaults.advisor` est absent. */
+  originalAdvisor?: string;
   effectiveEffort: string;
   efforts: readonly string[];
   /** Faux quand le modèle courant n'a pas d'accès utilisable : les envois sont alors refusés avec `reason`. */
@@ -129,7 +132,7 @@ export function createEngineControl(options: {
       const suggested = new Set<string>(Object.values(SUGGESTED_MODELS));
       const available = verified.state !== "missing" && verified.state !== "denied";
       return {
-        model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, effectiveEffort: policy.effectiveThinkingLevel,
+        model: `${model.provider}/${model.id}`, effort: policy.requestedThinkingLevel, advisor: current.advisor, originalAdvisor: DEFAULT_ADVISOR_MODEL, effectiveEffort: policy.effectiveThinkingLevel,
         efforts: policy.supportedThinkingLevels, available, ...(available ? {} : { reason: verified.note ?? "Model access unavailable." }),
         providers,
         models: access.list().filter(item => offered.has(item.provider)).map(item => { const id = `${item.provider}/${item.id}`; return { id, name: item.name, provider: item.provider, connected: connected.has(id), contextWindow: item.contextWindow, ...(suggested.has(id) ? { suggested: true as const } : {}) }; }),
@@ -159,7 +162,9 @@ export function createEngineControl(options: {
     async setDefault(change) {
       storage();
       if (change.childSandbox !== undefined && !isSandboxProfile(change.childSandbox)) throw new AgentRunError("Invalid sandbox profile.");
-      if (change.model) { const model = access.resolve(change.model, { requireAuth: false }); change = { ...change, model: `${model.provider}/${model.id}` }; }
+      const known = (selector: string) => { const model = access.resolve(selector, { requireAuth: false }); return `${model.provider}/${model.id}`; };
+      if (change.model) change = { ...change, model: known(change.model) };
+      if (change.advisor && change.advisor !== ADVISOR_OFF) change = { ...change, advisor: known(change.advisor) };
       if (change.effort && !(EFFORT_LEVELS as readonly string[]).includes(change.effort)) throw new AgentRunError(`Invalid effort: ${EFFORT_LEVELS.join(", ")}.`);
       const { compactAt } = change;
       if (compactAt !== undefined && (!Number.isSafeInteger(compactAt) || (compactAt !== 0 && compactAt < MIN_COMPACT_AT))) throw new AgentRunError(COMPACT_AT_INVALID);

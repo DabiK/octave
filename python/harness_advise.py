@@ -1,4 +1,4 @@
-"""Ask a stronger model for advice on the work in progress."""
+"""Ask another model for advice on the work in progress."""
 import asyncio
 import json
 import os
@@ -38,7 +38,7 @@ async def _stop(admission):
 
 
 class Advise:
-    """Ask your advisor, a worker meant to be stronger than you that reads your full session. Run print(advise) for a quick reference.
+    """Ask your advisor, a worker that reads your full session. Run print(advise) for a quick reference.
 
     advice = await advise('question') returns text. See help(advise.__call__) for details.
     """

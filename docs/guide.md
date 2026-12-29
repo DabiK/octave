@@ -327,9 +327,9 @@ Par défaut, `decide` interroge `opencode-go/jev-1.14` ; `await decide.models()`
 
 `decide` est disponible pour le principal, les workers et les branches, même sans sous-agents. Seul un enfant lancé avec `authorize=` en est privé : l’appel part de l’hôte, et ses données sortiraient hors de son filtre. Une tâche Python annulée (par exemple par `asyncio.wait_for`) retire sa décision de la file, ou interrompt l’appel en cours. Au plus huit décisions partent en même temps pour toute la session ; les suivantes attendent leur tour. Un échec du modèle lève `RuntimeError`, sans résultat partiel. La consommation apparaît dans l’usage du fournisseur comme celle du chat. Le journal garde le modèle, le nombre de questions, la taille de l’état, la durée, le statut et l’usage, jamais l’état, les consignes, les critères ni les réponses.
 
-### Demander conseil à un modèle plus fort
+### Demander conseil à un autre modèle
 
-Un agent peut consulter un **advisor** : un worker lancé sur un autre modèle, qui lit la session de l’agent et les fichiers du projet, puis rend son conseil en texte.
+Un agent peut consulter un **advisor** : un worker lancé sur le modèle de votre choix, qui lit la session de l’agent et les fichiers du projet, puis rend son conseil en texte.
 
 ```python
 advice = await advise("Le test échoue encore après deux corrections du parseur. Est-ce la bonne piste ?")
@@ -344,12 +344,14 @@ print(advice)
 
 L’agent retrouve cette fonction sans la connaître : `print(advise)` nomme l’advisor actif ou dit qu’il est indisponible, `help(advise)` donne le détail, `print(task)` la rappelle et [`discover`](discovery.md) la propose. Quand l’advisor est coupé ou sans accès, ces rappels disparaissent.
 
-L’advisor est `openai/gpt-6.2-sol` par défaut. `/advisor provider/modèle` le change pour la session, `/advisor off` le coupe, dans le terminal comme dans la page. Pour changer le défaut des prochaines sessions, ajoutez `"advisor": "provider/modèle"` à `preferences.json`. Sans accès au modèle choisi, les consignes ne proposent pas `advise`. Les filtres du [routage](routage-workers.md) ne s’appliquent pas à l’advisor, puisque son modèle est choisi explicitement.
+L’advisor est `openai/gpt-6.3-astra` par défaut. `/advisor provider/modèle` le change pour la session, `/advisor off` le coupe, dans le terminal comme dans la page. Pour changer le défaut des prochaines sessions, ouvrez **Settings → Model, effort and context → Default advisor** dans l’interface web, ou ajoutez `"advisor": "provider/modèle"` à `preferences.json`. Une session reprise garde l’advisor qu’elle avait. Sans accès au modèle choisi, les consignes ne proposent pas `advise`. Les filtres du [routage](routage-workers.md) ne s’appliquent pas à l’advisor, puisque son modèle est choisi explicitement.
+
+Chaque agent qui peut déléguer lit dans sa consigne le modèle sur lequel il tourne, celui de son advisor et leurs tarifs au catalogue, en dollars par million de jetons. La consigne lui demande d’en tenir compte : garder les décisions difficiles, confier un travail bien défini et facile à vérifier, relire de plus près un worker plus faible. À un advisor plus fort, il soumet le jugement dont il doute le plus ; d’un advisor égal, il attend un regard neuf. Le [routage](routage-workers.md) choisit toujours le modèle des workers quand l’agent n’en impose pas. Le tarif n’est qu’un repère, surtout d’un fournisseur à l’autre. Un tarif nul ou inconnu n’est pas annoncé. `await task.models()` donne les mêmes tarifs dans `usd_per_million`. Quand l’advisor tourne sur le même modèle que l’agent, même par un autre fournisseur, la consigne le dit.
 
 Les workers héritent de l’advisor de leur parent. `task.spawn` et `task.run` acceptent un autre choix pour un worker :
 
 ```python
-r = await task.run("Corrige la migration", advisor="openai/gpt-6.3-astra")   # ou advisor="off"
+r = await task.run("Corrige la migration", advisor="openai/gpt-6.2-sol")   # ou advisor="off"
 ```
 
 Seul un worker capable de déléguer peut consulter un advisor : les workers d’un worker, un worker lancé avec `authorize=` et tous les workers sous `--max-depth 1` n’ont pas `advise`. Leur donner un `advisor=` autre que `off` lève une erreur.

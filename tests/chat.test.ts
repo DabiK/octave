@@ -91,7 +91,7 @@ test("commande /advisor : affiche, change et coupe l'advisor sans appel, et /new
   streams.input.end("/advisor\n/advisor openai/nope\n/advisor off\n/advisor openai/gpt-4.1-mini\n/new\n/advisor\n/exit\n");
   await chat;
   assert.equal(calls, 0);
-  assert.match(streams.stdout(), /Current: openai\/gpt-6\.2-sol/); assert.match(streams.stdout(), /Unknown model in the Pi catalog: openai\/nope/);
+  assert.match(streams.stdout(), /Current: openai\/gpt-6\.3-astra/); assert.match(streams.stdout(), /Unknown model in the Pi catalog: openai\/nope/);
   assert.match(streams.stdout(), /Advisor off\. Workers inherit this setting/); assert.match(streams.stdout(), /Advisor: openai\/gpt-4\.1-mini\. Workers inherit it/);
   assert.equal(sessions.length, 2);
   assert.equal(sessions[1]!.advisor, "openai/gpt-4.1-mini");

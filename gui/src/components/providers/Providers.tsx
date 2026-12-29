@@ -143,14 +143,18 @@ export function Provider({ provider, step, client, place, card }: {
   );
 }
 
-export function ModelSelect({ id, value, settings, disabled, empty, onChange }: {
-  id: string; value: string; settings: Settings; disabled?: boolean; empty?: string; onChange(model: string): void;
+/** `off` : libellé du choix « off », pour un réglage qui se coupe. */
+export function ModelSelect({ id, value, settings, disabled, empty, off, onChange }: {
+  id: string; value: string; settings: Settings; disabled?: boolean; empty?: string; off?: string; onChange(model: string): void;
 }) {
   const models = usableModels(settings);
   const providers = [...new Set(models.map(model => model.provider))];
   return (
     <select id={id} class="chip select" value={value} disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>
       {empty !== undefined && <option value="">{empty}</option>}
+      {off !== undefined && <option value="off">{off}</option>}
+      {/* Le choix enregistré reste visible quand son fournisseur n'est plus connecté ou que le catalogue ne le connaît plus. */}
+      {value && !(value === "off" && off !== undefined) && !models.some(model => model.id === value) && <option value={value}>{value.slice(value.indexOf("/") + 1)} ({settings.models.some(model => model.id === value) ? "not connected" : "unavailable"})</option>}
       {providers.map(provider => (
         <optgroup key={provider} label={settings.providers.find(item => item.id === provider)?.name ?? provider}>
           {models.filter(model => model.provider === provider).map(model => <option key={model.id} value={model.id}>{model.id.slice(provider.length + 1)}</option>)}

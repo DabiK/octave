@@ -110,7 +110,7 @@ Les deux témoins disent si un écart vient du REPL ou de la délégation. Ils n
 **Écarts avec le produit livré.** Le bras s'appellera « Octave, modèle unique » :
 
 - Routage des workers coupé (`enabled: false` dans `~/.octave/routing.json`). Il peut choisir un autre modèle.
-- Advisor coupé (`off` dans les préférences). Par défaut il interroge GPT-6.2 Sol, ce qui fausserait surtout le lot DeepSeek.
+- Advisor coupé (`off` dans les préférences). Par défaut il interroge GPT-6.3 Astra, ce qui fausserait les lots Sol et DeepSeek.
 - `decide` reste disponible, car aucun réglage ne le coupe. Ses appels sont comptés à part et leur coût est inclus.
 
 **Compaction : à trancher à l'étape 0.** Lancé par une commande unique, Octave ne compacte pas son contexte, alors qu'il le fait en `--chat` et `--serve`. Sur DeepSWE, un appel lit en moyenne 170 000 jetons chez [un tiers](https://github.com/nonconvex-tech/acn-deepswe-eval) avec V4.1 Flash. Seuls les essais les plus longs devraient donc dépasser les 272 000 jetons qu'Octave déclare pour Sol, et presque aucun le million de DeepSeek. Le banc passera par un mode avec compaction si une demande unique y tourne sans interface. Sinon, les essais arrêtés faute de contexte seront comptés et publiés. La fenêtre de Sol doit être la même pour les trois outils : 272 000 jetons.

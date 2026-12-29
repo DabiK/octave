@@ -48,8 +48,20 @@ Report the command or method, result, scope and limitations of checks actually r
 export const WORKER_INSTRUCTIONS = workerInstructions("You are a leaf agent. Recursive delegation is disabled.");
 export const MANAGER_INSTRUCTIONS = workerInstructions("To coordinate distinct steps (development followed by review), use task.run with an explicit objective for each child. Your children are leaf agents.");
 
-const advise = (advisor: string, inherited: boolean) => `advice = await advise('question') asks your advisor, ${advisor}, a worker meant to be stronger than you. It reads your full session and the project files, then returns advice as text. Use print(advice). print(advise) shows a reminder. The advisor does not see your Python variables, so put any data it needs in the question.
-On a task with real uncertainty, consult it after exploring and before committing to an approach, when errors recur or results do not fit, and before finishing substantial work. Skip it for simple tasks. Weigh the advice against your own evidence. If they conflict, ask again with the evidence.${inherited
+/** Modèle présenté à un agent. `price` : dollars par million de jetons, absent quand il est nul ou inconnu. */
+export interface ModelCard { selector: string; name: string; price?: { input: number; output: number } }
+const card = ({ selector, name, price }: ModelCard) => `${selector} (${name}${price ? `, $${price.input} input and $${price.output} output per million tokens` : ""})`;
+
+/** Le même modèle peut venir de deux fournisseurs : `openai/x`, `openai-codex/x`, `openrouter/openai/x`. */
+const sameModel = (a: ModelCard, b?: ModelCard) => a.selector.split("/").at(-1) === b?.selector.split("/").at(-1);
+
+/** Le modèle et le tarif sont des faits du catalogue. L'agent en tire lui-même ce qu'il garde et ce qu'il confie ; le routage choisit le worker après. */
+const level = (model: ModelCard) => `You run on ${card(model)}. Weigh your own strength before you hand work over. Within one provider, a higher price and a newer version usually mean a stronger model. Across providers, price is only a hint. Trust these facts over what you remember about models.
+Delegate work you can specify fully and check cheaply. Keep ambiguous design, hard debugging and final decisions for yourself unless you know the other model is stronger. A worker that inherits your model is your equal: expect a fresh look or parallel work, not better judgment. Omit model= to keep automatic selection, which may pick a weaker worker. h.model tells you which one took the mission, so check a weaker worker's result more closely.`;
+
+const advise = (advisor: ModelCard, same: boolean, inherited: boolean) => `advice = await advise('question') asks your advisor, ${card(advisor)}, a worker that reads your full session and the project files, then returns advice as text. Use print(advice). print(advise) shows a reminder. The advisor does not see your Python variables, so put any data it needs in the question.
+${same ? "It runs on the same model as you, so ask about a specific doubt and expect a fresh reading, not better judgment." : "If its model is stronger than yours, bring it the judgment you trust least in yourself. If it is weaker, ask only for an outside look at a specific doubt."}
+Consult it when its answer could change what you do: after exploring and before committing to an uncertain approach, or when errors recur or results do not fit. Before finishing substantial work, consult it only if no separate review covers the result. Skip it for simple tasks. Weigh the advice against your own evidence. If they conflict, ask again with the evidence.${inherited
   ? "\nWorkers inherit your advisor. Set advisor='provider/model' or advisor='off' on task.spawn or task.run to change it for one worker. Their own leaf workers have no advisor."
   : "\nYour workers are leaf agents and cannot call advise."}`;
 
@@ -63,7 +75,7 @@ ${delegates ? "You can delegate and coordinate workers. Do it when the material 
 export const DELEGATION_API = `await task.request() retrieves the request. r = await task.run() assigns it to a fresh worker and waits for the result. To work in parallel, use h = await task.spawn('mission'), then after your independent work, r = await task.wait(h) waits indefinitely for the result, even for a long task. Setting timeout= in seconds returns the current state on expiry, possibly running. await task.collect(h) reads it immediately. await task.list() lists your children.
 await task.steer(h, "correction") redirects an active child. await task.cancel(h) stops it. await task.delete(h) also removes it. With keep=True, task.follow_up(h, "follow-up") restarts the worker after submission during this request, keeping a slot occupied. See help(task.spawn) and help(task.wait).
 wait_any also accepts worker handles. Read r.status, r.artifact, r.checks and r.remaining. For error or cancelled, check r.error. For unstructured, read r.answer_text.
-Fresh workers can be routed by mission when routing is available, otherwise they inherit the parent model. Inspect h.model, h.routing, r.model and r.routing. Workers inherit reasoning effort unless you set thinking='low' (off to max). await task.models(query='specific need', limit=8) lists configured models. Use model='provider/model' for the exact selector.
+Fresh workers can be routed by mission when routing is available, otherwise they inherit the parent model. Inspect h.model, h.routing, r.model and r.routing. Workers inherit reasoning effort unless you set thinking='low' (off to max). await task.models(query='specific need', limit=8) lists configured models and their prices. Use model='provider/model' for the exact selector.
 Set team_brief='visible mission' at launch to share the mission and enable messaging. Within your own permissions, grant the necessary access with access={'data':'read'}. Without access, the child has no access to shared spaces.`;
 
 export const SOLO_INSTRUCTIONS = `Understand the request and its constraints, do the work and present the result. Base your validation on available observations and state any remaining limitations. await task.request() gives the exact request for the current turn.`;
@@ -108,8 +120,10 @@ export interface InstructionOptions {
   spaces?: boolean;
   report?: boolean;
   leafChildren?: boolean;
-  /** Advisor joignable par cet agent, « provider/id ». */
-  advisor?: string;
+  /** Modèle de cet agent. */
+  model?: ModelCard;
+  /** Advisor joignable par cet agent. */
+  advisor?: ModelCard;
   /** Cet agent est l'advisor d'un autre. */
   advises?: boolean;
   /** La session d'un autre agent est chargée dans `session`. */
@@ -152,8 +166,9 @@ export function agentInstructions(role: AgentRole, options: InstructionOptions):
     options.advises ? advisorInstructions(delegates)
       : { main: PRINCIPAL_INSTRUCTIONS, manager: MANAGER_INSTRUCTIONS, leaf: WORKER_INSTRUCTIONS, solo: SOLO_INSTRUCTIONS }[role],
     options.session && !options.advises && audited,
+    delegates && options.model && level(options.model),
     delegates && DELEGATION_API,
-    delegates && options.advisor && advise(options.advisor, role === "main" && !options.leafChildren),
+    delegates && options.advisor && advise(options.advisor, sameModel(options.advisor, options.model), role === "main" && !options.leafChildren),
     principal && FORK_API,
     principal && (options.leafChildren ? "Your children cannot delegate." : "A fresh worker can launch leaf workers."),
     delegates && !guest && "Set cwd= to an existing directory.",

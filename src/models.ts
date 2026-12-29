@@ -24,7 +24,7 @@ export const DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash";
 /** Modèle de décision de `decide` quand l'agent n'en nomme pas. Un modèle de décision ne conduit jamais un agent. */
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 /** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
-export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.2-sol";
+export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.3-astra";
 /** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul. */
 export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"], string>> = {
   openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,
@@ -33,6 +33,11 @@ export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"],
 };
 export const REQUESTED_THINKING_LEVEL = "max";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** Tarif du catalogue, en dollars par million de jetons. Absent s'il est nul ou inconnu : un prix de zéro ne dit rien de la force d'un modèle. */
+export function listPrice({ cost }: Model<Api>): { input: number; output: number } | undefined {
+  return cost.input > 0 && cost.output > 0 ? { input: cost.input, output: cost.output } : undefined;
+}
 
 /** Common policy for the principal, children and compaction-enabled agents. */
 export function thinkingPolicy(model: Model<Api>, requested: ModelThinkingLevel = REQUESTED_THINKING_LEVEL) {

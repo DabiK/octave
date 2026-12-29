@@ -43,7 +43,7 @@ function Roles({ settings, selected, name, effort }: { settings: Settings; selec
           : <Role name="Workers" model={name} note="They inherit the session model and reasoning effort. The agent can pick another model for a task." />}
         {settings.advisor && <Role name="Advisor" off={!advisor?.connected}
           model={settings.advisor === "off" ? "Off" : advisor?.connected ? advisor.name : advisor ? `Needs ${providerName(settings, advisor.provider)}` : settings.advisor}
-          note={advisor?.connected ? "It reads the whole session when the agent asks for a second opinion." : "A second opinion on the whole session. Pick another model with /advisor in a session."} />}
+          note={advisor?.connected ? "It reads the whole session when the agent asks for a second opinion." : `A second opinion on the whole session. Pick another model ${settings.originalAdvisor ? "in Settings, or " : ""}with /advisor in a session.`} />}
         {settings.decisions && <Role name="Decisions" off={!settings.decisions.available}
           model={settings.decisions.available ? settings.decisions.name : `Needs ${providerName(settings, settings.decisions.model.split("/")[0]!)}`}
           note={settings.decisions.available ? "It answers typed questions inside the agent’s code." : "Typed questions inside the agent’s code."} />}

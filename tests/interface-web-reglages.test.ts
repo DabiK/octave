@@ -121,7 +121,7 @@ test("la page change l'advisor d'une vraie session et reçoit le nouveau réglag
   const peer = new Peer();
   hub.attach(peer);
   await until(() => peer.of("settings").length === 1);
-  assert.equal(peer.of("settings")[0]!.settings.advisor, "openai/gpt-6.2-sol");
+  assert.equal(peer.of("settings")[0]!.settings.advisor, "openai/gpt-6.3-astra");
   hub.handle(peer, JSON.stringify({ type: "configure", id: "a", advisor: "openai/gpt-4.1-mini" }));
   await until(() => peer.ack("a") !== undefined);
   assert.deepEqual(peer.ack("a"), { type: "ack", id: "a", ok: true });
@@ -133,8 +133,22 @@ test("la page change l'advisor d'une vraie session et reçoit le nouveau réglag
   hub.handle(peer, JSON.stringify({ type: "configure", id: "c", advisor: "off" }));
   await until(() => peer.ack("c") !== undefined);
   assert.equal(session.advisor, "off");
-  hub.handle(peer, JSON.stringify({ type: "set_default", id: "d", advisor: "off" }));
-  assert.equal(peer.ack("d")?.ok, false, "le défaut se règle dans preferences.json");
+  // Le défaut ne vaut que pour les sessions suivantes : celle-ci garde son choix.
+  const stored = () => readPreferences(join(root, "reglages")).advisor, last = () => parseFrame(JSON.stringify(peer.of("settings").at(-1)!)) as Extract<Frame, { type: "settings" }>;
+  const byDefault = async (id: string, advisor: string) => {
+    hub.handle(peer, JSON.stringify({ type: "set_default", id, advisor }));
+    await until(() => peer.ack(id) !== undefined);
+    return peer.ack(id);
+  };
+  assert.deepEqual(await byDefault("d", "gpt-4.1-mini"), { type: "ack", id: "d", ok: true });
+  assert.equal(stored(), "openai/gpt-4.1-mini", "le sélecteur est enregistré avec son fournisseur");
+  assert.deepEqual([session.advisor, last().settings.advisor, last().settings.defaults.advisor, last().settings.originalAdvisor], ["off", "off", "openai/gpt-4.1-mini", "openai/gpt-6.3-astra"]);
+  assert.deepEqual(await byDefault("e", "openai/nope"), { type: "ack", id: "e", ok: false, reason: "Unknown model in the Pi catalog: openai/nope. See --models." });
+  assert.equal(stored(), "openai/gpt-4.1-mini", "un modèle inconnu ne remplace rien");
+  assert.equal((await byDefault("f", "off"))?.ok, true);
+  assert.equal(stored(), "off");
+  assert.equal((await byDefault("g", ""))?.ok, true);
+  assert.equal(stored(), undefined, "une valeur vide rend le réglage d'origine");
 });
 
 test("des réglages lus lentement n'écrasent jamais de plus récents", timeout, async t => {

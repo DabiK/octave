@@ -39,6 +39,8 @@ export class SettingsPage {
   /** Corps de la rubrique ouverte. */
   get body(): Locator { return this.page.locator(".settings-body"); }
 
+  get defaultAdvisor(): Locator { return this.body.getByRole("combobox", { name: "Default advisor", exact: true }); }
+
   /** Libellés des listes de choix de la rubrique ouverte, dans l'ordre de la page. */
   async choiceLabels(): Promise<string[]> {
     return this.body.getByRole("combobox").evaluateAll(fields => fields.map(field => (field as HTMLSelectElement).labels?.[0]?.textContent?.trim() ?? ""));
