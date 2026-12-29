@@ -37,7 +37,7 @@ function setup(t: TestContext) {
     };
     return new Consolidation(store, ask);
   };
-  return { directory, clock, store, memory, exchange, calls, consolidation, ops: (...operations: object[]) => ({ summary: "Résumé.", operations }) };
+  return { directory, clock, store, memory, exchange, calls, consolidation, facts: () => store.all<{ id: string }>("SELECT id FROM facts WHERE status = 'active'"), ops: (...operations: object[]) => ({ summary: "Résumé.", operations }) };
 }
 
 test("un bot n'existe que si le service l'a créé, et sa base est privée", t => {
@@ -245,7 +245,7 @@ test("une réponse illisible est redemandée une fois, puis le passage échoue s
   const { memory, exchange, consolidation, ops, calls, store } = setup(t);
   exchange("Je bois du thé.");
   exchange("Il pleut.");
-  const service = consolidation(...Array.from({ length: 6 }, () => "Voici mon analyse."), "```json\n" + JSON.stringify(ops({ op: "add", text: "Boit du thé", about: "personne", sources: ["e1"] })) + "\n```");
+  const service = consolidation(...Array.from({ length: 3 }, () => "Voici mon analyse."), "```json\n" + JSON.stringify(ops({ op: "add", text: "Boit du thé", about: "personne", sources: ["e1"] })) + "\n```");
   const failed = (await service.run("night"))!;
   assert.deepEqual([failed.status, failed.summary], ["failed", "Nothing was changed. the reply is not valid JSON"]);
   assert.match(calls[1]!.instructions, /previous reply was refused/);
@@ -274,18 +274,76 @@ test("un échange que le modèle ne sait pas lire n'arrête pas les autres, et f
   assert.deepEqual(store.all<{ title: string }>("SELECT title FROM notifications WHERE kind = 'error'").map(row => row.title), ["Part of a conversation was not memorized"]);
 });
 
-test("un modèle en panne ne fait laisser aucun échange", async t => {
+/** Modèle qui répond toujours, sauf aux textes qui contiennent un mot. `refuse` : comme un fournisseur qui coupe l'appel. */
+const wary = (word: string, refuse: boolean, ops: (...operations: object[]) => object) => (input: { exchanges?: { id: string; request: string }[]; facts: { text: string }[] }) => {
+  if (![...input.exchanges ?? []].some(item => item.request.includes(word)) && !input.facts.some(item => item.text.includes(word)))
+    return ops(...(input.exchanges ?? []).filter(item => item.request.startsWith("Fait")).map(item => ({ op: "add", text: item.request, about: "p", sources: [item.id] })));
+  if (refuse) throw new AgentRunError("The model refused or failed the call.");
+  return "NON";
+};
+const often = <T>(value: T, length = 400): T[] => Array.from({ length }, () => value);
+
+test("un modèle en panne ne fait laisser aucun échange, et coûte peu", async t => {
   const { memory, exchange, consolidation, ops, store, clock } = setup(t);
   for (let index = 0; index < 60; index++) exchange(index === 50 ? "Je suis allergique aux noix." : "Rien.");
   let calls = 0;
   const down = () => { calls++; throw new AgentRunError("The model refused or failed the call."); };
-  for (let night = 0; night < 4; night++) { clock.now += DAY; assert.equal((await consolidation(...Array.from({ length: 400 }, () => down)).run("night"))!.status, "failed"); }
-  assert.ok(calls <= 4 * 2 * 8, `${calls} appels`);
+  for (let night = 0; night < 4; night++) { clock.now += DAY; assert.equal((await consolidation(...often(down)).run("night"))!.status, "failed"); }
+  assert.equal(calls, 4 * 3, "le lot, un second essai, la question témoin");
   assert.equal(store.meta("unread"), undefined);
   clock.now += DAY;
   const back = consolidation(ops(), ops({ op: "add", text: "Allergique aux noix", about: "personne", sources: ["e51"] }));
   assert.equal((await back.run("night"))!.status, "done");
   assert.equal(memory.search("noix").length, 1);
+});
+
+test("une panne en cours de nuit garde ce qui est lu, et le reste attend la suivante", async t => {
+  const { exchange, consolidation, ops, store, clock, facts } = setup(t);
+  for (let index = 1; index <= 100; index++) exchange(`Fait ${index}`);
+  for (let index = 0; index < 50; index++) exchange("Alerte.", "Vu.", "external");
+  const model = wary("jamais", true, ops), down = () => { throw new AgentRunError("The model did not answer in time."); };
+  const first = (await consolidation(model, ...often(down)).run("night"))!;
+  assert.deepEqual([first.status, facts().length, store.meta("unread")], ["done", 40, undefined]);
+  assert.match(first.summary, /110 older exchanges will be read by the next pass\.$/);
+  assert.deepEqual(first.rejected, [{ op: "read", reason: "The model stopped answering before the end. The model did not answer in time." }]);
+  clock.now += DAY;
+  const second = (await consolidation(...often(model)).run("night"))!;
+  assert.deepEqual([second.status, facts().length, second.rejected], ["done", 100, []]);
+  assert.equal(await consolidation().run("night"), undefined, "tout est lu, une seule fois");
+});
+
+for (const refuse of [false, true]) test(`des échanges ${refuse ? "refusés par le fournisseur" : "qui détournent le modèle"} ne coûtent leur nuit à personne`, async t => {
+  const { exchange, consolidation, ops, store, clock, facts } = setup(t), model = wary("PIÈGE", refuse, ops);
+  for (let index = 1; index <= 40; index++) exchange(index % 10 === 1 ? "PIÈGE" : `Fait ${index}`);
+  const night = async () => { clock.now += DAY; return consolidation(...often(model)).run("night"); };
+  assert.deepEqual([(await night())!.status, facts().length], ["done", 36]);
+  // Plus rien d'autre à lire : les quatre échanges finissent quand même laissés.
+  const last = [await night(), await night()].map(pass => pass!.status);
+  assert.deepEqual([last, await night(), store.meta("unread")], [["nothing", "nothing"], undefined, undefined]);
+  assert.equal(store.get<{ n: number }>("SELECT count(*) AS n FROM notifications WHERE kind = 'error'")!.n, 1);
+});
+
+test("un passage annulé puis refait ne compte pas deux fois un échange illisible", async t => {
+  const { exchange, consolidation, ops, store, clock } = setup(t), model = wary("PIÈGE", true, ops);
+  for (const text of ["Fait 1", "PIÈGE"]) exchange(text);
+  const first = (await consolidation(...often(model)).run("night"))!;
+  consolidation().undo(first.id);
+  clock.now += DAY;
+  const again = (await consolidation(...often(model)).run("night", { manual: true }))!;
+  assert.deepEqual([again.status, again.rejected.map(item => item.reason), store.meta("unread")], ["done", ["The model could not read 1 exchange (Conversation, 2026-12-01). The next pass will try again."], '{"2":2}']);
+});
+
+test("un fait illisible ne bloque ni la semaine ni le mois", async t => {
+  const { memory, consolidation, ops, calls } = setup(t);
+  for (const text of ["Alpha", "Bravo", "Charlie", "PIÈGE", "Delta"]) memory.note({ text, subject: "s" }, agent);
+  for (const text of ["Le serveur", "La base", "Le port", "Le nom"]) memory.note({ text, subject: "t" }, agent);
+  const model = wary("PIÈGE", true, ops), written = (input: { subject?: string; facts: { id: string; text: string }[] }) => input.subject ? (model(input), `- ${input.facts[0]!.text} [${input.facts[0]!.id}]`) : model(input);
+  const week = (await consolidation(...often(written)).run("week"))!;
+  assert.deepEqual([week.status, week.operations], ["done", [{ op: "page", subject: "t" }]], "la page d'un autre sujet s'écrit");
+  assert.deepEqual(week.rejected.map(item => item.reason), ["The model could not read 1 memory.", "The page on s could not be written. The model refused or failed the call."]);
+  const spent = calls.length;
+  await consolidation(...often(written)).run("week");
+  assert.ok(calls.length - spent <= 2, "sans rien de neuf, il n'est pas recherché une seconde fois");
 });
 
 test("un afflux de textes extérieurs ne retarde pas ce que la personne a dit", async t => {
@@ -321,17 +379,17 @@ test("une page ne garde ni titre inventé, ni nombre coupé, et son échec laiss
   assert.equal(page.split("\n")[0], "## Budget de 150000 euros");
   assert.ok(page.length > 5500 && page.endsWith(line), page.slice(-60));
   memory.note({ text: "Lot 7 abandonné", subject: "projet" }, agent);
-  const failed = (await consolidation(ops({ op: "retire", id: facts[4]!.id, reason: "Obsolète" }), () => { throw new AgentRunError("The model did not answer in time."); }).run("week"))!;
+  const failed = (await consolidation(ops({ op: "retire", id: facts[4]!.id, reason: "Obsolète" }), () => { throw new AgentRunError("The model did not answer in time."); }, "NON").run("week"))!;
   assert.deepEqual([failed.status, failed.rejected, memory.fact(facts[4]!.id).status], ["done", [{ op: "page", reason: "The page on projet could not be written. The model did not answer in time." }], "archived"]);
 });
 
 test("des faits extérieurs illisibles ne privent pas la semaine du reste", async t => {
   const { memory, consolidation, ops, calls } = setup(t);
   for (const origin of [agent, external]) for (const text of ["Alpha", "Bravo"]) memory.note({ text: `${text} ${origin.trust}`, subject: "s" }, origin);
-  const pass = (await consolidation(ops(), "NON", "NON").run("week"))!;
-  assert.deepEqual([pass.status, pass.rejected], ["nothing", [{ op: "review", reason: "2 memories from outside could not be reviewed. the reply is not valid JSON" }]]);
-  assert.equal((await consolidation(ops(), ops()).run("week"))!.status, "nothing", "la revue incomplète se refait");
-  assert.equal(calls.length, 5);
+  // Le lot extérieur échoue, la question témoin passe, chaque fait échoue seul.
+  const pass = (await consolidation(ops(), "NON", "NON", ops(), "NON", "NON", ops(), "NON", "NON", ops()).run("week"))!;
+  assert.deepEqual([pass.status, pass.rejected], ["nothing", [{ op: "review", reason: "The model could not read 2 memories from outside." }]]);
+  assert.equal(calls.length, 10);
 });
 
 test("un fait changé pendant l'appel du modèle n'est pas écrasé", async t => {
