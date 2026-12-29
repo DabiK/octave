@@ -244,6 +244,33 @@ Dans `resume/`, `current.json` indique la dernière publication et `previous.jso
 
 Reprendre une session recharge l’état Python sauvegardé, ce qui exécute du code. Ne reprenez que vos propres sessions. Octave refuse les fichiers et dossiers de reprise accessibles à d’autres utilisateurs ou passant par un lien symbolique, et vérifie de nouveau les entrées avant de charger l’état Python. Les noms commençant par `_` ne sont jamais sauvegardés. L’avis de reprise indique au principal si la sauvegarde Python est absente et, lorsqu’elle existe, cite jusqu’à 64 noms non restaurés suivis du nombre de noms omis. Il accompagne le premier message utilisateur jusqu’au premier appel réussi du principal, puis reste dans le transcript de ce tour. Les workers, les checkpoints nommés et l’espace partagé repartent à vide. Les événements de l’ancien journal ne sont pas rejoués. Le nouveau journal indique la provenance et le résultat de la reprise dans `session_resumed`, que le moteur transmet lors de la relecture.
 
+### Déplacer une session sur un serveur
+
+```sh
+octave move mon-serveur
+```
+
+La commande poursuit la dernière session du dossier sur un serveur où Octave est déjà installé, avec son code, sa conversation, ses variables Python, ses pièces jointes et ses échéances. Ajoutez le début d’un identifiant pour en choisir une autre : `octave move mon-serveur 2ec4d88b`.
+
+`mon-serveur` est un raccourci de `~/.ssh/config`, ou `utilisateur@adresse`. Octave utilise votre `ssh`, avec ses clés et ses confirmations : il ne lit ni clé ni phrase secrète, et aucun port ne s’ouvre sur le serveur. Pour passer par Tailscale, donnez un raccourci dont l’adresse est celle du serveur sur Tailscale.
+
+Octave affiche d’abord ce qui part, les commandes qui se sont arrêtées avec la session et ce qui reste ici, puis attend votre accord.
+
+- **Session ouverte.** Octave s’assure d’abord que le serveur répond, puis ferme avec votre accord une session gardée ouverte par l’app. Quittez vous-même celle d’un terminal avec `/exit`. Un tour en cours n’est jamais interrompu.
+- **Code.** Le serveur clone l’adresse `origin` avec son propre accès, puis reçoit par SSH les commits non poussés, l’index et les fichiers modifiés, supprimés ou nouveaux. S’il ne peut pas cloner, il reçoit par SSH la branche courante et son historique, sans les étiquettes. Un mot de passe ou un jeton placé dans l’adresse n’est pas envoyé. Une panne de Git arrête le déplacement.
+- **Sans Git.** Tout le dossier part, sauf `node_modules`, `.venv`, `venv`, `__pycache__`, et ce que la règle suivante laisse ici.
+- **Fichiers laissés ici.** Les fichiers ignorés par Git, les dépôts imbriqués et les fichiers au nom de secret que Git ne suit pas : `.env` et ses variantes, `.netrc`, `.npmrc`, `.pgpass`, clés SSH, `.pem`, `.key`, `.p12` et `.pfx`. Octave ne lit pas le contenu des fichiers : un secret placé ailleurs part avec le sien. Chaque liste cite jusqu’à 12 noms, puis le nombre des autres, mais nomme toujours les fichiers au nom de secret. Octave propose ensuite d’ajouter ce qui reste ici. `--with .env` fait de même sans question, et se répète. Un dépôt imbriqué ajouté ainsi part entier, avec sa configuration.
+- **Destination.** Le dossier porte le nom du projet, dans le dossier personnel du serveur, avec un numéro si ce nom est pris. `--to dossier` en choisit un autre. Un dossier qui contient déjà quelque chose n’est jamais modifié.
+- **Ce qui ne suit pas.** Les sous-modules, les fichiers Git LFS, les autres branches locales, les remisages (`git stash`), les étiquettes non poussées, les hooks, le réglage d’une extraction partielle (le serveur reçoit tous les fichiers), les paquets installés, les onglets et les connexions du navigateur, et la connexion aux modèles. Connectez le modèle une fois sur le serveur avec `/login`.
+
+À la fin, Octave donne la commande `ssh` qui ouvre la session sur le serveur. Au premier message, l’agent apprend le nouveau dossier, le nouveau système et les commandes qui tournaient lors de la dernière sauvegarde. Il ne les relance pas de lui-même.
+
+Tout s’assemble sur le serveur dans un dossier provisoire `.octave-move-…`, à côté de la destination. Octave y relit la session et exige la même sauvegarde qu’au départ avant de donner au dossier son nom définitif. Un échec, une coupure ou Ctrl+C avant cette étape ne laisse pas de projet incomplet, et la session reste utilisable ici. Une fois commencée, la dernière étape se termine sur le serveur même si la connexion tombe. Octave demande alors au serveur où elle en est, et vous prévient s’il ne peut pas le savoir. Si la connexion se coupe au point que le nettoyage échoue, la commande donne le chemin du dossier provisoire à supprimer.
+
+La session d’origine n’est pas effacée. Un fichier `moved.json` y note le serveur et la date, et une reprise ici le rappelle. Rien ne synchronise ensuite les deux copies : ne poursuivez que l’une d’elles.
+
+`--yes` déplace sans question. Sans terminal, la commande affiche le plan et s’arrête si `--yes` manque.
+
 ## Sous le capot
 
 ```mermaid

@@ -96,7 +96,7 @@ Pas de requête de protocole : `harness_fork` appelle `_snapshot_state` et `_res
 - `null` : l'index, en JSON, des objets de chaque nom que des noms suivants désignent ;
 - `[propriétaire, utilisateur]` : la copie de secours des objets du propriétaire que l'utilisateur désigne. Ses références ne visent que des noms antérieurs au propriétaire.
 
-`manifest.json` liste `version`, `savedNames`, `skipped`, `bytes`, `pythonVersion` et `timestamp`. Les deux fichiers sont créés en `0600` dans un dossier neuf.
+`manifest.json` liste `version`, `savedNames`, `skipped`, `bytes`, `pythonVersion` et `timestamp`. Pour une reprise, `harness_fork` y ajoute `running`, les commandes encore en marche. Les deux fichiers sont créés en `0600` dans un dossier neuf.
 
 `_restore_state` charge les noms dans l'ordre et lie chacun dès qu'il est chargé. Le code qui s'exécute pendant le chargement d'un nom suivant, comme une fonction de `__reduce__` ou un `__setstate__`, trouve donc les précédents. De chaque nom chargé, il ne garde que les objets que l'index désigne ; sans index, il les garde tous.
 

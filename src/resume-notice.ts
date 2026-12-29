@@ -45,7 +45,7 @@ export function resumeNotice(base: ResumeBase, python: { restored: number; faile
       ...(request.events.length > 8 ? { earlierEvents: request.events.length - 8 } : {}) } : {}),
     result: request.result?.ok ? request.result.text : request.result?.reason ?? "unknown",
   }))) : "";
-  return `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Background cells did not resume. Their effects may be incomplete. Check before retrying and use repl.read for saved captures. Commands started with bash or process were stopped. One started with subprocess may still be running.${relocation(base.transcript.place, here)}${archiveMissing ? ` (${COMPACTION_ARCHIVE_MISSING}).` : ""} ${warning ?? ""}${recovery}${widgets}]`;
+  return `${RESUME_NOTICE_PREFIX} Python restarted, ${status}. Names that start with _ are never saved. The previous session’s workers, checkpoints and shared space are closed. Background cells did not resume. Their effects may be incomplete. Check before retrying and use repl.read for saved captures. Commands started with bash or process were stopped. One started with subprocess may still be running.${base.running?.length ? ` Still running at the last save, now stopped: ${JSON.stringify(base.running)}. The user has not asked to start them again.` : ""}${relocation(base.transcript.place, here)}${archiveMissing ? ` (${COMPACTION_ARCHIVE_MISSING}).` : ""} ${warning ?? ""}${recovery}${widgets}]`;
 }
 
 export interface WidgetRearm {

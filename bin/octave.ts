@@ -1,4 +1,4 @@
-// Commande `octave`, écrite par scripts/install.sh : chat, interface web, service d'arrière-plan, mise à jour ou bilan, depuis n'importe quel dossier.
+// Commande `octave`, écrite par scripts/install.sh : chat, interface web, service d'arrière-plan, déplacement d'une session, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
 import { realpathSync, writeSync } from "node:fs";
@@ -11,13 +11,18 @@ import { SKIP_LIST, SKIP_OPTIONS, internalOption, rememberedSkip } from "./prepa
 import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFallback } from "./update.ts";
 import type { UpdateOptions } from "./update.ts";
 
-export const usage = `Usage: octave [--gui [options] | service | update | doctor | --help | engine options]
+export const usage = `Usage: octave [--gui [options] | move | service | update | doctor | --help | engine options]
   octave                    Start a terminal chat in the current directory (same as npm run chat)
   octave --chat --chatgpt   Chat using only ChatGPT accounts (same as npm run chatgpt)
   octave --gui [options]    Open the Octave desktop app with the first session in the current directory
       --port N, --resume [id] [--here], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
                             Closing the window keeps its sessions open in the background
+  octave move HOST [SESSION]   Move the latest saved session of this folder, or SESSION, to a server
+                            HOST is an alias from ~/.ssh/config. Octave must be installed there.
+      --to FOLDER           Folder on the server (default: the project name, in the home folder)
+      --with PATH           Also send this ignored file or folder. Repeat for several
+      --yes                 Move without asking
   octave service            Show the background service and its open sessions
       stop [SESSION] [--force]   Save and close one session or all of them, then stop the service
       start, restart [--force]   Start it without a window, or restart it after an update
@@ -36,6 +41,7 @@ export type OctaveCommand =
   | { kind: "help" }
   | { kind: "update"; skip: string[] }
   | { kind: "doctor"; skip: string[] }
+  | { kind: "move"; args: string[] }
   | { kind: "service"; args: string[]; action: ServiceCommand["action"] }
   | { kind: "gui"; args: string[] }
   | { kind: "cli"; args: string[] };
@@ -56,6 +62,27 @@ export function parseServiceArgs(args: readonly string[]): ServiceCommand {
   return { action, force, ...(session === undefined ? {} : { session }) };
 }
 
+export interface MoveCommand { host: string; /** Début de l'identifiant d'une session. */ session?: string; to?: string; with: string[]; yes: boolean }
+
+/** Lit les arguments de `octave move`. Comme pour le service, rien d'inconnu ne part au moteur. */
+export function parseMoveArgs(args: readonly string[]): MoveCommand {
+  const names: string[] = [], command: Omit<MoveCommand, "host"> = { with: [], yes: false };
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--yes") command.yes = true;
+    else if (arg === "--to" || arg === "--with") {
+      const value = args[++index];
+      if (!value || value.startsWith("--") || arg === "--to" && command.to !== undefined) throw new UsageError(`${arg} expects one path.`);
+      if (arg === "--to") command.to = value; else command.with.push(value);
+    } else if (arg.startsWith("-")) throw new UsageError(`Unknown option "${arg}". octave move accepts --to, --with and --yes.`);
+    else names.push(arg);
+  }
+  const [host, session, ...extra] = names;
+  if (!host || extra.length) throw new UsageError("octave move expects a server, then an optional session ID.");
+  if (session !== undefined && !/^[0-9a-f][0-9a-f-]{3,35}$/.test(session)) throw new UsageError(`"${session}" is not a session ID. Give at least its first 4 characters.`);
+  return { host, ...(session === undefined ? {} : { session }), ...command };
+}
+
 /** Lit les arguments de `octave`. `--gui` peut venir n'importe où (`octave --resume --gui`) ; le reste va au lanceur ou au moteur. */
 export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
   if (args.length === 0) return { kind: "cli", args: ["--chat"] };
@@ -66,6 +93,11 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
     return { kind, skip };
   }
   if (args[0] === "service") return { kind: "service", args: args.slice(1), action: parseServiceArgs(args.slice(1)).action };
+  if (args[0] === "move") {
+    // `--receive` est la moitié qui tourne sur le serveur : src/move/receive.ts la lit.
+    if (args[1] !== "--receive") parseMoveArgs(args.slice(1));
+    return { kind: "move", args: args.slice(1) };
+  }
   const gui = args.filter(arg => arg === "--gui").length;
   if (gui > 1) throw new UsageError("Use --gui only once.");
   const removed = args.find(removedGuiOption);
@@ -125,6 +157,13 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
   if (command.kind === "doctor") {
     // Le bilan seul : bin/prepare.ts --bilan ne charge Gondolin qu'après avoir vérifié les dépendances.
     runtime.handOver({ file: node, args: [join(home, "bin/prepare.ts"), "--bilan", ...command.skip],
+      env: { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node } });
+    return 0;
+  }
+  if (command.kind === "move") {
+    // Seul le serveur lit ses clés, pour dire si le modèle de la session y est connecté.
+    const keys = command.args[0] === "--receive" ? [`--env-file-if-exists=${join(home, ".env.local")}`] : [];
+    runtime.handOver({ file: node, args: [...keys, join(home, "bin/move.ts"), ...command.args],
       env: { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node } });
     return 0;
   }
