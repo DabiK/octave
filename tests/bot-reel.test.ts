@@ -26,6 +26,7 @@ globalThis.fetch = async (url, options) => {
   }
   else if (last.role === "tool") choice = say("résultat : " + (/\\n\\[stdout\\]\\n([^]*?)\\n+Reread with /.exec(text)?.[1] ?? "aucun"));
   else if (text.includes("note mon goût")) choice = call("compteur = 41\\nf = await memory.note('Aime le thé', about='personne', kind='preference')\\nprint(f.status)");
+  else if (text.includes("Alerte Python")) choice = call("import os, signal\\nos.kill(os.getpid(), signal.SIGKILL)");
   else if (text.includes("que sais-tu")) choice = call("r = await memory.search('thé Lyon')\\nprint(compteur + 1, sorted(f.text for f in r))");
   else if (text.includes("Alerte disque")) choice = say("alerte lue");
   return new Response("data: " + JSON.stringify({ id: "essai", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, ...choice }] }) + "\\n\\ndata: [DONE]\\n\\n", { headers: { "content-type": "text/event-stream" } });
@@ -51,7 +52,7 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   const refused = await post(first.origin, "/api/bots", { launcher: first.access.launcher, action: "get", bot: "b_absent" });
   assert.deepEqual([refused.status, refused.body], [422, "This bot does not exist."]);
 
-  const { bot: { id } } = await ask({ action: "create", settings: { name: "Nova", model: "opencode-go/deepseek-v4.1-flash", consolidation: { model: "", time: "03:00", nightly: false, weekly: false, monthly: false } } });
+  const { bot: { id } } = await ask({ action: "create", settings: { name: "Nova", folder: box.project, model: "opencode-go/deepseek-v4.1-flash", consolidation: { model: "", time: "03:00", nightly: false, weekly: false, monthly: false } } });
   const state = async () => (await ask({ action: "get", bot: id })).bot.state;
   await until(async () => await state() === "idle", "démarrage du bot");
   const { link } = await ask({ action: "open", bot: id }), page = await openPage(link);
@@ -66,6 +67,8 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   await until(async () => (await ask({ action: "activity", bot: id })).items.some(item => item.type === "in" && item.status === "answered"), "hook traité");
 
   await until(async () => await state() === "idle", "repos");
+  // La liste du projet et un simple `octave --resume` ne montrent que les conversations de la personne.
+  assert.deepEqual([existsSync(join(box.project, ".harness-state", "sessions", page.session)), existsSync(join(box.root, "auth", "bots", id, "sessions", page.session))], [false, true]);
   await ask({ action: "consolidate", bot: id, kind: "night" });
   await until(async () => (await ask({ action: "get", bot: id })).bot.passes[0]?.status === "done", "consolidation");
   assert.deepEqual(await known(), [["Aime le thé", "agent"], ["La personne vit à Lyon", "agent"]], "un fait consolidé reste une déduction de l'agent");
@@ -84,9 +87,17 @@ test("un bot créé depuis la page apprend, reçoit un hook, consolide, et repre
   assert.equal(journal.status, 200, journal.body);
   assert.match(journal.body, /Je vis à Lyon depuis 2020/);
   assert.equal(await back.turn("que sais-tu"), "résultat : 42 ['Aime le thé', 'La personne vit à Lyon']", "Python et mémoire sont revenus");
+  // Python mort, le bot n'entendrait plus rien : son moteur sort, et le service le relance avec sa conversation.
+  const before = (await ask({ action: "get", bot: id })).bot.sessionId, inbound = async () => (await ask({ action: "activity", bot: id })).items.filter(item => item.type === "in").map(item => item.status);
+  const alert = async (body: string) => assert.equal((await http(url, { method: "POST", headers: { Authorization: `Bearer ${secret}` }, body })).status, 202);
+  await alert("Alerte Python");
+  await until(async () => { const { bot } = await ask({ action: "get", bot: id }); return bot.state === "idle" && bot.sessionId !== before; }, "relance après la mort de Python");
+  await alert("Alerte disque : 99 %");
+  await until(async () => (await inbound())[0] === "answered", "hook après la relance");
+  assert.deepEqual(await inbound(), ["answered", "failed", "answered"]);
   // Reprise depuis la liste des sessions, la conversation du bot revient avec lui, pas dans un moteur ordinaire.
   await until(async () => await state() === "idle", "repos");
-  const { bot: { sessionId } } = await ask({ action: "stop", bot: id }), resumed = await post(again.origin, "/api/start", { launcher: again.access.launcher, folder: join(box.root, "auth", "bots", id, "home"), resume: sessionId });
+  const { bot: { sessionId } } = await ask({ action: "stop", bot: id }), resumed = await post(again.origin, "/api/start", { launcher: again.access.launcher, folder: box.project, resume: sessionId });
   assert.equal(resumed.status, 200, resumed.body);
   assert.match((JSON.parse(resumed.body) as { engine: string }).engine, /^b\d+$/);
   assert.equal(await state(), "idle");

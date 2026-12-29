@@ -15,6 +15,7 @@ import { createModelAuth, hasModelAuth, ModelAuthDirectoryError, modelAuthDirect
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { projectRouter } from "./routing/router.ts";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { AgentSession, LIMITS } from "./session.ts";
 import { SessionLog, SessionLogError, inspectSession, listSessions, sessionLogRoot } from "./session-log.ts";
 import { loadResume, resumeCompaction, resumeDelegation } from "./session-resume.ts";
@@ -113,7 +114,9 @@ async function main(): Promise<void> {
   if (parsed.model && chatGPT) throw new AgentRunError("--model cannot be combined with --chatgpt. Choose the model with /model.");
   if (!chat && !serve && (!prompt || args[0]?.startsWith("--"))) throw new AgentRunError(usage);
   const skippedResumes: string[] = [];
-  let resumeBase = resume ? await loadResume(sessionLogRoot(), process.cwd(), resume.id, (id, reason) => {
+  // Les conversations d'un bot restent dans son dossier : `--resume` et la liste du projet où il travaille ne montrent que celles de la personne.
+  const sessionRoot = serve?.bot ? join(serve.bot, "sessions") : sessionLogRoot();
+  let resumeBase = resume ? await loadResume(sessionRoot, process.cwd(), resume.id, (id, reason) => {
     skippedResumes.push(`Skipped snapshot ${id}. ${reason}`);
   }, resume.here) : undefined;
   const { subagents, maxDepth } = resumeDelegation(resumeBase?.transcript, resume && !parsed.subagentsExplicit ? undefined : parsed.subagents, parsed.maxDepth);
@@ -222,7 +225,7 @@ async function main(): Promise<void> {
     const previous = resumeBase;
     resumeBase = undefined;
     try {
-      log = new SessionLog({ mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
+      log = new SessionLog({ root: sessionRoot, mode: chat || serve ? "chat" : "one-shot", model: selector, subagents, secrets,
         resumedFrom: previous?.transcript.sessionId, savedIn: previous?.savedIn,
         onFailure: () => diagnostic("[log] Write failed. Some events may be missing.") });
     } catch { throw new AgentRunError("Could not create the private session log. Check the HARNESS_SESSION_LOG_DIR directory (0700)."); }
@@ -308,7 +311,10 @@ async function main(): Promise<void> {
       });
       stopServer = server.close;
       process.stdout.write(`Engine listening on ${server.url}\nConnection file: ${server.path}\n`);
+      // Sans Python, un bot reste ouvert et n'entend plus rien. Sorti, le service le relance avec sa conversation.
+      const listening = hub!, deaf = bot && setInterval(() => { if (coordinated.closed) void listening.waitForTurn().then(() => { controller.abort(); }); }, 1000);
       if (!controller.signal.aborted) await once(controller.signal, "abort");
+      clearInterval(deaf);
     } else {
       const answer = await session.run(prompt, controller.signal);
       if (!controller.signal.aborted) process.stdout.write(`${answer}\n`);
