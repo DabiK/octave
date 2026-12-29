@@ -2,9 +2,11 @@ import { render } from "preact";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
+import "./pages/bot/bots.css";
 import { App } from "./app/App.tsx";
-import { beginOpening, cancelOpening } from "./app/history.ts";
-import { parseRoute } from "./app/route.ts";
+import { beginOpening, cancelOpening, navigate } from "./app/history.ts";
+import { formatRoute, parseRoute } from "./app/route.ts";
+import { doorRoute, talkRoute } from "./app/bot-door.ts";
 import { workerSocket } from "./protocol/worker-socket.ts";
 import type { Access } from "./protocol/access.ts";
 import type { OpenSession } from "./protocol/launcher.ts";
@@ -13,6 +15,9 @@ import { pageAccess } from "./protocol/access.ts";
 import { createEngineClient } from "./protocol/client.ts";
 import { createLauncher } from "./protocol/launcher.ts";
 import { createStore } from "./store/store.ts";
+import { createBotsStore } from "./store/bots.ts";
+import { showFresh } from "./lib/notify.ts";
+import { createBotPanel } from "./preferences/bot-panel.ts";
 import { Boundary } from "./components/layout/Boundary.tsx";
 import { createTheme, systemMedia } from "./preferences/theme.ts";
 import { createSidebarWidth } from "./preferences/sidebar-width.ts";
@@ -28,6 +33,9 @@ const theme = createTheme(document.documentElement, storage, systemMedia(globalT
 const sidebar = createSidebarWidth(document.documentElement, storage, () => innerWidth);
 const detailWidth = createDetailWidth(document.documentElement, storage);
 const widgetScale = createWidgetScale(storage);
+const botPanel = createBotPanel(storage, () => innerWidth);
+const bots = createBotsStore(items => showFresh(items, ({ bot, target }) => navigate(doorRoute(bot, target && target.view !== "conversation"
+  ? { view: target.view, ...(target.id ? { item: target.id } : {}) } : undefined))));
 
 particles.start(document.body);
 
@@ -88,10 +96,11 @@ function prepare(id: string, granted: Access, session?: string) {
 function show(next: ReturnType<typeof prepare>, initialSession?: string, matched = true) {
   const previous = current;
   current = next.client;
+  bots.use(next.launcher?.bots);
   if (initialSession) { remember("moteur", next.engine); remember("session", initialSession); }
   render(<Boundary name="Octave">
     <App {...next} generation={++generation} initialSession={initialSession} matched={matched}
-      theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} />
+      theme={theme} sidebar={sidebar} detailWidth={detailWidth} widgetScale={widgetScale} bots={bots} botPanel={botPanel} />
   </Boundary>, root);
   previous?.close();
 }
@@ -133,7 +142,9 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember) =
     if (next.client.status.phase !== "live" || next.store.state.session?.id !== route.sessionId) {
       throw new Error("Could not connect to the requested session. Try again.");
     }
-    const address = target.pathname + target.search;
+    // La conversation d'un bot s'ouvre derrière son panneau : garder la vue que la personne y lit à cet instant.
+    const here = replace ? parseRoute(location.pathname, location.search) : undefined;
+    const address = here?.page === "bot" ? formatRoute(talkRoute(route.sessionId, here.panel)) : target.pathname + target.search;
     if (replace) history.replaceState(history.state, "", address);
     else history.pushState(null, "", address);
     remember();

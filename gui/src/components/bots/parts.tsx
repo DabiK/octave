@@ -1,0 +1,48 @@
+// Petites pièces communes aux vues d'un bot.
+import type { ComponentChildren } from "preact";
+import type { BotAct } from "../../hooks/use-bots.ts";
+import { day, daysAway, inline, time } from "../../lib/when.ts";
+import type { BotSummary } from "../../protocol/bots.ts";
+
+/** Ce que fait le bot, en deux ou trois mots. */
+export function botSays(bot: BotSummary, now: number, zone?: string): string {
+  switch (bot.state) {
+    case "stopped": return "Stopped";
+    case "starting": return "Starting";
+    case "error": return "Not running";
+    case "working": return "Working";
+    case "idle": return !bot.nextAt ? "Idle" : daysAway(bot.nextAt, now, zone) === 0 ? `Wakes at ${time(bot.nextAt, zone)}` : `Wakes ${inline(day(bot.nextAt, now, zone))}`;
+  }
+}
+
+/** Le titre d'une vue : le chiffre qui compte, puis ce qu'il en reste à faire. */
+export function Say({ first, second, children }: { first: ComponentChildren; second?: ComponentChildren; children?: ComponentChildren }) {
+  return <div class="bot-say"><h2>{first}{second && <> <span>{second}</span></>}</h2>{children}</div>;
+}
+
+export const Heading = ({ title, children }: { title: string; children?: ComponentChildren }) => <div class="bot-h2"><h3>{title}</h3>{children}</div>;
+
+/** Refus du service, près du geste qui l'a provoqué. */
+export const Refusal = ({ act, name }: { act: BotAct; name?: string }) =>
+  act.error && (name === undefined || act.error.name === name) ? <p class="bot-refusal bad-text" role="alert">{act.error.text}</p> : null;
+
+export function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange(on: boolean): void }) {
+  return <button type="button" class="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+}
+
+/** Question posée dans la page avant un geste qui ne s'annule pas, ou qui en défait plusieurs. */
+export function Confirm({ text, yes, no = "Keep it", busy, onYes, onNo }: { text: string; yes: string; no?: string; busy?: boolean; onYes(): void; onNo(): void }) {
+  return (
+    <div class="confirm" role="group" aria-label={yes}>
+      <span>{text}</span>
+      <button type="button" class="btn danger" disabled={busy} onClick={onYes}>{yes}</button>
+      <button type="button" class="btn" disabled={busy} onClick={onNo}>{no}</button>
+    </div>
+  );
+}
+
+/** Pendant la première lecture d'une vue, et quand elle échoue. */
+export function Pending({ error, onRetry }: { error?: string; onRetry(): void }) {
+  return error ? <div class="bot-blank" role="alert"><p class="bad-text">{error}</p><button type="button" class="btn" onClick={onRetry}>Try again</button></div>
+    : <div class="bot-blank" role="status"><p>Reading…</p></div>;
+}
