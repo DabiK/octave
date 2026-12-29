@@ -109,6 +109,31 @@ Given("une session {texte} ouverte dans le dossier {texte}", function (this: Oct
   launcher.serve("m1", engine, { title, folder });
 });
 
+When("un terminal ouvre la session {texte} dans le dossier {texte}", function (this: OctaveWorld, title: string, folder: string) {
+  homeLauncher(this).list({ title, folder, startedAt: new Date().toISOString(), live: true, status: "active" });
+});
+
+When("un tour commence dans la session {texte} du terminal", function (this: OctaveWorld, title: string) {
+  homeLauncher(this).elsewhere(title).running = true;
+});
+
+When("le tour de la session {texte} du terminal finit", function (this: OctaveWorld, title: string) {
+  homeLauncher(this).elsewhere(title).running = false;
+});
+
+When("je ferme la session {texte} depuis son menu", async function (this: OctaveWorld, title: string) {
+  await list(this).chooseSessionOption(title, "Close session", "button");
+});
+
+Then("la barre latérale dit pourquoi la session reste ouverte", async function (this: OctaveWorld) {
+  await expect(list(this).failure).toHaveText("This session is running a turn. Open it and stop the turn first.");
+});
+
+Then("la session {texte} n'est plus ouverte", async function (this: OctaveWorld, title: string) {
+  await expect(list(this).sessionState(title)).toHaveText("just now");
+  await expect(list(this).failure).toHaveCount(0);
+});
+
 Given("les journaux des sessions ouvertes sont listés par le lanceur", function (this: OctaveWorld) {
   const launcher = homeLauncher(this);
   for (const engine of new Set([this.engine, ...this.engines.values()])) launcher.track(engine);

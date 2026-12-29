@@ -321,3 +321,17 @@ Fonctionnalité: Sessions dans la barre latérale
     Et je vide la recherche de la liste des sessions
     Alors la session passée « Vieille maquette » montre la réponse « Maquette rendue. »
     Et la liste des sessions ne déplie que le dossier de la page et le dossier « site »
+
+  Scénario: une session du terminal apparaît d'elle-même, dit quand elle travaille et se ferme depuis l'app
+    Étant donné l'interface ouverte sur la session
+    Quand un terminal ouvre la session « Revue du parseur » dans le dossier « parseur »
+    Et je déplie le dossier « parseur » dans la liste des sessions
+    Alors la liste des sessions marque la session « Revue du parseur » « open »
+    Quand un tour commence dans la session « Revue du parseur » du terminal
+    Alors la liste des sessions marque la session « Revue du parseur » « running »
+    Quand je ferme la session « Revue du parseur » depuis son menu
+    Alors la barre latérale dit pourquoi la session reste ouverte
+    Quand le tour de la session « Revue du parseur » du terminal finit
+    Alors la liste des sessions marque la session « Revue du parseur » « open »
+    Quand je ferme la session « Revue du parseur » depuis son menu
+    Alors la session « Revue du parseur » n'est plus ouverte
