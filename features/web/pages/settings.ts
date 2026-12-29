@@ -12,6 +12,10 @@ export class SettingsPage {
 
   section(name: string): Locator { return this.page.getByRole("navigation", { name: "Sections", exact: true }).getByRole("button", { name, exact: true }); }
 
+  get updates(): Locator { return this.page.getByRole("region", { name: "Updates", exact: true }); }
+  get checkUpdates(): Locator { return this.updates.getByRole("button", { name: "Check for updates" }); }
+  get restart(): Locator { return this.updates.getByRole("button", { name: "Update and restart" }); }
+
   /** Ligne d'un fournisseur, groupe nommé par le fournisseur. */
   provider(name: string): Locator { return this.page.getByRole("group", { name, exact: true }); }
 

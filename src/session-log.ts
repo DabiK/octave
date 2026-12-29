@@ -132,6 +132,7 @@ export class SessionLog {
   private turn = 0;
   private turnId: string | null = null;
   private activity = "starting";
+  private sideBusy = false;
   private failed = false;
   private closed = false;
   private finalStatus?: FinalStatus;
@@ -179,11 +180,19 @@ export class SessionLog {
     try { writeFileSync(join(this.directory, "failure.json"), JSON.stringify({ at: new Date().toISOString(), error: "Journal persistence failed" }) + "\n", { flag: "wx", mode: 0o600 }); } catch { /* Disk failure may also prevent this marker; the heartbeat will expire. */ }
     try { this.onFailure?.(); } catch { /* Logging must never throw from an observer. */ }
   }
+  /** Le service regarde la présence pour décider d’un arrêt. Ne rien journaliser du fil temporaire. */
+  setSideBusy(busy: boolean): void {
+    if (this.sideBusy === busy) return;
+    this.sideBusy = busy;
+    this.pulse();
+  }
+
   private pulse(): void {
     if (this.closed || this.failed) return;
     const pending = join(this.directory, `presence-${randomUUID()}.tmp`);
     try {
-      writeFileSync(pending, JSON.stringify({ at: new Date().toISOString(), activity: this.activity, status: this.finalStatus ?? null }) + "\n", { flag: "wx", mode: 0o600 });
+      const activity = this.sideBusy && !this.finalStatus ? "running" : this.activity;
+      writeFileSync(pending, JSON.stringify({ at: new Date().toISOString(), activity, status: this.finalStatus ?? null }) + "\n", { flag: "wx", mode: 0o600 });
       renameSync(pending, join(this.directory, "presence.json"));
     } catch {
       try { rmSync(pending, { force: true }); } catch { /* Le dossier entier peut être refusé. */ }

@@ -69,9 +69,12 @@ print("second-ok")`, true);
   await session.runTurn("historique-parent");
   // Une projection compactée masque la première réponse, encore présente dans le fil public.
   const projection = t.mock.method(session.compaction!, "resumeMessages", (messages: AgentMessage[]) => messages.filter(message => message.role !== "assistant"));
+  const activity = () => JSON.parse(readFileSync(join(log.directory, "presence.json"), "utf8")).activity;
   command({ type: "btw_open", text: "question-privée" });
   projection.mock.restore();
+  assert.equal(activity(), "running", "le service ne doit pas arrêter une réponse en cours pour une mise à jour");
   await done();
+  assert.equal(activity(), "idle");
   assert.match(side[0]!, /historique-parent/);
   assert.doesNotMatch(side[0]!, /principal-1/);
   assert.match(side[1]!, /premier-ok idle/);

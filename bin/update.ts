@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 
 /** Refus expliqué : rien n'a été modifié, le message dit quoi faire. */
@@ -30,6 +30,8 @@ export interface UpdateOptions {
   /** --sans-gondolin, --sans-chromium, --sans-bureau : passées à bin/prepare.ts. */
   skip?: readonly string[];
   steps?: Partial<UpdateSteps>;
+  /** Bureau : réexaminer la copie et ne fusionner que le commit confirmé. */
+  plan?: UpdatePlan;
 }
 
 /** Tampon écrit par scripts/setup-python.ts dans le `.venv` qu'il vient de créer : l'empreinte de la recette qui l'a fait. */
@@ -100,10 +102,60 @@ export function defaultSteps(home: string, node: string, environment: NodeJS.Pro
   };
 }
 
-export function updateOctave(options: UpdateOptions): void {
+export interface UpdatePlan { before: string; target: string }
+const STAMP = ".harness-state/octave-version.json";
+const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const packageVersion = (home: string) => JSON.parse(readFileSync(join(home, "package.json"), "utf8")).version as string;
+
+/** Le lanceur réserve la copie avant de fermer la fenêtre. La CLI utilise le même verrou, sans dépendre de node_modules. */
+export function lockUpdate(home: string): () => void {
+  const file = join(home, ".harness-state/octave-update.lock");
+  mkdirSync(dirname(file), { recursive: true });
+  try { writeFileSync(file, `${process.pid}\n`, { flag: "wx" }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new UpdateRefusal(`An Octave update is already in progress. If it was interrupted, remove ${file} after checking that it has stopped.`);
+  }
+  return () => unlinkSync(file);
+}
+
+function revision(home: string): string | undefined {
+  if (!existsSync(join(home, ".git"))) return undefined;
+  const head = spawnSync("git", ["-C", home, "rev-parse", "--verify", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  return head && commitId.test(head) ? head : undefined;
+}
+
+/** Seule une préparation réussie fait foi, même si Git a avancé avant un échec de npm ci. */
+export function recordInstallation(home: string): void {
+  const head = revision(home);
+  if (!head) return;
+  mkdirSync(dirname(join(home, STAMP)), { recursive: true });
+  writeFileSync(join(home, STAMP), JSON.stringify({ commit: head, version: packageVersion(home) }));
+}
+
+export function installationVersion(home: string) {
+  const head = revision(home);
+  let installed: string | undefined, version = packageVersion(home);
+  try {
+    const stamp = JSON.parse(readFileSync(join(home, STAMP), "utf8"));
+    if (typeof stamp?.version === "string" && typeof stamp.commit === "string" && commitId.test(stamp.commit)) {
+      installed = stamp.commit;
+      version = stamp.version;
+    }
+  } catch { /* Installation antérieure au tampon ou copie de développement. */ }
+  const dirty = !!head && spawnSync("git", ["-C", home, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).stdout !== "";
+  return { version, installed, head, dirty };
+}
+
+/** Le bureau ne suit ni une branche de test ni le dépôt d'un autre projet. */
+export function checkDesktopUpdate(options: UpdateOptions): UpdatePlan {
+  const { before, target } = inspectUpdate(options, true);
+  return { before, target };
+}
+
+function inspectUpdate(options: UpdateOptions, desktop: boolean) {
   const { home, say } = options, where = shellQuote(home);
-  const environment = options.environment ?? process.env, node = options.node ?? process.execPath;
-  const steps = { ...defaultSteps(home, node, environment), ...options.steps };
+  const environment = options.environment ?? process.env;
   const git = (...args: string[]): SpawnSyncReturns<string> =>
     spawnSync("git", ["-C", home, ...args], { encoding: "utf8", env: environment, stdio: ["ignore", "pipe", "pipe"] });
   const out = (...args: string[]) => {
@@ -112,6 +164,7 @@ export function updateOctave(options: UpdateOptions): void {
     return result.stdout.trim();
   };
 
+  if (desktop && !existsSync(join(home, ".git"))) throw new UpdateRefusal("Updates require a Git checkout of Octave.");
   const branch = git("symbolic-ref", "--short", "-q", "HEAD");
   if (branch.error) throw new Error("Git not found. Install Git and rerun octave update.");
   if (branch.status !== 0) throw new UpdateRefusal(`octave update requires main. ${home} has a detached HEAD. Run git -C ${where} switch main and rerun octave update.`);
@@ -128,17 +181,41 @@ export function updateOctave(options: UpdateOptions): void {
   const upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
   if (upstream.status !== 0) throw new UpdateRefusal(`The main branch in ${home} has no upstream. Run git -C ${where} branch --set-upstream-to=origin/main main and rerun octave update.`);
   const remote = upstream.stdout.trim();
-  say(`Fetching ${remote}…`);
-  const fetched = git("fetch", "--quiet");
-  if (fetched.status !== 0) throw new UpdateRefusal(`Could not fetch ${remote}: ${fetched.stderr.trim() || "unknown error"}. Check your connection and rerun octave update.`);
-
-  const before = out("rev-parse", "HEAD"), target = out("rev-parse", "@{upstream}");
+  if (desktop) {
+    const url = git("remote", "get-url", "origin").stdout?.trim() ?? "";
+    if (remote !== "origin/main" || !/^(https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DabiK\/octave(\.git)?\/?$/i.test(url))
+      throw new UpdateRefusal("Updates require origin/main from github.com/DabiK/octave. Check the Octave installation's Git remote.");
+  }
+  if (!options.plan) {
+    say(`Fetching ${remote}…`);
+    const fetched = git("fetch", "--quiet", ...(desktop ? ["--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main"] : []));
+    if (fetched.status !== 0) throw new UpdateRefusal(desktop ? "Could not fetch main from GitHub. Check your connection and Git access."
+      : `Could not fetch ${remote}: ${fetched.stderr.trim() || "unknown error"}. Check your connection and rerun octave update.`);
+  }
+  const before = out("rev-parse", "HEAD"), target = options.plan?.target ?? out("rev-parse", "@{upstream}");
+  if (options.plan && (options.plan.before !== before || !commitId.test(target)))
+    throw new UpdateRefusal("The Octave checkout changed. Check for updates again.");
   const ancestor = (a: string, b: string) => git("merge-base", "--is-ancestor", a, b).status === 0;
+  if (desktop && before !== target && !ancestor(before, target))
+    throw new UpdateRefusal("Local main cannot fast-forward to GitHub main. Reconcile your changes first.");
+  return { before, target, remote, git, out, ancestor };
+}
+
+export function updateOctave(options: UpdateOptions): void {
+  // Le bureau tient déjà le verrou dans le processus qui attend le redémarrage.
+  const unlock = options.plan ? undefined : lockUpdate(options.home);
+  try { applyUpdate(options); } finally { unlock?.(); }
+}
+
+function applyUpdate(options: UpdateOptions): void {
+  const { home, say } = options, where = shellQuote(home);
+  const { before, target, remote, git, out, ancestor } = inspectUpdate(options, !!options.plan);
+  const steps = { ...defaultSteps(home, options.node ?? process.execPath, options.environment ?? process.env), ...options.steps };
   if (before === target) say(`Already up to date (${short(before)}).`);
   else if (ancestor(before, target)) {
     // Équivaut à git pull --ff-only, sans second échange réseau : la branche amont vient d'être récupérée.
     // --no-overwrite-ignore : un fichier ignoré (.env.local et ses clés) bloque l'avance rapide au lieu d'être remplacé.
-    const merged = git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "@{upstream}");
+    const merged = git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target);
     if (merged.status !== 0) throw new UpdateRefusal(`Git refused to fast-forward:\n${merged.stderr.trim()}\nIf an untracked or ignored file is blocking the update, move it and rerun octave update.`);
     say(`Fast-forwarded main: ${short(before)} → ${short(target)}.`);
   } else if (ancestor(target, before)) say(`main is ahead of ${remote}. Nothing to pull.`);
