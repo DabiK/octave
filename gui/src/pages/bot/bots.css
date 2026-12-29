@@ -54,7 +54,7 @@
 .session-tools .bot-panel-open:has(.badge) { width: auto; padding: 0 5px 0 7px; gap: 6px; }
 .bot-switch, .bot-menu { display: none; }
 @media (max-width: 860px) {
-  .session-tools .bot-menu { display: inline-flex; position: relative; width: auto; min-width: 32px; gap: 5px; }
+  .session-tools .bot-menu { display: inline-flex; position: relative; width: auto; min-width: 32px; height: 32px; gap: 5px; }
   .bot-menu .bot-switch { inset: 0; }
   .bot-switch { display: block; appearance: none; position: absolute; inset: -4px 0; width: 100%; opacity: 0; cursor: pointer; }
   .bot-switch:focus-visible { opacity: 1; background: var(--panel); }

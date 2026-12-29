@@ -65,12 +65,12 @@ function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk
           {closed(goal) && <span class="sub">{status === "done" ? "Done" : "Dropped"}</span>}
         </div>
       </div>
+      {status === "proposed" && goal.fromOutside && <p class="goal-stall">{OUTSIDE}</p>}
       <dl class="goal-now">
         <div><dt>{main[0]}</dt><dd>{main[1]}{step?.at && status === "active" && <span class="sub"> {inline(moment(step.at, now, zone))}</span>}</dd></div>
         {!closed(goal) && status !== "proposed" && <div><dt>{REVIEWS[goal.review].since}</dt><dd>{goal.budget <= 12 && <span class="pips" aria-hidden="true">{Array.from({ length: goal.budget }, (_, i) => <i key={i} class={i < goal.used ? "" : "left"} />)}</span>}{goal.used} of {goal.budget}</dd></div>}
         <div><dt>{goal.deadline ? "Deadline" : status === "paused" ? "Review" : goal.nextReviewAt ? "Next review" : "Review"}</dt><dd>{goal.deadline ? deadline(goal.deadline) : status === "paused" ? "Paused" : goal.nextReviewAt ? inline(moment(goal.nextReviewAt, now, zone)) : REVIEWS[goal.review].every}</dd></div>
       </dl>
-      {status === "proposed" && goal.fromOutside && <p class="goal-stall outside">{OUTSIDE}</p>}
       {blocked ? <p class="goal-stall">{plural(goal.stalled, "review")} in a row without new evidence. It waits for you.</p>
         : goal.stalled > 0 && !closed(goal) && <p class="goal-stall">Nothing new in {plural(goal.stalled, "review")}. {goal.stalled >= 2 ? `One more and ${bot.name} asks you what to do.` : ""}</p>}
       {(!open || act.error?.name !== "save") && <Refusal act={act} name={goal.id} />}
