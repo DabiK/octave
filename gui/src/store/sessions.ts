@@ -25,7 +25,7 @@ export interface SessionEntry {
 export interface FolderGroup { path: string; name: string; current: boolean; entries: SessionEntry[] }
 
 /** Texte comparé sans majuscules ni accents ; apostrophes typographiques et ligatures comptent comme leur forme tapée au clavier. */
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US")
+export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US")
   .replace(/[’‘ʼ]/g, "'").replace(/œ/g, "oe").replace(/æ/g, "ae");
 const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
 const containsAll = (text: string, words: string[]) => { const folded = fold(text); return words.every(word => folded.includes(word)); };
