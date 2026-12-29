@@ -346,7 +346,7 @@ test("les crons sonnent une fois, même après une longue absence, et attendent 
 });
 
 test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde son adresse au redémarrage", limit, async t => {
-  const { ask, create, open, close } = await setup(t), { id, inbound, store } = await create();
+  const { ask, create, open, close, settings } = await setup(t), { id, inbound, store } = await create();
   const { automation, secret } = await ask({ action: "automation", bot: id, draft: { name: "CI", instruction: "Résume", enabled: true, trigger: { type: "hook" } } });
   const url = automation.trigger.type === "hook" ? automation.trigger.url : assert.fail();
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/hooks\/a_[0-9a-f]{10}$/);
@@ -378,8 +378,15 @@ test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde s
   await new Promise<void>(done => { other.listen(Number(new URL(url).port), "127.0.0.1", done); });
   const moved = await open(), { bot } = await moved.ask({ action: "get", bot: id });
   assert.notDeepEqual(bot.automations[0]!.trigger, { type: "hook", url });
-  const [notice] = (await moved.ask({ action: "notifications", bot: id })).items;
+  await until(async () => (await moved.ask({ action: "notifications", bot: id })).items.length, "adresse changée");
+  const [notice, ...others] = (await moved.ask({ action: "notifications", bot: id })).items;
+  assert.equal(others.length, 0);
   assert.deepEqual([notice!.title, notice!.target, notice!.text.includes("CI")], ["Hook address changed", { view: "automations" }, true]);
+  // Le port enregistré est perdu avec son fichier : même message.
+  await moved.close();
+  rmSync(join(settings, "bots", "gateway.json"));
+  const lost = await open();
+  await until(async () => (await lost.ask({ action: "notifications", bot: id })).items.length === 2, "adresse perdue");
 });
 
 test("un texte de hook étrange n'arrête ni les suivants ni les envois, et un secret n'est pas affiché", limit, async t => {

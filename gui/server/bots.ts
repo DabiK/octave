@@ -295,6 +295,7 @@ export class Bots {
 
   private beat(bot: Bot): void {
     this.recover(bot);
+    this.announce(bot);
     const running = this.wanted(bot), idle = bot.store.meta("busy") === undefined;
     if (bot.retryAt !== undefined && this.now() >= bot.retryAt && running) { bot.retryAt = undefined; this.keep(bot); }
     // Arrêté, il ne sonne pas : ses échéances passées arriveront en un seul événement à son retour.
@@ -372,13 +373,19 @@ export class Bots {
       try { await bind(saved); }
       catch (error) { if (!saved || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error; await bind(0); this.trace("hook port changed"); }
       this.port = (server.address() as AddressInfo).port;
-      // L'autre logiciel appelle toujours l'ancienne adresse, avec son secret, chez un inconnu : seule la personne peut la changer.
-      if (saved && this.port !== saved) this.each("hooks", ({ store }) => {
-        const names = store.all<{ name: string }>("SELECT name FROM automations WHERE type = 'hook' ORDER BY created_at, id").map(row => row.name);
-        if (names.length) store.notify("error", "Hook address changed", `Another program uses port ${saved}. Copy the new address and a new secret of ${names.join(", ")} into the software that calls ${names.length === 1 ? "it" : "them"}.`, { view: "automations" });
-      });
       if (this.port !== saved) publish(path, { port: this.port });
     })();
+  }
+
+  /** L'autre logiciel appelle encore l'ancienne adresse, avec son secret, chez un inconnu : seule la personne peut la changer. La base du bot retient la dernière adresse dite. */
+  private announce({ store }: Bot): void {
+    const names = store.all<{ name: string }>("SELECT name FROM automations WHERE type = 'hook' ORDER BY created_at, id").map(row => row.name);
+    if (names.length && this.port === undefined) return;
+    const known = store.meta("port"), port = names.length ? String(this.port) : undefined;
+    if (known !== port) store.write(() => {
+      store.setMeta("port", port);
+      if (known && port) store.notify("error", "Hook address changed", `Octave could not keep port ${known}. Copy the new address and a new secret of ${names.join(", ")} into the software that calls ${names.length === 1 ? "it" : "them"}.`, { view: "automations" });
+    });
   }
 
   /** Le dernier hook est parti : plus rien n'écoute. */
