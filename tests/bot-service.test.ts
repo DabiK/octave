@@ -1,0 +1,368 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import type { BotDetail, BotReply, BotRequest } from "../gui/bot-contract.ts";
+import { modelAsk } from "../gui/server/bot-model.ts";
+import { Bots, quiet, settingsChange } from "../gui/server/bots.ts";
+import type { BotsOptions } from "../gui/server/bots.ts";
+import { Inbound } from "../src/bot/inbound.ts";
+import { Memory } from "../src/bot/memory.ts";
+import { BotStore, DEFAULT_SETTINGS } from "../src/bot/store.ts";
+import { ExecutionStore } from "../src/execution-store.ts";
+
+const START = Date.parse("2026-12-23T10:00:00Z"), DAY = 86_400_000, limit = { timeout: 20_000 };
+async function until(done: () => unknown, what: string) { for (const end = Date.now() + 8000; !await done(); await pause(5)) if (Date.now() > end) assert.fail(`Attente trop longue : ${what}`); }
+
+/** Service sans vrai moteur : chaque lancement est noté, et l'essai décide quand un moteur sort. */
+async function setup(t: TestContext, options: Partial<BotsOptions> = {}) {
+  const settings = realpathSync(mkdtempSync(join(tmpdir(), "octave-bots-"))), clock = { now: START };
+  const engines: { folder: string; flags: readonly string[]; directory: string; live: boolean; end(requested?: boolean): void }[] = [], sent: { url: string; body: { text: string } }[] = [];
+  const failures: string[] = [], stores: BotStore[] = [], opened: Bots[] = [];
+  const launch: BotsOptions["launch"] = async (folder, flags, ended) => {
+    const failure = failures.shift();
+    if (failure) throw new Error(failure);
+    const directory = flags[1]!, row = { folder, flags, directory, live: true, end(requested = false) { if (!row.live) return; row.live = false; ended(requested); } };
+    engines.push(row);
+    return { id: `m${engines.length}`, stop: async () => row.end(true) };
+  };
+  const open = async () => {
+    const bots = new Bots({ settings, launch, now: () => clock.now, tickMs: 10, retryMs: [0, 0], watchMs: 200, ask: async () => ({ text: '{"summary":"","operations":[]}' }),
+      fetch: (async (url: string, init: { body: string }) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response("ok"); }) as unknown as typeof fetch, ...options });
+    await bots.start();
+    opened.push(bots);
+    const ask = <A extends BotRequest["action"]>(request: Extract<BotRequest, { action: A }> | BotRequest & { action: A }) => bots.request(request as BotRequest) as Promise<BotReply<A>>;
+    return { bots, ask, close: async () => { await bots.close(); bots.release(); } };
+  };
+  t.after(async () => { for (const bots of opened) { await bots.close(); bots.release(); } for (const store of stores) store.close(); rmSync(settings, { recursive: true, force: true }); });
+  const service = await open();
+  /** Bot créé et démarré, avec la base vue du moteur et une vraie boîte d'événements. */
+  const create = async (change: object = {}) => {
+    const { bot } = await service.ask({ action: "create", settings: { name: "Nova", timezone: "Europe/Paris", ...change } });
+    await until(async () => (await service.ask({ action: "get", bot: bot.id })).bot.state === "idle", "démarrage");
+    const directory = join(settings, "bots", bot.id), store = new BotStore(directory, { now: () => clock.now }), session = crypto.randomUUID(), log = join(settings, "sessions", session);
+    stores.push(store);
+    mkdirSync(log, { recursive: true, mode: 0o700 });
+    writeFileSync(join(log, "session.json"), JSON.stringify({ sessionId: session, cwd: directory }), { mode: 0o600 });
+    const execution = await ExecutionStore.open(log);
+    await execution.close();
+    store.setMeta("inbox", execution.root);
+    store.setMeta("session", session);
+    return { id: bot.id, store, inbound: () => store.all<{ id: string; status: string; deposited: number; prompt: string }>("SELECT id, status, deposited, prompt FROM inbound ORDER BY at, id") };
+  };
+  const get = async (id: string): Promise<BotDetail> => (await service.ask({ action: "get", bot: id })).bot;
+  return { settings, clock, engines, sent, failures, open, create, get, ...service };
+}
+
+test("un bot créé démarre dans son dossier privé, s'arrête, repart avec sa conversation et se supprime", limit, async t => {
+  const { settings, engines, ask, create, get } = await setup(t);
+  const { id, store } = await create({ model: "openai/gpt-4.1-mini", effort: "low" });
+  assert.deepEqual([engines[0]!.folder, engines[0]!.flags], [join(settings, "bots", id, "home"), ["--bot", join(settings, "bots", id), "--model", "openai/gpt-4.1-mini", "--effort", "low"]]);
+  assert.equal((await ask({ action: "stop", bot: id })).bot.state, "stopped");
+  assert.equal(engines[0]!.live, false);
+  assert.equal((await ask({ action: "start", bot: id })).bot.state, "idle");
+  assert.deepEqual(engines[1]!.flags.slice(-2), ["--resume", store.meta("session")]);
+  store.setMeta("busy", "2026-12-23T10:00:00Z");
+  assert.equal((await get(id)).state, "working");
+  assert.deepEqual(await ask({ action: "open", bot: id }), { engine: "m2" });
+  await ask({ action: "remove", bot: id });
+  assert.equal(existsSync(join(settings, "bots", id)), false);
+  await assert.rejects(ask({ action: "get", bot: id }), /does not exist/);
+});
+
+test("un moteur qui tombe est relancé, puis laissé à la personne après plusieurs échecs", limit, async t => {
+  const { engines, ask, create, get, failures } = await setup(t), { id } = await create();
+  engines[0]!.end();
+  await until(() => engines.length === 2, "relance");
+  failures.push("Panne A", "Panne A", "Panne B", "Panne B");
+  engines[1]!.end();
+  await until(async () => /several times/.test((await get(id)).problem ?? ""), "abandon");
+  assert.equal((await get(id)).state, "error");
+  assert.equal((await ask({ action: "notifications" })).items[0]!.title, "Nova stopped");
+  failures.length = 0;
+  assert.equal((await ask({ action: "start", bot: id })).bot.state, "idle");
+  // `octave service stop SESSION` arrête aussi un bot : il ne revient pas de lui-même.
+  engines.at(-1)!.end(true);
+  await pause(50);
+  assert.equal((await get(id)).state, "stopped");
+});
+
+test("une conversation impossible à reprendre laisse sa place à une nouvelle, la mémoire reste", limit, async t => {
+  const { engines, failures, ask, create } = await setup(t), { id, store } = await create();
+  await ask({ action: "remember", bot: id, text: "Aime le thé", subject: "personne", kind: "preference" });
+  await ask({ action: "stop", bot: id });
+  store.insert("exchanges", { at: store.iso(), origin: "owner", label: "Conversation", session: "s", request: "Bonjour", reply: "Bonjour", status: "done" });
+  failures.push("Engine stopped: Cannot resume. Missing file or directory.");
+  assert.equal((await ask({ action: "start", bot: id })).bot.state, "idle");
+  assert.equal(engines.at(-1)!.flags.includes("--resume"), false);
+  assert.equal((await ask({ action: "memory", bot: id })).total, 1);
+  assert.equal((await ask({ action: "notifications", bot: id })).items[0]!.title, "New conversation");
+});
+
+test("un moteur qui n'a pas fini de sauvegarder ne fait pas perdre la conversation", limit, async t => {
+  const { engines, create, failures, open, close } = await setup(t), { id, store } = await create();
+  await close();
+  failures.push("Engine stopped: Session lineage already in use or resume registry inaccessible.");
+  const again = await open();
+  await until(() => engines.length === 2, "second essai");
+  assert.deepEqual(engines[1]!.flags.slice(-2), ["--resume", store.meta("session")]);
+  assert.deepEqual((await again.ask({ action: "notifications", bot: id })).items, []);
+});
+
+test("changer de dossier ouvre une autre conversation, changer de modèle attend la fin du tour", limit, async t => {
+  const { settings, engines, ask, create, get } = await setup(t), { id, store } = await create();
+  store.setMeta("busy", "x");
+  await ask({ action: "update", bot: id, change: { model: "openai/gpt-4.1" } });
+  await pause(50);
+  assert.equal(engines.length, 1);
+  store.setMeta("busy", undefined);
+  await until(() => engines.length === 2, "relance avec le modèle");
+  assert.ok(engines[1]!.flags.includes("openai/gpt-4.1") && engines[1]!.flags.includes("--resume"));
+  await until(async () => (await get(id)).state === "idle", "repos");
+  const project = join(settings, "projet");
+  mkdirSync(project);
+  await ask({ action: "update", bot: id, change: { folder: project } });
+  await until(() => engines.length === 3, "relance dans le dossier");
+  assert.deepEqual([engines[2]!.folder, engines[2]!.flags.includes("--resume")], [project, false]);
+  // Revenir au choix d'Octave nomme ce modèle : sans cela, la reprise garderait l'ancien.
+  await until(async () => (await get(id)).state === "idle", "repos");
+  writeFileSync(join(settings, "preferences.json"), JSON.stringify({ model: "openai/gpt-4.1-mini" }), { mode: 0o600 });
+  await ask({ action: "update", bot: id, change: { model: "" } });
+  await until(() => engines.length === 4, "relance avec le modèle d'Octave");
+  assert.ok(engines[3]!.flags.includes("openai/gpt-4.1-mini"));
+  assert.equal((await get(id)).model, "openai/gpt-4.1-mini");
+  await assert.rejects(ask({ action: "update", bot: id, change: { folder: "/nulle/part" } }), /Folder not found/);
+});
+
+test("le service retrouve ses bots au redémarrage, sauf ceux que la personne a arrêtés", limit, async t => {
+  const { settings, engines, ask, create, open, close } = await setup(t), first = await create(), second = await create({ name: "Écho" });
+  await ask({ action: "stop", bot: second.id });
+  first.store.insert("outbound", { id: "o_1", at: "2026-12-23T10:00:00Z", channel: "c", channel_name: "Équipe", text: "Bonjour", status: "sending", changed_at: "2026-12-23T10:00:00Z" });
+  mkdirSync(join(settings, "bots", "b_000000000000"), { mode: 0o700 });
+  await close();
+  const before = engines.length, again = await open(), { bots } = await again.ask({ action: "list" });
+  await until(() => engines.length === before + 1, "relance du premier");
+  assert.deepEqual(bots.map(bot => bot.name).sort(), ["Nova", "Écho"]);
+  assert.equal((await again.ask({ action: "get", bot: second.id })).bot.state, "stopped");
+  const [item] = (await again.ask({ action: "activity", bot: first.id })).items;
+  assert.ok(item!.type === "out" && item!.status === "unknown", "un envoi coupé ne repart pas");
+});
+
+test("les crons sonnent une fois, même après une longue absence, et attendent un bot arrêté", limit, async t => {
+  const { clock, ask, create } = await setup(t), { id, inbound } = await create();
+  const { automation } = await ask({ action: "automation", bot: id, draft: { name: "Matin", instruction: "Fais le point", enabled: true, trigger: { type: "cron", expression: "0 9 * * *", timezone: "Europe/Paris" } } });
+  assert.equal(automation.nextAt, "2026-12-24T08:00:00.000Z");
+  await ask({ action: "stop", bot: id });
+  clock.now += 3 * DAY;
+  await pause(40);
+  assert.deepEqual(inbound(), []);
+  await ask({ action: "start", bot: id });
+  await until(() => inbound()[0]?.deposited, "dépôt");
+  await pause(40);
+  assert.equal(inbound().length, 1);
+  assert.match(inbound()[0]!.prompt, /^\[3 planned occurrences were missed[^]*\nFais le point$/);
+  await ask({ action: "automation-do", bot: id, id: automation.id, do: "run" });
+  assert.equal(inbound().length, 2);
+  const once = await ask({ action: "automation", bot: id, draft: { name: "Une fois", instruction: "Rappelle", enabled: true, trigger: { type: "once", at: new Date(clock.now + 1000).toISOString() } } });
+  clock.now += 2000;
+  await until(() => inbound().length === 3, "date unique");
+  assert.equal((await ask({ action: "get", bot: id })).bot.automations.find(row => row.id === once.automation.id)!.enabled, false);
+  await assert.rejects(ask({ action: "automation", bot: id, draft: { name: "x", instruction: "y", enabled: true, trigger: { type: "cron", expression: "* * *", timezone: "Europe/Paris" } } }), /five fields/);
+});
+
+test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde son adresse au redémarrage", limit, async t => {
+  const { ask, create, open, close } = await setup(t), { id, inbound, store } = await create();
+  const { automation, secret } = await ask({ action: "automation", bot: id, draft: { name: "CI", instruction: "Résume", enabled: true, trigger: { type: "hook" } } });
+  const url = automation.trigger.type === "hook" ? automation.trigger.url : assert.fail();
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/hooks\/a_[0-9a-f]{10}$/);
+  const call = (headers: Record<string, string> = {}, body = "Panne", at = url) => fetch(at, { method: "POST", headers: { Authorization: `Bearer ${secret}`, ...headers }, body }).then(async response => [response.status, await response.json()]);
+  assert.deepEqual(await call({ "Idempotency-Key": "1" }), [202, { status: "accepted" }]);
+  assert.deepEqual(await call({ "Idempotency-Key": "1" }), [202, { status: "duplicate" }]);
+  assert.equal((await call({ Authorization: "Bearer faux" }))[0], 401);
+  assert.equal((await call({ Origin: "https://exemple.test" }))[0], 403);
+  assert.equal((await call({}, "Panne", url.replace(/a_.*/, "a_0000000000")))[0], 401);
+  assert.equal((await fetch(url)).status, 405);
+  assert.equal((await call({}, "x".repeat(300_000)).catch(() => [413]))[0], 413);
+  assert.equal(inbound().length, 1);
+  assert.doesNotMatch(JSON.stringify(store.all("SELECT * FROM automations")), new RegExp(secret!));
+  const fresh = await ask({ action: "automation-secret", bot: id, id: automation.id });
+  assert.equal((await call())[0], 401);
+  assert.equal((await call({ Authorization: `Bearer ${fresh.secret}` }))[0], 202);
+  for (let i = 0; i < 60; i++) await call({ Authorization: "Bearer faux" });
+  assert.equal((await call({ Authorization: `Bearer ${fresh.secret}` }))[0], 429);
+  await close();
+  const again = await open(), [row] = (await again.ask({ action: "get", bot: id })).bot.automations;
+  assert.deepEqual(row!.trigger, { type: "hook", url });
+});
+
+test("un envoi attend l'accord, part une seule fois, et un refus ne part jamais", limit, async t => {
+  const { ask, create, sent, engines, get } = await setup(t), { id, store } = await create();
+  const { channel } = await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/a", enabled: true });
+  const { Outbox } = await import("../src/bot/outbox.ts"), outbox = new Outbox(store);
+  const yes = outbox.send("Version prête", "équipe"), no = outbox.send("Brouillon", channel.id);
+  assert.equal((await get(id)).waiting, 2);
+  assert.deepEqual((await get(id)).outbox.map(item => item.id).sort(), [yes.id, no.id].sort());
+  await pause(40);
+  assert.equal(sent.length, 0);
+  await ask({ action: "decide", bot: id, id: yes.id, approve: true });
+  await ask({ action: "decide", bot: id, id: no.id, approve: false });
+  await until(() => outbox.row(yes.id).status === "sent", "envoi");
+  await pause(40);
+  assert.deepEqual((await get(id)).outbox, []);
+  assert.deepEqual(sent.map(row => [row.url, row.body.text]), [["https://exemple.test/a", "Version prête"]]);
+  await assert.rejects(ask({ action: "decide", bot: id, id: no.id, approve: true }), /already been decided/);
+  await ask({ action: "update", bot: id, change: { outbox: "allow" } });
+  assert.ok(outbox.send("Direct", "Équipe").decided_at);
+  await until(() => sent.length === 2, "envoi direct");
+  assert.throws(() => outbox.send("token: abcdef123456 password=hunter2", "Équipe"), /refuse passwords/);
+  await assert.rejects(ask({ action: "channel", bot: id, name: "équipe", url: "https://exemple.test/b", enabled: true }), /already has this name/);
+  await assert.rejects(ask({ action: "channel", bot: id, name: "Local", url: "file:///etc/passwd", enabled: true }), /http or https/);
+  assert.equal(engines.length, 1);
+});
+
+test("un envoi coupé reste inconnu, un envoi refusé par la destination échoue, une redirection n'est pas suivie", limit, async t => {
+  const answers = [() => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }, () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); },
+    () => new Response(null, { status: 302, headers: { Location: "https://ailleurs.test" } }), () => new Response("non", { status: 404 })];
+  const { ask, create } = await setup(t, { fetch: (async () => answers.shift()!()) as unknown as typeof fetch }), { id, store } = await create({ outbox: "allow" });
+  await ask({ action: "channel", bot: id, name: "Équipe", url: "https://exemple.test/a?cle=privee", enabled: true });
+  const { Outbox } = await import("../src/bot/outbox.ts"), outbox = new Outbox(store), rows: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const { id: message } = outbox.send(`Message ${i}`, "Équipe");
+    await until(() => !["waiting", "sending"].includes(outbox.row(message).status), "issue");
+    rows.push(`${outbox.row(message).status}: ${outbox.row(message).error}`);
+  }
+  assert.deepEqual(rows, ["unknown: The connection was cut. Check the destination before sending it again.", "failed: Could not reach the destination (ECONNREFUSED).",
+    "failed: The destination answered HTTP 302.", "failed: The destination answered HTTP 404."]);
+  assert.doesNotMatch(JSON.stringify(store.all("SELECT * FROM notifications")), /privee/);
+});
+
+test("un objectif se réveille pour ses étapes, compte ses tours et s'arrête quand plus rien n'avance", limit, async t => {
+  const { clock, ask, create, get } = await setup(t), { id, store, inbound } = await create();
+  const { Goals } = await import("../src/bot/goals.ts"), agent = new Goals(store);
+  const proposed = agent.propose({ title: "Publier la v2", doneWhen: "La v2 est en ligne", review: "daily", budget: 1 });
+  assert.throws(() => agent.evidence(proposed.id, "Fait"), /Only the owner/);
+  assert.equal((await get(id)).waiting, 1);
+  await ask({ action: "goal-status", bot: id, id: proposed.id, do: "accept" });
+  const step = (minutes: number) => agent.next(proposed.id, "Relire", new Date(clock.now + minutes * 60_000).toISOString());
+  step(10);
+  clock.now += 11 * 60_000;
+  await until(() => inbound().length === 1, "étape");
+  assert.match(inbound()[0]!.prompt, /Step: Relire[^]*Turn 1 of 1/);
+  step(10);
+  clock.now += 11 * 60_000;
+  await until(() => agent.view(proposed.id).log[0]!.text.includes("turns allowed"), "budget épuisé");
+  assert.equal(inbound().length, 1);
+  agent.evidence(proposed.id, "Brouillon écrit", "docs/v2.md");
+  for (let day = 1; day <= 4; day++) {
+    clock.now += DAY + 1000;
+    await until(() => inbound().filter(row => row.id.includes(":review:")).length === Math.min(day, 3), `revue ${day}`);
+    for (const row of inbound()) new Inbound(store).settle(row.id, "answered");
+  }
+  await until(() => agent.view(proposed.id).status === "waiting", "blocage");
+  const stuck = agent.view(proposed.id);
+  assert.deepEqual([stuck.stalled, stuck.waitingFor, stuck.nextReviewAt], [3, "a decision from the owner", undefined]);
+  assert.match((await ask({ action: "notifications" })).items[0]!.title, /^Stuck/);
+  await ask({ action: "goal-status", bot: id, id: proposed.id, do: "resume" });
+  agent.claim(proposed.id, "https://exemple.test/v2 répond");
+  assert.equal((await ask({ action: "goal-status", bot: id, id: proposed.id, do: "accept" })).goal.status, "done");
+});
+
+test("la consolidation passe la nuit, une fois, et rattrape une nuit manquée", limit, async t => {
+  const calls: string[] = [];
+  const { clock, ask, create, get } = await setup(t, { ask: async (model, _instructions, input) => {
+    calls.push(model);
+    const { exchanges } = JSON.parse(input) as { exchanges: { id: string }[] };
+    return { text: JSON.stringify({ summary: "Un goût noté.", operations: [{ op: "add", text: "Boit du thé", about: "personne", kind: "preference", sources: [exchanges[0]!.id] }] }), cost: 0.02 };
+  } }), { id, store } = await create({ consolidation: { model: "openai/gpt-4.1-nano", weekly: false, monthly: false } });
+  store.insert("exchanges", { at: store.iso(), origin: "owner", label: "Conversation", session: "s", request: "Je bois du thé", reply: "Noté", status: "done" });
+  await pause(40);
+  assert.equal(calls.length, 0);
+  store.setMeta("busy", "x");
+  clock.now += 2 * DAY;
+  await pause(40);
+  assert.equal(calls.length, 0, "pas pendant un tour");
+  store.setMeta("busy", undefined);
+  await until(async () => (await get(id)).passes[0]?.status === "done", "passage");
+  await pause(40);
+  assert.deepEqual(calls, ["openai/gpt-4.1-nano"]);
+  const [pass] = (await get(id)).passes;
+  assert.deepEqual([pass!.kind, pass!.summary, pass!.cost, pass!.undoable], ["night", "Un goût noté.", 0.02, true]);
+  assert.equal((await ask({ action: "undo", bot: id, pass: pass!.id })).pass.status, "undone");
+  assert.equal((await ask({ action: "consolidate", bot: id, kind: "week" })).pass.status, "running");
+  await until(async () => (await get(id)).passes[0]?.status === "nothing", "passage à la main");
+});
+
+test("la page suit les changements, reçoit chaque notification une fois, et les types coupés restent muets", limit, async t => {
+  const { ask, create, clock } = await setup(t), { id, store } = await create({ notifications: { desktop: true, muted: ["goal"], quiet: { from: "22:00", to: "08:00" } } });
+  const { revision } = await ask({ action: "list" });
+  const waiting = ask({ action: "watch", revision });
+  store.notify("goal", "Coupé", "");
+  store.notify("message", "Bonjour", "Texte", { view: "activity" });
+  const reply = await waiting;
+  assert.ok(reply.revision > revision);
+  assert.deepEqual(reply.fresh.map(item => [item.title, item.bot, item.desktop, item.target]), [["Bonjour", id, true, { view: "activity" }]]);
+  assert.equal(reply.bots[0]!.unread, 1);
+  assert.deepEqual((await ask({ action: "watch", revision: reply.revision })).fresh, [], "rien de neuf : réponse après le délai");
+  clock.now = Date.parse("2026-12-23T22:30:00Z");
+  store.notify("message", "La nuit", "");
+  const night = await ask({ action: "watch", revision: reply.revision });
+  assert.deepEqual(night.fresh.map(item => [item.title, item.desktop]), [["La nuit", false]]);
+  await ask({ action: "read", bot: id });
+  assert.deepEqual([(await ask({ action: "list" })).bots[0]!.unread, (await ask({ action: "watch", revision: 0 })).fresh], [0, []]);
+  assert.equal((await ask({ action: "notifications", bot: id })).items.length, 3);
+});
+
+test("la personne garde la main sur sa mémoire depuis la page", limit, async t => {
+  const { ask, create, get } = await setup(t), { id, store } = await create(), memory = new Memory(store);
+  const noted = memory.note({ text: "Travaille le matin", subject: "personne", kind: "preference", essential: true }, { trust: "agent", author: "agent", label: "Conversation" });
+  assert.deepEqual((await get(id)).proposals.map(fact => fact.id), [noted.id]);
+  const { fact } = await ask({ action: "fact", bot: id, id: noted.id, do: "accept" });
+  assert.deepEqual([fact!.essential, fact!.trust], ["yes", "owner"]);
+  const changed = await ask({ action: "remember", bot: id, id: noted.id, text: "Travaille le soir", subject: "personne", kind: "preference" });
+  assert.deepEqual([changed.fact.essential, changed.fact.source.label], ["yes", "Written by you"]);
+  const view = await ask({ action: "memory", bot: id, query: "travaille" });
+  assert.deepEqual([view.facts.map(item => item.id), view.total, view.subjects], [[changed.fact.id], 1, [{ subject: "personne", facts: 1 }]]);
+  assert.equal((await ask({ action: "page", bot: id, subject: "personne" })).body, "- Travaille le soir");
+  assert.deepEqual((await ask({ action: "memory", bot: id, essential: true })).facts.map(item => item.id), [changed.fact.id]);
+  assert.equal((await ask({ action: "fact", bot: id, id: changed.fact.id, do: "demote" })).fact!.essential, "no");
+  assert.equal((await ask({ action: "memory", bot: id, essential: true })).total, 0);
+  assert.equal((await ask({ action: "fact", bot: id, id: changed.fact.id, do: "promote" })).fact!.essential, "yes");
+  const { fact: latest, before, merged } = await ask({ action: "trace", bot: id, id: changed.fact.id });
+  assert.deepEqual([latest.text, before.map(item => item.text), merged], ["Travaille le soir", ["Travaille le matin"], []]);
+  await ask({ action: "fact", bot: id, id: noted.id, do: "erase" });
+  assert.equal((await ask({ action: "memory", bot: id, status: "superseded" })).total, 0);
+});
+
+test("les réglages reçus d'une page sont vérifiés un par un", () => {
+  const known = { name: "Nova", ...DEFAULT_SETTINGS };
+  const next = settingsChange(known, { consolidation: { ...known.consolidation, time: "04:30" }, notifications: { desktop: false, muted: ["goal", "goal"], quiet: { from: "22:00", to: "07:00" } } });
+  assert.deepEqual([next.consolidation.time, next.notifications.muted, next.name], ["04:30", ["goal"], "Nova"]);
+  for (const [change, reason] of [[{ name: " " }, /name/], [{ soul: "x".repeat(8001) }, /8000/], [{ model: "--serve" }, /Invalid model/], [{ effort: "énorme" }, /Invalid effort/], [{ timezone: "Mars/Base" }, /time zone/],
+    [{ recall: 99 }, /Recall/], [{ consolidation: { time: "25:00" } }, /03:00/], [{ notifications: { muted: ["tout"] } }, /notification type/], [{ outbox: "toujours" }, /outbox/]] as const)
+    assert.throws(() => settingsChange(known, change as never), reason);
+  const settings = { ...known, timezone: "Europe/Paris", notifications: { desktop: true, muted: [], quiet: { from: "22:00", to: "07:00" } } };
+  assert.deepEqual(["2026-12-23T20:59:00Z", "2026-12-23T21:00:00Z", "2026-12-24T05:59:00Z", "2026-12-24T06:00:00Z"].map(at => quiet(settings, Date.parse(at))), [false, true, true, false]);
+});
+
+test("l'appel de consolidation part sans outil, avec les clés du fichier d'Octave", limit, async t => {
+  const settings = mkdtempSync(join(tmpdir(), "octave-bots-modele-")), envFile = join(settings, ".env.local"), bodies: { model: string; tools?: unknown; messages: { role: string; content: unknown }[] }[] = [], keys: (string | null)[] = [];
+  t.after(() => rmSync(settings, { recursive: true, force: true }));
+  writeFileSync(envFile, "OPENCODE_API_KEY=cle-du-fichier\n");
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    keys.push(new Headers(init.headers).get("authorization"));
+    if (status !== 200) return new Response('{"error":{"message":"demande privée refusée"}}', { status });
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "{}" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const ask = modelAsk({ settings, envFile, environment: {} }), reply = await ask("opencode-go/deepseek-v4.1-flash", "Consigne", "Entrée");
+  assert.equal(reply.text, "{}");
+  assert.equal(keys.at(-1), "Bearer cle-du-fichier");
+  assert.deepEqual([bodies[0]!.tools, bodies[0]!.messages.map(message => message.role)], [undefined, ["system", "user"]]);
+  status = 401;
+  await assert.rejects(ask("opencode-go/deepseek-v4.1-flash", "Consigne", "Entrée"), error => /refused or failed/.test((error as Error).message) && !/privée/.test((error as Error).message));
+  await assert.rejects(ask("anthropic/claude-sonnet-5", "Consigne", "Entrée"));
+});

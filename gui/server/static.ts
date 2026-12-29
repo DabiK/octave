@@ -11,6 +11,7 @@ import { projectRequest } from "./project.ts";
 import { ENGINE_WORKER } from "./engine-worker.ts";
 import { MAX_SESSION_SELECTION, SESSION_ID } from "../session-id.ts";
 import type { SessionAction } from "../session-id.ts";
+import type { BotRequest } from "../bot-contract.ts";
 import { WIDGET_FRAME_HTML, widgetFrameCsp } from "./widget-frame.ts";
 
 export interface EngineAccess { url: string; token: string; id?: string; sessionId?: string; /** Aucun projet choisi : la page n'a pas de session à montrer. */ waiting?: true }
@@ -30,6 +31,8 @@ export interface Supervisor {
   start(request: { folder: string; resume?: string; model?: string; effort?: string }, window?: string): Promise<string>;
   /** Ouvre la fenêtre de choix de dossier du système. Rend le dossier choisi, ou `undefined` si elle est annulée ou si `signal` la ferme. */
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
+  /** Bots persistants (`gui/bot-contract.ts`). `open` rend l'identifiant du moteur à ouvrir. */
+  bots?(request: BotRequest): Promise<unknown>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string, window?: string): Promise<unknown>;
 }
@@ -50,7 +53,7 @@ export interface GuiServer {
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json; charset=utf-8", ".ico": "image/x-icon" };
 // Une clé tient en 1 Kio ; un lancement porte un chemin de 4 096 caractères au plus.
-const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_PAGES = 64;
+const KEY_TTL_MS = 10 * 60 * 1000, MAX_KEYS = 16, MAX_KEY_BODY = 1024, MAX_START_BODY = 16_384, MAX_BOT_BODY = 128 * 1024, MAX_PAGES = 64;
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 function escapeAttribute(value: string): string {
@@ -179,8 +182,8 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
-    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick" | "bots"): Promise<void> {
+    const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "bots" ? MAX_BOT_BODY : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
     if (!supervisor || page === undefined) { refuse(response, 403, "This page cannot control the launcher."); return; }
@@ -194,6 +197,15 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       if (action === "workflows") {
         if (!supervisor.workflows) { refuse(response, 404, "Workflows unavailable."); return; }
         json(response, await supervisor.workflows(page.engine));
+        return;
+      }
+      if (action === "bots") {
+        if (!supervisor.bots) { refuse(response, 404, "Bots are unavailable."); return; }
+        const { launcher: _, ...asked } = fields;
+        if (typeof asked.action !== "string") { refuse(response, 400, "Invalid bot request."); return; }
+        const reply = await supervisor.bots(asked as unknown as BotRequest);
+        const { engine } = asked.action === "open" ? reply as { engine: string } : {};
+        json(response, engine === undefined ? reply : { engine, link: mint(engine, String(request.headers.origin), undefined, page.window) });
         return;
       }
       if (action === "home") { json(response, await supervisor.home(page.engine, page.window)); return; }
@@ -323,6 +335,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/rename") await supervise(request, response, "rename");
       else if (pathname === "/api/manage-sessions") await supervise(request, response, "manage-sessions");
       else if (pathname === "/api/journal") await supervise(request, response, "journal");
+      else if (pathname === "/api/bots") await supervise(request, response, "bots");
       else if (pathname === "/api/pick-folder") await supervise(request, response, "pick");
       else if (pathname === "/engine-worker.js") engineWorker(request, response, url);
       else if (pathname === "/widget-frame.html") widgetFrame(request, response);

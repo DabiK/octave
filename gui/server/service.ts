@@ -17,6 +17,7 @@ import { currentRelease } from "./release.ts";
 import type { Release } from "./release.ts";
 import { logPath, privateServiceDirectory, publishService, readService, serviceDirectory, serviceStatus, withdrawService } from "./service-client.ts";
 import type { ServiceStatus, WindowEvent, WindowRequest } from "./service-client.ts";
+import type { Bots } from "./bots.ts";
 import { startGuiServer } from "./static.ts";
 
 /** Journal du service : des étapes, des identifiants et des codes, jamais le texte d'un moteur. */
@@ -61,7 +62,15 @@ export async function startService(options: ServiceOptions = {}) {
 async function serve(options: { settings: string; directory: string; page: string; port?: number; release: Release; held: () => boolean }) {
   const { settings, directory } = options, instance = randomUUID(), token = randomBytes(32).toString("hex"), startedAt = new Date().toISOString();
   const windows = new Map<string, (event: WindowEvent) => void>();
-  let engines: Engines | undefined, stopping: Promise<void> | undefined;
+  let engines: Engines | undefined, stopping: Promise<void> | undefined, bots: Promise<Bots> | undefined;
+  const envFile = join(options.release.home, ".env.local");
+  /** Ouverts au démarrage s'il y en a, sinon à la première demande d'une page. */
+  const openBots = () => stopping ? Promise.reject(new Error("Octave is shutting down.")) : bots ??= (async () => {
+    const [{ Bots }, { modelAsk }] = await Promise.all([import("./bots.ts"), import("./bot-model.ts")]);
+    const opened = new Bots({ settings, envFile, launch: (folder, flags, ended) => engines!.startBot(folder, flags, ended), ask: modelAsk({ settings, envFile }), trace: note });
+    await opened.start();
+    return opened;
+  })().catch(error => { bots = undefined; throw error; });
 
   const page = await startGuiServer({ root: options.page, port: options.port, keepPage: true, engine: id => engines?.access(id),
     engineForSession: session => engines?.engineForSession(session), supervisor: {
@@ -69,9 +78,10 @@ async function serve(options: { settings: string; directory: string; page: strin
       rename: (id, name, window) => engines!.rename(id, name, window), home: (engine, window) => engines!.home(engine, window),
       manageSessions: (action, ids, window) => engines!.manageSessions(action, ids, window),
       workflows: engine => engines!.workflows(engine), start: (request, window) => engines!.start(request, window),
-      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window) } });
+      journal: (id, window) => engines!.journal(id, window), pickFolder: (engine, signal, window) => engines!.pickFolder(engine, signal, window),
+      bots: async request => (await openBots()).request(request) } });
   // Sans fenêtre, une session n'a que l'environnement neutre du service, et ses lignes ne vont nulle part.
-  engines = new Engines({ origins: page.origins, settings, envFile: join(options.release.home, ".env.local"), say: () => {},
+  engines = new Engines({ origins: page.origins, settings, envFile, say: () => {},
     trace: (event, engine, code) => note(`engine ${engine.id} ${event}${engine.sessionId ? ` session=${engine.sessionId}` : ""}${code === undefined ? "" : ` code=${code}`}`) });
 
   const status = (): ServiceStatus => ({ instance, pid: process.pid, startedAt, release: options.release, port: page.port,
@@ -166,8 +176,10 @@ async function serve(options: { settings: string; directory: string; page: strin
     return stopping ??= (async () => {
       note(`stopping (${reason}), ${engines!.sessions().length} sessions`);
       for (const send of windows.values()) send({ type: "stopping" });
-      try { await engines!.stop(); await page.close(); }
+      const opened = await bots?.catch(() => undefined);
+      try { await opened?.close(); await engines!.stop(); await page.close(); }
       finally {
+        opened?.release();
         withdrawService(directory, instance);
         control.close();
         control.closeAllConnections();
@@ -185,6 +197,7 @@ async function serve(options: { settings: string; directory: string; page: strin
     throw error;
   }
   note(`started pid=${process.pid} node=${process.version}`);
+  if (existsSync(join(settings, "bots"))) openBots().catch(() => note("bots unavailable"));
   return { stop, stopped };
 }
 
