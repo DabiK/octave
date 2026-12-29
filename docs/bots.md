@@ -39,7 +39,7 @@ await memory.replace(f.id, "Les déploiements se font le jeudi")
 
 - **Remplacer garde l'ancien.** L'ancienne valeur reste dans l'historique, avec ses dates. Seule la nouvelle est rappelée.
 - **L'origine est écrite par le code, jamais par le modèle.** `owner` : écrit ou confirmé par la personne dans la page. `agent` : noté par le bot. `external` : noté pendant un tour qui a lu un texte venu de l'extérieur.
-- **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne.
+- **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne, ou quand une revue la reprend.
 - **L'essentiel** est ce que le bot voit toujours, 2 000 jetons au plus. Il propose, la personne décide.
 - **Effacer** est définitif et retire aussi l'échange d'où venait le fait, ses copies dans les passages et leurs résumés. **Oublier** s'annule.
 - Un texte qui ressemble à un mot de passe ou à une clé est refusé.
@@ -76,7 +76,8 @@ Ce qui protège la mémoire dans la durée :
 
 - La semaine et le mois repartent des **faits**, jamais d'un résumé précédent.
 - Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire. Il avance de son côté : mille alertes ne retardent pas ce que la personne a dit.
-- Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Si le modèle ne répond à rien, le passage échoue et reprendra au même endroit.
+- Un échange que le modèle ne sait pas lire est isolé, puis réessayé seul. Après trois nuits, il est laissé et la personne est prévenue. Un fait illisible est isolé de la même façon, et la revue continue sans lui.
+- Une question témoin distingue ce texte refusé d'un modèle en panne. En cas de panne, rien n'est laissé : la nuit garde ce qui est déjà lu et la suivante reprend juste après.
 - Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
 - Un fait modifié pendant l'appel du modèle n'est pas écrasé.
 - Un passage coupé est annulé au démarrage suivant.
@@ -104,7 +105,7 @@ La page donne une adresse et un secret, montré une seule fois.
 curl -X POST http://127.0.0.1:PORT/hooks/ID -H "Authorization: Bearer SECRET" -H "Idempotency-Key: build-42" -d "Le build 42 a échoué"
 ```
 
-- Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre. Si un autre logiciel l'a pris, l'adresse change et une notification le dit.
+- Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre. S'il est pris par un autre logiciel, ou perdu, l'adresse change et une notification le dit.
 - Une réponse `202` veut dire que le texte est enregistré. Le même `Idempotency-Key` n'ouvre pas un second tour.
 - Limites : 256 Kio par appel, dont le bot reçoit les 8 000 premiers caractères environ, 60 appels acceptés par minute et par hook, 50 textes en attente par bot.
 - `503` : rien n'est enregistré, l'appelant peut réessayer.
@@ -166,7 +167,7 @@ Une page parle au service par `POST /api/bots`, avec le même droit que pour ouv
 
 ## Modèle et clés
 
-Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il utilise les connexions faites dans Octave et le fichier `.env.local` d'Octave. La consolidation prend le modèle du bot, sauf si un autre est choisi.
+Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il utilise les connexions faites dans Octave et le fichier `.env.local` d'Octave. La consolidation prend le modèle du bot, sauf si un autre est choisi. Un texte illisible coûte quelques appels de plus, le temps de l'isoler.
 
 **Chaque réveil et chaque passage est payant.** Un cron toutes les cinq minutes fait 288 tours par jour.
 
@@ -176,7 +177,7 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - **Un bot a les droits de la personne.** Les règles de confiance évitent les erreurs. Elles n'arrêtent pas un agent détourné, qui peut lire les fichiers du compte, `bot.db` compris.
 - **La provenance s'arrête au tour.** Le code sait qui a ouvert le tour, pas ce que le bot y a lu. Une page web lue pendant un tour ordinaire donne un fait `agent`.
 - **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.
-- Une revue relit 1 440 faits au plus.
+- Une revue relit 7 200 faits au plus.
 - Un bot ouvert occupe environ 250 Mo de mémoire vive, Python compris.
 - Pas encore de connecteur Slack, Telegram ou Gmail.
 - Rien n'efface l'historique ancien : échanges, événements, notifications et passages. Un bot très sollicité ajoute environ 1 Mo par jour.
