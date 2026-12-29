@@ -248,6 +248,28 @@ test("le lanceur classe les conversations par dernier message de l'utilisateur, 
   assert.deepEqual(await order(), [resumedId, thirdId, otherId], "les messages suivants font aussi remonter la conversation");
 });
 
+test("une session ouverte reste listée au-delà des trente dernières", { timeout: 60_000 }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-ouvertes-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const settings = join(root, "reglages"), project = join(root, "projet"), environment = { HARNESS_SESSION_LOG_DIR: join(root, "journaux") };
+  mkdirSync(project);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T10:00:00Z") });
+  const ids: string[] = [];
+  for (let index = 0; index < 32; index++) {
+    t.mock.timers.tick(60_000);
+    const log = new SessionLog({ cwd: project, mode: "chat", model: "openai/gpt-essai", environment });
+    let emit!: (event: unknown) => void;
+    log.onAgent({ subscribe(next: typeof emit) { emit = next; return () => {}; } } as never, "main");
+    emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: `Échange ${index}` }] } });
+    log.finish("finished");
+    ids.push(log.identity.sessionId);
+  }
+  rememberFolder(settings, project);
+  const listed = async (open?: ReadonlySet<string>) => (await readHome(settings, environment, undefined, open)).sessions.map(row => row.id);
+  assert.deepEqual(await listed(), ids.slice(2).reverse());
+  assert.deepEqual(await listed(new Set([ids[0]!])), [...ids.slice(2).reverse(), ids[0]], "sinon rien, ni ici ni dans le terminal, ne permettrait de la fermer");
+});
+
 test("le lanceur indique de quelle session vient une session reprise", { timeout: 60_000 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "octave-lignee-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

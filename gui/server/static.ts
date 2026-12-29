@@ -32,6 +32,10 @@ export interface Supervisor {
   pickFolder?(engine: string, signal: AbortSignal, window?: string): Promise<string | undefined>;
   /** Événements du journal d'une session connue, pour la relire sans moteur. */
   journal(sessionId: string, window?: string): Promise<unknown>;
+  /** Marque qui change quand une session s'ouvre, se ferme, travaille ou est rangée, d'où que vienne le geste. */
+  changes?(): string;
+  /** Sauvegarde et ferme une session ouverte. Refuse si un tour est en cours. */
+  closeSession?(sessionId: string): Promise<void>;
 }
 export interface GuiServer {
   port: number;
@@ -42,6 +46,8 @@ export interface GuiServer {
    * La clé ouvre le moteur `engine`, pour la fenêtre `window`. Chaque page ou worker ne joint que son moteur.
    */
   mintLink(engine: string, address?: string, window?: string): string;
+  /** Avec `keepPage`, garde la page lue et rend son index ; `fresh` la relit, si elle est toujours là. Lève si elle n'a jamais été construite. */
+  loadPage(fresh?: boolean): Promise<Buffer>;
   /** La fenêtre est fermée : ses pages perdent leurs droits sur le lanceur. */
   forgetWindow(window: string): void;
   close(): Promise<void>;
@@ -91,10 +97,17 @@ async function pageFiles(root: string): Promise<Map<string, Buffer>> {
   })));
 }
 
-/** `keepPage` garde la page en mémoire : un service qui dure sert celle de sa version, même si `octave update` la reconstruit. */
+/** `keepPage` garde la page en mémoire dès `loadPage` : un service qui dure sert celle de sa version, même si `octave update` la reconstruit. */
 export async function startGuiServer(options: EngineDirectory & { root: string; port?: number; supervisor?: Supervisor; keepPage?: boolean }): Promise<GuiServer> {
   const root = resolve(options.root);
-  const kept = options.keepPage ? await pageFiles(root) : undefined;
+  let kept: Map<string, Buffer> | undefined;
+  async function loadPage(fresh = false): Promise<Buffer> {
+    const name = join(root, "index.html"), read = kept && !fresh ? undefined : await pageFiles(root).catch(() => undefined);
+    const files = read?.has(name) ? read : kept, index = files?.get(name);
+    if (!index) throw new Error("The interface has not been built. Run npm run gui or npm run gui:build.");
+    if (options.keepPage) kept = files;
+    return index;
+  }
   // Un nouveau lancement invalide tous les droits de réouverture, même sur le même port.
   const signingKey = randomBytes(32);
   const keys = new Map<string, { expires: number; engine: string; window?: string }>();
@@ -179,7 +192,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   }
 
   /** Accueil et lancement : réservés à une page qui a reçu son secret par l'échange de clé ci-dessus. */
-  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
+  async function supervise(request: IncomingMessage, response: ServerResponse, action: "project" | "home" | "changes" | "close" | "rename" | "manage-sessions" | "start" | "journal" | "workflows" | "pick"): Promise<void> {
     const fields = await body(request, response, action === "project" ? 7 * 1024 * 1024 : action === "start" || action === "manage-sessions" ? MAX_START_BODY : MAX_KEY_BODY);
     if (!fields) return;
     const supervisor = options.supervisor, secret = find(pages, fields.launcher), page = secret === undefined ? undefined : pages.get(secret);
@@ -197,6 +210,18 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
         return;
       }
       if (action === "home") { json(response, await supervisor.home(page.engine, page.window)); return; }
+      if (action === "changes") {
+        if (!supervisor.changes) { refuse(response, 404, "Session updates are unavailable."); return; }
+        json(response, { changes: supervisor.changes() });
+        return;
+      }
+      if (action === "close") {
+        if (!supervisor.closeSession) { refuse(response, 404, "Closing a session is unavailable."); return; }
+        if (typeof fields.session !== "string" || !SESSION_ID.test(fields.session)) { refuse(response, 400, "Invalid session."); return; }
+        await supervisor.closeSession(fields.session);
+        json(response, {});
+        return;
+      }
       if (action === "pick") {
         if (!supervisor.pickFolder) { refuse(response, 404, "Folder picker unavailable. Enter the path."); return; }
         // La page fermée ou la requête abandonnée ferment la fenêtre : elle ne reste pas ouverte sans personne pour la lire.
@@ -277,7 +302,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
     let content: Buffer;
     try {
       const known = kept?.get(path);
-      if (kept && !known) { refuse(response, 404, "Not found."); return; }
+      if (options.keepPage && !known) { refuse(response, 404, "Not found."); return; }
       content = known ?? await readFile(path);
     } catch { refuse(response, 404, "Not found."); return; }
     if (page) content = Buffer.from(content.toString("utf8").replace(/<head>/i, head => head + "\n" + page.meta));
@@ -319,6 +344,8 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
       else if (pathname === "/api/project") await supervise(request, response, "project");
       else if (pathname === "/api/workflows") await supervise(request, response, "workflows");
       else if (pathname === "/api/home") await supervise(request, response, "home");
+      else if (pathname === "/api/changes") await supervise(request, response, "changes");
+      else if (pathname === "/api/close") await supervise(request, response, "close");
       else if (pathname === "/api/start") await supervise(request, response, "start");
       else if (pathname === "/api/rename") await supervise(request, response, "rename");
       else if (pathname === "/api/manage-sessions") await supervise(request, response, "manage-sessions");
@@ -335,7 +362,7 @@ export async function startGuiServer(options: EngineDirectory & { root: string; 
   port = (server.address() as AddressInfo).port;
   origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   return {
-    port, origins,
+    port, origins, loadPage,
     mintLink: (engine, address, window) => mint(engine, undefined, address, window),
     forgetWindow: window => { for (const entries of [pages, keys]) for (const [secret, entry] of entries) if (entry.window === window) entries.delete(secret); },
     close: () => new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }),

@@ -118,7 +118,8 @@ export function sandbox(t: TestContext): Box {
   // Les vrais points d'entrée, sur une page jetable et avec une version que l'essai choisit.
   writeFileSync(entry, `import { runService } from ${module("service.ts")};
 import { readFileSync } from "node:fs";
-process.exitCode = await runService({ page: ${JSON.stringify(page)}, release: JSON.parse(readFileSync(${JSON.stringify(join(root, "version.json"))}, "utf8")) });`);
+const installed = () => JSON.parse(readFileSync(${JSON.stringify(join(root, "version.json"))}, "utf8"));
+process.exitCode = await runService({ page: ${JSON.stringify(page)}, release: installed(), installed });`);
   writeFileSync(window, `import { runWindow } from ${module("window.ts")};
 process.exitCode = await runWindow(JSON.parse(process.argv[2]));`);
   writeFileSync(join(root, "version.json"), JSON.stringify({ home: root, fingerprint: "v1" }));

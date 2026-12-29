@@ -18,10 +18,13 @@ export interface ServiceSession { id?: string; folder: string; pid: number; runn
 export interface ServiceStatus { instance: string; pid: number; startedAt: string; release: Release; /** Port de la page. */ port: number;
   stopping: boolean; windows: number; sessions: ServiceSession[] }
 
+/** Session ouverte pour un terminal. `directory` : le dossier privé de son journal, où le moteur publie son accès. */
+export interface OpenedSession { id: string; folder: string; directory: string; name?: string }
+
 /** Ce qu'une fenêtre demande au service. Son environnement ne sert qu'aux sessions qu'elle lance elle-même. */
-export interface WindowRequest { /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
+export interface WindowRequest { /** Un terminal : il rejoint le moteur lui-même, sans la page. */ terminal?: true; /** Absent : la page demandera un dossier. */ folder?: string; flags: string[]; environment: NodeJS.ProcessEnv; envFile: string }
 /** Ce que le service répond à une fenêtre, une ligne JSON par événement, tant qu'elle reste ouverte. */
-export type WindowEvent = { type: "opened"; window: string } | { type: "log"; line: string } | { type: "link"; link: string } | { type: "error"; message: string } | { type: "stopping" };
+export type WindowEvent = { type: "opened"; window: string } | { type: "log"; line: string } | { type: "link"; link: string } | { type: "session"; session: OpenedSession } | { type: "error"; message: string } | { type: "stopping" };
 
 const INFO_FILE = "service.json", LOG_FILE = "service.log";
 const PROBE_MS = 10_000, START_MS = 60_000, STOP_MS = 10 * 60_000, PREVIOUS_MS = 2 * 60_000, POLL_MS = 100;
@@ -211,6 +214,12 @@ export async function stopService(directory: string, info: ServiceInfo, { timeou
 export async function stopSession(info: ServiceInfo, session: string, force: boolean): Promise<void> {
   try { await json(info, "POST", "/stop", { session, force }, STOP_MS); }
   catch (error) { throw error instanceof Refused && error.status === 409 ? new ServiceBusy(error.message) : error; }
+}
+
+/** Demande d'un terminal sur les sessions, au nom de sa fenêtre : son environnement et ses options valent pour celles qu'il crée. */
+export async function askSessions<T>(info: ServiceInfo, window: string, path: "/sessions" | "/open" | "/leave" | "/rename" | "/manage", body: object = {}): Promise<T> {
+  // Un moteur qui démarre ou finit sa sauvegarde peut prendre plus que le délai d'une simple lecture.
+  return json<T>(info, "POST", path, { window, ...body }, path === "/open" ? START_MS + PREVIOUS_MS : PROBE_MS * 3);
 }
 
 /** Ouvre une fenêtre et suit ses événements. Fermer `signal` ferme la fenêtre, jamais ses sessions. */

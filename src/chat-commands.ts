@@ -25,6 +25,11 @@ export const CHAT_COMMANDS = [
   { name: "exit", description: "Close agents and quit" },
   { name: "quit", description: "Same as /exit" },
 ];
+/** Seulement quand l'écran partage ses sessions avec l'app. */
+export const SESSION_COMMANDS = [
+  { name: "sessions", description: "Open, rename, close or archive sessions" },
+  { name: "new", description: "Start another session here, or in /new folder" },
+];
 const KEYS = [
   ["Enter", "send, or steer the turn in progress"],
   ["Alt+Enter", "new line"],

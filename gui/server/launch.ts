@@ -11,11 +11,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { EFFORT_LEVELS } from "../../src/models.ts";
-import { SESSION_ID, folderSession, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults } from "./home.ts";
+import { SESSION_ID, folderSession, homeStamp, knownSession, manageSessions, readHome, readJournal, rememberFolder, resolveFolder, saveSessionName, sessionCollection, sessionDefaults, sessionName } from "./home.ts";
+import type { Home, SessionDefaults } from "./home.ts";
 import { createFolderPicker } from "./pick-folder.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { DISPLAY_VARIABLES } from "./service-client.ts";
-import type { ServiceSession } from "./service-client.ts";
+import type { OpenedSession, ServiceSession } from "./service-client.ts";
 import type { SessionAction } from "../session-id.ts";
 import type { EngineAccess, Supervisor } from "./static.ts";
 
@@ -91,13 +92,15 @@ interface Engine { id: string; folder: string; process: ChildProcess; access?: E
   /** Moteur d'attente : il sert la page tant qu'aucun dossier n'est choisi. */ waiting?: true;
   /** Arrêt demandé : il sauvegarde, puis sort. Aucune fenêtre ne doit plus le choisir. */ closing?: true;
   /** Rang de la dernière ouverture dans une page : une fenêtre rouverte retrouve la session la plus récente. */ opened: number;
+  /** Fenêtre qui a demandé cette session, tant qu'aucune autre ne l'a montrée. */ creator?: string;
   /** Empreinte des clés et réglages reçus au lancement. */ settings: string }
 
 /**
  * Ce qui vient de la fenêtre qui lance un moteur : son environnement, son fichier de clés et ses options ne servent qu'aux
- * sessions qu'elle demande. `say` reçoit les lignes de ses moteurs, pour le terminal qui l'a ouverte.
+ * sessions qu'elle demande. `say` reçoit les lignes de ses moteurs, pour le terminal qui l'a ouverte ; `notice`, ce que le
+ * lanceur lui dit lui-même, avec les autres lignes par défaut.
  */
-export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string; flags: readonly string[]; say?: (line: string) => void }
+export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string; flags: readonly string[]; say?: (line: string) => void; notice?: (line: string) => void }
 
 /**
  * Empreinte des clés et réglages qu'un moteur lit au démarrage : le fichier de clés et les variables d'Octave et des fournisseurs.
@@ -106,9 +109,12 @@ export interface LaunchContext { environment: NodeJS.ProcessEnv; envFile: string
 export function launchSettings({ environment, envFile }: LaunchContext): string {
   let keys = "";
   try { keys = readFileSync(envFile, "utf8"); } catch { /* Aucun fichier de clés. */ }
-  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|DESKTOP_.*)$/.test(name));
+  const variables = Object.entries(environment).filter(([name]) => /_API_KEY$|^(PI|HARNESS|OCTAVE)_/.test(name) && !/^OCTAVE_(HOME|NODE|ENV_FILE|ASCII|THEME|DESKTOP_.*)$/.test(name));
   return createHash("sha256").update(JSON.stringify([keys, variables.sort(([a], [b]) => a < b ? -1 : 1)])).digest("hex");
 }
+
+/** Ce que l'accueil reçoit : `live`, les sessions ouvertes ; `running`, celles qui ont un tour en cours ; `changes`, la marque du moment. */
+export interface LauncherHome extends Home { changes: string; choosing?: true; current?: string; currentSession?: string; live: string[]; running: string[]; defaults: SessionDefaults }
 
 /** Au-delà, une page doit d'abord faire fermer une session : chaque moteur garde son Python jusqu'à l'arrêt. */
 export const MAX_ENGINES = 8;
@@ -167,6 +173,7 @@ export class Engines implements Supervisor {
   opened(id: string, window?: string): void {
     const engine = this.engines.get(id), shown = window === undefined ? undefined : this.windows.get(window);
     if (engine) engine.opened = ++this.openings;
+    if (engine && engine.creator !== window) delete engine.creator;
     if (shown) shown.engine = id;
   }
 
@@ -270,13 +277,14 @@ export class Engines implements Supervisor {
    */
   async open(window: string, request: { folder?: string; flags: readonly string[] }): Promise<Engine> {
     const context = this.context(window), folder = request.folder === undefined ? undefined : await resolveFolder(request.folder);
+    const notice = context.notice ?? context.say;
     const at = request.flags.indexOf("--resume"), wanted = at >= 0 && !request.flags[at + 1]?.startsWith("--") ? request.flags[at + 1] : undefined;
     const serves = (item: Engine) => item.folder === folder && ([item.sessionId, item.resumed].some(id => id?.startsWith(wanted!))
       || !item.resumed && item.resuming !== undefined && (item.resuming.startsWith(wanted!) || wanted!.startsWith(item.resuming)));
     // Reprendre une session qui se ferme lit sa dernière sauvegarde : il faut d'abord la laisser finir.
     const closing = wanted ? this.live.filter(item => item.closing && serves(item)) : [];
     if (closing.length) {
-      context.say?.("This session is still being saved. It will open when that ends.");
+      notice?.("This session is still being saved. It will open when that ends.");
       await Promise.all(closing.map(item => item.exited));
     }
     if (!this.windows.has(window)) throw new Error("The window closed before its session opened.");
@@ -291,10 +299,10 @@ export class Engines implements Supervisor {
     if (engine && engine.settings !== launchSettings(context)) {
       if (!wanted && !engine.resumed && this.activity(engine) === "starting") {
         this.close(engine);
-        engine = engine.waiting ? undefined : this.launch(engine.folder, request.flags, context);
-      } else context.say?.("This session keeps the keys and settings it started with. New sessions use the current ones.");
+        engine = engine.waiting ? undefined : Object.assign(this.launch(engine.folder, request.flags, context), { creator: window });
+      } else notice?.("This session keeps the keys and settings it started with. New sessions use the current ones.");
     }
-    engine ??= folder === undefined ? this.launchWaiting(request.flags, context) : this.launch(folder, request.flags, context);
+    engine ??= folder === undefined ? this.launchWaiting(request.flags, context) : Object.assign(this.launch(folder, request.flags, context), { creator: window });
     this.opened(engine.id, window);
     await engine.ready;
     if (!engine.waiting) this.remember(engine.folder);
@@ -314,6 +322,41 @@ export class Engines implements Supervisor {
   sessions(): ServiceSession[] {
     return this.live.map(item => ({ ...(item.sessionId ? { id: item.sessionId } : {}), folder: item.folder, pid: item.process.pid ?? 0,
       running: !item.closing && this.activity(item) === "running", ...(item.closing ? { closing: true as const } : {}), ...(item.waiting ? { waiting: true as const } : {}) }));
+  }
+
+  /** Session d'un moteur prêt, et le dossier privé où il publie son accès : un terminal le lit lui-même, le jeton ne voyage pas. */
+  openedSession(id: string): OpenedSession {
+    const engine = this.engines.get(id);
+    if (!engine?.sessionId || !engine.sessionsRoot) throw new Error("Session unavailable.");
+    // Une reprise garde le nom de la conversation, comme dans la liste.
+    const name = conversationChain(engine.sessionsRoot, engine.sessionId).map(session => sessionName(this.options.settings, session)).find(Boolean);
+    return { id: engine.sessionId, folder: engine.folder, directory: join(engine.sessionsRoot, engine.sessionId), ...(name ? { name } : {}) };
+  }
+
+  /**
+   * Un terminal quitte la session qu'il a créée. Sans message, sans nom et sans autre fenêtre, elle ne ferait qu'occuper une place.
+   * Celle qu'une autre fenêtre a créée ou montrée reste : l'app peut y garder un message commencé, que le service ne voit pas.
+   * Rend `true` si elle se ferme.
+   */
+  leaveBlank(sessionId: string, window: string): boolean {
+    const engine = this.live.find(item => item.sessionId === sessionId && !item.closing);
+    const blank = engine && engine.creator === window && !engine.resumed && this.activity(engine) === "starting" && !sessionName(this.options.settings, sessionId)
+      && ![...this.windows.values()].some(item => item.engine === engine.id && item !== this.windows.get(window));
+    if (blank) this.close(engine);
+    return !!blank;
+  }
+
+  /** Marque des sessions ouvertes et de leur activité, des rangements et des noms. Aucun journal n'est relu. */
+  changes(): string {
+    return createHash("sha256").update(JSON.stringify([this.sessions().map(({ id, running, closing, waiting }) => [id, running, closing, waiting]), homeStamp(this.options.settings)])).digest("hex");
+  }
+
+  /** Fermeture demandée par une page : la session est sauvegardée, jamais interrompue. */
+  async closeSession(sessionId: string): Promise<void> {
+    const engine = this.live.find(item => item.sessionId === sessionId);
+    if (!engine) throw new Error("This session is already closed.");
+    if (this.activity(engine) === "running") throw new Error("This session is running a turn. Open it and stop the turn first.");
+    await this.stopSession(sessionId);
   }
 
   private close(engine: Engine): void { engine.closing = true; engine.process.kill("SIGTERM"); }
@@ -346,12 +389,20 @@ export class Engines implements Supervisor {
     return conversationWorkflows(current.folder, current.sessionId, current.sessionsRoot);
   }
 
-  async home(engine: string, window?: string): Promise<unknown> {
-    const current = this.engines.get(engine), { environment, envFile, flags } = this.context(window);
-    return { ...await readHome(this.options.settings, environment, current?.sessionId),
+  /** `engine` : celui de la page qui demande. Un terminal sait déjà quelle session il montre. */
+  async home(engine?: string, window?: string): Promise<LauncherHome> {
+    const current = engine === undefined ? undefined : this.engines.get(engine), { environment, envFile, flags } = this.context(window);
+    // Prise avant la lecture : un changement fait pendant celle-ci en demandera une autre.
+    const changes = this.changes();
+    return { changes, ...await readHome(this.options.settings, environment, current?.sessionId, new Set(this.openSessions().live)),
       ...(current?.waiting ? { choosing: true } : { current: current?.folder, currentSession: current?.sessionId }),
-      live: [...this.engines.values()].filter(item => item.access && item.sessionId && !item.waiting).map(item => item.sessionId),
+      ...this.openSessions(),
       defaults: sessionDefaults({ flags: [...flags], environment, envFile, settings: this.options.settings }) };
+  }
+
+  private openSessions(): { live: string[]; running: string[] } {
+    const open = this.live.filter(item => item.access && item.sessionId && !item.waiting && !item.closing);
+    return { live: open.map(item => item.sessionId!), running: open.filter(item => this.activity(item) === "running").map(item => item.sessionId!) };
   }
 
   /** Fenêtre de choix de dossier du système, ouverte sur le dossier et sur l'écran de la page qui la demande. */
@@ -396,8 +447,8 @@ export class Engines implements Supervisor {
     if (request.resume && sessionCollection(this.options.settings, request.resume)) throw new Error("Restore this session before resuming it.");
     const max = this.options.max ?? MAX_ENGINES;
     if ([...this.engines.values()].filter(item => item.id !== "principal").length >= max)
-      throw new Error(`Octave already has ${max} sessions open. Run octave service to list them and octave service stop SESSION to close one, or stop the background service from the app menu.`);
-    const engine = this.launch(folder, flags, context);
+      throw new Error(`Octave already has ${max} sessions open. Close one from the session list, or run octave service stop SESSION.`);
+    const engine = Object.assign(this.launch(folder, flags, context), window === undefined ? {} : { creator: window });
     const timeout = setTimeout(() => this.close(engine), this.options.startMs ?? 60_000);
     try { await engine.ready; } finally { clearTimeout(timeout); }
     this.remember(folder);

@@ -26,8 +26,13 @@ function temporary(t: TestContext): string {
   return root;
 }
 
-test("octave lit ses arguments : chat par défaut, --gui n'importe où, update et doctor avec leurs seules options, le reste au moteur", () => {
-  assert.deepEqual(parseOctaveArgs([]), { kind: "cli", args: ["--chat"] });
+test("octave lit ses arguments : sessions partagées par défaut, --gui n'importe où, update et doctor avec leurs seules options, le reste au moteur", () => {
+  assert.deepEqual(parseOctaveArgs([]), { kind: "chat", args: [] });
+  for (const args of [["--resume"], ["--resume", "2ec4d88b", "--compaction", "off"], ["--model", "openai/gpt-6.3-astra", "--effort", "low"], ["--subagents", "off", "--resume"]])
+    assert.deepEqual(parseOctaveArgs(args), { kind: "chat", args }, args.join(" "));
+  // Une demande, une option inconnue ou une valeur oubliée restent au moteur, qui sait les refuser.
+  for (const args of [["--model", "openai/gpt-6.3-astra", "Présente ce dépôt."], ["--resume", "2ec4d88b", "suite"], ["--effort"], ["--serve"], ["--attach"], ["--debug"]])
+    assert.deepEqual(parseOctaveArgs(args), { kind: "cli", args }, args.join(" "));
   assert.deepEqual(parseOctaveArgs(["--help"]), { kind: "help" });
   assert.deepEqual(parseOctaveArgs(["-h"]), { kind: "help" });
   assert.deepEqual(parseOctaveArgs(["update"]), { kind: "update", skip: [] });
@@ -67,6 +72,8 @@ test("octave passe toujours le .env.local d'Octave et ajoute le Node figé en fi
   assert.equal(gui.env.OCTAVE_ENV_FILE, "/opt/octave/.env.local", "jamais celui du dossier ouvert");
   assert.deepEqual([gui.env.OCTAVE_HOME, gui.env.OCTAVE_NODE, gui.env.PATH], [home, node, "/usr/bin:/opt/node/bin"],
     "les outils #!/usr/bin/env node de l'agent (playwright-cli) trouvent ce Node");
+  const chat = launchFor({ kind: "chat", args: ["--resume"] }, home, node, environment);
+  assert.deepEqual([chat.args, chat.env], [["/opt/octave/bin/chat.ts", "--resume"], gui.env], "l'écran du service reçoit la même chose que l'app");
   assert.equal(withNodeFallback(node, { PATH: "/projet/node20/bin:/usr/bin" }).PATH, "/projet/node20/bin:/usr/bin:/opt/node/bin", "le Node du projet passe avant");
   assert.equal(withNodeFallback(node, { PATH: "/opt/node/bin:/usr/bin" }).PATH, "/opt/node/bin:/usr/bin", "déjà présent : inchangé");
   assert.equal(withNodeFallback(node, {}).PATH, "/usr/local/bin:/usr/bin:/bin:/opt/node/bin", "sans PATH, le repli système reste");
@@ -78,14 +85,16 @@ test("octave vérifie la page avant de céder la place au lanceur, et seulement 
   const calls: string[] = [], launches: Launch[] = [], said: string[] = [], updates: UpdateOptions[] = [];
   const runtime: OctaveRuntime = { home: "/opt/octave", node: "/opt/node/bin/node", environment: { PATH: "/usr/bin" }, say: line => said.push(line),
     ensurePage: () => { calls.push("page"); }, update: options => { calls.push("update"); updates.push(options); },
-    window: () => { calls.push("fenêtre"); return "ready"; }, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
+    window: () => { calls.push("fenêtre"); return "ready"; }, terminal: true, handOver: launch => { calls.push("lancement"); launches.push(launch); } };
   assert.equal(runOctave(["--gui", "--port", "4100"], runtime), 0);
   assert.deepEqual(calls, ["fenêtre", "page", "lancement"]);
   assert.deepEqual(launches[0]!.args, ["/opt/octave/desktop/start.mjs", "--port", "4100"]);
   calls.length = 0;
   runOctave([], runtime);
   assert.deepEqual(calls, ["lancement"], "le chat ne construit rien");
-  assert.deepEqual(launches[1]!.args.slice(1), ["/opt/octave/src/cli.ts", "--chat"]);
+  assert.deepEqual(launches[1]!.args, ["/opt/octave/bin/chat.ts"]);
+  runOctave(["--effort", "low"], { ...runtime, terminal: false });
+  assert.deepEqual(launches.pop()!.args.slice(1), ["/opt/octave/src/cli.ts", "--chat", "--effort", "low"], "sans terminal, chaque ligne reçue reste un message du chat local");
   calls.length = 0;
   runOctave(["update", "--sans-chromium"], runtime);
   assert.deepEqual([calls, updates[0]!.home, updates[0]!.node, updates[0]!.skip], [["update"], "/opt/octave", "/opt/node/bin/node", ["--sans-chromium"]]);
@@ -103,7 +112,7 @@ test("octave --gui s’arrête sans lancer de serveur si la fenêtre Electron es
   for (const state of ["missing", "skipped", "headless"] as const) {
     const said: string[] = [];
     const runtime: OctaveRuntime = { home: "/Users/a b/octave", node: "/opt/node/bin/node", environment: {}, say: line => said.push(line),
-      window: () => state, ensurePage: () => assert.fail("Construction inutile"), update: () => assert.fail(),
+      window: () => state, terminal: true, ensurePage: () => assert.fail("Construction inutile"), update: () => assert.fail(),
       handOver: () => assert.fail("Aucun lancement sans Electron") };
     assert.equal(runOctave(["--gui", "--resume"], runtime), 1);
     assert.match(said.join(" "), state === "headless" ? /graphical display/ : /'\/Users\/a b\/octave'\/scripts\/install.sh/);

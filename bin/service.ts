@@ -32,7 +32,7 @@ function agentCommand({ home, node, environment, directory }: ServiceRuntime): A
 
 function describe(runtime: ServiceRuntime, status: ServiceStatus | undefined): string[] {
   const lines: string[] = [];
-  if (!status) lines.push(`${NOT_RUNNING} It starts with the window, or with octave service start.`);
+  if (!status) lines.push(`${NOT_RUNNING} It starts with octave, with the app, or with octave service start.`);
   else {
     const current = runtime.release ?? currentRelease(runtime.home), sessions = status.sessions.filter(item => !item.waiting), running = sessions.filter(item => item.running).length;
     lines.push(`Octave ${status.stopping ? "is stopping" : "runs in the background"} (pid ${status.pid}) since ${new Date(status.startedAt).toLocaleString()}.`,
@@ -94,7 +94,7 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
         say(`Nothing was stopped. ${error.message} Wait until it finishes, or add --force to interrupt it.`);
         return 1;
       }
-      say(`Session ${id!.slice(0, 8)} (${basename(folder)}) is saved and closed. Resume it with octave --gui --resume ${id!.slice(0, 8)} from its folder.`);
+      say(`Session ${id!.slice(0, 8)} (${basename(folder)}) is saved and closed. Resume it from the app, or with octave --resume ${id!.slice(0, 8)} in its folder.`);
       return 0;
     }
     if (service && !await stopAll(service.info, command.force, command.action)) return 1;
@@ -108,7 +108,7 @@ export async function runServiceCommand(args: readonly string[], runtime: Servic
     say(service ? "Octave no longer runs in the background. Its sessions were not saved again: they resume from their last save." : NOT_RUNNING);
     return 0;
   }
-  if (!runtime.agents) throw new Error("Start at login is only available on macOS. Elsewhere, the service starts with the window.");
+  if (!runtime.agents) throw new Error("Start at login is only available on macOS. Elsewhere, the service starts with octave.");
   if (command.action === "disable") {
     say(disableAgent(runtime.agents) ? "Octave no longer starts at login. A running background service keeps running." : "Octave was not set to start at login.");
     return 0;

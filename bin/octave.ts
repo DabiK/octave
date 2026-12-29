@@ -1,4 +1,4 @@
-// Commande `octave`, écrite par scripts/install.sh : chat, interface web, service d'arrière-plan, mise à jour ou bilan, depuis n'importe quel dossier.
+// Commande `octave`, écrite par scripts/install.sh : terminal, app, service d'arrière-plan, mise à jour ou bilan, depuis n'importe quel dossier.
 // Le script installé fige Node et le dépôt ; ici, tout chemin vient de l'emplacement de ce fichier, jamais du PATH.
 // Le processus devient ensuite la commande lancée (execve) : Ctrl+C, signaux et code de sortie vont directement à elle.
 import { realpathSync, writeSync } from "node:fs";
@@ -12,8 +12,12 @@ import { UpdateIncomplete, UpdateRefusal, shellQuote, updateOctave, withNodeFall
 import type { UpdateOptions } from "./update.ts";
 
 export const usage = `Usage: octave [--gui [options] | service | update | doctor | --help | engine options]
-  octave                    Start a terminal chat in the current directory (same as npm run chat)
-  octave --chat --chatgpt   Chat using only ChatGPT accounts (same as npm run chatgpt)
+  octave [options]          Open the terminal chat in the current directory. Its sessions are shared with the desktop
+                            app and keep running after you leave. /sessions lists, opens and manages them
+      --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
+      --model provider/model, --effort level
+  octave --chat             Chat in this process only, without the background service (same as npm run chat)
+  octave --chat --chatgpt   Same, using only ChatGPT accounts (same as npm run chatgpt)
   octave --gui [options]    Open the Octave desktop app with the first session in the current directory
       --port N, --resume [id], --compaction on|off, --subagents on|off, --max-depth 1|2,
       --model provider/model, --effort level (same options as npm run gui)
@@ -38,6 +42,7 @@ export type OctaveCommand =
   | { kind: "doctor"; skip: string[] }
   | { kind: "service"; args: string[]; action: ServiceCommand["action"] }
   | { kind: "gui"; args: string[] }
+  | { kind: "chat"; args: string[] }
   | { kind: "cli"; args: string[] };
 
 export class UsageError extends Error {}
@@ -56,9 +61,22 @@ export function parseServiceArgs(args: readonly string[]): ServiceCommand {
   return { action, force, ...(session === undefined ? {} : { session }) };
 }
 
+/** Options d'une session, chacune avec sa valeur. Le moteur les vérifie. */
+const SESSION_OPTIONS = ["--model", "--effort", "--compaction", "--subagents", "--max-depth", "--model-retries", "--model-retry-max-wait"];
+/** Rien que des options de session, donc aucune demande : la personne veut l'écran. */
+function sessionOptions(args: readonly string[]): boolean {
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index + 1], given = value !== undefined && !value.startsWith("--");
+    if (args[index] === "--resume") { if (given) index++; }
+    else if (SESSION_OPTIONS.includes(args[index]!) && given) index++;
+    else return false;
+  }
+  return true;
+}
+
 /** Lit les arguments de `octave`. `--gui` peut venir n'importe où (`octave --resume --gui`) ; le reste va au lanceur ou au moteur. */
 export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
-  if (args.length === 0) return { kind: "cli", args: ["--chat"] };
+  if (sessionOptions(args)) return { kind: "chat", args: [...args] };
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) return { kind: "help" };
   if (args[0] === "update" || args[0] === "doctor") {
     const kind = args[0], skip = args.slice(1).map(internalOption), unknown = skip.find(arg => !(SKIP_OPTIONS as readonly string[]).includes(arg));
@@ -77,16 +95,16 @@ export function parseOctaveArgs(args: readonly string[]): OctaveCommand {
 export interface Launch { file: string; args: string[]; env: NodeJS.ProcessEnv }
 
 /**
- * Ligne de commande d'une commande lancée : le chat et le moteur reçoivent `.env.local` d'Octave par --env-file-if-exists,
- * le lanceur par OCTAVE_ENV_FILE (il le passe à chacun de ses moteurs). `--chatgpt` n'en lit aucun, comme npm run chatgpt.
+ * Ligne de commande d'une commande lancée : le chat local et le moteur reçoivent `.env.local` d'Octave par --env-file-if-exists,
+ * l'app et l'écran du service par OCTAVE_ENV_FILE (le service le passe à chacun de ses moteurs). `--chatgpt` n'en lit aucun, comme npm run chatgpt.
  * L'interface s'ouvre dans la fenêtre par desktop/start.mjs, qui démarre le lanceur interne.
  * Le Node figé complète le PATH, en dernier : les outils `#!/usr/bin/env node` de l'agent le trouvent sans masquer celui du projet.
  */
-export function launchFor(command: Extract<OctaveCommand, { kind: "gui" | "cli" }>, home: string, node: string, environment: NodeJS.ProcessEnv): Launch {
+export function launchFor(command: Extract<OctaveCommand, { kind: "gui" | "chat" | "cli" }>, home: string, node: string, environment: NodeJS.ProcessEnv): Launch {
   const envFile = join(home, ".env.local");
   const env: NodeJS.ProcessEnv = { ...withNodeFallback(node, environment), OCTAVE_HOME: home, OCTAVE_NODE: node };
-  if (command.kind === "gui") {
-    return { file: node, args: [join(home, "desktop/start.mjs"), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
+  if (command.kind !== "cli") {
+    return { file: node, args: [join(home, command.kind === "gui" ? "desktop/start.mjs" : "bin/chat.ts"), ...command.args], env: { ...env, OCTAVE_ENV_FILE: envFile } };
   }
   const keys = command.args.includes("--chatgpt") ? [] : [`--env-file-if-exists=${envFile}`];
   return { file: node, args: [...keys, join(home, "src/cli.ts"), ...command.args], env };
@@ -112,11 +130,12 @@ export interface OctaveRuntime {
   ensurePage(home: string, say: (line: string) => void, node: string): unknown;
   update(options: UpdateOptions): void;
   window(home: string): WindowState;
+  /** L'entrée et la sortie sont un terminal. Sinon, chaque ligne reçue est un message du chat local. */ terminal: boolean;
   /** Remplace le processus par la commande ; ne revient pas. */
   handOver(launch: Launch): void;
 }
 
-/** Seuls la fenêtre Electron et le service, qui sert sa page, ont besoin de la page construite. */
+/** Seule la fenêtre Electron a besoin de la page construite. Le service la sert, mais démarre sans elle là où la fenêtre ne s'ouvre pas. */
 export function runOctave(args: readonly string[], runtime: OctaveRuntime): number {
   const command = parseOctaveArgs(args);
   const { home, node, environment, say } = runtime;
@@ -129,7 +148,7 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     return 0;
   }
   if (command.kind === "service") {
-    if (command.action === "start" || command.action === "restart") runtime.ensurePage(home, say, node);
+    if ((command.action === "start" || command.action === "restart") && runtime.window(home) === "ready") runtime.ensurePage(home, say, node);
     runtime.handOver({ file: node, args: [join(home, "bin/service.ts"), ...command.args], env: environment });
     return 0;
   }
@@ -143,7 +162,8 @@ export function runOctave(args: readonly string[], runtime: OctaveRuntime): numb
     }
     runtime.ensurePage(home, say, node);
   }
-  runtime.handOver(launchFor(command, home, node, environment));
+  const piped = command.kind === "chat" && !runtime.terminal;
+  runtime.handOver(launchFor(piped ? { kind: "cli", args: ["--chat", ...command.args] } : command, home, node, environment));
   return 0;
 }
 
@@ -159,7 +179,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const home = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
   try {
     process.exitCode = runOctave(process.argv.slice(2), { home, node: process.execPath, environment: process.env, say, ensurePage, update: updateOctave,
-      window: home => windowState(home, process.platform, process.env), handOver });
+      window: home => windowState(home, process.platform, process.env), terminal: !!(process.stdin.isTTY && process.stdout.isTTY), handOver });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Command failed.";
     writeSync(2, error instanceof UsageError ? `[error] ${message}\n${usage}\n` : error instanceof UpdateRefusal || error instanceof UpdateIncomplete ? `${message}\n` : `[error] ${message}\n`);
