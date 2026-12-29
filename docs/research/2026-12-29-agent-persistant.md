@@ -1,6 +1,11 @@
 # Agent persistant sur Octave : mémoire et objectifs à long terme
 
-29 décembre 2026. Ce plan remplace la version « avec Mastra » du même jour. Il vient d'une lecture du code d'Octave, des sources de Mastra (`@mastra/core@1.91.0`) et de quelques documents cités à la fin. Rien n'est codé.
+29 décembre 2026. Ce plan remplace la version « avec Mastra » du même jour. Il vient d'une lecture du code d'Octave, des sources de Mastra (`@mastra/core@1.91.0`) et de quelques documents cités à la fin.
+
+> **Depuis, une première version est codée** : [Bots persistants](../bots.md) décrit ce qui existe. Cette note garde le raisonnement de départ. Trois choix ont changé :
+> - **Pas de pont WebSocket.** Le moteur ouvre lui-même la base du bot. La mémoire marche donc aussi quand le service est arrêté, et l'origine d'un fait est toujours écrite par du code, pas par le modèle.
+> - **Pas de `SOUL.md` ni d'`AGENTS.md` généré.** L'identité est un réglage. La consigne est calculée au démarrage et à chaque compaction, puis une note en tête de chaque demande donne ce qui a changé.
+> - **L'interface d'Octave d'abord.** Slack, Telegram et Gmail ne sont pas branchés. Un hook reçoit n'importe quel texte et un canal webhook en envoie.
 
 ## En bref
 

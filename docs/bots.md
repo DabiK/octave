@@ -1,0 +1,161 @@
+# Bots persistants
+
+Un bot est une session d'Octave qui ne s'arrête pas à la fin d'une tâche. Il garde une mémoire, suit des objectifs, se réveille seul et peut envoyer des messages. Le service d'arrière-plan le garde ouvert, même sans fenêtre.
+
+C'est le même agent que d'habitude : la même boucle, le même `python_repl`, la même compaction. Le bot ajoute une base de données et trois objets Python, `memory`, `goals` et `outbox`. Le raisonnement de départ est dans la [note du 29 décembre 2026](research/2026-12-29-agent-persistant.md).
+
+```mermaid
+flowchart LR
+  P[Page d'Octave] -->|/api/bots| S[Service]
+  H[Autre logiciel] -->|hook| S
+  S -->|échéances, hooks| B[(bot.db)]
+  S -->|"inbox/"| M[Moteur du bot]
+  M -->|memory, goals, outbox| B
+  S -->|consolidation| B
+  S -->|messages acceptés| W[Webhook sortant]
+```
+
+| Pièce | Rôle | Code |
+| --- | --- | --- |
+| Base | Tout ce que le bot sait, dans un fichier SQLite privé | `src/bot/store.ts` |
+| Mémoire | Faits, recherche, essentiel, pages | `src/bot/memory.ts` |
+| Consolidation | Nuit, semaine, mois | `src/bot/consolidation.ts` |
+| Entrées | Crons, dates, hooks | `src/bot/inbound.ts` |
+| Envois | Canaux et accords | `src/bot/outbox.ts` |
+| Objectifs | Étapes, revues, preuves | `src/bot/goals.ts` |
+| Côté moteur | Consigne, rappel, façades Python | `src/bot/runtime.ts` |
+| Côté service | Démarrage, réveils, port des hooks, demandes de la page | `gui/server/bots.ts` |
+| Contrat | Types échangés avec la page | `gui/bot-contract.ts` |
+
+## Mémoire
+
+L'unité est le **fait** : une phrase courte qui se comprend seule, avec un sujet (`octave/service`), un type (`preference`, `decision`, `fact`, `lesson`, `person`) et une origine.
+
+```python
+f = await memory.note("Les déploiements se font le mardi", about="projet/livraison", kind="decision")
+facts = await memory.search("déploiement")
+await memory.replace(f.id, "Les déploiements se font le jeudi")
+```
+
+- **Remplacer garde l'ancien.** L'ancienne valeur reste dans l'historique, avec ses dates. Seule la nouvelle est rappelée.
+- **L'origine est écrite par le code, jamais par le modèle.** `owner` : écrit ou confirmé par la personne dans la page. `agent` : noté par le bot. `external` : noté pendant un tour qui a lu un texte venu de l'extérieur.
+- **La confiance ne monte pas seule.** Un texte extérieur ne peut pas changer un fait du bot, et le bot ne peut pas changer un fait que la personne a confirmé. Une échéance ou une étape d'objectif prévue pendant un tour extérieur garde la confiance de ce tour quand elle sonne.
+- **L'essentiel** est ce que le bot voit toujours, 2 000 jetons au plus. Il propose, la personne décide.
+- **Effacer** est définitif et retire aussi l'échange d'où venait le fait, ses copies dans les passages et leurs résumés. **Oublier** s'annule.
+- Un texte qui ressemble à un mot de passe ou à une clé est refusé.
+
+### Ce que le bot reçoit
+
+| Moment | Contenu |
+| --- | --- |
+| Démarrage, reprise, compaction | Identité, essentiel, objectifs en cours, canaux |
+| Début de chaque tour | Date, ce qui a changé depuis, sort de ses messages, quelques souvenirs proches de la demande |
+| Pendant le tour | Ce qu'il cherche avec `memory` |
+
+La consigne ne change pas entre deux compactions, pour garder le cache du fournisseur. Les changements passent par la note placée devant la demande. Si un souvenir déjà montré n'est plus valable, cette note le dit aussi.
+
+La recherche se fait par mots, sans vecteurs. Elle ignore les accents et les pluriels simples, mais rate les synonymes.
+
+## Consolidation
+
+| Passage | Lit | Fait |
+| --- | --- | --- |
+| Nuit | Les échanges depuis le dernier passage | Ajoute ce qui manque, réunit les doublons, remplace ce qui a changé |
+| Semaine | Les faits, sujet par sujet | Règle les contradictions et réécrit les pages de sujet |
+| Mois | Les faits, d'un sujet à l'autre | Réunit ce qui se répète, archive les faits et leçons que rien n'a relus depuis 90 jours |
+
+Un passage suit toujours les mêmes étapes :
+
+1. **Collecter**, sans modèle. S'il n'y a rien de neuf, il s'arrête là et ne coûte rien.
+2. **Proposer.** Un modèle sans outil rend une liste d'opérations.
+3. **Vérifier par du code.** Une opération est écartée si sa source n'existe pas, si elle contient un nombre, une version ou une adresse absents des sources, ou si elle touche un fait de la personne.
+4. **Appliquer** en une seule transaction.
+5. **Rendre compte.** La page montre chaque opération, celles qui ont été écartées et le coût. Un bouton annule tout le passage.
+
+Ce qui protège la mémoire dans la durée :
+
+- La semaine et le mois repartent des **faits**, jamais d'un résumé précédent.
+- Un texte venu de l'extérieur est relu dans un **appel à part**, qui ne voit pas le reste de la mémoire.
+- Un passage ne retire jamais plus d'un cinquième des faits (ou dix, si la mémoire est petite).
+- Un fait modifié pendant l'appel du modèle n'est pas écrasé.
+- Un passage coupé est annulé au démarrage suivant.
+- Une page dont un fait a changé perd la ligne qui le citait, sans attendre la semaine suivante.
+
+L'heure se règle, 3 h par défaut. Si l'ordinateur dormait, le passage a lieu au retour. Il attend la fin du tour en cours.
+
+## Entrées
+
+| Type | Exemple | Effet |
+| --- | --- | --- |
+| Cron | `0 9 * * 1-5` | Un tour à chaque occurrence |
+| Date | Le 5 janvier à 14 h | Un tour, une fois |
+| Hook | Un autre logiciel envoie un texte | Un tour, avec la consigne écrite d’avance et le texte reçu |
+
+Les échéances que le bot se donne avec `schedule` apparaissent dans la même liste. La personne peut les supprimer. Le bot ne peut pas supprimer celles de la personne.
+
+Les occurrences manquées arrivent en un seul réveil. Un bot arrêté ne se réveille pas : ce qui attend lui est remis quand on le relance.
+
+### Appeler un hook
+
+La page donne une adresse et un secret, montré une seule fois.
+
+```bash
+curl -X POST http://127.0.0.1:PORT/hooks/ID -H "Authorization: Bearer SECRET" -H "Idempotency-Key: build-42" -d "Le build 42 a échoué"
+```
+
+- Le port n'écoute que sur cet ordinateur, et seulement si un hook existe. Il reste le même d'un démarrage à l'autre, sauf s'il est pris.
+- Une réponse `202` veut dire que le texte est enregistré. Le même `Idempotency-Key` n'ouvre pas un second tour.
+- Limites : 256 Kio par appel, 60 appels par minute et par hook, 50 textes en attente par bot.
+- Une page web ne peut pas appeler un hook. Seule une empreinte du secret est gardée.
+- Un service en ligne, comme GitHub, ne peut pas joindre cette adresse sans un tunnel.
+
+## Envois
+
+```python
+await outbox.send("Le rapport est prêt")
+m = await outbox.send("Version 2 publiée", to="Équipe")
+```
+
+Sans destination, le message arrive dans les notifications d'Octave. Avec un canal, Octave envoie un `POST` JSON à l'adresse réglée. Le texte y est deux fois, sous `text` et `content`, les noms attendus par les webhooks courants. `id` et `bot` l'accompagnent. Le bot connaît le nom du canal, pas son adresse.
+
+Par défaut, **chaque envoi vers l'extérieur attend un accord**. Un réglage permet de les laisser partir seuls. Un envoi coupé en route devient `unknown` : Octave ne sait pas s'il est arrivé et ne le renvoie pas. Le bot apprend le sort de ses messages au tour suivant.
+
+## Objectifs
+
+Un objectif a un critère de réussite, un rythme de revue et un nombre de tours permis entre deux revues.
+
+1. Le bot propose un objectif, ou la personne le définit. Rien ne démarre sans son accord.
+2. À la date d'une étape, il se réveille, avance, note une preuve et fixe la suite.
+3. À chaque revue, il fait le point. **Après trois revues sans preuve nouvelle**, il s'arrête et demande quoi faire. Seule la personne le relance.
+4. Il annonce la fin avec une preuve. La personne confirme.
+
+Il ne peut modifier ni le but, ni le critère, ni les limites.
+
+## Où sont les données
+
+```text
+<réglages d'Octave>/bots/
+  gateway.json    port des hooks
+  <id>/bot.db     mémoire, objectifs, échanges, envois
+  <id>/home/      dossier de travail, si aucun autre n'est choisi
+```
+
+Supprimer un bot efface son dossier. Le projet dans lequel il travaillait n'est pas touché. `bot.db` contient le début des échanges et les adresses des canaux : c'est un fichier privé.
+
+Une page parle au service par `POST /api/bots`, avec le même droit que pour ouvrir une session. Elle n'ouvre jamais la base.
+
+## Modèle et clés
+
+Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il utilise les connexions faites dans Octave et le fichier `.env.local` d'Octave. La consolidation prend le modèle du bot, sauf si un autre est choisi.
+
+**Chaque réveil et chaque passage est payant.** Un cron toutes les cinq minutes fait 288 tours par jour.
+
+## Limites
+
+- **L'ordinateur doit être allumé et le service lancé.** Après un redémarrage du Mac, les bots reviennent quand Octave s'ouvre, ou à l'ouverture de session si [cette option](app-bureau.md#démarrer-à-louverture-de-session) est active.
+- **Un bot a les droits de la personne.** Les règles de confiance évitent les erreurs. Elles n'arrêtent pas un agent détourné, qui peut lire les fichiers du compte, `bot.db` compris.
+- **La provenance s'arrête au tour.** Le code sait qui a ouvert le tour, pas ce que le bot y a lu. Une page web lue pendant un tour ordinaire donne un fait `agent`.
+- **La qualité des souvenirs n'est pas mesurée.** Les tests prouvent les règles avec un modèle simulé, pas le jugement d'un vrai modèle.
+- Une revue relit 1 440 faits au plus.
+- Pas encore de connecteur Slack, Telegram ou Gmail.
+- Huit bots au plus.
