@@ -46,7 +46,11 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
   // Demande de fenêtre en cours : l'abandonner ferme la fenêtre, y compris quand on quitte l'accueil.
   const picking = useRef<AbortController | undefined>(undefined);
   useEffect(() => { if (!folder && home?.current) setFolder(home.current); }, [home?.current]);
-  useEffect(() => { input.current?.focus(); return () => picking.current?.abort(); }, []);
+  // Une fois un dossier choisi, vider son chemin pour en saisir un autre ne ramène pas à la question.
+  if (folder) answered.current = true;
+  const choosing = home?.choosing && !answered.current;
+  useEffect(() => input.current?.focus(), [choosing]);
+  useEffect(() => () => picking.current?.abort(), []);
   useEffect(() => { if (typing) path.current?.focus(); }, [typing]);
   // Le menu se ferme sur Échap ou sur un clic ailleurs.
   useEffect(() => {
@@ -86,9 +90,7 @@ export function Home({ launcher, client, home, settings, error, onRefresh, justS
     finally { setBusy(undefined); }
   };
 
-  // Une fois un dossier choisi, vider son chemin pour en saisir un autre ne ramène pas à la question.
-  if (folder) answered.current = true;
-  if (home?.choosing && !answered.current) return <FolderChoice folders={home.folders} picking={busy === "pick"} failure={failure} unread={error} onRetry={onRefresh} onPick={() => void pick()}
+  if (choosing) return <FolderChoice folders={home.folders} picking={busy === "pick"} failure={failure} unread={error} onRetry={onRefresh} onPick={() => void pick()}
     onCancel={() => picking.current?.abort()} onChoose={path => { setFolder(path); setFailure(undefined); setTyping(false); }} />;
 
   const defaults = home?.defaults;

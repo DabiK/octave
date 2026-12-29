@@ -81,3 +81,37 @@ When("je saisis le chemin du dossier {texte}", async function (this: OctaveWorld
 When("je demande la fenêtre de choix de dossier", async function (this: OctaveWorld) {
   await home(this).systemPicker.click();
 });
+
+When("je filtre les dossiers récents avec {texte}", async function (this: OctaveWorld, filter: string) {
+  await home(this).folderFilter.fill(filter);
+});
+
+When("je valide le premier dossier au clavier", async function (this: OctaveWorld) {
+  await home(this).folderFilter.press("ArrowDown");
+  const first = home(this).offeredFolders.first();
+  await expect(first).toBeFocused();
+  await first.press("Enter");
+});
+
+Then("la page indique qu'aucun dossier récent ne correspond", async function (this: OctaveWorld) {
+  await expect(home(this).noFoldersFound).toBeVisible();
+  await expect(home(this).offeredFolders).toHaveCount(0);
+});
+
+When("j'efface le filtre des dossiers récents", async function (this: OctaveWorld) {
+  await home(this).clearFilter.click();
+  await expect(home(this).folderFilter).toBeFocused();
+});
+
+Then("le champ du premier message a le focus", async function (this: OctaveWorld) {
+  await expect(home(this).message).toBeFocused();
+});
+
+Then("les deux chemins des dossiers {texte} sont lisibles en entier", async function (this: OctaveWorld, name: string) {
+  const paths = home(this).offeredPaths(name);
+  await expect(paths).toHaveCount(2);
+  for (const path of await paths.all()) {
+    await expect(path).toBeInViewport({ ratio: 1 });
+    expect(await path.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+});

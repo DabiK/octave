@@ -15,6 +15,38 @@ Fonctionnalité: Ouvrir Octave sans projet
     Quand je lance depuis l'accueil la session « Reprends le parseur »
     Alors le fil montre mon message « Reprends le parseur »
 
+  Scénario: retrouver un dossier récent par son chemin et le choisir au clavier
+    Étant donné Octave ouvert sans projet
+    Et le dossier « équipe/atlas » ouvert ensuite, sans session
+    Et le dossier « perso/notes » ouvert ensuite, sans session
+    Quand j'ouvre l'interface sans projet
+    Et je filtre les dossiers récents avec « EQUIPE »
+    Alors la page demande un dossier, avec ces dossiers récents :
+      | atlas | 0 sessions |
+    Quand je valide le premier dossier au clavier
+    Alors l'accueil propose de créer dans le dossier « atlas »
+    Et le champ du premier message a le focus
+
+  Scénario: effacer un filtre sans résultat pour retrouver les dossiers récents
+    Étant donné Octave ouvert sans projet
+    Et le dossier « atlas » ouvert ensuite, sans session
+    Et le dossier « notes » ouvert ensuite, sans session
+    Quand j'ouvre l'interface sans projet
+    Et je filtre les dossiers récents avec « introuvable »
+    Alors la page indique qu'aucun dossier récent ne correspond
+    Quand j'efface le filtre des dossiers récents
+    Alors la page demande un dossier, avec ces dossiers récents :
+      | atlas | 0 sessions |
+      | notes | 0 sessions |
+
+  Scénario: distinguer les chemins de deux dossiers homonymes sur un téléphone
+    Étant donné Octave ouvert sans projet
+    Et une fenêtre étroite comme un téléphone
+    Et le dossier « client-a/projets/application/packages/frontend » ouvert ensuite, sans session
+    Et le dossier « client-b/projets/application/packages/frontend » ouvert ensuite, sans session
+    Quand j'ouvre l'interface sans projet
+    Alors les deux chemins des dossiers « frontend » sont lisibles en entier
+
   Scénario: saisir le chemin d'un dossier
     Étant donné Octave ouvert sans projet
     Quand j'ouvre l'interface sans projet
@@ -26,6 +58,7 @@ Fonctionnalité: Ouvrir Octave sans projet
     Quand j'ouvre l'interface sans projet
     Alors la page demande un dossier
     Et aucun encart n'accompagne la question du dossier
+    Et le logo du fond bouge
 
   Scénario: choisir le dossier dans la fenêtre du système
     Étant donné Octave ouvert sans projet
@@ -84,7 +117,8 @@ Fonctionnalité: Ouvrir Octave sans projet
   Scénario: aucune adresse ne mène à la session d'attente
     Étant donné Octave ouvert sans projet
     Quand j'ouvre l'interface sans projet
-    Et j'ouvre l'adresse « / » dans le même onglet
+    Alors la page demande un dossier
+    Quand j'ouvre l'adresse « / » dans le même onglet
     Alors la page demande un dossier
     Quand j'ouvre les réglages
     Et je reviens en arrière dans le navigateur

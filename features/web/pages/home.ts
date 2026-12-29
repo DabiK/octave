@@ -54,16 +54,20 @@ export class HomePanel {
   starter(name: string): Locator { return this.examples.getByRole("button", { name: new RegExp(`^${name}`) }); }
 
   /** Sans projet ouvert, l'accueil demande d'abord un dossier. */
-  get folderQuestion(): Locator { return this.root.getByRole("heading", { level: 1, name: "Choose a folder to work in", exact: true }); }
+  get folderQuestion(): Locator { return this.root.getByRole("heading", { level: 1, name: "Choose a folder", exact: true }); }
   /** Encarts posés à côté de la question du dossier. */
   get asides(): Locator { return this.root.getByRole("region"); }
+  get folderFilter(): Locator { return this.root.getByRole("searchbox", { name: "Filter recent folders" }); }
+  get noFoldersFound(): Locator { return this.root.getByText("No matching folders.", { exact: true }); }
+  get clearFilter(): Locator { return this.root.getByRole("button", { name: "Clear filter", exact: true }); }
   get offeredFolders(): Locator { return this.root.getByRole("list", { name: "Recent folders", exact: true }).getByRole("button"); }
   offeredFolder(name: string): Locator { return this.offeredFolders.filter({ has: this.page.getByText(name, { exact: true }) }); }
+  offeredPaths(name: string): Locator { return this.offeredFolder(name).locator(".folder-location"); }
   /** Champ du chemin, sur l'accueil comme sur la question du dossier. */
   get path(): Locator { return this.root.getByRole("textbox", { name: "Folder path", exact: true }); }
   /** Relit les dossiers quand le lanceur n'a pas répondu. */
   get retry(): Locator { return this.root.getByRole("alert").getByRole("button", { name: "Retry", exact: true }); }
-  get systemPicker(): Locator { return this.root.getByRole("button", { name: "Choose a folder…", exact: true }); }
+  get systemPicker(): Locator { return this.root.getByRole("button", { name: "Browse folders…", exact: true }); }
   async typeFolder(path: string): Promise<void> {
     await this.root.getByRole("button", { name: "Enter a path…", exact: true }).click();
     await this.path.fill(path);
