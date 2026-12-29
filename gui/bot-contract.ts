@@ -140,6 +140,8 @@ export interface BotGoal extends GoalDefinition {
   id: string;
   status: GoalStatus;
   createdAt: string;
+  /** Proposé pendant un tour qui a lu un texte venu de l'extérieur : à relire avant d'accepter. */
+  fromOutside?: true;
   nextStep?: { text: string; at?: string };
   waitingFor?: string;
   nextReviewAt?: string;
@@ -168,6 +170,8 @@ export interface BotAutomation {
   enabled: boolean;
   /** `agent` : le bot l'a créée lui-même. */
   createdBy: "owner" | "agent";
+  /** Créée par le bot pendant un tour qui a lu un texte venu de l'extérieur. */
+  fromOutside?: true;
   nextAt?: string;
   lastAt?: string;
   lastResult?: "delivered" | "failed";
@@ -217,8 +221,8 @@ export interface BotDetail extends BotSummary {
 
 export type BotRequest =
   | { action: "list" }
-  /** Répond dès que `revision` change, ou après 25 secondes sans changement. */
-  | { action: "watch"; revision: number }
+  /** Répond dès que `revision` change, ou après 25 secondes sans changement. `wait: false` répond tout de suite : un onglet masqué ne garde pas une connexion. */
+  | { action: "watch"; revision: number; wait?: false }
   | { action: "create"; settings: Partial<BotSettings> & { name: string } }
   | { action: "get" | "start" | "stop" | "remove"; bot: string }
   /** Démarre le bot au besoin et rend le lien de sa conversation, à suivre comme celui de `/api/start`. */
@@ -246,6 +250,7 @@ export type BotRequest =
   | { action: "automation-secret"; bot: string; id: string }
   | { action: "channel"; bot: string; id?: string; name: string; url: string; enabled: boolean }
   | { action: "channel-remove"; bot: string; id: string }
+  /** `before` : identifiant de la dernière ligne reçue, ici et pour les notifications. */
   | { action: "activity"; bot: string; before?: string }
   | { action: "decide"; bot: string; id: string; approve: boolean }
   | { action: "notifications"; bot?: string; before?: string }
