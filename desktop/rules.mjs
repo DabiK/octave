@@ -29,9 +29,10 @@ export function externalLink(url) {
   return parsed.href;
 }
 
-/** La page n'a besoin que d'écrire dans le presse-papiers (boutons Copier), depuis son cadre principal. */
+/** Seule la page principale peut copier du texte et agrandir un widget, jamais son cadre isolé. */
 export function permissionAllowed(origin, permission, requesting, isMainFrame) {
-  return permission === "clipboard-sanitized-write" && isMainFrame === true && navigationAllowed(origin, requesting);
+  return (permission === "clipboard-sanitized-write" || permission === "fullscreen")
+    && isMainFrame === true && navigationAllowed(origin, requesting);
 }
 
 /** Ces anciennes options ne doivent jamais être transmises au moteur. */

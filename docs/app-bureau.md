@@ -204,7 +204,7 @@ La page affiche des widgets écrits par l’agent. La fenêtre reste donc verrou
 - l’origine reste `http://127.0.0.1:port` : les contrôles Host, Origin et jeton du serveur local ne changent pas ;
 - la navigation (`will-navigate`, redirections) reste dans l’origine du lanceur, où la page change de moteur en naviguant. Un cadre ne charge que cette origine ou un cadre vide (`about:blank`, `srcdoc`) : les widgets restent dans leur cadre ;
 - un lien `target=_blank` (liens du fil, page de connexion ChatGPT) s’ouvre dans le navigateur du système s’il est en `http` ou `https`, sans identifiants dans l’adresse. La fenêtre refuse tous les autres et n’ouvre jamais de seconde fenêtre ;
-- les permissions sont refusées, sauf l’écriture dans le presse-papiers par le cadre principal de la page (boutons Copier). Les périphériques et les téléchargements sont refusés.
+- les permissions sont refusées, sauf l’écriture dans le presse-papiers (boutons Copier) et le plein écran (widgets), réservés au cadre principal de la page. Les périphériques et les téléchargements sont refusés.
 
 Les règles sont des fonctions pures, `desktop/rules.mjs`, testées par `tests/app-bureau.test.ts` dans `npm run check`.
 

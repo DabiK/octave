@@ -22,7 +22,7 @@ export function WidgetsPeek({ state, visible }: { state: AppState; visible: bool
   const choose = (id: string) => { known.current = pinnedIds(); setWidget(id); };
   useEffect(() => {
     if (!open || !visible) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.fullscreenElement) setOpen(false); };
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
   }, [open, visible]);
