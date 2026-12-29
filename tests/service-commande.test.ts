@@ -48,20 +48,24 @@ test("octave service n'est jamais envoyé au modèle comme une demande, et refus
     assert.throws(() => parseServiceArgs(args), UsageError, args.join(" "));
 });
 
-test("octave construit la page avant de lancer le service, et seulement là", () => {
+test("octave construit la page avant de lancer le service, et seulement là où l'app peut s'ouvrir", () => {
   const calls: string[] = [], launches: Launch[] = [];
+  let window: "ready" | "headless" | "skipped" = "ready";
   const run = (...args: string[]) => runOctave(args, { home: "/o", node: "/n/node", environment: { PATH: "/usr/bin" }, say: () => {}, ensurePage: () => { calls.push("page"); },
-    update: () => assert.fail(), window: () => assert.fail(), handOver: launch => { calls.push("lancement"); launches.push(launch); } });
+    update: () => assert.fail(), terminal: true, window: () => window, handOver: launch => { calls.push("lancement"); launches.push(launch); } });
   for (const action of ["start", "restart"]) run("service", action);
   assert.deepEqual(calls.splice(0), ["page", "lancement", "page", "lancement"]);
   for (const args of [[], ["stop", "--force"], ["enable"], ["kill"]]) run("service", ...args);
   assert.deepEqual(calls, ["lancement", "lancement", "lancement", "lancement"]);
   assert.deepEqual([launches[3]!.file, launches[3]!.args], ["/n/node", ["/o/bin/service.ts", "stop", "--force"]]);
+  calls.length = 0;
+  for (window of ["headless", "skipped"] as const) run("service", "restart");
+  assert.deepEqual(calls, ["lancement", "lancement"], "un serveur sans écran démarre le service sans rien construire");
 });
 
 test("les commandes lancent, montrent et arrêtent le service", timeout, async t => {
   const box = sandbox(t), octave = commands(box);
-  assert.match((await octave()).text, /^Octave is not running in the background\. It starts with the window/);
+  assert.match((await octave()).text, /^Octave is not running in the background\. It starts with octave, with the app/);
   assert.equal((await octave("stop")).text, "Octave is not running in the background.");
   const started = await octave("start"), { pid } = readService(box.directory)!;
   assert.deepEqual(started, { code: 0, text: `Octave runs in the background (pid ${pid}).` });

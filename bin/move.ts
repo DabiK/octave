@@ -1,7 +1,7 @@
 // `octave move` : poursuivre une session sur un serveur où Octave est installé, avec son code, sa conversation et ses variables.
 // Ce fichier montre ce qui part, demande l'accord et envoie. Avec `--receive`, il est l'autre moitié, sur le serveur.
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -44,22 +44,33 @@ const listed = (paths: readonly string[]) => { const first = paths.filter(secret
 const under = (path: string, home: string) => path === home ? "~" : path.startsWith(home + "/") ? `~${path.slice(home.length)}` : path;
 const yes = (answer: string) => /^\s*(y|yes|o|oui)\s*$/i.test(answer);
 
+/** Session que celle-ci reprend, ou `undefined`. */
+function resumedFrom(root: string, id: string): unknown {
+  try { return (JSON.parse(readFileSync(join(root, id, "session.json"), "utf8")) as { resumedFrom?: unknown }).resumedFrom; } catch { return undefined; }
+}
+
 /** Sauvegarde à déplacer. Si le service garde la session ouverte, propose de la fermer, une fois sûr que le projet peut partir et que le serveur peut le recevoir. */
 async function closed(command: MoveCommand, root: string, reach: () => Promise<unknown>, { cwd, service, say, ask }: MoveRuntime): Promise<SavedSession | undefined> {
-  try { return await readSaved(root, cwd, command.session); }
-  catch (error) {
-    if (!(error instanceof SessionOpen)) throw error;
-    const short = error.id.slice(0, 8), info = readService(service), open = (await serviceStatus(info))?.sessions.find(item => item.id === error.id);
-    if (!info || !open) throw new AgentRunError(`Session ${short} is still open in a terminal. Close it with /exit, then run this command again.`);
-    if (open.running) throw new AgentRunError(`Session ${short} is working. Wait until it finishes, then run this command again.`);
-    await reach();
-    if (!command.yes && (!ask || !yes(await ask(`Session ${short} is open in Octave. Save and close it to continue? Its servers and background commands stop. [y/N] `)))) {
-      say("Nothing was closed or moved.");
-      return;
-    }
-    await stopSession(info, error.id, false);
-    return readSaved(root, cwd, error.id);
+  let saved: SavedSession | undefined, id: string;
+  try { saved = await readSaved(root, cwd, command.session); id = saved.id; }
+  catch (error) { if (!(error instanceof SessionOpen)) throw error; id = error.id; }
+  // Reprise et laissée sans nouveau message, une session n'a pas encore sa sauvegarde : celle de sa source part, mais elle en tient le verrou.
+  const info = readService(service), status = await serviceStatus(info).catch(error => { if (!saved) throw error; });
+  const open = status?.sessions.find(item => item.id === id || saved && item.id && resumedFrom(root, item.id) === id);
+  if (saved && !open) return saved;
+  // Avec ses propres messages, elle a aussi sa sauvegarde : la fermer pour envoyer sa source les laisserait ici.
+  if (saved && open?.id && open.id !== id && existsSync(join(root, open.id, "resume/current.json")))
+    throw new AgentRunError(`Session ${id.slice(0, 8)} continues in session ${open.id.slice(0, 8)}, which is open in Octave. Move ${open.id.slice(0, 8)} instead, or close it first.`);
+  const short = (open?.id ?? id).slice(0, 8);
+  if (!info || !open?.id) throw new AgentRunError(`Session ${short} is still open in a terminal. Close it with /exit, then run this command again.`);
+  if (open.running) throw new AgentRunError(`Session ${short} is working. Wait until it finishes, then run this command again.`);
+  await reach();
+  if (!command.yes && (!ask || !yes(await ask(`Session ${short} is open in Octave. Save and close it to continue? Its servers and background commands stop. [y/N] `)))) {
+    say("Nothing was closed or moved.");
+    return;
   }
+  await stopSession(info, open.id, false);
+  return readSaved(root, cwd, saved ? command.session : id);
 }
 
 /** Tout ce que la personne doit savoir avant d'accepter : ce qui part, ce qui s'arrête, ce qui reste. */
@@ -199,7 +210,7 @@ export async function runMove(command: MoveCommand, runtime: MoveRuntime): Promi
     }
     if (settled.remains) say(`A temporary folder remains on ${host}: ${staging}`);
     markMoved(saved.directory, { host, folder: settled.folder, at: new Date().toISOString() });
-    const resume = `cd ${shellQuote(settled.folder)} && ${shellQuote(target.command)} --chat --resume ${saved.id.slice(0, 8)} --here`;
+    const resume = `cd ${shellQuote(settled.folder)} && ${shellQuote(target.command)} --resume ${saved.id.slice(0, 8)} --here`;
     for (const line of ["", `The session is now on ${host}, in ${under(settled.folder, target.home)}. Continue it there with:`, `  ssh -t ${host} ${shellQuote(resume)}`,
       "The copy on this computer is unchanged. Continue only one of them, or they will differ."]) say(line);
     return 0;

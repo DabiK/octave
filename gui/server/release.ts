@@ -6,11 +6,14 @@ import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export interface Release { /** Dépôt d'où vient le code. */ home: string; fingerprint: string }
+export interface Release { /** Dépôt d'où vient le code. */ home: string; fingerprint: string;
+  /** Page construite ou servie. Absente : pas construite, ou pas encore lue par un service que seuls des terminaux ont rejoint. */ page?: string }
 
-/** Ce que le service et ses moteurs chargent, et la page qu'il sert : l'index construit nomme ses scripts par leur contenu. */
+/** Ce que le service et ses moteurs chargent. */
 const INPUTS = ["src", "python", "gui/server", "gui/session-id.ts", "desktop/rules.mjs", "package-lock.json",
-  "node_modules/.package-lock.json", "gui/dist/index.html"];
+  "node_modules/.package-lock.json"];
+/** L'index construit nomme ses scripts par leur contenu : son empreinte suffit à reconnaître la page. */
+export const pageRelease = (index: Buffer) => createHash("sha256").update(index).digest("hex");
 
 /** Le dépôt qui contient ce fichier. */
 export const HOME = realpathSync(fileURLToPath(new URL("../..", import.meta.url)));
@@ -32,7 +35,11 @@ export function currentRelease(home = HOME): Release {
     const content = readFileSync(join(home, file));
     hash.update(`${file}\0${content.length}\0`).update(content);
   }
-  return { home, fingerprint: hash.digest("hex") };
+  let page: string | undefined;
+  try { page = pageRelease(readFileSync(join(home, "gui/dist/index.html"))); } catch { /* Page pas encore construite. */ }
+  return { home, fingerprint: hash.digest("hex"), ...(page ? { page } : {}) };
 }
 
-export const sameRelease = (a: Release, b: Release): boolean => a.home === b.home && a.fingerprint === b.fingerprint;
+/** Même code, et même page si les deux en ont une : un service qui n'en a pas lu prendra la page du moment. */
+export const sameRelease = (a: Release, b: Release): boolean => a.home === b.home && a.fingerprint === b.fingerprint
+  && (a.page === undefined || b.page === undefined || a.page === b.page);

@@ -58,7 +58,7 @@ interface Options {
   theme: ChatTheme; agents: () => WorkspaceAgent[]; rows: () => number; redraw: () => void; showTools: () => boolean;
   turn: () => { startedAt: number; lastSignal: number } | undefined; cells: ChatCells;
   /** Titre de la conversation et, si elle est utile, la machine : la première chose à savoir quand plusieurs terminaux sont ouverts. */
-  title: () => string | undefined; place: string; offline: () => boolean;
+  title: () => string | undefined; place: string; welcome: string; offline: () => boolean;
   question: () => PendingQuestion | undefined; answer: (text: string) => void;
   inspect: (key: string, request: PythonValueRequest) => void;
   open: (kind: TabKind) => void; copy: () => void;
@@ -460,7 +460,7 @@ export class ChatLayout implements Component {
     const center = (text: string) => ({ text: " ".repeat(Math.max(0, Math.floor((width - visibleWidth(text)) / 2))) + text });
     const notes = a.entries.flatMap(entry => this.entryRows(entry, width)).slice(-Math.max(1, Math.floor(height / 2)));
     const phrase = blocked ? [center(theme.bold("Connect a provider to start")), center(theme.muted("Type /login. A subscription or an API key both work."))]
-      : [center(theme.bold("What would you like to do?")), center(theme.muted("Type / for commands, F1 for help"))];
+      : [center(theme.bold("What would you like to do?")), center(theme.muted(this.options.welcome))];
     const art = !theme.ascii && width >= ART_WIDTH + 4 && height >= ART.length + phrase.length + notes.length + 4
       ? [...ART.map(line => ({ text: " ".repeat(Math.floor((width - ART_WIDTH) / 2)) + theme.muted(line) })), { text: "" }] : [];
     const rows = [...art, ...phrase], top = Math.max(0, Math.floor((height - notes.length - rows.length) / 2));

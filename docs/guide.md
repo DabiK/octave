@@ -152,9 +152,10 @@ L’en-tête donne le sujet et l’état de la session. La ligne au-dessus de la
 | `/compact status` | Afficher l’occupation, l’état de publication et l’usage de la dernière synthèse |
 | `/compact [consigne]` | Demander une synthèse avant le prochain appel du principal |
 | `/skills` | Voir les skills découverts dans le projet |
-| `/new` | Fermer le contexte et repartir avec un Python neuf |
+| `/sessions` | Avec `octave`, [lister, ouvrir et gérer](tui.md#sessions) les sessions du terminal et de l’app |
+| `/new` | Repartir avec un Python neuf. Avec `octave`, l’ancienne session reste ouverte et `/new DOSSIER` change de projet ; dans le chat local, son contexte se ferme. |
 | `/settings` | Régler l'affichage pour ce lancement |
-| `/exit` · `/quit` | Fermer les agents et quitter |
+| `/exit` · `/quit` | Quitter. Avec `octave`, la session continue ; dans le chat local, ses agents se ferment. |
 
 Les vues des workers fermés restent consultables sous forme de copies. `/vars` effectue une inspection locale, sans appel modèle. Les pensées internes ne sont pas affichées.
 
@@ -168,10 +169,10 @@ Le répertoire courant devient celui du Python et des commandes. Lancez Octave d
 
 ```sh
 cd /chemin/du/projet
-octave --chat --chatgpt
+octave
 ```
 
-La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le chat avec les clés ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
+La commande `octave` s’installe une fois par `scripts/install.sh` ([Démarrage](../README.fr.md#démarrage)). Sans argument, elle ouvre le terminal sur la dernière session encore ouverte du dossier, sinon sur une nouvelle ; `octave --gui` ouvre l’interface dans la fenêtre Octave sur ce dossier. Les deux partagent [les mêmes sessions](tui.md#sessions). `octave --chat` garde le chat dans son propre processus, sans service ; `octave --chat --chatgpt` n’y utilise que les connexions ChatGPT. Les clés viennent toujours du fichier `.env.local` d’Octave, jamais de celui du projet ; `--chatgpt` n’en lit aucune. Sans la commande, `node /chemin/vers/octave/src/cli.ts --chat --chatgpt` fonctionne aussi depuis le projet.
 
 À chaque appel, le principal et ses workers reçoivent dans le prompt système le modèle utilisé, la date locale, le répertoire courant du Python, la racine de l’espace de travail et la présence d’un dépôt Git. La racine est le dossier le plus proche contenant un fichier ou un dossier `.git`, ou le répertoire courant hors dépôt. Un changement de dossier avec `os.chdir()` est visible dès l’appel suivant.
 
@@ -225,8 +226,10 @@ npm run serve -- --resume UUID
 Si le projet a été renommé ou déplacé avec son dossier `.harness-state/`, ajoutez `--here` pour poursuivre la session là où il se trouve maintenant :
 
 ```sh
-octave --chat --resume UUID --here
+octave --resume UUID --here
 ```
+
+Fermez d’abord la session : après `/exit`, `octave` la garde ouverte. Si le dossier a déjà changé de nom, `octave service stop UUID` la ferme.
 
 L’identifiant est obligatoire : le refus d’une reprise ordinaire donne celui de la session la plus récente et son ancien dossier. La session d’origine n’est pas réécrite. La nouvelle note l’ancien dossier dans `relocatedFrom` de son `session.json`, garde la même lignée et se reprend ensuite sans `--here`. L’avis de reprise indique au principal l’ancien et le nouveau dossier, ainsi que le système s’il a changé : les chemins absolus de la conversation et des variables restaurées désignent toujours l’ancien dossier, et Octave ne les corrige pas. Si la session s’arrête avant la première réponse, l’avis revient à la reprise suivante. La page web retrouve le fil, le titre et le nom de la conversation déplacée. Les droits privés et l’appartenance à l’utilisateur courant restent exigés.
 
@@ -258,14 +261,14 @@ La commande poursuit la dernière session du dossier sur un serveur où Octave e
 
 Octave affiche d’abord ce qui part, les commandes qui se sont arrêtées avec la session et ce qui reste ici, puis attend votre accord.
 
-- **Session ouverte.** Octave s’assure d’abord que le serveur répond, puis ferme avec votre accord une session gardée ouverte par l’app. Quittez vous-même celle d’un terminal avec `/exit`. Un tour en cours n’est jamais interrompu.
+- **Session ouverte.** Octave s’assure d’abord que le serveur répond, puis ferme avec votre accord une session gardée ouverte par le service, qu’elle vienne de l’app ou de `octave`. Quittez vous-même celle de `octave --chat` avec `/exit`. Un tour en cours n’est jamais interrompu.
 - **Code.** Le serveur clone l’adresse `origin` avec son propre accès, puis reçoit par SSH les commits non poussés, l’index et les fichiers modifiés, supprimés ou nouveaux. S’il ne peut pas cloner, il reçoit par SSH la branche courante et son historique, sans les étiquettes. Un mot de passe ou un jeton placé dans l’adresse n’est pas envoyé. Une panne de Git arrête le déplacement.
 - **Sans Git.** Tout le dossier part, sauf `node_modules`, `.venv`, `venv`, `__pycache__`, et ce que la règle suivante laisse ici.
 - **Fichiers laissés ici.** Les fichiers ignorés par Git, les dépôts imbriqués et les fichiers au nom de secret que Git ne suit pas : `.env` et ses variantes, `.netrc`, `.npmrc`, `.pgpass`, clés SSH, `.pem`, `.key`, `.p12` et `.pfx`. Octave ne lit pas le contenu des fichiers : un secret placé ailleurs part avec le sien. Chaque liste cite jusqu’à 12 noms, puis le nombre des autres, mais nomme toujours les fichiers au nom de secret. Octave propose ensuite d’ajouter ce qui reste ici. `--with .env` fait de même sans question, et se répète. Un dépôt imbriqué ajouté ainsi part entier, avec sa configuration.
 - **Destination.** Le dossier porte le nom du projet, dans le dossier personnel du serveur, avec un numéro si ce nom est pris. `--to dossier` en choisit un autre. Un dossier qui contient déjà quelque chose n’est jamais modifié.
 - **Ce qui ne suit pas.** Les sous-modules, les fichiers Git LFS, les autres branches locales, les remisages (`git stash`), les étiquettes non poussées, les hooks, le réglage d’une extraction partielle (le serveur reçoit tous les fichiers), les paquets installés, les onglets et les connexions du navigateur, et la connexion aux modèles. Connectez le modèle une fois sur le serveur avec `/login`.
 
-À la fin, Octave donne la commande `ssh` qui ouvre la session sur le serveur. Au premier message, l’agent apprend le nouveau dossier, le nouveau système et les commandes qui tournaient lors de la dernière sauvegarde. Il ne les relance pas de lui-même.
+À la fin, Octave donne la commande `ssh` qui ouvre la session sur le serveur. Elle y continue si la connexion tombe. Au premier message, l’agent apprend le nouveau dossier, le nouveau système et les commandes qui tournaient lors de la dernière sauvegarde. Il ne les relance pas de lui-même.
 
 Tout s’assemble sur le serveur dans un dossier provisoire `.octave-move-…`, à côté de la destination. Octave y relit la session et exige la même sauvegarde qu’au départ avant de donner au dossier son nom définitif. Un échec, une coupure ou Ctrl+C avant cette étape ne laisse pas de projet incomplet, et la session reste utilisable ici. Une fois commencée, la dernière étape se termine sur le serveur même si la connexion tombe. Octave demande alors au serveur où elle en est, et vous prévient s’il ne peut pas le savoir. Si la connexion se coupe au point que le nettoyage échoue, la commande donne le chemin du dossier provisoire à supprimer.
 

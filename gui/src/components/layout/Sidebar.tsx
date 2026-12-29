@@ -125,6 +125,7 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
   };
   const [editing, setEditing] = useState<string>();
   const [opening, setOpening] = useState<string>();
+  const [closing, setClosing] = useState<string>();
   const [failure, setFailure] = useState<string>();
   // Repli choisi par dossier. Une recherche a ses propres replis, oubliés quand elle change : ceux d'avant reviennent quand le champ se vide.
   const [folderFolds, setFolderFolds] = useState<Record<string, boolean>>({});
@@ -163,6 +164,15 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
       if (current === attempt.current) setOpening(undefined);
     }
   };
+  /** La sauvegarde peut prendre quelques secondes : la ligne le dit, et reste en place. */
+  const end = async (id: string) => {
+    if (!launcher) return;
+    setFailure(undefined);
+    setClosing(id);
+    try { await launcher.close(id); onChanged(); }
+    catch (cause) { setFailure(cause instanceof Error ? cause.message : "Could not close session."); }
+    finally { setClosing(current => current === id ? undefined : current); }
+  };
   const open = (entry: SessionEntry) => {
     setFailure(undefined);
     if (entry.kind === "current") onSelect();
@@ -188,6 +198,8 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     if (!selection) items.push({ label: "Select multiple", icon: <ListChecks />, run: () => {
       closeMenu(); setEditing(undefined); setActionError(undefined); setSelection(targets); setFocusRow(entry.id);
     } });
+    // La session de cette page ne se ferme pas sous les yeux de la personne : elle en ouvre une autre d'abord.
+    if (!selection && entry.kind === "live") items.push({ label: "Close session", icon: <Close />, run: () => { closeMenu(true); void end(entry.id); } });
     const archive = collection === "sessions";
     items.push({ label: `${archive ? "Archive" : "Restore"}${plural}`, icon: archive ? <ArchiveBox /> : <Refresh />,
       separated: items.length > 0, run: () => { closeMenu(true); void apply(archive ? "archive" : "restore", targets); } });
@@ -199,12 +211,12 @@ export function Sidebar({ state, connection, selected, settingsOpen, collapsed, 
     const on = entry.kind === "current" ? selected : entry.id === pastOpen;
     const tone = status?.tone ?? (entry.kind === "live" ? "run" : "off");
     const label = <>
-      <span class="ellipsis">{opening === entry.id ? "Opening…" : entry.title}</span>
-      <span class="nav-state">{status ? status.text : entry.kind === "live" ? "open" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
+      <span class="ellipsis">{opening === entry.id ? "Opening…" : closing === entry.id ? "Saving and closing…" : entry.title}</span>
+      <span class="nav-state">{status ? status.text : entry.kind === "live" ? entry.running ? "running" : "open" : entry.session?.startedAt ? ago(entry.session.startedAt, Date.now()) : ""}</span>
     </>;
     const checked = selection?.has(entry.id) ?? false;
     const menuOpen = menu?.entry.id === entry.id;
-    const cannotOpen = opening === entry.id || (collection === "trashed" && entry.kind === "past");
+    const cannotOpen = opening === entry.id || closing === entry.id || (collection === "trashed" && entry.kind === "past");
     return (
       <div key={entry.id} class="nav-session" role="listitem" onContextMenu={event => {
         if (!launcher || saving || deleting || editing === entry.id) return;

@@ -61,7 +61,7 @@ export function resumedTrace(resumed: Resumed) {
 }
 
 /** Ligne de session choisie par le scénario : dossier, date et titre ; `live` quand un autre moteur la sert. */
-export interface ListedSession { title?: string; folder: string; startedAt: string; live?: boolean; status?: string }
+export interface ListedSession { title?: string; folder: string; startedAt: string; live?: boolean; running?: boolean; status?: string }
 
 /** Demande de lancement reçue de la page, telle que le lanceur la lit. */
 export interface StartRequest { folder: string; resume?: string; model?: string; effort?: string }
@@ -74,7 +74,7 @@ export class HomeLauncher implements Supervisor {
   /** Journaux hors des dossiers retenus : seule leur ligne choisie les fait connaître du lanceur. */
   private readonly loose = join(this.root, "journaux-isoles");
   private readonly folders: RecentFolder[] = [];
-  private readonly rows: { session: RecentSession; live: boolean; log?: SessionLog }[] = [];
+  private readonly rows: { session: RecentSession; live: boolean; running?: boolean; log?: SessionLog }[] = [];
   private readonly served = new Map<string, { engine: FakeEngine; session: RecentSession }>();
   private readonly open: SessionLog[] = [];
   private readonly tracked = new Set<string>();
@@ -135,7 +135,7 @@ export class HomeLauncher implements Supervisor {
     if (log && work) this.write(log, work);
     const session: RecentSession = { id: log?.identity.sessionId ?? crypto.randomUUID(), folder: this.path(row.folder), startedAt: row.startedAt,
       status: row.status ?? "finished", model: MODEL, ...(row.title ? { title: row.title } : {}) };
-    this.rows.push({ session, live: row.live ?? false, ...(log ? { log } : {}) });
+    this.rows.push({ session, live: row.live ?? false, ...(row.running ? { running: true } : {}), ...(log ? { log } : {}) });
     return session.id;
   }
 
@@ -168,6 +168,22 @@ export class HomeLauncher implements Supervisor {
     this.tracked.add(identity.sessionId);
   }
 
+  /** Session tenue par un terminal, titrée `title` : le scénario change son état sans passer par la page. */
+  elsewhere(title: string): { live: boolean; running?: boolean } {
+    const row = this.rows.find(item => item.session.title === title);
+    if (!row) throw new Error(`Aucune session « ${title} » dans ce scénario.`);
+    return row;
+  }
+
+  changes(): string { return JSON.stringify(this.rows.map(({ session, live, running }) => [session.id, live, running])); }
+
+  async closeSession(id: string): Promise<void> {
+    const row = this.rows.find(item => item.session.id === id && item.live);
+    if (!row) throw new Error("This session is already closed.");
+    if (row.running) throw new Error("This session is running a turn. Open it and stop the turn first.");
+    row.live = false;
+  }
+
   async home(engine: string): Promise<unknown> {
     if (this.silent) await new Promise(() => {});
     if (this.failing) throw new Error("lecture impossible");
@@ -182,6 +198,7 @@ export class HomeLauncher implements Supervisor {
     const folder = engine === "principal" ? this.world.engine.log.identity.cwd : this.served.get(engine)?.session.folder;
     return { ...real, folders, sessions, ...(folder ? { current: folder } : {}), ...(current ? { currentSession: current } : {}),
       live: [this.world.engine.log.identity.sessionId, ...served.map(session => session.id), ...this.rows.filter(row => row.live).map(row => row.session.id)],
+      running: this.rows.filter(row => row.running).map(row => row.session.id), changes: this.changes(),
       ...(this.defaults ? { defaults: this.defaults } : {}) };
   }
 

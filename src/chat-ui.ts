@@ -1,6 +1,6 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, AuthPrompt } from "@earendil-works/pi-ai";
-import { Editor, Input, SelectList, Markdown, hyperlink, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { Editor, Input, SelectList, Markdown, hyperlink, ProcessTerminal, Text, TuiAltScreen, CombinedAutocompleteProvider, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Component, Focusable, Terminal, OverlayHandle, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Writable } from "node:stream";
 import { execFile, spawnSync } from "node:child_process";
@@ -66,8 +66,10 @@ export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrup
   /** Contexte, lots et branches d'un moteur rattaché ; sans lui, la session de ce processus les donne. */
   source?: ChatSource;
   providerUsage?: () => ProviderUsage | Promise<ProviderUsage>;
-  /** Dossier et machine, à droite de l'entête. */
+  /** Dossier de la session, nommé à droite de l'entête avec la machine ; par défaut celui de ce processus. */
   place?: string;
+  /** Écran vide : ce qui aide à démarrer. */
+  welcome?: string;
   theme?: ChatTheme;
   /** Connexions que `/login` propose ; par défaut `LOGIN_PROVIDERS`. Le mode ChatGPT en accepte moins. */
   logins?: readonly string[];
@@ -137,7 +139,8 @@ export class ChatUI {
       this.workspace = new ChatLayout({ theme: this.theme, agents: () => [...this.agents.values()], rows: () => terminal.rows,
         redraw: () => this.render(), turn: () => this.turn, cells: this.cells, showTools: () => this.toolStatus,
         title: () => this.title, offline: () => this.offline, leave: options.onCommand ? "leave it running" : "quit",
-        place: options.place ?? [basename(process.cwd()), ...(this.theme.remote ? [hostname().split(".")[0]!] : [])].join(" · "),
+        place: [basename(options.place ?? process.cwd()), ...(this.theme.remote ? [hostname().split(".")[0]!] : [])].join(" · "),
+        welcome: options.welcome ?? "Type / for commands, F1 for help",
         question: () => { const next = this.questions.values().next().value; return next && { ...next, count: this.questions.size }; },
         answer: text => { const next = this.questions.values().next().value; if (next) this.answerQuestion(next.id, text); },
         inspect: (key, request) => this.requestVariable(key, request),
@@ -463,7 +466,9 @@ export class ChatUI {
   }
   endInput(): void { this.inputEnded = true; this.cancelLogin?.(); this.cancelOverlay?.(); this.pendingInput?.(undefined); this.pendingInput = undefined; }
   /** Liste au-dessus du fil. `filter` ajoute une recherche ; `current` est repérée et présélectionnée, sauf si `selected` en désigne une autre. */
-  choose({ title, items, current, selected, filter = false }: { title: string; items: readonly Choice[]; current?: string; selected?: string; filter?: boolean }): Promise<string | undefined> {
+  /** `tab` : une seconde action sur la ligne choisie, sous la touche Tab. La liste se ferme alors sans choix. */
+  choose({ title, items, current, selected, filter = false, enter = "confirm", tab }: { title: string; items: readonly Choice[]; current?: string; selected?: string; filter?: boolean;
+    enter?: string; tab?: { label: string; pick(value: string): void } }): Promise<string | undefined> {
     const tui = this.tui, terminal = this.terminal;
     if (!tui || !terminal || this.inputEnded) return Promise.resolve(undefined);
     const rowsOf = items.map(({ value, label, description }) => ({ value, label: label ?? value, description: [...(value === current ? ["Current"] : []), ...(description ? [description] : [])].join(" · ") }));
@@ -489,7 +494,12 @@ export class ChatUI {
         list.onCancel = () => finish();
       };
       refresh(selected ?? current);
-      const frame = (width: number, label: string, body: readonly string[]) => this.dialog(width, label, body, `${symbols.up}${symbols.down} choose ${symbols.dot} Enter confirm ${symbols.dot} Esc close`);
+      // Étroit, les flèches se devinent : les autres touches restent entières.
+      const keys = (width: number) => {
+        const all = [`${symbols.up}${symbols.down} choose`, `Enter ${enter}`, ...(tab ? [`Tab ${tab.label}`] : []), "Esc close"], line = all.join(` ${symbols.dot} `);
+        return visibleWidth(line) > width ? all.slice(1).join(` ${symbols.dot} `) : line;
+      };
+      const frame = (width: number, label: string, body: readonly string[]) => this.dialog(width, label, body, keys(width - 4));
       const head = filter ? 2 : 1;
       const picker: Component & Focusable = {
         capturesViewportInput: true,
@@ -504,6 +514,9 @@ export class ChatUI {
         handleInput: data => {
           if ((["up", "down", "pageUp", "pageDown", "enter", "escape"] as const).some(key => matchesKey(data, key))) {
             list.handleInput(data);
+          } else if (tab && matchesKey(data, "tab")) {
+            const item = list.getSelectedItem();
+            if (item) { tab.pick(item.value); finish(); }
           } else if (filter) {
             const query = search.getValue();
             search.handleInput(data);
@@ -532,9 +545,21 @@ export class ChatUI {
   }
   /** Saisie d'un secret : l'écran n'en montre que la longueur. Rien n'entre dans le fil, l'historique de saisie ni le journal. */
   promptSecret({ title, about, url, signal }: { title: string; about?: string; url?: string; signal?: AbortSignal }): Promise<string | undefined> {
+    return this.prompt(title, new Input(), (inner, input) => {
+      const typed = input.getValue().trim().length, { muted, symbols } = this.theme;
+      return [...new Text([about, url && `Create one at ${url}`].filter(Boolean).join("\n"), 0, 0).render(inner), "",
+        `Key: ${symbols.secret.repeat(Math.min(typed, Math.max(0, inner - 24)))}${typed ? ` ${typed} characters` : muted("hidden while you type")}`, ""];
+    }, signal);
+  }
+  /** Saisie d'une ligne, avec sa valeur du moment à corriger. */
+  promptText({ title, value }: { title: string; value: string }): Promise<string | undefined> {
+    const input = new Input({ prompt: "" });
+    input.setValue(value);
+    return this.prompt(title, input, inner => [...input.render(inner), ""]);
+  }
+  private prompt(title: string, input: Input, body: (inner: number, input: Input) => readonly string[], signal?: AbortSignal): Promise<string | undefined> {
     const tui = this.tui;
     if (!tui || this.inputEnded || signal?.aborted) return Promise.resolve(undefined);
-    const input = new Input();
     return new Promise(resolve => {
       let overlay: OverlayHandle;
       const finish = (value?: string) => {
@@ -551,12 +576,8 @@ export class ChatUI {
         get focused() { return input.focused; },
         set focused(value: boolean) { input.focused = value; },
         invalidate() { input.invalidate(); },
-        render: (width: number) => {
-          const typed = input.getValue().trim().length, inner = Math.max(1, width - 4), { muted, symbols } = this.theme;
-          return this.dialog(width, title, [...new Text([about, url && `Create one at ${url}`].filter(Boolean).join("\n"), 0, 0).render(inner), "",
-            `Key: ${symbols.secret.repeat(Math.min(typed, Math.max(0, inner - 24)))}${typed ? ` ${typed} characters` : muted("hidden while you type")}`, ""],
-            `Enter save ${symbols.dot} Ctrl+U clear ${symbols.dot} Esc cancel`);
-        },
+        render: (width: number) => this.dialog(width, title, body(Math.max(1, width - 4), input),
+          `Enter save ${this.theme.symbols.dot} Ctrl+U clear ${this.theme.symbols.dot} Esc cancel`),
         handleInput: data => {
           if (matchesKey(data, "escape")) finish();
           else if (matchesKey(data, "enter")) { const value = input.getValue().trim(); if (value) finish(value); }
@@ -787,6 +808,13 @@ export class ChatUI {
   beginInspection(key: string): void { this.inspecting = true; const a = this.agents.get(key); if (a) this.status(a, "Local Python inspection", true); this.lockEditors(); this.render(); }
   endInspection(key: string): void { this.inspecting = false; const a = this.agents.get(key); if (a) this.status(a, a.runtime?.usable ? a.id === "main" ? this.readyStatus : "Ready" : "Kernel closed", false); this.lockEditors(); this.render(); }
   /** Agent affiché : la cible des commandes qui en visent un. */
+  /** Nom choisi par la personne : il l'emporte sur le premier message. */
+  setTitle(title: string): void { this.title = short(title, 60); this.render(); }
+  heading(): string | undefined { return this.title; }
+  /** Message commencé et pas encore envoyé, texte collé compris : la saisie n'en montre qu'un repère quand il est long. */
+  draft(): string { return this.view("main").editor?.getExpandedText() ?? ""; }
+  /** Rend un message commencé. Comme avant de partir, une question ouverte ne le prend pas pour sa réponse. */
+  setDraft(text: string): void { this.view("main").editor?.setText(text); if (this.workspace) this.workspace.drafting = !!text; this.render(); }
   viewed(): { id: string; key: string } { const { id, key } = this.workspace!.current; return { id, key }; }
   /** Modèle et effort du principal, tels que le moteur les annonce. */
   setModel(model: string, effort: string): void { const main = this.view("main"); main.model = model; main.effort = effort; this.render(); }

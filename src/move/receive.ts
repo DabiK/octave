@@ -16,7 +16,8 @@ import type { GitState } from "./project.ts";
 import { unpack } from "./tar.ts";
 
 /** Change dès qu'une étape ou un champ change de sens : deux versions différentes refusent de se parler. */
-export const PROTOCOL = 1;
+/** 2 : `octave --resume ID --here`, la commande affichée à la fin, ouvre l'écran partagé. Avant, elle demandait `--chat`. */
+export const PROTOCOL = 2;
 export interface HelloRequest { name: string; to?: string; model: string }
 export interface Hello { protocol: number; platform: string; free: number; folder: string; home: string; command: string; /** Le modèle de la session est connecté ici. */ model: boolean }
 export interface OpenRequest {

@@ -3,7 +3,9 @@ import type { Terminal } from "@earendil-works/pi-tui";
 import type { Readable, Writable } from "node:stream";
 import { parseAnswer } from "../user-channel.ts";
 import { renderChatAnswer } from "../chat.ts";
-import { CHAT_COMMANDS, chatHelp } from "../chat-commands.ts";
+import { CHAT_COMMANDS, SESSION_COMMANDS, chatHelp } from "../chat-commands.ts";
+import { browseSessions, folderFrom } from "../chat-sessions.ts";
+import { ChatTheme } from "../chat-theme.ts";
 import { ChatUsage } from "../chat-usage.ts";
 import { ChatUI } from "../chat-ui.ts";
 import type { ChatAgent, ChatAgentEvent } from "../chat-ui.ts";
@@ -12,6 +14,7 @@ import type { SessionEvent } from "../session-log.ts";
 import { openEngineConnection } from "./connection.ts";
 import type { EngineSocketFactory } from "./connection.ts";
 import type { EngineInfo } from "./discovery.ts";
+import type { AttachedSession, Sessions } from "./sessions.ts";
 import type { EngineActivity, EngineControlCommand, EngineMessage } from "./protocol.ts";
 import type { EngineSettings } from "./control.ts";
 import { AgentRunError } from "../agent-run.ts";
@@ -20,15 +23,18 @@ import { connectProvider, disconnectProvider } from "../chat-connect.ts";
 import type { ConnectAccess } from "../chat-connect.ts";
 import type { ChatSource } from "../chat-source.ts";
 import { LOGIN_PROVIDERS, PROVIDERS } from "../models.ts";
+import { terminalText as clean } from "../chat-cells.ts";
 
 /** Ce que seul le processus du moteur peut faire, avec la marche à suivre. */
 const engineOnly: Record<string, string> = {
-  "/new": "This engine keeps one conversation. To start another, run octave --serve in a second terminal, then octave --attach.",
+  "/new": "This screen follows a single engine. Run octave to start, open and manage sessions.",
   "/skills": "The skill list is shown in a local chat only. Ask the agent which skills it can load.",
 };
 const commands = CHAT_COMMANDS.filter(({ name }) => !(`/${name}` in engineOnly)).map(command =>
   command.name === "exit" ? { ...command, description: "Leave the TUI. The session keeps running" } : command);
 const help = chatHelp(commands, `Leaving keeps the session running. Come back with octave --attach, from the same folder.\n${engineOnly["/new"]}`);
+const [first, ...others] = commands, sharedCommands = [first!, ...SESSION_COMMANDS, ...others];
+const sharedHelp = chatHelp(sharedCommands, "Leaving keeps the session running, and the Octave app shows it too. The terminal then shows the command that brings you back.");
 
 /** Une commande sans son identifiant, que `request` attribue. */
 type Request = EngineControlCommand extends infer C ? C extends { id: string } ? Omit<C, "id"> : never : never;
@@ -55,10 +61,40 @@ function journalText(value: unknown, forceExcerpt = false): string | undefined {
   return forceExcerpt || excerpt.truncated === true ? `${excerpt.text}\n[Log excerpt]` : excerpt.text;
 }
 
-export async function runEngineTui(info: EngineInfo, options: {
+interface TuiOptions {
   input?: Readable; output?: Writable; terminalAdapter?: Terminal; createSocket?: EngineSocketFactory;
   signals?: SignalSource;
-} = {}): Promise<number> {
+  /** Dossier et nom de la première session ; le dossier de ce processus par défaut. */ folder?: string; name?: string;
+  /** Sessions du service d'arrière-plan. Sans elles, l'écran suit un seul moteur. */ sessions?: Sessions;
+}
+/** Ce que la personne laisse dans une session en passant à une autre, et retrouve en y revenant. */
+interface Kept { title?: string; draft: string; unconfirmed?: { id: string; text: string }; unanswered: { question: string; text: string }[] }
+
+/** Suit un moteur, puis chaque session que la personne ouvre depuis cet écran, jusqu'à ce qu'elle parte. */
+export async function runEngineTui(info: EngineInfo, options: TuiOptions = {}): Promise<number> {
+  const theme = new ChatTheme(), kept = new Map<string, Kept>();
+  let shown: AttachedSession = { engine: info, folder: options.folder ?? process.cwd(), ...(options.name ? { name: options.name } : {}) };
+  try {
+    for (;;) {
+      const next = await followEngine(shown, options, theme, kept);
+      if (typeof next === "number") {
+        // Un message commencé ailleurs ne vit que dans cet écran : le terminal le rend au lieu de le perdre sans un mot.
+        for (const { title, draft, unconfirmed, unanswered } of kept.values()) {
+          const say = (state: string, text: string) => { if (text.trim()) (options.terminalAdapter ?? process.stdout)
+            .write(`${clean(`${state} in ${title ? `"${title}"` : "a new session"}:\n${text}`).replace(/\r?\n/g, "\r\n")}\r\n`); };
+          // Parti sans accusé, un message a pu arriver : le dire évite de l'envoyer deux fois.
+          for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) say("Not confirmed", text);
+          if (draft !== unconfirmed?.text) say("Not sent", draft);
+        }
+        return next;
+      }
+      shown = next;
+    }
+  } finally { options.sessions?.listen(undefined); }
+}
+
+async function followEngine({ engine: info, folder, name }: AttachedSession, options: TuiOptions, theme: ChatTheme, kept: Map<string, Kept>): Promise<number | AttachedSession> {
+  const { sessions } = options;
   const input = options.input ?? process.stdin;
   const signals = options.signals ?? process;
   const agents = new Map<string, ReturnType<typeof fakeAgent>>();
@@ -69,16 +105,20 @@ export async function runEngineTui(info: EngineInfo, options: {
   // Tenue au premier raccordement, ou si l'écran se ferme avant : un message tapé plus tôt l'attend au lieu d'être refusé.
   let attached!: () => void;
   const attachment = new Promise<void>(resolve => { attached = resolve; });
-  let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0, closed = false;
+  let joined = false, live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0, closed = false;
   /** Consignes envoyées dont le moteur n'a pas encore accusé réception. */
   const steers = new Map<string, string>();
   /** Réponses parties sans accusé, puis celles qu'une coupure a laissées sans suite. */
   const answers = new Map<string, { question: string; text: string }>();
-  let unanswered: { question: string; text: string }[] = [];
   /** Questions redonnées par le moteur depuis la dernière attache. */
   let reopened = new Set<string>();
   let connection: ReturnType<typeof openEngineConnection> | undefined;
-  let unconfirmed: { id: string; text: string } | undefined;
+  const earlier = kept.get(info.sessionId);
+  kept.delete(info.sessionId);
+  let unconfirmed = earlier?.unconfirmed, unanswered = earlier?.unanswered ?? [];
+  /** La session choisie pour prendre la place de celle-ci, si celle-ci a déjà reçu un message, et celle qu'elle reprend. */
+  let next: AttachedSession | undefined, opening = false, spoken = false, resumedFrom: string | undefined;
+  const widgets = new Set<string>();
   /** Commandes envoyées dont l'accusé n'est pas revenu. La trame qui répond porte le même identifiant et arrive avant lui. */
   const requests = new Map<string, { frame?: EngineMessage; resolve(frame?: EngineMessage): void; reject(error: Error): void }>();
   let nextRequest = 0;
@@ -108,8 +148,9 @@ export async function runEngineTui(info: EngineInfo, options: {
     async diff(agentId) { const { patch, truncated } = await read("branch_diff", { type: "branch_diff", agentId }); return { patch, truncated }; },
     async settle(agentId, action) { await request({ type: "branch_settle", agentId, action }); },
   };
-  const ui = new ChatUI({ journalUsage, source, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter,
-    commands, models: () => settings ? connectedModels() : [], logins: [...LOGIN_PROVIDERS, ...PROVIDERS.map(({ id }) => id).filter(id => !LOGIN_PROVIDERS.includes(id))],
+  const ui = new ChatUI({ journalUsage, source, output: options.output ?? process.stdout, terminal: true, terminalAdapter: options.terminalAdapter, theme, place: folder,
+    ...(sessions ? { welcome: "Type / for commands, /sessions to open another session" } : {}),
+    commands: sessions ? sharedCommands : commands, models: () => settings ? connectedModels() : [], logins: [...LOGIN_PROVIDERS, ...PROVIDERS.map(({ id }) => id).filter(id => !LOGIN_PROVIDERS.includes(id))],
     inspectVariable: (agentId, key, request) => run(readVariable(agentId, key, request)), onInterrupt: finish, interruptPendingTurn() {
       if (activity !== "turn") return false;
       interrupt();
@@ -128,7 +169,7 @@ export async function runEngineTui(info: EngineInfo, options: {
         if (unconfirmed?.text.trim() === text) unconfirmed = undefined;
         if (!live || !connection?.send({ type: "steer", id, text })) { steers.delete(id); throw new Error("Engine connection unavailable."); }
       }
-      else if (command === "/help") ui.showView("Octave help", help);
+      else if (command === "/help") ui.showView("Octave help", sessions ? sharedHelp : help);
       else {
         const name = command.split(/\s+/, 1)[0]!, handler = handlers[name];
         if (handler) run(handler(command.slice(name.length).trim()));
@@ -279,14 +320,41 @@ export async function runEngineTui(info: EngineInfo, options: {
     "/logout": args => disconnectProvider(ui, access, args),
     async "/session"() {
       ui.showView("Session", [`Session ${info.sessionId}`, `Model ${settings?.model ?? models.get("main") ?? "unknown"}`, `Engine process ${info.pid}, started ${new Date(info.startedAt).toLocaleString("en-US")}`,
-        "", "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
+        "", sessions ? `Leaving keeps it running. To come back, run octave --resume ${info.sessionId.slice(0, 8)} from ${folder}.` : "Leaving keeps it running. To come back, run octave --attach from the folder where the engine was started."].join("\n"));
     },
+    ...(sessions ? {
+      "/sessions": () => browseSessions({ ui, theme, sessions, current: { id: info.sessionId, folder }, open: (request, title) => switchTo(sessions, request, title) }),
+      async "/new"(args) {
+        if (!args && !spoken && !resumedFrom && activity !== "turn") { ui.note("This session is already new. Type your first message."); return; }
+        await switchTo(sessions, { folder: args ? folderFrom(folder, args) : folder });
+      },
+    } satisfies typeof handlers : {}),
   };
+  /** Passe à une autre session. Celle-ci continue, et garde ce qui y était commencé. */
+  async function switchTo(from: Sessions, request: { folder: string; resume?: string }, title?: string): Promise<void> {
+    if (opening) { ui.note("Another session is already opening."); return; }
+    if (!joined) { ui.note("Still connecting to this session. Try again in a moment."); return; }
+    opening = true;
+    ui.note(request.resume ? "Opening the session" : "Starting a new session");
+    try {
+      const opened = await from.open(request);
+      if (finished || opened.engine.sessionId === info.sessionId) return;
+      const draft = ui.draft(), heading = ui.heading(), pending = [...unanswered, ...answers.values()];
+      if (draft || unconfirmed || pending.length) kept.set(info.sessionId, { ...(heading ? { title: heading } : {}), draft, ...(unconfirmed ? { unconfirmed } : {}), unanswered: pending });
+      else if (blank()) void from.leaveBlank(info.sessionId).catch(() => { /* Déjà fermée. */ });
+      next = { ...(title ? { name: title } : {}), ...opened };
+      finish(0);
+    } finally { opening = false; }
+  }
+
+  /** Rien n'y a été dit : la garder ouverte ne ferait qu'occuper une place et un Python. */
+  function blank(): boolean { return !spoken && !resumedFrom && !unconfirmed && activity === "idle" && !ui.draft().trim(); }
 
   function finish(code: number): void {
     if (finished) return;
-    // Hors liaison, le terminal rendu garde la saisie et les derniers avis : ce qui n'a pas eu d'accusé s'y lit.
-    if (!live || code === 1) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
+    // Sans moteur pour l'accuser, le terminal rendu garde la saisie et les derniers avis : ce qui n'est pas confirmé s'y lit.
+    // En passant à une autre session, `kept` le garde.
+    if (!next && (!live || closed || code === 1)) for (const { text } of [...unanswered, ...(unconfirmed ? [unconfirmed] : [])]) ui.refused(text, "Not confirmed by the engine.");
     exitCode = code; finished = true; attached(); stop.abort(); connection?.close(); ui.endInput();
   }
   function endInput(): void { ui.endInput(); }
@@ -339,8 +407,8 @@ export async function runEngineTui(info: EngineInfo, options: {
       ui.trace({ ...data, type });
       return;
     }
-    if (type === "request_accepted" && unconfirmed && data.requestId === unconfirmed.id) unconfirmed = undefined;
-    if (type === "session_resumed") { ui.showResume(data); return; }
+    if (type === "request_accepted" && unconfirmed && data.requestId === unconfirmed.id) { unconfirmed = undefined; spoken = true; }
+    if (type === "session_resumed") { if (typeof data.from === "string") resumedFrom = data.from; ui.showResume(data); return; }
     if (type === "assistant_message") journalUsage.add(data.usage, id ?? "main", data.stopReason);
     if (id !== "main") {
       // Le bilan compte aussi les synthèses des enfants ; celles du principal passent par `ui.trace`.
@@ -372,6 +440,7 @@ export async function runEngineTui(info: EngineInfo, options: {
       if (live && !turn?.begun) begin();
       ui.note("A scheduled or external event started this turn without a message from you.");
     } else if (type === "user_message") {
+      spoken = true;
       const prompt = journalText(data.excerpt);
       if (prompt === undefined) return;
       if (live && !turn?.begun) begin(prompt);
@@ -400,7 +469,7 @@ export async function runEngineTui(info: EngineInfo, options: {
         break;
       case "event": eventReceived(message.event); break;
       case "live":
-        live = true;
+        live = joined = true;
         attached();
         ui.setOffline(false);
         activity = initialActivity;
@@ -475,6 +544,10 @@ export async function runEngineTui(info: EngineInfo, options: {
         if (!message.ok) { if (answer) ui.answerRefused(answer.question, answer.text, message.reason); else if (steer !== undefined) ui.steerRefused(steer, message.reason); else if (sent !== undefined) ui.refused(sent, message.reason); else ui.note(message.reason, "failed"); }
         break;
       }
+      case "widget":
+        // Un terminal ne dessine pas la page d'un widget : il dit où elle se voit, une fois.
+        if (message.op === "open" && !widgets.has(message.widget.id)) { widgets.add(message.widget.id); ui.note(`The agent shows "${message.widget.title}" in the Octave app. Open this session there to see it.`); }
+        break;
       case "error": ui.note(message.reason); break;
       case "closing": closed = true; ui.note(message.reason); finish(0); break;
     }
@@ -482,6 +555,9 @@ export async function runEngineTui(info: EngineInfo, options: {
 
   ui.setReadyStatus("Connecting to engine…");
   ui.start("");
+  if (name) ui.setTitle(name);
+  if (earlier?.draft) ui.setDraft(earlier.draft);
+  sessions?.listen(line => ui.note(line));
   signals.on("SIGINT", signalInterrupt);
   signals.on("SIGTERM", signalTerminate);
   signals.on("SIGHUP", signalHangup);
@@ -510,8 +586,9 @@ export async function runEngineTui(info: EngineInfo, options: {
         finish(1);
       } });
     for await (const line of ui.messages()) {
-      if (finished) break;
       if (typeof line !== "string" || !line.trim()) continue;
+      // L'écran se ferme avec des messages encore en file : ils restent lisibles au lieu de disparaître.
+      if (finished) { if (!line.trimStart().startsWith("/")) ui.refused(line, "Engine connection unavailable."); continue; }
       if (line.trimStart().startsWith("/")) { ui.note("Unknown command. Type /help for help."); continue; }
       await attachment;
       if (!live) ui.refused(line, "Engine connection unavailable.");
@@ -528,7 +605,16 @@ export async function runEngineTui(info: EngineInfo, options: {
     input.off("end", endInput); input.off("close", endInput); input.pause();
     ui.close();
   }
-  // Partir d'un moteur vivant : dire dans le terminal rendu que le travail continue, et comment y revenir.
-  if (live && !closed) (options.terminalAdapter ?? process.stdout).write("Session still running. Come back with: octave --attach\r\n");
+  if (next) return next;
+  // Avant de rendre la main : la fenêtre du service se ferme juste après, et avec elle le droit de le demander. Quittée avant le
+  // raccordement, la session n'a rien reçu non plus. Le service vérifie qu'elle est vierge, et garde celle que l'app a montrée. S'il ne répond
+  // plus, elle n'a rien à reprendre.
+  const reachable = !closed && exitCode !== 1, left = reachable && blank() ? await sessions?.leaveBlank(info.sessionId).catch(() => true) : undefined;
+  // Une session sauvegardée sans nouveau message laisse celle qu'elle reprenait à reprendre.
+  const session = spoken || reachable ? info.sessionId : resumedFrom, state = closed ? "Session saved and closed. " : live || left === false ? "Session still running. " : "";
+  const where = options.folder && options.folder !== folder ? `, from ${folder}` : "";
+  const last = !sessions ? live && !closed ? `${state}Come back with: octave --attach` : undefined
+    : !left && session && (reachable || closed) ? `${state}Come back with: octave --resume ${session.slice(0, 8)}${where}` : undefined;
+  if (last) (options.terminalAdapter ?? process.stdout).write(`${clean(last)}\r\n`);
   return exitCode;
 }

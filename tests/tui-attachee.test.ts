@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +12,7 @@ import type { Agent, AgentEvent, StreamFn } from "@earendil-works/pi-agent-core"
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import type { Terminal } from "@earendil-works/pi-tui";
-import "./fixtures/terminal.ts";
+import { Screen } from "./fixtures/terminal.ts";
 import { EngineHub } from "../src/engine/hub.ts";
 import type { EnginePeer } from "../src/engine/hub.ts";
 import type { EngineControl, EngineSettings } from "../src/engine/control.ts";
@@ -21,6 +21,7 @@ import { AgentRunError } from "../src/agent-run.ts";
 import { EngineLiveRelay } from "../src/engine/live-relay.ts";
 import type { EngineCommand, EngineLiveMessage, EngineMessage } from "../src/engine/protocol.ts";
 import { runEngineTui } from "../src/engine/tui-client.ts";
+import type { Sessions } from "../src/engine/sessions.ts";
 import { createModelAccess } from "../src/models.ts";
 import { AgentSession } from "../src/session.ts";
 import { SessionLog } from "../src/session-log.ts";
@@ -46,21 +47,6 @@ function response(model: Parameters<StreamFn>[0], content: AssistantMessage["con
   events.push({ type: "done", reason, message });
   events.end();
   return events;
-}
-
-class Screen implements Terminal {
-  columns = 130; rows = 140; kittyProtocolActive = false;
-  output = "";
-  raw = "";
-  input?: (data: string) => void;
-  stopped = false;
-  start(input: (data: string) => void) { this.input = input; }
-  stop() { this.stopped = true; }
-  async drainInput() {}
-  write(data: string) { this.raw += data; this.output += stripTerminalSequences(data); }
-  type(line: string) { this.input!(line); this.input!("\r"); }
-  ctrlC() { this.input!("\x03"); }
-  moveBy() {} hideCursor() {} showCursor() {} clearLine() {} clearFromCursor() {} clearScreen() {} setTitle() {} setProgress() {} setProgramStatus() {}
 }
 
 class Peer implements EnginePeer {
@@ -139,11 +125,11 @@ async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTr
   hub.bindContext(() => current.context());
   hub.bindCoordination(() => current.coordination());
   hub.bindBranches(current);
-  function tui(target = hub, signals = new EventEmitter()) {
+  function tui(target = hub, signals = new EventEmitter(), sessions?: Sessions) {
     const screen = new Screen(), input = new PassThrough();
     const sockets: { socket: Socket; url: URL }[] = [];
     const done = runEngineTui({ ...log.identity, url: "ws://127.0.0.1:49152/", token: secret }, {
-      input, terminalAdapter: screen, signals, createSocket(url) {
+      input, terminalAdapter: screen, signals, ...(sessions ? { sessions } : {}), createSocket(url) {
         const socket = new Socket(target, url);
         sockets.push({ socket, url });
         return socket;
@@ -572,14 +558,14 @@ test("les commandes qui demandent le moteur local sont expliquées", timeout, as
   const client = tui();
   await client.ready();
   client.screen.type("/new");
-  await until(() => /This engine keeps one conversation/.test(client.screen.output), "marche à suivre pour une autre conversation");
+  await until(() => /This screen follows a single engine\. Run octave to start, open and manage sessions/.test(client.screen.output), "marche à suivre pour une autre conversation");
   client.screen.type("/skills");
   await until(() => /skill list is shown in a local chat only/.test(client.screen.output), "explication pour /skills");
   client.screen.type("/cancel");
   await until(() => client.screen.output.includes("Unknown command"), "commande inconnue");
   client.screen.type("/help");
   await until(() => client.screen.output.includes("Octave help"), "aide attachée");
-  assert.match(client.screen.output, /octave --serve/);
+  assert.doesNotMatch(client.screen.output, /\/sessions/, "sans service, l'aide ne promet pas de liste");
   assert.deepEqual(client.sockets[0]!.socket.commands, []);
   // Un moteur sans réglages le dit au lieu de laisser la commande sans réponse.
   client.screen.type("/model openai/gpt-4.1-mini");
@@ -1021,10 +1007,50 @@ test("un message tapé avant la fin du raccordement attend le moteur, et revient
 
   const lost = tui({ attach: (peer: EnginePeer) => peer.close(1006, ""), detach: (_peer: EnginePeer) => {} } as EngineHub);
   lost.screen.type("message sans moteur");
+  lost.screen.type("et sa suite");
   assert.equal(await lost.done, 1);
   const remaining = stripTerminalSequences(lost.screen.raw.slice(lost.screen.raw.lastIndexOf("\x1b[?1049l")));
   assert.match(remaining, /message sans moteur/);
   assert.match(remaining, /Engine connection unavailable\./);
+  assert.match(remaining, /Not sent: et sa suite/, "le second message en file ne disparaît pas");
+});
+
+for (const cut of [false, true]) test(`un message sans accusé laissé dans une autre session${cut ? " pendant une coupure" : ""} est rendu une fois, comme non confirmé`, timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const sessions = { open: async () => ({ engine: { ...log.identity, sessionId: randomUUID(), url: "ws://127.0.0.1:49153/", token: secret }, folder: "/autre" }),
+    leaveBlank: async () => false, listen() {} } as unknown as Sessions;
+  const client = tui(undefined, undefined, sessions);
+  await client.ready();
+  const { socket } = client.sockets[0]!;
+  let gone = false;
+  socket.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
+  client.screen.type("message incertain");
+  await until(() => gone, "message parti, sans accusé");
+  if (cut) { socket.close(); await until(() => client.screen.output.includes("reconnecting"), "coupure affichée"); }
+  client.screen.type("/new ..");
+  await until(() => client.sockets.some(({ url }) => url.port === "49153"), "autre session");
+  await client.ready();
+  client.screen.type("/exit");
+  assert.equal(await client.done, 0);
+  // Il a pu arriver : « Not sent » pousserait à l'envoyer deux fois. Il peut encore être confirmé en y revenant : rien n'est dit avant la fin.
+  assert.match(client.screen.output, /Not confirmed in a new session:\r\nmessage incertain\r\n/);
+  assert.doesNotMatch(client.screen.output, /Not sent in|Not confirmed by the engine/);
+});
+
+test("un moteur qui s'arrête rend le message qu'il n'a pas confirmé", timeout, async t => {
+  const { tui } = await engine(t, model => response(model, [text("inattendu")]));
+  const client = tui();
+  await client.ready();
+  const { socket } = client.sockets[0]!, { screen } = client;
+  let gone = false;
+  socket.send = json => { gone ||= (JSON.parse(json) as EngineCommand).type === "send"; };
+  screen.type("message incertain");
+  await until(() => gone, "message parti, sans accusé");
+  socket.deliver({ type: "closing", reason: "Session closed." });
+  assert.equal(await client.done, 0);
+  const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
+  assert.match(remaining, /Not confirmed by the engine\./);
+  assert.match(remaining, /│ +message incertain/);
 });
 
 test("quitter pendant une coupure rend le message que le moteur n'a pas confirmé", timeout, async t => {
@@ -1040,6 +1066,36 @@ test("quitter pendant une coupure rend le message que le moteur n'a pas confirm�
   const remaining = stripTerminalSequences(screen.raw.slice(screen.raw.lastIndexOf("\x1b[?1049l")));
   assert.match(remaining, /Not confirmed by the engine\./);
   assert.match(remaining, /│ +message incertain/);
+});
+
+test("quitter quand le service ne répond plus ne prétend pas que la session continue", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("fin")]));
+  const dead = { leaveBlank: async () => { throw new Error("fetch failed"); }, listen() {} } as unknown as Sessions;
+  for (const said of ["message incertain", ""]) {
+    const client = tui(undefined, undefined, dead), { screen } = client;
+    await client.ready();
+    const { socket } = client.sockets[0]!;
+    if (said) { socket.send = () => { socket.close(); }; screen.type(said); } else socket.close();
+    await until(() => screen.output.includes("reconnecting"), "coupure affichée");
+    screen.type("/exit");
+    assert.equal(await client.done, 0);
+    assert.doesNotMatch(screen.output, /still running/);
+    // Une session où rien n'a été dit n'a rien à reprendre.
+    assert.equal(screen.output.endsWith(`Come back with: octave --resume ${log.identity.sessionId.slice(0, 8)}\r\n`), !!said);
+    assert.equal(screen.output.includes("Come back with"), !!said);
+  }
+});
+
+test("quitter avant le raccordement dit que la session continue si le service la garde", timeout, async t => {
+  const { log, tui } = await engine(t, model => response(model, [text("fin")]));
+  for (const closes of [false, true]) {
+    const client = tui(undefined, undefined, { leaveBlank: async () => closes, listen() {} } as unknown as Sessions);
+    client.screen.type("/exit");
+    assert.equal(await client.done, 0);
+    assert.ok(!client.sockets[0]?.socket.frames.some(frame => frame.type === "live"), "pas encore raccordée");
+    const line = `Session still running. Come back with: octave --resume ${log.identity.sessionId.slice(0, 8)}\r\n`;
+    if (closes) assert.doesNotMatch(client.screen.output, /Come back/); else assert.ok(client.screen.output.endsWith(line), client.screen.output.slice(-120));
+  }
 });
 
 test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
