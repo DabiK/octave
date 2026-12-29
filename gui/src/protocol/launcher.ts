@@ -5,6 +5,8 @@ import type { PreparedAttachment } from "../../attachments.ts";
 import { parseSlash } from "../lib/commands.ts";
 import { SESSION_ID } from "../../session-id.ts";
 import type { SessionAction, SessionCollection } from "../../session-id.ts";
+import { createBotsClient } from "./bots.ts";
+import type { BotsClient } from "./bots.ts";
 import { parseWorkflows } from "./workflows.ts";
 import type { Workflows } from "./workflows.ts";
 
@@ -78,8 +80,18 @@ export interface Project {
   diff(path: string, staged: boolean): Promise<{ patch: string }>;
 }
 
+/** Refus du serveur local : sa phrase, et son statut HTTP. */
+export class Refusal extends Error {
+  readonly status: number;
+  constructor(reason: string, status: number) { super(reason); this.status = status; }
+}
+
 export interface Launcher {
   project: Project;
+  /** Bots persistants, tenus par le même service. */
+  bots: BotsClient;
+  /** Démarre le bot au besoin, puis remplace la page courante par sa conversation. */
+  openBot(bot: string): Promise<void>;
   home(): Promise<Home>;
   rename(sessionId: string, name: string): Promise<void>;
   manageSessions(action: SessionAction, ids: string[]): Promise<void>;
@@ -99,11 +111,21 @@ export type OpenSession = (link: string, replace: boolean, engine: string, signa
 export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal): Launcher {
   const post = async (path: string, body: object, signal?: AbortSignal) => {
     const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ launcher: secret, ...body }), cache: "no-store", ...(signal ? { signal } : {}) });
-    if (!response.ok) throw new Error((await response.text().catch(() => "")) || "Launcher unavailable.");
+    if (!response.ok) throw new Refusal((await response.text().catch(() => "")) || "Launcher unavailable.", response.status);
     return response.json() as Promise<unknown>;
   };
+  const sessionLink = (link: unknown): link is string => text(link) && (link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`));
+  const bots = createBotsClient(post);
   const project = <T>(op: string, params = {}) => post("/api/project", { op, ...params }) as Promise<T>;
   return {
+    bots,
+    async openBot(bot) {
+      const signal = begin();
+      const reply = await bots.call({ action: "open", bot }, signal).catch(cause => { if (!signal.aborted) throw cause; });
+      if (signal.aborted || !reply) return;
+      if (!sessionLink(reply.link)) throw new Error("Invalid launcher response.");
+      await navigate(reply.link, true, reply.engine, signal, () => {});
+    },
     project: {
       list: path => project("list", { path }),
       read: path => project("read", { path }),
@@ -138,8 +160,8 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
         ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}) }, signal)
         .catch(cause => { if (!signal.aborted) throw cause; });
       if (signal.aborted) return;
-      const link = fields(reply) && text(reply.link) ? reply.link : undefined;
-      if (!link || !(link.startsWith(`${location.origin}/sessions/`) || link.startsWith(`${location.origin}/?moteur=`))) throw new Error("Invalid launcher response.");
+      const link = fields(reply) ? reply.link : undefined;
+      if (!sessionLink(link)) throw new Error("Invalid launcher response.");
       const target = new URL(link);
       const engine = fields(reply) && text(reply.engine) ? reply.engine : target.searchParams.get("moteur");
       if (!engine) throw new Error("Invalid launcher response.");
