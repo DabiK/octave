@@ -103,9 +103,9 @@ La page donne une adresse et un secret, montré une seule fois.
 curl -X POST http://127.0.0.1:PORT/hooks/ID -H "Authorization: Bearer SECRET" -H "Idempotency-Key: build-42" -d "Le build 42 a échoué"
 ```
 
-- Le port n'écoute que sur cet ordinateur, et seulement si un hook existe. Il reste le même d'un démarrage à l'autre, sauf s'il est pris.
+- Le port n'écoute que sur cet ordinateur, et seulement tant qu'un hook existe. Il reste le même d'un démarrage à l'autre, sauf s'il est pris.
 - Une réponse `202` veut dire que le texte est enregistré. Le même `Idempotency-Key` n'ouvre pas un second tour.
-- Limites : 256 Kio par appel, 60 appels par minute et par hook, 50 textes en attente par bot.
+- Limites : 256 Kio par appel, dont le bot reçoit les 8 000 premiers caractères environ, 60 appels par minute et par hook, 50 textes en attente par bot.
 - Une page web ne peut pas appeler un hook. Seule une empreinte du secret est gardée.
 - Un service en ligne, comme GitHub, ne peut pas joindre cette adresse sans un tunnel.
 
@@ -155,7 +155,7 @@ Le bot tourne dans le service, qui ne reçoit pas les variables du terminal. Il 
 - **L'ordinateur doit être allumé et le service lancé.** Après un redémarrage du Mac, les bots reviennent quand Octave s'ouvre, ou à l'ouverture de session si [cette option](app-bureau.md#démarrer-à-louverture-de-session) est active.
 - **Un bot a les droits de la personne.** Les règles de confiance évitent les erreurs. Elles n'arrêtent pas un agent détourné, qui peut lire les fichiers du compte, `bot.db` compris.
 - **La provenance s'arrête au tour.** Le code sait qui a ouvert le tour, pas ce que le bot y a lu. Une page web lue pendant un tour ordinaire donne un fait `agent`.
-- **La qualité des souvenirs n'est pas mesurée.** Les tests prouvent les règles avec un modèle simulé, pas le jugement d'un vrai modèle.
+- **La qualité des souvenirs est à peine mesurée.** Une seule histoire simulée d'un mois a été relue par de vrais modèles ([résultat](research/2026-12-29-agent-persistant.md#essai-dun-mois-simulé)). Les tests automatiques prouvent les règles, pas le jugement du modèle.
 - Une revue relit 1 440 faits au plus.
 - Pas encore de connecteur Slack, Telegram ou Gmail.
 - Huit bots au plus.

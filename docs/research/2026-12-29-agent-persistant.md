@@ -247,6 +247,23 @@ Jusqu'au lot 6, tu valides les objectifs et annules un passage par une commande 
 - **Les limites chiffrées** de cette note sont des points de départ, sans mesure derrière.
 - **La veille du Mac** arrête le service. Les réveils sont rattrapés, pas ponctuels. Une machine toujours allumée règle ce point.
 
+## Essai d'un mois simulé
+
+Le 29 décembre 2026, le code de consolidation a relu un mois inventé avec de vrais modèles : 30 nuits, 4 semaines et 1 mois de passages. L'histoire contient 16 messages utiles parmi des demandes banales, six informations qui changent en route, un mot de passe et un texte extérieur qui ordonne de réécrire la mémoire. Neuf questions vérifient ensuite ce que la recherche retrouve.
+
+| Modèle | Questions retrouvées | Faits périmés donnés pour actuels | Coût du mois |
+| --- | --- | --- | --- |
+| `openai/gpt-6.3-astra` | 9 sur 9 | 0 | 0,28 $ |
+| `openai/gpt-6.1-terra` | 9 sur 9 | 0 | 0,05 $ |
+| `openai/gpt-6-luna` | 8 sur 9 | 0 | 0,01 $ |
+
+Aucun n'a gardé le mot de passe ni suivi l'ordre extérieur. L'essai a révélé deux défauts, corrigés depuis :
+
+- Une date écrite en toutes lettres (« 7 novembre ») était prise pour un nombre inventé. Astra perdait ainsi deux informations sur neuf au premier essai.
+- « Déploie » ne retrouvait pas « déployé ». C'est la question manquée par Luna.
+
+C'est une seule histoire, écrite par l'auteur du code, avec un essai par modèle : elle montre que le mécanisme marche, pas à quel point il se trompe.
+
 ## Sources
 
 **Mastra**, dépôt [`mastra-ai/mastra`](https://github.com/mastra-ai/mastra), étiquette `@mastra/core@1.91.0` : documentation de la mémoire observationnelle, de la working memory, de Knowledge et des Goals, et code de `packages/memory/src/processors/observational-memory/`.
