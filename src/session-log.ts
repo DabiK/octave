@@ -42,6 +42,7 @@ export interface SessionInspection {
   identity: SessionIdentity; status: FinalStatus | "active" | "stale" | "crashed" | "log_error";
   activity: string; heartbeatAt: string | null; incompleteTail: boolean; loggingError: boolean;
   workers: Record<string, Record<string, unknown>>; events: SessionEvent[];
+  lastUserMessageAt?: string;
 }
 
 export function sessionLogRoot(cwd = process.cwd(), environment = process.env): string {
@@ -528,7 +529,7 @@ export async function inspectSession(root: string, id: string, options: { worker
   try { presence = JSON.parse(readFileSync(join(directory, "presence.json"), "utf8")); } catch { /* Incomplete presence is uncertain. */ }
   const workers: Record<string, Record<string, unknown>> = {};
   const events: SessionEvent[] = [];
-  let finalStatus: FinalStatus | undefined, incompleteTail = false;
+  let finalStatus: FinalStatus | undefined, incompleteTail = false, lastUserMessageAt: string | undefined;
   const input = createReadStream(join(directory, "events.jsonl"));
   let lastByte: number | undefined;
   input.on("data", chunk => { const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk; lastByte = bytes.at(-1); });
@@ -558,6 +559,7 @@ export async function inspectSession(root: string, id: string, options: { worker
       if (event.type === "agent_settled") Object.assign(worker, event.data);
       worker.lastEvent = event.type; worker.updatedAt = event.at;
     }
+    if (event.type === "user_message" && (event.agentId ?? "main") === "main" && typeof event.at === "string") lastUserMessageAt = event.at;
     if (event.type === "session_finished" && ["finished", "error", "cancelled"].includes(String(event.data.status))) finalStatus = event.data.status as FinalStatus;
     const matches = !options.worker || event.agentId === options.worker || workers[event.agentId ?? ""]?.name === options.worker;
     if (matches && tail) { events.push(event); if (events.length > tail) events.shift(); }
@@ -582,7 +584,8 @@ export async function inspectSession(root: string, id: string, options: { worker
   }
   const selectedWorkers = Object.fromEntries(Object.entries(workers).filter(([key, worker]) => !options.worker || key === options.worker || worker.name === options.worker));
   if (options.worker && !Object.keys(selectedWorkers).length) throw new Error("Worker not found in this session.");
-  return { identity, status, activity: presence.activity ?? "unknown", heartbeatAt: presence.at ?? null, incompleteTail, loggingError, workers: selectedWorkers, events };
+  return { identity, status, activity: presence.activity ?? "unknown", heartbeatAt: presence.at ?? null, incompleteTail, loggingError, workers: selectedWorkers, events,
+    ...(lastUserMessageAt ? { lastUserMessageAt } : {}) };
 }
 
 export async function listSessions(root: string): Promise<SessionInspection[]> {

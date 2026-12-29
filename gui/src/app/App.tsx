@@ -58,8 +58,8 @@ function useSidebarChanges(store: Store) {
   const [, redraw] = useState(0);
   useLayoutEffect(() => {
     const snapshot = () => {
-      const { session, title } = store.state;
-      return [store.connection.phase, session?.id, session?.cwd, session?.activity, session?.resumedFrom, title];
+      const { session, title, lastUserMessageSeq } = store.state;
+      return [store.connection.phase, session?.id, session?.cwd, session?.activity, session?.resumedFrom, title, lastUserMessageSeq];
     };
     let last = snapshot();
     return store.page.subscribe(() => {
@@ -128,9 +128,10 @@ export function App(props: Props) {
       if (request === homeRequest.current) setHomeError(cause instanceof Error ? cause.message : "Launcher unavailable.");
     });
   };
-  // Liste des sessions relue à l'ouverture et à chaque fin de tour : une nouvelle session apparaît sans recharger.
+  // Refresh on user messages without waiting for a reply, and on activity changes for launcher status.
   const turn = state.session?.activity === "turn";
-  useEffect(() => { if (!turn || !home || listing?.source !== launcher) readHome(); }, [launcher, turn]);
+  const lastUserMessageSeq = connection.phase === "live" ? state.lastUserMessageSeq : undefined;
+  useEffect(() => { readHome(); }, [launcher, turn, lastUserMessageSeq]);
   const openHome = () => { navigate({ page: "home" }); readHome(); };
   // Sans projet, la page n'a pas de session à montrer : toute adresse qui y mène demande un dossier.
   const waiting = home?.choosing && (route.page === "root" || (route.page === "session" && route.sessionId === sessionId));

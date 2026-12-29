@@ -140,6 +140,44 @@ Fonctionnalité: Sessions dans la barre latérale
     Alors la session passée montre la cellule 1 « interrupted » et la délégation à « testeur »
     Et aucun panneau de session n'est ouvert
 
+  Scénario: une session ouverte garde sa place jusqu'à l'envoi d'un message
+    Étant donné une autre session « Revue du parseur » servie par un second moteur du lanceur
+    Et la session de la page « Audit du dépôt »
+    Et les journaux des sessions ouvertes sont listés par le lanceur
+    Et la session « Revue du parseur » retient sa prochaine réponse
+    Et l'interface ouverte sur la session
+    Alors la liste des sessions montre dans le dossier de la page :
+      | Audit du dépôt   |
+      | Revue du parseur |
+    Quand j'ouvre la session « Revue du parseur » dans la liste des sessions
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Et la liste des sessions montre dans le dossier de la page :
+      | Audit du dépôt   |
+      | Revue du parseur |
+    Quand j'envoie le message « Ajoute les tests »
+    Alors la liste des sessions montre dans le dossier de la page :
+      | Revue du parseur |
+      | Audit du dépôt   |
+
+  Scénario: ouvrir une session d'un autre dossier ne fait pas remonter son dossier
+    Étant donné une session « Revue du parseur » ouverte dans le dossier « parseur »
+    Et la session de la page « Audit du dépôt »
+    Et les journaux des sessions ouvertes sont listés par le lanceur
+    Et l'interface ouverte sur la session
+    Alors la liste des sessions range les dossiers dans cet ordre :
+      | dossier de la page |
+      | parseur           |
+    Quand je déplie le dossier « parseur » dans la liste des sessions
+    Et j'ouvre la session « Revue du parseur » dans la liste des sessions
+    Alors l'onglet est en direct sur la session « Revue du parseur »
+    Et la liste des sessions range les dossiers dans cet ordre :
+      | dossier de la page |
+      | parseur           |
+    Quand j'envoie le message « Ajoute les tests »
+    Alors la liste des sessions range les dossiers dans cet ordre :
+      | parseur           |
+      | dossier de la page |
+
   Scénario: la barre latérale ne contient que les sessions
     Étant donné la session de la page « Audit du dépôt », où le worker « lecteur » a lancé le worker « vérificateur »
     Et ces sessions connues du lanceur :
@@ -147,6 +185,7 @@ Fonctionnalité: Sessions dans la barre latérale
       | Ancienne     | dossier de la page | 2026-11-01 | passée  |
       | Autre moteur | dossier de la page | 2026-11-20 | ouverte |
       |              | dossier de la page | 2026-11-10 | passée  |
+    Et les journaux des sessions ouvertes sont listés par le lanceur
     Et l'interface ouverte sur la session
     Alors la liste des sessions montre dans le dossier de la page :
       | Audit du dépôt           |
@@ -198,7 +237,7 @@ Fonctionnalité: Sessions dans la barre latérale
     Alors la session passée « Écrire les tests de reprise » montre la réponse « Tests écrits. »
     Et la liste des sessions montre 16 sessions dans le dossier « carnet », dont « Écrire les tests de reprise »
 
-  Scénario: la barre latérale range les sessions par dossier, le dossier de la page en tête
+  Scénario: la barre latérale range les sessions par dossier et déplie le dossier de la page
     Étant donné la session de la page « Audit du dépôt »
     Et ces sessions connues du lanceur :
       | session          | dossier            | début      | réponse          |
@@ -207,6 +246,7 @@ Fonctionnalité: Sessions dans la barre latérale
       | Compaction       | dossier de la page | 2026-12-02 |                  |
       | Vieille maquette | site               | 2026-11-20 | Maquette rendue. |
     Et le dossier « vide », ouvert le 2026-12-03 sans session
+    Et les journaux des sessions ouvertes sont listés par le lanceur
     Et l'interface ouverte sur la session
     Alors la liste des sessions range les dossiers dans cet ordre :
       | dossier de la page |
