@@ -56,7 +56,7 @@ import type { BotSummary } from "../protocol/bots.ts";
 import { BotPanel } from "../pages/bot/BotPanel.tsx";
 import { Door } from "../pages/bot/Door.tsx";
 import { NewBot } from "../pages/bot/NewBot.tsx";
-import { BotPanelButton, BotTitle } from "../components/bots/BotTitle.tsx";
+import { BotMenu, BotPanelButton, BotTitle } from "../components/bots/BotTitle.tsx";
 
 interface Props {
   generation: number; engine: string; initialSession?: string; matched: boolean; store: Store; client: EngineClient; launcher?: Launcher;
@@ -92,7 +92,7 @@ export function App(props: Props) {
   const route = usePageRoute(matched, state.session?.id);
   const sessionId = state.session?.id ?? initialSession;
   const door = useBotDoor(route, bots, launcher, sessionId, connection.phase), { bot, panel } = door;
-  const ofBot = !!sessionId && Object.hasOwn(bots.state.sessions, sessionId);
+  const owner = sessionId && Object.hasOwn(bots.state.sessions, sessionId) ? bots.state.sessions[sessionId] : undefined;
   const [signIn, setSignIn] = useState<{ generation: number; start: OnboardingStep }>();
   const onboarding = signIn?.generation === generation ? signIn.start : undefined;
   // La bienvenue ne se propose qu'une fois : remise à plus tard, elle ne couvre pas la session suivante, servie par un autre moteur.
@@ -118,9 +118,9 @@ export function App(props: Props) {
     const collection = sessionCollection(listing.data, sessionId);
     const row = listing.data[collection]?.find(item => item.id === sessionId);
     // Le dossier propre à un bot n'est pas celui d'une prochaine session.
-    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: ofBot ? undefined : state.session?.cwd || row?.folder,
+    return { ...listing.data, choosing: undefined, currentSession: sessionId, currentName: row?.name, current: owner ? undefined : state.session?.cwd || row?.folder,
       currentCollection: collection === "sessions" ? undefined : collection };
-  }, [listing, launcher, sessionId, state.session?.cwd, withoutProject, ofBot]);
+  }, [listing, launcher, sessionId, state.session?.cwd, withoutProject, owner]);
   // Ne retenir que les brouillons de fichiers non enregistrés, en mémoire dans cet onglet.
   const drafts = useRef(new Map<string, Map<string, FileDraft>>());
   const fileDrafts = useMemo(() => (sessionId && drafts.current.get(sessionId)) || new Map<string, FileDraft>(), [sessionId]);
@@ -181,6 +181,7 @@ export function App(props: Props) {
   useEffect(() => bot ? bots.follow(bot.id) : undefined, [bots, bot?.id]);
   const known = bot && bots.state.details[bot.id], wakeNames = useMemo(() => wakeNamesOf(known), [known]);
   const botTools = bot && <BotTitle bot={bot} bots={bots.state.bots} zone={bots.state.details[bot.id]?.settings.timezone} onOpen={id => openBot(id)} onNew={newBot} />;
+  const botMenu = !bot && launcher && bots.state.phase === "ready" && <BotMenu bots={bots.state.bots} onOpen={id => openBot(id)} onNew={newBot} />;
   const botOpener = bot && !panel && <BotPanelButton refer={botButton} bot={bot} onOpen={() => openPanel({ view: botPanel.last() })} />;
   const pastId = route.page === "session" && route.sessionId !== sessionId ? route.sessionId : undefined;
   const selected = route.page === "root" || (route.page === "session" && !pastId);
@@ -205,7 +206,7 @@ export function App(props: Props) {
       {sidebar && !onboarding && !introduction && !sidebarCollapsed && <SidebarResizer control={sidebar} />}
       <div class={`stage${bot && panel && !onboarding ? " with-panel" : ""}`}>
       <WakeNames.Provider value={wakeNames}>
-      <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} botPage={botPage} botTools={botTools} botOpener={botOpener} route={route} home={home} homeError={homeError} readHome={readHome}
+      <Workspace key={generation} fileDrafts={fileDrafts} {...props} bot={bot} owner={owner} botPage={botPage} botTools={botTools} botOpener={botOpener || botMenu} route={route} home={home} homeError={homeError} readHome={readHome}
         onboarding={onboarding} setOnboarding={start => setSignIn(start && { generation, start })}
         offered={offered} justSetUp={justSetUp} onSetUp={() => { setJustSetUp(true); setTip(1); if (launcher) openHome(); }}
         tip={tip} setTip={setTip} onIntroduction={openIntroduction} onCloseIntroduction={() => navigate(left.current)} />
@@ -222,7 +223,9 @@ export function App(props: Props) {
 
 /** Le remplacement de cette seule sous-arborescence démonte les effets, panneaux et widgets du moteur. */
 function Workspace({ engine, initialSession, store, client, launcher, theme, detailWidth, widgetScale, route, home, homeError,
-  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, botPage, botTools, botOpener }: Props & {
+  readHome, onboarding, setOnboarding, offered, justSetUp, onSetUp, tip, setTip, onIntroduction, onCloseIntroduction, fileDrafts, bot, owner, botPage, botTools, botOpener }: Props & {
+  /** Bot à qui appartient la conversation du moteur affiché, quelle que soit la page montrée. */
+  owner?: string;
   /** Bot dont l'adresse montre la conversation, avec de quoi remplir l'en-tête ; `botPage` tient sa place tant qu'elle n'est pas ouverte. */
   bot?: BotSummary; botPage?: ComponentChildren; botTools?: ComponentChildren; botOpener?: ComponentChildren;
   fileDrafts: Map<string, FileDraft>;
@@ -423,7 +426,7 @@ function Workspace({ engine, initialSession, store, client, launcher, theme, det
                   {tip === 1 && state.cellCount > 0 && <Tip number={1} onEnd={endTips} onNext={() => { setTip(2); openView("variables", "main"); }} />}
                   {tip === 3 && <Tip number={3} onEnd={endTips} onNext={endTips} />}
                   <AgentCapsule key={sessionId} state={state} onOpen={() => openAgents()} />
-                  <Composer key={sessionId} onBtw={() => openView("btw")} engine={engine} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
+                  <Composer key={sessionId} onBtw={() => openView("btw")} engine={engine} bot={owner} state={state} connection={connection} client={client} onSteered={text => store.steered(text)} takeReturnedSteers={() => store.takeReturnedSteers()}
                     takeDrafts={() => store.takeDrafts()} />
                 </Boundary>
               )}

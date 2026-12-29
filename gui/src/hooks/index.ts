@@ -56,9 +56,12 @@ const write = (key: string, value: string): void => {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* Stockage indisponible : le brouillon reste en mémoire. */ }
 };
 
-/** Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. */
-export function useDraft(sessionId: string | undefined): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
-  const key = `octave:brouillon:${sessionId ?? ""}`;
+/**
+ * Brouillon gardé par session dans le navigateur : il survit à une coupure et à un rechargement. Celui de la conversation d'un bot est gardé
+ * par bot : chaque relance de son moteur ouvre une nouvelle session.
+ */
+export function useDraft(sessionId: string | undefined, bot?: string): { value: string; set(value: string): void; forget(): void; show(value: string): void; restore(message: string): void } {
+  const own = `octave:brouillon:${sessionId ?? ""}`, key = bot ? `octave:brouillon:bot:${bot}` : own;
   const [value, setValue] = useState(() => read(key));
   const typed = useRef(value);
   const deferred = useRef("");
@@ -73,16 +76,23 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
     }
   }, [value, key]);
   // Un texte écrit avant de connaître la session (moteur injoignable au chargement) suit la session au lieu d'être effacé.
-  useEffect(() => { if (typed.current) write(key, typed.current); else setValue(read(key)); }, [key]);
-  return {
+  useEffect(() => {
+    const kept = read(key), left = key === own ? "" : read(own);
+    // La page apprend parfois après coup que cette session est celle d'un bot : ce qui vient d'être écrit rejoint le brouillon du bot.
+    if (left) write(own, "");
+    if (!typed.current) { setValue(kept || left); if (!kept && left) write(key, left); }
+    else if (key !== own && kept && kept !== typed.current) draft.restore(kept);
+    else write(key, typed.current);
+  }, [key]);
+  const draft = {
     value,
-    set(next) { typed.current = next; setValue(next); write(key, next); },
+    set(next: string) { typed.current = next; setValue(next); write(key, next); },
     /** Vide la zone de saisie sans oublier le texte : il reste gardé tant que le moteur n'a pas accusé réception. */
-    show(next) { typed.current = next; setValue(next); },
+    show(next: string) { typed.current = next; setValue(next); },
     /** Le message est arrivé : seul ce qui a été écrit depuis reste gardé. */
     forget() { write(key, typed.current); },
     /** Le message n'est pas parti : il revient devant ce qui a été écrit depuis. */
-    restore(message) {
+    restore(message: string) {
       if (parseSlash(typed.current)?.name === "btw") {
         deferred.current = restoredDraft(message, deferred.current);
         return;
@@ -93,6 +103,7 @@ export function useDraft(sessionId: string | undefined): { value: string; set(va
       write(key, next);
     },
   };
+  return draft;
 }
 
 /**

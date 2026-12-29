@@ -107,7 +107,7 @@ function show(next: ReturnType<typeof prepare>, initialSession?: string, matched
 
 // Préparer le prochain fil hors écran. Aucun événement n'atteint l'ancien store.
 // Une navigation concurrente ou une connexion en échec laisse la page utilisable.
-const switchSession: OpenSession = async (link, replace, id, signal, remember) => {
+const switchSession: OpenSession = async (link, replace, id, signal, remember, bot) => {
   const target = new URL(link);
   const route = parseRoute(target.pathname, target.search);
   const openingKey = /^#cle=([0-9a-f]{64})$/.exec(target.hash)?.[1];
@@ -144,7 +144,9 @@ const switchSession: OpenSession = async (link, replace, id, signal, remember) =
     }
     // La conversation d'un bot s'ouvre derrière son panneau : garder la vue que la personne y lit à cet instant.
     const here = replace ? parseRoute(location.pathname, location.search) : undefined;
-    if (here?.page === "bot") bots.opened(here.bot, route.sessionId);
+    if (bot) bots.opened(bot, route.sessionId);
+    // La personne a choisi un autre bot entre-temps : sa page reste.
+    if (bot && here?.page === "bot" && here.bot !== bot) return;
     const address = here?.page === "bot" ? formatRoute(talkRoute(route.sessionId, here.panel)) : target.pathname + target.search;
     if (replace) history.replaceState(history.state, "", address);
     else history.pushState(null, "", address);

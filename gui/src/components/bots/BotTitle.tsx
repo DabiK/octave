@@ -21,6 +21,21 @@ export function BotTitle({ bot, bots, zone, onOpen, onNew }: { bot: BotSummary; 
   );
 }
 
+/** Dans une fenêtre étroite, sans barre latérale : ouvre ou crée un bot depuis l'en-tête d'une session ordinaire. */
+export function BotMenu({ bots, onOpen, onNew }: { bots: readonly BotSummary[]; onOpen(bot: string): void; onNew(): void }) {
+  const waiting = bots.reduce((sum, bot) => sum + bot.waiting, 0);
+  return (
+    <span class="icon-btn bot-menu" title="Bots">
+      <BotMark id="bots" size={18} />{waiting > 0 && <span class="badge due" aria-hidden="true">{waiting}</span>}
+      <select class="bot-switch" aria-label="Open a bot" value="" onChange={event => { const { value } = event.currentTarget; event.currentTarget.value = ""; if (value === "+") onNew(); else if (value) onOpen(value); }}>
+        <option value="" disabled>Bots</option>
+        {bots.map(item => <option key={item.id} value={item.id}>{item.name}{item.waiting ? ` (${item.waiting})` : ""}</option>)}
+        <option value="+">New bot…</option>
+      </select>
+    </span>
+  );
+}
+
 /** Ouvre le panneau du bot. Ce qui attend une décision s'y voit sans l'ouvrir. */
 export function BotPanelButton({ bot, onOpen, refer }: { bot: BotSummary; onOpen(): void; refer?: { current: HTMLButtonElement | null } }) {
   return <button type="button" ref={refer} class="icon-btn panel-open bot-panel-open" aria-label={`Open bot panel${bot.waiting ? `, ${plural(bot.waiting, "decision")} for you` : ""}`} title="Memory, goals, automations, settings" onClick={onOpen}>

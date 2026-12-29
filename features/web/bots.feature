@@ -176,3 +176,54 @@ Fonctionnalité: Bots persistants
     Et l'interface ouverte sur la session
     Quand j'ouvre l'adresse d'un bot qui n'existe plus
     Alors la page dit que cette adresse est inconnue
+
+  Scénario: un nom pris ne se distingue ni par la casse ni par les espaces
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Quand je demande un nouveau bot
+    Et je crée le bot « nestor  »
+    Alors la création répond « A bot is already named nestor. »
+
+  Scénario: sans aucun bot, la page ne garde pas de connexion
+    Étant donné un service sans aucun bot
+    Et l'interface ouverte sur la session
+    Alors la page interroge le service des bots sans rien laisser en attente
+    Quand j'accepte l'invitation à créer un premier bot
+    Et je crée le bot « Iris »
+    Alors la page attend le prochain changement auprès du service des bots
+
+  Scénario: un message en cours de saisie suit le bot quand son moteur redémarre
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand je garde le brouillon « Prépare la liste des hôtes. » dans la session
+    Et le service relance le moteur du bot « Nestor »
+    Alors la conversation du bot « Nestor » se rouvre sur une nouvelle session
+    Et la zone de saisie contient « Prépare la liste des hôtes. »
+    Quand je recharge la page du bot
+    Alors la zone de saisie contient « Prépare la liste des hôtes. »
+
+  Scénario: ouvrir un autre bot pendant qu'un premier redémarre ne ramène pas au premier
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et le bot « Iris » qui vient d'être créé
+    Et le bot « Iris » est arrêté
+    Et l'interface ouverte sur la session
+    Quand j'ouvre le bot « Nestor »
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand j'ouvre le bot « Iris » pendant que celui du bot « Nestor » redémarre
+    Alors la conversation est remplacée par « Iris is stopped. »
+    Et la page n'a pas rouvert le bot « Nestor » d'elle-même
+    Et la conversation est remplacée par « Iris is stopped. »
+
+  Scénario: dans une fenêtre étroite, une session ordinaire mène aux bots
+    Étant donné le bot « Nestor » qui travaille depuis deux semaines
+    Et l'interface ouverte sur la session
+    Et la fenêtre passe à 420 pixels de large
+    Quand je choisis le bot « Nestor » dans l'en-tête de la session
+    Alors la conversation du bot « Nestor » est ouverte
+    Quand je reviens en arrière dans le navigateur
+    Et je demande un nouveau bot dans l'en-tête de la session
+    Et je crée le bot « Iris »
+    Alors la conversation du bot « Iris » est ouverte
+    Et la page elle-même ne défile pas : rien ne dépasse de la fenêtre

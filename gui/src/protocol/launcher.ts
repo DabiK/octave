@@ -112,7 +112,7 @@ export interface Launcher {
   pickFolder(signal?: AbortSignal): Promise<string | undefined>;
 }
 
-export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void) => void | Promise<void>;
+export type OpenSession = (link: string, replace: boolean, engine: string, signal: AbortSignal, remember: () => void, bot?: string) => void | Promise<void>;
 
 export function createLauncher(secret: string, navigate: OpenSession, begin = () => new AbortController().signal): Launcher {
   const post = async (path: string, body: object, signal?: AbortSignal) => {
@@ -130,7 +130,7 @@ export function createLauncher(secret: string, navigate: OpenSession, begin = ()
       const reply = await bots.call({ action: "open", bot }, signal).catch(cause => { if (!signal.aborted) throw cause; });
       if (signal.aborted || !reply) return;
       if (!sessionLink(reply.link)) throw new Error("Invalid launcher response.");
-      await navigate(reply.link, true, reply.engine, signal, () => {});
+      await navigate(reply.link, true, reply.engine, signal, () => {}, bot);
     },
     project: {
       list: path => project("list", { path }),

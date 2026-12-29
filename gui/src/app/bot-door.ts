@@ -67,10 +67,10 @@ export function useBotDoor(route: Route, bots: BotsStore, launcher: Launcher | u
   const waited = useRef(false);
   const asleep = !bot || bot.state === "stopped", up = bot?.state === "idle" || bot?.state === "working";
   useEffect(() => {
+    // Une autre adresse remplace l'ouverture en cours : elle ne ramènera pas la page au bot qu'on vient de quitter.
+    if (opening.current && opening.current !== door) { attempt.current++; opening.current = undefined; setBusy(false); closed.current = fell.current = false; }
     if (!door) {
       attempt.current++;
-      opening.current = undefined;
-      setBusy(false);
       // Y revenir ensuite est un geste de la personne : il peut relancer un bot tombé.
       if (waited.current) waited.current = fell.current = false;
       return;
