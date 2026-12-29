@@ -19,7 +19,7 @@ Then("le logo est dessiné en points clairs", async function (this: OctaveWorld)
 });
 
 Then("le logo du fond reste dessiné sans bouger", async function (this: OctaveWorld) {
-  // Il ralentit avant de s'arrêter, puis ne repart pas tant que le tour dure.
+  // Une première image peut tomber pendant que la page s'installe.
   await expect.poll(() => particles(this).watchLogo(), { timeout: 8000 }).toEqual({ drawn: true, moved: false });
   expect(await particles(this).watchLogo()).toEqual({ drawn: true, moved: false });
 });

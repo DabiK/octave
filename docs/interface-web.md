@@ -128,7 +128,7 @@ La rubrique Apparence des réglages choisit le thème : Système (par défaut, s
 
 Le logo d’Octave est dessiné en points derrière la page : en clair au centre de l’accueil et sur le premier écran de lancement, très pâle derrière le texte courant. Il bouge doucement et ses points s’écartent sous la souris. Pendant un tour, il pâlit et ralentit, pour que rien de grand ne s’agite derrière la réponse. Il s’arrête après 40 secondes sans geste et repart au geste suivant.
 
-Quelques points accompagnent un clic, une frappe, un nouveau message envoyé depuis cette fenêtre et un changement de vue, puis s’effacent en moins d’une seconde. Les réglages s’ouvrent sans eux. De petits dessins animés signalent ce qui travaille : session, cellule ouverte, agent. Les particules sont décoratives : elles ne reçoivent aucun clic, n’ont pas de nom pour un lecteur d’écran et ne portent aucune information absente du texte.
+Quelques points accompagnent un clic, une frappe, un nouveau message envoyé depuis cette fenêtre et un changement de vue, puis s’effacent en moins d’une seconde. Les réglages s’ouvrent sans autre effet que celui du clic. De petits dessins animés signalent ce qui travaille : session, cellule ouverte, agent. Les particules sont décoratives : elles ne reçoivent aucun clic, n’ont pas de nom pour un lecteur d’écran et ne portent aucune information absente du texte.
 
 Si le système demande moins d’animations, tout est dessiné sans bouger et un clic ne lâche rien. En contraste forcé, rien n’est dessiné.
 

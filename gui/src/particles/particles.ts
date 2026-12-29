@@ -1,7 +1,7 @@
 // Dessin des particules sur deux canvas fixes : le logo derrière la page, les grains au-dessus. Rien ici ne reçoit de clic,
 // ne lit le contenu d'une session ni ne décide de quoi que ce soit : la page est la même sans particules.
 import { logoCloud } from "./cloud.ts";
-import { FLIGHT, HUSH, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, stir, sweep, swim, travel } from "./motion.ts";
+import { FLIGHT, HUSH, PART, RIPPLE, ROLES, burst, carry, dice, drift, ease, lift, midway, pace, part, ripple, stir, sweep, swim, travel } from "./motion.ts";
 import type { Box, Grain, Mark, Place, Role } from "./motion.ts";
 
 /**
@@ -77,7 +77,7 @@ function createParticles() {
     if (still()) { from = to = target; since = -FLIGHT; }
     else if (follows) to = target;
     else {
-      from = to.opacity ? midway(from, to, (now - since) / FLIGHT) : { ...target, opacity: 0 };
+      from = to.opacity ? midway(from, to, (now - since) / FLIGHT, calm) : { ...target, opacity: 0 };
       to = target;
       since = now;
       // Pendant un tour ou autour d'une vue sobre, rien de grand ne traverse la page.
@@ -94,7 +94,7 @@ function createParticles() {
     sway = ease(sway, ROLES[shown?.role ?? "back"].sway, elapsed);
     phase += rate * elapsed / 1000;
     // La souris n'écarte les points que tant que le logo nage : posée sur une page délaissée, elle ne la fait plus redessiner.
-    // Les points la suivent avec un peu de retard, pour qu'un geste vif ne les fasse pas sauter.
+    // L'écart la suit avec un peu de retard au lieu d'être collé à elle.
     mouse.x = mouse.on > 0 ? ease(mouse.x, mouse.toX, elapsed, 110) : mouse.toX;
     mouse.y = mouse.on > 0 ? ease(mouse.y, mouse.toY, elapsed, 110) : mouse.toY;
     mouse.on = ease(mouse.on, goal(now) ? mouse.goal : 0, elapsed, 180);
@@ -109,7 +109,7 @@ function createParticles() {
       swim(mark, point, phase, sway);
       travel(mark, point, rank, from, to, progress, calm);
       if (mark.opacity <= 0.003) continue;
-      if (mouse.on > 0) part(mark, mouse.x, mouse.y, 20 * mouse.on);
+      if (mouse.on > 0) part(mark, mouse.x, mouse.y, PART * mouse.on);
       for (const wave of waves) ripple(mark, wave.x, wave.y, now - wave.at);
       pen.globalAlpha = Math.min(1, mark.opacity * dim * (1 + 0.3 * Math.sin(phase * 1.6 + point.order * 40)));
       const size = (point.glow > 0.93 ? 1.3 : 0.95) * scale;
@@ -161,9 +161,10 @@ function createParticles() {
       const cloud = logoCloud(), count = Math.min(cloud.length, Math.floor(width * height * 0.3));
       for (let i = 0; i < count; i++) {
         const point = cloud[i]!;
-        stir(mark, point, time);
-        // Sans mouvement, la lueur s'arrêterait sur un seul bras : le logo est éclairé en entier.
-        pen.globalAlpha = still() ? 0.4 + 0.6 * point.glow : mark.opacity;
+        // Sans mouvement, la lueur s'arrêterait sur un seul bras : le logo est éclairé en entier et garde sa forme.
+        if (still()) { swim(mark, point, 0, 0); mark.opacity = 0.4 + 0.6 * point.glow; }
+        else stir(mark, point, time);
+        pen.globalAlpha = mark.opacity;
         pen.fillRect(width / 2 + mark.x * width * 1.04, height / 2 + mark.y * height * 1.04, 0.75 * scale, 0.75 * scale);
       }
     }

@@ -46,7 +46,7 @@ export class ParticlesView {
     return { before: spot.lit, after: (await count(spot)).lit };
   }
 
-  /** Éclat total du logo le plus faible des `duration` prochaines millisecondes, rapporté à celui qu'il a à la fin, une fois posé. */
+  /** Éclat total du logo le plus faible des `duration` millisecondes qui suivent le prochain clic, rapporté à celui qu'il a à la fin, une fois posé. */
   async dimmestLogo(duration: number): Promise<number> {
     return this.logo.evaluate(async (element, duration) => {
       const canvas = element as HTMLCanvasElement, light = () => {
@@ -55,6 +55,7 @@ export class ParticlesView {
         for (let i = 3; i < data.length; i += 4) sum += data[i]!;
         return sum;
       };
+      await new Promise(resolve => addEventListener("click", resolve, { once: true, capture: true }));
       const end = performance.now() + duration;
       let lowest = Infinity;
       while (performance.now() < end) {

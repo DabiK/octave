@@ -89,12 +89,21 @@ export function travel(mark: Mark, point: Point, rank: number, from: Place, to: 
   mark.opacity = shine * (before + (after - before) * e + fly * 0.12);
 }
 
-/** Place d'un logo parti de `from` vers `to` et interrompu en route : le trajet suivant en repart. */
-export function midway(from: Place, to: Place, progress: number): Place {
+/** Place d'un logo parti de `from` vers `to` et interrompu en route : le trajet suivant en repart. `calm` : il s'éteignait, sans voler. */
+export function midway(from: Place, to: Place, progress: number, calm: boolean): Place {
+  if (calm) {
+    // L'éclat moyen de points partis chacun à son heure : le logo ne se rallume pas d'un coup.
+    const place = progress < 0.5 ? from : to, parts = 9;
+    let light = 0;
+    for (let i = 0; i < parts; i++) light += Math.abs(1 - 2 * clamp((progress - 0.38 * i / (parts - 1)) / 0.62)) / parts;
+    return { ...place, opacity: place.opacity * light };
+  }
   const e = smooth(clamp(progress)), mix = (a: number, b: number) => a + (b - a) * e;
   return { x: mix(from.x, to.x), y: mix(from.y, to.y), size: mix(from.size, to.size), opacity: mix(from.opacity, to.opacity), share: e < 0.5 ? from.share : to.share };
 }
 
+/** Écart que la souris donne aux points du logo, en pixels. */
+export const PART = 20;
 /** Le logo s'écarte autour du pointeur, de `strength` pixels au plus. */
 export function part(mark: Mark, x: number, y: number, strength: number): void {
   const dx = mark.x - x, dy = mark.y - y, square = dx * dx + dy * dy, push = strength * Math.exp(-square / 7200) / (Math.sqrt(square) + 6);

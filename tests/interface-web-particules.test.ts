@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLICK, FLIGHT, HUSH, LULL, ROLES, burst, carry, drift, ease, pace, part, pileWidth, sow, stir, sweep, swim, travel } from "../gui/src/particles/motion.ts";
+import { CLICK, FLIGHT, HUSH, LULL, PART, ROLES, burst, carry, drift, ease, midway, pace, part, pileWidth, sow, stir, sweep, swim, travel } from "../gui/src/particles/motion.ts";
 import type { Grain, Mark, Place, Role } from "../gui/src/particles/motion.ts";
 
 const calm = { busy: false, asleep: false, reduced: false };
@@ -29,9 +29,9 @@ test("le logo nage au repos, ralentit pendant un tour et s'arrête fenêtre dél
 });
 
 test("les points s'écartent de la souris sans aller loin, et ceux qui en sont loin ne bougent pas", () => {
-  const push = (distance: number) => { const mark: Mark = { x: 100 + distance, y: 100, opacity: 1 }; part(mark, 100, 100, 20); return mark.x - 100 - distance; };
-  for (const distance of [1, 10, 30, 60, 120]) assert.ok(push(distance) > 0 && push(distance) <= 20, `à ${distance} pixels`);
-  assert.ok(push(20) > 8);
+  const push = (distance: number) => { const mark: Mark = { x: 100 + distance, y: 100, opacity: 1 }; part(mark, 100, 100, PART); return mark.x - 100 - distance; };
+  for (const distance of [1, 10, 30, 60, 120]) assert.ok(push(distance) > 0 && push(distance) <= PART, `à ${distance} pixels`);
+  assert.ok(push(20) > 12);
   assert.ok(push(300) < 0.01);
 });
 
@@ -75,6 +75,19 @@ test("pendant un tour, le logo change de vue sans rien faire traverser à l'écr
   // Hors d'un tour, les points volent d'une vue à l'autre.
   assert.ok(between(false) > 0);
   assert.ok(FLIGHT <= 1200);
+});
+
+test("un logo interrompu pendant qu'il s'éteint repart de l'éclat qu'il avait, là où il était", () => {
+  const from: Place = { x: 200, y: 300, size: 200, opacity: 0.2, share: 1 }, to: Place = { ...from, x: 1200 };
+  const mark: Mark = { x: 0, y: 0, opacity: 0 };
+  for (let progress = 0; progress <= 1.2; progress += 0.05) {
+    const again = midway(from, to, progress, true);
+    assert.ok(again.x === from.x || again.x === to.x, "jamais entre les deux vues");
+    let light = 0;
+    for (const [rank, point] of points.entries()) { swim(mark, point, 1, 0.06); travel(mark, point, rank / points.length, from, to, progress, true); light += mark.opacity / (0.45 + 0.55 * point.glow) / points.length; }
+    assert.ok(Math.abs(again.opacity - light) < 0.01, `à ${progress.toFixed(2)}, ${again.opacity} au lieu de ${light}`);
+  }
+  for (const [progress, place] of [[0, from], [1, to]] as const) assert.ok(Math.abs(midway(from, to, progress, true).opacity - place.opacity) < 1e-9);
 });
 
 test("un clic ne lâche que quelques grains pâles, courts et proches", () => {
