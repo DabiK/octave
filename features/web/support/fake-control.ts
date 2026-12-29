@@ -11,18 +11,20 @@ import type { OctaveWorld } from "./world.ts";
 
 type Connection = ProviderAccess["connection"];
 
-/** Catalogue du faux moteur : deux modèles ChatGPT, deux modèles Claude dont le proposé n'est pas le premier, un modèle OpenCode Go. */
+/** Catalogue du faux moteur : deux modèles ChatGPT, deux modèles Claude dont le proposé n'est pas le premier, un modèle OpenCode Go,
+ *  et un modèle OpenRouter, dont l'identifiant garde la marque et compte donc deux barres. */
 const MODELS: Omit<EngineSettings["models"][number], "connected">[] = [
   { id: "openai/gpt-essai", name: "Essai", provider: "openai", contextWindow: 400_000, suggested: true },
   { id: "openai/gpt-essai-pro", name: "Essai pro", provider: "openai", contextWindow: 400_000 },
   { id: "anthropic/claude-essai-1", name: "Claude Essai 1", provider: "anthropic", contextWindow: 200_000 },
   { id: "anthropic/claude-essai", name: "Claude Essai", provider: "anthropic", contextWindow: 1_000_000, suggested: true },
   { id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek Flash", provider: "opencode-go", contextWindow: 128_000, suggested: true },
+  { id: "openrouter/anthropic/claude-essai", name: "Anthropic: Claude Essai", provider: "openrouter", contextWindow: 1_000_000, suggested: true },
 ];
 /** Lien d'autorisation fictif, jamais ouvert par les scénarios. */
 export const AUTH_URL = "https://auth.exemple.test/autoriser";
-/** Point d'attente de la connexion à ChatGPT, ouvert par l'étape qui la fait aboutir. */
-export const AUTHORIZED = "autorisation ChatGPT";
+/** Point d'attente de la connexion à ChatGPT ou à GitHub Copilot, ouvert par l'étape qui la fait aboutir. */
+export const AUTHORIZED = "autorisation du fournisseur";
 
 export class FakeControl implements EngineControl {
   private readonly world: OctaveWorld;
@@ -148,7 +150,8 @@ export class FakeControl implements EngineControl {
   }
 
   async login(provider: string, interaction: AuthInteraction): Promise<void> {
-    interaction.notify({ state: "url", url: AUTH_URL });
+    // Comme GitHub : un code à recopier, sans retour du navigateur.
+    interaction.notify(provider === "github-copilot" ? { state: "code", url: AUTH_URL, code: "ABCD-1234" } : { state: "url", url: AUTH_URL });
     await this.world.engine.wait(AUTHORIZED);
     if (interaction.signal.aborted) throw new AgentRunError("Sign-in canceled.");
     this.connections[provider] = "oauth";

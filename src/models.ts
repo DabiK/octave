@@ -4,10 +4,16 @@ import type { Api, Model, ModelThinkingLevel, CredentialStore, AuthInteraction, 
   ClassifierApi, ClassifierContext, ClassifierModel, ClassifierOptions, ClassifierResult } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { AgentRunError } from "./agent-run.ts";
+import { CHATGPT_LOGINS } from "./model-auth.ts";
 import { ProviderUsageMeter, UsageEndpoint, meterStream } from "./provider-usage.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
 import { DEFAULT_PROVIDER_RETRY } from "./model-retry.ts";
@@ -19,7 +25,11 @@ export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 /** Modèle que `advise` interroge quand ni la session ni le lancement n'en choisissent un autre. */
 export const DEFAULT_ADVISOR_MODEL = "openai/gpt-6.2-sol";
 /** Modèle proposé à la première connexion d'un fournisseur. Une interface le montre et le laisse changer ; le moteur ne le choisit jamais seul. */
-export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"], string>> = { openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL };
+export const SUGGESTED_MODELS: Readonly<Record<(typeof PROVIDERS)[number]["id"], string>> = {
+  openai: "openai/gpt-6.2-sol", anthropic: "anthropic/claude-opus-5-6", "opencode-go": DEFAULT_MODEL,
+  openrouter: "openrouter/deepseek/deepseek-v4.1-flash", google: "google/gemini-4-argon", xai: "xai/grok-4.7", mistral: "mistral/mistral-large-4",
+  "github-copilot": "github-copilot/gpt-6.2-sol",
+};
 export const REQUESTED_THINKING_LEVEL = "max";
 export const EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -57,12 +67,7 @@ export interface ModelAccess {
   credentialVersion?(provider: string): string;
 }
 
-interface ModelEnvironment {
-  ANTHROPIC_API_KEY?: string;
-  OPENAI_API_KEY?: string;
-  OPENCODE_GO_API_KEY?: string;
-  OPENCODE_API_KEY?: string;
-}
+type ModelEnvironment = Partial<Record<(typeof KEY_ACCESS)[keyof typeof KEY_ACCESS]["env"][number], string>>;
 
 export interface ModelAccessCheck {
   state: "verified" | "unverified" | "denied" | "missing";
@@ -72,6 +77,8 @@ export interface ModelAccessCheck {
 export interface ManagedModelAccess extends ModelAccess {
   initialize(signal?: AbortSignal): Promise<void>;
   verifyAccess(model: Model<Api>, signal: AbortSignal): Promise<ModelAccessCheck>;
+  /** Fournisseurs que `login` accepte ; le mode ChatGPT en accepte moins. Absent : `LOGIN_PROVIDERS`. */
+  logins?: readonly string[];
   login(provider: string, interaction: AuthInteraction): Promise<void>;
   logout(provider: string, signal?: AbortSignal): Promise<void>;
   /** Enregistre une clé API dans le stockage Harness, pour les fournisseurs de méthode `key` : chez openai, elle remplacerait la connexion ChatGPT. */
@@ -100,29 +107,47 @@ export interface ProviderAccess {
 }
 /** Fournisseurs proposés aux interfaces. ChatGPT n'a qu'une entrée, `openai` ; `openai-codex` reste résolu pour les sessions qui le nomment. */
 export const PROVIDERS = [{ id: "openai", name: "ChatGPT", method: "oauth" }, { id: "anthropic", name: "Claude", method: "key" },
-  { id: "opencode-go", name: "OpenCode Go", method: "key" }] as const;
+  { id: "opencode-go", name: "OpenCode Go", method: "key" }, { id: "openrouter", name: "OpenRouter", method: "key" },
+  { id: "google", name: "Gemini", method: "key" }, { id: "xai", name: "Grok", method: "key" }, { id: "mistral", name: "Mistral", method: "key" },
+  { id: "github-copilot", name: "GitHub Copilot", method: "oauth" }] as const;
+/** Connexions par abonnement que `/login` ouvre. Le mode ChatGPT ne garde que `CHATGPT_LOGINS`. */
+export const LOGIN_PROVIDERS: readonly string[] = [...CHATGPT_LOGINS, "github-copilot"];
 
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
-/** Catalogue distant de chaque fournisseur : le lire vérifie une clé sans inférence. Une clé ne part jamais vers un autre fournisseur que le sien. */
-const CATALOGS: Record<string, { url: string; headers(key: string): Record<string, string>; denied: readonly number[] }> = {
-  openai: { url: "https://api.openai.com/v1/models", headers: bearer, denied: [401, 403] },
-  "opencode-go": { url: "https://opencode.ai/inference/go/openai/v1/models", headers: bearer, denied: [401, 403] },
+/**
+ * Accès par clé d'API : `env`, les variables lues par priorité, et `probe`, la lecture qui vérifie une clé sans inférence.
+ * `denied` liste les statuts qui refusent la clé. Une clé ne part jamais vers un autre fournisseur que le sien.
+ */
+const KEY_ACCESS = {
+  openai: { env: ["OPENAI_API_KEY"], probe: { url: "https://api.openai.com/v1/models", headers: bearer, denied: [401, 403] } },
+  "opencode-go": { env: ["OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"], probe: { url: "https://opencode.ai/inference/go/openai/v1/models", headers: bearer, denied: [401, 403] } },
   // 400 : clé valable pour toute l'organisation. Chaque appel devrait nommer un espace de travail, ce que Pi ne fait pas.
-  anthropic: { url: "https://api.anthropic.com/v1/models", headers: key => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }), denied: [400, 401, 403] },
-};
-async function probeCatalog(provider: string, key: string, signal: AbortSignal): Promise<"verified" | "unverified" | "denied"> {
-  const catalog = CATALOGS[provider];
-  if (!catalog) return "unverified";
-  const response = await fetch(catalog.url, { signal, redirect: "error", headers: catalog.headers(key) });
+  anthropic: { env: ["ANTHROPIC_API_KEY"], probe: { url: "https://api.anthropic.com/v1/models",
+    headers: (key: string) => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }), denied: [400, 401, 403] } },
+  // Le catalogue d'OpenRouter est public et répond 200 à n'importe quelle clé : seule la description de la clé la vérifie.
+  openrouter: { env: ["OPENROUTER_API_KEY"], probe: { url: "https://openrouter.ai/api/v1/key", headers: bearer, denied: [401, 403] } },
+  // Google et xAI répondent 400 à une clé inconnue.
+  google: { env: ["GEMINI_API_KEY"], probe: { url: "https://generativelanguage.googleapis.com/v1beta/models",
+    headers: (key: string) => ({ "x-goog-api-key": key }), denied: [400, 401, 403] } },
+  xai: { env: ["XAI_API_KEY"], probe: { url: "https://api.x.ai/v1/models", headers: bearer, denied: [400, 401, 403] } },
+  mistral: { env: ["MISTRAL_API_KEY"], probe: { url: "https://api.mistral.ai/v1/models", headers: bearer, denied: [401, 403] } },
+} as const;
+interface KeyAccess { env: readonly string[]; probe: { url: string; headers(key: string): Record<string, string>; denied: readonly number[] } }
+const keyAccess = (provider: string): KeyAccess | undefined => Object.hasOwn(KEY_ACCESS, provider) ? KEY_ACCESS[provider as keyof typeof KEY_ACCESS] : undefined;
+const providerName = (id: string): string => PROVIDERS.find(provider => provider.id === id)?.name ?? id;
+async function probeAccess(provider: string, key: string, signal: AbortSignal): Promise<"verified" | "unverified" | "denied"> {
+  const probe = keyAccess(provider)?.probe;
+  if (!probe) return "unverified";
+  const response = await fetch(probe.url, { signal, redirect: "error", headers: probe.headers(key) });
   void response.body?.cancel().catch(() => {});
-  return catalog.denied.includes(response.status) ? "denied" : response.ok ? "verified" : "unverified";
+  return probe.denied.includes(response.status) ? "denied" : response.ok ? "verified" : "unverified";
 }
 /** Jeton d'abonnement Claude : Pi le reconnaît à ce préfixe et passerait en mode abonnement, qu'Octave ne propose pas. */
 const subscriptionToken = (key: string) => key.includes("sk-ant-oat");
 /** Clé prête à l'emploi, ou refus : seuls les fournisseurs de méthode `key` en acceptent une. */
 function savedKey(provider: string, key: string): string {
   const accepted = PROVIDERS.filter(item => item.method === "key").map(item => item.id as string);
-  if (!accepted.includes(provider)) throw new AgentRunError(`Only ${accepted.join(" and ")} accept a saved key.`);
+  if (!accepted.includes(provider)) throw new AgentRunError(`Only ${new Intl.ListFormat("en").format(accepted)} accept a saved key.`);
   const value = key.trim();
   // Hors ASCII imprimable, la clé ne peut pas partir dans un en-tête.
   if (value.length < 12 || /[^\x21-\x7e]/.test(value)) throw new AgentRunError("Invalid API key.");
@@ -130,25 +155,35 @@ function savedKey(provider: string, key: string): string {
   return value;
 }
 
+/** Tarif par lot d'OpenRouter, servi par son API asynchrone : ces variantes ne sont pas proposées, mais un modèle nommé se résout. */
+const batchOnly = (model: Model<Api>) => model.provider === "openrouter" && model.id.endsWith(":batch");
+
 /** No global Pi/Codex auth is read. CLI callers explicitly supply the Harness store. */
 export function createModelAccess(environment: ModelEnvironment = {}, options: { credentials?: CredentialStore; account?(provider: string): string | undefined; login?: LoginOptions; oauthOnly?: boolean;
+  /** Modèles de chat que la connexion Copilot enregistrée ouvre ; `undefined` si elle ne les nomme pas. */
+  copilotModels?(): readonly string[] | undefined;
   /** Essais du transport de Pi et attente maximale qu'il accepte d'un `retry-after` ; par défaut `DEFAULT_PROVIDER_RETRY`. */
   retry?: Partial<ProviderRetry>;
   /** Pour les tests : transport et horloge du point d'usage d'OpenCode Go. */
   usage?: { fetch?: typeof fetch; now?: () => number } } = {}): ManagedModelAccess {
-  // Seuls ces noms sont transmis à Pi : ni jeton d'abonnement Claude, ni fédération d'identité.
+  // Seules ces clés sont transmises à Pi, sous le nom qu'il attend (le dernier de `env`) : ni jeton d'abonnement Claude, ni fédération d'identité.
   const claudeKey = environment.ANTHROPIC_API_KEY?.trim();
-  const keys: Record<string, string | undefined> = {
-    ANTHROPIC_API_KEY: claudeKey && !subscriptionToken(claudeKey) ? claudeKey : undefined,
-    OPENAI_API_KEY: environment.OPENAI_API_KEY?.trim() || undefined,
-    OPENCODE_API_KEY: environment.OPENCODE_GO_API_KEY?.trim() || environment.OPENCODE_API_KEY?.trim() || undefined,
-  };
+  const environmentKeys = Object.entries(KEY_ACCESS).flatMap(([provider, { env }]) => {
+    const key = env.map(name => environment[name]?.trim()).find(Boolean);
+    return key && !(provider === "anthropic" && subscriptionToken(key)) ? [{ provider, name: env.at(-1)!, key }] : [];
+  });
+  const keys = new Map<string, string>(environmentKeys.map(({ name, key }) => [name, key]));
   const models = createModels({ credentials: options.credentials,
-    authContext: { env: async name => keys[name], fileExists: async () => false } });
+    authContext: { env: async name => keys.get(name), fileExists: async () => false } });
   models.setProvider(openaiProvider());
   models.setProvider(openaiCodexProvider());
   models.setProvider(opencodeGoProvider());
   models.setProvider(anthropicProvider());
+  models.setProvider(openrouterProvider());
+  models.setProvider(googleProvider());
+  models.setProvider(xaiProvider());
+  models.setProvider(mistralProvider());
+  models.setProvider(githubCopilotProvider());
   // Lu à chaque appel : la ligne de commande fixe ce réglage après la création de l'accès.
   const retry = (): ProviderRetry => ({ ...DEFAULT_PROVIDER_RETRY, ...options.retry });
   const meter = new ProviderUsageMeter();
@@ -157,34 +192,42 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
   const renewed = (provider: string) => { meter.resetLimits(provider); versions.set(provider, (versions.get(provider) ?? 0) + 1); };
   // OpenAI n'a pas de point d'usage officiel documenté : seul OpenCode Go est interrogé.
   const goUsage = new UsageEndpoint({ ...options.usage, key: async signal => (await models.getAuth("opencode-go", { signal }))?.auth.apiKey });
-  const configured = new Set<string>([
-    ...(keys.OPENAI_API_KEY ? ["openai"] : []), ...(keys.OPENCODE_API_KEY ? ["opencode-go"] : []), ...(keys.ANTHROPIC_API_KEY ? ["anthropic"] : []),
-  ]);
+  const configured = new Set<string>(environmentKeys.map(({ provider }) => provider));
+  const logins = options.oauthOnly ? CHATGPT_LOGINS : LOGIN_PROVIDERS;
+  /** Modèles des fournisseurs connectés. Le compte Copilot n'en ouvre qu'une partie, que Pi range avec la connexion et relit à chaque renouvellement. */
+  const reachable = (): ((model: Model<Api>) => boolean) => {
+    const copilot = configured.has("github-copilot") ? options.copilotModels?.() : undefined;
+    return model => configured.has(model.provider) && (model.provider !== "github-copilot" || !copilot || copilot.includes(model.id));
+  };
   function requireAuth(provider: string): void {
-    if (!models.getProvider(provider)) throw new AgentRunError(`Provider ${provider} is not configured. Supported providers: anthropic, openai, openai-codex, opencode-go.`);
+    if (!models.getProvider(provider)) {
+      throw new AgentRunError(`Provider ${provider} is not configured. Supported providers: ${models.getProviders().map(({ id }) => id).sort().join(", ")}.`);
+    }
     if (configured.has(provider)) return;
-    if (options.oauthOnly) throw new AgentRunError(provider === "opencode-go" || provider === "anthropic"
-      ? "ChatGPT mode. Use /login openai followed by /model."
-      : `ChatGPT access is not configured. Use /login ${provider}.`);
+    const chatGPT = CHATGPT_LOGINS.includes(provider);
+    if (options.oauthOnly) throw new AgentRunError(chatGPT ? `ChatGPT access is not configured. Use /login ${provider}.`
+      : "ChatGPT mode. Use /login openai followed by /model.");
+    if (provider === "github-copilot") throw new AgentRunError("GitHub Copilot is not connected. Use /login github-copilot in chat or sign in from the web settings.");
+    const variable = keyAccess(provider)?.env[0];
     const missing = provider === "opencode-go" ? "Missing OPENCODE_GO_API_KEY or OPENCODE_API_KEY for opencode-go."
       : provider === "openai" ? "OPENAI_API_KEY is missing and no ChatGPT account is connected for openai."
-      : provider === "anthropic" ? `ANTHROPIC_API_KEY is missing${claudeKey ? " or holds a subscription token" : ""} and no Claude API key is saved for anthropic.`
-      : "No ChatGPT account connected for openai-codex.";
+      : provider === "openai-codex" ? "No ChatGPT account connected for openai-codex."
+      : `${variable} is missing${provider === "anthropic" && claudeKey ? " or holds a subscription token" : ""} and no ${providerName(provider)} API key is saved for ${provider}.`;
     const action = provider === "opencode-go" ? "Set your Go API key or use /login openai followed by /model to select OpenAI."
-      : provider === "anthropic" ? "Set ANTHROPIC_API_KEY or save a key in the web settings."
-      : `Use /login ${provider} in chat.`;
+      : chatGPT ? `Use /login ${provider} in chat.` : `Set ${variable} or save a key in the web settings.`;
     throw new AgentRunError(`${missing} ${action} The command loads .env.local if present.`);
   }
   /** Accès d'un modèle de décision : ni /login ni /model, qui ne servent qu'aux agents. */
   function requireClassifierAuth(selector: string, provider: string): void {
     if (configured.has(provider)) return;
-    const key = provider === "opencode-go" ? "OPENCODE_GO_API_KEY or OPENCODE_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : undefined;
+    const key = keyAccess(provider)?.env.join(" or ");
     const reason = options.oauthOnly ? `ChatGPT mode ignores API keys${key ? `, including ${key} for provider ${provider}` : ""}`
       : key ? `${key} is missing for provider ${provider}${provider === "openai" ? ". A ChatGPT account does not grant access to decision models" : ""}`
       : `no access configured for provider ${provider}`;
     throw new AgentRunError(`decide: ${selector} unavailable: ${reason}. See await decide.models().`);
   }
   return {
+    logins,
     async initialize(signal) {
       for (const provider of models.getProviders()) {
         if (await models.checkAuth(provider.id, { signal })) configured.add(provider.id);
@@ -197,7 +240,9 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       const unverified = { state: "unverified" } as const;
       let action = provider === "opencode-go" ? "Check OPENCODE_GO_API_KEY or OPENCODE_API_KEY."
         : provider === "anthropic" ? "Check ANTHROPIC_API_KEY or the saved key. It must be scoped to one workspace."
-        : "Check OPENAI_API_KEY or use /login openai.";
+        : CHATGPT_LOGINS.includes(provider) ? "Check OPENAI_API_KEY or use /login openai."
+        : provider === "github-copilot" ? "Use /login github-copilot."
+        : `Check ${keyAccess(provider)?.env[0]} or the saved key.`;
       const denied = (): ModelAccessCheck => ({ state: "denied", note: `Access denied for ${provider}. ${action}` });
       try {
         const stored = await options.credentials?.read(provider, { signal: probe });
@@ -210,25 +255,28 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
           return stored?.type === "oauth" && current?.type === "oauth" && current.expires > stored.expires
             ? { state: "verified" } : unverified;
         }
-        const state = await probeCatalog(provider, auth.auth.apiKey, probe);
+        const state = await probeAccess(provider, auth.auth.apiKey, probe);
         return state === "denied" ? denied() : { state };
       } catch (error) {
         signal.throwIfAborted();
         // Pi 1.8 transmet le statut du renouvellement dans le message de la cause.
-        const cause = error instanceof Error ? error.cause : undefined;
-        return cause instanceof Error && /^OpenAI (OAuth token request|Codex token refresh) failed \((400|401|403)\):/.test(cause.message)
-          ? denied() : unverified;
+        const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+        // GitHub répond aussi 403 à un compte qui appelle trop souvent : ce n'est pas un accès retiré.
+        const refused = provider === "github-copilot" ? /^40[13] /.test(cause) && !/rate limit/i.test(cause)
+          : /^OpenAI (OAuth token request|Codex token refresh) failed \((400|401|403)\):/.test(cause);
+        return refused ? denied() : unverified;
       }
     },
     async login(provider, interaction) {
-      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /login [openai|openai-codex]");
+      if (!logins.includes(provider)) throw new AgentRunError(`Usage: /login [${logins.join("|")}]`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
-      await models.login(provider, "oauth", interaction, options.login);
+      // La seule saisie que Pi demande pour Copilot est un domaine GitHub Enterprise ; vide, il prend github.com.
+      await models.login(provider, "oauth", provider === "github-copilot" ? { ...interaction, prompt: async () => "" } : interaction, options.login);
       renewed(provider);
       configured.add(provider);
     },
     async logout(provider, signal) {
-      if (!["openai", "openai-codex"].includes(provider)) throw new AgentRunError("Usage: /logout [openai|openai-codex]");
+      if (!logins.includes(provider)) throw new AgentRunError(`Usage: /logout [${logins.join("|")}]`);
       if (!options.credentials) throw new AgentRunError("Credential storage is not configured.");
       await models.logout(provider, { signal });
       renewed(provider);
@@ -246,7 +294,7 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
     },
     async probeKey(provider, key, signal) {
       const value = savedKey(provider, key);
-      try { return await probeCatalog(provider, value, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)])); }
+      try { return await probeAccess(provider, value, AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)])); }
       catch { signal?.throwIfAborted(); return "unverified"; }
     },
     async forget(provider, signal) {
@@ -281,8 +329,11 @@ export function createModelAccess(environment: ModelEnvironment = {}, options: {
       if (options?.requireAuth !== false) requireAuth(provider);
       return model;
     },
-    availableWorkers: (provider, signal) => models.getAvailable(provider, { signal }),
-    list: (options) => models.getModels().filter(model => !options?.configuredOnly || configured.has(model.provider)),
+    availableWorkers: async (provider, signal) => (await models.getAvailable(provider, { signal })).filter(model => !batchOnly(model)),
+    list: (options) => {
+      const open = options?.configuredOnly ? reachable() : () => true;
+      return models.getModels().filter(model => open(model) && !batchOnly(model));
+    },
     resolveClassifier(selector, options) {
       const slash = selector.indexOf("/");
       if (slash <= 0 || slash === selector.length - 1) {

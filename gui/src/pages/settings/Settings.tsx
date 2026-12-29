@@ -33,6 +33,9 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
   const request = useRequest(client);
   const settings = state.settings, compaction = settings?.compaction;
   const usage = useProviderUsage(state, client, live && section === "providers");
+  // Les abonnements d'abord, comme au premier lancement : ils ne demandent aucune clé.
+  const providers = (["oauth", "key"] as const).flatMap(method => settings?.providers.filter(provider => provider.method === method) ?? []);
+  const connectedProviders = providers.filter(provider => provider.connection !== "none"), otherProviders = providers.filter(provider => provider.connection === "none");
   return (
     <div class="settings">
       <nav class="settings-nav" aria-label="Sections">
@@ -41,7 +44,8 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
       </nav>
       <section class="settings-body">
         <h1 class="settings-title">Settings</h1>
-        {section !== "setup" && section !== "updates" && <p class="sub">Each row shows where the setting is saved.</p>}
+        {section === "providers" ? <p class="sub">Keys and sign-ins are saved in {settings?.storage || "the Octave settings folder"}, for every project.</p>
+          : section !== "setup" && section !== "updates" && <p class="sub">Each row shows where the setting is saved.</p>}
         {section === "updates" && <Updates />}
         {section === "appearance" && (
           <>
@@ -68,17 +72,21 @@ export function Settings({ state, client, live, theme, discoveryRequest, section
         {settings && section === "providers" && (
           <>
             <h2 class="settings-heading">Providers</h2>
-            {settings.providers.map(provider => (
-              <div key={provider.id}>
-                <Provider provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />
-                {provider.connection !== "none" && (
+            {/* Un seul tableau : les clés ne valent que dans leur tableau, et un fournisseur qui se connecte doit changer de place sans être recréé. */}
+            <div class="provider-grid">{[
+              connectedProviders.length > 0 && <h3 key="connected" class="provider-heading">Connected</h3>,
+              ...connectedProviders.map(provider => (
+                <div key={provider.id} class="provider-wide">
+                  <Provider provider={provider} step={state.auth[provider.id]} client={client} place={settings.storage} />
                   <details class="usage-fold">
                     <summary class="sub">Quotas and usage for {provider.name}</summary>
                     <ProviderAnalytics usage={state.providerUsage} providerId={provider.id} error={usage.error} live={live} />
                   </details>
-                )}
-              </div>
-            ))}
+                </div>
+              )),
+              otherProviders.length > 0 && <h3 key="others" class="provider-heading">Add a provider</h3>,
+              ...otherProviders.map(provider => <div key={provider.id}><Provider card provider={provider} step={state.auth[provider.id]} client={client} /></div>),
+            ]}</div>
             {!settings.available && <p class="sub bad-text pad-top" role="alert">{settings.reason}</p>}
           </>
         )}

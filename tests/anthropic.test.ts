@@ -86,7 +86,7 @@ test("une clé Claude s'enregistre, ouvre les modèles Claude et se retire", asy
     await assert.rejects(access.probeKey("anthropic", wrong), /Invalid API key/);
     await assert.rejects(access.setKey("anthropic", wrong), /Invalid API key/);
   }
-  await assert.rejects(access.setKey("openai", key), /Only anthropic and opencode-go accept a saved key\./);
+  await assert.rejects(access.setKey("openai", key), /Only anthropic, opencode-go, openrouter, google, xai, and mistral accept a saved key\./);
   await access.forget("anthropic");
   assert.equal((await connection())?.connection, "none");
   assert.throws(() => access.resolve(claude), /ANTHROPIC_API_KEY is missing/);

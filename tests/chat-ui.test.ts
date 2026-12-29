@@ -149,6 +149,61 @@ test("TUI /login : interaction host, saisie OAuth éphémère, annulation locale
   assert.equal(attempts, 2); assert.equal(calls, 0); assert.equal(session.runtime.usable, false);
 });
 
+test("TUI /login : la complétion ne propose que les connexions que le mode accepte", { timeout: 5000 }, async () => {
+  for (const [logins, copilot] of [[undefined, true], [["openai", "openai-codex"], false]] as const) {
+    const terminal = new TestTerminal();
+    const ui = new ChatUI({ output: new PassThrough(), terminal: true, terminalAdapter: terminal, onInterrupt() {}, ...(logins ? { logins } : {}) });
+    try {
+      ui.start(selector);
+      for (const character of "/login o") terminal.input!(character);
+      await delay(60);
+      const lines = ui.screenLines().join("\n");
+      assert.match(lines, /openai-codex/);
+      assert.equal(/github-copilot/.test(lines), copilot, lines);
+    } finally { ui.close(); }
+  }
+});
+
+test("TUI /login github-copilot : le code et la page de GitHub, puis un message qui nomme Copilot", { timeout: 5000 }, async t => {
+  const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
+  input.resume();
+  const controller = new AbortController(), opened: string[] = [], asked: string[] = [];
+  const ui = new ChatUI({ output, terminal: true, terminalAdapter: terminal, onInterrupt: () => controller.abort(), openLoginUrl: async url => { opened.push(url); } });
+  let shown!: () => void, authorize!: (failure?: Error) => void;
+  let codeShown = new Promise<void>(resolve => { shown = resolve; });
+  const modelAccess = { ...access, async login(provider: string, interaction: import("@earendil-works/pi-ai").AuthInteraction) {
+    asked.push(provider);
+    interaction.notify({ type: "device_code", userCode: "ABCD-1234", verificationUri: "https://github.example.invalid/login/device" });
+    shown();
+    await new Promise<void>((resolve, reject) => { authorize = failure => failure ? reject(failure) : resolve(); });
+  } };
+  const session = await AgentSession.start(access, selector, undefined, { onTrace: ui.trace, onAgent(agent, id, runtime) { ui.attach(agent, id, runtime); } });
+  t.after(async () => { controller.abort(); input.end(); ui.close(); await session.close(); });
+  const chat = runChat(session, { input, output, diagnostics: output, terminal: true, signal: controller.signal, onInterrupt: () => controller.abort(), ui, modelAccess });
+  chat.catch(() => {});
+  const lines = () => ui.screenLines().join("\n");
+  terminal.input!("/login github-copilot"); terminal.input!("\r");
+  await codeShown; await delay(30);
+  assert.match(lines(), /ABCD-1234/);
+  assert.match(lines(), /GitHub Copilot login/);
+  terminal.input!("\x0f"); await delay(30);
+  assert.deepEqual(opened, ["https://github.example.invalid/login/device"]);
+  authorize(); await delay(30);
+  assert.match(lines(), /Connected to GitHub Copilot \(github-copilot\)/);
+  codeShown = new Promise(resolve => { shown = resolve; });
+  terminal.input!("/login github-copilot"); terminal.input!("\r");
+  await codeShown; authorize(new Error("refus d'essai")); await delay(30);
+  terminal.input!("/login cohere"); terminal.input!("\r"); await delay(30);
+  assert.match(lines(), /Usage: \/login \[openai\|openai-codex\|github-copilot\]/);
+  // Le mode ChatGPT accepte moins de connexions : son message ne nomme pas les autres.
+  Object.assign(modelAccess, { logins: ["openai", "openai-codex"] });
+  terminal.input!("/login github-copilot"); terminal.input!("\r"); await delay(30);
+  assert.match(lines(), /Usage: \/login \[openai\|openai-codex\]/);
+  assert.match(lines(), /your GitHub account has GitHub[^]*Copilot, then retry \/login github-copilot/);
+  assert.deepEqual(asked, ["github-copilot", "github-copilot"]);
+  input.end(); await chat;
+});
+
 test("TUI /model et /advisor : filtre, flèche bas, sélection et retour au chat", { timeout: 5000 }, async t => {
   const terminal = new TestTerminal(), input = new PassThrough(), output = new PassThrough();
   input.resume();

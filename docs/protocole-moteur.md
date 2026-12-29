@@ -66,11 +66,11 @@ Ces commandes et ces trames s’ajoutent à la v1 sans changer `protocol`. Un mo
 | `{"type":"sandbox_prepare","id":"j"}` | Installe le Python Linux et télécharge si nécessaire l’image Alpine. Une seule préparation par moteur, aucune pendant un test. L’accusé confirme le lancement. Le moteur actualise les réglages à la fin. |
 | `{"type":"sandbox_cancel","id":"k"}` | Demande l’annulation de la préparation en cours. |
 | `{"type":"sandbox_test","id":"l","profile":"gondolin"}` | Lance un enfant du profil indiqué, comme un vrai enfant de ce moteur, dans un dossier temporaire vide, et exécute une cellule. Un seul test à la fois, aucun pendant une préparation ; un test s’interrompt après 90 s. L’accusé confirme le lancement. Seul le demandeur reçoit `sandbox_testing` puis `sandbox_result`. |
-| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces ne proposent que `openai` (ChatGPT) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
+| `{"type":"login","id":"d","provider":"openai"}` | Lance la connexion par navigateur. Les interfaces proposent `openai` (ChatGPT) et `github-copilot`, qui envoie un code à recopier (`state: "code"`) ; `openai-codex` reste accepté. L’accusé confirme le lancement ; la suite arrive dans des trames `auth`. Une seule connexion à la fois. |
 | `{"type":"login_input","id":"e","text":"…"}` | Répond à une saisie demandée par le fournisseur (trame `auth` d’état `prompt`). |
 | `{"type":"login_cancel","id":"f"}` | Annule la connexion en cours. |
 | `{"type":"logout","id":"g","provider":"openai"}` | Retire la connexion ou la clé enregistrée de ce fournisseur. Une clé d’environnement reste active. |
-| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Interroge le fournisseur avec la clé, puis l’enregistre dans le stockage privé d’Octave (`auth.json`, `0600`). Une clé refusée n’est pas enregistrée et ne remplace pas la précédente. `anthropic` et `opencode-go` en acceptent une. |
+| `{"type":"set_key","id":"h","provider":"opencode-go","key":"…"}` | Interroge le fournisseur avec la clé, puis l’enregistre dans le stockage privé d’Octave (`auth.json`, `0600`). Une clé refusée n’est pas enregistrée et ne remplace pas la précédente. Tous les fournisseurs de méthode `key` en acceptent une ; `openai` la refuse. |
 
 | Moteur → client | Champs |
 | --- | --- |

@@ -17,7 +17,7 @@ import { ChatUsage } from "./chat-usage.ts";
 import { ChatLayout } from "./chat-layout.ts";
 import type { WorkspaceAgent } from "./chat-layout.ts";
 import { CHAT_COMMANDS, CHAT_HELP } from "./chat-commands.ts";
-import { EFFORT_LEVELS } from "./models.ts";
+import { EFFORT_LEVELS, LOGIN_PROVIDERS } from "./models.ts";
 import { failureLabel } from "./model-retry.ts";
 import type { FailureCategory } from "./model-retry.ts";
 import { PYTHON_RESUME_MISSING } from "./resume-notice.ts";
@@ -55,6 +55,8 @@ export interface ChatUIOptions { output: Writable; terminal: boolean; onInterrup
   onCommand?: (command: string) => boolean;
   interruptPendingTurn?: () => boolean;
   models?: () => readonly ModelChoice[];
+  /** Connexions que `/login` propose ; par défaut `LOGIN_PROVIDERS`. Le mode ChatGPT en accepte moins. */
+  logins?: readonly string[];
   openLoginUrl?: (url: string) => Promise<void>;
   copyLoginUrl?: (url: string) => Promise<void>;
 }
@@ -152,7 +154,7 @@ export class ChatUI {
             const choices = command.name === "model" ? models()
               : command.name === "advisor" ? [{ value: "off", label: "off", description: "No advisor" }, ...models()]
               : command.name === "effort" ? EFFORT_LEVELS.map(value => ({ value, label: value }))
-              : command.name === "login" ? ["openai", "openai-codex"].map(value => ({ value, label: value })) : [];
+              : command.name === "login" ? (this.options.logins ?? LOGIN_PROVIDERS).map(value => ({ value, label: value })) : [];
             return choices.filter(choice => choice.value.toLowerCase().includes(prefix.toLowerCase()));
           } })), process.cwd(), null));
         editor.onChange = () => this.lockEditors();
@@ -330,11 +332,11 @@ export class ChatUI {
       overlay = tui.showOverlay(picker, { width: 76, margin: 1 });
     });
   }
-  beginLogin(cancel: () => void): void {
+  beginLogin(cancel: () => void, name = "ChatGPT"): void {
     this.cancelLogin = cancel;
-    this.view("main").inputLabel = "ChatGPT login · temporary input";
+    this.view("main").inputLabel = `${name} login · temporary input`;
     this.workspace?.select(this.view("main").key); this.workspace?.closePanel();
-    this.status(this.view("main"), "ChatGPT login · Esc to cancel", true);
+    this.status(this.view("main"), `${name} login · Esc to cancel`, true);
     this.lockEditors(); this.render();
   }
   endLogin(): void {

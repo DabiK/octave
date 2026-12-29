@@ -114,7 +114,7 @@ export function launchSettings({ environment, envFile }: LaunchContext): string 
 export const MAX_ENGINES = 8;
 
 /** Sélecteur `fournisseur/modèle` : le moteur vérifie ensuite qu'il est au catalogue. Jamais une option (`--…`). */
-const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][\w.:/-]{0,127}$/;
+const MODEL_ID = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9~][\w.:/-]{0,127}$/;
 
 /**
  * Choix de modèle et d'effort d'une nouvelle session, validés puis remplaçant ceux de la ligne de commande.

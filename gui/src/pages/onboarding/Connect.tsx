@@ -42,9 +42,14 @@ export function Connect({ settings, auth, client, onLater, onContinue }: {
           <p class="sub" role="status">{reach(settings, connected)}</p>
         </section>
       }>
-      <div class="column gap-wide">
-        {settings.providers.map(provider => <Provider key={provider.id} card provider={provider} step={auth[provider.id]} client={client} />)}
-      </div>
+      {([["oauth", "Sign in with a subscription you have"], ["key", "Or use an API key"]] as const).map(([method, title]) => (
+        <section key={method} aria-label={title}>
+          <h2 class="wizard-label">{title}</h2>
+          <div class="provider-grid">
+            {settings.providers.filter(provider => provider.method === method).map(provider => <Provider key={provider.id} card provider={provider} step={auth[provider.id]} client={client} />)}
+          </div>
+        </section>
+      ))}
       <p class="sub">Octave stores its own credentials in {settings.storage || "its settings folder"}. It does not read Pi or Codex credentials. If sign-in fails, Octave never switches to another provider or a paid key automatically.</p>
     </WizardStep>
   );
