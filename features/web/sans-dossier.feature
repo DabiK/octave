@@ -117,7 +117,8 @@ Fonctionnalité: Ouvrir Octave sans projet
   Scénario: aucune adresse ne mène à la session d'attente
     Étant donné Octave ouvert sans projet
     Quand j'ouvre l'interface sans projet
-    Et j'ouvre l'adresse « / » dans le même onglet
+    Alors la page demande un dossier
+    Quand j'ouvre l'adresse « / » dans le même onglet
     Alors la page demande un dossier
     Quand j'ouvre les réglages
     Et je reviens en arrière dans le navigateur
