@@ -25,8 +25,8 @@ Fonctionnalité: Suivre une mission longue en terminal
   Scénario: le principal qui a répondu annonce qu'il attend ses workers
     Étant donné un principal qui a lancé un worker
     Quand il répond pendant que le worker travaille
-    Alors l'état affiche « Waiting for workers » au lieu de « Responding »
-    Et l'état revient à « Thinking » quand le worker a fini et que le principal reprend
+    Alors l'activité affiche « Waiting for » et le nom du worker au lieu de « Responding »
+    Et l'activité revient à « Thinking » quand le worker a fini et que le principal reprend
 
   Scénario: le fil affiche les sorties et la valeur de la cellule sans ouvrir le panneau
     Quand une cellule écrit sur stdout et stderr puis renvoie une valeur

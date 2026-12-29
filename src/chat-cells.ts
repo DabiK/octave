@@ -17,6 +17,7 @@ export function fitCellLabel(text: string, width: number): string {
 }
 
 export interface ObservedCell {
+  /** Rang affiché, ou 0 pour une cellule de l'hôte. */
   number: number;
   key: string;
   runtime: string;
@@ -47,7 +48,10 @@ export class ChatCells {
   omitted = 0;
 
   private readonly mask: (text: string) => string;
-  constructor(mask: (text: string) => string = text => text) {
+  /** Numéroter aussi les cellules de l'hôte. */
+  private readonly hostNumbers: boolean;
+  constructor(mask: (text: string) => string = text => text, hostNumbers = false) {
+    this.hostNumbers = hostNumbers;
     this.mask = text => mask(stripTerminalSequences(text));
   }
 
@@ -69,7 +73,9 @@ export class ChatCells {
     }
   }
   list(): readonly ObservedCell[] { return [...this.rows.values()]; }
-  get(number: number): ObservedCell | undefined { return this.list().find(row => row.number === number); }
+  /** Les cellules écrites par un agent, celles que la personne peut ouvrir. */
+  numbered(): readonly ObservedCell[] { return this.list().filter(row => row.number > 0); }
+  get(number: number): ObservedCell | undefined { return this.numbered().find(row => row.number === number); }
 
   readonly observe: ReplObserver = event => {
     const id = String(event.agentId ?? "main");
@@ -82,9 +88,12 @@ export class ChatCells {
       const comment = code.match(/^[ \t]*#[ \t]*(\S[^\r\n]*)/m)?.[1];
       const instruction = code.split(/\r?\n/).find(line => line.trim() && !line.trimStart().startsWith("#"));
       const label = fitCellLabel(terminalText(comment ?? instruction ?? "").replace(/\s+/g, " ").trim(), 48);
-      this.rows.set(key, { number: ++this.sequence, key, runtime,
+      const phase = (code.startsWith("# Local TUI inspection /vars") || code.startsWith("# Inspection locale TUI /vars")) ? "inspection · TUI /vars" : String(event.phase ?? "observed");
+      // Les cellules de l'hôte (démarrage de Python, lecture de /vars) ne prennent pas de numéro : un trou dans la suite se lirait comme une perte.
+      const number = !this.hostNumbers && (phase === "bootstrap" || phase.startsWith("inspection")) ? 0 : ++this.sequence;
+      this.rows.set(key, { number, key, runtime,
         agent: id === "main" ? "Main" : `${this.labels.get(id) ?? id} (${id})`, cellId: event.cellId,
-        turn: this.turn, phase: (code.startsWith("# Local TUI inspection /vars") || code.startsWith("# Inspection locale TUI /vars")) ? "inspection · TUI /vars" : String(event.phase ?? "observed"), label, started: Date.now(), status: "running", closed: false,
+        turn: this.turn, phase, label, started: Date.now(), status: "running", closed: false,
         code: excerpt(code, CELL_CODE_LIMIT), codeTruncated: code.length > CELL_CODE_LIMIT, channels: "", outputs: {}, captureTruncated: false });
       if (this.rows.size > CELL_HISTORY_LIMIT) { this.rows.delete(this.rows.keys().next().value!); ++this.omitted; }
     }
@@ -122,9 +131,9 @@ export class ChatCells {
     return `#${row.number} · ${row.agent} · ${row.cellId} · turn ${row.turn} · ${row.status} · ${row.durationMs === undefined ? "running" : `${row.durationMs} ms`}${row.closed ? " · snapshot, runtime closed" : ""}${row.label ? ` · ${row.label}` : ""}`;
   }
   index(): string {
-    return [`Observed cells · ${this.rows.size}/${CELL_HISTORY_LIMIT} retained${this.omitted ? ` · ${this.omitted} older cells expired` : ""}`,
+    return [`Observed cells · ${this.numbered().length}/${CELL_HISTORY_LIMIT} retained${this.omitted ? ` · ${this.omitted} older cells expired` : ""}`,
       "Host snapshot for this run. IDs are local to the runtime. Use /cells N for details.",
-      ...this.list().map(row => this.summary(row)),
+      ...this.numbered().map(row => this.summary(row)),
       ...(!this.rows.size ? ["No cells observed. Connect onTrace to the TUI at startup."] : [])].join("\n");
   }
   detail(row: ObservedCell): string {

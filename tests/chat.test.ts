@@ -9,6 +9,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runChat, renderChatAnswer } from "../src/chat.ts";
+import { PIPED_HELP } from "../src/chat-commands.ts";
+import { ChatUI } from "../src/chat-ui.ts";
 import { AgentSession } from "../src/session.ts";
 import { createModelAccess } from "../src/models.ts";
 
@@ -120,7 +122,8 @@ test("chat offline : aide/commandes locales, /quit et /exit ferment sans nouvel 
     streams.input.end(`\n/help\n/inconnue\nbonjour\n${exit}\nignoré\n`);
     await chat;
     assert.equal(calls, 1);
-    assert.match(streams.stdout(), /Enter send/);
+    assert.match(streams.stdout(), /With piped input, each line sends a message/);
+    assert.doesNotMatch(streams.stdout(), /Ctrl\+|PgUp/, "aucune touche ne sert hors terminal");
     assert.match(streams.stdout(), /réponse-1/);
     assert.match(streams.stderr(), /Unknown command/);
     closed(session);
@@ -360,4 +363,43 @@ test("chat /compact status distingue la demande de sortie de l’usage observé 
       assert.equal(service.status().status, cancelled ? "refused" : "published");
     } finally { await session.close(); }
   }
+});
+
+test("hors terminal, les cellules gardent leur numéro et un refus n'affiche que sa raison", async () => {
+  const streams = io(), ui = new ChatUI({ output: streams.output, terminal: false, onInterrupt() {} });
+  ui.trace({ type: "cell_start", cellId: "boot", phase: "bootstrap", code: "import interne" });
+  ui.trace({ type: "cell_start", cellId: "1", code: "valeur = 1" });
+  ui.showCells(); ui.showCells(1);
+  ui.refused("message de la personne", "Access not configured.");
+  assert.match(streams.stdout(), /2\/128 retained[^]*#1 · Main · boot[^]*#2 · Main · 1/);
+  assert.match(streams.stdout(), /\[code\]\nimport interne/);
+  assert.match(streams.stdout(), /Access not configured\.\n$/);
+  assert.doesNotMatch(streams.stdout(), /message de la personne/);
+  ui.close();
+});
+
+test("hors terminal, /logout du fournisseur courant revérifie l'accès", async () => {
+  let checks = 0;
+  const modelAccess = { ...access, async logout() {} };
+  const session = await AgentSession.start({ ...modelAccess, stream: textStream() }, selector);
+  const streams = io(), ui = new ChatUI({ output: streams.output, terminal: false, onInterrupt() {} });
+  const chat = runChat(session, { ...streams, ui, modelAccess, async verifyAccess() { checks++; return { state: "missing", note: `contrôle ${checks}` }; } });
+  streams.input.end("/logout openai\n/exit\n");
+  await chat;
+  assert.match(streams.stdout(), /Disconnected \(openai\)\.[^]*contrôle 2/);
+  closed(session);
+});
+
+test("hors terminal, l'aide ne cite que des commandes qui répondent", async () => {
+  const session = await AgentSession.start({ ...access, stream: textStream() }, selector);
+  const streams = io(), ui = new ChatUI({ output: streams.output, terminal: false, onInterrupt() {} });
+  const chat = runChat(session, { ...streams, ui, modelAccess: access });
+  const names = PIPED_HELP.match(/^\/\w+/gm)!;
+  assert.ok(names.length > 8);
+  streams.input.end(`${names.slice(0, -1).join("\n")}\n/settings\n${names.at(-1)}\n`);
+  await chat;
+  assert.match(streams.stdout(), /Display settings require the TUI/);
+  assert.doesNotMatch(streams.stdout(), /Unknown command/);
+  assert.match(streams.stdout(), /\/effort off\|minimal/);
+  closed(session);
 });
