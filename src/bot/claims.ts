@@ -81,7 +81,7 @@ const MEASURED = new RegExp(`${ALONE}${GROUPED}${SPACE}?(?:(?:de|of)${SPACE}|d['
 const FALLING = /(?<!\p{L})(?:(?<!(?:au|du|le) )moins|minus|négati\p{L}+|negative|sous|below|baiss\p{L}+|remise|rabais|réduction|réduit\p{L}*|perte|perd\p{L}*|diminu\p{L}+|décro\p{L}+|déclin\p{L}*|declin\p{L}*|reduc\p{L}+|découvert|overdrawn|recul\p{L}*|chut\p{L}+|discount|off|drop\p{L}*|down|decrease\p{L}*|loss|lost|fell|cut)(?!\p{L})/iu;
 /** `units` : unité du nombre, avec son signe. Sans signe, dans une phrase qui parle de baisse, les deux se valent. */
 const GLUED = /(?<![\p{L}\p{N}_/@:~.,-])(\d+(?:[.,]\d+)?)([kKMGTgmdjwy])(?![\p{L}\p{N}_/@:~-])/gu;
-function measures(raw: string): { text: string; count: string; units: string[] }[] {
+function measures(raw: string, listed = false): { text: string; count: string; units: string[] }[] {
   const text = raw.replace(/(?<!\p{L})(?<!(?:au|du|le|en|et) )(?:moins|minus|negative) (?=\d)/giu, "-");
   // « 3 to 5 » n'est pas en téraoctets. Une capitale seule (100 M, 5 G) compte autre chose. Une monnaie sans symbole (SEK, NOK) est une unité à elle seule.
   const unit = (word: string) => /^(?:to|[MGTSH])$/u.test(word) ? undefined : MEASURES.get(word.toLowerCase()) ?? (CURRENCIES.has(word) ? word : undefined);
@@ -90,8 +90,8 @@ function measures(raw: string): { text: string; count: string; units: string[] }
     if (!name || !value) return [];
     // « 5 -10 % » est un intervalle. La phrase s'arrête à la ponctuation qui entoure le nombre.
     const minus = !!found[1] && !/\p{N}[ \u00a0\u202f]$/u.test(text.slice(Math.max(0, start - 2), start)), clause = /[^.;:!?,\n]*$/u.exec(text.slice(Math.max(0, start - 80), start))![0] + /^[^.;:!?,\n]*/u.exec(text.slice(end, end + 80))![0];
-    // En début de ligne, « -500 g » est aussi bien un tiret de liste.
-    const bullet = minus && /(?:^|\n)[ \t]*$/u.test(text.slice(Math.max(0, start - 20), start));
+    // Dans une source (`listed`), « -500 g » en début de ligne est aussi bien un tiret de liste, sauf seul en tête du message.
+    const bullet = listed && minus && /(?:^|\n)[ \t]*$/u.test(text.slice(Math.max(0, start - 20), start)) && (text.lastIndexOf("\n", start) >= 0 || /^[^\n]*\n[ \t]*[-−]/u.test(text.slice(end, end + 400)));
     return [{ text: found[0].trim(), count: value, units: bullet ? [name, `-${name}`] : minus ? [`-${name}`] : FALLING.test(clause) ? [name, `-${name}`] : [name] }];
   });
 }
@@ -202,12 +202,13 @@ function source(texts: readonly string[], near: readonly string[] = []): Source 
     const cased = digitsOf(raw.normalize("NFC")), text = cased.toLowerCase();
     // L'original aussi : une adresse ou un nom s'y lit tel quel.
     found.text += `${text}\n${raw.normalize("NFC").toLowerCase()}\n`;
-    for (const { count, units } of measures(cased)) for (const unit of units) measured(count, unit);
+    const own = measures(cased, true);
+    for (const { count, units } of own) for (const unit of units) measured(count, unit);
     halves(text, found, measured);
     for (const [, count, letter] of raw.matchAll(GLUED)) { keys.add(number(count!.replace(",", "."))); for (const unit of LETTER[letter!]!) measured(digits(amount(count!)), unit); }
     // Quinze jours, une quinzaine : deux semaines. Une semaine compte sept jours.
-    const said = [...found.units].flatMap(([count, units]) => units.has("week") ? [count] : []);
-    if (["14", "15"].some(count => found.units.get(count)?.has("day"))) { keys.add("n:2"); measured("2", "week"); }
+    const said = own.flatMap(({ count, units }) => units.includes("week") ? [count] : []);
+    if (own.some(({ count, units }) => (count === "14" || count === "15") && units.includes("day"))) { keys.add("n:2"); measured("2", "week"); }
     for (const count of said) { const days = digits(Number(count) * 7); keys.add(number(days)); measured(days, "day"); if (count === "2") { keys.add("n:15"); measured("15", "day"); } }
     for (const { ways } of claims(raw, 0)) for (const way of ways) {
       for (const key of way.keys ?? []) {
@@ -267,7 +268,7 @@ const PLURAL = /^(?!(?:sans|dans|mais|plus|pas|très|puis|depuis|vers|sous|chez|
 const TWO = /(?<!\p{L}|\p{L}-)(?<!(?<!\p{L})(?:les|ces|ses|mes|tes|nos|vos|leurs|aux|des|the|both|these|those|my|our|your|their|his|her|its|all|sur|of) )(?:deux|two) (\p{L}{3,})/giu;
 /** « Deux enfants », quand la source ne dit que « des enfants » ou « un enfant ». Dès qu'elle énumère (« un fils et une fille »), le compte se déduit : il passe. */
 function doubled(text: string, sources: readonly string[]): string | undefined {
-  const plain = sources.filter(source => !/(?<!\p{L})(?:et|and|puis|then|plus)(?!\p{L})|[,;&+/]/iu.test(source));
+  const plain = sources.filter(source => !/(?<!\p{L})(?:et|and|puis|then|plus|autre|another|other|second\p{L}*|deuxième|both|twins?|jumea\p{L}*|jumelles|paire?|couple|double)(?!\p{L})|[,;&+/]/iu.test(source));
   if (plain.length < sources.length) return undefined;
   for (const [whole, noun] of text.matchAll(TWO)) {
     const vague = new RegExp(`(?<!\\p{L})(?:des|quelques|plusieurs|une?|some|several|an?) ${noun!.replace(/[sx]$/iu, "")}[sx]?(?!\\p{L})`, "iu");
