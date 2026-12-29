@@ -66,6 +66,9 @@ export async function runEngineTui(info: EngineInfo, options: {
   const shown = new Set<string>();
   let turn: { id: string | null; startedAt?: number; begun?: boolean; assistant?: string; failure?: string } | undefined;
   let activity: EngineActivity = "idle", initialActivity: EngineActivity = "idle";
+  // Tenue au premier raccordement, ou si l'écran se ferme avant : un message tapé plus tôt l'attend au lieu d'être refusé.
+  let attached!: () => void;
+  const attachment = new Promise<void>(resolve => { attached = resolve; });
   let live = false, rejoining = false, finished = false, exitCode = 0, nextId = 0, closed = false;
   /** Consignes envoyées dont le moteur n'a pas encore accusé réception. */
   const steers = new Map<string, string>();
@@ -227,13 +230,14 @@ export async function runEngineTui(info: EngineInfo, options: {
     },
   };
   /** Les questions après une coupure. Encore ouverte, une question n'a pas reçu la réponse partie juste avant : elle revient à la personne. */
-  function reconcile(open: ReadonlySet<string>): void {
+  function reconcile(open: ReadonlySet<string>, lost: typeof unconfirmed): void {
     const pending = unanswered;
     unanswered = [];
     ui.closeMissedQuestions(open);
     for (const { question, text } of pending) if (open.has(question)) ui.answerRefused(question, text, "The connection dropped before this answer arrived.");
     // Le journal relu aurait confirmé le message. Le renvoyer garde sa clé : le moteur ne le traite jamais deux fois.
-    if (unconfirmed) ui.refused(unconfirmed.text, "The connection dropped before the engine confirmed this message. Press Enter to send it again, it will not run twice.");
+    // Un message parti depuis le raccordement attend seulement son accusé.
+    if (unconfirmed && unconfirmed === lost) ui.refused(unconfirmed.text, "The connection dropped before the engine confirmed this message. Press Enter to send it again, it will not run twice.");
   }
   function endLogin(provider: string): void {
     let finish!: () => void;
@@ -281,7 +285,7 @@ export async function runEngineTui(info: EngineInfo, options: {
 
   function finish(code: number): void {
     if (finished) return;
-    exitCode = code; finished = true; stop.abort(); connection?.close(); ui.endInput();
+    exitCode = code; finished = true; attached(); stop.abort(); connection?.close(); ui.endInput();
   }
   function endInput(): void { ui.endInput(); }
   /** L'état au repos : la session finie, un accès au modèle qui manque, ou prête. */
@@ -395,6 +399,7 @@ export async function runEngineTui(info: EngineInfo, options: {
       case "event": eventReceived(message.event); break;
       case "live":
         live = true;
+        attached();
         ui.setOffline(false);
         activity = initialActivity;
         if (activity === "turn") begin();
@@ -405,8 +410,8 @@ export async function runEngineTui(info: EngineInfo, options: {
         // Sur un serveur neuf, le premier écran doit dire qu'il manque un compte. Un moteur sans réglages garde « ready ».
         // Au retour d'une coupure, l'accusé arrive après tout ce que le moteur redonne : ce qui manque alors s'est fermé entre-temps.
         if (!settings || rejoining) {
-          const open = reopened;
-          void Promise.resolve().then(() => request({ type: "settings" })).catch(() => {}).then(() => { if (live && open === reopened) reconcile(open); });
+          const open = reopened, lost = unconfirmed;
+          void Promise.resolve().then(() => request({ type: "settings" })).catch(() => {}).then(() => { if (live && open === reopened) reconcile(open, lost); });
         }
         if (rejoining) { ui.note("Engine connection restored."); rejoining = false; }
         break;
@@ -507,8 +512,9 @@ export async function runEngineTui(info: EngineInfo, options: {
     for await (const line of ui.messages()) {
       if (finished) break;
       if (typeof line !== "string" || !line.trim()) continue;
-      if (line.trimStart().startsWith("/")) ui.note("Unknown command. Type /help for help.");
-      else if (!live) ui.refused(line, "Engine connection unavailable.");
+      if (line.trimStart().startsWith("/")) { ui.note("Unknown command. Type /help for help."); continue; }
+      await attachment;
+      if (!live) ui.refused(line, "Engine connection unavailable.");
       else {
         if (unconfirmed?.text !== line) unconfirmed = { id: randomUUID(), text: line };
         if (!connection.send({ type: "send", ...unconfirmed })) ui.refused(line, "Engine connection unavailable.");

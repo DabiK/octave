@@ -150,7 +150,8 @@ async function engine(t: TestContext, stream: StreamFn, trace?: SessionLog["onTr
       } });
     // Un essai qui expire ferme sa TUI : le nettoyage ne l'attend pas sans fin.
     t.signal.addEventListener("abort", () => signals.emit("SIGTERM"));
-    t.after(async () => { input.end(); await done; });
+    // Un client jamais raccordé n'entend pas le moteur fermer : le signal le ferme aussi.
+    t.after(async () => { input.end(); signals.emit("SIGTERM"); await done; });
     return { screen, sockets, done, signals, ready: () => until(() => sockets.at(-1)?.socket.frames.some(f => f.type === "live"), "TUI raccordée") };
   }
   return { hub, log, session: current, connect, tui };
@@ -981,6 +982,49 @@ test("la TUI garde la clé du message non confirmé après déconnexion", timeou
   client.screen.input!("\r");
   await until(() => again.commands.length > 0, "renvoi explicite");
   assert.equal(again.commands[0]!.id, first.commands[0]!.id);
+});
+
+test("un message envoyé dès l'ouverture, avant les réglages du moteur, ne passe pas pour perdu", timeout, async t => {
+  let end = () => {};
+  const working = new Promise<void>(resolve => { end = resolve; });
+  t.after(() => end());
+  const { tui } = await engine(t, async model => { await working; return response(model, [text("fin")]); });
+  const client = tui(), { socket } = client.sockets[0]!, { screen } = client, send = socket.send.bind(socket);
+  // Les réglages se font attendre, le message non : son accusé n'est pas encore revenu quand ils arrivent.
+  let settings: string | undefined, message: string | undefined;
+  socket.send = json => { if ((JSON.parse(json) as EngineCommand).type === "settings") settings = json; else message = json; };
+  await client.ready();
+  await until(() => settings, "réglages demandés");
+  screen.type("premier message");
+  await until(() => message, "message parti");
+  send(settings!);
+  await until(() => socket.frames.some(frame => frame.type === "settings" || frame.type === "ack"), "réglages reçus");
+  await delay(50);
+  assert.doesNotMatch(screen.output, /connection dropped|will not run twice/);
+  send(message!);
+  end();
+  await until(() => screen.output.includes("fin"), "réponse affichée");
+});
+
+test("un message tapé avant la fin du raccordement attend le moteur, et revient s'il ne répond jamais", { timeout: 20000 }, async t => {
+  const { hub, tui } = await engine(t, model => response(model, [text("réponse au premier message")]));
+  let attach = () => {};
+  const slow = tui({ attach: (peer: EnginePeer, since?: number) => { attach = () => hub.attach(peer, since); }, detach: (_peer: EnginePeer) => {},
+    handle: (peer: EnginePeer, json: string) => hub.handle(peer, json) } as EngineHub);
+  slow.screen.type("premier message");
+  await delay(50);
+  assert.doesNotMatch(slow.screen.output, /Engine connection unavailable/);
+  assert.equal(slow.sockets[0]!.socket.commands.length, 0, "rien ne part avant le raccordement");
+  attach();
+  await until(() => slow.screen.output.includes("réponse au premier message"), "message parti au raccordement");
+  assert.deepEqual(slow.sockets[0]!.socket.commands.map(command => command.type), ["send"]);
+
+  const lost = tui({ attach: (peer: EnginePeer) => peer.close(1006, ""), detach: (_peer: EnginePeer) => {} } as EngineHub);
+  lost.screen.type("message sans moteur");
+  assert.equal(await lost.done, 1);
+  const remaining = stripTerminalSequences(lost.screen.raw.slice(lost.screen.raw.lastIndexOf("\x1b[?1049l")));
+  assert.match(remaining, /message sans moteur/);
+  assert.match(remaining, /Engine connection unavailable\./);
 });
 
 test("un message rendu après une coupure puis envoyé comme consigne ne revient pas une seconde fois", timeout, async t => {
