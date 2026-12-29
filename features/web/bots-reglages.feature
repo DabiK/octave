@@ -61,3 +61,28 @@ Fonctionnalité: Réglages d'un bot
     Quand j'écris le nom « Nestor » et je supprime le bot
     Alors la barre latérale invite à créer un premier bot
     Et le panneau du bot est fermé
+
+  Scénario: une identité pas encore enregistrée survit à Échap et au changement de vue
+    Quand je tape « Tu réponds en une phrase. » dans le réglage « Identity » sans l'enregistrer
+    Et j'appuie sur Échap
+    Alors la vue « Settings » du bot est affichée
+    Et le réglage « Identity » vaut « Tu réponds en une phrase. »
+    Quand j'ouvre la vue « Goals » du bot
+    Et j'ouvre la vue « Settings » du bot
+    Alors le réglage « Identity » vaut « Tu réponds en une phrase. »
+
+  Scénario: régler au clavier sans perdre sa place
+    Quand je coupe le réglage « Every night » au clavier
+    Alors le réglage « Every night » garde le focus
+    Quand je tape « 04:15 » dans le réglage « Consolidation time » sans l'enregistrer
+    Et je passe au réglage « Every week », et la page enregistre
+    Alors le réglage « Every week » garde le focus
+    Et le réglage « Consolidation time » vaut « 04:15 »
+    Et le réglage « Every night » est coupé
+
+  Scénario: un nom déjà pris est refusé près du champ, sans perdre la saisie
+    Étant donné le bot « Iris » existe aussi
+    Quand je tape « iris » dans le réglage « Name » et je valide
+    Alors le panneau refuse avec « A bot is already named iris. »
+    Et le réglage « Name » vaut « iris »
+    Et la ligne du bot « Nestor » porte « 4 decisions for you »

@@ -1,6 +1,7 @@
-import { useState } from "preact/hooks";
-import { Confirm, Heading, Refusal, Say } from "../../components/bots/parts.tsx";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { arrive, Confirm, Heading, Refusal, Say } from "../../components/bots/parts.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
+import { useKept } from "../../hooks/use-kept.ts";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import { plural } from "../../lib/format.ts";
 import { brief, deadline, inline, moment } from "../../lib/when.ts";
@@ -16,7 +17,7 @@ const closed = (goal: BotGoal) => goal.status === "done" || goal.status === "dro
 export function Goals({ desk }: { desk: Desk }) {
   const { bot, bots, panel, go } = desk;
   const act = useBotAct(bots);
-  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useKept<GoalDefinition>(`${bot.id}/goal`);
   const [past, setPast] = useState(false);
   const asks = (goal: BotGoal) => goal.status === "claimed" || goal.status === "proposed" || stuck(goal);
   const open = bot.goals.filter(goal => !closed(goal)), ended = bot.goals.filter(closed);
@@ -27,8 +28,8 @@ export function Goals({ desk }: { desk: Desk }) {
     if (reply) go({ view: "goals", item: reply.goal.id }, true);
     return !!reply;
   };
-  const form = creating && <GoalForm title="New goal" save="Create goal" act={act} onCancel={() => setCreating(false)} onSave={async definition => { if (await save(definition)) setCreating(false); }} />;
-  const button = !creating && <button type="button" class="btn primary" onClick={() => { act.clear(); setCreating(true); }}>New goal</button>;
+  const form = draft && <GoalForm title="New goal" save="Create goal" draft={draft} onDraft={setDraft} act={act} onCancel={() => setDraft(undefined)} onSave={async definition => { if (await save(definition)) setDraft(undefined); }} />;
+  const button = !draft && <button type="button" class="btn primary" onClick={() => { act.clear(); setDraft(written()); }}>New goal</button>;
   const card = (goal: BotGoal) => <Goal key={goal.id} goal={goal} desk={desk} act={act} open={goal.id === panel.item} onToggle={() => go({ view: "goals", ...(goal.id === panel.item ? {} : { item: goal.id }) }, true)} onSave={definition => save(definition, goal.id)} />;
   return (
     <div class="bot-page single">
@@ -43,11 +44,12 @@ export function Goals({ desk }: { desk: Desk }) {
 
 function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk: Desk; act: BotAct; open: boolean; onToggle(): void; onSave(definition: GoalDefinition): Promise<boolean> }) {
   const { bot, zone, now } = desk;
-  const [mode, setMode] = useState<"edit" | "drop">();
+  const [dropping, setDropping] = useState(false);
+  const [draft, setDraft] = useKept<GoalDefinition>(`${bot.id}/goal/${goal.id}`);
   const set = (what: Do) => act.run(goal.id, { action: "goal-status", bot: bot.id, id: goal.id, do: what });
   const button = (label: string, what: Do, primary = false) => <button type="button" class={`btn ${primary ? "primary" : ""}`} disabled={act.busy !== undefined} onClick={() => void set(what)}>{label}</button>;
   const { status, nextStep: step } = goal, proof = goal.log.find(item => item.kind === "evidence"), blocked = stuck(goal);
-  if (mode === "edit") return <GoalForm title="Edit this goal" save="Save" initial={goal} act={act} onCancel={() => { act.clear(); setMode(undefined); }} onSave={async definition => { if (await onSave(definition)) setMode(undefined); }} />;
+  if (draft) return <GoalForm title="Edit this goal" save="Save" draft={draft} onDraft={setDraft} act={act} onCancel={() => setDraft(undefined)} onSave={async definition => { if (await onSave(definition)) setDraft(undefined); }} />;
   const main = status === "proposed" ? ["Why", goal.why || "It did not say."] : status === "claimed" ? ["Evidence", proof?.text ?? "No evidence recorded."] : closed(goal) ? ["Last word", goal.log[0]?.text ?? ""]
     : status === "waiting" && !blocked ? ["Waiting for", goal.waitingFor ?? "something outside"] : step ? ["Next step", step.text] : ["Next step", "It decides at the next review."];
   return (
@@ -78,17 +80,22 @@ function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk
           <dt>Review</dt><dd>{REVIEWS[goal.review].every}, up to {plural(goal.budget, "turn")} in between</dd>
         </dl>
         {goal.log.length > 0 && <ol class="log" aria-label="History">{goal.log.map((item, i) => <li key={i} class={item.kind}><span title={moment(item.at, now, zone)}>{brief(item.at, now, zone)}</span><span>{LOG[item.kind]}</span><span>{item.text}{item.source && <span class="sub source">{item.source}</span>}</span></li>)}</ol>}
-        {!closed(goal) && (mode === "drop" ? <Confirm text="Drop this goal? Its history stays, and the bot stops working on it." yes="Drop the goal" busy={act.busy !== undefined} onNo={() => setMode(undefined)} onYes={async () => { if (await set("drop")) setMode(undefined); }} />
-          : <div class="fact-actions"><button type="button" class="btn" onClick={() => { act.clear(); setMode("edit"); }}>Edit</button>{blocked && button("Pause", "pause")}<button type="button" class="link erase" onClick={() => setMode("drop")}>Drop this goal</button></div>)}
+        {!closed(goal) && (dropping ? <Confirm text="Drop this goal? Its history stays, and the bot stops working on it." yes="Drop the goal" busy={act.busy !== undefined} onNo={() => setDropping(false)} onYes={async () => { if (await set("drop")) setDropping(false); }} />
+          : <div class="fact-actions"><button type="button" class="btn" onClick={() => { act.clear(); setDraft(written(goal)); }}>Edit</button>{blocked && button("Pause", "pause")}<button type="button" class="link erase" onClick={() => setDropping(true)}>Drop this goal</button></div>)}
       </div>}
     </article>
   );
 }
 
 const BUDGETS = [3, 5, 10, 20, 50];
-function GoalForm({ title, save, initial, act, onSave, onCancel }: { title: string; save: string; initial?: BotGoal; act: BotAct; onSave(definition: GoalDefinition): Promise<void>; onCancel(): void }) {
-  const [draft, setDraft] = useState<GoalDefinition>(() => ({ title: initial?.title ?? "", why: initial?.why ?? "", doneWhen: initial?.doneWhen ?? "", deadline: initial?.deadline, limits: initial?.limits, review: initial?.review ?? "weekly", budget: initial?.budget ?? 5 }));
-  const set = (change: Partial<GoalDefinition>) => setDraft(now => ({ ...now, ...change }));
+/** Ce que le formulaire montre à l'ouverture. */
+const written = (goal?: BotGoal): GoalDefinition => ({ title: goal?.title ?? "", why: goal?.why ?? "", doneWhen: goal?.doneWhen ?? "", deadline: goal?.deadline, limits: goal?.limits, review: goal?.review ?? "weekly", budget: goal?.budget ?? 5 });
+/** Tenu par la vue : la saisie existe tant que `draft` existe, même quand on regarde une autre vue. */
+function GoalForm({ title, save, draft, act, onDraft, onSave, onCancel }: { title: string; save: string; draft: GoalDefinition; act: BotAct; onDraft(change: (now: GoalDefinition) => GoalDefinition): void; onSave(definition: GoalDefinition): Promise<void>; onCancel(): void }) {
+  const set = (change: Partial<GoalDefinition>) => onDraft(now => ({ ...now, ...change }));
+  const [more] = useState(!!(draft.deadline || draft.limits));
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => arrive(first.current), []);
   const ready = !!draft.title.trim() && !!draft.doneWhen.trim() && act.busy === undefined;
   return (
     <form class="sheet" aria-label={title} onSubmit={event => {
@@ -98,12 +105,12 @@ function GoalForm({ title, save, initial, act, onSave, onCancel }: { title: stri
       void onSave({ ...rest, title: rest.title.trim(), why: rest.why.trim(), doneWhen: rest.doneWhen.trim(), ...(until ? { deadline: until } : {}), ...(limits?.trim() ? { limits: limits.trim() } : {}) });
     }}>
       <h3>{title}</h3>
-      <label class="name">Goal<input class="field" ref={element => { if (element && !element.dataset.seen) { element.dataset.seen = "true"; element.focus(); } }} value={draft.title} placeholder="One sentence" onInput={event => set({ title: event.currentTarget.value })} /></label>
+      <label class="name">Goal<input class="field" ref={first} value={draft.title} placeholder="One sentence" onInput={event => set({ title: event.currentTarget.value })} /></label>
       <label class="name">Why it matters<input class="field" value={draft.why} placeholder="Optional. What it changes for you" onInput={event => set({ why: event.currentTarget.value })} /></label>
       <label class="name">It is done when<textarea value={draft.doneWhen} placeholder="Something you can check" onInput={event => set({ doneWhen: event.currentTarget.value })} /></label>
       <div class="sentence">Review it <select class="pick" aria-label="Review" value={draft.review} onChange={event => set({ review: event.currentTarget.value as GoalReview })}>{(Object.keys(REVIEWS) as GoalReview[]).map(name => <option key={name} value={name}>{REVIEWS[name].every}</option>)}</select>
         with up to <select class="pick" aria-label="Turns between reviews" value={draft.budget} onChange={event => set({ budget: Number(event.currentTarget.value) })}>{[...new Set([...BUDGETS, draft.budget])].sort((a, b) => a - b).map(count => <option key={count} value={count}>{plural(count, "turn")}</option>)}</select></div>
-      <details class="more" open={!!(initial?.deadline || initial?.limits)}><summary>Deadline and limits</summary>
+      <details class="more" open={more}><summary>Deadline and limits</summary>
         <label class="name">Deadline<input class="field short" type="date" value={draft.deadline?.slice(0, 10) ?? ""} onInput={event => set({ deadline: event.currentTarget.value || undefined })} /></label>
         <label class="name">What it must not do<textarea value={draft.limits ?? ""} placeholder="For example: never write to a client" onInput={event => set({ limits: event.currentTarget.value })} /></label>
       </details>

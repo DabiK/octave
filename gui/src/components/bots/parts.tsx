@@ -26,8 +26,16 @@ export const Heading = ({ title, children }: { title: string; children?: Compone
 export const Refusal = ({ act, name }: { act: BotAct; name?: string }) =>
   act.error && (name === undefined || act.error.name === name) ? <p class="bot-refusal bad-text" role="alert">{act.error.text}</p> : null;
 
+/** `disabled` se dit sans désactiver l'élément : il garderait mal le focus pendant une écriture. */
 export function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange(on: boolean): void }) {
-  return <button type="button" class="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+  return <button type="button" class="switch" role="switch" aria-checked={on} aria-label={label} aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onChange(!on); }} />;
+}
+
+/** Met le curseur dans un formulaire qu'on vient d'ouvrir, à la fin de son texte. Retrouvé en passant d'une vue à l'autre, il laisse le focus à l'onglet. */
+export function arrive(field: HTMLInputElement | HTMLTextAreaElement | null): void {
+  if (!field || document.activeElement?.closest(".panel-tabs")) return;
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
 }
 
 /** Question posée dans la page avant un geste qui ne s'annule pas, ou qui en défait plusieurs. */

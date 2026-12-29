@@ -62,3 +62,24 @@ Fonctionnalité: Automatisations d'un bot
     Quand l'automatisation « Morning report » du bot « Nestor » se déclenche, et il répond « Tout va bien. »
     Alors le fil dit que « Morning report » a lancé ce tour
     Et le fil montre la réponse « Tout va bien. »
+
+  Scénario: un secret montré une fois reste jusqu'à ce que je dise l'avoir gardé
+    Quand je prépare une automatisation « Demande » qui dit « Classe la demande. »
+    Et je la règle pour quand un autre programme l'appelle
+    Et j'enregistre l'automatisation
+    Alors le secret de « Demande » est montré avec un exemple à copier
+    Quand j'ouvre « Demande » dans le panneau
+    Et j'appuie sur Échap
+    Alors le même secret est encore montré
+    Quand j'ouvre la vue « Goals » du bot
+    Et j'ouvre la vue « Automations » du bot
+    Alors le même secret est encore montré
+    Quand je choisis « I’ve saved the secret » dans le panneau
+    Alors le secret n'est plus nulle part dans la page
+
+  Scénario: une automatisation en cours de saisie survit à Échap et au changement de vue
+    Quand je prépare une automatisation « Relance » qui dit « Relance les hôtes sans réponse. »
+    Et j'appuie sur Échap
+    Et j'ouvre la vue « Goals » du bot
+    Et j'ouvre la vue « Automations » du bot
+    Alors l'automatisation en cours de saisie dit « Relance les hôtes sans réponse. »

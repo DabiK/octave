@@ -240,7 +240,7 @@
 .switch[aria-checked="true"] { background: var(--text); }
 .switch[aria-checked="true"]::after { left: 17px; }
 .switch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.switch:disabled { cursor: default; }
+.switch[aria-disabled] { cursor: default; }
 @media (prefers-reduced-motion: no-preference) { .switch, .switch::after { transition: background-color 160ms, left 160ms; } }
 /* Vingt-quatre heures en points : un point par quart d'heure, un trait à chaque réveil. */
 .day-line { margin: 24px 0 6px; }

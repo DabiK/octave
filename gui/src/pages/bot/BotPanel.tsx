@@ -51,7 +51,11 @@ export function BotPanel({ bots, summary, panel, launcher, store, client, defaul
   const desk = bot && ({ bots, bot, panel, now, zone: bot.settings.timezone, launcher, store, client, go: onGo, talk: onTalk } satisfies Desk);
   return (
     <aside class={`session-panel bot-panel${expanded ? " expanded" : ""}`} aria-label="Bot panel" onKeyDown={event => {
-      if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); onClose(); }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.stopPropagation();
+      // Échap ferme le panneau, pas une phrase en cours ni un secret montré une seule fois.
+      const from = event.target as Element, writing = from.closest("form, textarea, select, input:not([type=search])");
+      if (!writing && !event.currentTarget.querySelector(".hook-ready")) onClose();
     }}>
       <header class="panel-bar">
         <BotMark id={summary.id} state={summary.state} size={18} />

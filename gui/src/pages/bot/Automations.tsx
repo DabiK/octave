@@ -2,6 +2,7 @@ import { useMemo, useState } from "preact/hooks";
 import { Confirm, Heading, Refusal, Say, Switch } from "../../components/bots/parts.tsx";
 import { CopyButton } from "../../components/content/CopyButton.tsx";
 import { useBotAct } from "../../hooks/use-bots.ts";
+import { useKept } from "../../hooks/use-kept.ts";
 import type { BotAct } from "../../hooks/use-bots.ts";
 import { DAYS, nextRuns, readCron, sayCron, STEPS, writeCron } from "../../lib/cron.ts";
 import type { Rhythm } from "../../lib/cron.ts";
@@ -10,24 +11,24 @@ import { daysAway, inline, instant, moment, time, wall } from "../../lib/when.ts
 import type { AutomationDraft, BotAutomation } from "../../protocol/bots.ts";
 import type { Desk } from "./desk.ts";
 
-/** Secret d'un hook qu'on vient de créer. Gardé dans cette vue seulement : ni stocké, ni rendu une seconde fois par le service. */
+/** Secret d'un hook qu'on vient de créer. Gardé en mémoire jusqu'à ce que la personne dise l'avoir copié : ni stocké, ni rendu une seconde fois par le service. */
 type Fresh = { id: string; name: string; url: string; secret: string };
 const HOUR = 3_600_000;
 
 export function Automations({ desk }: { desk: Desk }) {
   const { bot, bots, panel, go, zone, now } = desk;
   const act = useBotAct(bots);
-  const [form, setForm] = useState<"new" | string>();
-  const [fresh, setFresh] = useState<Fresh>();
+  const [draft, setDraft] = useKept<Typed>(`${bot.id}/automation`);
+  const [fresh, setFresh] = useKept<Fresh>(`${bot.id}/secret`);
   const list = bot.automations, on = list.filter(item => item.enabled);
   const next = on.flatMap(item => item.nextAt ? [item.nextAt] : []).sort()[0], hooks = on.filter(item => item.trigger.type === "hook").length;
   const save = async (draft: AutomationDraft) => {
     const reply = await act.run("save", { action: "automation", bot: bot.id, draft });
-    if (!reply) return;
-    setForm(undefined);
+    if (!reply) return false;
     const { automation, secret } = reply;
     if (secret && automation.trigger.type === "hook") setFresh({ id: automation.id, name: automation.name, url: automation.trigger.url, secret });
     go({ view: "automations", item: automation.id }, true);
+    return true;
   };
   const first = next ? `Next ${daysAway(next, now, zone) === 0 ? `at ${time(next, zone)}` : inline(moment(next, now, zone))}.` : hooks ? "Listening." : "Nothing planned.";
   const second = !list.length ? "It only wakes when you write." : `${plural(on.length, "automation")} on${list.length > on.length ? `, ${list.length - on.length} off` : ""}.`;
@@ -36,14 +37,12 @@ export function Automations({ desk }: { desk: Desk }) {
       <Say first={first} second={second}>
         {!list.length && <p class="lead">Have {bot.name} wake on a schedule, once, or when another program calls.</p>}
         {on.some(item => item.nextAt) && <NextDay desk={desk} list={on} />}
-        {form !== "new" && <div class="hero-actions"><button type="button" class="btn primary" onClick={() => { act.clear(); setFresh(undefined); setForm("new"); }}>New automation</button></div>}
+        {!draft && <div class="hero-actions"><button type="button" class="btn primary" onClick={() => { act.clear(); setDraft(typedOf(undefined, zone)); }}>New automation</button></div>}
       </Say>
-      {form === "new" && <AutomationForm title="New automation" save="Create" name={bot.name} zone={zone} act={act} onCancel={() => setForm(undefined)} onSave={save} />}
+      {draft && <AutomationForm title="New automation" save="Create" typed={draft} onTyped={setDraft} name={bot.name} zone={zone} act={act} onCancel={() => setDraft(undefined)} onSave={async next => { if (await save(next)) setDraft(undefined); }} />}
       {fresh && <HookReady fresh={fresh} name={bot.name} onDone={() => setFresh(undefined)} />}
-      <div>{list.map(item => form === item.id
-        ? <AutomationForm key={item.id} title="Edit this automation" save="Save" initial={item} name={bot.name} zone={zone} act={act} onCancel={() => setForm(undefined)} onSave={save} />
-        : <Automation key={item.id} item={item} desk={desk} act={act} open={panel.item === item.id} onToggle={() => go({ view: "automations", ...(panel.item === item.id ? {} : { item: item.id }) }, true)}
-            onEdit={() => { act.clear(); setForm(item.id); }} onSecret={secret => setFresh({ id: item.id, name: item.name, url: item.trigger.type === "hook" ? item.trigger.url : "", secret })} />)}</div>
+      <div>{list.map(item => <Automation key={item.id} item={item} desk={desk} act={act} open={panel.item === item.id} onToggle={() => go({ view: "automations", ...(panel.item === item.id ? {} : { item: item.id }) }, true)}
+            onSave={save} onSecret={secret => setFresh({ id: item.id, name: item.name, url: item.trigger.type === "hook" ? item.trigger.url : "", secret })} />)}</div>
     </div>
   );
 }
@@ -73,13 +72,15 @@ function NextDay({ desk, list }: { desk: Desk; list: BotAutomation[] }) {
 
 const says = (item: BotAutomation, now: number, zone: string) => item.trigger.type === "cron" ? sayCron(item.trigger.expression) : item.trigger.type === "once" ? `Once, ${inline(moment(item.trigger.at, now, zone))}` : "When another program calls";
 
-function Automation({ item, desk, act, open, onToggle, onEdit, onSecret }: { item: BotAutomation; desk: Desk; act: BotAct; open: boolean; onToggle(): void; onEdit(): void; onSecret(secret: string): void }) {
+function Automation({ item, desk, act, open, onToggle, onSave, onSecret }: { item: BotAutomation; desk: Desk; act: BotAct; open: boolean; onToggle(): void; onSave(draft: AutomationDraft): Promise<boolean>; onSecret(secret: string): void }) {
   const { bot, zone, now } = desk, { trigger } = item;
   const [mode, setMode] = useState<"remove" | "secret">();
   const [ran, setRan] = useState(false);
+  const [draft, setDraft] = useKept<Typed>(`${bot.id}/automation/${item.id}`);
   const set = (what: "run" | "enable" | "disable" | "remove") => act.run(item.id, { action: "automation-do", bot: bot.id, id: item.id, do: what });
   const other = trigger.type === "cron" && trigger.timezone !== zone ? trigger.timezone.replaceAll("_", " ") : undefined;
   const facts = [item.enabled && item.nextAt && `Next ${inline(moment(item.nextAt, now, zone))}`, item.lastAt && `Last ${inline(moment(item.lastAt, now, zone))}${item.lastResult === "failed" ? ", not delivered" : ""}`, item.createdBy === "agent" && `Created by ${bot.name}`].filter(Boolean);
+  if (draft) return <AutomationForm title="Edit this automation" save="Save" initial={item} typed={draft} onTyped={setDraft} name={bot.name} zone={zone} act={act} onCancel={() => setDraft(undefined)} onSave={async next => { if (await onSave(next)) setDraft(undefined); }} />;
   return (
     <article class={`auto ${item.enabled ? "" : "off"}`} aria-label={item.name}>
       <Switch on={item.enabled} label={`${item.name} is on`} disabled={act.busy !== undefined} onChange={on => void set(on ? "enable" : "disable")} />
@@ -94,7 +95,7 @@ function Automation({ item, desk, act, open, onToggle, onEdit, onSecret }: { ite
           : mode === "secret" ? <Confirm text="Make a new secret? The old one stops working at once." yes="Make a new secret" busy={act.busy !== undefined} onNo={() => setMode(undefined)} onYes={async () => {
             const reply = await act.run(item.id, { action: "automation-secret", bot: bot.id, id: item.id });
             if (reply) { setMode(undefined); onSecret(reply.secret); }
-          }} /> : <div class="fact-actions"><button type="button" class="btn" onClick={onEdit}>Edit</button>{trigger.type === "hook" && <button type="button" class="btn" onClick={() => setMode("secret")}>New secret</button>}<button type="button" class="link erase" onClick={() => setMode("remove")}>Delete</button></div>}
+          }} /> : <div class="fact-actions"><button type="button" class="btn" onClick={() => { act.clear(); setDraft(typedOf(item, zone)); }}>Edit</button>{trigger.type === "hook" && <button type="button" class="btn" onClick={() => setMode("secret")}>New secret</button>}<button type="button" class="link erase" onClick={() => setMode("remove")}>Delete</button></div>}
       </div>}
     </article>
   );
@@ -123,16 +124,18 @@ type Type = keyof typeof TYPES;
 const EVERY: { value: string; label: string }[] = [{ value: "day", label: "day" }, { value: "weekdays", label: "weekday" }, { value: "week", label: "week, on" }, { value: "month", label: "month, on day" },
   ...STEPS.map(step => ({ value: `hours/${step}`, label: step === 1 ? "hour" : `${step} hours` }))];
 
-function AutomationForm({ title, save, initial, name: bot, zone: home, act, onSave, onCancel }: { title: string; save: string; initial?: BotAutomation; name: string; zone: string; act: BotAct; onSave(draft: AutomationDraft): Promise<void>; onCancel(): void }) {
-  const trigger = initial?.trigger;
-  const [type, setType] = useState<Type>(trigger?.type ?? "cron");
+/** Ce que la personne a choisi et tapé. La saisie existe tant que la vue la garde, même quand on en regarde une autre. */
+interface Typed { type: Type; expression: string; advanced: boolean; once: { date: string; time: string }; name: string; instruction: string }
+function typedOf(item: BotAutomation | undefined, home: string): Typed {
+  const trigger = item?.trigger, expression = trigger?.type === "cron" ? trigger.expression : "0 9 * * 1";
+  return { type: trigger?.type ?? "cron", expression, advanced: !readCron(expression), once: wall(trigger?.type === "once" ? trigger.at : Date.now() + 24 * HOUR, home), name: item?.name ?? "", instruction: item?.instruction ?? "" };
+}
+
+function AutomationForm({ title, save, initial, typed, onTyped, name: bot, zone: home, act, onSave, onCancel }: { title: string; save: string; initial?: BotAutomation; typed: Typed; onTyped(change: (now: Typed) => Typed): void; name: string; zone: string; act: BotAct; onSave(draft: AutomationDraft): Promise<void>; onCancel(): void }) {
+  const trigger = initial?.trigger, { type, expression, advanced, once, name, instruction } = typed;
+  const put = (change: Partial<Typed>) => onTyped(now => ({ ...now, ...change })), setExpression = (next: string) => put({ expression: next }), setOnce = (next: Typed["once"]) => put({ once: next });
   // Une expression garde son fuseau : la modifier ne la déplace pas.
   const zone = trigger?.type === "cron" ? trigger.timezone : home;
-  const [expression, setExpression] = useState(trigger?.type === "cron" ? trigger.expression : "0 9 * * 1");
-  const [advanced, setAdvanced] = useState(() => !readCron(expression));
-  const [once, setOnce] = useState(() => wall(trigger?.type === "once" ? trigger.at : Date.now() + 24 * HOUR, home));
-  const [name, setName] = useState(initial?.name ?? "");
-  const [instruction, setInstruction] = useState(initial?.instruction ?? "");
   const rhythm = readCron(expression), next = type === "cron" ? nextRuns(expression, zone, 3) : undefined;
   const at = instant(once.date, once.time, home), late = type === "once" && (!at || Date.parse(at) <= Date.now());
   const ready = !!name.trim() && !!instruction.trim() && act.busy === undefined && !(next && "error" in next) && !late;
@@ -146,18 +149,18 @@ function AutomationForm({ title, save, initial, name: bot, zone: home, act, onSa
     }}>
       <h3>{title}</h3>
       {/* Un hook garde son adresse et son secret : il ne devient pas un cron. */}
-      {trigger?.type !== "hook" && <div class="nav-collections seg" role="group" aria-label="What starts it">{(Object.keys(TYPES) as Type[]).filter(key => !initial || key !== "hook").map(key => <button type="button" key={key} class="nav-control" aria-pressed={type === key} onClick={() => setType(key)}>{TYPES[key]}</button>)}</div>}
+      {trigger?.type !== "hook" && <div class="nav-collections seg" role="group" aria-label="What starts it">{(Object.keys(TYPES) as Type[]).filter(key => !initial || key !== "hook").map(key => <button type="button" key={key} class="nav-control" aria-pressed={type === key} onClick={() => put({ type: key })}>{TYPES[key]}</button>)}</div>}
       {type === "cron" && <>
         {!advanced && rhythm ? <Simple rhythm={rhythm} onChange={set} />
           : <div class="sentence"><input class="field code" aria-label="Cron expression" value={expression} spellcheck={false} autocomplete="off" onInput={event => setExpression(event.currentTarget.value)} /></div>}
         <p class={`upcoming ${next && "error" in next ? "bad-text" : ""}`} role="status">{next && ("runs" in next ? `Next: ${next.runs.map(run => inline(moment(run.toISOString(), Date.now(), zone))).join(" · ")}. ${zone.replaceAll("_", " ")} time.` : next.error)}</p>
-        <button type="button" class="link" onClick={() => { if (advanced && !rhythm) setExpression("0 9 * * 1"); setAdvanced(!advanced); }}>{advanced ? "Use simple choices" : "Write a cron expression"}</button>
+        <button type="button" class="link" onClick={() => { put({ advanced: !advanced, ...(advanced && !rhythm ? { expression: "0 9 * * 1" } : {}) }); }}>{advanced ? "Use simple choices" : "Write a cron expression"}</button>
       </>}
       {type === "once" && <><div class="sentence">On <input class="pick" type="date" aria-label="Date" value={once.date} onInput={event => setOnce({ ...once, date: event.currentTarget.value })} /> at <input class="pick" type="time" aria-label="Time" value={once.time} onInput={event => setOnce({ ...once, time: event.currentTarget.value })} /></div>
         <p class={`upcoming ${late ? "bad-text" : ""}`} role="status">{late ? "Choose a date in the future." : `${home.replaceAll("_", " ")} time.`}</p></>}
       {type === "hook" && !initial && <p class="upcoming">Another program on this computer calls an address, and {bot} wakes up. You get the address and its secret next.</p>}
-      <label class="name">Name<input class="field" value={name} placeholder="Monday report" onInput={event => setName(event.currentTarget.value)} /></label>
-      <label class="name">What should {bot} do?<textarea value={instruction} placeholder={type === "hook" ? "Sort the request and prepare an answer." : "Sum up the week in five lines."} onInput={event => setInstruction(event.currentTarget.value)} /></label>
+      <label class="name">Name<input class="field" value={name} placeholder="Monday report" onInput={event => put({ name: event.currentTarget.value })} /></label>
+      <label class="name">What should {bot} do?<textarea value={instruction} placeholder={type === "hook" ? "Sort the request and prepare an answer." : "Sum up the week in five lines."} onInput={event => put({ instruction: event.currentTarget.value })} /></label>
       <Refusal act={act} name="save" />
       <div class="sheet-foot"><button type="submit" class="btn primary" disabled={!ready}>{act.busy === "save" ? "Saving…" : save}</button><button type="button" class="btn" onClick={() => { act.clear(); onCancel(); }}>Cancel</button></div>
     </form>

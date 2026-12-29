@@ -50,3 +50,13 @@ Fonctionnalité: Objectifs d'un bot
     Et je choisis « Drop this goal » sur « Accélérer la fiche d’un lieu »
     Et je confirme « Drop the goal »
     Alors le panneau du bot montre « 1 goal under way. »
+
+  Scénario: un objectif en cours de saisie survit à Échap et au changement de vue
+    Étant donné la vue « Goals » du bot « Nestor » ouverte
+    Quand je commence l'objectif « Réduire les annulations »
+    Et j'appuie sur Échap
+    Alors la vue « Goals » du bot est affichée
+    Et l'objectif en cours de saisie reste « Réduire les annulations »
+    Quand j'ouvre la vue « Memory » du bot
+    Et j'ouvre la vue « Goals » du bot
+    Alors l'objectif en cours de saisie reste « Réduire les annulations »
