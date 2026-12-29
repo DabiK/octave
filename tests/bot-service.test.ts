@@ -127,7 +127,11 @@ test("départs, arrêts et ouvertures qui se croisent finissent dans l'état dem
   release = slow(2);
   const moving = ask({ action: "update", bot: id, change: { folder: project } });
   await pause(30);
+  // La page rouvre un bot qui se dit au repos : pendant qu'il s'en va, il ne le dit plus.
+  assert.equal((await get(id)).state, "starting");
   const last = ask({ action: "stop", bot: id });
+  await pause(5);
+  assert.equal((await get(id)).state, "stopped");
   release();
   await Promise.all([moving, last]);
   await pause(30);

@@ -256,9 +256,11 @@ export class Bots {
   }
 
   private state(bot: Bot): BotState {
-    if (bot.starting) return "starting";
+    // Un moteur met parfois du temps à sauvegarder : le dire encore au repos ferait rouvrir, donc relancer, le bot qu'on arrête.
+    if (!this.wanted(bot)) return "stopped";
+    if (bot.starting || bot.stopping) return "starting";
     if (bot.engine) return bot.store.meta("problem") ? "error" : bot.store.meta("busy") ? "working" : "idle";
-    return this.wanted(bot) ? bot.problem ? "error" : "starting" : "stopped";
+    return bot.problem ? "error" : "starting";
   }
 
   // ---------------------------------------------------------------- Battement
