@@ -12,7 +12,7 @@ export function Door({ bot, header, busy, failure, onOpen, onModel }: { bot: Bot
         <Passage id={bot.id} />
         <LogoBerth role="hero" id={`door/${bot.id}`} busy={bot.state === "stopped"} />
         {broken && !busy ? <>
-          <h2>{bot.name} could not start. <span>Nothing is lost.</span></h2>
+          <h2>{bot.name} is not running. <span>Nothing is lost.</span></h2>
           <p class="lead" role="alert">{broken}</p>
           <div class="hero-actions"><button type="button" class="btn primary" onClick={onOpen}>Try again</button><button type="button" class="btn" onClick={onModel}>Choose a model</button></div>
         </> : bot.state === "stopped" && !busy ? <>

@@ -28,6 +28,8 @@ export interface BotsStore extends Subscription {
   use(client: BotsClient | undefined): void;
   /** Une écriture n'aboutit qu'une fois la fiche relue : la vue montre alors ce que le service a gardé. */
   call<A extends BotCall["action"]>(request: CallOf<A>): Promise<BotAnswer<A>>;
+  /** Retient la conversation que le service vient d'ouvrir, sans attendre la prochaine liste. */
+  opened(bot: string, sessionId: string): void;
   /** Garde la fiche d'un bot à jour tant qu'une vue la montre. Rend l'arrêt. */
   follow(bot: string): () => void;
   /** Relit la fiche maintenant, et rend son état. */
@@ -153,6 +155,7 @@ export function createBotsStore(onFresh: (items: FreshNotification[]) => void = 
       }
       return answer;
     },
+    opened(bot, sessionId) { if (state.sessions[sessionId] !== bot) { state.sessions = { ...state.sessions, [sessionId]: bot }; notify(); } },
     async refresh(bot) { await read(bot); return state.bots.find(item => item.id === bot)?.state; },
     follow(bot) {
       followed.set(bot, (followed.get(bot) ?? 0) + 1);

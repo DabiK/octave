@@ -16,7 +16,7 @@ const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toL
 class Refused extends Error { readonly status: number; constructor(text: string, status = 422) { super(text); this.status = status; } }
 const refuse = (text: string): never => { throw new Refused(text); };
 
-interface Kept extends Seed { engine?: string; /** Échanges déjà dans la conversation à sa première ouverture. */ past: [asked: string, answered: string][] }
+interface Kept extends Seed { engine?: string; /** Pourquoi il ne démarre pas, tant que son modèle n'a pas changé. */ broken?: string; /** Échanges déjà dans la conversation à sa première ouverture. */ past: [asked: string, answered: string][] }
 
 export class FakeBots {
   readonly bots = new Map<string, Kept>();
@@ -50,8 +50,9 @@ export class FakeBots {
     return found;
   }
   setState(name: string, state: BotState, problem?: string): void {
-    const { bot } = this.named(name);
+    const kept = this.named(name), { bot } = kept;
     bot.state = state;
+    if (state === "error") kept.broken = problem;
     if (problem) bot.problem = problem; else delete bot.problem;
     this.touch();
   }
@@ -178,6 +179,7 @@ export class FakeBots {
         Object.assign(bot.settings, change);
         if (wanted) { const { quiet = silence, ...rest } = wanted; bot.settings.notifications = { ...former, ...rest, ...(quiet ? { quiet } : {}) }; }
         bot.name = bot.settings.name;
+        if (body.change.model !== undefined) delete kept.broken;
         if (body.change.model !== undefined) bot.model = body.change.model || "openai/gpt-essai";
         return this.detail(kept);
       }
@@ -289,6 +291,7 @@ export class FakeBots {
   /** Démarre un faux moteur pour la conversation du bot, ou rejoint celui qui la sert. */
   private async open(kept: Kept): Promise<BotAnswer<"open">> {
     const { bot } = kept, launcher = homeLauncher(this.world);
+    if (kept.broken) refuse(kept.broken);
     if (!kept.engine) {
       const id = await launcher.start({ folder: launcher.path(bot.settings.folder || `bot-${bot.id}`), model: bot.model }), engine = this.world.engines.get(id)!;
       for (const [asked, answered] of kept.past) { engine.userMessage(asked); engine.assistantMessage(answered); engine.trace({ type: "turn_settled", agentId: "main", durationMs: 0, resultStatus: null, reusable: true } as never); }

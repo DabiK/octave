@@ -102,6 +102,9 @@ Fonctionnalité: Bots persistants
     Quand je choisis « Choose a model » à la place de la conversation
     Alors la vue « Settings » du bot est affichée
     Quand je choisis « Try again » à la place de la conversation
+    Alors la conversation est remplacée par « The model refused the connection. »
+    Quand je choisis le modèle « gpt-essai-pro » pour ce bot
+    Et je choisis « Try again » à la place de la conversation
     Alors la conversation du bot « Nestor » est ouverte
 
   Scénario: arrêter un bot depuis ses réglages ne le relance pas

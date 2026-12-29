@@ -7,28 +7,17 @@ import type { AutomationTrigger, BotActivity, BotAutomation, BotChannel, BotDeta
 export type * from "../../bot-contract.ts";
 
 export type Outbound = Extract<BotActivity, { type: "out" }>;
-/** `outbox` : tous les envois en attente d'accord, du plus récent au plus ancien. */
-export type Bot = BotDetail & { outbox: Outbound[] };
-export type FreshNotification = BotNotification & { bot: string; desktop: boolean };
+export type Bot = BotDetail;
+export type FreshNotification = BotAnswer<"watch">["fresh"][number];
 /** Un fait, les valeurs qu'il a remplacées (la plus récente d'abord) et les faits qu'il réunit. */
-export interface FactTrace { fact: BotFact; before: BotFact[]; merged: BotFact[] }
-
-type Notifications = BotSettings["notifications"];
-/** Un changement de réglages. `quiet` à `null` retire les heures de silence ; sans lui, elles restent. */
-export type SettingsChange = Partial<Omit<BotSettings, "notifications">> & { notifications?: Omit<Notifications, "quiet"> & { quiet?: Notifications["quiet"] | null } };
-
-// Acceptés par le service, pas encore dans la copie du contrat de cette branche : `outbox`, `trace`, `promote`, `essential`, `quiet` à
-// `null` et le moteur rendu par `open`. À retirer d'ici quand le contrat les porte.
-type Added = { action: "update"; bot: string; change: SettingsChange } | { action: "trace"; bot: string; id: string } | { action: "fact"; bot: string; id: string; do: "promote" }
-  | (Extract<BotRequest, { action: "memory" }> & { essential?: true });
-export type BotCall = BotRequest | Added;
-type Action = BotCall["action"];
+export type FactTrace = BotAnswer<"trace">;
+export type BotCall = BotRequest;
+type Action = BotRequest["action"];
+export type BotAnswer<A extends Action> = BotReply<A>;
 /** Les demandes d'une action. Le contrat réunit parfois plusieurs actions dans une même forme. */
-type Of<A extends Action, C = BotCall> = C extends { action: infer X } ? A extends X ? Omit<C, "action"> : never : never;
+type Of<A extends Action, C = BotRequest> = C extends { action: infer X } ? A extends X ? Omit<C, "action"> : never : never;
 export type CallOf<A extends Action> = { action: A } & Of<A>;
-type WithBot = "create" | "get" | "start" | "stop" | "update";
-export type BotAnswer<A extends Action> = A extends WithBot ? { bot: Bot } : A extends "open" ? { link: string; engine: string }
-  : A extends "trace" ? FactTrace : A extends BotRequest["action"] ? BotReply<A> : never;
+export type SettingsChange = CallOf<"update">["change"];
 
 // ------------------------------------------------------------ Lecture des réponses
 

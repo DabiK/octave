@@ -6,6 +6,7 @@ import type { BotTab } from "../pages/bot-panel.ts";
 import { BotsPage } from "../pages/bots.ts";
 import { FakeControl } from "../support/fake-control.ts";
 import { fakeBots } from "../support/fake-bots.ts";
+import { joinedBots, realBots } from "../support/real-bots.ts";
 import type { OctaveWorld } from "../support/world.ts";
 
 export const bots = (world: OctaveWorld) => new BotsPage(world.app.page);
@@ -20,6 +21,7 @@ const seasoned = (world: OctaveWorld, name: string) => { catalog(world); fakeBot
 const catalog = (world: OctaveWorld) => world.engine.hub.bindControl(new FakeControl(world, "openai/gpt-essai", { openai: "oauth" }));
 
 Given("un service sans aucun bot", function (this: OctaveWorld) { catalog(this); fakeBots(this); });
+Given("le vrai service des bots", function (this: OctaveWorld) { catalog(this); realBots(this); });
 Given("un service d'une version sans bots", function (this: OctaveWorld) { fakeBots(this).unknown = true; });
 Given("le bot {texte} qui travaille depuis deux semaines", function (this: OctaveWorld, name: string) { seasoned(this, name); });
 Given("le bot {texte} qui vient d'être créé", function (this: OctaveWorld, name: string) { fakeBots(this).add(name, "empty"); });
@@ -77,7 +79,8 @@ When("le service des bots répond", function (this: OctaveWorld) { fakeBots(this
 
 async function talks(world: OctaveWorld, name: string): Promise<void> {
   await expect(bots(world).title).toHaveText(name);
-  await expect(world.app.page).toHaveURL(new RegExp(`/sessions/${fakeBots(world).named(name).bot.sessionId ?? "[0-9a-f-]{36}"}(/bot/|$)`));
+  const joined = joinedBots(world), session = joined ? joined.session(name) : fakeBots(world).named(name).bot.sessionId;
+  await expect(world.app.page).toHaveURL(new RegExp(`/sessions/${session ?? "[0-9a-f-]{36}"}(/bot/|$)`));
   await world.app.composer.waitLive();
 }
 When("j'ouvre le bot {texte}", async function (this: OctaveWorld, name: string) { await bots(this).open(name); });
@@ -94,6 +97,15 @@ const relaunched = new WeakMap<OctaveWorld, string>();
 Then("la conversation du bot {texte} se rouvre sur une nouvelle session", async function (this: OctaveWorld, name: string) {
   await expect(this.app.page).not.toHaveURL(new RegExp(relaunched.get(this)!));
   await expect(this.app.page).toHaveURL(/\/sessions\//);
+  await talks(this, name);
+});
+When("le moteur du bot {texte} tombe", async function (this: OctaveWorld, name: string) { await realBots(this).crash(name); });
+When("le moteur du bot {texte} n'a plus accès au modèle : {texte}", function (this: OctaveWorld, name: string, problem: string) { realBots(this).unavailable(name, problem); });
+When("les moteurs ne démarrent plus : {texte}", function (this: OctaveWorld, reason: string) { realBots(this).refusal = reason; });
+When("les moteurs démarrent de nouveau", function (this: OctaveWorld) { realBots(this).refusal = undefined; });
+When("le moteur du bot {texte} garde le modèle {texte} choisi dans la conversation", function (this: OctaveWorld, name: string, model: string) { realBots(this).configured(name, model); });
+Then("la conversation du bot {texte} rejoint son nouveau moteur", async function (this: OctaveWorld, name: string) {
+  await expect.poll(() => realBots(this).launches(name)).toBe(2);
   await talks(this, name);
 });
 When("j'ouvre l'adresse d'un bot qui n'existe plus", async function (this: OctaveWorld) { await this.app.visit("/bots/b_ffffffffffff/memory"); });
