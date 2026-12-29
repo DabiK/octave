@@ -350,6 +350,7 @@ test("un hook n'entre qu'avec son secret, jamais depuis une page web, et garde s
   const { automation, secret } = await ask({ action: "automation", bot: id, draft: { name: "CI", instruction: "Résume", enabled: true, trigger: { type: "hook" } } });
   const url = automation.trigger.type === "hook" ? automation.trigger.url : assert.fail();
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/hooks\/a_[0-9a-f]{10}$/);
+  assert.equal(store.meta("port"), new URL(url).port, "retenue dès qu'elle est montrée, même si le service meurt aussitôt");
   const call = (headers: Record<string, string> = {}, body = "Panne", at = url) => fetch(at, { method: "POST", headers: { Authorization: `Bearer ${secret}`, ...headers }, body }).then(async response => [response.status, await response.json()]);
   assert.deepEqual(await call({ "Idempotency-Key": "1" }), [202, { status: "accepted" }]);
   assert.deepEqual(await call({ "Idempotency-Key": "1" }), [202, { status: "duplicate" }]);

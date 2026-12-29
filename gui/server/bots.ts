@@ -559,6 +559,7 @@ export class Bots {
       case "automation": {
         const { row, secret } = inbound.save(request.draft, "owner");
         await this.listen();
+        this.announce(bot);
         return { automation: inbound.view(row, this.hookUrl), ...(secret ? { secret } : {}) };
       }
       case "automation-do": {
