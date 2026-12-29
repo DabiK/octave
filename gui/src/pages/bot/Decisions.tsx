@@ -9,7 +9,10 @@ import { particles } from "../../particles/particles.ts";
 import type { Desk } from "./desk.ts";
 
 export type DecisionKind = "activity" | "memory" | "goals";
-interface Decision { id: string; tab: DecisionKind; kind: string; text: string; yes: string; no: string; done: [string, string]; run(act: BotAct, yes: boolean): Promise<unknown> }
+interface Decision { id: string; tab: DecisionKind; kind: string; text: string; /** Ce qu'il faut savoir avant de répondre. */ note?: string; yes: string; no: string; done: [string, string]; run(act: BotAct, yes: boolean): Promise<unknown> }
+
+/** Un texte venu de l'extérieur a pu dicter cette proposition. */
+export const OUTSIDE = "Proposed after the bot read an outside message. Check it before you accept.";
 
 /** Un objectif arrêté faute de preuve attend la personne : le service ne lui prévoit plus de revue. */
 export const stuck = (goal: BotGoal) => goal.status === "waiting" && !goal.nextReviewAt;
@@ -24,7 +27,7 @@ export function decisionsOf(bot: Bot): Decision[] {
     ...bot.proposals.map((fact): Decision => ({ id: fact.id, tab: "memory", kind: "To keep always in mind", text: fact.text, yes: "Keep", no: "No",
       done: ["Always in mind from now on.", "Left as an ordinary memory."], run: (act, agreed) => act.run(fact.id, { action: "fact", bot: bot.id, id: fact.id, do: agreed ? "accept" : "decline" }) })),
     ...bot.goals.flatMap(item => item.status === "claimed" ? [goal(item, "Goal it says is done", "Confirm", "Not yet", ["Confirmed. The goal is closed.", "Back to work. It will look for more evidence."], ["accept", "decline"])]
-      : item.status === "proposed" ? [goal(item, "Goal it proposes", "Accept", "Decline", ["Accepted. It starts from here.", "Declined."], ["accept", "decline"])]
+      : item.status === "proposed" ? [goal(item, "Goal it proposes", "Accept", "Decline", ["Accepted. It starts from here.", "Declined."], ["accept", "decline"])].map(row => item.fromOutside ? { ...row, note: OUTSIDE } : row)
       : stuck(item) ? [goal(item, "Goal that is stuck", "Keep going", "Drop", ["It tries again.", "Dropped."], ["resume", "drop"])] : []),
   ];
 }
@@ -52,7 +55,7 @@ export function Decisions({ desk, only, limit = 3 }: { desk: Desk; only?: Decisi
         {shown.map(item => (
           <li class="ask" key={item.id} data-dot={item.tab === "memory" ? item.id : undefined}
             onPointerEnter={() => { if (item.tab === "memory") memoryMap.hover(item.id); }} onPointerLeave={() => memoryMap.hover()}>
-            <div><div class="ask-kind">{item.kind}</div><div class="ask-text">{item.text}</div></div>
+            <div><div class="ask-kind">{item.kind}</div><div class="ask-text">{item.text}</div>{item.note && <div class="sub">{item.note}</div>}</div>
             <div class="ask-actions" role="group" aria-label={item.text}>
               <button type="button" class="btn yes" disabled={act.busy !== undefined} onClick={event => void settle(item, true, event.currentTarget)}>{item.yes}</button>
               <button type="button" class="btn" disabled={act.busy !== undefined} onClick={event => void settle(item, false, event.currentTarget)}>{item.no}</button>

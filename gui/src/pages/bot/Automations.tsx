@@ -79,7 +79,7 @@ function Automation({ item, desk, act, open, onToggle, onSave, onSecret }: { ite
   const [draft, setDraft] = useKept<Typed>(`${bot.id}/automation/${item.id}`);
   const set = (what: "run" | "enable" | "disable" | "remove") => act.run(item.id, { action: "automation-do", bot: bot.id, id: item.id, do: what });
   const other = trigger.type === "cron" && trigger.timezone !== zone ? trigger.timezone.replaceAll("_", " ") : undefined;
-  const facts = [item.enabled && item.nextAt && `Next ${inline(moment(item.nextAt, now, zone))}`, item.lastAt && `Last ${inline(moment(item.lastAt, now, zone))}${item.lastResult === "failed" ? ", not delivered" : ""}`, item.createdBy === "agent" && `Created by ${bot.name}`].filter(Boolean);
+  const facts = [item.enabled && item.nextAt && `Next ${inline(moment(item.nextAt, now, zone))}`, item.lastAt && `Last ${inline(moment(item.lastAt, now, zone))}${item.lastResult === "failed" ? ", not delivered" : ""}`, item.createdBy === "agent" && `Created by ${bot.name}${item.fromOutside ? " after an outside message" : ""}`].filter(Boolean);
   if (draft) return <AutomationForm title="Edit this automation" save="Save" initial={item} typed={draft} onTyped={setDraft} name={bot.name} zone={zone} act={act} onCancel={() => setDraft(undefined)} onSave={async next => { if (await onSave(next)) setDraft(undefined); }} />;
   return (
     <article class={`auto ${item.enabled ? "" : "off"}`} aria-label={item.name}>

@@ -60,3 +60,12 @@ Fonctionnalité: Objectifs d'un bot
     Quand j'ouvre la vue « Memory » du bot
     Et j'ouvre la vue « Goals » du bot
     Alors l'objectif en cours de saisie reste « Réduire les annulations »
+
+  Scénario: un objectif et un réveil nés d'un message extérieur le disent
+    Étant donné le bot « Nestor » a lu un message extérieur, puis proposé l'objectif « Ouvrir un compte chez le prestataire » et créé l'automatisation « Rappel du compte »
+    Et la vue « Goals » du bot « Nestor » ouverte
+    Alors « Ouvrir un compte chez le prestataire » montre « Proposed after the bot read an outside message. Check it before you accept. »
+    Quand j'ouvre la vue « Memory » du bot
+    Alors le panneau dit « Proposed after the bot read an outside message. Check it before you accept. »
+    Quand j'ouvre la vue « Automations » du bot
+    Alors « Rappel du compte » montre « Created by Nestor after an outside message »

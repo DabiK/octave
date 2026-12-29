@@ -6,7 +6,7 @@ import type { BotAct } from "../../hooks/use-bots.ts";
 import { plural } from "../../lib/format.ts";
 import { brief, deadline, inline, moment } from "../../lib/when.ts";
 import type { BotGoal, GoalDefinition, GoalReview } from "../../protocol/bots.ts";
-import { stuck } from "./Decisions.tsx";
+import { OUTSIDE, stuck } from "./Decisions.tsx";
 import type { Desk } from "./desk.ts";
 
 const REVIEWS: Record<GoalReview, { every: string; since: string }> = { daily: { every: "every day", since: "Turns today" }, weekly: { every: "every week", since: "Turns this week" }, monthly: { every: "every month", since: "Turns this month" } };
@@ -70,6 +70,7 @@ function Goal({ goal, desk, act, open, onToggle, onSave }: { goal: BotGoal; desk
         {!closed(goal) && status !== "proposed" && <div><dt>{REVIEWS[goal.review].since}</dt><dd>{goal.budget <= 12 && <span class="pips" aria-hidden="true">{Array.from({ length: goal.budget }, (_, i) => <i key={i} class={i < goal.used ? "" : "left"} />)}</span>}{goal.used} of {goal.budget}</dd></div>}
         <div><dt>{goal.deadline ? "Deadline" : status === "paused" ? "Review" : goal.nextReviewAt ? "Next review" : "Review"}</dt><dd>{goal.deadline ? deadline(goal.deadline) : status === "paused" ? "Paused" : goal.nextReviewAt ? inline(moment(goal.nextReviewAt, now, zone)) : REVIEWS[goal.review].every}</dd></div>
       </dl>
+      {status === "proposed" && goal.fromOutside && <p class="goal-stall outside">{OUTSIDE}</p>}
       {blocked ? <p class="goal-stall">{plural(goal.stalled, "review")} in a row without new evidence. It waits for you.</p>
         : goal.stalled > 0 && !closed(goal) && <p class="goal-stall">Nothing new in {plural(goal.stalled, "review")}. {goal.stalled >= 2 ? `One more and ${bot.name} asks you what to do.` : ""}</p>}
       {(!open || act.error?.name !== "save") && <Refusal act={act} name={goal.id} />}
